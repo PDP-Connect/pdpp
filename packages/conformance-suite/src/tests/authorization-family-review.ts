@@ -666,6 +666,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
   }),
 
+  // Entry matching and callback binding decide AS-52b; the noninteractive responses decide AS-52c; AS-52a, the privacy
+  // boundary at every entry, rests on the entries and the noninteractive responses but not on callback binding.
   defineAuthorizationCase(["AS-52a", "AS-52b", "AS-52c"], "owner-independent-entry-points", async (family) => {
     const client = await oauth(family);
     // Core 6.12 binds every supported entry point; PAR is one only when the target offers it.
@@ -706,22 +708,47 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const callbackRejected = await client.direct([matchDetail], {
       redirect_uri: "https://unregistered.conformance.invalid/",
     });
-    return privacyVerdict(
-      observed(
-        "PAR, callback validation and noninteractive authorization",
-        matchedEntries &&
-          [missing, absent, hinted].every(({ interaction }) => interaction) &&
-          isDeepStrictEqual(missing.response, absent.response) &&
-          isDeepStrictEqual(missing.response, hinted.response) &&
-          // A 5xx decided nothing about the callback; only a client error shows it was refused.
-          callbackRejected.status >= 400 &&
-          callbackRejected.status < 500 &&
-          !callbackRejected.headers.has("location"),
-        "Owner eligibility did not affect PAR or missing-interaction outcomes, and an unregistered callback was not used.",
-        "Private state or an unauthenticated hint changed a client exchange, or an unregistered callback was used."
-      ),
-      unproven || [missing, absent, hinted].some(({ response }) => response.unprovenCorrelation)
-    );
+    const noninteractive = [missing, absent, hinted];
+    const interactionRequired =
+      noninteractive.every(({ interaction }) => interaction) &&
+      isDeepStrictEqual(missing.response, absent.response) &&
+      isDeepStrictEqual(missing.response, hinted.response);
+    // A 5xx decided nothing about the callback; only a client error shows it was refused.
+    const callbackBound =
+      callbackRejected.status >= 400 && callbackRejected.status < 500 && !callbackRejected.headers.has("location");
+    const noninteractiveUnproven = noninteractive.some(({ response }) => response.unprovenCorrelation);
+    const source = "PAR, callback validation and noninteractive authorization";
+    return {
+      byRecord: {
+        "AS-52a": privacyVerdict(
+          observed(
+            source,
+            matchedEntries && interactionRequired,
+            "Owner eligibility did not affect any supported entry point or its missing-interaction outcome.",
+            "Private state or an unauthenticated hint changed a client exchange at a supported entry point."
+          ),
+          unproven || noninteractiveUnproven
+        ),
+        "AS-52b": privacyVerdict(
+          observed(
+            source,
+            matchedEntries && callbackBound,
+            "Owner eligibility did not affect the entry checks, and an unregistered callback was not used.",
+            "Private state changed an entry check, or an unregistered callback was used."
+          ),
+          unproven
+        ),
+        "AS-52c": privacyVerdict(
+          observed(
+            source,
+            interactionRequired,
+            "Noninteractive requests deferred to authenticated review whatever the owner's eligibility or hint.",
+            "A noninteractive request resolved owner-dependent state, or an unauthenticated hint changed its outcome."
+          ),
+          noninteractiveUnproven
+        ),
+      },
+    };
   }),
 
   defineAuthorizationCase(["6.12-29", "6.12-31"], "equivalent-refusal-transcripts", async (family) => {

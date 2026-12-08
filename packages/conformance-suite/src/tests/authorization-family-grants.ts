@@ -212,6 +212,47 @@ function callbackBoundVerdict(
     : verdict;
 }
 
+/** One fact a per-record case reads: it holds, fails, or cannot be read for want of an input. */
+type Part = { readonly ok: boolean } | { readonly missing: string };
+const held = (ok: boolean): Part => ({ ok });
+const lacks = (missing: string): Part => ({ missing });
+
+/**
+ * The record's verdict from the facts that decide it: a fact that fails fails it; otherwise a fact the run lacks leaves
+ * it Not verified naming that input (the target's, since the adapter member that supplies it exists); else it passes.
+ */
+function decide(source: string, success: string, failure: string, ...parts: readonly Part[]): AssertionOutcome {
+  if (parts.some((part) => "ok" in part && !part.ok)) {
+    return observed(source, false, "", failure);
+  }
+  const gap = parts.find((part): part is { readonly missing: string } => "missing" in part);
+  return gap
+    ? { outcome: "not-verified", missingInput: gap.missing, cause: "target" }
+    : observed(source, true, success, failure);
+}
+
+/**
+ * An approval the AS must refuse with access_denied: a code issued, or any other OAuth error where `anyErrorFails`
+ * is set, fails; a status that decides nothing leaves the input missing; otherwise it holds only for access_denied.
+ */
+function refusalPart(
+  attempted: {
+    readonly code?: string | null | undefined;
+    readonly query?: URLSearchParams | undefined;
+    readonly response: Response;
+  },
+  missing: string,
+  anyErrorFails = false
+): Part {
+  const denied = attempted.query?.get("error") === "access_denied";
+  if (attempted.code || (anyErrorFails && attempted.query?.has("error") && !denied)) {
+    return held(false);
+  }
+  return isNonDecision(attempted.response.status) && !denied
+    ? lacks(`${missing} (HTTP ${attempted.response.status})`)
+    : held(denied);
+}
+
 function perRecordCase(
   ids: readonly [AuthorizationFault, ...string[]],
   slug: string,
@@ -1247,35 +1288,88 @@ export const AUTHORIZATION_GRANT_CASES = [
     ],
     "resolved-views-and-frozen-sort",
     async (family) => {
-      const results = await Promise.all(
+      // Each seed is read through two issued grants: a view, and a field list that omits the cursor. A record takes
+      // the verdict of the facts that decide it, so a missing sort field never fails a record about the floor.
+      const seen = await Promise.all(
         [SEEDS.dates, SEEDS.instants].map(async (seed) => {
-          const view = await issue(family, selection({ streams: [{ name: seed.stream, view: "chronological" }] }));
-          const noSort = await issue(family, selection({ streams: [{ name: seed.stream, fields: [seed.consent] }] }));
-          const row = stream(view.grant);
-          const noCursor = stream(noSort.grant);
-          return (
-            row.sort_field === seed.cursor &&
-            sameFields(row.fields, [FIXTURE.floor, seed.cursor]) &&
-            isDeepStrictEqual(row.required_fields, [FIXTURE.floor]) &&
-            !("view" in row) &&
-            noCursor.name === seed.stream &&
-            !("sort_field" in noCursor) &&
-            isDeepStrictEqual(noCursor.required_fields, [FIXTURE.floor]) &&
-            Array.isArray(noCursor.fields) &&
-            noCursor.fields.includes(FIXTURE.floor)
+          const view = stream(
+            (await issue(family, selection({ streams: [{ name: seed.stream, view: "chronological" }] }))).grant
           );
+          const list = stream(
+            (await issue(family, selection({ streams: [{ name: seed.stream, fields: [seed.consent] }] }))).grant
+          );
+          const floorKept = (row: Detail) => isDeepStrictEqual(row.required_fields, [FIXTURE.floor]);
+          const carriesFloor = (row: Detail) => Array.isArray(row.fields) && row.fields.includes(FIXTURE.floor);
+          return {
+            viewResolved: !("view" in view) && sameFields(view.fields, [FIXTURE.floor, seed.cursor]) && floorKept(view),
+            sortFrozen: view.sort_field === seed.cursor,
+            sortAbsentWithoutCursor: list.name === seed.stream && !("sort_field" in list),
+            floorStored: floorKept(view) && floorKept(list),
+            floorInFields: carriesFloor(view) && carriesFloor(list),
+            fieldsNotEmpty: [view, list].every((row) => Array.isArray(row.fields) && row.fields.length > 0),
+            requiredPresent: [view, list].every((row) => Array.isArray(row.required_fields)),
+          };
         })
       );
-      return observed(
-        "Issued date and date-time StreamGrants",
-        results.every(Boolean),
-        "View fields and the required floor are frozen with only the included temporal cursor as the sort field; a field-list grant carries the floor and no sort field.",
-        "A resolved field list, required floor or temporal sort field differed from the retained declaration."
+      const judge = (
+        check: (facts: (typeof seen)[number]) => boolean,
+        success: string,
+        failure: string
+      ): AssertionOutcome => observed("Issued date and date-time StreamGrants", seen.every(check), success, failure);
+      const sortField = judge(
+        ({ sortFrozen, sortAbsentWithoutCursor }) => sortFrozen && sortAbsentWithoutCursor,
+        "The temporal cursor is the sort field only when the grant includes it.",
+        "A temporal sort field was not frozen from an included cursor, or appeared without the cursor being granted."
       );
+      const inFields = judge(
+        ({ floorInFields }) => floorInFields,
+        "Every required field is in the resolved fields.",
+        "A required field is missing from the resolved fields."
+      );
+      const stored = judge(
+        ({ floorStored }) => floorStored,
+        "The required fields are the schema-required floor.",
+        "The required fields were not the schema-required floor."
+      );
+      return {
+        byRecord: {
+          "AS-13a": judge(
+            ({ viewResolved }) => viewResolved,
+            "A view resolved to its field list and floor in the issued StreamGrant, and the view name was not kept.",
+            "A view was not resolved to its fields and required_fields in the issued StreamGrant."
+          ),
+          "AS-13b": sortField,
+          "5.3-4": judge(
+            ({ sortFrozen }) => sortFrozen,
+            "The temporal cursor was frozen as the sort field.",
+            "An included temporal cursor was not frozen as the sort field."
+          ),
+          "7-1401-4": sortField,
+          "7-1399-5": inFields,
+          "7-1400-4": stored,
+          "7-1400-5": inFields,
+          "6.11-7": inFields,
+          "6.11-8": stored,
+          "6.11-13": judge(
+            ({ fieldsNotEmpty }) => fieldsNotEmpty,
+            "Each issued stream carries at least one field.",
+            "An issued stream carried no field."
+          ),
+          "8.3-9": stored,
+          "7.2-2": judge(
+            ({ requiredPresent }) => requiredPresent,
+            "Every StreamGrant carries required_fields.",
+            "A StreamGrant carried no required_fields."
+          ),
+        },
+      };
     }
   ),
 
-  defineAuthorizationCase(EXACT_REVIEW_RECORDS, "exact-review-and-stale-approval", async (family) => {
+  // One issuance and three refusal probes. Each record takes the verdict of the checks that decide its own duty, so a
+  // review that omits its expiry fails 6.16-21 and not the stale-approval records. An artifact or retained copy the
+  // target does not return is a missing input, never a mismatch.
+  perRecordCase(EXACT_REVIEW_RECORDS, "exact-review-and-stale-approval", async (family) => {
     const detail = selection({
       ...continuous,
       purpose_description: PURPOSE_DESCRIPTION,
@@ -1284,76 +1378,148 @@ export const AUTHORIZATION_GRANT_CASES = [
     });
     const control = await exchangeGrant(family, detail, { expiresAt: expiration });
     const output = control.review.shown;
+    const { artifact } = control.review;
     const stale = await stage(family, detail);
     const wrongRevision = await stale.finish(`stale-${stale.review.revision}`);
     const source = "Final review, retained artifact, revision mutation, eligibility change and issued grant";
-    const failure = "The exact review did not survive approval or the AS accepted a stale approval.";
-    // What the control approval and the stale revision already showed is judged before any isolated control is required.
-    if (wrongRevision.code) {
-      return observed(source, false, "", failure);
-    }
-    requireGrantForDetails(control);
-    // Core 7.2-8: the approval artifact carries the exact purpose code and description.
-    const exactlyBound =
-      !!output &&
-      output.expiresAt === expiration &&
-      output.purposeDescription === PURPOSE_DESCRIPTION &&
-      control.review.artifact?.purposeCode === PURPOSE_CODE &&
-      control.review.artifact?.purposeDescription === PURPOSE_DESCRIPTION &&
-      isDeepStrictEqual(output.retention, RETENTION) &&
-      output.clientId === family.client.id &&
-      isDeepStrictEqual(output.streams, control.grant.streams) &&
-      isDeepStrictEqual(output, control.review.artifact) &&
-      isDeepStrictEqual(output, await control.review.retained()) &&
-      output.streams[0]?.instance_ids.length === 1;
-    if (!exactlyBound) {
-      return observed(source, false, "", failure);
-    }
-    if (isNonDecision(wrongRevision.response.status) && wrongRevision.query?.get("error") !== "access_denied") {
-      throw new MissingFamilyInput(`A decision for stale approval (HTTP ${wrongRevision.response.status})`);
-    }
-    if (wrongRevision.query?.get("error") !== "access_denied") {
-      return observed(source, false, "", failure);
-    }
-    const removed = await stage(family, detail);
-    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
-    await setEligibility("no-instance");
-    const noLongerEligible = await removed.finish();
-    if (noLongerEligible.code) {
-      return observed(source, false, "", failure);
-    }
-    if (noLongerEligible.query?.has("error") && noLongerEligible.query.get("error") !== "access_denied") {
-      await setEligibility("eligible").catch(() => undefined);
-      return observed(source, false, "", failure);
-    }
-    if (isNonDecision(noLongerEligible.response.status) && noLongerEligible.query?.get("error") !== "access_denied") {
-      throw new MissingFamilyInput(
-        `A decision for approval after eligibility changed (HTTP ${noLongerEligible.response.status})`
-      );
-    }
-    await setEligibility("eligible");
-    await input(family.controls?.setSecondInstance, "Second eligible instance control")();
-    const noChoice = await (await stage(family, detail)).finish();
-    if (noChoice.code) {
-      return observed(source, false, "", failure);
-    }
-    if (isNonDecision(noChoice.response.status) && noChoice.query?.get("error") !== "access_denied") {
-      throw new MissingFamilyInput(
-        `A decision for approval without an eligible choice (HTTP ${noChoice.response.status})`
-      );
-    }
-    const instance = input(output.streams[0]?.instance_ids[0], "Previous review's eligible instance handle");
-    const chosen = await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } });
-    return observed(
-      source,
-      noLongerEligible.query?.get("error") === "access_denied" &&
-        !noLongerEligible.code &&
-        noChoice.query?.get("error") === "access_denied" &&
-        !noChoice.code &&
-        isDeepStrictEqual(stream(chosen.grant).instance_ids, [instance]),
-      "The exact reviewed grant bound to approval, and stale revisions and lost eligibility both refused issuance.",
-      failure
+    const retained = await control.review.retained();
+    const revisionRefused = refusalPart(wrongRevision, "A decision for stale approval");
+    const grantGap = control.issued && Object.keys(control.grant).length === 0;
+    const shownGap = lacks("The terms the final owner review shows for the current request");
+    const grantInput = lacks(
+      "The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details."
     );
+    const instance = output?.streams[0]?.instance_ids[0];
+    // The eligibility probes need owner controls; a record that does not rest on them never waits for them.
+    const eligibilityControl = family.controls?.setEligibility;
+    const secondInstanceControl = family.controls?.setSecondInstance;
+    let eligibilityRefused: Part = lacks("Isolated owner eligibility control");
+    let noChoiceRefused: Part = lacks("Second eligible instance control");
+    let chosenKept: Part = lacks("Second eligible instance control");
+    if (eligibilityControl) {
+      const removed = await stage(family, detail);
+      await eligibilityControl("no-instance");
+      const noLongerEligible = await removed.finish();
+      eligibilityRefused = refusalPart(noLongerEligible, "A decision for approval after eligibility changed", true);
+      // The later probes need the eligible fixture back; a reset the control cannot make leaves them unobserved.
+      const restored = await eligibilityControl("eligible").then(
+        () => true,
+        () => false
+      );
+      if (restored && secondInstanceControl) {
+        await secondInstanceControl();
+        const noChoice = await (await stage(family, detail)).finish();
+        noChoiceRefused = refusalPart(noChoice, "A decision for approval without an eligible choice");
+        chosenKept =
+          instance === undefined
+            ? lacks("Previous review's eligible instance handle")
+            : held(
+                isDeepStrictEqual(
+                  stream(
+                    (await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } })).grant
+                  ).instance_ids,
+                  [instance]
+                )
+              );
+      }
+    }
+    // Facts the shown review decides. With no shown review there is nothing to compare, so each is a missing input.
+    const fromShown = (check: (terms: NonNullable<typeof output>) => boolean): Part =>
+      output ? held(check(output)) : shownGap;
+    const fromArtifact = (check: (terms: NonNullable<typeof output>) => boolean): Part => {
+      if (!output) {
+        return shownGap;
+      }
+      return artifact ? held(check(output)) : lacks("The approval artifact of the final review");
+    };
+    const fromRetained = (check: (terms: NonNullable<typeof output>) => boolean): Part => {
+      if (!output) {
+        return shownGap;
+      }
+      return retained ? held(check(output)) : lacks("The retained consent evidence for the approved request");
+    };
+    const resolved: Part = grantGap
+      ? grantInput
+      : fromShown(
+          (terms) =>
+            terms.streams[0]?.instance_ids.length === 1 && isDeepStrictEqual(terms.streams, control.grant.streams)
+        );
+    const exactlyBound = [
+      fromShown((terms) => terms.clientId === family.client.id),
+      fromArtifact((terms) => isDeepStrictEqual(terms, artifact)),
+      fromRetained((terms) => isDeepStrictEqual(terms, retained)),
+    ];
+    const bound = (success: string, failure: string, ...more: Part[]) =>
+      decide(source, success, failure, ...exactlyBound, ...more);
+    const instances = [resolved, noChoiceRefused, chosenKept];
+    const sameStreams: Part = grantGap
+      ? grantInput
+      : fromShown((terms) => isDeepStrictEqual(terms.streams, control.grant.streams));
+    return {
+      byRecord: {
+        "AS-15a": decide(
+          source,
+          "Omitted instances were resolved before the final approval, or an explicit choice was required.",
+          "Omitted instances were not resolved to one eligible handle before approval, or approval proceeded without a choice.",
+          ...instances
+        ),
+        "7.2-6": decide(
+          source,
+          "Omitted instance_ids resolved to exact eligible handles, or an explicit owner choice was required.",
+          "Omitted instance_ids were not resolved to exact eligible handles before approval, or no choice was required.",
+          ...instances
+        ),
+        "AS-15b": bound(
+          "The final review is the artifact and the retained copy, and a stale revision was refused.",
+          "The final review differed from its artifact or retained copy, or a stale revision was accepted.",
+          sameStreams,
+          revisionRefused
+        ),
+        "7.2-15": bound(
+          "The approval binds to the reviewed revision and the display text.",
+          "The approval did not bind to the reviewed revision and display text.",
+          sameStreams,
+          revisionRefused
+        ),
+        "AS-15c": decide(
+          source,
+          "A stale revision and lost eligibility were both refused.",
+          "A stale approval was not refused after the reviewed revision or eligibility changed.",
+          revisionRefused,
+          eligibilityRefused
+        ),
+        "7.2-17": decide(
+          source,
+          "Approval after the revision or eligibility went stale was rejected.",
+          "Approval after the revision or eligibility went stale was not rejected.",
+          revisionRefused,
+          eligibilityRefused
+        ),
+        "6.16-11": decide(
+          source,
+          "The final review includes the retention.",
+          "The final review omitted or changed the retention.",
+          fromShown((terms) => isDeepStrictEqual(terms.retention, RETENTION))
+        ),
+        "6.16-21": decide(
+          source,
+          "The final review includes the grant expiry.",
+          "The final review omitted or changed the grant expiry.",
+          fromShown((terms) => terms.expiresAt === expiration)
+        ),
+        "7.2-8": decide(
+          source,
+          "The review and artifact carry the exact purpose code and description.",
+          "The review or artifact did not carry the exact purpose code and description.",
+          fromArtifact(
+            (terms) =>
+              terms.purposeDescription === PURPOSE_DESCRIPTION &&
+              artifact?.purposeCode === PURPOSE_CODE &&
+              artifact.purposeDescription === PURPOSE_DESCRIPTION
+          )
+        ),
+      },
+    };
   }),
 
   perRecordCase(["AS-16a", "AS-16b", "7-1381-4"], "retained-declaration-through-issuance", async (family) => {

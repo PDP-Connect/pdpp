@@ -998,8 +998,12 @@ test("AS-13c uses the issued credential on the companion resource boundary", asy
   assert.equal(pass.outcome, "pass", JSON.stringify(pass));
   const fail = await evaluate(broken);
   assert.equal(fail.outcome, "fail", JSON.stringify(fail));
-  const sibling = await runFamilyCase(adjacent, { families: { authorization: broken } });
-  assert.equal(sibling.outcome, "pass", JSON.stringify(sibling));
+  // AS-13a states each record's own outcome, so the sibling is read per record.
+  const siblings = await runFamilyAssertions(adjacent, { families: { authorization: broken } });
+  assert.ok(
+    siblings.every(({ outcome }) => outcome === "pass"),
+    JSON.stringify(siblings)
+  );
   const { openClientView: _view, ...withoutPeer } = clean;
   const missing = await evaluate(withoutPeer);
   assert.equal(missing.outcome, "not-verified");

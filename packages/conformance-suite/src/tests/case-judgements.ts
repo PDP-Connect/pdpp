@@ -126,14 +126,12 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "AS-34d":
       "needs adapter evidence of display text an earlier consent step showed (its text and language), to compare with the final re-display and the retained consent evidence; a client-side grant cannot show what an earlier step displayed",
   },
-  "AS-52a/authorization-family-owner-independent-entry-points": ALL,
   "6.12-29/authorization-family-equivalent-refusal-transcripts": ALL,
   // AS-3a, AS-16a and AS-31a state each cited record's own outcome in their case (verdict "per-record"),
   // so the grant-shape records they decide need no entry here.
   "AS-57a/authorization-family-matched-private-selection-variants": ALL,
   // AS-11a and AS-24a state each cited record's own outcome in their case (verdict "per-record"), so the grant
   // records they decide (7-1403-4, 7-1403-5, 7-1376-4) carry no entry here; an entry would force every-record.
-  "AS-13a/authorization-family-resolved-views-and-frozen-sort": ALL,
   "AS-15a/authorization-family-exact-review-and-stale-approval": ALL,
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": {
     "AS-28b":
@@ -176,7 +174,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "AS-48c":
       "needs the operator's record of the socket destination for each connection, with the address validated immediately before it; the client wire cannot show which address the connection used",
   },
-  "AS-50a/authorization-family-hosted-identity-and-policy": ALL,
   // Held-data cases: each is one scripted scenario whose oracle states every cited cell item together.
   "4.11-3/accepts-redacted-reference-in-place": ALL,
   // Legacy client bindings that also cite a Core Section 4, 7 or 8 record or a Section 9 client cell.
@@ -266,7 +263,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "a comparison of the whole HTTP contract served under PDPP-Version 0.1 with Core 0.1; the alias probes show only that other identifiers do not select 0.1",
   },
   "RS-16a/metadata-names-issuer-and-query-base": ALL,
-  "RS-22c/absent-or-invalid-time-excluded-everywhere": ALL,
   // One time-bounded read per probe decides both the inclusive lower bound and the exclusive upper bound.
   "RS-22a/time-bounds-follow-the-frozen-type": ALL,
   "RS-26a/withheld-members-are-absent": ALL,
@@ -361,6 +357,14 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
  * its outcomes and stays Not verified, so no unjudged reason is needed for it.
  */
 const PER_RECORD_CASES: ReadonlySet<string> = new Set([
+  // What the reads exclude (RS-22c, RS-22b) and that a valid record is still served (RS-22a) are separate observations.
+  "RS-22c/absent-or-invalid-time-excluded-everywhere",
+  // Accepting the valid identity (AS-50a, 6.R1023-1) and keeping identity refusal apart from policy denial (AS-50b) are separate observations.
+  "AS-50a/authorization-family-hosted-identity-and-policy",
+  // Entry matching, callback binding and the noninteractive responses are separate observations of AS-52a to AS-52c.
+  "AS-52a/authorization-family-owner-independent-entry-points",
+  // Each record is decided by the facts of the issued view and field-list grants that it names: sort field, floor, fields.
+  "AS-13a/authorization-family-resolved-views-and-frozen-sort",
   "AS-7a/authorization-family-attributed-claims-and-requester-display",
   "AS-34a/authorization-family-localized-display-binding",
   // Canonical and literal resource keys: AS-11a and AS-11c share one refusal verdict; 4.6-7a is decided by the issued keys alone.

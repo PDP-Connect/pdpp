@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
 import type { Answer } from "./fixtures/edit-proxy.ts";
 import { beginsSync, behind, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
@@ -73,8 +73,13 @@ test("RS-22c does not take an inert 200 for the control that a valid record is r
           : undefined,
     },
     async (family) => {
-      const result = await runFamilyCase(byId("RS-22c"), { families: { resources: family } });
-      assert.equal(result.outcome, "fail", JSON.stringify(result));
+      const results = await runFamilyAssertions(byId("RS-22c"), { families: { resources: family } });
+      const outcomeOf = (id: string) => results.find(({ caseId }) => caseId.endsWith(`@${id}`))?.outcome;
+      // The valid record that was not served fails the comparison record; the exclusions it could not be set beside
+      // are left Not verified, never passed on a refusal alone.
+      assert.equal(outcomeOf("RS-22a"), "fail", JSON.stringify(results));
+      assert.equal(outcomeOf("RS-22c"), "not-verified", JSON.stringify(results));
+      assert.equal(outcomeOf("RS-22b"), "not-verified", JSON.stringify(results));
     }
   );
 });

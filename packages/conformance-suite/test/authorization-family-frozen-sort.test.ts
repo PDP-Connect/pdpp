@@ -149,3 +149,30 @@ test("an access token without a Core grant cannot decide fields, floors or sort"
   };
   assertAll(await outcomes(legacy), "not-verified");
 });
+
+const failing = (found: Record<string, string>) => RECORDS.filter((id) => found[id] === "fail");
+
+test("a view grant without sort_field fails only the sort records, not the floor, fields or presence records", async () => {
+  const stand = createAuthorizationStandIn();
+  stand.fault("AS-13a");
+  assert.deepEqual(failing(await outcomes(stand)), ["AS-13b", "5.3-4", "7-1401-4"]);
+});
+
+// AS-13a also judges the stored `fields` and `required_fields` of a resolved view, so it shares those two faults.
+test("a grant whose fields leave out the floor fails only the inclusion records and the view's own stored fields", async () => {
+  const family = rewritingGrants((row) =>
+    Array.isArray(row.fields) ? { ...row, fields: row.fields.filter((field) => field !== FIXTURE.floor) } : row
+  );
+  const found = await outcomes(family);
+  assert.deepEqual(failing(found), ["AS-13a", "7-1399-5", "7-1400-5", "6.11-7"]);
+});
+
+test("a grant whose required_fields differ from the floor fails only the floor-stored records and AS-13a", async () => {
+  const family = rewritingGrants((row) => ({ ...row, required_fields: [FIXTURE.minimum] }));
+  assert.deepEqual(failing(await outcomes(family)), ["AS-13a", "7-1400-4", "6.11-8", "8.3-9"]);
+});
+
+test("a grant that keeps its view name fails only the view-resolution record", async () => {
+  const family = rewritingGrants((row) => ({ ...row, view: "chronological" }));
+  assert.deepEqual(failing(await outcomes(family)), ["AS-13a"]);
+});
