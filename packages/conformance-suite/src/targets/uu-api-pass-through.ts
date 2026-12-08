@@ -235,14 +235,19 @@ export function createUuPassThrough(
   app: ReturnType<typeof createUuAppClient>,
   context: UuIssuerContext,
   {
+    atIssuer,
     authorizeGrant,
     completeRecovery,
     connectionForGrant,
     entry,
     reapproveNarrower,
-  }: Pick<UuAccountCase, "authorizeGrant" | "completeRecovery" | "connectionForGrant" | "entry" | "reapproveNarrower">
+  }: Pick<
+    UuAccountCase,
+    "atIssuer" | "authorizeGrant" | "completeRecovery" | "connectionForGrant" | "entry" | "reapproveNarrower"
+  >
 ) {
   const { issuer } = context;
+  const seededConnections = new Map<string, UuGrantConnection>();
   const seedAnother = async (retentionMaxDuration?: unknown): Promise<SeededGrant> => {
     const issued = await issueGrantAtPeer(issuer, entry?.registration.redirectUri, entry?.registration.clientId);
     const seed = grantSeed(
@@ -257,11 +262,16 @@ export function createUuPassThrough(
       encryptUuApiToken(issued.accessToken, environment.encryptionKey),
       issued.refreshToken === undefined ? undefined : encryptUuApiToken(issued.refreshToken, environment.encryptionKey)
     );
-    return { ...stored, controls: issued.controls, grantId: issued.grantId };
+    const grant = { ...stored, controls: issued.controls, grantId: issued.grantId };
+    seededConnections.set(grant.grantId, grant);
+    return grant;
   };
   let connection: Promise<SeededGrant> | undefined;
   const seeded = () => {
-    connection ??= seedAnother();
+    connection ??= seedAnother().catch((error: unknown) => {
+      connection = undefined;
+      throw error;
+    });
     return connection;
   };
   const readThrough = async (
@@ -397,14 +407,11 @@ export function createUuPassThrough(
   } satisfies HeldDataPassThrough;
   async function requestLifecycleRecovery(grantId: string): Promise<ClientActionResult> {
     const live = connectionForGrant(grantId);
-    if (live) {
-      return await postRecovery({ connectionId: live, grantId });
-    }
-    const grant = await connection;
-    if (grant?.grantId !== grantId) {
+    const grant = live ?? seededConnections.get(grantId);
+    if (!grant) {
       throw new PreconditionFailed("The UU connection returned for the grant being recovered.");
     }
-    return await postRecovery(grant);
+    return await atIssuer(live?.issuer ?? issuer, () => postRecovery(grant));
   }
 
   return {

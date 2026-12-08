@@ -7,6 +7,7 @@ import { startClientFixture } from "../harness/client-adapter.ts";
 import type { ClientFixtureSource } from "../harness/client-selection.ts";
 import { DEFAULT_SOURCES } from "../harness/client-selection.ts";
 import type { HeldDataClientOptions } from "../harness/families/held-data.ts";
+import type { AccountPeer } from "./uu-account-peer.ts";
 import type {
   AccountAuthorizer,
   AccountAuthorizerInput,
@@ -38,11 +39,41 @@ export function fixtureSources(declaration: ClientFixtureSource): readonly Clien
   return [...DEFAULT_SOURCES.filter(({ id }) => id !== declaration.id), merged];
 }
 
+// The runner awaits each case and its cleanup. Reserve the peer before any catalog probe or binding change.
+const openPeers = new WeakSet<AccountPeer>();
+
 /** One case's Account routing, owner approval, and connection provenance. */
 export async function openUuAccountCase(
   environment: UuApiEnvironment,
   account: AccountAuthorizer | undefined,
   testSources: readonly TestCatalogSource[],
+  peerClock?: HeldDataClientOptions["peerClock"]
+) {
+  const peer = account ? environment.accountPeer : undefined;
+  if (peer && openPeers.has(peer)) {
+    throw new Error("A UU Account case is already open on this peer.");
+  }
+  if (peer) {
+    openPeers.add(peer);
+  }
+  const release = () => {
+    if (peer) {
+      openPeers.delete(peer);
+    }
+  };
+  try {
+    return await startAccountCase(environment, account, testSources, release, peerClock);
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+async function startAccountCase(
+  environment: UuApiEnvironment,
+  account: AccountAuthorizer | undefined,
+  testSources: readonly TestCatalogSource[],
+  release: () => void,
   peerClock?: HeldDataClientOptions["peerClock"]
 ) {
   const { accountPeer } = environment;
@@ -76,12 +107,22 @@ export async function openUuAccountCase(
     { ...(sources && { sources }), ...(peerClock && { clock: peerClock }) }
   );
   const bindingClientId = environment.loadRegistration ? entry?.registration.clientId : undefined;
+  let exchangeActive = false;
+  let closing: Promise<void> | undefined;
   const fixture = account
     ? {
         ...realFixture,
         close: async () => {
-          accountPeer?.detach(bindingClientId);
-          await realFixture.close();
+          if (exchangeActive) {
+            throw new Error("Cannot close a UU Account case during an exchange.");
+          }
+          closing ??= Promise.resolve()
+            .then(() => {
+              accountPeer?.detach(bindingClientId);
+              return realFixture.close();
+            })
+            .finally(release);
+          await closing;
         },
       }
     : realFixture;
@@ -98,16 +139,27 @@ export async function openUuAccountCase(
     });
   }
 
-  // UU's PAR carries its app identity. Supply the chosen issuer to the peer for that exchange.
+  // UU's PAR names the app, so requests for distinct issuers share the same peer binding.
+  // The runner's exchanges are sequential, including those using the case's default issuer.
   async function atIssuer<T>(issuer: string, exchange: () => Promise<T>): Promise<T> {
-    if (issuer === context.issuer) {
-      return await exchange();
+    if (closing) {
+      throw new Error("Cannot start a UU Account exchange after case cleanup begins.");
     }
-    attach(issuer);
+    if (exchangeActive) {
+      throw new Error("A UU Account exchange is already in progress for this case.");
+    }
+    exchangeActive = true;
+    const alternate = issuer !== context.issuer;
     try {
+      if (alternate) {
+        attach(issuer);
+      }
       return await exchange();
     } finally {
-      attach(context.issuer);
+      exchangeActive = false;
+      if (alternate) {
+        attach(context.issuer);
+      }
     }
   }
 
@@ -125,8 +177,8 @@ export async function openUuAccountCase(
     if (!(account && accountPeer)) {
       throw new PreconditionFailed(NO_AUTHORIZE);
     }
-    const first = accountPeer.recoveries().length;
     return await atIssuer(issuer, async () => {
+      const first = accountPeer.recoveries().length;
       const posted = await postRecovery();
       const pushed = accountPeer.recoveries().at(first);
       if (!(posted.ok && pushed)) {
@@ -136,14 +188,34 @@ export async function openUuAccountCase(
     });
   }
 
-  /** Open a real UU connection, then associate it with the grant the AS independently issued. */
-  const authorizeGrant = async (
+  const appConnections = new Map<string, UuGrantConnection & { readonly issuer: string }>();
+
+  /** Record only grants independently observed at the issuer during this successful UU exchange. */
+  async function authorizeWithFixture(
     { fixture: grantFixture, issuer }: UuIssuerContext,
+    selections: readonly ClientSelection[]
+  ) {
+    if (!account) {
+      throw new PreconditionFailed(NO_AUTHORIZE);
+    }
+    return await atIssuer(issuer, async () => {
+      const first = grantFixture.issuedAuthorizations().length;
+      const result = await account.authorizeMany(selections);
+      const issued = grantFixture.issuedAuthorizations().slice(first);
+      if (result.ok && result.connectionId) {
+        for (const { grant } of issued) {
+          appConnections.set(grant.grant_id, { connectionId: result.connectionId, grantId: grant.grant_id, issuer });
+        }
+      }
+      return { issued, result };
+    });
+  }
+
+  const authorizeGrant = async (
+    grantContext: UuIssuerContext,
     selection: ClientSelection
   ): Promise<UuGrantConnection | undefined> => {
-    const first = grantFixture.issuedAuthorizations().length;
-    const result = await authorizeAt(issuer, selection);
-    const issued = grantFixture.issuedAuthorizations().slice(first);
+    const { issued, result } = await authorizeWithFixture(grantContext, [selection]);
     if (!(result.ok && result.connectionId) || issued.length !== 1 || !issued[0]) {
       return;
     }
@@ -227,20 +299,14 @@ export async function openUuAccountCase(
       throw new PreconditionFailed("Two fixture sources in UU's test catalog.");
     }
     const [first, second] = authorizationResultSources;
-    return await account.authorizeMany([
+    const { result } = await authorizeWithFixture(context, [
       first.selection,
       { ...second.selection, streams: [{ fields: ["id"], name: "second_stream" }] },
     ]);
+    return result;
   };
-  const appConnections = new Map<string, string>();
   const authorize = async (selection: ClientSelection): Promise<ClientActionResult> => {
-    const first = context.fixture.issuedAuthorizations().length;
-    const result = await authorizeAt(context.issuer, selection);
-    if (result.ok && result.connectionId) {
-      for (const { grant } of context.fixture.issuedAuthorizations().slice(first)) {
-        appConnections.set(grant.grant_id, result.connectionId);
-      }
-    }
+    const { result } = await authorizeWithFixture(context, [selection]);
     return result;
   };
   async function registerSeparateApp(other: {
@@ -254,27 +320,30 @@ export async function openUuAccountCase(
     if (registration.clientId === entry.registration.clientId) {
       throw new PreconditionFailed("A distinct client metadata identity for the second UU app.");
     }
-    const isolated = await startClientFixture(undefined, registration, undefined, undefined, { sources });
-    accountPeer.attach({ clientId: registration.clientId, fixtureUrl: isolated.url });
-    try {
-      const authorizer = createAccountAuthorizer({
-        appKey: other.appKey,
-        baseUrl: environment.baseUrl,
-        loadRegistration: () => Promise.resolve(registration),
-        peer: accountPeer,
-        ...(environment.sharedCatalog ? { shared: environment.sharedCatalog } : {}),
-        testSources,
-      });
-      const result = await authorizer.authorize(entry.selection);
-      if (!(result.ok && isolated.issuedAuthorizations().length === 1)) {
-        throw new PreconditionFailed("A successful grant approval through the second UU app's own client identity.");
+    await atIssuer(context.issuer, async () => {
+      const isolated = await startClientFixture(undefined, registration, undefined, undefined, { sources });
+      accountPeer.attach({ clientId: registration.clientId, fixtureUrl: isolated.url });
+      try {
+        const authorizer = createAccountAuthorizer({
+          appKey: other.appKey,
+          baseUrl: environment.baseUrl,
+          loadRegistration: () => Promise.resolve(registration),
+          peer: accountPeer,
+          ...(environment.sharedCatalog ? { shared: environment.sharedCatalog } : {}),
+          testSources,
+        });
+        const result = await authorizer.authorize(entry.selection);
+        if (!(result.ok && isolated.issuedAuthorizations().length === 1)) {
+          throw new PreconditionFailed("A successful grant approval through the second UU app's own client identity.");
+        }
+      } finally {
+        accountPeer.detach(registration.clientId);
+        await isolated.close();
       }
-    } finally {
-      accountPeer.detach(registration.clientId);
-      await isolated.close();
-    }
+    });
   }
   return {
+    atIssuer,
     authorizationResultSources,
     authorize,
     authorizeAt,

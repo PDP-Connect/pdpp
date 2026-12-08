@@ -189,6 +189,68 @@ test("a record read goes through UU API's connection route with the app key, poi
   }
 });
 
+test("a rejected seed is retried, and concurrent reads share the successful retry", async (t) => {
+  const uu = await fakeUu(() => ({ body: { has_more: false, records: [] }, status: 200 }));
+  t.after(uu.close);
+  let seeds = 0;
+  const adapter = createUuApiAdapter({
+    appKey: "fixture",
+    baseUrl: uu.baseUrl,
+    commit: "fixture",
+    encryptionKey: KEY,
+    seedGrant: () => {
+      seeds += 1;
+      return seeds === 1
+        ? Promise.reject(new Error("Temporary seed failure"))
+        : Promise.resolve({ connectionId: "conn_1" });
+    },
+  });
+  const client = await adapter.families?.heldData?.openClient();
+  assert.ok(client);
+  t.after(() => client.fixture.close());
+
+  await assert.rejects(client.readPage("fixture_stream"), { message: "Temporary seed failure" });
+  const reads = await Promise.all([client.readPage("fixture_stream"), client.readPage("fixture_stream")]);
+  assert.ok(reads.every(({ ok }) => ok));
+  assert.equal(seeds, 2);
+});
+
+for (const firstCapture of ["unavailable", "rejected"] as const) {
+  test(`a lifecycle capture retries after a ${firstCapture} result and shares the completed trace`, async (t) => {
+    const { adapter, family, seeds, uu } = await open(() => ({ body: {}, status: 200 }));
+    t.after(uu.close);
+    assert.ok(adapter.lifecycleWireTrace);
+    const { openClient } = family;
+    let attempts = 0;
+    t.mock.method(family, "openClient", async () => {
+      const client = await openClient();
+      attempts += 1;
+      if (attempts !== 1) {
+        return client;
+      }
+      return {
+        ...client,
+        lifecycleWireTrace:
+          firstCapture === "unavailable"
+            ? () => Promise.resolve(null)
+            : () => Promise.reject(new PreconditionFailed("Temporary capture failure")),
+      };
+    });
+
+    if (firstCapture === "unavailable") {
+      assert.equal(await adapter.lifecycleWireTrace(), null);
+    } else {
+      await assert.rejects(adapter.lifecycleWireTrace(), PreconditionFailed);
+    }
+    const [trace, shared] = await Promise.all([adapter.lifecycleWireTrace(), adapter.lifecycleWireTrace()]);
+    assert.ok(trace?.configuration);
+    assert.equal(shared, trace);
+    assert.equal(await adapter.lifecycleWireTrace(), trace);
+    assert.equal(attempts, 2);
+    assert.equal(seeds.length, 1);
+  });
+}
+
 test("record pages expose observed identities so the seeded-read case can require its known row", async () => {
   const { family, uu } = await open(() => ({ status: 200, body: { records: [{ id: "unrelated" }], has_more: false } }));
   const client = await family.openClient();
