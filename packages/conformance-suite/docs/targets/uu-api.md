@@ -194,6 +194,8 @@ so the required-field decision is judged on what UU API stored.
 
 ## Run from a fresh clone
 
+On macOS, or without systemd, bubblewrap and PostgreSQL 18, use [Run in a container](#run-in-a-container-macos-or-any-host-with-docker) instead.
+
 Use a Linux host with Bash 5, Git, curl, the PostgreSQL 18 `psql` client,
 and the prerequisites in [the vendored sandbox's README](../../../../scripts/test-sandbox/README.md).
 PDPP pins Node 24.19.0 in `.nvmrc` and pnpm 12.6.0 in `package.json`.
@@ -241,3 +243,52 @@ the recorded exit code, and scan for credentials, local paths and unintended
 private evidence before sharing. Keep `migrate.log`, `uu-api.log` and
 `sandbox-receipt.json` private. The release owner and designated reviewer check
 unverified duties and the audience before approving a public report.
+
+## Run in a container (macOS, or any host with Docker)
+
+The bare-host path above needs Linux with systemd, bubblewrap and PostgreSQL 18.
+On macOS, or on Linux without those, run the same assessment in a container.
+You need Git and Docker Desktop, OrbStack or Docker Engine, running. The image
+is `linux/amd64` and `linux/arm64`; Apple Silicon builds and runs the `arm64`
+image natively.
+
+```sh
+git clone --branch lane/uu-final-1208 https://github.com/PDP-Connect/pdpp.git pdpp
+pdpp/packages/conformance-suite/scripts/uu-api-container.sh \
+  --uu-checkout /absolute/path/to/uu-api --out /absolute/path/to/empty/out
+```
+
+The checkout must be clean and `--out` must be empty, as on a bare host. The
+exit code is the assessment's (0, 1, 2, 64 or 70). `pnpm` is not involved, so
+exit 2 stays 2. The wrapper builds the image from `git archive HEAD` of the
+suite checkout (committed files only; the first build takes a few minutes),
+clones your commit into a temporary folder, and runs two containers. The
+assessment, its reports and its provenance file are the same as on a bare
+host, and the provenance file is written by the same script.
+
+| Step | Network | What runs |
+|---|---|---|
+| prepare | on | copies your clone into a Docker volume and runs `pnpm install --frozen-lockfile` with the pnpm version your `package.json` declares |
+| assess | off | `scripts/uu-api-target.sh run` in container mode: throwaway PostgreSQL 18, UU API under `next dev`, the suite, the reports |
+
+How each protection `test-sandbox` gives a bare-host run is met:
+
+| On a bare host | In the container |
+|---|---|
+| No network (`bwrap --unshare-net`) | `docker run --network none`. `scripts/uu-api-container-confine.sh` also refuses to start when any interface other than loopback exists or an outbound connection succeeds, so the image cannot be started by hand with a network and still assess. |
+| CPU, memory and process limits (`systemd-run` cgroup scope: 400% CPU, 16 GB, 4096 tasks) | `--cpus 4 --memory 16g --memory-swap 16g --pids-limit 4096` (`--cpus` is the Docker VM's CPU count when that is below 4). A Docker VM with less memory caps the run lower; give it at least 6 GB (the run peaked near 3.7 GB). |
+| Cleanup of every descendant (cgroup scope) | `--rm --init`: the container's processes end with it. |
+| Timeout 1500 s | `timeout` in the confine script (`--timeout` on the wrapper changes it); 124 becomes exit 70, never a report. |
+| Private `/tmp`, scratch (`bwrap --tmpfs /tmp`) | `--read-only` root filesystem and a `--tmpfs /tmp` that dies with the container. |
+| Throwaway PostgreSQL 18 (`--pg 18`) | The confine script starts one in the container's `/tmp`, on loopback, the same settings. |
+| Scrubbed environment (`env -i`) | A container sees none of your environment. Only `UU_ACCOUNT_DATA_ACCESS_CHECK` and the timeout are passed. |
+| Your checkout is not modified | Stronger: the checkout is never mounted. A clone of your commit is mounted read-only into the prepare step, and `next dev` writes only inside the Docker volume. |
+| Host-wide run slot (`flock`) | None. It limits how many sandboxed runs a shared host starts at once; one container is one run. |
+| (not on a bare host) | `--cap-drop ALL --security-opt no-new-privileges`, and a non-root user. |
+
+Not replaced: the bare-host sandbox writes a JSON receipt of its limits; the
+container path does not. `docker inspect` of a run shows the limits while it runs.
+
+`--platform linux/arm64` (or `linux/amd64`) builds and runs the other
+architecture under emulation if your Docker supports it; emulated runs are slow.
+The provenance file records the suite and UU API commits, not the architecture.
