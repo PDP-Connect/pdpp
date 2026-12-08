@@ -250,8 +250,17 @@ function declaredInapplicableView({ record, declaredInapplicability }: RecordAss
 }
 
 /** A planned duty no case judged: it has no assertion to list, so the record names what is missing. */
-function gapView({ record, basis, cause, missingInputs, blockedBy, requiredStatement }: RecordAssessment) {
+function gapView(
+  { record, basis, cause, missingInputs, blockedBy, requiredStatement, reason }: RecordAssessment,
+  attestation?: string
+) {
   return {
+    ...(basis === "signed-statement" && reason !== undefined && {
+      statementSlot: {
+        reason: assessmentText(reason),
+        label: attestation ?? "Needs the implementer's signed statement",
+      },
+    }),
     requiredStatement: requiredStatement === undefined ? undefined : assessmentText(requiredStatement),
     requirementId: assessmentText(record.id),
     coreLine: record.coreLine,
@@ -266,6 +275,12 @@ function gapView({ record, basis, cause, missingInputs, blockedBy, requiredState
 export function assessmentView(report: AssessmentReport) {
   const required = report.records.filter(({ record }) => isRequiredLevel(record.level));
   const byCase = new Map(report.records.flatMap((row) => row.caseIds.map((id) => [id, row] as const)));
+  const attestedSlots = new Map(
+    (report.slots ?? [])
+      .filter(({ caseId }) => caseId.startsWith("statement-slot:"))
+      .map(({ requirementId, label }) => [requirementId, label])
+  );
+  const gap = (row: RecordAssessment) => gapView(row, attestedSlots.get(row.record.id));
   const finding = (assertion: AssessedAssertion) => assertionView(assertion, byCase.get(assertion.caseId));
   const roles = [...new Set(required.map(({ record }) => record.role))].map((role) => {
     const records = required.filter((entry) => entry.record.role === role);
@@ -290,7 +305,7 @@ export function assessmentView(report: AssessmentReport) {
         ).size,
       },
       assertions: report.required.filter(({ requirement }) => requirement.role === role).map(finding),
-      gaps: records.filter(({ basis, outcome }) => basis !== "cases" && outcome === "not-verified").map(gapView),
+      gaps: records.filter(({ basis, outcome }) => basis !== "cases" && outcome === "not-verified").map(gap),
       notTested: records.filter(({ outcome }) => outcome === "not-tested").map(notTestedView),
       otherParty: report.records
         .filter(({ outcome, record }) => record.role === role && outcome === "other-party")
@@ -403,11 +418,11 @@ export function assessmentView(report: AssessmentReport) {
           basis !== "cases" &&
           outcome === "not-verified"
       )
-      .map(gapView),
+      .map(gap),
     may: report.may.map(finding),
     mayGaps: report.records
       .filter(({ record, basis, outcome }) => record.level === "may" && basis !== "cases" && outcome === "not-verified")
-      .map(gapView),
+      .map(gap),
     optional: report.records.filter(({ outcome }) => outcome === "optional").map(optionalView),
     screened: report.slots !== undefined,
     signedStatements: report.signedStatements.map((s) => ({

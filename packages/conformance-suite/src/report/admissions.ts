@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { ClauseRole } from "../requirements/catalog.ts";
 import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
 import { inapplicabilityProblem } from "../requirements/declared-outcomes.ts";
+import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
 import type { AttestationContext, AttestedStatement } from "./attestation.ts";
 import { screenAttestations, statementSha256, subjectSha256 } from "./attestation.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
@@ -619,6 +620,16 @@ export function assessAdmissions(
           )
         );
       }
+      // Advisory slots can remain open without becoming Registered prerequisites.
+      const advisoryPending = entries.flatMap((entry) => {
+        const { id } = entry.record;
+        if (entry.kind !== "statement-slot" || isRequired(entry) || sourceDeclarationSlotReason(id) === undefined) {
+          return [];
+        }
+        const row = report.records.find(({ record }) => record.id === id);
+        return row && standing(entry, row, byCase, screened.covered) === "pending-statement" ? [id] : [];
+      });
+      const pendingStatements = [...required.pendingStatements, ...advisoryPending];
       registered.push(...roleBlockers(role, report, intake));
       const verified = [...registered, ...verifiedBlockers(role, intake)];
       const eligibleForRecommendation = verified.length === 0;
@@ -628,6 +639,7 @@ export function assessAdmissions(
       return {
         role,
         otherPartyRecords: required.otherParty,
+        ...(role === "source-declaration" && pendingStatements.length > 0 && { pendingStatements }),
         registered: { eligible: registered.length === 0, blockers: registered },
         verified: {
           eligible: false,
