@@ -11,7 +11,7 @@ import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 const subject = { id: "fake adapter", version: "0", limits: [] };
 const AS = "authorization-server" as const;
 const CORE_LINE_1382 = /NOT TESTED DIRECTLY · 7-1382-4 · Core line 1382/u;
-const SINGLE_NOT_TESTED = /not tested 1,/u;
+const NOT_TESTED_COUNT = /not tested 2,/u;
 const REQUIRED_KEYWORD_FAILURE = /states a requirement/u;
 const ASSERTED_BY_CASE = /asserted by a case/u;
 const UNKNOWN_RECORD = /names no Core record/u;
@@ -48,8 +48,9 @@ test("a listed record gets its own kind with its reason, never Pass or Fail, and
 
   const report = assessPlan({ subject, plan, results: [] });
   const withoutTable = assessPlan({ subject, plan: without, results: [] });
-  assert.equal(report.counts.notTested, 1);
-  assert.equal(report.counts.notVerified.suite, withoutTable.counts.notVerified.suite - 1);
+  // 7-1382-4 and P3-5 are the two listed records the authorization-server plan carries.
+  assert.equal(report.counts.notTested, 2);
+  assert.equal(report.counts.notVerified.suite, withoutTable.counts.notVerified.suite - 2);
   assert.equal(report.counts.pass + report.counts.fail, 0);
   const row = report.records.find(({ record }) => record.id === "7-1382-4");
   assert.equal(row?.outcome, "not-tested");
@@ -83,7 +84,7 @@ test("the report text shows the reason for a not-tested record", () => {
   const reason = NOT_TESTED_DIRECTLY.find(({ id }) => id === "7-1382-4")?.reason ?? "";
   assert.match(text, CORE_LINE_1382);
   assert.ok(text.includes(`  Reason: ${reason}`));
-  assert.match(text, SINGLE_NOT_TESTED);
+  assert.match(text, NOT_TESTED_COUNT);
 });
 
 test("a negated requirement word passes only for a stated absence, and any other word still states a duty", () => {

@@ -133,7 +133,7 @@ test("an assessment against a fake adapter with only the token family has no unl
   const report = assessPlan({ subject, plan, results });
   assert.ok(
     report.records.every(({ outcome }) =>
-      ["pass", "fail", "not-applicable", "not-tested", "optional", "not-verified"].includes(outcome)
+      ["pass", "fail", "not-applicable", "not-tested", "optional", "other-party", "not-verified"].includes(outcome)
     )
   );
   // A Core record that states no duty of its own is reported Not tested with its reason (never as a result a
@@ -152,6 +152,7 @@ test("an assessment against a fake adapter with only the token family has no unl
       counts.notApplicable +
       counts.notTested +
       counts.optional +
+      counts.otherParty +
       counts.notVerified.suite +
       counts.notVerified.target,
     counts.inScope

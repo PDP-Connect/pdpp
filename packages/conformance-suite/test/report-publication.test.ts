@@ -177,13 +177,13 @@ const context = (overrides: Partial<AttestationContext> = {}): AttestationContex
   ...overrides,
 });
 
-const planFor = (roles: readonly ClauseRole[]) => buildAssessmentPlan({ roles });
+const planFor = (roles: readonly ClauseRole[]) => buildAssessmentPlan({ roles, artifacts: ["source-declaration"] });
 const assess = (plan: AssessmentPlan) =>
   assessPlan({ subject: { id: "operator-app", version: "1", limits: ["synthetic data"] }, plan, results: [] });
 
 describe("a statement is screened before the report shows it", () => {
-  // The client plan has no duty left without a case or a slot, so an unobserved duty comes from another role.
-  const plan = planFor(["client", "authorization-server"]);
+  // The client and server plans have no duty left without a case or a slot, so an unobserved duty comes from the source-declaration plan.
+  const plan = planFor(["client", "authorization-server", "source-declaration"]);
   const slot = plan.entries.find((entry) => entry.kind === "statement-slot");
   const uncased = plan.entries.find(
     (entry) => entry.kind === "gap" && entry.record.evidenceMethod !== "signed-statement"
@@ -256,8 +256,8 @@ describe("a statement is screened before the report shows it", () => {
 });
 
 describe("the rendered report names every unverified duty and why", () => {
-  // The client plan has no duty with no case, so the duty with no case comes from the authorization server.
-  const report = assess(planFor(["client", "authorization-server"]));
+  // The client and server plans have no duty with no case, so the duty with no case comes from the source-declaration plan.
+  const report = assess(planFor(["client", "authorization-server", "source-declaration"]));
   const text = renderAssessmentText(report);
 
   it("lists each in-scope duty with no case and says who must supply what is missing", () => {
