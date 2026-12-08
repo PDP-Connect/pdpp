@@ -30,7 +30,7 @@ const finitePositive = (value: unknown) => typeof value === "number" && Number.i
 
 function input<T>(value: T | undefined | null | false, name: string): T {
   if (value === undefined || value === null || value === false) {
-    throw new MissingFamilyInput(name);
+    throw new MissingFamilyInput(name, { owner: "target" });
   }
   return value;
 }
@@ -1266,7 +1266,7 @@ const hasInstruction = (answer: Readonly<Record<string, unknown>>) =>
 
 /** Stops the case at a duty only the named input can show; the run reads Not verified with that input. */
 function needsInput(missingInput: string): never {
-  throw new MissingFamilyInput(missingInput);
+  throw new MissingFamilyInput(missingInput, { owner: "suite" });
 }
 
 const confidentialDisposition = defineCase(

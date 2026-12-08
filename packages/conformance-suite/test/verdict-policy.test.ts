@@ -41,7 +41,7 @@ test("a decoded failure survives a later thrown missing input without leaking ac
       const observations = new Observation("Scoped synthetic fixture");
       observations.expectDecision({ decision: "decoded", matches: !broken }, "Correct", "Decoded mismatch");
       await Promise.resolve();
-      throw new MissingFamilyInput("Later independent control is unavailable");
+      throw new MissingFamilyInput("Later independent control is unavailable", { owner: "target" });
     },
   });
   const [failed, missing] = await Promise.all([

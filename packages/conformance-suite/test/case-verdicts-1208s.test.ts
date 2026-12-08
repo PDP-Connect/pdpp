@@ -730,9 +730,12 @@ test("a missing input's owner is typed: the suite's own gaps and per-record omis
     { families: { resources: {} } } as never
   );
   assert.equal(suite?.outcome === "not-verified" ? suite.cause : undefined, "suite");
-  const [target] = await runFamilyAssertions(throwing(new MissingFamilyInput("An adapter member")), {
-    families: { resources: {} },
-  } as never);
+  const [target] = await runFamilyAssertions(
+    throwing(new MissingFamilyInput("An adapter member", { owner: "target" })),
+    {
+      families: { resources: {} },
+    } as never
+  );
   assert.equal(target?.outcome === "not-verified" ? target.cause : undefined, "target");
   // A per-record legacy case that decided its run but gave a record no verdict has a suite defect.
   const plan = buildAssessmentPlan({ roles: ["client", "authorization-server", "resource-server"] });

@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { ResourceFailureKind, ResourceFailureProbe } from "../harness/families/resources.ts";
 import { describeResourceExchange, MIXED_EXISTING_FIELD, MIXED_INVENTED_FIELD } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { requestCore } from "../harness/http.ts";
+import { isNonDecision, requestCore } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
@@ -357,18 +357,31 @@ const identicalFields = storageCase(
   }
 );
 
-function unreachableCoreClientCondition(id: "8.L2421a" | "8.L2423a", slug: string, exclusion: string) {
+/**
+ * A condition a Core 0.1 client read cannot reach because Core refuses the request that would make it. The case sends
+ * that request with a client token. Only the target's own HTTP 400 `invalid_request` shows the condition absent. A
+ * target that answers otherwise leaves it reachable, and the suite makes no probe that reaches it.
+ */
+function refusedClientCondition(
+  id: "8.L2421a" | "8.L2423a",
+  slug: string,
+  query: Readonly<Record<string, string>>,
+  exclusion: string,
+  unreachedProbe: string
+) {
   return defineCase(slug, [id], async (family) => {
     const { streams, instances } = family.fixture.cast;
     const { token } = await grantOf(family, [
       { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
-    const reply = await requestCore(
-      family.queryBase,
-      `${family.queryBase}/streams/${encodeURIComponent(streams.primary)}/records`,
-      { token }
-    );
-    input(decodedListReply(reply), "A successful protected read confirming the Core HTTP 0.1 contract");
+    const path = `${family.queryBase}/streams/${encodeURIComponent(streams.primary)}/records`;
+    const control = await requestCore(family.queryBase, path, { token });
+    input(decodedListReply(control), "A successful protected read confirming the Core HTTP 0.1 contract");
+    const probe = await requestCore(family.queryBase, path, { token, query });
+    input(!isNonDecision(probe.status), `A decided reply to the client request ${Object.keys(query).join(", ")}`);
+    if (probe.status !== 400 || !matchesResourceError(probe, "invalid_request")) {
+      return { outcome: "not-verified", cause: "suite", missingInput: unreachedProbe };
+    }
     const { trigger } = requirementRecord(id);
     if (trigger.kind !== "core-condition") {
       throw new Error(`The error-table record ${id} must have an applicability condition.`);
@@ -377,7 +390,11 @@ function unreachableCoreClientCondition(id: "8.L2421a" | "8.L2423a", slug: strin
       outcome: "not-applicable",
       condition: { coreLine: trigger.coreLine, condition: trigger.condition },
       evidence: [
-        { source: "Core HTTP 0.1 protected read", observation: describeResourceExchange(reply) },
+        { source: "Core HTTP 0.1 protected read", observation: describeResourceExchange(control) },
+        {
+          source: `Core HTTP 0.1 client request ${Object.keys(query).join(", ")}`,
+          observation: describeResourceExchange(probe),
+        },
         { source: "Core 0.1", observation: exclusion },
       ],
     };
@@ -392,14 +409,18 @@ export const STORAGE_DECISION_CASES = [
   invalidTime,
   mixedFields,
   identicalFields,
-  unreachableCoreClientCondition(
+  refusedClientCondition(
     "8.L2421a",
     "no-client-expansion-under-core-0-1",
-    "Core lines 2224–2225 and 2239 reject client expansion before declaration lookup. Owner expansion carries no client grant."
+    { "expand[]": "folder" },
+    "Core lines 2224–2225 and 2239 reject client expansion before declaration lookup. Owner expansion carries no client grant.",
+    "A client expansion of a stream outside the grant. The target did not refuse the client's expand[] request with HTTP 400 invalid_request, so the suite's probe, which names no ungranted stream, does not show whether it served one."
   ),
-  unreachableCoreClientCondition(
+  refusedClientCondition(
     "8.L2423a",
     "no-client-predicate-under-core-0-1",
-    "Core lines 1967 and 2234 reject client predicate filters before any evaluation. Owner predicates have no client grant constraint."
+    { "filter[created_at][gte]": "2026-02-01T00:00:00Z" },
+    "Core lines 1967 and 2234 reject client predicate filters before any evaluation. Owner predicates have no client grant constraint.",
+    "A client request filter outside the grant's frozen time_constraint. The target did not refuse the client's filter[...] request with HTTP 400 invalid_request, so the suite's probe, which sends no filter outside a time_constraint, does not show whether it served one."
   ),
 ];

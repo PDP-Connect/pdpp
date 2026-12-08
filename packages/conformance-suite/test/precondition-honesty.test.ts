@@ -249,7 +249,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
 
   it("preserves a suite-authored family input when a case throws it directly", async () => {
     const result = await runCase(
-      throwing(new MissingFamilyInput("A family read after expiry")),
+      throwing(new MissingFamilyInput("A family read after expiry", { owner: "target" })),
       makeContext(new SelfTestAdapter(), [STREAM])
     );
     assert.equal(result.outcome, "not-verified");
@@ -296,7 +296,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
         { families }
       ),
       runFamilyCase(
-        familyCase(() => Promise.reject(new MissingFamilyInput("Seeded stream"))),
+        familyCase(() => Promise.reject(new MissingFamilyInput("Seeded stream", { owner: "target" }))),
         { families }
       ),
       runFamilyCase(

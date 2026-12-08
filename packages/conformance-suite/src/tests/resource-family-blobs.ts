@@ -249,7 +249,9 @@ const blobReadable = defineCase(
     observeHead(headSeen, head, known);
     const unheldUrl = (): string => {
       if (typeof blobId !== "string" || !url.includes(encodeURIComponent(blobId))) {
-        throw new MissingFamilyInput("The blob_id in the fetch_url path, to make an unknown one from");
+        throw new MissingFamilyInput("The blob_id in the fetch_url path, to make an unknown one from", {
+          owner: "target",
+        });
       }
       const missingBlob = new URL(url);
       missingBlob.pathname = missingBlob.pathname.replace(
@@ -508,27 +510,32 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
     clean("not-found error", absent);
     if (streams.status !== 200 || !dataOf(streams).some((row) => row.name === names.primary)) {
       throw new MissingFamilyInput(
-        `A decoded stream listing that names ${names.primary} (the listing returned ${streams.status})`
+        `A decoded stream listing that names ${names.primary} (the listing returned ${streams.status})`,
+        { owner: "target" }
       );
     }
     if (list.status !== 200 || !dataOf(list).some((row) => row.id === records.shared)) {
       throw new MissingFamilyInput(
-        `A successful record list of ${names.primary} that holds ${records.shared} (the list returned ${list.status})`
+        `A successful record list of ${names.primary} that holds ${records.shared} (the list returned ${list.status})`,
+        { owner: "target" }
       );
     }
     if (metadata.status !== 200 || object(metadata.json).name !== names.primary) {
       throw new MissingFamilyInput(
-        `A decoded stream metadata envelope for ${names.primary} (it returned ${metadata.status})`
+        `A decoded stream metadata envelope for ${names.primary} (it returned ${metadata.status})`,
+        { owner: "target" }
       );
     }
     if (detail.status !== 200 || object(object(detail.json).data).id !== records.shared) {
       throw new MissingFamilyInput(
-        `A decoded record envelope for ${records.shared} (the record detail returned ${detail.status})`
+        `A decoded record envelope for ${records.shared} (the record detail returned ${detail.status})`,
+        { owner: "target" }
       );
     }
     if (absent.status !== 404 || Object.keys(object(object(absent.json).error)).length === 0) {
       throw new MissingFamilyInput(
-        `A decoded not-found refusal for ${records.absent} (the read returned ${absent.status})`
+        `A decoded not-found refusal for ${records.absent} (the read returned ${absent.status})`,
+        { owner: "target" }
       );
     }
   });

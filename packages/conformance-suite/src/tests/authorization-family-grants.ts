@@ -496,13 +496,14 @@ async function exchangeGrant(
   if (result.response && !result.issued) {
     if (isNonDecision(result.response.status)) {
       throw new MissingFamilyInput(
-        `A protocol decision for the issued grant exchange (HTTP ${result.response.status})`
+        `A protocol decision for the issued grant exchange (HTTP ${result.response.status})`,
+        { owner: "target" }
       );
     }
     if (result.response.status === 400 && result.body.error === "invalid_grant") {
       return result;
     }
-    throw new MissingFamilyInput("Successful token exchange for the issued grant");
+    throw new MissingFamilyInput("Successful token exchange for the issued grant", { owner: "target" });
   }
   return result;
 }
@@ -939,7 +940,9 @@ export const AUTHORIZATION_GRANT_CASES = [
           "grant" in refusedBody ||
           "authorization_details" in refusedBody);
       if (!leaked && refused && isNonDecision(refused.status)) {
-        throw new MissingFamilyInput(`A protocol decision for proof-less redemption (HTTP ${refused.status})`);
+        throw new MissingFamilyInput(`A protocol decision for proof-less redemption (HTTP ${refused.status})`, {
+          owner: "target",
+        });
       }
       if (
         !(
@@ -947,7 +950,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           (refused && (refused.status === 400 || refused.status === 401) && typeof refusedBody.error === "string")
         )
       ) {
-        throw new MissingFamilyInput("A decoded OAuth refusal for proof-less redemption");
+        throw new MissingFamilyInput("A decoded OAuth refusal for proof-less redemption", { owner: "target" });
       }
       const { grant } = control;
       const front = control.query;
@@ -1310,7 +1313,9 @@ export const AUTHORIZATION_GRANT_CASES = [
       return observed(source, false, "", failure);
     }
     if (isNonDecision(wrongRevision.response.status) && wrongRevision.query?.get("error") !== "access_denied") {
-      throw new MissingFamilyInput(`A decision for stale approval (HTTP ${wrongRevision.response.status})`);
+      throw new MissingFamilyInput(`A decision for stale approval (HTTP ${wrongRevision.response.status})`, {
+        owner: "target",
+      });
     }
     if (wrongRevision.query?.get("error") !== "access_denied") {
       return observed(source, false, "", failure);
@@ -1328,7 +1333,8 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
     if (isNonDecision(noLongerEligible.response.status) && noLongerEligible.query?.get("error") !== "access_denied") {
       throw new MissingFamilyInput(
-        `A decision for approval after eligibility changed (HTTP ${noLongerEligible.response.status})`
+        `A decision for approval after eligibility changed (HTTP ${noLongerEligible.response.status})`,
+        { owner: "target" }
       );
     }
     await setEligibility("eligible");
@@ -1339,7 +1345,8 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
     if (isNonDecision(noChoice.response.status) && noChoice.query?.get("error") !== "access_denied") {
       throw new MissingFamilyInput(
-        `A decision for approval without an eligible choice (HTTP ${noChoice.response.status})`
+        `A decision for approval without an eligible choice (HTTP ${noChoice.response.status})`,
+        { owner: "target" }
       );
     }
     const instance = input(output.streams[0]?.instance_ids[0], "Previous review's eligible instance handle");
@@ -1588,7 +1595,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         }
         for (const result of [first, again, separate]) {
           if (result.response && !result.issued) {
-            throw new MissingFamilyInput("Successful token exchange for the issued grant");
+            throw new MissingFamilyInput("Successful token exchange for the issued grant", { owner: "target" });
           }
         }
         const token = input(text(first.body.access_token), "First client's OAuth access token");

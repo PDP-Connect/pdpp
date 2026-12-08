@@ -203,7 +203,7 @@ export const record = (value: unknown): Detail => object(value) ?? {};
 export async function discovery(family: AuthorizationFamily) {
   const response = await family.request(new Request(family.metadataUrl));
   if (response.status !== 200) {
-    throw new MissingFamilyInput("Authorization Server metadata response");
+    throw new MissingFamilyInput("Authorization Server metadata response", { owner: "target" });
   }
   return record(await response.json());
 }
@@ -213,7 +213,7 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
   function endpoint(name: string) {
     const address = metadata[name];
     if (typeof address !== "string") {
-      throw new MissingFamilyInput(`RFC 8414 ${name}`);
+      throw new MissingFamilyInput(`RFC 8414 ${name}`, { owner: "target" });
     }
     return new URL(address);
   }
@@ -344,7 +344,7 @@ function pushedShape(response: Response, client: AuthorizationFamily["client"]):
 
 export function input<T>(value: T | null | undefined | false, name: string): T {
   if (value === undefined || value === null || value === false) {
-    throw new MissingFamilyInput(name);
+    throw new MissingFamilyInput(name, { owner: "target" });
   }
   return value;
 }
@@ -378,7 +378,7 @@ export async function reviewFrom(family: AuthorizationFamily, response: Response
   const review = input(family.review, "Authenticated owner review control");
   const location = response.headers.get("location");
   if (!location) {
-    throw new MissingFamilyInput(await interactionGap(response));
+    throw new MissingFamilyInput(await interactionGap(response), { owner: "target" });
   }
   const result = input(await review(location, choice), "Authenticated owner review observation");
   return {
@@ -509,7 +509,9 @@ export function shapeCase(
         : []),
     ];
     if (entriesSupported.length === 0) {
-      throw new MissingFamilyInput("A supported OAuth authorization entry point for the selection probes");
+      throw new MissingFamilyInput("A supported OAuth authorization entry point for the selection probes", {
+        owner: "target",
+      });
     }
     const sendEach = (value: readonly unknown[]) => Promise.all(entriesSupported.map((send) => send(value)));
     const controlResponses = (await Promise.all(controls.map(sendEach))).flat();

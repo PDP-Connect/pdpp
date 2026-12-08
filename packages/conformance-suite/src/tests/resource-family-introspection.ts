@@ -113,7 +113,7 @@ async function freshGrant(family: ResourcesFamily): Promise<string> {
 function onlyCall(seen: Observation, { calls }: Read, what: string): ResourceIntrospectionCall {
   const [call] = calls;
   if (!call) {
-    throw new MissingFamilyInput(`An RS-to-AS introspection call captured for ${what}`);
+    throw new MissingFamilyInput(`An RS-to-AS introspection call captured for ${what}`, { owner: "target" });
   }
   for (const each of calls) {
     seen.cite(describeIntrospectionCall(each));
@@ -150,7 +150,9 @@ const oneAuthenticatedCall = defineCase(
         }
         const [first] = served.calls;
         if (!first) {
-          throw new MissingFamilyInput("An RS-to-AS introspection call captured for a client read");
+          throw new MissingFamilyInput("An RS-to-AS introspection call captured for a client read", {
+            owner: "target",
+          });
         }
         for (const call of served.calls) {
           if (call.authenticated === undefined) {
@@ -173,7 +175,9 @@ const oneAuthenticatedCall = defineCase(
         }
         const [first] = served.calls;
         if (!first) {
-          throw new MissingFamilyInput("An RS-to-AS introspection call captured for a client read");
+          throw new MissingFamilyInput("An RS-to-AS introspection call captured for a client read", {
+            owner: "target",
+          });
         }
         for (const call of served.calls) {
           const formPost =
@@ -213,11 +217,11 @@ async function agesOut(
   const first = await readIntrospected(family, seen, token, primary);
   const call = onlyCall(seen, first, "the first read");
   if (!(call.active && decodedListReply(first.response))) {
-    throw new MissingFamilyInput("A first read the RS served on an active introspection answer");
+    throw new MissingFamilyInput("A first read the RS served on an active introspection answer", { owner: "target" });
   }
   const seconds = wait(call);
   if (seconds === undefined) {
-    throw new MissingFamilyInput(`An active answer whose exp lets the ${rule} be told apart`);
+    throw new MissingFamilyInput(`An active answer whose exp lets the ${rule} be told apart`, { owner: "target" });
   }
   await facet.advance(seconds);
   const later = await readIntrospected(family, seen, token, primary);
@@ -364,7 +368,8 @@ async function control(family: ResourcesFamily): Promise<void> {
   const result = await readIntrospected(family, seen, token, family.fixture.cast.streams.primary);
   if (!decodedListReply(result.response)) {
     throw new MissingFamilyInput(
-      `A read under an unchanged grant that the RS serves (it answered ${result.response.status})`
+      `A read under an unchanged grant that the RS serves (it answered ${result.response.status})`,
+      { owner: "target" }
     );
   }
 }
@@ -591,7 +596,9 @@ async function ownerBindingReads(
       call.bindingHandles?.includes(instances.first) !== firstBound ||
       !call.bindingHandles.includes(instances.second)
     ) {
-      throw new MissingFamilyInput("An active owner introspection reply with the intended fixture bindings");
+      throw new MissingFamilyInput("An active owner introspection reply with the intended fixture bindings", {
+        owner: "target",
+      });
     }
     seen.cite(
       `The captured AS answer ${firstBound ? "included" : "omitted"} the tested binding and retained its sibling.`
@@ -638,11 +645,13 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
       await control(family);
       const read = await changedRead(family, "Client read missing an introspected handle", "binding-missing");
       if ("missing" in read) {
-        throw new MissingFamilyInput(read.missing);
+        throw new MissingFamilyInput(read.missing, { owner: "target" });
       }
       const call = onlyCall(seen, read, "the client read for the binding probe");
       if (!call.active || call.kind !== "client" || call.bindingHandles?.includes(instances.first) !== false) {
-        throw new MissingFamilyInput("An active client introspection reply omitting the target instance binding");
+        throw new MissingFamilyInput("An active client introspection reply omitting the target instance binding", {
+          owner: "target",
+        });
       }
       seen.cite("The captured AS answer omitted the tested client binding.");
       seen.adopt(read.seen, read.response);

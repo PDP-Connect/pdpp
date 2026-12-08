@@ -2216,7 +2216,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1650,
-      condition: "processing authority issued before its effective time",
+      condition: "an effective erasure instruction … processing authority issued before its effective time",
     },
   },
   {

@@ -433,7 +433,7 @@ async function observeSyncHandles(
     }
     if (!write) {
       // The tombstone is the only observation that needs a write: what was seen above still decides.
-      throw new MissingFamilyInput("A control that changes the store's records");
+      throw new MissingFamilyInput("A control that changes the store's records", { owner: "target" });
     }
     await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
     const second = await tombstone.get(family, path, { token, query: { changes_since: resume, limit: "100" } });
@@ -528,7 +528,7 @@ const blobInstance = defineCase(
     let controlPassed = false;
     const selectedOutcome = await observeLeg(selected, async () => {
       if (!expectedBlob || known === undefined) {
-        throw new MissingFamilyInput("The independently named blob fixture and its bytes.");
+        throw new MissingFamilyInput("The independently named blob fixture and its bytes.", { owner: "target" });
       }
       const control = await selected.raw(family, fetchUrl, { token });
       if (blobId !== expectedBlob.id) {
@@ -536,14 +536,18 @@ const blobInstance = defineCase(
         return;
       }
       if (control.status === 200 && control.body.length === 0 && known.length > 0) {
-        throw new MissingFamilyInput("A working blob URL control with the known bytes and instance handle.");
+        throw new MissingFamilyInput("A working blob URL control with the known bytes and instance handle.", {
+          owner: "target",
+        });
       }
       observeBlobDelivery(selected, control, known);
       controlPassed = selected.outcome().outcome === "pass";
     });
     const bareOutcome = await observeLeg(bare, async () => {
       if (!controlPassed || known === undefined) {
-        throw new MissingFamilyInput("A working blob URL control with the known bytes and instance handle.");
+        throw new MissingFamilyInput("A working blob URL control with the known bytes and instance handle.", {
+          owner: "target",
+        });
       }
       const bareUrl = new URL(fetchUrl);
       bareUrl.searchParams.delete("instance_id");

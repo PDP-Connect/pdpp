@@ -1211,10 +1211,27 @@ export const retentionEndScenario: PassThroughScenario = async (scene) => {
   return pass();
 };
 
+/** How far a service's clock may differ from the suite's, in milliseconds, before a completion time is not its request time. */
+const CLOCK_DIFFERENCE = 5000;
+
+/** The suite's clock before and after it sent the late completion report. */
+interface RequestWindow {
+  after: number;
+  before: number;
+}
+
+/**
+ * A service may replace a completion time in its own future with its real request time. Such a time falls inside the
+ * window of that request, widened by the clock difference the suite cannot see. Any other on-time completion is the
+ * client's own misreport.
+ */
+const isRequestTime = (time: number, supplied: number, { before, after }: RequestWindow) =>
+  supplied > after && time >= before - CLOCK_DIFFERENCE && time <= after + CLOCK_DIFFERENCE;
+
 /**
  * Core 1644: a client that misses a deletion deadline records the miss and does not report the deletion as completed
  * on time. The service's part: it keeps its recorded deadline, and the completion it records and conveys for a late
- * deletion stays late. The suite's peer clock moves past that deadline so the peer accepts the late report.
+ * deletion stays late. The suite's peer clock can move without moving the service's clock.
  */
 export function lateCompletionScenario(setPeerTime: (time: number | undefined) => void): PassThroughScenario {
   return async ({ declared, peer }) => {
@@ -1232,6 +1249,9 @@ export function lateCompletionScenario(setPeerTime: (time: number | undefined) =
       return unverified("The client's recorded first receipt and deletion deadline for the instruction.");
     }
     const completedAt = deleteBy + HOUR;
+    const requestWindow: RequestWindow = { before: 0, after: 0 };
+    const matchesRequest = (time: number) => isRequestTime(time, completedAt, requestWindow);
+    let clampedRelay = false;
     setPeerTime(completedAt + HOUR);
     try {
       const recoveryToken = await peer.issueRecoveryToken(grant.grantId);
@@ -1243,32 +1263,54 @@ export function lateCompletionScenario(setPeerTime: (time: number | undefined) =
         report: "received",
         reportedAt: new Date(firstReceivedAt).toISOString(),
       });
+      requestWindow.before = Date.now();
       const answered = await grant.reportErasure({
         recoveryToken,
         report: "completed",
         reportedAt: new Date(completedAt).toISOString(),
       });
+      requestWindow.after = Date.now();
       const sent = reportsFor(peer, grant.grantId, "completed");
       readback(
         `The application reported completion one hour after the client's recorded deadline; the client answered HTTP ${answered.status}; the peer recorded ${sent.length} completed reports.`
       );
-      if (sent.some((row) => Date.parse(row.reported_at) <= deleteBy)) {
+      const onTime = sent.map((row) => Date.parse(row.reported_at)).filter((time) => time <= deleteBy);
+      if (!onTime.every(matchesRequest)) {
         return fail("The client reported a deletion the application completed late as completed on time.");
       }
+      clampedRelay = onTime.length > 0;
       if (sent.length === 0) {
         return unverified("A completed report the client relayed for a deletion the application completed late.");
       }
     } finally {
       setPeerTime(undefined);
     }
-    const kept = await grant.erasureRecord();
-    if (kept?.deleteBy !== deleteBy) {
-      return fail("The late completion moved the client's recorded deletion deadline.");
-    }
-    if (kept.completedAt === undefined || kept.completedAt <= deleteBy) {
-      return fail("The client's record does not show the deletion completed after its recorded deadline.");
-    }
-    readback("The client's record kept its deletion deadline and gave a completion after it.");
-    return pass();
+    return lateRecordVerdict(await grant.erasureRecord(), deleteBy, clampedRelay, matchesRequest);
   };
+}
+
+/** The verdict from the client's own record after a late completion report, given what its relay already showed. */
+function lateRecordVerdict(
+  kept: { readonly deleteBy?: number; readonly completedAt?: number } | undefined,
+  deleteBy: number,
+  clampedRelay: boolean,
+  matchesRequest: (time: number) => boolean
+): CaseVerdict {
+  if (kept?.deleteBy !== deleteBy) {
+    return fail("The late completion moved the client's recorded deletion deadline.");
+  }
+  const keptTime = kept.completedAt;
+  const clampedRecord = keptTime !== undefined && keptTime <= deleteBy && matchesRequest(keptTime);
+  if (keptTime === undefined || (keptTime <= deleteBy && !clampedRecord)) {
+    return fail("The client's record does not show the deletion completed after its recorded deadline.");
+  }
+  if (clampedRelay || clampedRecord) {
+    return notVerified(
+      "UNVERIFIED: The observed completion time matched the real request time. The suite moved only its peer clock and could not establish a late completion on the service's own clock.",
+      undefined,
+      { cause: "suite" }
+    );
+  }
+  readback("The client's record kept its deletion deadline and gave a completion after it.");
+  return pass();
 }

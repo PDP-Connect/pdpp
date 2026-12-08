@@ -46,7 +46,7 @@ export const status = (reply: PdppResponse, id: string, read: string, held: stri
 
 export function need<T>(value: T | false | null | undefined, name: string): T {
   if (value === undefined || value === false || value === null) {
-    throw new MissingFamilyInput(name);
+    throw new MissingFamilyInput(name, { owner: "target" });
   }
   return value;
 }

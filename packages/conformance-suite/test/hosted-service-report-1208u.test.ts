@@ -23,7 +23,10 @@ import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 import { HOSTED_CLIENT_PROTOCOL_CASES } from "../src/tests/hosted-client-protocol.ts";
 
 const subject = { id: "hosted service", version: "1", limits: [] };
-const PRIVATE_REFERENCE = /unity-surfaces|\bPR #\d+/u;
+// A pull request or a repository address in the suite's source can name a private one. The guard names none: it lets
+// through only the public repository this suite lives in.
+const REPOSITORY_OR_PULL_REQUEST = /github\.com\/[\w.-]+\/[\w.-]+|\bPR #\d+|\/pull\/\d+/gu;
+const PUBLIC_REFERENCES = new Set(["github.com/PDP-Connect/pdpp"]);
 const RULING = /ruling/iu;
 const SERVICE = {
   dataHolder: "the app that uses the service",
@@ -46,11 +49,23 @@ function sourceFiles(directory: string): string[] {
   });
 }
 
-test("the suite's source names no private repository or pull request", () => {
-  const offending = sourceFiles(join(import.meta.dirname, "../src")).filter((path) =>
-    PRIVATE_REFERENCE.test(readFileSync(path, "utf8"))
+test("the suite's source cites no pull request and no repository outside the public list", () => {
+  const offending = sourceFiles(join(import.meta.dirname, "../src")).flatMap((path) =>
+    (readFileSync(path, "utf8").match(REPOSITORY_OR_PULL_REQUEST) ?? [])
+      .filter((reference) => !PUBLIC_REFERENCES.has(reference))
+      .map((reference) => `${path}: ${reference}`)
   );
   assert.deepEqual(offending, []);
+});
+
+test("the guard finds a pull request number and a repository address that is not on the public list", () => {
+  const found = "see PR #12, github.com/example-org/other-repo and github.com/PDP-Connect/pdpp".match(
+    REPOSITORY_OR_PULL_REQUEST
+  );
+  assert.deepEqual(
+    found?.filter((reference) => !PUBLIC_REFERENCES.has(reference)),
+    ["PR #12", "github.com/example-org/other-repo"]
+  );
 });
 
 // ------------------------------------------------------------------- 2 and 3: Account model records

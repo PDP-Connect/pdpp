@@ -71,7 +71,7 @@ class OwnerProbe extends Observation {
 
   control(matches: boolean, label: string, reply: PdppResponse) {
     if (!matches) {
-      throw new MissingFamilyInput(`A positive control for ${label}`);
+      throw new MissingFamilyInput(`A positive control for ${label}`, { owner: "target" });
     }
     this.expect(true, `Observed the positive control for ${label}.`, "", [reply]);
   }

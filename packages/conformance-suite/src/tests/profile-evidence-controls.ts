@@ -61,7 +61,9 @@ export function verifiesChain(result: EvidenceProfileVerification, composed: boo
 
 async function register(fixture: EvidenceProfileFixture | TargetEvidenceProfileFixture, publicKey: string) {
   if (!(await fixture.registerAttester(publicKey))) {
-    throw new MissingFamilyInput("The target's acknowledged registration of the independent source attester");
+    throw new MissingFamilyInput("The target's acknowledged registration of the independent source attester", {
+      owner: "target",
+    });
   }
 }
 
@@ -76,7 +78,10 @@ export async function openProfileControls(
     .update(readFileSync(new URL("../../spec/evidence-profile-fixture-v1.md", import.meta.url)))
     .digest("hex");
   if (fixture.profileSha256 !== EVIDENCE_PROFILE_V1.sha256 || pinned !== EVIDENCE_PROFILE_V1.sha256) {
-    throw new MissingFamilyInput("A supported evidence fixture or a named independent verifier for the target profile");
+    throw new MissingFamilyInput(
+      "A supported evidence fixture or a named independent verifier for the target profile",
+      { owner: "target" }
+    );
   }
   const attester = createProfileAttester();
   const verify = await profileEvidenceVerifier(attester.publicKey, fixture.mappingPublicKey).catch(() => undefined);
@@ -127,7 +132,8 @@ async function openTargetProfile(
       : !(Object.hasOwn(types, ownerType) && types[ownerType]?.ownerReads))
   ) {
     throw new MissingFamilyInput(
-      "A named target evidence profile and independent verifier with declared fixture types"
+      "A named target evidence profile and independent verifier with declared fixture types",
+      { owner: "target" }
     );
   }
 
@@ -146,6 +152,7 @@ async function openTargetProfile(
     } catch (cause) {
       throw new MissingFamilyInput(`A result from independent verifier "${verifier.name}" for the target profile`, {
         cause,
+        owner: "target",
       });
     }
   };
@@ -171,7 +178,9 @@ async function openTargetProfile(
       })
     );
     if (proof === undefined) {
-      throw new MissingFamilyInput("A profile challenge that the independent source attester can encode");
+      throw new MissingFamilyInput("A profile challenge that the independent source attester can encode", {
+        owner: "target",
+      });
     }
     return { audience: context.audience, item: { ...item, proof } };
   };
@@ -221,12 +230,15 @@ async function qualifyVerifier(
   const requireVector = (condition: boolean, vector: string) => {
     if (!condition) {
       throw new MissingFamilyInput(
-        `Independent verifier "${verifier.name}" failed qualification on the ${vector} vector`
+        `Independent verifier "${verifier.name}" failed qualification on the ${vector} vector`,
+        { owner: "target" }
       );
     }
   };
   if (composition && (!(mapping && mappingSigner) || mappingSigner.publicKey === composition.mappingPublicKey)) {
-    throw new MissingFamilyInput("An independently signed mapping vector with a disposable mapping key");
+    throw new MissingFamilyInput("An independently signed mapping vector with a disposable mapping key", {
+      owner: "target",
+    });
   }
   const first = await check(context, { ...genuine });
   requireVector(verifiesChain(first, composed) && (!composed || first.identifierSignature === true), "genuine item");

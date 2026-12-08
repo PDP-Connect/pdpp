@@ -40,7 +40,7 @@ export async function withoutEvidenceProfile(family: ResourcesFamily, caseId: st
   const { streams, instances, records } = family.fixture.cast;
   const declared = "The deployed evidence profile's producer, fixture and named independent verifier";
   if (family.fixture.evidenceProfile) {
-    throw new MissingFamilyInput(declared);
+    throw new MissingFamilyInput(declared, { owner: "target" });
   }
   const stream = streams.primary;
   const instanceId = instances.first;
@@ -63,10 +63,12 @@ export async function withoutEvidenceProfile(family: ResourcesFamily, caseId: st
     row.instance_id !== handle ||
     row.stream !== stream
   ) {
-    throw new MissingFamilyInput("An ordinary decoded record read to observe delivery without an evidence profile");
+    throw new MissingFamilyInput("An ordinary decoded record read to observe delivery without an evidence profile", {
+      owner: "target",
+    });
   }
   if (!absent(row)) {
-    throw new MissingFamilyInput(declared);
+    throw new MissingFamilyInput(declared, { owner: "target" });
   }
   seen.expect(
     true,

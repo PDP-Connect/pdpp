@@ -63,17 +63,23 @@ async function prepared(fixture: EvidenceProfileFixture | TargetEvidenceProfileF
     attest: profile.attest,
     async submit(id: string, items: readonly EvidenceProfileSubmission<unknown>[]) {
       if (!(await profile.submit(id, items))) {
-        throw new MissingFamilyInput("The target's profile producer acknowledgement for the submitted evidence batch");
+        throw new MissingFamilyInput("The target's profile producer acknowledgement for the submitted evidence batch", {
+          owner: "target",
+        });
       }
     },
     async write(id: string, body: string, title = visible) {
       if (!(await fixture.writeRecord(id, { title, body }))) {
-        throw new MissingFamilyInput("The target's producer acknowledgement for the fixture record write");
+        throw new MissingFamilyInput("The target's producer acknowledgement for the fixture record write", {
+          owner: "target",
+        });
       }
     },
     async remove(id: string) {
       if (!(await fixture.writeRecord(id, null))) {
-        throw new MissingFamilyInput("The target's producer acknowledgement for the fixture record deletion");
+        throw new MissingFamilyInput("The target's producer acknowledgement for the fixture record deletion", {
+          owner: "target",
+        });
       }
     },
     async detail(seen: Observation, id: string, reader = client) {
@@ -90,7 +96,9 @@ async function prepared(fixture: EvidenceProfileFixture | TargetEvidenceProfileF
         row.instance_id !== reader.audience.instance ||
         typeof object(row.data).title !== "string"
       ) {
-        throw new MissingFamilyInput("An ordinary decoded detail read of the authorized fixture record");
+        throw new MissingFamilyInput("An ordinary decoded detail read of the authorized fixture record", {
+          owner: "target",
+        });
       }
       return { reply, row };
     },
@@ -103,7 +111,8 @@ async function prepared(fixture: EvidenceProfileFixture | TargetEvidenceProfileF
       const checkpoint = envelope.next_changes_since;
       if (reply.status !== 200 || !Array.isArray(envelope.data) || typeof checkpoint !== "string" || !checkpoint) {
         throw new MissingFamilyInput(
-          "A decoded completed changes_since read with a checkpoint, for the evidence profile stream"
+          "A decoded completed changes_since read with a checkpoint, for the evidence profile stream",
+          { owner: "target" }
         );
       }
       return {

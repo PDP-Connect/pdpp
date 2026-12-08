@@ -12,10 +12,10 @@ const INPUT =
 function rateCase(record: "8.L2431a" | "8.L2431b", slug: string) {
   return defineCase(slug, [record], async (family) => {
     if (!family.openFailureProbe) {
-      throw new MissingFamilyInput(INPUT);
+      throw new MissingFamilyInput(INPUT, { owner: "target" });
     }
     const probe = await family.openFailureProbe("rate-limit").catch((cause: unknown) => {
-      throw new MissingFamilyInput(INPUT, { cause });
+      throw new MissingFamilyInput(INPUT, { cause, owner: "target" });
     });
     try {
       const { token } = await grantOf(probe, [
@@ -29,7 +29,8 @@ function rateCase(record: "8.L2431a" | "8.L2431b", slug: string) {
       const control = await requestCore(probe.queryBase, location, { token });
       if (control.status !== 200) {
         throw new MissingFamilyInput(
-          "The target did not admit the first otherwise identical protected read in its disposable quota."
+          "The target did not admit the first otherwise identical protected read in its disposable quota.",
+          { owner: "target" }
         );
       }
       const refusal = await requestCore(probe.queryBase, location, { token });
@@ -37,7 +38,8 @@ function rateCase(record: "8.L2431a" | "8.L2431b", slug: string) {
       const trace = requestId === null ? null : await probe.traceFor(requestId);
       if (trace?.kind !== "rate-limit" || !trace.denied) {
         throw new MissingFamilyInput(
-          "The target provided no Request-Id-correlated rate limiter denial for the observed exchange."
+          "The target provided no Request-Id-correlated rate limiter denial for the observed exchange.",
+          { owner: "target" }
         );
       }
       const observed = new Observation("Core protected read with a correlated operator limiter decision", true);

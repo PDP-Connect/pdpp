@@ -413,15 +413,16 @@ export type MissingInputOwner = "target" | "suite";
 
 /**
  * A case can name the input it could not obtain without reporting a target failure. The owner is part of the type,
- * not read from the message: a family case reads adapter members and target replies, so the target owns what it
- * lacks unless the thrower says the gap is in the suite's own state (`owner: "suite"`).
+ * not read from the message, and every thrower states it: `"target"` when the input is an adapter member or a reply
+ * the target can supply, `"suite"` when it names no adapter member (the suite's own state, or a member the suite has
+ * not defined yet), so no target can supply it.
  */
 export class MissingFamilyInput extends Error {
   readonly owner: MissingInputOwner;
 
-  constructor(message: string, options?: ErrorOptions & { readonly owner?: MissingInputOwner }) {
+  constructor(message: string, options: ErrorOptions & { readonly owner: MissingInputOwner }) {
     super(message, options);
-    this.owner = options?.owner ?? "target";
+    this.owner = options.owner;
   }
 }
 
@@ -739,7 +740,7 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
       verdict = {
         outcome: "not-verified",
         detail: redactCredentials(error.message),
-        cause: "target",
+        cause: error.owner,
       };
     } else if (error instanceof IncompleteExchange) {
       verdict = {
@@ -832,7 +833,9 @@ export function makeContext(adapter: TargetAdapter, streams: readonly SeededStre
         (route) => suffix === route || suffix.startsWith(`${route}/`)
       );
       if (queryEndpoint && adapter.queryBaseRequired && adapter.queryBase === undefined) {
-        throw new MissingFamilyInput("The target metadata did not provide a valid pdpp_core_query_base.");
+        throw new MissingFamilyInput("The target metadata did not provide a valid pdpp_core_query_base.", {
+          owner: "target",
+        });
       }
       return `${base}${suffix.startsWith("/") ? suffix : `/${suffix}`}`;
     },

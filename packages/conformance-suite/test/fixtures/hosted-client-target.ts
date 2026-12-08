@@ -326,7 +326,9 @@ const INAPPLICABLE: readonly DeclaredInapplicability[] = [
   row("6.8-19", 1154, "request a processing permission", [...NO_PROCESSING]),
   row("6.10-1", 1172, "A detail that carries the AI training permission", [...NO_PROCESSING]),
   row("7.13-2", 1543, "For a grant that carries a processing permission", [...NO_PROCESSING]),
-  row("7.18-21", 1650, "processing authority issued before its effective time", [...NO_PROCESSING]),
+  row("7.18-21", 1650, "an effective erasure instruction … processing authority issued before its effective time", [
+    ...NO_PROCESSING,
+  ]),
   row("CL-19b", 2638, "data held only under a grant that carries a processing permission", [...NO_PROCESSING]),
   row("CL-26b", 2645, "Exercises already-issued processing authority after effective erasure", [...NO_PROCESSING]),
   row("O9a-2", 2707, "a supported registered profile can supply valid processing authority", [...NO_PROCESSING]),

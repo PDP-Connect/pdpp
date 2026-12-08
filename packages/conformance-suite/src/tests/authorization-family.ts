@@ -341,7 +341,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const controlResponse = await client.submit([selection({ processing_permissions: [] })]);
         if (isNonDecision(controlResponse.status)) {
           throw new MissingFamilyInput(
-            `A decoded decision for the ordinary permission control (HTTP ${controlResponse.status})`
+            `A decoded decision for the ordinary permission control (HTTP ${controlResponse.status})`,
+            { owner: "target" }
           );
         }
         const control = await accepted(controlResponse);
@@ -363,7 +364,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const decodedWrongRefusal = refused.some((response, index) => response.status === 400 && !rejected[index]);
         const failed = acceptedUnsupported || decodedWrongRefusal;
         if (!failed && refused.some(({ status }) => isNonDecision(status))) {
-          throw new MissingFamilyInput("A decoded decision for each unsupported-permission probe");
+          throw new MissingFamilyInput("A decoded decision for each unsupported-permission probe", { owner: "target" });
         }
         const invalidAdvertisement =
           supported !== undefined &&

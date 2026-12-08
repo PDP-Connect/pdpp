@@ -144,7 +144,7 @@ export class Observation {
     if (this.failed) {
       return this.outcome();
     }
-    throw new MissingFamilyInput(missingInput);
+    throw new MissingFamilyInput(missingInput, { owner: "target" });
   }
 
   sampledOutcome(caseId: string, assertion: string): AssertionOutcome {
@@ -217,7 +217,7 @@ export function worst(...outcomes: readonly AssertionOutcome[]): AssertionOutcom
 
 export function input<T>(value: T | undefined | null | false, name: string): T {
   if (value === undefined || value === null || value === false) {
-    throw new MissingFamilyInput(name);
+    throw new MissingFamilyInput(name, { owner: "target" });
   }
   return value;
 }
@@ -424,6 +424,7 @@ export async function grantOf(family: ResourcesFamily, streams: readonly Resourc
     const reason = error instanceof MissingFamilyInput ? `: ${error.message}` : "";
     throw new MissingFamilyInput(`An approved client grant for the case's synthetic selection${reason}`, {
       cause: error,
+      owner: error instanceof MissingFamilyInput ? error.owner : "target",
     });
   }
 }

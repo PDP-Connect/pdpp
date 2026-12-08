@@ -673,7 +673,7 @@ const binding: FamilyCase<"resources"> = {
 
 const SESSION_SHAPE_CASE = "RS-21b/session-order-expansion-and-opaque-tokens";
 const tokenSample = (token: string) =>
-  `The ${token} token, read raw and through percent, base64, base64url and hex decodings, checked for the fixture's record ids, a title and the instance handle (a short one only as a whole word in structured text), the stored created_at instants, and a numeric ${POSITION_NAMES.join(", ")} member.`;
+  `The ${token} token, read raw and through percent, base64, base64url and hex decodings, checked for the fixture's record ids, a title and the instance handle (a short one only in readable form, including an exact id and decimal position), the stored created_at instants, and a numeric ${POSITION_NAMES.join(", ")} member.`;
 
 // One exchange, four observations: the session's order decides RS-21b; its refusal of expand[] decides
 // 8.12-27; the readable-position check on each token decides 4.4-1 and 4.4-3.

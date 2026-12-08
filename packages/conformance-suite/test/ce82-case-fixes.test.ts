@@ -43,7 +43,7 @@ async function oneInstanceRun(caseId: string, tamper?: (url: URL, response: Resp
   }
   const grant: ResourcesFamily["grant"] = (selections) => {
     if (selections.some(({ instanceIds }) => instanceIds.includes(second))) {
-      return Promise.reject(new MissingFamilyInput("A second stored instance of the source"));
+      return Promise.reject(new MissingFamilyInput("A second stored instance of the source", { owner: "target" }));
     }
     return peer.grant(selections);
   };

@@ -140,14 +140,24 @@ const TOKEN_ALPHABET = /^[a-z0-9_=+/-]+$/u;
 const POSITION_WORDS =
   /(?:^|[^a-z0-9])(?:after|before|cursor|from|key|last|next|offset|page|pos|position|seq|since|start)(?:$|[^a-z0-9])/u;
 
+/** A token-alphabet delimiter and a decimal position, as in `n1_17` or `n1-2`. Binary decodings are never this shape. */
+const POSITION_AFTER = /^[_=+/-][0-9]+$/u;
+const POSITION_BEFORE = /^[0-9]+[_=+/-]$/u;
+
+/** Whether the view is exactly the short value and a decimal position, either order, joined by one delimiter. */
+function pairsWithPosition(view: string, needle: string): boolean {
+  return (
+    (view.startsWith(needle) && POSITION_AFTER.test(view.slice(needle.length))) ||
+    (view.endsWith(needle) && POSITION_BEFORE.test(view.slice(0, -needle.length)))
+  );
+}
+
 /**
- * Whether a printable view holds a short value as a whole word in readable structure: the whole view, a view with
- * characters no token alphabet uses (`{"id":"n1"}`, `after:n1`), or a view that also names a position word
- * (`after-n1-…`). Random token text holds a delimited short word by chance about once in 10^4 tokens; it almost never
- * also holds a delimited position word.
+ * Match a short witness on its own, as one half of a value and decimal-position pair (`n1_17`, `n1-2`), or in readable
+ * structure (`{"id":"n1"}`, `after:n1`, `after-n1-…`). Do not match incidental occurrences inside opaque token text.
  */
 function carriesWord(view: string, needle: string): boolean {
-  if (view === needle) {
+  if (view === needle || pairsWithPosition(view, needle)) {
     return true;
   }
   if (!(PRINTABLE.test(view) && delimitedIn(view, needle))) {
@@ -185,8 +195,8 @@ function readableTexts(token: string, depth = MAX_DECODE_DEPTH): string[] {
 
 /**
  * The values a token carries through a standard decoding. A value of DISTINCTIVE_LENGTH or more counts in any view. A
- * short value (a two-character record id) counts only as a whole word in readable structure, so a random opaque token
- * does not match it by chance, while a cursor that really encodes the id still does.
+ * short value (a two-character record id) counts only as a whole word in readable form, so an incidental substring
+ * of an opaque token does not count while a cursor that encodes the id and a decimal position still does.
  */
 export function carriedValues(token: string, values: readonly string[]): readonly string[] {
   const views = tokenViews(token).map((view) => view.toString("latin1").toLowerCase());

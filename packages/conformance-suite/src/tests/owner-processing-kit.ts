@@ -118,7 +118,7 @@ async function qualify(profile: LifecycleProcessingProfile, permission: string, 
   } catch (cause) {
     throw new MissingFamilyInput(
       "A working independent verifier for the advertised processing profile and challenge vectors",
-      { cause }
+      { cause, owner: "target" }
     );
   }
 }
