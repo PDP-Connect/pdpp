@@ -23,7 +23,6 @@ import {
   rows,
 } from "./resource-family-kit.ts";
 
-const TRAILING_SLASH = /\/$/u;
 const BEARER_WORD = /\bBearer\b/iu;
 async function observeBlobFetch(
   family: ResourcesFamily,
@@ -505,7 +504,7 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
     "An error response omitted the selected PDPP-Version.",
     "A protocol decision for the refused resource-server reply"
   );
-  const metadata = await seen.raw(family, new URL("/.well-known/oauth-protected-resource", family.resource).href);
+  const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
   seen.expect(
     object(metadata.json).pdpp_provider_connect_version === "0.1",
     "Protected resource metadata publishes 0.1 as the default contract.",
@@ -601,14 +600,16 @@ const clientMetadataScope = defineCase("client-metadata-only-for-granted-streams
   return seen.outcome();
 });
 
+export function protectedResourceMetadataUrl(resourceId: string): string {
+  const resource = new URL(resourceId);
+  const path = resource.pathname === "/" ? "" : resource.pathname;
+  return new URL(`/.well-known/oauth-protected-resource${path}${resource.search}`, resource.origin).href;
+}
+
 const protectedMetadata = defineCase("protected-resource-metadata-and-challenge", ["RS-16a"], async (family) => {
   const seen = new Observation("RFC 9728 metadata and unauthenticated request", true);
-  const resource = new URL(family.resource);
-  const metadataUrl = new URL(
-    `/.well-known/oauth-protected-resource${resource.pathname.replace(TRAILING_SLASH, "")}`,
-    resource.origin
-  );
-  const metadata = await seen.raw(family, metadataUrl.href);
+  const metadataUrl = protectedResourceMetadataUrl(family.resource);
+  const metadata = await seen.raw(family, metadataUrl);
   const document = object(metadata.json);
   const challenged = await seen.raw(family, family.protectedUrl, { headers: { "PDPP-Version": "0.1" } });
   const challenge = challenged.headers.get("www-authenticate") ?? "";
@@ -631,7 +632,7 @@ const protectedMetadata = defineCase("protected-resource-metadata-and-challenge"
     challenged,
     challenged.status === 401 &&
       BEARER_WORD.test(challenge) &&
-      challenge.includes(`resource_metadata="${metadataUrl.href}"`),
+      challenge.includes(`resource_metadata="${metadataUrl}"`),
     "The 401 challenge named the metadata document.",
     "The 401 challenge omitted Bearer or the resource_metadata parameter.",
     "A protocol decision for the challenged resource-server reply"
@@ -641,7 +642,7 @@ const protectedMetadata = defineCase("protected-resource-metadata-and-challenge"
 
 const metadataMembers = defineCase("metadata-names-issuer-and-query-base", ["RS-16a"], async (family) => {
   const seen = new Observation("RFC 9728 metadata document", true);
-  const metadata = await seen.raw(family, new URL("/.well-known/oauth-protected-resource", family.resource).href, {
+  const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource), {
     headers: { "PDPP-Version": "9.9" },
   });
   const document = object(metadata.json);

@@ -281,6 +281,11 @@ const blobReadable = defineCase(
   }
 );
 
+export function hasOwnerRecordList(status: number, body: unknown): boolean {
+  const list = object(body);
+  return status === 200 && list.object === "list" && Array.isArray(list.data);
+}
+
 const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Owner self-export", true);
@@ -292,9 +297,9 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], 
   const keys = dataOf(list).map((row) => String(row.id));
   seen.expectResponse(
     list,
-    list.status === 200 && keys.includes(records.shared),
+    hasOwnerRecordList(list.status, list.json) && keys.includes(records.shared),
     "The owner listed its records without a client grant.",
-    `The owner's list returned ${list.status} with ${dataOf(list).length} records, without ${records.shared}.`,
+    "The owner reply was not a successful list envelope containing the expected record.",
     "A protocol decision for the list resource-server reply"
   );
   // Core 2592 asks for the owner's own data. The owner's data in a second instance can be observed only
