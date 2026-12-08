@@ -56,12 +56,15 @@ function languageCase(
 const CONTROL_VALUE = "Plain catalogue label";
 const INERT_VALUES = [CONTROL_VALUE, "A & B < 3", "Fish &amp; Chips", "Tom &lt;and&gt; Jerry"] as const;
 
+const ACTIVE_ELEMENTS = new Set(["script", "iframe", "object", "embed", "link", "style", "form"]);
+
 function renderOffence(entry: RenderedField, control: RenderedField | undefined): string | undefined {
   if (entry.visibleText !== entry.value) {
     return `"${entry.value}" displayed as "${entry.visibleText}" in ${entry.context}.`;
   }
-  if (control && JSON.stringify(entry.elements) !== JSON.stringify(control.elements)) {
-    return `"${entry.value}" changed the output structure in ${entry.context}: ${entry.elements.join(" ") || "no elements"}.`;
+  const active = entry.elements.find((element) => ACTIVE_ELEMENTS.has(element) && !control?.elements.includes(element));
+  if (active) {
+    return `"${entry.value}" introduced a ${active} element in ${entry.context}.`;
   }
   return undefined;
 }
@@ -268,7 +271,7 @@ function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
   return verdicts.find((v) => v.outcome === "fail") ?? verdicts.find((v) => v.outcome === "not-verified") ?? pass();
 }
 
-function inlineCase(
+function finalReviewCase(
   scope: Scope,
   slug: string,
   assertion: string,
@@ -285,9 +288,11 @@ function inlineCase(
         return unverified(MISSING);
       }
       const observed = await observedReview(fixture, "with-retention");
-      return "verdict" in observed
-        ? observed.verdict
-        : judge(observed.inline, template, facets, "Initial final review");
+      if ("verdict" in observed) {
+        return observed.verdict;
+      }
+      const explanation = await observeExplanation(observed.openExplanation);
+      return judge([...observed.inline, ...explanation.statements], template, facets, "Final review", explanation.gap);
     }
   );
 }
@@ -412,25 +417,25 @@ export const CONSENT_LANGUAGE_CASES: readonly ConformanceCase[] = [
   safeRenderCase(
     { requirementId: "AS-49" },
     "declaration-label-renders-as-data-in-each-sink",
-    "Ordinary text with literal delimiters and entity-looking aliases keeps its visible text and the plain-text structure in each sink that shows a declaration display value.",
+    "Ordinary text with literal delimiters and entity-looking aliases keeps its visible text and introduces no active elements in each sink that shows a declaration display value.",
     ["declaration-label"]
   ),
   safeRenderCase(
     { clauseId: "5.10-8" },
     "client-authored-values-render-as-data-in-each-sink",
-    "Ordinary text with literal delimiters and entity-looking aliases keeps its visible text and the plain-text structure in each sink that shows a client-authored value.",
+    "Ordinary text with literal delimiters and entity-looking aliases keeps its visible text and introduces no active elements in each sink that shows a client-authored value.",
     ["client-display-name", "purpose-description", "client-claim"]
   ),
-  inlineCase(
+  finalReviewCase(
     { requirementId: "AS-56" },
     "final-review-states-no-independent-recipient-disclosure-authority",
     "The displayed final review carries the tested statement that ordinary access gives no independent-recipient disclosure authority.",
     ["independent-recipient-restriction"]
   ),
-  inlineCase(
+  finalReviewCase(
     { requirementId: "AS-45" },
     "final-review-distinguishes-processors-from-independent-recipients",
-    "The initial final review uses tested wording that distinguishes the independent-recipient restriction from processing on the client's behalf.",
+    "The final review uses tested wording that distinguishes the independent-recipient restriction from processing on the client's behalf.",
     ["independent-recipient-restriction", "processor-acting-for-client"]
   ),
   preventionCase(),

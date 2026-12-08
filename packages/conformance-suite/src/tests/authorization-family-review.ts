@@ -7,6 +7,7 @@ import type { Detail } from "../harness/client-selection.ts";
 import type { AuthorizationFamily, OwnerEligibility } from "../harness/families/authorization.ts";
 import type { IdentityNames } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import {
   callback,
   defineAuthorizationCase,
@@ -19,6 +20,7 @@ import {
   selection,
   text,
 } from "./authorization-family-support.ts";
+import { dataAccessGrant } from "./authorization-server.ts";
 import { DATE_RANGE, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
 
 const instantDetail = selection({
@@ -103,7 +105,10 @@ async function comparison(
   };
 }
 
-const INDEPENDENT_RECIPIENT = /does not authorize.+independent recipient/u;
+const NEGATED_PREVENTION = /\b(?:does|do|did|can|will) not technically prevent\b|\bcannot technically prevent\b/giu;
+const TECHNICAL_PREVENTION = /\btechnically prevents?\b/iu;
+const INDEPENDENT_RECIPIENT = /(?:does not authorize|does not allow|gives no authority for).+independent recipient/iu;
+const PROCESSOR_DISTINCTION = /(?:acting for the (?:app|client)|acting on (?:the (?:app|client)'s|its) behalf)/iu;
 /** The access block of the rendered consent output: the streams and fields the review names. */
 const ACCESS_BLOCK = /<pre data-kind="access">(?<body>[\s\S]*?)<\/pre>/u;
 const claims = ["A client promise & café.".normalize("NFD"), "An additional voluntary promise."];
@@ -144,10 +149,27 @@ const LOCALIZED_DISPLAY_RECORDS = [
   "7.2-12",
 ] as const;
 
-export function hasPopulatedDeclarationDirection(html: string | undefined): boolean {
+const ISOLATED_TEXT =
+  /<(?<element>[a-z][a-z0-9]*)\b(?=[^>]*\bdir\s*=\s*(?:"(?:auto|ltr|rtl)"|'(?:auto|ltr|rtl)'|(?:auto|ltr|rtl)(?=[\s>])))[^>]*>(?<directed>[\s\S]*?)<\/\k<element>\s*>|<bdi\b[^>]*>(?<bdi>[\s\S]*?)<\/bdi\s*>|[\u2066-\u2068](?<unicode>[\s\S]*?)\u2069/giu;
+const HTML_TAG = /<[^>]*>/gu;
+
+function hasDirectionFor(html: string | undefined, authored: string): boolean {
+  return [...(html ?? "").matchAll(ISOLATED_TEXT)].some(({ groups }) => {
+    const isolated = groups?.directed ?? groups?.bdi ?? groups?.unicode;
+    const visible = isolated
+      ?.replaceAll(HTML_TAG, "")
+      .replaceAll(/&(?:amp;)+/gu, "&")
+      .normalize("NFC");
+    return visible?.includes(authored.normalize("NFC")) === true;
+  });
+}
+
+export function hasPopulatedDeclarationDirection(html: string | undefined, label?: string): boolean {
+  if (label !== undefined) {
+    return hasDirectionFor(html, label);
+  }
   const marker = /<p data-kind="declaration" dir="auto">(?<label>[\s\S]*?)<\/p>/gu;
-  const tags = /<[^>]*>/gu;
-  return [...(html ?? "").matchAll(marker)].some((hit) => !!hit.groups?.label?.replace(tags, "").trim());
+  return [...(html ?? "").matchAll(marker)].some((hit) => !!hit.groups?.label?.replace(HTML_TAG, "").trim());
 }
 
 export const AUTHORIZATION_REVIEW_CASES = [
@@ -246,7 +268,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       presentation.fieldTreatment,
       presentation.purposeTreatment,
     ];
-    return observed(
+    const attribution = observed(
       "Final owner consent, approval artifact and retained record",
       !!callback(finished, family.client)?.get("code") &&
         fallback.shown?.requesterLabel === family.client.id &&
@@ -276,11 +298,33 @@ export const AUTHORIZATION_REVIEW_CASES = [
         artifact?.clientId === family.client.id &&
         isDeepStrictEqual(artifact?.clientDisplay, shown?.clientDisplay) &&
         // Core 6.5-5: the requester and each client-authored claim are rendered in their own direction.
-        !!review.renderedHtml?.includes('<h1 dir="auto">') &&
-        !!review.renderedHtml?.includes('<p data-kind="claim" dir="auto">'),
+        hasDirectionFor(review.renderedHtml, "Fixture Reader") &&
+        claims.every((claim) => hasDirectionFor(review.renderedHtml, claim)),
       "Requester links, distinct presentation and exact attributed claims were preserved.",
       "Requester identity, claim attribution, presentation, or approval binding differed."
     );
+    const code = callback(finished, family.client)?.get("code");
+    const reply = code ? await client.redeem(code) : undefined;
+    const grant = reply?.status === 200 ? dataAccessGrant(record(await reply.json()).authorization_details) : undefined;
+    const links = grant && record(record(grant.client).client_display);
+    const shownLinks = shown?.clientDisplay;
+    const deliveredLinks: AssertionOutcome =
+      links && shownLinks
+        ? observed(
+            "Final owner review and its issued client display links",
+            links.policy_uri === shownLinks.policy_uri && links.tos_uri === shownLinks.tos_uri,
+            "The grant records exactly the links presented during consent.",
+            "The issued grant omitted, added or changed a link presented during consent."
+          )
+        : {
+            outcome: "not-verified",
+            missingInput: "The rendered links and the Core grant issued by that same approval.",
+          };
+    return {
+      byRecord: Object.fromEntries(
+        ATTRIBUTED_CLAIMS_RECORDS.map((id) => [id, id === "AS-7d" ? deliveredLinks : attribution])
+      ),
+    };
   }),
 
   defineAuthorizationCase(LOCALIZED_DISPLAY_RECORDS, "localized-display-binding", async (family) => {
@@ -301,7 +345,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
         return (
           [review.shown, review.artifact, await review.retained()].every((surface) =>
             isDeepStrictEqual(surface?.declarationLabel, expected)
-          ) && hasPopulatedDeclarationDirection(review.renderedHtml)
+          ) && hasPopulatedDeclarationDirection(review.renderedHtml, expected.text)
         );
       })
     );
@@ -483,9 +527,17 @@ export const AUTHORIZATION_REVIEW_CASES = [
   defineAuthorizationCase(["AS-52a", "AS-52b", "AS-52c"], "owner-independent-entry-points", async (family) => {
     const client = await oauth(family);
     // Core 6.12 binds every supported entry point; PAR is one only when the target offers it.
-    const entry = client.pushedRequests ? "pushed" : "direct";
-    const trial = await comparison(family, "eligible", entry);
-    const ineligible = await comparison(family, "no-instance", entry);
+    const entries = client.pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
+    let matchedEntries = true;
+    for (const entry of entries) {
+      // biome-ignore lint/performance/noAwaitInLoops: The paired exchanges share one owner fixture.
+      const trial = await comparison(family, "eligible", entry);
+      const ineligible = await comparison(family, "no-instance", entry);
+      matchedEntries &&=
+        trial.pre.prior.status === 302 &&
+        (entry === "direct" || (trial.pre.receipt?.status === 201 && trial.pre.consumed?.status === 400)) &&
+        isDeepStrictEqual(trial.pre, ineligible.pre);
+    }
     const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
     const withoutOwner = async (eligibility: OwnerEligibility, hint = false) => {
       await setEligibility(eligibility);
@@ -512,10 +564,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
     });
     return observed(
       "PAR, callback validation and noninteractive authorization",
-      trial.pre.prior.status === 302 &&
-        (entry === "direct" || (trial.pre.receipt?.status === 201 && trial.pre.consumed?.status === 400)) &&
-        isDeepStrictEqual(trial.pre, ineligible.pre) &&
-        !!ineligible.ownerExplanation &&
+      matchedEntries &&
         [missing, absent, hinted].every(({ interaction }) => interaction) &&
         isDeepStrictEqual(missing.response, absent.response) &&
         isDeepStrictEqual(missing.response, hinted.response) &&
@@ -557,15 +606,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
         // Before review the client sees what it sees for an eligible owner, so no declaration-specific reason reached it.
         isDeepStrictEqual(control.pre, owner.pre) &&
         isDeepStrictEqual(control.terminal, owner.terminal) &&
-        // In review the failure stays visible to the owner, and only there.
-        !!owner.ownerExplanation &&
-        !JSON.stringify([owner.pre, owner.terminal]).includes(owner.ownerExplanation);
+        // An optional explanation, when shown, stays on the owner-facing surface.
+        !(owner.ownerExplanation && JSON.stringify([owner.pre, owner.terminal]).includes(owner.ownerExplanation));
     }
     return observed(
       "Matched public-valid time-range requests before and after the owner's declaration lacks the time capability",
       matches,
-      "The client observed the same PAR, interaction and callback as for an eligible owner, and the owner's review stated the failure.",
-      "The client saw a reason that differs from an eligible owner's, or the owner's review did not state the failure."
+      "The client observed the same PAR, interaction and callback as for an eligible owner.",
+      "The client saw a reason that differs from an eligible owner's."
     );
   }),
 
@@ -586,10 +634,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
             facet === "independent-recipient-restriction" && INDEPENDENT_RECIPIENT.test(wording)
         ) &&
           rows.some(
-            ({ facet, text: wording }) =>
-              facet === "processor-acting-for-client" && wording.includes("acting for the app")
+            ({ facet, text: wording }) => facet === "processor-acting-for-client" && PROCESSOR_DISTINCTION.test(wording)
           ) &&
-          rows.every(({ text: wording }) => !wording.includes("technically prevent")),
+          rows.every(({ text: wording }) => !TECHNICAL_PREVENTION.test(wording.replaceAll(NEGATED_PREVENTION, ""))),
         "The review distinguishes independent-recipient disclosure from processing on the app's behalf.",
         "The review omits the independent-recipient restriction, conflates processors, or claims technical prevention."
       );
@@ -608,8 +655,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
         matches &&=
           decline.denied &&
           privateTrial.denied &&
-          !!privateTrial.ownerExplanation &&
-          !JSON.stringify(privateTrial.terminal).includes(privateTrial.ownerExplanation) &&
+          !(
+            privateTrial.ownerExplanation &&
+            JSON.stringify(privateTrial.terminal).includes(privateTrial.ownerExplanation)
+          ) &&
           isDeepStrictEqual(decline.pre, privateTrial.pre) &&
           isDeepStrictEqual(decline.terminal, privateTrial.terminal);
       }

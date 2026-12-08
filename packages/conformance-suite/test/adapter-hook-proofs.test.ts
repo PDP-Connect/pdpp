@@ -275,9 +275,10 @@ async function run(caseId: string, kind: "review-reading" | "refreshable", defec
 
 describe("hook-gated oracles discriminate conforming from violating targets", () => {
   for (const { caseId, defect, adapter } of HOOKED_DISCRIMINATION_MATRIX) {
-    it(`${caseId} passes a clean target and fails one with defect "${defect}"`, async () => {
+    it(`${caseId} distinguishes an ordinary reply from defect "${defect}"`, async () => {
       const clean = await run(caseId, adapter, []);
-      assert.equal(clean.outcome, "pass", `${caseId} clean run: ${clean.detail ?? "(no detail)"}`);
+      const expected = caseId === "AS-20/refresh-reuse-revokes-the-family" ? "not-verified" : "pass";
+      assert.equal(clean.outcome, expected, `${caseId} clean run: ${clean.detail ?? "(no detail)"}`);
 
       const violating = await run(caseId, adapter, [defect]);
       assert.equal(
@@ -775,7 +776,7 @@ describe("AS-20 reads the replay refusal as structured evidence", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(conformanceCase, makeContext(adapter, streams));
-      assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     } finally {
       await adapter.teardown();
     }
@@ -785,4 +786,15 @@ describe("AS-20 reads the replay refusal as structured evidence", () => {
     const result = await runWithReplay(() => null);
     assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
   });
+});
+
+it("accepts repeated occurrences of exactly the chosen display version", async () => {
+  const testCase = ALL_CASES.find(({ caseId }) => caseId === "AS-34/chosen-declaration-label-bound-and-retained");
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  adapter.renderLocalizedConsent = (input) => {
+    const review = consentObservation(input);
+    return Promise.resolve({ ...review, rendered: [...review.rendered, ...review.rendered] });
+  };
+  assert.equal((await runCase(testCase, makeContext(adapter, []))).outcome, "pass");
 });

@@ -28,7 +28,10 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "AS-5a/authorization-family-one-selection-form": ALL,
   "AS-14a/authorization-family-closed-processing-permissions": ALL,
   "AS-27b/authorization-family-typed-time-bounds": ALL,
-  "AS-7a/authorization-family-attributed-claims-and-requester-display": ALL,
+  "AS-11a/authorization-family-canonical-resource-keys": {
+    "AS-11b":
+      "needs an otherwise valid resources request naming two independently observed eligible instances on one stream",
+  },
   "AS-34a/authorization-family-localized-display-binding": {
     "AS-34d":
       "needs adapter evidence of display text an earlier consent step showed (its text and language), to compare with the final re-display and the retained consent evidence; a client-side grant cannot show what an earlier step displayed",
@@ -281,7 +284,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
  * its outcomes and stays Not verified, so no unjudged reason is needed for it.
  */
 const PER_RECORD_CASES: ReadonlySet<string> = new Set([
-  // Canonical and literal resource keys: AS-11a to AS-11c share one refusal verdict; 4.6-7a is decided by the issued keys alone.
+  "AS-7a/authorization-family-attributed-claims-and-requester-display",
+  // Canonical and literal resource keys: AS-11a and AS-11c share one refusal verdict; 4.6-7a is decided by the issued keys alone.
   "AS-11a/authorization-family-canonical-resource-keys",
   // Closed enums and languages (AS-22a, AS-22b) and the embedded stream schema meta-validation (5.R798-2) are separate probes.
   "AS-22a/authorization-family-closed-declaration-enums-and-languages",

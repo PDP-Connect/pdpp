@@ -1603,10 +1603,11 @@ it("AS-15/final-approval-artifact-carries-resolved-terms compares the artifact w
       if (!staged) {
         return staged;
       }
-      const artifact = (await staged.approvalArtifact?.()) as object;
+      const artifact = (await staged.approvalArtifact?.()) as { streams: Record<string, unknown>[] };
+      const streams = artifact.streams.map((row) => ({ ...row, required_fields: ["id", "title"] }));
       return {
         ...staged,
-        approvalArtifact: () => Promise.resolve({ ...artifact, expires_at: STAGED_EXPIRY }),
+        approvalArtifact: () => Promise.resolve({ ...artifact, streams, expires_at: STAGED_EXPIRY }),
         approve: async (...args) => {
           this.expiry = STAGED_EXPIRY;
           try {
