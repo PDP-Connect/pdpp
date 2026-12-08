@@ -101,6 +101,13 @@ const RS6_MISSING = [
   ],
 ] as const;
 
+const SYNC_INSERT_MISSING = [
+  [
+    "8.L2255b/mid-session-insert-waits-for-terminal-checkpoint",
+    "A terminal checkpoint reached within the disposable fixture page bound",
+  ],
+] as const;
+
 /**
  * A fault that discloses the internal subject in a single-record read and its refusal is also a disclosure of
  * the subject to a client, which RS-12b judges on those surfaces too. A store that serves a mixed `fields`
@@ -111,6 +118,10 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "RS-31a": ["RS-32a"],
   // The composite stand-in fault also permits expansion under Core 2600.
   "RS-21a": ["RS-21b"],
+  // Replaying a full snapshot can expose the write on a continuation page.
+  "RS-7b": ["8.L2255b"],
+  // Suppressing the newly visible row hides the late insertion from the next session.
+  "8.L2251a": ["8.L2255b"],
   // The metadata route serves a stream outside the grant, so the refusals RS-6 and RS-11a read from that route fail too.
   "8.L2107a": ["RS-6", "RS-11a"],
   // The owner read is refused while the metadata declares self-export, so the declared flag no longer tells the truth.
@@ -144,7 +155,10 @@ for (const fault of RESOURCE_FAULTS) {
     const unverified = results.flatMap((result) =>
       result.outcome === "not-verified" ? [[result.caseId, result.missingInput] as const] : []
     );
-    const expected = fault === "RS-6" ? RS6_MISSING : [];
+    // These faults prevent the new case from obtaining a usable terminal checkpoint.
+    const syncCheckpointMissing = fault === "RS-21a" || fault === "4.4-14";
+    const expectedSync = syncCheckpointMissing ? SYNC_INSERT_MISSING : [];
+    const expected = fault === "RS-6" ? RS6_MISSING : expectedSync;
     assert.deepEqual(
       unverified.map(([caseId]) => caseId),
       expected.map(([caseId]) => caseId)

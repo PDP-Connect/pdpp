@@ -3,6 +3,7 @@
 
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { PdppResponse } from "../http.ts";
+import { requestUrlOnWire } from "../http.ts";
 import type { CapturedRequest } from "../http-evidence-shape.ts";
 
 const METHODS = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]);
@@ -35,7 +36,7 @@ function routeShape(path: string): string {
 /** Project the received exchange onto fields safe to carry in a conformance report. */
 export function describeResourceExchange(response: PdppResponse): string {
   const { request: sent } = response.evidence;
-  const url = URL.parse(sent.url);
+  const url = URL.parse(requestUrlOnWire(response.evidence) ?? sent.url);
   const method = METHODS.has(sent.method) ? sent.method : "(other method)";
   const bearer = Object.hasOwn(sent.headers, "authorization");
   const location = response.headers.has("location");
@@ -298,6 +299,7 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
  */
 export const UNHELD_RECORD_PROBE_ID = "pdpp-unheld-probe";
 export const UNISSUED_TOKEN_PROBE = "pdpp-not-issued-token";
+export const SYNC_LATE_INSERT_TITLE = "synthetic write after page one";
 
 export type ResourceFault =
   | "8.L1957a"
@@ -319,6 +321,7 @@ export type ResourceFault =
   | "8.3-13"
   | "8.3-14"
   | "8.3-15"
+  | "8.L2255b"
   | "RS-1"
   | "RS-2a"
   | "RS-5b"
@@ -434,6 +437,7 @@ export const RESOURCE_FAULTS = [
   "8.3-13",
   "8.3-14",
   "8.3-15",
+  "8.L2255b",
   "RS-1",
   "RS-2a",
   "RS-5b",

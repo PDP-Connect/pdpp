@@ -6,7 +6,7 @@
 
 import type { ClientFixtureRecord } from "../client-resources.ts";
 import type { ResourceFault, ResourceStreamFixture } from "../families/resources.ts";
-import { UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../families/resources.ts";
+import { SYNC_LATE_INSERT_TITLE, UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../families/resources.ts";
 import { compareRecordSortValues } from "../record-order.ts";
 import type { ResourceNames } from "./resources-data.ts";
 import { FRESHNESS_FAULTS } from "./resources-freshness.ts";
@@ -898,6 +898,46 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
       { error: { type: "invalid_request_error", code: "invalid_request", message: "limit", param: "limit" } },
       reply.headers
     );
+  },
+
+  // A synthetic write after page one leaks into a continuation of the same session.
+  "8.L2255b": ({ exchange, names, records, reply }) => {
+    if (
+      !(
+        reply.status === 200 &&
+        isRecordsList(exchange.path) &&
+        exchange.query.has("cursor") &&
+        exchange.query.get("limit") === "1" &&
+        exchange.query.has("changes_since") &&
+        exchange.query.get("changes_since") !== "beginning"
+      )
+    ) {
+      return;
+    }
+    const late = records().find(
+      (row) =>
+        row.stream === names.streams.primary &&
+        row.instance_id === names.instances.first &&
+        row.id === names.records.added &&
+        row.data.title === SYNC_LATE_INSERT_TITLE
+    );
+    const body = parsed(reply);
+    if (late === undefined || !Array.isArray(body.data)) {
+      return;
+    }
+    return withJson(reply, {
+      ...body,
+      data: [
+        {
+          object: "record",
+          id: late.id,
+          instance_id: late.instance_id,
+          stream: late.stream,
+          data: { id: late.id, title: SYNC_LATE_INSERT_TITLE },
+        },
+        ...body.data.slice(1),
+      ],
+    });
   },
 
   // A blob is served to a token whose readable records do not reference it.

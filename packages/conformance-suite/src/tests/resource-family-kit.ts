@@ -98,10 +98,10 @@ export class Observation {
       this.unresolved(value.missingInput);
       return;
     }
-    if (!value.matches) {
-      recordDecodedFailure(this.source, failure);
-    }
     const reply = value.reply ?? decodedReplies.get(value);
+    if (!value.matches) {
+      recordDecodedFailure(this.source, failure, reply === undefined ? undefined : this.captured.get(reply));
+    }
     this.expect(value.matches, success, failure, reply === undefined ? [] : [reply]);
   }
 

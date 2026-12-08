@@ -69,10 +69,16 @@ interface RecordedFailure {
 const scope = new AsyncLocalStorage<RecordedFailure>();
 
 /** Only a caller that already decoded and attributed a wrong decision may call this. */
-export function recordDecodedFailure(source: string, detail: string): void {
+export function recordDecodedFailure(source: string, detail: string, exchange?: string): void {
   const recorded = scope.getStore();
   if (recorded && !recorded.first && source.trim() && detail.trim()) {
-    recorded.first = { outcome: "fail", detail, evidence: [{ source, observation: detail }] };
+    const evidence: Failure["evidence"] = exchange
+      ? [
+          { source, observation: detail },
+          { source, observation: exchange },
+        ]
+      : [{ source, observation: detail }];
+    recorded.first = { outcome: "fail", detail, evidence };
   }
 }
 
