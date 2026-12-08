@@ -33,10 +33,12 @@ import type {
   UrlHostedClientOffer,
   UrlHostedClientOutcome,
 } from "../harness/adapter.ts";
+import type { FamilyAdapters } from "../harness/family.ts";
 import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
 import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type { Role } from "../requirements/catalog.ts";
 import { checkDeclaration } from "../source/declaration.ts";
+import { ReferenceFamilies } from "./reference-families.ts";
 import type { Defect, StreamFixture } from "./reference-server.ts";
 import { ReferenceServer, SEEDED_INSTANCE } from "./reference-server.ts";
 
@@ -459,6 +461,11 @@ export class ReferenceTargetAdapter implements TargetAdapter {
   /** The synthetic in-memory server is built per adapter, so owner deletes cannot reach anything shared. */
   readonly multiInstanceOwnerNamespaceDisposable: boolean = true;
   private readonly server: ReferenceServer;
+  /**
+   * The family cases' subjects: the suite's fault-free stand-ins, fresh per case (reference-families.ts).
+   * Off unless asked for, so a test that builds this target for its legacy cases does not also run every family case.
+   */
+  private readonly familySupply: ReferenceFamilies | null;
   private readonly fixtures: readonly StreamFixture[];
   private readonly defects: ReadonlySet<Defect>;
   /** Monotonic handle/revision source for staged approvals. */
@@ -476,8 +483,9 @@ export class ReferenceTargetAdapter implements TargetAdapter {
   constructor(
     fixtures: readonly StreamFixture[] = DEFAULT_FIXTURES,
     defects: ReadonlySet<Defect> = new Set(),
-    options: { readonly singleUseGrants?: boolean } = {}
+    options: { readonly singleUseGrants?: boolean; readonly families?: boolean } = {}
   ) {
+    this.familySupply = options.families ? new ReferenceFamilies() : null;
     this.capabilities = { ...CAPABILITIES, singleUseGrants: options.singleUseGrants ?? CAPABILITIES.singleUseGrants };
     // Clause 5.6-2 binds the AS's view DEFINITIONS, so the violating target is
     // one whose definitions are already bad before any request arrives. The
@@ -570,7 +578,16 @@ export class ReferenceTargetAdapter implements TargetAdapter {
 
   async teardown(): Promise<void> {
     this.acceptedDeclarationDocuments.clear();
+    await this.familySupply?.close();
     await this.server.stop();
+  }
+
+  get families(): Partial<FamilyAdapters> {
+    return this.familySupply?.families ?? {};
+  }
+
+  async beginFamilyCase(family: keyof FamilyAdapters): Promise<void> {
+    await this.familySupply?.begin(family);
   }
 
   async declaredViews(): Promise<

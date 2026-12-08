@@ -161,7 +161,8 @@ function readJsonFile(path: string, label: string): unknown {
 
 async function loadAdapter(target: string): Promise<TargetAdapter> {
   if (target === "reference") {
-    return new ReferenceTargetAdapter();
+    // The bundled self-test also runs every family case, each against the suite's fault-free stand-in.
+    return new ReferenceTargetAdapter(undefined, undefined, { families: true });
   }
   // A JSON config describes a real server over HTTP, so pointing the suite at a
   // deployment is a config change rather than a code change.

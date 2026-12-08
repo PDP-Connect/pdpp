@@ -1188,6 +1188,12 @@ export interface TargetAdapter {
    * Base URL of the resource server, e.g. "http://localhost:4000".
    */
   readonly baseUrl: string;
+  /**
+   * Called before each family case, with the family it reads. A target whose families hold
+   * per-case state (a fresh store, a fresh grant history) resets it here, so no case sees another's
+   * writes. Absent means the families are shared across cases as they are.
+   */
+  beginFamilyCase?: (family: keyof FamilyAdapters) => Promise<void>;
 
   /**
    * A known, already-seeded blob plus the grant needed to reach it, for RS-1's

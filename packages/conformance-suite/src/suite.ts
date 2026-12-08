@@ -257,7 +257,10 @@ export function runsUnderPlan(
  * The published subject hashes its identity and states its scope limits in plain text.
  */
 export async function assessFamilies(
-  adapter: Pick<TargetAdapter, "answersInProcess" | "declarations" | "families" | "targetId" | "targetVersion">,
+  adapter: Pick<
+    TargetAdapter,
+    "answersInProcess" | "beginFamilyCase" | "declarations" | "families" | "targetId" | "targetVersion"
+  >,
   roles: ConformanceReport["target"]["roles"],
   options: {
     /** This run's legacy case results, deciding the client records the matrix links to them. */
@@ -277,6 +280,7 @@ export async function assessFamilies(
   for (const testCase of registeredFamilyCaseList()) {
     if (runsUnderPlan(testCase, planned)) {
       // biome-ignore lint/performance/noAwaitInLoops: cases must not interleave against one target
+      await adapter.beginFamilyCase?.(testCase.family);
       groups.push(await runFamilyAssertions(testCase, adapter));
     }
   }
