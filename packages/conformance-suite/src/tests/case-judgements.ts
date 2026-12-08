@@ -214,6 +214,7 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "RS-15c":
       "the probe shows the client metadata carries no query, view or relationship capability; the clause that no source-declaration change made after grant issuance reaches the metadata needs a declaration change between issuance and the read, and the family has no control for one",
   },
+  "RS-13/owner-reads-records-without-a-grant": ALL,
   "RS-14/owner-stream-metadata-is-whole": ALL,
   "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,
   "AS-8/token-family-immediate-introspection-revocation": ALL,
