@@ -21,6 +21,47 @@ export function requestAfter(client: ClientUnderTest, index: number) {
   return client.fixture.requestLog().slice(index);
 }
 
+/** Core §8 binds the cursor to these query members, the selected version, and the grant. */
+export function cursorContext(request: ClientRequest) {
+  const query = new URLSearchParams(request.queryString ?? request.query);
+  const bound = [...query].filter(
+    ([name]) =>
+      name === "view" ||
+      name === "changes_since" ||
+      name === "expand[]" ||
+      name.startsWith("expand_limit[") ||
+      name.startsWith("filter[")
+  );
+  bound.sort(
+    ([left, leftValue], [right, rightValue]) => left.localeCompare(right) || leftValue.localeCompare(rightValue)
+  );
+  return {
+    path: request.path,
+    version: request.headers["pdpp-version"],
+    fields: query.get("fields")?.split(",").sort(),
+    order: query.get("order") ?? "desc",
+    bound,
+  };
+}
+
+/** Refresh may replace the token without changing the immutable grant behind a page cursor. */
+export function sameObservedGrant(client: ClientUnderTest, first: ClientRequest, next: ClientRequest) {
+  const initial = first.headers.authorization;
+  const later = next.headers.authorization;
+  if (!(initial && later)) {
+    return false;
+  }
+  if (initial === later) {
+    return true;
+  }
+  const grants = client.fixture.issuedAuthorizations?.() ?? [];
+  const firstGrant = grants.find(({ accessToken }) => `Bearer ${accessToken}` === initial)?.grant;
+  const laterGrant = grants.find(({ accessToken }) => `Bearer ${accessToken}` === later)?.grant;
+  return firstGrant && laterGrant
+    ? firstGrant.grant_id === laterGrant.grant_id && firstGrant.source.id === laterGrant.source.id
+    : undefined;
+}
+
 /** Project only finished fixture exchanges. Never include raw path parameters, tokens or bodies. */
 export function observedRecordReads(
   requests: readonly ClientRequest[],
