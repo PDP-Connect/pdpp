@@ -91,17 +91,18 @@ export function isPartialFor(clause: ClauseEntry, role: ClauseRole): boolean {
 }
 
 const NUMBERED_CLAUSE = /^(?<section>\d+)[.-]/u;
+const SCENARIO_CLAUSE = /^[PCDO]\d+[a-z]?-\d+$/u;
 
 /**
  * The Core section a clause belongs to: the number before its first "." or "-" (`7.21-9`, `7-1715-0`), and Section 9
- * for the client conformance items (`CL-20b`). Spec lookup, completeness and reporting group by it.
+ * for conformance items (`CL-20b`) and scenario clauses (`P6-3`). Spec lookup, completeness and reporting group by it.
  */
 export function clauseSection(clauseId: string): string {
   const numbered = NUMBERED_CLAUSE.exec(clauseId)?.groups?.section;
   if (numbered) {
     return numbered;
   }
-  return clauseId.startsWith("CL-") ? "9" : (clauseId.split(".")[0] ?? "");
+  return clauseId.startsWith("CL-") || SCENARIO_CLAUSE.test(clauseId) ? "9" : (clauseId.split(".")[0] ?? "");
 }
 
 export function specFileOf(clause: ClauseEntry): string {
@@ -849,9 +850,9 @@ const SECTION_4: readonly ClauseEntry[] = [
         reason: "Same exact-preservation rule with other case and Unicode inputs and with single keys.",
       },
     },
-    caseIds: ["RS-1/compound-primary-key-canonically-encoded"],
+    caseIds: ["RS-1/compound-primary-key-canonically-encoded", "4.6-5b/record-keys-used-exactly-as-stored"],
     gapNote:
-      "Checks nonempty strings and canonical compound identity. Exact preservation needs an independent seeded witness with case and Unicode variation. Single-key identity is unobserved.",
+      "Checks compound identity and exact single-key spelling for independently seeded case and Unicode variants.",
   },
   {
     clauseId: "4.6-6",
@@ -12965,6 +12966,39 @@ const SECTION_8: readonly ClauseEntry[] = [
 
 // Clause inventory for Core section 9 (9. Conformance).
 const SECTION_9: readonly ClauseEntry[] = [
+  {
+    clauseId: "P1-4",
+    requirementIds: ["AS-42"],
+    level: "must",
+    role: ["authorization-server"],
+    text: "A `keep` grant answers `permitted`.",
+    specAnchor: "#held-data-cases",
+    applicability: "owner withdrawal with keep",
+    observable: "black-box-http",
+    caseIds: ["AS-42/P1-keep-permits-held-data"],
+  },
+  {
+    clauseId: "P6-2",
+    requirementIds: ["AS-42"],
+    level: "must",
+    role: ["authorization-server"],
+    text: "The answer is `expired` and `permitted`.",
+    specAnchor: "#held-data-cases",
+    applicability: "ordinary grant expiry without an advance election",
+    observable: "black-box-http",
+    caseIds: ["AS-42/P6-expired-grant-permits-held-data"],
+  },
+  {
+    clauseId: "P6-3",
+    requirementIds: ["AS-42"],
+    level: "must",
+    role: ["authorization-server"],
+    text: "In the variant, the answer is `erase` with `effective_at` equal to `expires_at`.",
+    specAnchor: "#held-data-cases",
+    applicability: "the owner elected deletion before grant expiry",
+    observable: "black-box-http",
+    caseIds: ["AS-42/P6-advance-election-effective-at-expiry"],
+  },
   {
     clauseId: "9.1-18",
     requirementIds: ["AS-18"],

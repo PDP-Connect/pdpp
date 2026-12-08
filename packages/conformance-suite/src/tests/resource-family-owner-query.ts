@@ -474,6 +474,38 @@ function relationship(check: ExpansionCheck): Inspect {
   };
 }
 
+// This error check needs advertised capabilities and actual reads, so it can also run on an adapter
+// that does not provide the stand-in's independently seeded owner-query controls.
+const invalidExpandError: Inspect = async (probe) => {
+  const stream = probe.family.fixture.ownerQuery?.expansion.stream ?? probe.primary;
+  const { document, reply } = await probe.metadata(stream);
+  const expansionNames = rows(object(document.query).expand).map((entry) => object(entry).name);
+  const expandable = input(
+    expansionNames.find((name): name is string => typeof name === "string"),
+    "An advertised expansion to exercise as a positive control"
+  );
+  const structural = input(
+    rows(document.relationships)
+      .map((entry) => object(entry).name)
+      .find((name): name is string => typeof name === "string" && !expansionNames.includes(name)),
+    "An advertised structural relation that does not appear in query.expand"
+  );
+  probe.control(true, "a structural relation and a separately advertised expansion", reply);
+  const expanded = await probe.list(stream, { "expand[]": expandable });
+  probe.control(
+    ownerList(expanded) && dataOf(expanded).some((row) => Object.hasOwn(object(row.expanded), expandable)),
+    "a working declared expansion on the same stream",
+    expanded
+  );
+  const refused = await probe.list(stream, { "expand[]": structural });
+  const error = errorOf(refused);
+  probe.decision(
+    refused,
+    refused.status === 400 && error.code === "invalid_expand" && error.type === "invalid_request_error",
+    "HTTP 400 invalid_expand with type invalid_request_error for a non-expandable relation"
+  );
+};
+
 const currentSort: Inspect = async (probe) => {
   const { stream, field, ascending, descending } = probe.fixture.order;
   const { reply, document } = await probe.metadata(stream);
@@ -666,6 +698,7 @@ export const OWNER_QUERY_CASES = [
     ["RS-22d", typedRange],
   ]),
   ownerCase("owner-relationship-capabilities", [["8.L2243a", relationship("structural")]]),
+  ownerCase("owner-expand-error-response", [["8.L2415a", invalidExpandError]]),
   ownerCase("owner-expansion-cardinality", [["8.L2243b", relationship("limit")]]),
   ownerCase("owner-same-instance-join", [["8.L2243c", relationship("instance")]]),
   ownerCase("owner-current-cursor-sort", [["8.L2245a", currentSort]]),

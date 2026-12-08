@@ -286,6 +286,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "8.L2241a": () => undefined,
   "8.L2241b": () => undefined,
   "8.L2243a": () => undefined,
+  "8.L2415a": () => undefined,
   "8.L2243b": () => undefined,
   "8.L2243c": () => undefined,
   "8.L2245a": () => undefined,
@@ -298,6 +299,20 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
 
   // Applied by the freshness step (resources-freshness.ts), which runs on the reply after this table.
   ...FRESHNESS_FAULTS,
+  "4.6-5b": ({ exchange, reply }) => {
+    if (exchange.headers[RESOURCE_PROBE_HEADER] !== "stored-keys" || reply.status !== 200) {
+      return;
+    }
+    const body = parsed(reply);
+    const normalize = (row: Record<string, unknown>) =>
+      typeof row.id === "string" ? { ...row, id: row.id.toLowerCase().normalize("NFC") } : row;
+    return withJson(
+      reply,
+      Array.isArray(body.data)
+        ? { ...body, data: body.data.map((row: unknown) => normalize(object(row))) }
+        : normalize(body)
+    );
+  },
   "8.L2334a": ({ exchange, names, reply }) =>
     exchange.headers[RESOURCE_PROBE_HEADER] === "record-blob" &&
     SINGLE_RECORD.test(exchange.path) &&

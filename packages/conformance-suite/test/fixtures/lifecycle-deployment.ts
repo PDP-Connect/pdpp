@@ -32,6 +32,7 @@ export type LifecycleDefect =
   | "withdrawal-erases"
   | "expiry-erases"
   | "early-advance-election"
+  | "advance-election-wrong-effective-at"
   | "distinguish-foreign-grant"
   | "recovery-refresh"
   | "recovery-token-reads"
@@ -690,6 +691,9 @@ export function createLifecycleDeployment(
           erasure.firstReturned ??= defect === "record-first-return-at-acceptance" ? erasure.accepted : now;
           durable.set(grant.grantId, copyGrant(grant));
         }
+        const effectiveAt =
+          (erasure?.effective ?? now) +
+          (defect === "advance-election-wrong-effective-at" && read === "expired" ? 1 : 0);
         grantEntry({
           assessed_at: iso(now),
           read_state: read,
@@ -699,7 +703,7 @@ export function createLifecycleDeployment(
             erasure: {
               instruction_id: erasure.id ?? `erasure-${id}`,
               accepted_at: iso(erasure.accepted),
-              effective_at: iso(erasure.effective),
+              effective_at: iso(effectiveAt),
               stop_use_by: iso(erasure.effective + 2 * DAY),
               // A retry that rewrites a member of the recorded instruction beyond its four stated times.
               ...(defect === "retry-rewrites-recorded-erasure" && {

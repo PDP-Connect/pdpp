@@ -607,11 +607,13 @@ export function ownerReads(
       if (!(failure instanceof QueryError)) {
         throw failure;
       }
+      const wrongExpandType = fault === "8.L2415a" && failure.code === "invalid_expand";
+      const errorType = failure.status === 404 ? "not_found_error" : "invalid_request_error";
       return ownerReply(
         failure.status,
         {
           error: {
-            type: failure.status === 404 ? "not_found_error" : "invalid_request_error",
+            type: wrongExpandType ? "permission_error" : errorType,
             code: failure.code,
             param: failure.param,
             message: failure.code,

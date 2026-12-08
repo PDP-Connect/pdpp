@@ -36,12 +36,12 @@ locked PDPP text. A separate profile or standard requires its own named plan.
 
 ## Totals
 
-Clauses enumerated: **789**.
+Clauses enumerated: **792**.
 
 | MUST clauses | Count |
 | --- | --- |
-| Total | **719** |
-| With an AS, RS or client case | **646** |
+| Total | **722** |
+| With an AS, RS or client case | **649** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
@@ -57,20 +57,20 @@ These are plan counts before a target runs. Each row includes conditional clause
 
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
-| authorization-server | 371 | 94 | 255 | 22 |
+| authorization-server | 374 | 97 | 255 | 22 |
 | resource-server | 201 | 23 | 173 | 5 |
 | client | 132 | 44 | 86 | 2 |
 
 | Level | Clauses |
 | --- | --- |
-| MUST | 719 |
+| MUST | 722 |
 | MAY | 28 |
 | SHOULD | 42 |
 
 | Role | Clauses |
 | --- | --- |
 | resource-server | 223 |
-| authorization-server | 395 |
+| authorization-server | 398 |
 | client | 153 |
 | source-declaration | 25 |
 | profile-publisher | 26 |
@@ -84,7 +84,7 @@ above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 386 |
+| black-box-http | 389 |
 | adapter-observed | 160 |
 | review-only | 80 |
 | client-capture | 138 |
@@ -735,6 +735,9 @@ Records each erasure instruction durably before acknowledging it and preserves i
 | `7.21-25` | 1748 | MUST | black-box-http | `AS-42/C9-retained-until-accepts-only-three-forms` | — | — |
 | `7.21-26` | 1748 | MUST | client-capture | `AS-42/C9-legal-hold-display-and-correction-history`<br>`AS-43/D5-deletion-date-only-after-authenticated-receipt` | — | — |
 | `7.21-27` | 1748 | MUST | client-capture | `AS-42/C9-legal-hold-display-and-correction-history` | — | — |
+| `P1-4` | 2666 | MUST | black-box-http | `AS-42/P1-keep-permits-held-data` | — | — |
+| `P6-2` | 2672 | MUST | black-box-http | `AS-42/P6-expired-grant-permits-held-data` | — | — |
+| `P6-3` | 2672 | MUST | black-box-http | `AS-42/P6-advance-election-effective-at-expiry` | — | — |
 
 ### AS-43 (authorization-server, MUST)
 
@@ -1913,7 +1916,7 @@ reports.
 | `4.6-2` | 402 | MUST | black-box-http | `RS-1/compound-primary-key-canonically-encoded` | source-declaration · distinct. Check the producer declaration for string primary keys and verify canonical encoding at the producer.<br>resource-server · statement. The source role's canonical key encoding must be stated by the producer; the RS round trip is already observed.<br>Checks the RS response and path round trip. Validate producer declaration and canonicalization independently for the source role. | [record-key-wire](#record-key-wire) |
 | `4.6-3` | 402 | MUST | declaration-static | Source: `primary-key-string-types` | The Source runner checks every component's type in the pinned declaration. The RS metadata case observes a separate surface. | [primary-key-schema](#primary-key-schema) |
 | `4.6-4` | 402 | MUST | declaration-static | Source: `primary-key-required-fields` | The Source runner checks the pinned declaration's root required array for every primary-key component. | [primary-key-schema](#primary-key-schema) |
-| `4.6-5` | 402 | MUST | black-box-http | `RS-1/compound-primary-key-canonically-encoded` | resource-server · sample. Same exact-preservation rule with other case and Unicode inputs and with single keys.<br>Checks nonempty strings and canonical compound identity. Exact preservation needs an independent seeded witness with case and Unicode variation. Single-key identity is unobserved. | [record-key-wire](#record-key-wire) |
+| `4.6-5` | 402 | MUST | black-box-http | `RS-1/compound-primary-key-canonically-encoded`<br>`4.6-5b/record-keys-used-exactly-as-stored` | resource-server · sample. Same exact-preservation rule with other case and Unicode inputs and with single keys.<br>Checks compound identity and exact single-key spelling for independently seeded case and Unicode variants. | [record-key-wire](#record-key-wire) |
 | `4.6-6` | 402 | MUST | adapter-observed | `4.6-6/invalid-producer-key-cannot-enter-storage` | resource-server · sample. Same non-empty key rejection for compound components and other write profiles.<br>Uses the normal insert path for empty and numeric simple keys. Compound components and additional write profiles require separate fixtures. | [record-ingest-invariants](#record-ingest-invariants) |
 | `4.6-9` | 404 | MUST | adapter-observed | `4.6-6/invalid-producer-key-cannot-enter-storage`<br>`RS-20/append_only-delta-compares-horizons-in-key-order`<br>`RS-20/mutable_state-delta-compares-horizons-in-key-order` | resource-server · sample. Same key-envelope equality rule for compound order and concurrent writes.<br>Checks simple-key mismatches on insert and delete using independently read stored records. Compound order and concurrent observations remain unverified. | [record-ingest-invariants](#record-ingest-invariants) |
 | `4.6-10` | 408 | MUST | black-box-http | `4.6-10/emission-time-stays-in-owner-envelope` | resource-server · sample. Same envelope rule on tombstones and expanded records.<br>Compares live list and detail envelopes for owner and client. Tombstones and expanded records require separate cases. | [record-key-wire](#record-key-wire) |

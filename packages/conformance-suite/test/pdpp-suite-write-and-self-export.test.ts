@@ -22,3 +22,18 @@ test("the self-export recommendation is judged by the existing owner-only reads"
     await resource.close();
   }
 });
+
+test("record reads preserve independently seeded case and Unicode spellings", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId === "4.6-5b/record-keys-used-exactly-as-stored");
+  assert.ok(probe);
+  const resource = await startResourceStandIn();
+  try {
+    const [clean] = await runFamilyAssertions(probe, { families: { resources: resource } });
+    assert.equal(clean?.outcome, "pass", JSON.stringify(clean));
+    resource.fault("4.6-5b");
+    const [broken] = await runFamilyAssertions(probe, { families: { resources: resource } });
+    assert.equal(broken?.outcome, "fail", JSON.stringify(broken));
+  } finally {
+    await resource.close();
+  }
+});

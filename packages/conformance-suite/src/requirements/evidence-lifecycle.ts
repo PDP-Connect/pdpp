@@ -6,6 +6,17 @@ import { withReviewOnlyClauses } from "./evidence-procedure.ts";
 
 export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
   {
+    id: "held-data-after-withdrawal-and-expiry",
+    clauseIds: ["P1-4", "P6-2", "P6-3"],
+    method: "executable-coverage",
+    setup:
+      "Arrange a grant the owner withdraws with keep and two grants with controlled expiry. Record an advance deletion election for one expiring grant.",
+    controls: "Observe a positive lifecycle answer for each active grant before the withdrawal or expiry.",
+    observe:
+      "Capture the lifecycle answers for the kept and expired grants. Compare the elected erasure's effective time with the original expiry.",
+    applicabilityEvidence: "Record the acknowledged keep or election, when present, and the pinned grant expiry.",
+  },
+  {
     id: "independent-versions",
     clauseIds: ["7.7-2", "8.17-22"],
     method: "executable-coverage",

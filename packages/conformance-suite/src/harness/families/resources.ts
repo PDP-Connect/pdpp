@@ -299,6 +299,7 @@ export const OWNER_QUERY_FAULTS = [
   "8.L2257a",
   "8.L2259b",
   "8.L2259c",
+  "8.L2415a",
   "RS-22d",
 ] as const;
 
@@ -465,6 +466,7 @@ export type ResourceFault =
   | "8.L2044a"
   | "8.L2045a"
   | "8.L2046a"
+  | "4.6-5b"
   | "8.L2047a"
   | "8.L2052a"
   | "8.L2054a"
@@ -606,6 +608,7 @@ export const RESOURCE_FAULTS = [
   "8.L2044a",
   "8.L2045a",
   "8.L2046a",
+  "4.6-5b",
   "8.L2047a",
   "8.L2052a",
   "8.L2054a",
