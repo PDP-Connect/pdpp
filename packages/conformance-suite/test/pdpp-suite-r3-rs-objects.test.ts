@@ -34,6 +34,17 @@ async function outcomesOf(prefix: string, fault?: ResourceFault): Promise<Readon
 
 const ERRORS = "RS-6/";
 const VERSIONS = "RS-11a/";
+const BLOBS = "RS-18a/";
+/** The records the blob case judges beside the blob headers and HEAD, which every blob fault must leave passing. */
+const BLOB_OTHERS = ["RS-18a", "8.15-4", "RS-18b", "8.L2364a", "8.L2358a", "8.L2360a", "8.L2364b", "8.L2428a"];
+const BLOB_HEADERS = ["8.L2367a", "8.L2369a", "8.L2380a", "8.L2384b"] as const;
+
+const blobCase = (fault: (typeof BLOB_HEADERS)[number]) => ({
+  prefix: BLOBS,
+  fault,
+  failing: [fault],
+  passing: [...BLOB_OTHERS, ...BLOB_HEADERS.filter((record) => record !== fault)],
+});
 
 const cases: readonly {
   readonly prefix: string;
@@ -125,11 +136,12 @@ const cases: readonly {
     failing: ["8.L2484c", "RS-11a"],
     passing: ["8.L2482a", "8.L2482c", "8.L2482e", "8.L2417a", "8.L2417b", "8.L2417c", "8.L2442e", "8.L2498c"],
   },
+  ...BLOB_HEADERS.map(blobCase),
 ];
 
-test("the clean stand-in passes every record the error and version judgements cite", async () => {
+test("the clean stand-in passes every record the error, version and blob judgements cite", async () => {
   const runs = await Promise.all(
-    [ERRORS, VERSIONS].map((prefix) => outcomesOf(prefix).then((outcomes) => [prefix, outcomes] as const))
+    [ERRORS, VERSIONS, BLOBS].map((prefix) => outcomesOf(prefix).then((outcomes) => [prefix, outcomes] as const))
   );
   for (const [prefix, outcomes] of runs) {
     for (const [record, outcome] of Object.entries(outcomes)) {

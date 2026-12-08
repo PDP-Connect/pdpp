@@ -265,6 +265,25 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     return withJson(reply, { ...parsed(reply), data: served.data });
   },
 
+  // Blob fetches: each fault changes the one header or method reply its record judges. The blob route serves nothing
+  // else these cases read, so a fault here fails only the blob case that cites its record.
+  "8.L2367a": ({ exchange, reply }) =>
+    BLOB_PATH.test(exchange.path) && exchange.method === "GET" && reply.status === 200
+      ? { ...reply, headers: { ...reply.headers, "content-type": "text plain" } }
+      : undefined,
+  "8.L2369a": ({ exchange, reply }) =>
+    BLOB_PATH.test(exchange.path) && exchange.method === "GET" && reply.status === 200
+      ? { ...reply, headers: { ...reply.headers, "cache-control": "public" } }
+      : undefined,
+  "8.L2380a": ({ exchange, reply }) =>
+    BLOB_PATH.test(exchange.path) && exchange.method === "HEAD" && reply.status === 200
+      ? { ...reply, status: 405 }
+      : undefined,
+  "8.L2384b": ({ exchange, reply }) =>
+    BLOB_PATH.test(exchange.path) && exchange.method === "HEAD" && reply.status === 404
+      ? { ...reply, status: 200 }
+      : undefined,
+
   // Client stream metadata discloses current declaration facts.
   "RS-15a": ({ exchange, reply }) => {
     if (!STREAM_METADATA.test(exchange.path) || reply.status !== 200) {

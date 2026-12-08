@@ -235,6 +235,10 @@ export type ResourceFault =
   | "8.L2417c"
   | "8.L2442e"
   | "8.L2484c"
+  | "8.L2367a"
+  | "8.L2369a"
+  | "8.L2380a"
+  | "8.L2384b"
   | "RS-14"
   | "RS-15a"
   | "RS-16a"
@@ -289,6 +293,10 @@ export const RESOURCE_FAULTS = [
   "8.L2417c",
   "8.L2442e",
   "8.L2484c",
+  "8.L2367a",
+  "8.L2369a",
+  "8.L2380a",
+  "8.L2384b",
   "RS-14",
   "RS-15a",
   "RS-16a",
