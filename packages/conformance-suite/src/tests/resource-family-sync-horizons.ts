@@ -14,6 +14,7 @@ import {
   Observation,
   object,
   resourceDecision,
+  servedHandle,
 } from "./resource-family-kit.ts";
 
 export const HORIZON_RECORDS = ["8.L2255a", "8.L2255d", "8.L2255e", "8.L2255f", "8.L2249a", "8.L2245e"] as const;
@@ -82,6 +83,7 @@ async function readFollowingSession(get: ReadSync, since: string) {
 
 interface LateWrite {
   readonly id: string;
+  /** The instance handle the client's rows carry for the write. */
   readonly instanceId: string;
   readonly title: string;
 }
@@ -172,7 +174,10 @@ async function judgeHorizon(family: ResourcesFamily) {
   const secondStored = (family.fixture.storedInstances ?? [instances.second]).includes(instances.second);
   const instanceIds = secondStored ? [instances.first, instances.second] : [instances.first];
   const write = input(family.controls?.write, "Write control for the synthetic sync fixture");
-  const { token } = await grantOf(family, [{ name: streams.primary, fields: ["id", "title"], instanceIds }]);
+  const grant = await grantOf(family, [{ name: streams.primary, fields: ["id", "title"], instanceIds }]);
+  const { token } = grant;
+  // Writes name the owner's instances; the client's rows carry the handles its grant is served (Core 2183).
+  const served = { first: servedHandle(grant, instances.first), second: servedHandle(grant, instances.second) };
   const witness = new Observation("Client exchanges under one authorized sync context", true);
   const observations = Object.fromEntries(
     HORIZON_RECORDS.map((id) => [id, new Observation("Paginated incremental sync", true)])
@@ -219,7 +224,7 @@ async function judgeHorizon(family: ResourcesFamily) {
   const upsert = (id: string, title: string, instanceId = instances.first) =>
     write({ kind: "upsert", stream: streams.primary, instanceId, id, data: { id, title } });
   const row = (reply: PdppResponse, id: string) =>
-    dataOf(reply).find((entry) => entry.instance_id === instances.first && entry.id === id);
+    dataOf(reply).find((entry) => entry.instance_id === served.first && entry.id === id);
 
   const initial = await get("beginning", "100");
   const h0 = object(initial.json).next_changes_since;
@@ -262,8 +267,8 @@ async function judgeHorizon(family: ResourcesFamily) {
   }
 
   const lateWrites = [
-    { id: records.added, instanceId: instances.first, title: NEW_ROW },
-    ...peerKeys.map((id) => ({ id, instanceId: instances.second, title: PEER_ROW })),
+    { id: records.added, instanceId: served.first, title: NEW_ROW },
+    ...peerKeys.map((id) => ({ id, instanceId: served.second, title: PEER_ROW })),
   ];
   let terminal: PdppResponse | undefined;
   const seenCursors = new Set<string>();
@@ -326,7 +331,7 @@ async function judgeHorizon(family: ResourcesFamily) {
   judgeFollowingSession(
     next,
     {
-      ...instances,
+      ...served,
       added: records.added,
       ordinary,
       deleted,

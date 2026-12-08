@@ -14,6 +14,7 @@ import {
   Observation,
   object,
   resourceDecision,
+  servedHandle,
 } from "./resource-family-kit.ts";
 
 const PROBE_HEADERS = { [RESOURCE_PROBE_HEADER]: "record-blob" };
@@ -33,15 +34,18 @@ function decided(seen: Observation, reply: PdppResponse, okay: boolean, accepted
 
 const byKey = defineCase("single-read-returns-the-chosen-key", ["8.L2334a"], async (family) => {
   const { records, streams, instances, titles } = family.fixture.cast;
-  const { token } = await grantOf(family, [
+  const grant = await grantOf(family, [
     { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
+  const { token } = grant;
+  // The client names and reads the instance by the grant's handle (Core 2183, 2336).
+  const handle = servedHandle(grant, instances.first);
   const seen = new Observation("Primary-key lookup", true);
   const get = (id: string) =>
     seen.get(family, `/streams/${encodeURIComponent(streams.primary)}/records/${encodeURIComponent(id)}`, {
       token,
       headers: PROBE_HEADERS,
-      query: { instance_id: instances.first },
+      query: { instance_id: handle },
     });
   const found = await get(records.shared);
   const body = object(found.json);
@@ -51,7 +55,7 @@ const byKey = defineCase("single-read-returns-the-chosen-key", ["8.L2334a"], asy
     isRecord(found) &&
       body.id === records.shared &&
       body.stream === streams.primary &&
-      body.instance_id === instances.first &&
+      body.instance_id === handle &&
       object(body.data).title === titles.sharedFirst,
     isRecord(found),
     "The record requested by primary key was not returned."
@@ -67,9 +71,10 @@ const encodedKey = defineCase("single-read-decodes-canonical-key-once", ["8.L233
     family.controls?.write,
     "The fixture can store a canonical key containing reserved and non-ASCII characters"
   );
-  const { token } = await grantOf(family, [
+  const grant = await grantOf(family, [
     { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
+  const { token } = grant;
   const alreadyEncoded = encodeURIComponent(ENCODED_KEY_PROBE);
   for (const id of [ENCODED_KEY_PROBE, alreadyEncoded]) {
     // biome-ignore lint/performance/noAwaitInLoops: arrange both distinct spellings in one store.
@@ -87,7 +92,7 @@ const encodedKey = defineCase("single-read-decodes-canonical-key-once", ["8.L233
     const reply = await seen.get(
       family,
       `/streams/${encodeURIComponent(streams.primary)}/records/${encodeURIComponent(id)}`,
-      { token, headers: PROBE_HEADERS, query: { instance_id: instances.first } }
+      { token, headers: PROBE_HEADERS, query: { instance_id: servedHandle(grant, instances.first) } }
     );
     decided(
       seen,
@@ -206,9 +211,11 @@ const direct = (response: PdppResponse) => response.status === 200 && response.b
 const recheckBlob = defineCase("blob-authorization-is-rechecked-after-removal", ["8.L2356b"], async (family) => {
   const { instances, records, selection, streams, path } = blobWitness(family);
   const write = input(family.controls?.write, "A control to remove the only referencing fixture record");
-  const { token } = await grantOf(family, [selection]);
+  const grant = await grantOf(family, [selection]);
+  const { token } = grant;
   const seen = new Observation("The same bearer and blob before and after reference removal", true);
-  const get = () => seen.get(family, path, { token, headers: PROBE_HEADERS, query: { instance_id: instances.first } });
+  const query = { instance_id: servedHandle(grant, instances.first) };
+  const get = () => seen.get(family, path, { token, headers: PROBE_HEADERS, query });
   const before = await get();
   if (!direct(before)) {
     seen.unresolved("A positive direct blob control before removing its sole reference");
@@ -233,10 +240,14 @@ const blobFilter = defineCase("blob-reference-respects-frozen-record-filter", ["
   const control = await grantOf(family, [{ ...selection, resources: [records.blobbed] }]);
   const narrowed = await grantOf(family, [{ ...selection, resources: [records.shared] }]);
   const seen = new Observation("Exact grants to one referring and one non-referring record", true);
-  const get = (token: string) =>
-    seen.get(family, path, { token, headers: PROBE_HEADERS, query: { instance_id: instances.first } });
-  const before = await get(control.token);
-  const after = await get(narrowed.token);
+  const get = (grant: typeof control) =>
+    seen.get(family, path, {
+      token: grant.token,
+      headers: PROBE_HEADERS,
+      query: { instance_id: servedHandle(grant, instances.first) },
+    });
+  const before = await get(control);
+  const after = await get(narrowed);
   if (direct(before)) {
     decided(seen, before, true, true, "The selected referencing record did not authorize its fixture blob.");
   } else {
@@ -255,7 +266,8 @@ const blobFilter = defineCase("blob-reference-respects-frozen-record-filter", ["
 const blobLength = defineCase("direct-blob-replies-name-known-byte-length", ["8.L2368a"], async (family) => {
   const { blob, selection, path, instances } = blobWitness(family);
   const bytes = input(blob.bytes, "An independently known fixture blob length");
-  const { token } = await grantOf(family, [selection]);
+  const grant = await grantOf(family, [selection]);
+  const { token } = grant;
   const seen = new Observation("Direct blob size headers", true);
   for (const method of ["GET", "HEAD"] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: cite GET and HEAD in request order.
@@ -263,7 +275,7 @@ const blobLength = defineCase("direct-blob-replies-name-known-byte-length", ["8.
       token,
       method,
       headers: PROBE_HEADERS,
-      query: { instance_id: instances.first },
+      query: { instance_id: servedHandle(grant, instances.first) },
     });
     const directResponse = reply.status === 200 && (method === "HEAD" || reply.body.length > 0);
     decided(

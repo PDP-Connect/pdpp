@@ -17,6 +17,9 @@ import { vanaSelectionDeclaration, vanaSelectionScopes } from "../src/targets/va
 
 const INSTANCE_CHOICES_ONLY = /instance choices only/u;
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
+const PLAYED_LABEL = /^Owner-session authorize route/u;
+const HTTP_404 = /HTTP 404/u;
+const CLIENT_ENTRY_INPUT = /client-reachable authorization entry/u;
 
 const config: VanaFamilyConfig = {
   baseUrl: "http://ps.test",
@@ -324,4 +327,76 @@ test("co-location is declared only from a boot file that creates exactly one ser
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+});
+
+test("a played client entry is labelled as the step really sent, with the advertised endpoint's own answer", async () => {
+  const { calls, http } = fakeDeployment((call) =>
+    call.method === "POST" && call.url === "http://ps.test/pdpp/v1/authorize"
+      ? Response.json({ session_id: "as_1" }, { status: 201 })
+      : undefined
+  );
+  const { authorization } = vanaFamilies(config, http);
+  assert.ok(authorization?.playedEntry);
+  const reply = await authorization.request(new Request(authorizeUrl([{}])));
+  // The client's GET reaches the advertised endpoint first; only its 404 lets the run play the step.
+  assert.equal(calls[0]?.method, "GET");
+  assert.ok(calls[0]?.url.startsWith("http://ps.test/pdpp/v1/authorize?"));
+  const label = authorization.playedEntry.exchangeOf(reply) ?? "";
+  assert.match(label, PLAYED_LABEL);
+  assert.match(label, HTTP_404);
+  assert.match(authorization.playedEntry.missing, CLIENT_ENTRY_INPUT);
+});
+
+test("a client GET the advertised endpoint answers is returned unchanged and is not played", async () => {
+  const callback = `${config.redirectUri}?code=c1&state=s`;
+  const { calls, http } = fakeDeployment((call) =>
+    call.method === "GET" && call.url.startsWith("http://ps.test/pdpp/v1/authorize?")
+      ? new Response(null, { status: 302, headers: { location: callback } })
+      : undefined
+  );
+  const { authorization } = vanaFamilies(config, http);
+  const reply = await authorization?.request(new Request(authorizeUrl([{}]), { redirect: "manual" }));
+  assert.equal(reply?.headers.get("location"), callback);
+  assert.equal(reply && authorization?.playedEntry?.exchangeOf(reply), undefined);
+  assert.ok(!calls.some(({ method }) => method === "POST"));
+});
+
+test("owner sessions one run opens are not visible to another run's grant ending", async () => {
+  const other = "https://registry.pdpp.dev/connectors/other-source";
+  const minted: string[] = [];
+  const deployment = () =>
+    fakeDeployment((call) => {
+      if (call.url === "http://ps.test/pdpp/v1/authorize" && call.method === "POST") {
+        return Response.json({ session_id: "as_1" }, { status: 201 });
+      }
+      return call.url.endsWith("/pdpp/v1/revoke") ? Response.json({ error: "forbidden" }, { status: 403 }) : undefined;
+    });
+  const first = deployment();
+  const earlier = vanaFamilies(config, first.http);
+  await earlier.authorization?.request(
+    new Request(authorizeUrl([{ type: "https://pdpp.dev/data-access", source: { id: other } }]))
+  );
+  const second = deployment();
+  const later = vanaFamilies(config, second.http);
+  await assert.rejects(later.tokens?.controls?.endGrant?.("grt_1", "keep") ?? Promise.reject(new Error("no control")));
+  for (const call of second.calls.filter(({ url }) => url.endsWith("/pdpp/v1/owner/token"))) {
+    minted.push(JSON.parse(call.body).source_id);
+  }
+  assert.deepEqual(minted, [config.sourceId]);
+});
+
+test("the client's own introspection call carries its client_id and no owner or RS credential", async () => {
+  const { calls, http } = fakeDeployment((request) =>
+    request.url === "http://ps.test/pdpp/v1/introspect"
+      ? Response.json({ error: "invalid_client" }, { status: 401 })
+      : undefined
+  );
+  const answer = await vanaFamilies(config, http).tokens?.introspectAsClient?.("client-token");
+  assert.deepEqual(answer, { status: 401, body: { error: "invalid_client" } });
+  const [call] = calls;
+  assert.equal(call?.headers.has("authorization"), false);
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(call?.body)), {
+    token: "client-token",
+    client_id: config.clientId,
+  });
 });

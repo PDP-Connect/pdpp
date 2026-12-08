@@ -4,15 +4,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { MissingFamilyInput, runFamilyCase } from "../src/harness/runner.ts";
+import { MissingFamilyInput, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { assessFamilies } from "../src/suite.ts";
 import { resolvePlaceholders, vanaTargetFromConfig } from "../src/targets/vana-personal-server.ts";
 import type { VanaFamilyConfig } from "../src/targets/vana-ps-families.ts";
-import { vanaFamilies, vanaFamiliesWithSetup } from "../src/targets/vana-ps-families.ts";
+import { VANA_DECLARATION_INPUT, vanaFamilies, vanaFamiliesWithSetup } from "../src/targets/vana-ps-families.ts";
+import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 const placeholder = (name: string) => `$\u007b${name}}`;
@@ -202,14 +203,10 @@ test("no operator credential means no declaration admission control", () => {
   assert.equal(vanaFamilies(withoutOperator).authorization?.declarations, undefined);
 });
 
-test("only the families the server can supply are offered", () => {
+test("the families are offered, the source declaration only to name it missing", () => {
   const offered = vanaFamilies(config);
   assert.deepEqual(
     Object.keys(offered).sort((a, b) => a.localeCompare(b)),
-    ["authorization", "resources", "tokens"]
-  );
-  assert.deepEqual(
-    Object.keys(vanaFamilies({ ...config, declaration: { streams: [] } })).sort((a, b) => a.localeCompare(b)),
     ["authorization", "resources", "sourceArtifacts", "tokens"]
   );
   // Owner revocation is the only token control the server has a route for.
@@ -237,8 +234,6 @@ test("environment placeholders resolve, and a missing one is an error", () => {
 test("the standard command loads the committed target configuration and reads its role", () => {
   const scratch = mkdtempSync(join(tmpdir(), "pdpp-vana-target-"));
   try {
-    const declaration = join(scratch, "declaration.json");
-    writeFileSync(declaration, "{}");
     const run = spawnSync(
       process.execPath,
       [
@@ -258,7 +253,6 @@ test("the standard command loads the committed target configuration and reads it
           PDPP_VANA_TARGET_VERSION: "abc123",
           PDPP_VANA_OWNER_TOKEN: "owner",
           PDPP_VANA_OPERATOR_TOKEN: "operator",
-          PDPP_VANA_DECLARATION_PATH: declaration,
           PDPP_VANA_BLOB_ID: "blob",
           PDPP_VANA_OUT_OF_GRANT_BLOB_ID: "other",
           PDPP_VANA_BLOB_SHA256: "0".repeat(64),
@@ -291,15 +285,12 @@ test("a target that supplies its source declaration is assessed on the source-de
 test("the committed target configuration loads as an adapter that supplies the families", () => {
   const scratch = mkdtempSync(join(tmpdir(), "pdpp-vana-config-"));
   try {
-    const declaration = join(scratch, "declaration.json");
-    writeFileSync(declaration, "{}");
     const path = new URL("../targets/vana-personal-server.json", import.meta.url).pathname;
     const env = {
       PDPP_VANA_BASE_URL: "http://127.0.0.1:8420",
       PDPP_VANA_TARGET_VERSION: "abc123",
       PDPP_VANA_OWNER_TOKEN: "owner",
       PDPP_VANA_OPERATOR_TOKEN: "operator",
-      PDPP_VANA_DECLARATION_PATH: declaration,
       PDPP_VANA_BLOB_ID: "blob",
       PDPP_VANA_OUT_OF_GRANT_BLOB_ID: "other",
       PDPP_VANA_BLOB_SHA256: "0".repeat(64),
@@ -388,8 +379,30 @@ test("an introspection the server refused is a missing input, not an observed to
   );
 });
 
-test("the declaration file's text travels with it, so a repeated language key is not lost to parsing", () => {
-  const text = '{"streams":[]}';
-  const { sourceArtifacts } = vanaFamilies({ ...config, declaration: JSON.parse(text), declarationText: text });
-  assert.equal(sourceArtifacts?.declarationText, text);
+test("the source-declaration records name the publisher's declaration as missing, never the launcher's fixture", async () => {
+  const { sourceArtifacts } = vanaFamilies(config);
+  assert.ok(sourceArtifacts);
+  const results = (
+    await Promise.all(
+      (FAMILY_CASES.sourceArtifacts ?? []).map((testCase) =>
+        runFamilyAssertions(testCase, { families: { sourceArtifacts } })
+      )
+    )
+  ).flat();
+  // The 8 records the run once passed on the launcher's own file name the publisher's declaration instead.
+  const judged = ["4.6-3", "4.6-4", "5.3-3", "5.3-5", "5.R798-1", "5.R798-4", "5.R875-1", "5.4-1"];
+  for (const record of judged) {
+    assert.ok(
+      results.some(({ caseId }) => caseId.startsWith(`${record}/`)),
+      record
+    );
+  }
+  for (const result of results) {
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  }
+  assert.ok(
+    results
+      .filter(({ caseId }) => judged.some((record) => caseId.startsWith(`${record}/`)))
+      .every((result) => result.outcome === "not-verified" && result.missingInput === VANA_DECLARATION_INPUT)
+  );
 });

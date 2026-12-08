@@ -2,19 +2,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { RESOURCE_SCOPE_PROBE_LIMITS as LIMIT } from "../harness/families/resources.ts";
-import { dataOf, decodedListReply, defineCase, grantOf, Observation, resourceDecision } from "./resource-family-kit.ts";
+import {
+  dataOf,
+  decodedListReply,
+  defineCase,
+  grantOf,
+  Observation,
+  resourceDecision,
+  servedHandle,
+} from "./resource-family-kit.ts";
 
 const perStream = defineCase("instance-rights-stay-with-their-stream", ["7-1398-6"], async (family) => {
   const { primary, related } = family.fixture.cast.streams;
   const { first, second } = family.fixture.cast.instances;
-  const { token } = await grantOf(family, [
+  const grant = await grantOf(family, [
     { name: primary, fields: ["id", "title"], instanceIds: [first] },
     { name: related, fields: ["id", "name"], instanceIds: [second] },
   ]);
+  const { token } = grant;
+  // Client reads carry the grant's handles (Core 2183), which a pairwise server names apart from the cast's.
+  const [firstServed, secondServed] = [servedHandle(grant, first), servedHandle(grant, second)];
   const seen = new Observation("Authorized instance handles on independently scoped streams", true);
   for (const [stream, allowed, other] of [
-    [primary, first, second],
-    [related, second, first],
+    [primary, firstServed, secondServed],
+    [related, secondServed, firstServed],
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: Preserve the two stream observations in fixture order.
     const reply = await seen.get(family, `/streams/${encodeURIComponent(stream)}/records`, {
@@ -45,12 +56,14 @@ const fanIn = defineCase("fan-in-requires-explicit-handles", ["7-1398-7"], async
   } = family.fixture.cast;
   const seen = new Observation("The same record key under two grant scopes", true);
   const grants = await Promise.all(
-    [[first], [first, second]].map(async (handles) => ({
-      handles,
-      ...(await grantOf(family, [{ name: primary, fields: ["id", "title"], instanceIds: handles }])),
+    [[first], [first, second]].map(async (requested) => ({
+      requested,
+      grant: await grantOf(family, [{ name: primary, fields: ["id", "title"], instanceIds: requested }]),
     }))
   );
-  for (const { token, handles } of grants) {
+  for (const { requested, grant } of grants) {
+    const { token } = grant;
+    const handles = requested.map((instance) => servedHandle(grant, instance));
     // biome-ignore lint/performance/noAwaitInLoops: Preserve the narrow and broad grant observations in order.
     const reply = await seen.get(family, `/streams/${encodeURIComponent(primary)}/records`, {
       token,
@@ -79,9 +92,14 @@ const unrestricted = defineCase("omitting-resource-selector-serves-all-records",
     streams: { primary },
     orders,
   } = family.fixture.cast;
-  const eligible = orders.key.filter((key) => key.startsWith(`${first}/`));
   const seen = new Observation("A stream selection without a record restriction", true);
-  const { token } = await grantOf(family, [{ name: primary, fields: ["id", "title"], instanceIds: [first] }]);
+  const grant = await grantOf(family, [{ name: primary, fields: ["id", "title"], instanceIds: [first] }]);
+  const { token } = grant;
+  // The listing carries the grant's handle for the instance (Core 2183), which a pairwise server names apart.
+  const handle = servedHandle(grant, first);
+  const eligible = orders.key
+    .filter((key) => key.startsWith(`${first}/`))
+    .map((key) => `${handle}/${key.slice(first.length + 1)}`);
   const reply = await seen.get(family, `/streams/${encodeURIComponent(primary)}/records`, {
     token,
     query: { limit: LIMIT.unrestricted },

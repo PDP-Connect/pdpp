@@ -161,7 +161,6 @@
   "baseUrl": "${PDPP_VANA_BASE_URL}",
   "ownerBootstrapToken": "${PDPP_VANA_OWNER_TOKEN}",
   "operatorToken": "${PDPP_VANA_OPERATOR_TOKEN}",
-  "declarationPath": "${PDPP_VANA_DECLARATION_PATH}",
   "clientId": "music_recommendations",
   "otherClientId": "music_recommendations_other",
   "redirectUri": "https://app.example.com/callback",

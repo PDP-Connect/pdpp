@@ -67,6 +67,14 @@ export interface ResourceStreamSelection {
 
 export interface ResourceGrant {
   readonly grantId: string;
+  /**
+   * The instance handle this grant's client is served for each cast instance the grant covers, when it is
+   * not the cast's own handle. Core makes a client's handles pairwise (Core 1429) and serves a client read
+   * the grant's handle (Core 439, 2183), while the cast names an instance by the owner's handle. An adapter
+   * fills this only from the target's own record of which stored instance each handle names (for example,
+   * matching `rs_instance` in the RS-side `pdpp_instance_bindings`, Core 2002), never by position.
+   */
+  readonly handles?: Readonly<Record<string, string>>;
   /** Captured OAuth token response for this grant, used locally to bind credential exchanges. */
   readonly issuanceCapture?: PdppResponse;
   /** Frozen grant from the target's own issuance response when it exposes one. */
@@ -540,6 +548,12 @@ export type ResourceProcessingRequest = (
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** Independently configured issuer inventory, or an explicit dynamic issuer policy. */
   readonly authorizationServerInventory?: readonly string[] | "not-enumerable";
+  /**
+   * Put the store back to the seeded fixture before a case runs. A target whose store outlives one case supplies
+   * it so each case starts from the fixture; the runner calls it before the case and never inside it, so a case's
+   * own writes stay in place for its grants and reads.
+   */
+  readonly beforeCase?: () => Promise<void>;
   /** What the store holds, as the adapter declares it. */
   readonly fixture: {
     readonly blobs: readonly {

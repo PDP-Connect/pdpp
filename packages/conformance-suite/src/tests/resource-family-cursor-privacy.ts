@@ -15,6 +15,7 @@ import {
   joinOutcomes,
   Observation,
   object,
+  servedHandle,
   settleResourceRequests,
 } from "./resource-family-kit.ts";
 
@@ -33,12 +34,15 @@ function separatesByOrdering(original: readonly Opaque[], changed: readonly Opaq
   );
 }
 
+const BASE64URL_TOKEN = /^[A-Za-z0-9_-]+={0,2}$/u;
+const TRAILING_PADDING = /[=]+$/u;
+
 /** Recognize readable witnesses, not the relative order of unrelated opaque strings. */
 export function exposesSampledPosition(value: string, count: number, lastRecordId: string): boolean {
   const cleartext = [value];
-  if (value.length <= 2048 && /^[A-Za-z0-9_-]+={0,2}$/u.test(value)) {
+  if (value.length <= 2048 && BASE64URL_TOKEN.test(value)) {
     const decoded = Buffer.from(value, "base64url");
-    if (decoded.toString("base64url") === value.replace(/[=]+$/u, "")) {
+    if (decoded.toString("base64url") === value.replace(TRAILING_PADDING, "")) {
       cleartext.push(decoded.toString("utf8"));
     }
   }
@@ -115,13 +119,14 @@ export const CURSOR_PRIVACY_CASE = defineCase(
     );
     const fixture = await open();
     const { instances, records, streams } = family.fixture.cast;
-    const { token } = await grantOf(family, [
+    const grant = await grantOf(family, [
       {
         name: streams.primary,
         instanceIds: [instances.first],
         fields: ["id", "title"],
       },
     ]);
+    const { token } = grant;
     const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
     const observe = (label: string) => new Observation(label, true);
     const read =
@@ -135,14 +140,16 @@ export const CURSOR_PRIVACY_CASE = defineCase(
       [false, true].map(async (owner) => {
         const seen = observe(owner ? "Owner cursor comparisons" : "Client cursor comparisons");
         const get = read(seen, owner);
+        // The owner's rows carry the owner's handle; the client's carry its grant's handle (Core 2183).
+        const handle = owner ? instances.first : servedHandle(grant, instances.first);
         const initial = await get({ changes_since: "beginning", limit: "100" });
         const { next_changes_since: checkpoint } = object(initial.json);
         input(
           decodedListReply(initial) &&
             object(initial.json).has_more === false &&
-            dataOf(initial).some(({ id, instance_id }) => id === records.shared && instance_id === instances.first) &&
+            dataOf(initial).some(({ id, instance_id }) => id === records.shared && instance_id === handle) &&
             dataOf(initial).every(
-              ({ instance_id, data }) => instance_id === instances.first && !Object.hasOwn(object(data), "body")
+              ({ instance_id, data }) => instance_id === handle && !Object.hasOwn(object(data), "body")
             ) &&
             typeof checkpoint === "string" &&
             checkpoint.length > 0,
@@ -236,9 +243,9 @@ export const CURSOR_PRIVACY_CASE = defineCase(
       for (const key of ["page", "syncPage"] as const) {
         const witness = (group: readonly Opaque[]) =>
           group.flatMap(({ reply, value }) => {
-            const records = dataOf(reply);
-            const lastRecordId = records.at(-1)?.id;
-            return typeof lastRecordId === "string" ? [{ value, count: records.length, lastRecordId }] : [];
+            const rows = dataOf(reply);
+            const lastRecordId = rows.at(-1)?.id;
+            return typeof lastRecordId === "string" ? [{ value, count: rows.length, lastRecordId }] : [];
           });
         for (const { reply } of original[key]) {
           later.seen.adopt(original.seen, reply);

@@ -39,6 +39,37 @@ test("authorization evidence reports the actual no-PAR response without exposing
   assert.ok(exchanges.every(({ observation }) => !observation.includes("https://")));
 });
 
+test("a played client entry leaves AS-1 Not verified and labels its exchanges as the step really sent", async () => {
+  const standIn = createAuthorizationStandIn(undefined, { pushedRequests: false });
+  const played = new WeakSet<Response>();
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    request: async (request: Request) => {
+      const response = await standIn.request(request);
+      if (request.method === "GET" && request.url !== standIn.metadataUrl) {
+        played.add(response);
+      }
+      return response;
+    },
+    playedEntry: {
+      exchangeOf: (response) => (played.has(response) ? "Owner-session route, played for the client entry" : undefined),
+      missing: "A client-reachable authorization entry in the assessed deployment",
+    },
+  };
+  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-rar-envelope"));
+  assert.ok(testCase);
+  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  const entry = results.find(({ caseId }) => caseId.endsWith("@AS-1"));
+  assert.equal(entry?.outcome, "not-verified", JSON.stringify(entry));
+  assert.equal(entry.missingInput, "A client-reachable authorization entry in the assessed deployment");
+  // The server's own validation of the unknown detail type keeps its verdict, under the honest label.
+  const validation = results.find(({ caseId }) => caseId.endsWith("@8.4-3"));
+  assert.equal(validation?.outcome, "pass", JSON.stringify(validation));
+  const sources = validation.evidence.map(({ source }) => source);
+  assert.ok(sources.includes("Owner-session route, played for the client entry"), JSON.stringify(sources));
+  assert.ok(!sources.includes("OAuth authorization endpoint (GET)"), JSON.stringify(sources));
+});
+
 test("a public validation decision does not prove the retained declaration snapshot", async () => {
   const authorization = createAuthorizationStandIn();
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-public-capabilities"));

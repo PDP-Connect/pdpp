@@ -6,7 +6,7 @@
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { defineCase, grantOf, input, Observation, object } from "./resource-family-kit.ts";
+import { defineCase, grantOf, input, Observation, object, servedHandle } from "./resource-family-kit.ts";
 
 function containsSubject(value: unknown, internalId: string): boolean {
   if (typeof value === "string") {
@@ -41,9 +41,10 @@ const subjectNeverNamedOnRecordReads = defineCase(
       "The independently configured private subject identifier"
     );
     const seen = new Observation("Client record reads", true);
-    const { token } = await grantOf(family, [
+    const grant = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
+    const { token } = grant;
     const read = async (id: string) => {
       const path = `/streams/${names.primary}/records/${id}`;
       const bare = await seen.get(family, path, { token });
@@ -51,7 +52,10 @@ const subjectNeverNamedOnRecordReads = defineCase(
       if (bare.status !== 400) {
         return bare;
       }
-      const selected = await seen.get(family, path, { token, query: { instance_id: instances.first } });
+      const selected = await seen.get(family, path, {
+        token,
+        query: { instance_id: servedHandle(grant, instances.first) },
+      });
       observeSubjectPrivacy(seen, "record read with an instance selector", selected, internalId);
       return selected;
     };
