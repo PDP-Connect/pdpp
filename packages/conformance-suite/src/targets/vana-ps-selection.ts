@@ -213,13 +213,21 @@ export async function seedVanaSelectionFixture(input: {
     const record = seedRecord(fixture);
     const key = (fixture.primaryKey ?? [FIXTURE.floor]).map((member) => String(record[member]));
     // biome-ignore lint/performance/noAwaitInLoops: one ingest at a time keeps the store's write order stable
-    const response = await http(`${input.baseUrl}/v1/streams/${encodeURIComponent(fixture.name)}/records/ingest?${writeQuery(FIXTURE.source)}`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify([
-        { instance: handle, key: key.length === 1 ? key[0] : key, emitted_at: new Date().toISOString(), data: record },
-      ]),
-    });
+    const response = await http(
+      `${input.baseUrl}/v1/streams/${encodeURIComponent(fixture.name)}/records/ingest?${writeQuery(FIXTURE.source)}`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify([
+          {
+            instance: handle,
+            key: key.length === 1 ? key[0] : key,
+            emitted_at: new Date().toISOString(),
+            data: record,
+          },
+        ]),
+      }
+    );
     const body = object(await response.json().catch(() => undefined));
     const rejected = Array.isArray(body.rejected) ? body.rejected.length : -1;
     if (!response.ok || rejected !== 0) {

@@ -250,11 +250,14 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
   };
 
   const ingest = async (stream: string, envelopes: readonly Json[]): Promise<void> => {
-    const response = await http(`${base}/v1/streams/${encodeURIComponent(stream)}/records/ingest?${writeQuery(sourceId)}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${need(owner, "An owner bearer")}`, "content-type": "application/json" },
-      body: JSON.stringify(envelopes),
-    });
+    const response = await http(
+      `${base}/v1/streams/${encodeURIComponent(stream)}/records/ingest?${writeQuery(sourceId)}`,
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${need(owner, "An owner bearer")}`, "content-type": "application/json" },
+        body: JSON.stringify(envelopes),
+      }
+    );
     const body = object(await response.json().catch(() => undefined));
     // The seed counts only on a decoded reply that rejects none and covers exactly the records sent. A record the
     // store already holds with identical data is reported as unchanged, not accepted, and is still seeded.

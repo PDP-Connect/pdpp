@@ -1403,11 +1403,16 @@ export class VanaPsAdapter implements TargetAdapter {
     }
 
     const emittedAt = new Date().toISOString();
-    const response = await fetch(`${this.config.baseUrl}/v1/streams/${encodeURIComponent(stream)}/records/ingest?${writeQuery(this.config.sourceId)}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${owner}`, "content-type": "application/json" },
-      body: JSON.stringify([{ instance, key: recordId, emitted_at: emittedAt, data: { ...current, [field]: value } }]),
-    });
+    const response = await fetch(
+      `${this.config.baseUrl}/v1/streams/${encodeURIComponent(stream)}/records/ingest?${writeQuery(this.config.sourceId)}`,
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${owner}`, "content-type": "application/json" },
+        body: JSON.stringify([
+          { instance, key: recordId, emitted_at: emittedAt, data: { ...current, [field]: value } },
+        ]),
+      }
+    );
     if (!response.ok) {
       return false;
     }

@@ -134,7 +134,7 @@ async function openSession(config: VanaFamilyConfig, http: Fetch, parameters: Re
 /** The source a client's authorization request names in its first authorization detail, if it names one. */
 function requestedSource(parameters: Readonly<Record<string, unknown>>): string | undefined {
   const [first] = rows(parameters.authorization_details);
-  const id = object(object(first).source).id;
+  const { id } = object(object(first).source);
   return typeof id === "string" && id.length > 0 ? id : undefined;
 }
 
@@ -228,7 +228,9 @@ function ownerReview(config: VanaFamilyConfig, http: Fetch) {
     const reviewed = await http(reviewUrl, { headers, redirect: "manual" });
     if (!reviewed.ok) {
       if (process.env.VANA_TRACE) {
-        process.stderr.write(`  GET ${reviewUrl.pathname} -> ${reviewed.status} ${(await reviewed.clone().text()).slice(0, 400)}\n`);
+        process.stderr.write(
+          `  GET ${reviewUrl.pathname} -> ${reviewed.status} ${(await reviewed.clone().text()).slice(0, 400)}\n`
+        );
       }
       throw new MissingFamilyInput(`An owner review of the pending request (review answered ${reviewed.status})`);
     }
@@ -356,7 +358,6 @@ async function endGrant(config: VanaFamilyConfig, http: Fetch, grantId: string, 
   for (const sourceId of new Set([config.sourceId, ...sessionSources.values()])) {
     // biome-ignore lint/performance/noAwaitInLoops: the next source is tried only when this one's token is refused
     const owner = await ownerBearer(config, http, sourceId);
-    // biome-ignore lint/performance/noAwaitInLoops: the next source is tried only when this one's token is refused
     const response = await http(`${config.baseUrl}/pdpp/v1/revoke`, {
       method: "POST",
       headers: { authorization: `Bearer ${owner}`, "content-type": "application/x-www-form-urlencoded" },

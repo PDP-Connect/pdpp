@@ -1173,8 +1173,7 @@ cmd_env() {
 give_account_mode() {
   local owner status
   owner=$(grep -o '{"ready":true.*}' "$LOG_FILE" | tail -1 |
-    python3 -c 'import json,sys;print(json.load(sys.stdin).get("owner",""))') ||
-    die "could not read the owner from $LOG_FILE"
+    python3 -c 'import json,sys;print(json.load(sys.stdin).get("owner",""))' 2>/dev/null) || owner=""
   [ -n "$owner" ] || return 0
   status=$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 30 \
     -X POST "$BASE_URL/v1/account-mode/evidence" \
