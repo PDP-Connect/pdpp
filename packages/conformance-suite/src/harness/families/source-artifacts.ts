@@ -20,6 +20,8 @@ export interface SourceArtifactsFamily extends ConformanceFamily<"sourceArtifact
    * binding check (Core line 936).
    */
   readonly acceptedResourceIdentifier?: string;
+  /** Field names observed independently on the source platform (Core 4.8-1). */
+  readonly platformFieldNames?: readonly string[];
   /** Read both forms from a single snapshot, when the adapter can supply one. */
   captureArtifact?: (includeText: boolean) => DeclarationArtifact;
 }
@@ -105,7 +107,12 @@ export const SOURCE_ARTIFACT_FAULTS = [
   "5.8-1",
 ] as const;
 export type SourceArtifactFault = (typeof SOURCE_ARTIFACT_FAULTS)[number];
-export type SourceArtifactStandIn = SourceArtifactsFamily & { fault: (id?: SourceArtifactFault) => void };
+/** Faults that also require independently supplied target evidence. */
+export const SOURCE_ARTIFACT_PLATFORM_FAULTS = ["4.8-1"] as const;
+export type SourceArtifactPlatformFault = (typeof SOURCE_ARTIFACT_PLATFORM_FAULTS)[number];
+export type SourceArtifactStandIn = SourceArtifactsFamily & {
+  fault: (id?: SourceArtifactFault | SourceArtifactPlatformFault) => void;
+};
 
 /**
  * Faults whose single edit also breaks a second clause because Core states the
