@@ -128,8 +128,10 @@ test("a target without separated controls names the missing input and a known co
       assert.notEqual(result.cause, "suite");
     }
     const decisions = await runSeparated({ ...absent, resourceTopology: "co-located" });
-    for (const result of decisions.filter(({ outcome }) => outcome === "not-verified")) {
-      assert.ok(result.missingInput.includes("local-equivalent"), result.missingInput);
+    for (const result of decisions) {
+      if (result.outcome === "not-verified") {
+        assert.ok(result.missingInput.includes("local-equivalent"), result.missingInput);
+      }
     }
     const inapplicable = decisions.filter(({ outcome }) => outcome === "not-applicable");
     assert.deepEqual(
@@ -265,3 +267,76 @@ for (const { fault, fails, sibling } of faults) {
     }
   });
 }
+
+test("independent version controls use the configured unsupported values", async (t) => {
+  const fixture = await startResourceStandIn();
+  t.after(fixture.close);
+  const open = fixture.openSeparatedResources;
+  assert.ok(open);
+  const cases = SEPARATED_RESOURCE_CASES.filter(({ requirements }) => requirements.some(({ id }) => id === "7-1469-1"));
+  const withoutExclusions = await runSeparated(
+    {
+      ...fixture,
+      openSeparatedResources: async () => {
+        const { unsupportedVersions: _versions, ...facet } = await open();
+        return facet;
+      },
+    },
+    cases
+  );
+  const missing = resultFor(withoutExclusions, "7-1469-1");
+  assert.equal(missing.outcome, "not-verified");
+  assert.ok(missing.missingInput.includes("unsupported grant schema and HTTP contract versions"));
+  const observed = await runSeparated(
+    {
+      ...fixture,
+      openSeparatedResources: async () => ({
+        ...(await open()),
+        unsupportedVersions: { grantSchema: "2.0.0", httpContract: "2.0" },
+      }),
+    },
+    cases
+  );
+  assert.equal(resultFor(observed, "7-1469-1").outcome, "pass");
+});
+
+test("an opaque declaration cannot exclude an observed signed JWT", async (t) => {
+  const fixture = await startResourceStandIn();
+  t.after(fixture.close);
+  const open = fixture.openSeparatedResources;
+  assert.ok(open);
+  const cases = SEPARATED_RESOURCE_CASES.filter(({ requirements }) => requirements.some(({ id }) => id === "8.L2018c"));
+  const replies = await runSeparated(
+    {
+      ...fixture,
+      openSeparatedResources: async () => ({ ...(await open()), clientTokenFormat: "opaque" }),
+    },
+    cases
+  );
+  const verdict = resultFor(replies, "8.L2018c");
+  assert.equal(verdict.outcome, "not-verified");
+  assert.ok(verdict.missingInput.includes("issued bearer has a signed JWT shape"));
+});
+
+test("an owner comparison needs a seeded body outside the granted required fields", async (t) => {
+  const fixture = await startResourceStandIn();
+  t.after(fixture.close);
+  const cases = SEPARATED_RESOURCE_CASES.filter(({ requirements }) => requirements.some(({ id }) => id === "8.L1958a"));
+  const replies = await runSeparated(
+    {
+      ...fixture,
+      fixture: {
+        ...fixture.fixture,
+        streams: fixture.fixture.streams.map((stream) =>
+          stream.name === fixture.fixture.cast.streams.primary
+            ? { ...stream, requiredFields: [...(stream.requiredFields ?? []), "body"] }
+            : stream
+        ),
+      },
+    },
+    cases
+  );
+  const verdict = resultFor(replies, "8.L1958a");
+  assert.equal(verdict.outcome, "not-verified");
+  assert.ok(verdict.missingInput.includes("body outside the sampled client grant"));
+});
