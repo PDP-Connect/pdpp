@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { ResourcesFamily } from "../../src/harness/families/resources.ts";
+import { closeLoopback, listenLoopback } from "../../src/harness/loopback.ts";
 import type { startResourceStandIn } from "../../src/harness/standins/resources.ts";
 import { startResourceStandIn as startResources } from "../../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../../src/tests/resource-family.ts";
@@ -44,11 +45,10 @@ export async function resourceFront(peer: Awaited<ReturnType<typeof startResourc
     outgoing.writeHead(forwarded.status, Object.fromEntries(kept));
     outgoing.end(body);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
+  const { port } = await listenLoopback(server);
   return {
     family: { ...peer, queryBase: `http://127.0.0.1:${port}/v1`, resource: `http://127.0.0.1:${port}` },
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () => closeLoopback(server),
   };
 }
 

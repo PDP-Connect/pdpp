@@ -27,6 +27,7 @@ import type {
   TargetAdapter,
 } from "../src/harness/adapter.ts";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { buildRequirementsReport, readSpecText } from "../src/report/requirements.ts";
 import { buildReport } from "../src/report/result.ts";
@@ -189,7 +190,7 @@ it("RS-30 sparse-fieldset oracle catches a single-record response that drops the
       JSON.stringify(url.pathname.endsWith("item-a") ? response : { object: "list", data: [response], has_more: false })
     );
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   try {
     const address = server.address();
     assert.ok(address && typeof address !== "string");
@@ -216,7 +217,7 @@ it("RS-30 sparse-fieldset oracle catches a single-record response that drops the
     assert.equal(violating.outcome, "fail", violating.detail ?? "");
     assert.ok(violating.detail?.includes("single-record response"));
   } finally {
-    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    await closeLoopback(server);
   }
 });
 

@@ -7,6 +7,7 @@
 import type { Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { closeLoopback, listenLoopback } from "../../src/harness/loopback.ts";
 
 export interface Exchange {
   readonly headers: Readonly<Record<string, string | undefined>>;
@@ -74,12 +75,12 @@ export async function startEditProxy(upstream: string, edit: Edit): Promise<Edit
     const changed = edit.edit ? edit.edit(exchange, answer) : answer;
     outgoing.writeHead(changed.status, changed.headers).end(changed.body);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     origin,
     server,
     seen,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () => closeLoopback(server),
   };
 }

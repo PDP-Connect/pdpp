@@ -13,6 +13,7 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const server = new URL("../examples/projection-server.mjs", import.meta.url);
+const loopback = new URL("../src/harness/loopback.ts", import.meta.url);
 const fixture = new URL("../examples/projection-target.json", import.meta.url);
 const accessor = fileURLToPath(new URL("../examples/accessor.mjs", import.meta.url));
 const httpAdapter = new URL("../src/targets/http-target.ts", import.meta.url);
@@ -241,13 +242,14 @@ test("the exact-case CLI rerun reproduces a real HTTP failure and keeps a passin
       await writeFile(
         target,
         `
+        import { closeLoopback } from ${JSON.stringify(loopback.href)};
         import { startProjectionTarget, projectApprovedFields } from ${JSON.stringify(server.href)};
         import config from ${JSON.stringify(fixture.href)} with { type: "json" };
         import { httpTargetFromConfig } from ${JSON.stringify(httpAdapter.href)};
         export default async function () {
           const target = await startProjectionTarget({ projectFields: ${fixed ? "projectApprovedFields" : "(record) => record"} });
           const adapter = httpTargetFromConfig({ ...config, baseUrl: "http://127.0.0.1:" + target.address().port });
-          adapter.teardown = () => new Promise((resolve) => target.close(resolve));
+          adapter.teardown = () => closeLoopback(target);
           return adapter;
         }
       `

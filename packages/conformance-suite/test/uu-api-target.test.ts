@@ -6,15 +6,16 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
 import { test } from "node:test";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { uuApiTargetOver } from "../src/targets/uu-api-target.ts";
 
 const SQL = /INSERT INTO/u;
 
 async function freePort(): Promise<number> {
   const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   const address = server.address();
-  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await closeLoopback(server);
   if (!address || typeof address === "string") {
     throw new Error("no port");
   }

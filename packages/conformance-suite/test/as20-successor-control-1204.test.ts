@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import { describe, it } from "node:test";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
@@ -53,9 +54,9 @@ class BlankControlAdapter extends ReferenceTargetAdapter {
       );
       req.pipe(out);
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await listenLoopback(server);
     this.proxyUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    return () => server.close();
+    return () => closeLoopback(server);
   }
 }
 
@@ -66,7 +67,7 @@ async function run(blankFirstRead: boolean) {
   try {
     return await runCase(AS20, makeContext(adapter, streams));
   } finally {
-    stop();
+    await stop();
     await adapter.teardown();
   }
 }

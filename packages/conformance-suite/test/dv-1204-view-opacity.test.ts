@@ -8,10 +8,10 @@
 //   - RS-14 opacity counted a 429 or unrelated 401 as a refusal.
 
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { VIEW_URI_RESOURCE_SERVER_CASES } from "../src/tests/view-uri-opacity.ts";
 
@@ -43,8 +43,8 @@ describe("RS-14 opacity needs a structured unknown-view refusal and a working co
       const { status, body } = unknownView(controlReads);
       response.writeHead(status, headers).end(JSON.stringify(body ?? {}));
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
+    await listenLoopback(server);
+
     try {
       const address = server.address();
       assert.ok(address && typeof address !== "string");
@@ -55,7 +55,7 @@ describe("RS-14 opacity needs a structured unknown-view refusal and a working co
       } as unknown as TargetAdapter;
       return await runCase(opacityCase, makeContext(adapter, [STREAM]));
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await closeLoopback(server);
     }
   }
 

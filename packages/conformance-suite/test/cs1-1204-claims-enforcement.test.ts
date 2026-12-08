@@ -8,11 +8,11 @@
 // Not verified rather than a match.
 
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { it } from "node:test";
 import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { CLIENT_CLAIMS_ENFORCEMENT_CASES } from "../src/tests/client-claims-enforcement.ts";
 
@@ -46,9 +46,9 @@ async function outcome(t: { after: (fn: () => Promise<void>) => void }, behavior
     response.writeHead(reply.status, { "Content-Type": "application/json", "PDPP-Version": "0.1" });
     response.end(JSON.stringify(reply.body));
   });
-  server.listen(0, "127.0.0.1");
-  t.after(() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))));
-  await once(server, "listening");
+  await listenLoopback(server);
+  t.after(() => closeLoopback(server));
+
   const adapter = {
     baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     capabilities: {},

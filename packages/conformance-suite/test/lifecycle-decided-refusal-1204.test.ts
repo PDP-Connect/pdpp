@@ -9,6 +9,7 @@
 import { createServer } from "node:http";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
 import type { Patch, Reply } from "./fixtures/lifecycle-decided.ts";
 import { expectOutcomes, targetWith } from "./fixtures/lifecycle-decided.ts";
@@ -181,17 +182,12 @@ function targetWithWriteAnswer(rewrite: Rewrite): TargetAdapter {
         }
       });
     });
-    const port = await new Promise<number>((resolve) => {
-      server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port));
-    });
+    const { port } = await listenLoopback(server);
     return {
       metadataUrl: `http://127.0.0.1:${port}/.well-known/oauth-authorization-server`,
       close: async () => {
         await fixture.close();
-        server.closeAllConnections();
-        await new Promise<void>((resolve, reject) => {
-          server.close((error) => (error ? reject(error) : resolve()));
-        });
+        await closeLoopback(server);
       },
     };
   });

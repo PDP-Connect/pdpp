@@ -17,6 +17,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { IssuedGrant, SparseProjectionFixture, TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import type {
   FixtureRecordWrite,
   FixtureSemantics,
@@ -382,7 +383,7 @@ async function runCaseWith(caseId: string, defect: Defect, semantics: FixtureSem
     }
   });
   try {
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await listenLoopback(server);
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     const rawStreams = [{ name: SPARSE_STREAM, required_fields: REQUIRED, fields: GRANTED }];
@@ -400,7 +401,7 @@ async function runCaseWith(caseId: string, defect: Defect, semantics: FixtureSem
     return await runCase(found, makeContext(adapter, streams));
   } finally {
     try {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await closeLoopback(server);
     } finally {
       await inner.teardown();
     }

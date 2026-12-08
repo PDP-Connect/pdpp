@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { CONTINUOUS_TOKEN_RECOMMENDATION_CASES } from "../src/tests/continuous-token-recommendations.ts";
 import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
@@ -99,7 +100,7 @@ it("does not infer a refresh-family advisory from a malformed metadata list or m
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end(JSON.stringify({ grant_types_supported: [42] }));
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   try {
@@ -129,6 +130,6 @@ it("does not infer a refresh-family advisory from a malformed metadata list or m
     const result = await runCase(testCase, makeContext(adapter, []));
     assert.equal(result.outcome, "not-verified", JSON.stringify(result));
   } finally {
-    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    await closeLoopback(server);
   }
 });

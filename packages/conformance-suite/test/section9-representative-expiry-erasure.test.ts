@@ -17,6 +17,7 @@ import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { HeldDataFixture, HeldDataState } from "../src/harness/held-data-deployment.ts";
 import type { InstructionRecord } from "../src/harness/instruction-record.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../src/harness/lifecycle-deployment.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import type {
   RepresentativeApprovalTrace,
   RepresentativeRefusalTrace,
@@ -402,7 +403,7 @@ async function withTokenAdapter<T>(behavior: TokenBehavior, use: (adapter: Parti
     response.setHeader("content-type", "application/json");
     response.end(JSON.stringify(behavior.types === undefined ? {} : { grant_types_supported: behavior.types }));
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   const metadataUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/.well-known/oauth-authorization-server`;
   const fixture = {
     metadataUrl,
@@ -424,7 +425,7 @@ async function withTokenAdapter<T>(behavior: TokenBehavior, use: (adapter: Parti
   try {
     return await use(adapter);
   } finally {
-    server.close();
+    await closeLoopback(server);
   }
 }
 

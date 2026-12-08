@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import type { ResourceFault, ResourcesFamily } from "../src/harness/families/resources.ts";
 import { OWNER_QUERY_FAULTS, RESOURCE_FAULTS } from "../src/harness/families/resources.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
@@ -232,11 +233,13 @@ async function through(
     outgoing.writeHead(forwarded.status, Object.fromEntries(kept));
     outgoing.end(body);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
+  const { port } = await listenLoopback(server).catch(async (error: unknown) => {
+    await peer.close();
+    throw error;
+  });
   return {
     family: { ...peer, queryBase: `http://127.0.0.1:${port}/v1`, resource: `http://127.0.0.1:${port}` },
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () => closeLoopback(server),
   };
 }
 

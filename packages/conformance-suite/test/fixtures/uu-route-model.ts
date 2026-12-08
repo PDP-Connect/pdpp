@@ -11,6 +11,7 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage } from "node:http";
 import { createServer } from "node:http";
+import { closeLoopback, listenLoopback } from "../../src/harness/loopback.ts";
 import type { UuApiGrantSeed } from "../../src/targets/uu-api-adapter.ts";
 import { decryptUuApiToken } from "../../src/targets/uu-api-adapter.ts";
 
@@ -423,12 +424,12 @@ export async function startUuRouteModel(defects: ReadonlySet<ModelDefect> = new 
     response.writeHead(result.status, { "content-type": "application/json", ...result.headers });
     response.end(result.raw ?? JSON.stringify(result.body));
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   return {
     baseUrl: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () => closeLoopback(server),
     seedGrant: (seed: UuApiGrantSeed, ciphertext: string) => {
       const connectionId = `conn_${grants.size + 1}`;
       grants.set(connectionId, {

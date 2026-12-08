@@ -23,6 +23,7 @@ import type {
   ResourceProtectedRequest,
 } from "../families/resources.ts";
 import { captureBodyShape, captureHeaders } from "../http-evidence-shape.ts";
+import { closeLoopback, listenLoopback } from "../loopback.ts";
 import type { Exchange, Reply } from "./resources-faults.ts";
 import type { OwnerBinding, OwnerScope } from "./resources-owner-data.ts";
 
@@ -204,7 +205,6 @@ async function readText(request: IncomingMessage): Promise<string> {
 }
 
 function send(response: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
-  response.setHeader("Connection", "close");
   response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers });
   response.end(JSON.stringify(body));
 }
@@ -315,11 +315,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     const change = changes.get(token);
     send(response, 200, change ? applyChange(answer, change, now()) : answer);
   });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("The stand-in introspection endpoint did not receive a TCP address.");
-  }
+  const address = await listenLoopback(server);
   const endpoint = `http://127.0.0.1:${address.port}${INTROSPECTION_PATH}`;
 
   /** One RS-to-AS call, recorded shape-only. */
@@ -538,8 +534,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       },
     },
     close: async () => {
-      server.closeAllConnections();
-      await new Promise<void>((done) => server.close(() => done()));
+      await closeLoopback(server);
     },
   };
 }

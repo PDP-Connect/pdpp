@@ -16,6 +16,7 @@ import type { Server } from "node:http";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { PdppResponse } from "../src/harness/http.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
@@ -50,7 +51,7 @@ class ScriptedAuthorizationServer {
   }
 
   async start(): Promise<void> {
-    this.server = createServer((req, res) => {
+    const server = createServer((req, res) => {
       res.setHeader("content-type", "application/json");
       if (req.url === "/.well-known/oauth-authorization-server") {
         const endpoint = this.answer === "no-endpoint" ? {} : { introspection_endpoint: `${this.baseUrl}/introspect` };
@@ -65,13 +66,15 @@ class ScriptedAuthorizationServer {
       res.statusCode = 404;
       res.end("{}");
     });
-    await new Promise<void>((resolve) => this.server?.listen(0, "127.0.0.1", resolve));
-    const address = this.server?.address();
-    this.port = address && typeof address === "object" ? address.port : 0;
+    const { port } = await listenLoopback(server);
+    this.server = server;
+    this.port = port;
   }
 
   async stop(): Promise<void> {
-    await new Promise<void>((resolve) => this.server?.close(() => resolve()));
+    if (this.server) {
+      await closeLoopback(this.server);
+    }
   }
 }
 

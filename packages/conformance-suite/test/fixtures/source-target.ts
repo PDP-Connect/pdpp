@@ -1,10 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { once } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import type { TestContext } from "node:test";
+import { closeLoopback, listenLoopback } from "../../src/harness/loopback.ts";
 import { sha256 } from "../../src/source/target.ts";
 
 export const OWNER_TOKEN = "source-fixture-token";
@@ -144,19 +144,8 @@ export async function sourceFixture(t: TestContext, options: SourceFixtureOption
         response.writeHead(404).end();
     }
   });
-  const listening = once(server, "listening");
-  server.listen(0, "127.0.0.1");
-  await listening;
-  t.after(async () => {
-    const closed = once(server, "close");
-    server.close();
-    await closed;
-  });
-
-  const address = server.address();
-  if (address === null || typeof address === "string") {
-    throw new Error("The fixture did not bind to loopback.");
-  }
+  const address = await listenLoopback(server);
+  t.after(() => closeLoopback(server));
   const origin = `http://127.0.0.1:${address.port}`;
   const manifest = {
     declaration: { url: `${origin}/source.json`, sha256: sha256(declarationBody) },

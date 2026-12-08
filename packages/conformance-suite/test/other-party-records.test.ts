@@ -490,6 +490,6 @@ test("an all-scoped required verdict names the subject and the remaining duty", 
   assert.equal(view.requiredScopedPass, 1);
   assert.equal(JSON.parse(JSON.stringify(report)).counts.requiredScopedPass, 1);
   assert.ok(
-    view.verdict.includes("1 of those passes cover only hosted service's part, and the app owns the rest of each duty")
+    view.verdict.includes("1 of those passes covers only hosted service's part, and the app owns the rest of each duty")
   );
 });

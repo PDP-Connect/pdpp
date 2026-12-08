@@ -20,11 +20,11 @@
 // inspecting the outcome the runner actually produces.
 
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import { requestUrlOnWire } from "../src/harness/http.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { assessClause } from "../src/report/requirements.ts";
 import { clauseById } from "../src/requirements/matrix.ts";
@@ -211,9 +211,9 @@ for (const [scenario, pageCount, outcome, observedPages] of [
         })
       );
     });
-    server.listen(0, "127.0.0.1");
-    t.after(() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))));
-    await once(server, "listening");
+    await listenLoopback(server);
+    t.after(() => closeLoopback(server));
+
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     const visibleRecords = Array.from({ length: pageCount }, (_, i) => ({
@@ -352,9 +352,9 @@ for (const [order, missing, omitInventory, expected] of [
         })
       );
     });
-    server.listen(0, "127.0.0.1");
-    t.after(() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))));
-    await once(server, "listening");
+    await listenLoopback(server);
+    t.after(() => closeLoopback(server));
+
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     const adapter: TargetAdapter = {

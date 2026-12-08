@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { request } from "../src/harness/http.ts";
 import { IncompleteExchange } from "../src/harness/incomplete-exchange.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 
 const MASK = "%3Credacted%3E";
 
@@ -16,16 +16,8 @@ async function serve(t: { after: (fn: () => Promise<void>) => void }, handler: P
     requested.push(req.url ?? "");
     handler?.(req, res);
   });
-  const listening = once(server, "listening");
-  server.listen(0, "127.0.0.1");
-  await listening;
-  t.after(async () => {
-    server.closeAllConnections();
-    const closed = once(server, "close");
-    server.close();
-    await closed;
-  });
-  const address = server.address();
+  const address = await listenLoopback(server);
+  t.after(() => closeLoopback(server));
   assert.ok(address && typeof address !== "string");
   return { base: `http://127.0.0.1:${address.port}`, requested };
 }

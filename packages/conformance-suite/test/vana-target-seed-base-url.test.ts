@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
 
@@ -23,7 +24,7 @@ async function listen(): Promise<Listener> {
     res.statusCode = 500;
     res.end("no");
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   const address = server.address();
   assert.ok(address && typeof address === "object");
   return { server, port: address.port, seen };
@@ -64,8 +65,7 @@ test("seed sends the recorded owner token to the base URL target.env recorded, n
     assert.deepEqual(other.seen, [], "the recorded token must never reach a server the run did not start");
     assert.deepEqual(recorded.seen, ["POST /pdpp/v1/owner/token Bearer recorded-secret"]);
   } finally {
-    recorded.server.close();
-    other.server.close();
+    await Promise.all([closeLoopback(recorded.server), closeLoopback(other.server)]);
     rmSync(state, { force: true, recursive: true });
   }
 });

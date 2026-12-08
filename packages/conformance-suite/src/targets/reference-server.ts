@@ -23,8 +23,8 @@
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { REFERENCE_TOKEN_PATH } from "../harness/evidence-routes.ts";
+import { closeLoopback, listenLoopback } from "../harness/loopback.ts";
 import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
 
 /** Behaviours that violate a specific normative requirement, for oracle proof. */
@@ -1257,21 +1257,15 @@ export class ReferenceServer {
     const server = createServer((req, res) => {
       this.handle(req.url ?? "/", req.headers, res, req.method ?? "GET");
     });
+    const { port } = await listenLoopback(server);
     this.server = server;
-    await new Promise<void>((resolve) => {
-      server.listen(0, "127.0.0.1", resolve);
-    });
-    this.port = (server.address() as AddressInfo).port;
+    this.port = port;
   }
 
   async stop(): Promise<void> {
-    await new Promise<void>((resolve) => {
-      if (!this.server) {
-        resolve();
-        return;
-      }
-      this.server.close(() => resolve());
-    });
+    if (this.server) {
+      await closeLoopback(this.server);
+    }
   }
 
   issueGrant(

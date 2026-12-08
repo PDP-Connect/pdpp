@@ -26,6 +26,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import type {
   EvidenceBindingEdit,
   EvidenceBindingFixture,
@@ -199,7 +200,7 @@ async function run(caseId: string, options: Options = {}) {
       .writeHead(found ? (options.status ?? 200) : 404, { "content-type": "application/json" })
       .end(JSON.stringify(found ? body : {}));
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   try {
     const address = server.address();
     assert.ok(address && typeof address !== "string");
@@ -224,7 +225,7 @@ async function run(caseId: string, options: Options = {}) {
     assert.ok(testCase, caseId);
     return await runCase(testCase, makeContext(adapter, []));
   } finally {
-    server.close();
+    await closeLoopback(server);
   }
 }
 

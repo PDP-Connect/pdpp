@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture, LifecycleReadObservation } from "../src/harness/lifecycle-deployment.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import type { LifecycleDefect } from "./fixtures/lifecycle-deployment.ts";
@@ -58,15 +59,12 @@ const withServer = async (
   handler: (request: import("node:http").IncomingMessage, response: import("node:http").ServerResponse) => void
 ) => {
   const server = createServer(handler);
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
+  await listenLoopback(server);
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   return {
     url: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+    close: () => closeLoopback(server),
   };
 };
 

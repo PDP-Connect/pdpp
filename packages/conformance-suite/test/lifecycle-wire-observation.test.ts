@@ -24,6 +24,7 @@ import type {
   WireGroup,
 } from "../src/harness/lifecycle-wire-trace.ts";
 import { claimsDigest, evaluateWire, findCredentialMaterial } from "../src/harness/lifecycle-wire-trace.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
@@ -1301,12 +1302,12 @@ async function withMetadata<T>(run: (metadataUrl: string, origin: string) => Pro
     const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
     res.end(JSON.stringify({ issuer: ISSUER, pdpp_grant_lifecycle_endpoint: `${origin}/lifecycle` }));
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   try {
     return await run(`${origin}/.well-known/oauth-authorization-server`, origin);
   } finally {
-    await new Promise((resolve) => server.close(resolve));
+    await closeLoopback(server);
   }
 }
 

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { Agent, get } from "node:http";
+import type { Socket } from "node:net";
 import { it } from "node:test";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 
@@ -41,4 +43,34 @@ it("forwards an unknown bearer on DELETE to the peer instead of reporting insuff
   } finally {
     await peer.close();
   }
+});
+
+it("serves successive protected reads over one connection", async (t) => {
+  const peer = await startResourceStandIn();
+  t.after(() => peer.close());
+  const { token } = await peer.grant([
+    { name: peer.fixture.cast.streams.primary, fields: ["id"], instanceIds: [peer.fixture.cast.instances.first] },
+  ]);
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  t.after(() => agent.destroy());
+  const sockets = new Set<Socket>();
+  const read = () =>
+    new Promise<number | undefined>((resolve, reject) => {
+      const request = get(
+        peer.protectedUrl,
+        { agent, headers: { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" } },
+        (response) => {
+          sockets.add(response.socket);
+          response.once("error", reject);
+          response.once("end", () => resolve(response.statusCode));
+          response.resume();
+        }
+      );
+      request.once("error", reject);
+    });
+
+  assert.equal(await read(), 200);
+  assert.equal(await read(), 200);
+  assert.equal(await read(), 200);
+  assert.equal(sockets.size, 1);
 });

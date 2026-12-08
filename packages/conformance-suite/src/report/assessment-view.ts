@@ -108,7 +108,7 @@ function verdictText(
   if (implied === 0) {
     return `every required assertion passed or is not applicable with evidence${
       requiredScopedPass > 0
-        ? `; ${requiredScopedPass} of those passes cover only ${subject}'s part, and the app owns the rest of each duty`
+        ? `; ${requiredScopedPass} of those passes ${requiredScopedPass === 1 ? "covers" : "cover"} only ${subject}'s part, and the app owns the rest of each duty`
         : ""
     }${
       otherParty > 0

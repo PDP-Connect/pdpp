@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { compareCodePoints, compareRecordSortValues } from "../src/harness/record-order.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { MULTI_INSTANCE_CASES } from "../src/tests/multi-instance.ts";
@@ -76,9 +76,9 @@ for (const [name, order, outcome] of [
         })
       );
     });
-    server.listen(0, "127.0.0.1");
-    t.after(() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))));
-    await once(server, "listening");
+    await listenLoopback(server);
+    t.after(() => closeLoopback(server));
+
     const adapter: TargetAdapter = {
       baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
       targetId: "exact-instant-list-fixture",

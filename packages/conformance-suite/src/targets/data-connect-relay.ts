@@ -19,7 +19,7 @@
 
 import type { Server } from "node:http";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { closeLoopback, listenLoopback } from "../harness/loopback.ts";
 
 const JSON_TYPE = /json/iu;
 const BLOB_ROUTE = /^\/v1\/blobs?\//u;
@@ -156,8 +156,8 @@ export async function startAliasRelay(
       }
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  relayOrigin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const { port } = await listenLoopback(server);
+  relayOrigin = `http://127.0.0.1:${port}`;
   return {
     origin: relayOrigin,
     setOwnerDefaults(bearer, params) {
@@ -180,10 +180,6 @@ export async function startAliasRelay(
       toReal = entries.map(([alias, real]) => [alias, real]);
       toAlias = entries.map(([alias, real]) => [real, alias]);
     },
-    stop: () =>
-      new Promise<void>((resolve) => {
-        server.close(() => resolve());
-        server.closeAllConnections();
-      }),
+    stop: () => closeLoopback(server),
   };
 }

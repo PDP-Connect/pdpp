@@ -42,6 +42,7 @@ import type {
   TargetAdapter,
 } from "../src/harness/adapter.ts";
 import { requestUrlOnWire } from "../src/harness/http.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import type {
   EnvelopeConsentFixture,
   EvidenceDisclosureFixture,
@@ -958,11 +959,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
       }
       res.writeHead(404).end();
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") {
-      throw new Error("expected a bound TCP address");
-    }
+    const address = await listenLoopback(server);
     return { server, baseUrl: `http://127.0.0.1:${address.port}` };
   }
 
@@ -1013,7 +1010,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
     try {
       return await runCase(caseById(caseId), makeContext(adapter, streams));
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await closeLoopback(server);
       await inner.teardown();
     }
   }
@@ -1158,7 +1155,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
         assert.equal(result.outcome, "not-verified");
         assert.match(result.detail ?? "", OUT_OF_GRANT_BLOB_HOOK);
       } finally {
-        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await closeLoopback(server);
         await inner.teardown();
       }
     });
@@ -1837,7 +1834,7 @@ async function runWireFixture(
     }
   });
   try {
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await listenLoopback(server);
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     const adapter = Object.create(inner, {
@@ -1855,7 +1852,7 @@ async function runWireFixture(
     }) as TargetAdapter;
     return await runCase(caseById(caseId), makeContext(adapter, streams));
   } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await closeLoopback(server);
     await inner.teardown();
   }
 }
@@ -2524,7 +2521,7 @@ describe("signed fixture URL lifetime", () => {
       response.writeHead(valid ? 200 : 403).end(valid ? bytes : undefined);
     });
     try {
-      await new Promise<void>((resolve) => authority.listen(0, "127.0.0.1", resolve));
+      await listenLoopback(authority);
       const address = authority.address();
       assert.ok(address && typeof address !== "string");
       const origin = `http://127.0.0.1:${address.port}`;
@@ -2582,7 +2579,7 @@ describe("signed fixture URL lifetime", () => {
       }
       return result;
     } finally {
-      await new Promise<void>((resolve) => authority.close(() => resolve()));
+      await closeLoopback(authority);
     }
   }
 

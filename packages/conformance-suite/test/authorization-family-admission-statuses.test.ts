@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import type { AssertionResult } from "../src/report/result.ts";
@@ -300,16 +301,9 @@ for (const status of [401, 503]) {
       response.writeHead(status);
       response.end();
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (!address || typeof address === "string") {
-      throw new Error("The introspection fixture did not bind a TCP port.");
-    }
+    const address = await listenLoopback(server);
     ({ port } = address);
-    context.after(
-      async () =>
-        await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
-    );
+    context.after(() => closeLoopback(server));
     const base = new ReferenceTargetAdapter();
     const overrides = {
       authorizationServerUrl: `http://127.0.0.1:${port}`,

@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
-import { once } from "node:events";
 import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import type { TargetAdapter, TargetCapabilities } from "../../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../../src/harness/loopback.ts";
 import { SPEC_SOURCE } from "../../src/requirements/catalog.ts";
 import { SUITE_SHA256 } from "../../src/suite-identity.ts";
 import { HttpTargetAdapter } from "../../src/targets/http-target.ts";
@@ -53,8 +53,8 @@ export default async function target(): Promise<TargetAdapter> {
     });
     response.end(JSON.stringify({ data: [{ data: { private: syn.body } }] }));
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  await listenLoopback(server);
+
   server.unref();
   const address = server.address();
   if (!address || typeof address !== "object") {
@@ -108,9 +108,6 @@ export default async function target(): Promise<TargetAdapter> {
     wellKnownPath: `/.well-known/oauth-protected-resource?attachment=${syn.query}`,
     streams: [{ name: "records", fields: ["id"], primaryKey: ["id"], recordCount: 1, semantics: "append_only" }],
   });
-  http.teardown = () =>
-    new Promise<void>((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
-    });
+  http.teardown = () => closeLoopback(server);
   return http;
 }

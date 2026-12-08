@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
 import { DEFAULT_SOURCES } from "../src/harness/client-selection.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import type { UuApiGrantSeed } from "../src/targets/uu-api-adapter.ts";
 import {
@@ -46,15 +47,11 @@ async function fakeUu(
     response.writeHead(status, { "content-type": "application/json" });
     response.end(JSON.stringify(body));
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("no address");
-  }
+  const address = await listenLoopback(server);
   return {
     baseUrl: `http://127.0.0.1:${address.port}`,
     seen,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () => closeLoopback(server),
   };
 }
 
@@ -100,7 +97,7 @@ test("peer grant setup resolves relative redirects and selects the data-access d
       })
     );
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   try {
@@ -110,7 +107,7 @@ test("peer grant setup resolves relative redirects and selects the data-access d
       grantId: "data-grant",
     });
   } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await closeLoopback(server);
   }
 });
 
@@ -133,7 +130,7 @@ test("peer grant setup selects a data-access detail after an unrelated detail", 
       })
     );
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   origin = `http://127.0.0.1:${address.port}`;
@@ -144,7 +141,7 @@ test("peer grant setup selects a data-access detail after an unrelated detail", 
       grantId: "data-grant",
     });
   } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await closeLoopback(server);
   }
 });
 
@@ -402,7 +399,7 @@ test("a 2xx answer counts as a read only when its body decodes to a record list"
     response.writeHead(204);
     response.end();
   });
-  await new Promise<void>((resolve) => plain.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(plain);
   const address = plain.address();
   assert.ok(address && typeof address !== "string");
   const adapter = createUuApiAdapter({
@@ -417,7 +414,7 @@ test("a 2xx answer counts as a read only when its body decodes to a record list"
     assert.equal((await client?.readPage("fixture_stream"))?.ok, false);
   } finally {
     await client?.fixture.close();
-    await new Promise<void>((resolve) => plain.close(() => resolve()));
+    await closeLoopback(plain);
   }
 });
 

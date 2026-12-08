@@ -8,6 +8,7 @@ import type { IncomingHttpHeaders, Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { SeededStream, TargetAdapter } from "../../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../../src/harness/loopback.ts";
 import type { ConformanceCase } from "../../src/harness/runner.ts";
 import { makeContext, runCase } from "../../src/harness/runner.ts";
 import type { CaseResult } from "../../src/report/result.ts";
@@ -57,7 +58,7 @@ export async function runAgainstScript(
     const reply = script(request) ?? { status: 404 };
     outgoing.writeHead(reply.status ?? 200, { "PDPP-Version": "0.1", ...reply.headers }).end(reply.body);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
     const target = {
@@ -71,6 +72,6 @@ export async function runAgainstScript(
     const result = await runCase(scenario, makeContext(target, streams));
     return Object.assign(result, { seen });
   } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await closeLoopback(server);
   }
 }

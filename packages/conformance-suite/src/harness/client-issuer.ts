@@ -15,8 +15,8 @@ import { oauthJson } from "./client-grants.ts";
 import { createFixtureAuthorization, FIXTURE_AS_PATHS } from "./client-oauth.ts";
 import { createFixtureResources, rejectBearer, resourcePath, selectResourceVersion } from "./client-resources.ts";
 import type { ClientFixtureSource, FixtureGrant } from "./client-selection.ts";
-
 import { CORE_QUERY_BASE, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
+import { closeLoopback, listenLoopback } from "./loopback.ts";
 
 export const SHARED_GRANT_ID = "grant-shared-by-both-issuers";
 export const SHARED_SOURCE_ID = "https://fixture.invalid/shared-source";
@@ -266,14 +266,7 @@ export async function startIssuerFixture(
     }
   });
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve());
-  });
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("Issuer fixture did not receive a TCP address.");
-  }
+  const address = await listenLoopback(server);
   const fixtureUrl = `http://127.0.0.1:${address.port}`;
   liveIssuers.set(fixtureUrl, configureLive);
   return {
@@ -281,7 +274,7 @@ export async function startIssuerFixture(
     answeredLifecycleQueries: () => authorization.grants.answeredQueries(),
     close: () => {
       liveIssuers.delete(fixtureUrl);
-      return new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      return closeLoopback(server);
     },
     label,
     lifecyclePath,

@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { createServer } from "node:http";
 import { it } from "node:test";
 import type { IssuedGrant, SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import type { ApprovedGrantTerms } from "../src/harness/approved-grant-terms.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import type { OperatorHttpFixture, OperatorRead } from "../src/harness/operator-http.ts";
 import { makeContext, runCase, runCases } from "../src/harness/runner.ts";
 import { buildRequirementsReport, readSpecText } from "../src/report/requirements.ts";
@@ -666,9 +666,9 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
         response.writeHead(200, { "Content-Type": "application/json", "PDPP-Version": "0.1" });
         response.end(JSON.stringify(payload));
       });
-      server.listen(0, "127.0.0.1");
-      subtest.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
-      await once(server, "listening");
+      await listenLoopback(server);
+      subtest.after(() => closeLoopback(server));
+
       const address = server.address();
       assert.ok(address && typeof address !== "string");
       const adapter = adapterWith(pageFixture, {
@@ -1349,12 +1349,9 @@ for (const [slug, injected] of Object.entries(HTTP_DEFECTS)) {
       response.setHeader("PDPP-Version", "0.1");
       response.end(JSON.stringify(LIST));
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    t.after(() => {
-      server.closeAllConnections();
-      return new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-    });
+    await listenLoopback(server);
+
+    t.after(() => closeLoopback(server));
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     origin = `http://127.0.0.1:${address.port}`;
