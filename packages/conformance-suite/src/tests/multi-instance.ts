@@ -33,6 +33,18 @@ interface ListBody {
 /** Generous bound on pages walked; the 140-record fixture needs at most 5 at limit=30. */
 const MAX_PAGES = 100;
 
+/** Core Section 8 `limit`: "Records per page. Default 25, max 100." */
+const DEFAULT_PAGE_SIZE = 25;
+const MAX_PAGE_SIZE = 100;
+
+/** The list walks the page-size case reads: explicit limits, the default when none is sent, and a limit above the maximum. */
+const PAGE_WALKS = [
+  { query: { limit: "100" }, pageMax: 100, label: "limit=100" },
+  { query: { limit: "30" }, pageMax: 30, label: "limit=30" },
+  { query: {}, pageMax: DEFAULT_PAGE_SIZE, label: `no limit (the default of ${DEFAULT_PAGE_SIZE})` },
+  { query: { limit: "500" }, pageMax: MAX_PAGE_SIZE, label: `limit=500 (above the maximum of ${MAX_PAGE_SIZE})` },
+] as const;
+
 const NO_HOOK_SKIP =
   "The adapter has no issueMultiInstanceGrant hook, so no grant listing two instance handles for one stream can be arranged. The target is not judged on fan-in behaviour it was never asked to show.";
 
@@ -565,26 +577,26 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
     caseId: "RS-1/list-page-size-bounded-by-limit-across-instances",
     requirementId: "RS-1",
     assertion:
-      "With a grant listing two instances of one stream, no page exceeds limit, and walking every page returns each record exactly once.",
+      "With a grant listing two instances of one stream, no page exceeds its limit, the default of 25 when none is sent, or the maximum of 100 when a larger one is sent, and walking every page returns each record exactly once.",
     async run(run) {
       const fixture = await arrange(run.adapter);
       if ("outcome" in fixture) {
         return fixture;
       }
       const evidence: Evidence[] = [];
-      for (const limit of [100, 30]) {
-        // biome-ignore lint/performance/noAwaitInLoops: two walks, kept sequential so evidence stays ordered.
-        const result = await walk(run, fixture, { limit: String(limit), order: "asc" });
+      for (const { query, pageMax, label } of PAGE_WALKS) {
+        // biome-ignore lint/performance/noAwaitInLoops: four walks, kept sequential so evidence stays ordered.
+        const result = await walk(run, fixture, { ...query, order: "asc" });
         evidence.push(...result.evidence);
-        const oversized = result.pages.findIndex((page) => page.ids.length > limit);
+        const oversized = result.pages.findIndex((page) => page.ids.length > pageMax);
         if (oversized >= 0) {
           return fail(
-            `With limit=${limit}, page ${oversized + 1} held ${result.pages[oversized]?.ids.length} records. Core Section 8: limit is "Records per page"; applying it per instance and concatenating lets a page exceed it.`,
+            `With ${label}, page ${oversized + 1} held ${result.pages[oversized]?.ids.length} records; a page holds at most ${pageMax}. Core Section 8: "Records per page. Default 25, max 100." Applying the limit per instance and concatenating lets a page exceed it.`,
             evidence
           );
         }
         if (result.stoppedAt?.reason === "status") {
-          return fail(`A page of the limit=${limit} walk returned ${result.stoppedAt.status}.`, evidence);
+          return fail(`A page of the ${label} walk returned ${result.stoppedAt.status}.`, evidence);
         }
         const stuck = nonTerminating({ ...result, evidence });
         if (stuck) {
@@ -594,7 +606,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         const found = coverage(seen, fixture);
         if (found.duplicates.length > 0) {
           return fail(
-            `Walking the pages read at limit=${limit} returned ${seen.length} rows with ${found.duplicates.length} repeated. Each record must appear exactly once.`,
+            `Walking the pages read at ${label} returned ${seen.length} rows with ${found.duplicates.length} repeated. Each record must appear exactly once.`,
             evidence
           );
         }
@@ -603,7 +615,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         }
         if (found.missing.length > 0 || !found.complete) {
           return fail(
-            `Walking every page at limit=${limit} returned ${seen.length} rows for ${found.size} records (${found.duplicates.length} repeated, ${found.missing.length} missing). Each record must appear exactly once.`,
+            `Walking every page at ${label} returned ${seen.length} rows for ${found.size} records (${found.duplicates.length} repeated, ${found.missing.length} missing). Each record must appear exactly once.`,
             evidence
           );
         }

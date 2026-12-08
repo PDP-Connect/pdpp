@@ -9337,9 +9337,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
     caseIds: ["RS-1/list-page-size-bounded-by-limit-across-instances"],
-    gapNote: "Checks explicit page limits across two instances. The default limit remains unobserved.",
   },
   {
     clauseId: "8.12-23",
