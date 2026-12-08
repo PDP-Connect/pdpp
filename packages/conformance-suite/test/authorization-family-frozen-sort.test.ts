@@ -132,3 +132,20 @@ test("a grant whose resolved fields are empty fails 6.11-13", async () => {
   const family = rewritingGrants((row) => ({ ...row, fields: [] }));
   assertAll(await outcomes(family), "fail", ["6.11-13"]);
 });
+
+test("an access token without a Core grant cannot decide fields, floors or sort", async () => {
+  const standIn = createAuthorizationStandIn();
+  const legacy: AuthorizationFamily = {
+    ...standIn,
+    request: async (request) => {
+      const response = await standIn.request(request);
+      if (!(isToken(request) && response.status === 200)) {
+        return response;
+      }
+      const body = (await response.json()) as TokenBody;
+      const details = body.authorization_details?.map(({ grant: _grant, ...rest }) => rest);
+      return Response.json({ ...body, authorization_details: details }, { headers: response.headers });
+    },
+  };
+  assertAll(await outcomes(legacy), "not-verified");
+});
