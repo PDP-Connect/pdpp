@@ -121,7 +121,7 @@ test("the protected metadata record rejects present members with wrong values", 
   const family = await startResourceStandIn();
   t.after(() => family.close());
   const nativeFetch = globalThis.fetch;
-  t.mock.method(globalThis, "fetch", async (resource: RequestInfo | URL, init?: RequestInit) => {
+  t.mock.method(globalThis, "fetch", async (resource: Parameters<typeof nativeFetch>[0], init?: RequestInit) => {
     const response = await nativeFetch(resource, init);
     const request = new Request(resource, init);
     if (new URL(request.url).pathname !== "/.well-known/oauth-protected-resource") {
@@ -228,6 +228,56 @@ test("client metadata must not advertise freshness for another instance", async 
     async (family) => {
       const results = await runFamilyAssertions(probe, { families: { resources: family } });
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2110f"))?.outcome, "fail");
+    }
+  );
+});
+
+test("the unknown-query verdict names its actual tested examples", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-10/"));
+  assert.ok(probe);
+  await behind({}, async (family) => {
+    const results = await runFamilyAssertions(probe, { families: { resources: family } });
+    const result = results.find(({ caseId }) => caseId.endsWith("@8.L2230b"));
+    assert.equal(result?.outcome, "pass");
+    assert.equal(result.testedOn?.flatMap(({ exchanges }) => exchanges).length, 4);
+  });
+});
+
+test("an unsupported alternate contract cannot decide cross-contract token binding", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-11a/"));
+  assert.ok(probe);
+  await behind({}, async (family) => {
+    const results = await runFamilyAssertions(probe, { families: { resources: family } });
+    const result = results.find(({ caseId }) => caseId.endsWith("@8.17-18"));
+    assert.equal(result?.outcome, "not-verified");
+    assert.ok(result.missingInput.includes("second supported"));
+  });
+});
+
+test("a genuinely selected second contract cannot replay a Core 0.1 cursor or checkpoint", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-11a/"));
+  assert.ok(probe);
+  let wrongContractReplays = 0;
+  await behind(
+    {
+      forward: (exchange) => {
+        if (exchange.headers["pdpp-version"] !== "0.1.0") {
+          return exchange;
+        }
+        wrongContractReplays += Number(
+          exchange.url.searchParams.has("cursor") || exchange.url.searchParams.has("changes_since")
+        );
+        return { ...exchange, headers: { ...exchange.headers, "pdpp-version": "0.1" } };
+      },
+      edit: (exchange, answer) =>
+        exchange.headers["pdpp-version"] === "0.1.0"
+          ? { ...answer, headers: { ...answer.headers, "pdpp-version": "0.1.0" } }
+          : answer,
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(probe, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.17-18"))?.outcome, "fail");
+      assert.equal(wrongContractReplays, 2);
     }
   );
 });

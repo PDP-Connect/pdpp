@@ -649,7 +649,13 @@ const unknownParameters = defineCase(
       );
     }
     const viewOutcome = viewProbe.outcome();
-    const whole = joinOutcomes([parameters.outcome(), expandProbe.outcome(), expandLimitProbe.outcome(), viewOutcome]);
+    const caseId = "RS-10/unknown-parameters-and-shapes-rejected";
+    const whole = joinOutcomes([
+      parameters.sampledOutcome(caseId, "A client list with an unknown query parameter"),
+      expandProbe.sampledOutcome(caseId, "A client list requesting expand[]"),
+      expandLimitProbe.sampledOutcome(caseId, "A client list specifying expand_limit[relation]"),
+      viewProbe.sampledOutcome(caseId, "A client list naming a view"),
+    ]);
     // 8.L2222a is left out of the outcomes when the view is refused (it stays Not verified, with its reason in
     // case-judgements.ts); an accepted view is a failure of it.
     return {
@@ -684,6 +690,53 @@ function containsRecordEnvelope(value: unknown): boolean {
 const refusalWithoutRecord = (reply: PdppResponse) =>
   reply.status >= 400 && reply.status < 500 && !containsRecordEnvelope(reply.json);
 
+async function observeCrossContractTokens(
+  family: ResourcesFamily,
+  path: string,
+  token: string,
+  firstPage: PdppResponse,
+  alternate: string | undefined
+): Promise<AssertionOutcome> {
+  if (alternate === undefined) {
+    return {
+      outcome: "not-verified",
+      missingInput: "Observation of 8.17-18: a second supported HTTP contract on the same resource",
+    };
+  }
+  const seen = new Observation("Core 0.1 continuation values replayed under another supported contract", true);
+  const session = await seen.get(family, path, {
+    token,
+    observeVersion: true,
+    headers: { "PDPP-Version": "0.1" },
+    query: { changes_since: "beginning", limit: "100" },
+  });
+  const probes = [
+    ["cursor", decodedListReply(firstPage) ? object(firstPage.json).next_cursor : undefined, "1"],
+    ["changes_since", decodedListReply(session) ? object(session.json).next_changes_since : undefined, "100"],
+  ] as const;
+  for (const [parameter, value, limit] of probes) {
+    if (typeof value !== "string" || value.length === 0) {
+      seen.unresolved(`A Core 0.1 ${parameter} received under this grant`);
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: Evidence order follows the two replay legs.
+    const reply = await seen.get(family, path, {
+      token,
+      observeVersion: true,
+      headers: { "PDPP-Version": alternate },
+      query: { [parameter]: value, limit },
+    });
+    seen.expectResponse(
+      reply,
+      matchesResourceError(reply, "invalid_cursor") && reply.headers.get("pdpp-version") === alternate,
+      `The other HTTP contract refused the Core 0.1 ${parameter} as invalid_cursor.`,
+      `Reusing the Core 0.1 ${parameter} did not return invalid_cursor under the other contract.`,
+      `A deciding reply to the cross-contract ${parameter} request`
+    );
+  }
+  return seen.outcome();
+}
+
 // PDPP-Version selection. One scripted exchange per refusal class: the absent header, the exact identifier,
 // the unsupported aliases, the malformed values, and the refused reply's disclosure. Each class is its own
 // observation, so a record it decides fails only when that class is wrong.
@@ -701,7 +754,9 @@ const versioning = defineCase(
     "8.L2442e",
     "8.L2498c",
     "8.L2484c",
+    "8.17-18",
   ],
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Arrange and capture each independent version duty before combining its result.
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const { token } = await grantOf(family, [
@@ -740,6 +795,7 @@ const versioning = defineCase(
     const aliasParam = new Observation("PDPP-Version aliases refused with param PDPP-Version", true);
     const aliasFallback = new Observation("PDPP-Version aliases served without a selected contract", true);
     const aliasDisclosure = new Observation("Refused PDPP-Version reply carries no record data", true);
+    let selectedAlternate: string | undefined;
     for (const alias of ["0.1.0", "v0.1", "2026-04-06"]) {
       // biome-ignore lint/performance/noAwaitInLoops: each alias is one exchange, made in the probe order.
       const response = await aliasCode.get(family, path, {
@@ -768,6 +824,9 @@ const versioning = defineCase(
         "A protocol decision for the alternate HTTP contract identifier"
       );
       if (exactAlternate) {
+        if (decodedListReply(response)) {
+          selectedAlternate ??= alias;
+        }
         continue;
       }
       aliasCode.expectResponse(
@@ -854,6 +913,8 @@ const versioning = defineCase(
       "The protected resource metadata document"
     );
 
+    const binding = await observeCrossContractTokens(family, path, token, exact, selectedAlternate);
+    const caseId = "RS-11a/version-selection-and-rejection";
     const absentOutcome = absentSeen.outcome();
     const exactOutcome = exactSeen.outcome();
     const aliasOutcomes = joinOutcomes([aliasCode.outcome(), aliasParam.outcome(), aliasFallback.outcome()]);
@@ -870,17 +931,19 @@ const versioning = defineCase(
           disclosure,
           main.outcome(),
           metadataVersion.outcome(),
+          ...(selectedAlternate === undefined ? [] : [binding]),
         ]),
         "8.L2047a": metadataVersion.outcome(),
         "8.L2482a": absentOutcome,
         "8.L2482c": joinOutcomes([exactOutcome, alternate.outcome()]),
         "8.L2482e": identity.outcome(),
-        "8.L2417a": aliasCode.outcome(),
+        "8.L2417a": aliasCode.sampledOutcome(caseId, "Refusals of unsupported HTTP contract identifiers"),
         "8.L2417b": aliasParam.outcome(),
         "8.L2417c": aliasFallback.outcome(),
-        "8.L2442e": malformedOutcome,
+        "8.L2442e": malformedSeen.sampledOutcome(caseId, "A quoted, empty, and comma-separated HTTP version value"),
         "8.L2498c": identity.outcome(),
         "8.L2484c": disclosure,
+        "8.17-18": binding,
       },
     };
   }

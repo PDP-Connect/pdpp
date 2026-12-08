@@ -424,6 +424,7 @@ export function joinOutcomes(parts: readonly AssertionOutcome[]): AssertionOutco
   return {
     outcome: "pass",
     evidence: nonEmptyEvidence(parts.flatMap((part) => (part.outcome === "pass" ? part.evidence : []))),
+    ...sampledPass(parts.flatMap((part) => (part.outcome === "pass" ? (part.testedOn ?? []) : []))),
   };
 }
 
