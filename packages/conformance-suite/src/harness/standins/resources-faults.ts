@@ -190,6 +190,39 @@ function horizonFault(id: ResourceFault): Fault {
 }
 
 export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
+  "8.L2416a": ({ exchange, owner, reply }) => {
+    const error = object(parsed(reply).error);
+    return owner &&
+      reply.status === 400 &&
+      error.code === "unknown_field" &&
+      exchange.query.get("fields") === "title,pdpp_fixture_missing_field"
+      ? withJson(
+          { ...reply, status: 403 },
+          { error: { ...error, code: "field_not_granted", type: "permission_error" } }
+        )
+      : undefined;
+  },
+  "8.L2416b": ({ exchange, owner, reply }) => {
+    const error = object(parsed(reply).error);
+    return !owner &&
+      reply.status === 403 &&
+      error.code === "field_not_granted" &&
+      exchange.query.get("fields")?.includes("pdpp_fixture_missing_field")
+      ? withJson(
+          { ...reply, status: 400 },
+          { error: { ...error, code: "unknown_field", type: "invalid_request_error" } }
+        )
+      : undefined;
+  },
+  "8.L2420a": ({ exchange, owner, reply }) => {
+    const error = object(parsed(reply).error);
+    return !owner &&
+      reply.status === 403 &&
+      error.code === "field_not_granted" &&
+      exchange.query.get("fields") === "title,pdpp_fixture_missing_field"
+      ? withJson(reply, { error: { ...error, type: "invalid_request_error" } })
+      : undefined;
+  },
   "7-1398-6": async ({ exchange, reply, token, widen, forward }) =>
     isRecordsList(exchange.path) &&
     exchange.query.get("limit") === SCOPE_LIMIT.perStream &&

@@ -427,6 +427,81 @@ const errors = defineCase(
   }
 );
 
+const MISSING_FIELD = "pdpp_fixture_missing_field";
+
+const ownerCurrentFieldError = defineCase("owner-current-field-error", ["8.L2416a"], async (family) => {
+  const ownerBearer = input(family.ownerToken, "An owner token for a current-capability read.");
+  const { streams } = family.fixture.cast;
+  const endpoint = `/streams/${encodeURIComponent(streams.primary)}/records`;
+  const seen = new Observation("Owner-current field refusal", true);
+  const control = await seen.get(family, endpoint, {
+    token: ownerBearer,
+    query: { fields: "title" },
+  });
+  if (!(decodedListReply(control) && dataOf(control).some((row) => Object.hasOwn(object(row.data), "title")))) {
+    return seen.unobservable("A successful owner-current read with the seeded title field.");
+  }
+  const reply = await seen.get(family, endpoint, {
+    token: ownerBearer,
+    query: { fields: `title,${MISSING_FIELD}` },
+  });
+  const error = errorOf(reply);
+  seen.expectDecision(
+    resourceDecision(
+      reply,
+      () => reply.status === 400 && error.code === "unknown_field" && error.type === "invalid_request_error",
+      "A decoded owner-current refusal or a list response for the unknown field",
+      decodedListReply(reply)
+    ),
+    "An unknown field on an owner-current read returned 400 unknown_field.",
+    "An unknown field on an owner-current read did not return 400 unknown_field."
+  );
+  return seen.outcome();
+});
+
+const clientFieldErrors = {
+  ...defineCase("client-field-errors", ["8.L2416b", "8.L2420a"], async (family) => {
+    const { instances, streams } = family.fixture.cast;
+    const { token } = await grantOf(family, [
+      { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
+    const classification = new Observation("Client field refusal classification", true);
+    const coreError = new Observation("Client field refusal status and type", true);
+    for (const denied of ["body", MISSING_FIELD]) {
+      // biome-ignore lint/performance/noAwaitInLoops: preserve the declared and absent field observations in order.
+      const reply = await classification.get(family, `/streams/${encodeURIComponent(streams.primary)}/records`, {
+        token,
+        query: { fields: `title,${denied}` },
+      });
+      coreError.adopt(classification, reply);
+      const { code, type } = errorOf(reply);
+      const fieldDenial = reply.status === 403 && code === "field_not_granted";
+      if (fieldDenial || (reply.status === 400 && code === "unknown_field")) {
+        classification.expect(
+          fieldDenial,
+          "The server classified the denial from the client's grant.",
+          "The server classified a client field outside its grant as an unknown schema field.",
+          [reply]
+        );
+      } else {
+        classification.unresolved("a decoded grant or schema denial for the ungranted client field");
+      }
+      coreError.expectDecision(
+        resourceDecision(
+          reply,
+          () => fieldDenial && type === "permission_error",
+          "a decoded client field refusal or list response",
+          decodedListReply(reply)
+        ),
+        "The well-formed ungranted field returned 403 field_not_granted.",
+        "The well-formed ungranted field did not return 403 field_not_granted."
+      );
+    }
+    return { byRecord: { "8.L2416b": classification.outcome(), "8.L2420a": coreError.outcome() } };
+  }),
+  verdict: "per-record" as const,
+};
+
 const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a", "RS-9a-lookup-order"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
   const seen = new Observation("Client record list with filter parameters", true);
@@ -1119,6 +1194,8 @@ export const ACCESS_CASES: readonly FamilyCase<"resources">[] = [
   oneGrant,
   predicate,
   errors,
+  ownerCurrentFieldError,
+  clientFieldErrors,
   noFilters,
   unknownParameters,
   versioning,

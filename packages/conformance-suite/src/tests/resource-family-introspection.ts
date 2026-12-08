@@ -13,8 +13,8 @@ import type {
   ResourceIntrospectionFacet,
   ResourcesFamily,
 } from "../harness/families/resources.ts";
-import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -51,7 +51,12 @@ interface Read {
 }
 
 /** A records read of one stream with the bearer, and the introspection calls the RS made for it. */
-async function read(family: ResourcesFamily, seen: Observation, token: string, stream: string): Promise<Read> {
+async function readIntrospected(
+  family: ResourcesFamily,
+  seen: Observation,
+  token: string,
+  stream: string
+): Promise<Read> {
   const facet = facetOf(family);
   const before = facet.calls().length;
   const handled = facet.requests().length;
@@ -60,7 +65,13 @@ async function read(family: ResourcesFamily, seen: Observation, token: string, s
     query: { limit: "1" },
   });
   const inbound = facet.requests().slice(handled).at(-1)?.inbound;
-  const calls = inbound === undefined ? [] : facet.calls().slice(before).filter((call) => call.inbound === inbound);
+  const calls =
+    inbound === undefined
+      ? []
+      : facet
+          .calls()
+          .slice(before)
+          .filter((call) => call.inbound === inbound);
   return { calls, response };
 }
 
@@ -97,7 +108,7 @@ const oneAuthenticatedCall = defineCase(
     const lookups = new Observation("RS-to-AS introspection calls for one client read");
     const authenticated = new Observation("RS authentication at the introspection endpoint");
     const form = new Observation("RS-to-AS introspection request form");
-    const served = await read(family, lookups, token, family.fixture.cast.streams.primary);
+    const served = await readIntrospected(family, lookups, token, family.fixture.cast.streams.primary);
     const outcomes = {
       "8.L2006c": await observeLeg(lookups, () => {
         onlyCall(lookups, served, "a client read with a token the RS had not seen");
@@ -164,7 +175,7 @@ async function agesOut(
   const token = await freshGrant(family);
   facet.answer(token, change);
   const { primary } = family.fixture.cast.streams;
-  const first = await read(family, seen, token, primary);
+  const first = await readIntrospected(family, seen, token, primary);
   const call = onlyCall(seen, first, "the first read");
   if (!(call.active && decodedListReply(first.response))) {
     throw new MissingFamilyInput("A first read the RS served on an active introspection answer");
@@ -174,7 +185,7 @@ async function agesOut(
     throw new MissingFamilyInput(`An active answer whose exp lets the ${rule} be told apart`);
   }
   facet.advance(seconds);
-  const later = await read(family, seen, token, primary);
+  const later = await readIntrospected(family, seen, token, primary);
   for (const each of later.calls) {
     seen.cite(describeIntrospectionCall(each));
   }
@@ -230,7 +241,7 @@ async function changedRead(
     const seen = new Observation(source);
     const token = await freshGrant(family);
     facetOf(family).answer(token, change, stream);
-    const result = await read(family, seen, token, family.fixture.cast.streams.primary);
+    const result = await readIntrospected(family, seen, token, family.fixture.cast.streams.primary);
     onlyCall(seen, result, `a read whose introspection answer was changed (${change})`);
     return { response: result.response, seen };
   } catch (error) {
@@ -299,7 +310,7 @@ function refusedExactly(
 async function control(family: ResourcesFamily): Promise<void> {
   const seen = new Observation("Unchanged introspected read");
   const token = await freshGrant(family);
-  const result = await read(family, seen, token, family.fixture.cast.streams.primary);
+  const result = await readIntrospected(family, seen, token, family.fixture.cast.streams.primary);
   if (!decodedListReply(result.response)) {
     throw new MissingFamilyInput(
       `A read under an unchanged grant that the RS serves (it answered ${result.response.status})`
@@ -351,13 +362,21 @@ const NOT_GRANTED = "a stream grant that requires a field it does not grant";
 
 const grantContext = defineCase(
   "rs-enforces-the-grant-context-from-the-answer",
-  ["8.L2006b", "8.L2002d", "8.3-7", "8.3-17b", "8.L2014b", "8.3-12", "8.3-13", "8.3-14", "8.3-15"],
+  ["8.L2006b", "8.L2002d", "8.3-7", "8.3-17b", "8.L2014b", "8.3-12", "8.3-13", "8.3-14", "8.3-15", "8.L2426a"],
   async (family) => {
     facetOf(family);
     await control(family);
     const { primary } = family.fixture.cast.streams;
     const notArray = await changedRead(family, "Read under a malformed required_fields", "floor-not-array");
     const notGranted = await changedRead(family, "Read under a required field the grant omits", "floor-not-granted");
+    const malformedGrant = refusedExactly(
+      "Refusal of a grant with an invalid required_fields",
+      [
+        [notArray, NOT_ARRAY],
+        [notGranted, NOT_GRANTED],
+      ],
+      GRANT_INVALID
+    );
     return {
       byRecord: {
         "8.L2006b": refused(
@@ -383,14 +402,8 @@ const grantContext = defineCase(
           "a binding that names no stored instance",
           GRANT_INVALID
         ),
-        "8.3-14": refusedExactly(
-          "Refusal of a grant with an invalid required_fields",
-          [
-            [notArray, NOT_ARRAY],
-            [notGranted, NOT_GRANTED],
-          ],
-          GRANT_INVALID
-        ),
+        "8.3-14": malformedGrant,
+        "8.L2426a": malformedGrant,
         "8.3-12": refused(notArray, NOT_ARRAY),
         "8.3-13": refused(notGranted, NOT_GRANTED),
         "8.3-15": refused(

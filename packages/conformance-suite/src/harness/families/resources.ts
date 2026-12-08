@@ -360,6 +360,9 @@ export const SYNC_LATE_INSERT_TITLE = "synthetic write after page one";
 export const RESOURCE_SCOPE_PROBE_LIMITS = { perStream: "96", fanIn: "97", unrestricted: "98" } as const;
 
 export type ResourceFault =
+  | "8.L2416a"
+  | "8.L2416b"
+  | "8.L2420a"
   | "7-1398-6"
   | "7-1398-7"
   | "7-1403-6"
@@ -487,6 +490,9 @@ export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, R
   close: () => Promise<void>;
 };
 export const RESOURCE_FAULTS = [
+  "8.L2416a",
+  "8.L2416b",
+  "8.L2420a",
   "7-1398-6",
   "7-1398-7",
   "7-1403-6",
