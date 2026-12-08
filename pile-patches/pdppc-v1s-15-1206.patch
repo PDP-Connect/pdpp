@@ -1,0 +1,133 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index a82383c5..321c73d6 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { V1_ADVERTISED_CORE_CASES } from "./v1-07-migrate-resources-s15.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -19,7 +20,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+   authorization: AUTHORIZATION_CASES,
+   heldData: HELD_DATA_FAMILY_CASES,
+-  resources: RESOURCE_CASES,
++  resources: [...RESOURCE_CASES, ...V1_ADVERTISED_CORE_CASES],
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+   tokens: TOKEN_LIFECYCLE_CASES,
+ };
+diff --git a/packages/conformance-suite/src/harness/standins/v1-07-migrate-resources-s15.ts b/packages/conformance-suite/src/harness/standins/v1-07-migrate-resources-s15.ts
+new file mode 100644
+index 00000000..2f342dc7
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/standins/v1-07-migrate-resources-s15.ts
+@@ -0,0 +1,11 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++export function fixtureReply(_url: URL, mode: "ordinary" | "incorrect" | "missing", headers: Headers) {
++  if (mode === "missing" || headers.get("PDPP-Version") !== "0.1") {
++    return new Response(null, { status: 503 });
++  }
++  return Response.json(
++    { data: { id: "record" } },
++    { headers: { "PDPP-Version": mode === "ordinary" ? "0.1" : "0.2" } }
++  );
++}
+diff --git a/packages/conformance-suite/src/tests/v1-07-migrate-resources-s15.ts b/packages/conformance-suite/src/tests/v1-07-migrate-resources-s15.ts
+new file mode 100644
+index 00000000..6def0243
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/v1-07-migrate-resources-s15.ts
+@@ -0,0 +1,45 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER } from "../harness/http.ts";
++import type { FamilyCase } from "../harness/runner.ts";
++
++import { requirementRecords } from "../requirements/records/index.ts";
++import { observed } from "./authorization-family-support.ts";
++import { decodedRecordReply, grantOf, instanceQuery, Observation } from "./resource-family-kit.ts";
++
++export const V1_ADVERTISED_CORE_CASES: readonly FamilyCase<"resources">[] = [
++  {
++    caseId: "8.17-1/resources-advertised-core-version",
++    family: "resources",
++    requirements: requirementRecords(["8.17-1"]),
++    async run(family) {
++      const { first } = family.fixture.cast.instances;
++      const { primary } = family.fixture.cast.streams;
++      const { blobbed } = family.fixture.cast.records;
++      const { token } = await grantOf(family, [{ name: primary, fields: ["id"], instanceIds: [first] }]);
++      const seen = new Observation("Authorized record at advertised Core query base");
++      const reply = await seen.get(
++        family,
++        `/streams/${encodeURIComponent(primary)}/records/${encodeURIComponent(blobbed)}`,
++        {
++          token,
++          query: instanceQuery(family, first),
++          headers: { [PDPP_VERSION_HEADER]: CORE_HTTP_VERSION },
++        }
++      );
++      if (!decodedRecordReply(reply, blobbed)) {
++        return {
++          outcome: "not-verified",
++          missingInput: "Successful decoded seeded record from the advertised query base under Core 0.1",
++        };
++      }
++      return observed(
++        "Decoded ordinary fixture record and response Core version",
++        reply.headers.get(PDPP_VERSION_HEADER) === CORE_HTTP_VERSION,
++        "The advertised base served the authorized fixture under Core 0.1.",
++        "The ordinary decoded record reply did not confirm the requested Core 0.1 contract."
++      );
++    },
++  },
++];
+diff --git a/packages/conformance-suite/test/v1-07-migrate-resources-s15.test.ts b/packages/conformance-suite/test/v1-07-migrate-resources-s15.test.ts
+new file mode 100644
+index 00000000..d4b6b169
+--- /dev/null
++++ b/packages/conformance-suite/test/v1-07-migrate-resources-s15.test.ts
+@@ -0,0 +1,38 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import type { ResourcesFamily } from "../src/harness/families/resources.ts";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { fixtureReply } from "../src/harness/standins/v1-07-migrate-resources-s15.ts";
++import { V1_ADVERTISED_CORE_CASES } from "../src/tests/v1-07-migrate-resources-s15.ts";
++
++const fixture = {
++  kind: "resources",
++  queryBase: "https://fixture.invalid/core",
++  fixture: {
++    storedInstances: ["first"],
++    cast: { instances: { first: "first" }, records: { blobbed: "record" }, streams: { primary: "notes" } },
++  },
++  grant: () => Promise.resolve({ grantId: "fixture-grant", token: "ordinary-fixture-token" }),
++} as unknown as ResourcesFamily;
++for (const [mode, want] of [
++  ["ordinary", ["pass"]],
++  ["incorrect", ["fail"]],
++  ["missing", ["not-verified"]],
++] as const) {
++  test(`ordinary authorized response evidence: ${mode}`, async (t) => {
++    t.mock.method(globalThis, "fetch", (url: URL | Request | string, options?: RequestInit) => {
++      const target = new URL(url instanceof Request ? url.url : url);
++      const headers = new Headers(url instanceof Request ? url.headers : options?.headers);
++      return Promise.resolve(fixtureReply(target, mode, headers));
++    });
++    const [entry] = V1_ADVERTISED_CORE_CASES;
++    assert.ok(entry);
++    const a = await runFamilyAssertions(entry, { families: { resources: fixture } });
++    assert.deepEqual(
++      a.map((x) => x.outcome),
++      [...want]
++    );
++  });
++}

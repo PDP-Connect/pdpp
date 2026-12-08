@@ -1,0 +1,109 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index a82383c5..0f513fd2 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { V1_DISPOSITION_PROMPT_CASES } from "./v1-04-migrate-authorization-s12.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -17,7 +18,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+  * and each reports the missing family adapter as a named input.
+  */
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+-  authorization: AUTHORIZATION_CASES,
++  authorization: [...AUTHORIZATION_CASES, ...V1_DISPOSITION_PROMPT_CASES],
+   heldData: HELD_DATA_FAMILY_CASES,
+   resources: RESOURCE_CASES,
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+diff --git a/packages/conformance-suite/src/harness/standins/v1-04-migrate-authorization-s12.ts b/packages/conformance-suite/src/harness/standins/v1-04-migrate-authorization-s12.ts
+new file mode 100644
+index 00000000..a8eeefa2
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/standins/v1-04-migrate-authorization-s12.ts
+@@ -0,0 +1,21 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import { createAuthorizationStandIn } from "./authorization.ts";
++
++export function fixture(mode: "ordinary" | "preselected" | "option-absent") {
++  const family = createAuthorizationStandIn(),
++    { narrowing } = family;
++  if (!narrowing || mode === "ordinary") {
++    return family;
++  }
++  return {
++    ...family,
++    async narrowing(...args: Parameters<typeof narrowing>) {
++      const result = await narrowing(...args);
++      if (!result) {
++        return result;
++      }
++      return mode === "preselected" ? { ...result, preselected: "keep" as const } : { ...result, delete: "" };
++    },
++  };
++}
+diff --git a/packages/conformance-suite/src/tests/v1-04-migrate-authorization-s12.ts b/packages/conformance-suite/src/tests/v1-04-migrate-authorization-s12.ts
+new file mode 100644
+index 00000000..57c2ccff
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/v1-04-migrate-authorization-s12.ts
+@@ -0,0 +1,26 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import type { FamilyCase } from "../harness/runner.ts";
++import { requirementRecords } from "../requirements/records/index.ts";
++import { issue } from "./authorization-family-grants.ts";
++import { input, observed, selection, text } from "./authorization-family-support.ts";
++
++export const V1_DISPOSITION_PROMPT_CASES: readonly FamilyCase<"authorization">[] = [
++  {
++    caseId: "7.15-10/authorization-family-disposition-neutral-prompt",
++    family: "authorization",
++    requirements: requirementRecords(["7.15-10"]),
++    async run(family) {
++      const open = input(family.narrowing, "Capture of the interactive owner disposition prompt");
++      const { grant } = await issue(family, selection({ access_mode: "continuous" }));
++      const oldId = input(text(grant.grant_id), "Issued fixture grant ID for the owner's prompt");
++      const prompt = input(await open(oldId), "Captured prompt before final disposition");
++      return observed(
++        "Owner disposition prompt before confirmation",
++        Boolean(prompt.keep.trim() && prompt.delete.trim()) && prompt.preselected === null,
++        "Both dispositions were present and neither was preselected.",
++        "The prompt lacked a choice or had a preselection."
++      );
++    },
++  },
++];
+diff --git a/packages/conformance-suite/test/v1-04-migrate-authorization-s12.test.ts b/packages/conformance-suite/test/v1-04-migrate-authorization-s12.test.ts
+new file mode 100644
+index 00000000..3ebdd0e1
+--- /dev/null
++++ b/packages/conformance-suite/test/v1-04-migrate-authorization-s12.test.ts
+@@ -0,0 +1,23 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { fixture } from "../src/harness/standins/v1-04-migrate-authorization-s12.ts";
++import { V1_DISPOSITION_PROMPT_CASES } from "../src/tests/v1-04-migrate-authorization-s12.ts";
++
++for (const [mode, want] of [
++  ["ordinary", "pass"],
++  ["preselected", "fail"],
++  ["option-absent", "fail"],
++] as const) {
++  test(`interactive disposition evidence: ${mode}`, async () => {
++    const [entry] = V1_DISPOSITION_PROMPT_CASES;
++    assert.ok(entry);
++    const r = await runFamilyAssertions(entry, { families: { authorization: fixture(mode) } });
++    assert.deepEqual(
++      r.map((x) => x.outcome),
++      [want]
++    );
++  });
++}

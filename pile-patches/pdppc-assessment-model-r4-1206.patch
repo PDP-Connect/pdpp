@@ -1,0 +1,1926 @@
+diff --git a/packages/conformance-suite/docs/assessment-model.md b/packages/conformance-suite/docs/assessment-model.md
+index 3f1281dc..482e7957 100644
+--- a/packages/conformance-suite/docs/assessment-model.md
++++ b/packages/conformance-suite/docs/assessment-model.md
+@@ -80,14 +80,26 @@ test result. This ledger gates publication and should not drift from admission.
+ 
+ ## Work inventory
+ 
+-The handoff inventory is not checked into this revision; its historical
+-counts below are not mechanically verified here. The intended inventory is
+-derived from the bundled stand-in's assessment, clause case index and legacy
+-report, and lists candidates, not proposed Pass mappings. Exact legacy IDs are candidates for the first
+-mechanical migration, not automatic verdicts. Same-line and parent matches
+-must be inspected against the atomic text. A `no-indexed-case` row means no
+-match by those lookups, not proof that no semantic equivalent exists.
+-The historical inventory listed missing family inputs and signed slots as separate lanes; its counts are not retained as current evidence.
++The bundled-reference CLI handoff is checked in as
++[`assessment-backlog.tsv`](./assessment-backlog.tsv). It comes from the
++assessment, clause index, and legacy JSON at
++`0b79dcdbbab61d8f874fe27ea9357244b0981a6a`: 1,249 in-scope rows and 379
++out-of-scope rows. The in-scope rows had zero Pass, zero Fail, and 1,249
++Not verified (1,059 suite gaps and 190 target-input gaps). These are the chosen
++CLI target and roles, not the 1,527-row pre-applicability deployment inventory
++above and not a reconciled Core denominator. Legacy exact and return flags are
++migration hints, not verdicts or proof that unindexed duties have no equivalent.
++
++`pnpm check:core-reconciliation` verifies the block inventory and fail-closed
++matching behavior. It scans for structural source blocks (including prose
++and field tables without BCP 14 keywords) without consulting the ledger, and
++tests reviewed compound predicates, explicit exclusions, and gaps on fixtures.
++An independent reviewed manifest for all 1,214 structural candidates is not
++included. Until the normative decisions, role-index cross-references,
++independently split predicates and reasons are reviewed and mapped, the test
++must not be read as establishing a normative denominator or authorizing
++publication. Multiple source citations still need that review; text identity
++cannot prove semantic equivalence.
+ 
+ Verify a migration with an exact-ID good/bad pair, a contradictory early
+ decision followed by unavailable input, a missing-control mutation, and a diff
+diff --git a/packages/conformance-suite/package.json b/packages/conformance-suite/package.json
+index fa0f5e3a..16252ddb 100644
+--- a/packages/conformance-suite/package.json
++++ b/packages/conformance-suite/package.json
+@@ -18,6 +18,7 @@
+   "scripts": {
+     "assess:uu-api": "bash scripts/uu-api-target.sh run",
+     "check": "ultracite check",
++    "check:core-reconciliation": "node --test test/core-reconciliation.test.mjs",
+     "conformance:profile-publisher": "node --import tsx src/profile-publisher-cli.ts",
+     "conformance:ri": "bash scripts/reference-target.sh run",
+     "conformance:source": "node --import tsx src/source-cli.ts",
+diff --git a/packages/conformance-suite/docs/assessment-backlog.tsv b/packages/conformance-suite/docs/assessment-backlog.tsv
+new file mode 100644
+index 00000000..323d7e01
+--- /dev/null
++++ b/packages/conformance-suite/docs/assessment-backlog.tsv
+@@ -0,0 +1,1629 @@
++duty_id	role	core_line	outcome	gap	legacy_exact	legacy_case_returned
++3.0-3	resource-server	227	not-verified	suite	no	no
++3.0-1	resource-server	231	not-verified	suite	yes	yes
++4.2-1a	resource-server	274	not-verified	suite	no	no
++4.2-1b	resource-server	274	not-verified	suite	no	no
++4.2-3	authorization-server	278	not-verified	suite	yes	no
++4.2-4	resource-server	278	not-verified	suite	yes	yes
++4.3-1	resource-server	282	not-verified	suite	yes	no
++4.3-2	resource-server	284	not-verified	suite	yes	no
++4.3-3	resource-server	284	not-verified	suite	yes	no
++4.3-5	authorization-server	286	not-verified	suite	yes	yes
++4.3-6a	authorization-server	286	not-verified	suite	no	no
++4.3-6b	authorization-server	286	not-verified	suite	no	no
++4.3-7	resource-server	288	not-verified	suite	yes	no
++4.3-8	resource-server	288	not-verified	suite	yes	no
++4.4-1	resource-server	294	not-verified	suite	yes	yes
++4.4-2	resource-server	294	not-verified	suite	yes	yes
++4.4-3	resource-server	294	not-verified	suite	yes	no
++4.4-4	resource-server	313	not-verified	suite	yes	no
++4.4-5	resource-server	313	not-verified	suite	yes	no
++4.4-6	resource-server	315	not-verified	suite	yes	no
++4.4-7	resource-server	315	not-verified	suite	yes	yes
++4.4-10	resource-server	321	not-verified	suite	no	no
++4.4-11	resource-server	321	not-verified	suite	yes	no
++4.4-14	resource-server	323	not-verified	suite	yes	no
++4.4-15	resource-server	323	not-verified	suite	yes	no
++4.6-5b	resource-server	402	not-verified	suite	no	no
++4.6-6	resource-server	402	not-verified	suite	yes	yes
++4.6-7a	authorization-server	402	not-verified	suite	no	no
++4.6-7b	resource-server	402	not-verified	suite	no	no
++4.6-8	authorization-server	402	not-verified	suite	yes	no
++4.6-9b	resource-server	404	not-verified	suite	no	no
++4.6-10	resource-server	408	not-verified	suite	yes	yes
++4.6-12	resource-server	412	not-verified	suite	yes	yes
++4.7-1	resource-server	416	not-verified	suite	no	no
++4.7-2	resource-server	423	not-verified	suite	yes	no
++4.7-3	resource-server	424	not-verified	suite	yes	yes
++4.7-4	resource-server	427	not-verified	suite	yes	no
++4.7-8a	resource-server	443	not-verified	suite	no	no
++4.7-8b	resource-server	443	not-verified	suite	no	no
++4.7-11	resource-server	447	not-verified	suite	yes	no
++4.7-13	resource-server	449	not-verified	suite	yes	no
++4.7-14a	resource-server	449	not-verified	suite	no	no
++4.7-14b	resource-server	449	not-verified	suite	no	no
++4.7-14c	resource-server	449	not-verified	suite	no	no
++4.7-15	resource-server	449	not-verified	suite	yes	no
++4.7-16	resource-server	449	not-verified	suite	yes	no
++4.7-17a	resource-server	449	not-verified	suite	no	no
++4.7-17b	resource-server	449	not-verified	suite	no	no
++4.7-18	resource-server	449	not-verified	suite	yes	no
++4.7-19	resource-server	449	not-verified	suite	yes	no
++4.7-20	resource-server	451	not-verified	suite	yes	no
++4.7-21	resource-server	451	not-verified	suite	yes	no
++4.7-22	resource-server	453	not-verified	suite	yes	no
++4.7-23	resource-server	453	not-verified	suite	yes	no
++4.7-24	resource-server	455	not-verified	suite	yes	no
++4.7-25	resource-server	455	not-verified	suite	yes	no
++4.7-26	resource-server	455	not-verified	suite	yes	no
++4.7-27	resource-server	457	not-verified	suite	no	no
++4.7-28	resource-server	459	not-verified	suite	yes	no
++4.7-28.1	resource-server	461	not-verified	suite	no	no
++4.7-28.2a	resource-server	462	not-verified	suite	no	no
++4.7-28.2b	resource-server	462	not-verified	suite	no	no
++4.7-28.3	resource-server	463	not-verified	suite	no	no
++4.7-28.4	resource-server	464	not-verified	suite	no	no
++4.7-29a	resource-server	466	not-verified	suite	no	no
++4.7-29b	resource-server	466	not-verified	suite	no	no
++4.10-1	resource-server	566	not-verified	suite	yes	no
++4.11-1	resource-server	589	not-verified	suite	yes	no
++4.11-2	resource-server	589	not-verified	suite	yes	no
++4.11-4	resource-server	601	not-verified	suite	yes	no
++4.11-5	resource-server	601	not-verified	suite	yes	no
++4.11-6	resource-server	601	not-verified	suite	yes	no
++4.11-7	resource-server	601	not-verified	suite	yes	no
++4.11-8	resource-server	601	not-verified	suite	yes	no
++4.11-9	resource-server	601	not-verified	suite	yes	no
++5.3-1	authorization-server	779	not-verified	target	yes	no
++5.3-1-mn	authorization-server	779	not-verified	target	no	no
++5.3-4	authorization-server	789	not-verified	suite	yes	no
++5.3-6	authorization-server	791	not-verified	suite	yes	no
++5.3-7	authorization-server	792	not-verified	suite	yes	no
++5.R798-2	authorization-server	798	not-verified	suite	no	no
++5.3-9	authorization-server	800	not-verified	suite	yes	yes
++5.4-2	authorization-server	815	not-verified	target	yes	no
++5.4-3	authorization-server	816	not-verified	target	no	no
++5.4-4	authorization-server	817	not-verified	suite	yes	yes
++5.5-5	authorization-server	858	not-verified	suite	yes	no
++5.5-7	authorization-server	858	not-verified	suite	yes	no
++5.R858-4	authorization-server	858	not-verified	suite	no	no
++5.6-3	authorization-server	875	not-verified	suite	yes	no
++5.6-5	authorization-server	877	not-verified	suite	yes	no
++5.6-6	authorization-server	877	not-verified	suite	yes	no
++5.R879-1	authorization-server	879	not-verified	suite	no	no
++5.R879-2	authorization-server	879	not-verified	suite	no	no
++5.6-8	authorization-server	881	not-verified	suite	no	no
++5.6-9	authorization-server	882	not-verified	suite	yes	no
++5.6-10	authorization-server	883	not-verified	suite	yes	no
++5.6-11	authorization-server	883	not-verified	suite	yes	no
++5.6-12	authorization-server	884	not-verified	suite	yes	no
++5.6-13	authorization-server	885	not-verified	suite	yes	no
++5.8-2	authorization-server	916	not-verified	suite	yes	no
++5.8-4	authorization-server	920	not-verified	suite	yes	no
++5.8-4-rs	resource-server	920	not-verified	suite	no	no
++5.R936-2	authorization-server	936	not-verified	target	no	no
++5.10-3	authorization-server	938	not-verified	target	yes	no
++5.10-4	authorization-server	940	not-verified	target	yes	no
++5.10-4-mn	authorization-server	940	not-verified	suite	no	no
++5.R942-1	authorization-server	942	not-verified	suite	no	no
++5.R942-2	authorization-server	942	not-verified	suite	no	no
++5.R942-3a	authorization-server	942	not-verified	suite	no	no
++5.R942-3b	authorization-server	942	not-verified	suite	no	no
++5.R944-1	authorization-server	944	not-verified	suite	no	no
++5.R944-2	authorization-server	944	not-verified	suite	no	no
++5.10-7	authorization-server	946	not-verified	suite	yes	no
++5.10-8	authorization-server	946	not-verified	target	yes	yes
++5.10-9	authorization-server	946	not-verified	suite	yes	no
++5.10-9-rs	resource-server	946	not-verified	suite	no	no
++6.0-1	authorization-server	956	not-verified	suite	yes	no
++6.1-1	authorization-server	1017	not-verified	target	no	no
++6.R1023-1	authorization-server	1023	not-verified	suite	no	no
++6.R1023-2	authorization-server	1023	not-verified	suite	no	no
++6.1-4	authorization-server	1025	not-verified	suite	yes	no
++6.R1029-1	authorization-server	1029	not-verified	suite	no	no
++6.R1030-1	authorization-server	1030	not-verified	suite	no	no
++6.R1030-2	authorization-server	1030	not-verified	suite	no	no
++6.1-7	authorization-server	1031	not-verified	target	yes	no
++6.1-8	authorization-server	1031	not-verified	suite	yes	no
++6.R1032-1	authorization-server	1032	not-verified	suite	no	no
++6.L1032-1-m	authorization-server	1032	not-verified	target	no	no
++6.L1032-1	authorization-server	1032	not-verified	target	yes	no
++6.R1033-1	authorization-server	1033	not-verified	suite	no	no
++6.R1033-1-m	authorization-server	1033	not-verified	suite	no	no
++6.R1033-2	authorization-server	1033	not-verified	suite	no	no
++6.R1034-1	authorization-server	1034	not-verified	suite	no	no
++6.R1034-2	authorization-server	1034	not-verified	suite	no	no
++6.L1034-1	authorization-server	1034	not-verified	target	yes	no
++6.1-12	authorization-server	1035	not-verified	target	yes	no
++6.2-1	authorization-server	1039	not-verified	suite	no	no
++6.R1041-1	authorization-server	1041	not-verified	suite	no	no
++6.R1051-1	authorization-server	1051	not-verified	suite	no	no
++6.R1051-2	authorization-server	1051	not-verified	suite	no	no
++6.R1053-1	authorization-server	1053	not-verified	suite	no	no
++6.R1053-2	authorization-server	1053	not-verified	suite	no	no
++6.R1057-1	authorization-server	1057	not-verified	suite	no	no
++6.R1069-1	authorization-server	1069	not-verified	suite	no	no
++6.R1069-2	authorization-server	1069	not-verified	suite	no	no
++6.5-1	authorization-server	1073	not-verified	suite	yes	no
++6.5-2	authorization-server	1075	not-verified	suite	yes	no
++6.R1077-1	authorization-server	1077	not-verified	suite	no	no
++6.R1079-1	authorization-server	1079	not-verified	suite	no	no
++6.R1080-1	authorization-server	1080	not-verified	suite	no	no
++6.R1081-1	authorization-server	1081	not-verified	suite	no	no
++6.5-4	authorization-server	1083	not-verified	suite	yes	no
++6.5-5	authorization-server	1083	not-verified	suite	yes	no
++6.R1090-4	authorization-server	1090	not-verified	suite	no	no
++6.R1090-5a	authorization-server	1090	not-verified	suite	no	no
++6.R1090-5b	authorization-server	1090	not-verified	suite	no	no
++6.R1090-6	authorization-server	1090	not-verified	suite	no	no
++6.R1091-2	authorization-server	1091	not-verified	suite	no	no
++6.R1091-3	authorization-server	1091	not-verified	suite	no	no
++6.6-5	authorization-server	1099	not-verified	suite	yes	no
++6.6-6	authorization-server	1099	not-verified	target	yes	yes
++6.7-2	authorization-server	1112	not-verified	suite	yes	no
++6.7-3	resource-server	1112	not-verified	suite	yes	no
++6.8-1	authorization-server	1126	not-verified	suite	yes	no
++6.8-2	authorization-server	1126	not-verified	suite	yes	no
++6.8-3	authorization-server	1144	not-verified	suite	yes	no
++6.R1146-4	authorization-server	1146	not-verified	suite	no	no
++6.8-20	authorization-server	1154	not-verified	suite	yes	no
++6.8-21	authorization-server	1154	not-verified	suite	yes	no
++6.8-22	authorization-server	1154	not-verified	suite	yes	no
++6.8-22-mn	authorization-server	1154	not-verified	suite	no	no
++6.8-23	authorization-server	1154	not-verified	suite	yes	no
++6.8-24a	authorization-server	1156	not-verified	suite	no	no
++6.8-24b	authorization-server	1156	not-verified	target	no	no
++6.8-25	authorization-server	1156	not-verified	suite	yes	no
++6.L1156-1	authorization-server	1156	not-verified	suite	yes	no
++6.9-2	authorization-server	1164	not-verified	suite	yes	no
++6.R1164-4	authorization-server	1164	not-verified	suite	no	no
++6.9-6	authorization-server	1164	not-verified	target	yes	no
++6.9-6-rs	resource-server	1164	not-verified	target	no	no
++6.9-7	authorization-server	1166	not-verified	suite	yes	no
++6.9-7-mn	authorization-server	1166	not-verified	suite	no	no
++6.10-2	authorization-server	1172	not-verified	suite	yes	no
++6.10-3	authorization-server	1172	not-verified	suite	yes	no
++6.10-4	authorization-server	1172	not-verified	suite	yes	no
++6.10-5	authorization-server	1172	not-verified	suite	yes	no
++6.10-6	authorization-server	1172	not-verified	suite	yes	no
++6.10-7	authorization-server	1174	not-verified	target	yes	no
++6.10-8	authorization-server	1174	not-verified	target	yes	no
++6.10-9	authorization-server	1174	not-verified	target	yes	no
++6.10-10	authorization-server	1174	not-verified	target	yes	no
++6.11-1a	authorization-server	1183	not-verified	suite	no	no
++6.11-1b	authorization-server	1183	not-verified	suite	no	no
++6.11-2	authorization-server	1183	not-verified	suite	yes	no
++6.R1187-1	authorization-server	1187	not-verified	suite	no	no
++6.11-4	authorization-server	1188	not-verified	target	yes	yes
++6.11-5	authorization-server	1190	not-verified	target	yes	yes
++6.11-6	authorization-server	1192	not-verified	suite	yes	no
++6.11-7	authorization-server	1192	not-verified	suite	yes	no
++6.11-8	authorization-server	1192	not-verified	suite	yes	no
++6.11-9	authorization-server	1192	not-verified	suite	yes	no
++6.11-10	authorization-server	1194	not-verified	suite	yes	no
++6.11-11	authorization-server	1194	not-verified	suite	yes	no
++6.11-12	authorization-server	1194	not-verified	suite	yes	no
++6.11-13	authorization-server	1198	not-verified	suite	yes	no
++6.11-14	authorization-server	1200	not-verified	suite	yes	no
++6.R1202-1	authorization-server	1202	not-verified	suite	no	no
++6.11-16	authorization-server	1202	not-verified	suite	yes	no
++6.11-17	authorization-server	1202	not-verified	suite	yes	no
++6.R1202-4	authorization-server	1202	not-verified	suite	no	no
++6.R1202-5	authorization-server	1202	not-verified	suite	no	no
++6.R1206-1	authorization-server	1206	not-verified	suite	no	no
++6.R1206-2	authorization-server	1206	not-verified	suite	no	no
++6.R1210-1	authorization-server	1210	not-verified	suite	no	no
++6.12-1	authorization-server	1216	not-verified	suite	yes	no
++6.12-2	authorization-server	1216	not-verified	suite	yes	no
++6.R1218-1	authorization-server	1218	not-verified	suite	no	no
++6.12-3	authorization-server	1218	not-verified	suite	yes	no
++6.12-4	authorization-server	1218	not-verified	suite	yes	no
++6.12-5	authorization-server	1220	not-verified	suite	yes	no
++6.12-6	authorization-server	1220	not-verified	suite	yes	no
++6.12-7	authorization-server	1220	not-verified	suite	yes	no
++6.12-8	authorization-server	1222	not-verified	suite	yes	no
++6.R1222-2	authorization-server	1222	not-verified	suite	no	no
++6.12-9	authorization-server	1224	not-verified	suite	yes	no
++6.12-10	authorization-server	1224	not-verified	suite	yes	no
++6.12-11	authorization-server	1224	not-verified	suite	yes	no
++6.12-12	authorization-server	1226	not-verified	suite	yes	no
++6.R1226-2	authorization-server	1226	not-verified	suite	no	no
++6.12-13	authorization-server	1226	not-verified	suite	yes	no
++6.12-14	authorization-server	1226	not-verified	suite	yes	no
++6.R1228-1	authorization-server	1228	not-verified	suite	no	no
++6.12-15	authorization-server	1228	not-verified	suite	yes	no
++6.12-16	authorization-server	1228	not-verified	suite	yes	no
++6.12-17	authorization-server	1228	not-verified	suite	yes	no
++6.12-18	authorization-server	1228	not-verified	suite	yes	no
++6.12-19	authorization-server	1230	not-verified	suite	yes	no
++6.12-20	authorization-server	1230	not-verified	suite	yes	no
++6.12-21	authorization-server	1230	not-verified	suite	yes	no
++6.12-22	authorization-server	1232	not-verified	suite	yes	no
++6.12-23	authorization-server	1232	not-verified	suite	yes	no
++6.12-24	authorization-server	1232	not-verified	suite	yes	no
++6.12-25	authorization-server	1232	not-verified	suite	yes	no
++6.12-26	authorization-server	1234	not-verified	suite	yes	no
++6.12-27	authorization-server	1234	not-verified	suite	yes	no
++6.R1234-3	authorization-server	1234	not-verified	suite	no	no
++6.12-28	authorization-server	1234	not-verified	suite	yes	no
++6.12-29	authorization-server	1236	not-verified	target	yes	no
++6.12-30	authorization-server	1236	not-verified	target	yes	no
++6.12-31	authorization-server	1236	not-verified	target	yes	no
++6.R1236-4	authorization-server	1236	not-verified	suite	no	no
++6.12-32	authorization-server	1238	not-verified	suite	yes	no
++6.12-33	authorization-server	1238	not-verified	suite	yes	no
++6.12-34	authorization-server	1238	not-verified	suite	yes	no
++6.13-1	authorization-server	1244	not-verified	suite	yes	no
++6.13-2	authorization-server	1244	not-verified	suite	yes	no
++6.13-3	authorization-server	1244	not-verified	suite	yes	no
++6.14-1	authorization-server	1248	not-verified	suite	yes	no
++6.14-2	authorization-server	1248	not-verified	suite	yes	no
++6.14-3	authorization-server	1250	not-verified	suite	yes	no
++6.R1250-2	authorization-server	1250	not-verified	suite	no	no
++6.14-4	authorization-server	1250	not-verified	suite	yes	no
++6.14-5	authorization-server	1250	not-verified	suite	yes	no
++6.14-6	authorization-server	1252	not-verified	suite	yes	no
++6.14-7	authorization-server	1252	not-verified	suite	yes	no
++6.R1254-1	authorization-server	1254	not-verified	suite	no	no
++6.14-8	authorization-server	1254	not-verified	suite	yes	no
++6.14-9	authorization-server	1254	not-verified	suite	yes	no
++6.15-1	authorization-server	1258	not-verified	suite	yes	no
++6.15-2	authorization-server	1258	not-verified	suite	yes	no
++6.15-3	authorization-server	1258	not-verified	suite	yes	no
++6.15-4	authorization-server	1260	not-verified	suite	yes	no
++6.15-5	authorization-server	1260	not-verified	suite	yes	no
++6.15-6	authorization-server	1262	not-verified	suite	yes	no
++6.15-7	authorization-server	1262	not-verified	suite	yes	no
++6.15-8	authorization-server	1262	not-verified	suite	yes	no
++6.R1262-4	authorization-server	1262	not-verified	suite	no	no
++6.15-9	authorization-server	1262	not-verified	suite	yes	no
++6.15-10	authorization-server	1262	not-verified	suite	yes	no
++6.15-11	authorization-server	1266	not-verified	suite	yes	no
++6.15-12	authorization-server	1266	not-verified	suite	yes	no
++6.15-13	authorization-server	1266	not-verified	suite	yes	no
++6.15-14	authorization-server	1268	not-verified	suite	yes	no
++6.15-16	authorization-server	1270	not-verified	suite	yes	no
++6.15-17	authorization-server	1270	not-verified	suite	yes	no
++6.15-18	authorization-server	1270	not-verified	suite	yes	no
++6.16-1	authorization-server	1274	not-verified	suite	yes	no
++6.16-2	authorization-server	1274	not-verified	suite	yes	no
++6.16-3	authorization-server	1274	not-verified	suite	yes	no
++6.16-4	authorization-server	1276	not-verified	suite	yes	no
++6.16-5	authorization-server	1276	not-verified	suite	yes	no
++6.16-6	authorization-server	1278	not-verified	suite	yes	no
++6.16-8	authorization-server	1280	not-verified	suite	yes	no
++6.R1280-2	authorization-server	1280	not-verified	suite	no	no
++6.16-9	authorization-server	1282	not-verified	suite	yes	no
++6.16-10	authorization-server	1282	not-verified	suite	yes	no
++6.16-11	authorization-server	1282	not-verified	suite	yes	no
++6.16-12	authorization-server	1282	not-verified	suite	yes	no
++6.16-21	authorization-server	1282	not-verified	suite	yes	no
++6.16-13	authorization-server	1282	not-verified	suite	yes	no
++6.16-14	authorization-server	1282	not-verified	suite	yes	no
++6.16-15	authorization-server	1284	not-verified	suite	yes	no
++6.16-16	authorization-server	1284	not-verified	suite	yes	no
++6.16-17	authorization-server	1284	not-verified	suite	yes	no
++6.R1286-1	authorization-server	1286	not-verified	suite	no	no
++6.R1288-1	authorization-server	1288	not-verified	suite	no	no
++6.R1289-1	authorization-server	1289	not-verified	suite	no	no
++6.R1290-1	authorization-server	1290	not-verified	suite	no	no
++6.R1291-1	authorization-server	1291	not-verified	suite	no	no
++6.R1292-1	authorization-server	1292	not-verified	suite	no	no
++6.R1293-1	authorization-server	1293	not-verified	suite	no	no
++6.R1294-1	authorization-server	1294	not-verified	suite	no	no
++6.R1295-1	authorization-server	1295	not-verified	suite	no	no
++6.R1296-1	authorization-server	1296	not-verified	suite	no	no
++6.R1297-1	authorization-server	1297	not-verified	suite	no	no
++6.R1298-1	authorization-server	1298	not-verified	suite	no	no
++6.R1299-1	authorization-server	1299	not-verified	suite	no	no
++6.16-19	authorization-server	1301	not-verified	suite	yes	no
++6.16-20	authorization-server	1301	not-verified	suite	yes	no
++7.2-13	authorization-server	1411	not-verified	target	yes	yes
++7.4-4	authorization-server	1433	not-verified	target	yes	yes
++7.4-5	authorization-server	1433	not-verified	target	yes	yes
++7.4-6	resource-server	1435	not-verified	suite	yes	yes
++7.5-1a	authorization-server	1445	not-verified	suite	no	no
++7.5-1b	authorization-server	1446	not-verified	suite	no	no
++7.5-1c	authorization-server	1446	not-verified	suite	no	no
++7.5-1d	authorization-server	1447	not-verified	suite	no	no
++7.5-1e	authorization-server	1448	not-verified	suite	no	no
++7.5-1f	authorization-server	1449	not-verified	suite	no	no
++7-1333-1	authorization-server	1333	not-verified	suite	no	no
++7.0-1	authorization-server	1333	not-verified	suite	yes	no
++7.0-2	authorization-server	1333	not-verified	suite	yes	no
++7.2-2	authorization-server	1405	not-verified	suite	yes	no
++7.2-3	authorization-server	1405	not-verified	suite	yes	no
++7.2-4	authorization-server	1405	not-verified	suite	yes	no
++7.2-5	authorization-server	1407	not-verified	suite	yes	no
++7.2-6	authorization-server	1411	not-verified	suite	yes	no
++7.2-7	authorization-server	1411	not-verified	suite	yes	no
++7.2-8	authorization-server	1411	not-verified	suite	yes	no
++7.2-9	authorization-server	1411	not-verified	suite	yes	no
++7.2-10	authorization-server	1411	not-verified	suite	yes	no
++7.2-11	authorization-server	1411	not-verified	suite	yes	no
++7.2-12	authorization-server	1411	not-verified	suite	yes	no
++7.2-14	authorization-server	1411	not-verified	suite	yes	no
++7.2-15	authorization-server	1411	not-verified	suite	yes	no
++7.2-16	authorization-server	1411	not-verified	suite	yes	no
++7.2-17	authorization-server	1411	not-verified	suite	yes	no
++7.3-1	authorization-server	1415	not-verified	suite	yes	no
++7.3-2	authorization-server	1415	not-verified	suite	yes	no
++7.3-3	authorization-server	1415	not-verified	suite	yes	no
++7.3-4	authorization-server	1417	not-verified	suite	yes	no
++7.3-5	authorization-server	1417	not-verified	suite	yes	no
++7-1419-3	authorization-server	1419	not-verified	suite	no	no
++7.3-9	authorization-server	1421	not-verified	suite	yes	no
++7.3-10	authorization-server	1421	not-verified	suite	yes	no
++7.3-12	authorization-server	1423	not-verified	suite	yes	no
++7.3-13	authorization-server	1423	not-verified	suite	yes	no
++7.3-14	authorization-server	1425	not-verified	suite	yes	no
++7.4-1	authorization-server	1429	not-verified	suite	yes	no
++7.4-2	authorization-server	1429	not-verified	suite	yes	no
++7.4-2b	authorization-server	1429	not-verified	suite	no	no
++7.4-3	authorization-server	1429	not-verified	suite	yes	no
++7-1433-0	authorization-server	1433	not-verified	suite	no	no
++7-1433-2	authorization-server	1433	not-verified	suite	no	no
++7-1435-0	authorization-server	1435	not-verified	suite	no	no
++7-1469-1	resource-server	1469	not-verified	suite	no	no
++7.7-2	resource-server	1473	not-verified	suite	yes	no
++7-1477-0	authorization-server	1477	not-verified	suite	no	no
++7-1477-1	authorization-server	1477	not-verified	suite	no	no
++7-1477-2	authorization-server	1477	not-verified	suite	no	no
++7.8-1	authorization-server	1483	not-verified	suite	yes	no
++7.L1483-1	authorization-server	1483	not-verified	suite	yes	no
++7-1483-7	authorization-server	1483	not-verified	suite	no	no
++7.8-3	authorization-server	1483	not-verified	suite	yes	no
++7.8-4	authorization-server	1483	not-verified	suite	yes	no
++7-1484-4	authorization-server	1484	not-verified	suite	no	no
++7-1484-4b	authorization-server	1484	not-verified	suite	no	no
++7.9-1	authorization-server	1492	not-verified	suite	yes	no
++7.9-2	authorization-server	1493	not-verified	suite	yes	no
++7.9-3	authorization-server	1495	not-verified	suite	yes	no
++7.9-4	authorization-server	1495	not-verified	suite	yes	no
++7.10-1	resource-server	1508	not-verified	suite	yes	no
++7.10-2	resource-server	1510	not-verified	suite	yes	no
++7.10-3	resource-server	1512	not-verified	suite	yes	no
++7.12-1	authorization-server	1528	not-verified	suite	yes	no
++7.12-2	authorization-server	1530	not-verified	suite	yes	no
++7.12-3	authorization-server	1530	not-verified	suite	yes	no
++7-1375-5	authorization-server	1375	not-verified	suite	no	no
++7-1376-4	authorization-server	1376	not-verified	suite	no	no
++7-1378-4	authorization-server	1378	not-verified	suite	no	no
++7-1378-5	authorization-server	1378	not-verified	suite	no	no
++7-1378-6	authorization-server	1378	not-verified	suite	no	no
++7-1379-4	authorization-server	1379	not-verified	suite	no	no
++7-1379-5	authorization-server	1379	not-verified	suite	no	no
++7-1379-7	authorization-server	1379	not-verified	suite	no	no
++7-1380-4	authorization-server	1380	not-verified	suite	no	no
++7-1381-4	authorization-server	1381	not-verified	suite	no	no
++7-1381-5	resource-server	1381	not-verified	suite	no	no
++7-1382-4	authorization-server	1382	not-verified	suite	no	no
++7-1383-5	authorization-server	1383	not-verified	suite	no	no
++7-1384-4	authorization-server	1384	not-verified	suite	no	no
++7-1385-4	authorization-server	1385	not-verified	suite	no	no
++7-1385-5	authorization-server	1385	not-verified	suite	no	no
++7-1386-5	authorization-server	1386	not-verified	suite	no	no
++7-1387-5	resource-server	1387	not-verified	suite	no	no
++7-1389-5	authorization-server	1389	not-verified	suite	no	no
++7-1390-4	authorization-server	1390	not-verified	suite	no	no
++7-1390-5	authorization-server	1390	not-verified	suite	no	no
++7-1390-8	authorization-server	1390	not-verified	suite	no	no
++7-1390-9	authorization-server	1390	not-verified	suite	no	no
++7-1390-10	authorization-server	1390	not-verified	suite	no	no
++7-1390-11	authorization-server	1390	not-verified	suite	no	no
++7-1391-5	resource-server	1391	not-verified	suite	no	no
++7-1391-6	authorization-server	1391	not-verified	suite	no	no
++7-1391-7	authorization-server	1391	not-verified	suite	no	no
++7.2-18	authorization-server	1397	not-verified	suite	yes	no
++7-1397-5	authorization-server	1397	not-verified	suite	no	no
++7-1398-4	authorization-server	1398	not-verified	suite	no	no
++7-1398-5	authorization-server	1398	not-verified	suite	no	no
++7-1398-6	resource-server	1398	not-verified	suite	no	no
++7-1398-7	resource-server	1398	not-verified	suite	no	no
++7-1399-4	authorization-server	1399	not-verified	suite	no	no
++7-1399-5	authorization-server	1399	not-verified	suite	no	no
++7-1399-6	authorization-server	1399	not-verified	suite	no	no
++7-1400-4	authorization-server	1400	not-verified	suite	no	no
++7-1400-5	authorization-server	1400	not-verified	suite	no	no
++7-1400-6	authorization-server	1400	not-verified	suite	no	no
++7-1401-4	authorization-server	1401	not-verified	suite	no	no
++7-1401-5	resource-server	1401	not-verified	suite	no	no
++7-1402-4	authorization-server	1402	not-verified	suite	no	no
++7-1402-5	authorization-server	1402	not-verified	suite	no	no
++7-1402-6	authorization-server	1402	not-verified	suite	no	no
++7-1402-7	authorization-server	1402	not-verified	suite	no	no
++7-1402-8	resource-server	1402	not-verified	suite	no	no
++7-1403-4	authorization-server	1403	not-verified	suite	no	no
++7-1403-5	authorization-server	1403	not-verified	suite	no	no
++7-1403-6	resource-server	1403	not-verified	suite	no	no
++7.14-1	authorization-server	1558	not-verified	suite	yes	no
++7.15-1	authorization-server	1566	not-verified	suite	yes	no
++7-1566-3	authorization-server	1566	not-verified	suite	no	no
++7.15-2	authorization-server	1566	not-verified	suite	yes	no
++7.15-4	authorization-server	1572	not-verified	suite	yes	no
++7.15-4b	authorization-server	1572	not-verified	suite	no	no
++7.15-5	authorization-server	1574	not-verified	suite	yes	no
++7.15-6	authorization-server	1574	not-verified	suite	yes	no
++7.15-7	authorization-server	1574	not-verified	suite	yes	no
++7.15-8	authorization-server	1576	not-verified	suite	yes	no
++7.15-9	authorization-server	1576	not-verified	suite	yes	no
++7.15-9b	authorization-server	1576	not-verified	suite	no	no
++7.15-10	authorization-server	1576	not-verified	suite	yes	no
++7.15-11	authorization-server	1576	not-verified	suite	yes	no
++7.15-12	authorization-server	1576	not-verified	suite	yes	no
++7-1578-0	authorization-server	1578	not-verified	suite	no	no
++7.15-13	authorization-server	1578	not-verified	suite	yes	no
++7.15-14	authorization-server	1578	not-verified	suite	yes	no
++7.15-15	authorization-server	1578	not-verified	suite	yes	no
++7.15-16	authorization-server	1578	not-verified	suite	yes	no
++7.15-17	authorization-server	1578	not-verified	suite	yes	no
++7.15-18	authorization-server	1578	not-verified	suite	yes	no
++7.17-1	authorization-server	1593	not-verified	suite	yes	no
++7.17-2	authorization-server	1593	not-verified	suite	yes	no
++7.18-1	authorization-server	1612	not-verified	suite	yes	no
++7.18-2	authorization-server	1614	not-verified	suite	yes	no
++7-1650-0	authorization-server	1650	not-verified	suite	no	no
++7.18-20	authorization-server	1650	not-verified	suite	yes	no
++7-1652-0	authorization-server	1652	not-verified	suite	no	no
++7.18-23	authorization-server	1652	not-verified	suite	yes	no
++7.18-24	authorization-server	1652	not-verified	suite	yes	no
++7.18-25	authorization-server	1652	not-verified	suite	yes	no
++7.18-26	authorization-server	1652	not-verified	suite	yes	no
++7.18-27	authorization-server	1652	not-verified	suite	yes	no
++7.18-28	authorization-server	1652	not-verified	suite	yes	no
++7.18-29	authorization-server	1652	not-verified	suite	yes	no
++7.18-30	authorization-server	1654	not-verified	suite	yes	no
++7-1654-1	authorization-server	1654	not-verified	suite	no	no
++7.18-31	authorization-server	1654	not-verified	suite	yes	no
++7.18-32	authorization-server	1654	not-verified	suite	yes	no
++7.20-7	resource-server	1674	not-verified	suite	no	no
++7.21-1	authorization-server	1688	not-verified	suite	yes	no
++7-1692-0	authorization-server	1692	not-verified	suite	no	no
++7.21-5	authorization-server	1709	not-verified	suite	yes	no
++7.21-6	authorization-server	1713	not-verified	suite	yes	no
++7.21-10	authorization-server	1715	not-verified	suite	yes	no
++7.21-11	authorization-server	1715	not-verified	suite	yes	no
++7.21-14	authorization-server	1715	not-verified	suite	yes	no
++7-1716-0	authorization-server	1716	not-verified	suite	no	no
++7.21-15	authorization-server	1716	not-verified	suite	yes	no
++7.21-16	authorization-server	1716	not-verified	suite	yes	no
++7-1717-0	authorization-server	1717	not-verified	suite	no	no
++7.21-18	authorization-server	1717	not-verified	suite	yes	no
++7-1718-0	authorization-server	1718	not-verified	suite	no	no
++7.21-20	authorization-server	1735	not-verified	suite	yes	no
++7.21-21	authorization-server	1739	not-verified	suite	yes	no
++7.21-21b	authorization-server	1739	not-verified	suite	no	no
++7.21-22	authorization-server	1746	not-verified	suite	yes	no
++7.21-23	authorization-server	1746	not-verified	suite	yes	no
++7.21-24	authorization-server	1746	not-verified	suite	yes	no
++7.21-25	authorization-server	1748	not-verified	suite	yes	no
++7.21-26	authorization-server	1748	not-verified	suite	yes	no
++7.21-27	authorization-server	1748	not-verified	suite	yes	no
++7.22-1	authorization-server	1804	not-verified	suite	yes	no
++7.22-3	authorization-server	1804	not-verified	suite	yes	no
++7.22-4	authorization-server	1806	not-verified	suite	yes	no
++7.22-5	authorization-server	1806	not-verified	suite	yes	no
++7.22-6	authorization-server	1806	not-verified	suite	yes	no
++7.22-7	authorization-server	1806	not-verified	suite	yes	no
++7.22-8	authorization-server	1806	not-verified	suite	yes	no
++7-1808-3	authorization-server	1808	not-verified	suite	no	no
++7.L1808-1	authorization-server	1808	not-verified	suite	yes	no
++7.22-9	authorization-server	1808	not-verified	suite	yes	no
++7.22-9b	resource-server	1808	not-verified	suite	no	no
++7.22-10	authorization-server	1808	not-verified	suite	yes	no
++7-1714-0	authorization-server	1714	not-verified	suite	no	no
++7-1714-3	authorization-server	1714	not-verified	suite	no	no
++7-1720-0	authorization-server	1720	not-verified	suite	no	no
++7-1720-1	authorization-server	1720	not-verified	suite	no	no
++7-1731-0	authorization-server	1731	not-verified	suite	no	no
++7-1731-3	authorization-server	1731	not-verified	suite	no	no
++7-1739-0	authorization-server	1739	not-verified	suite	no	no
++7-1739-1	authorization-server	1739	not-verified	suite	no	no
++7-1739-2	authorization-server	1739	not-verified	suite	no	no
++7-1739-3	authorization-server	1739	not-verified	suite	no	no
++7-1746-2	authorization-server	1746	not-verified	suite	no	no
++7-1746-3	authorization-server	1746	not-verified	suite	no	no
++7-1746-4	authorization-server	1746	not-verified	suite	no	no
++7-1748-1	authorization-server	1748	not-verified	suite	no	no
++7-1748-2	authorization-server	1748	not-verified	suite	no	no
++7-1748-3	authorization-server	1748	not-verified	suite	no	no
++7-1748-6	authorization-server	1748	not-verified	suite	no	no
++7-1808-0	authorization-server	1808	not-verified	suite	no	no
++7-1808-11	authorization-server	1808	not-verified	suite	no	no
++7.23-1	authorization-server	1814	not-verified	suite	yes	no
++7.23-2	authorization-server	1814	not-verified	suite	yes	no
++7.23-3	authorization-server	1816	not-verified	suite	yes	no
++7.23-4	authorization-server	1817	not-verified	suite	yes	no
++7.23-5	authorization-server	1817	not-verified	suite	yes	no
++7.23-6	authorization-server	1818	not-verified	suite	yes	no
++7.23-6b	resource-server	1818	not-verified	suite	no	no
++7-1819-0	resource-server	1819	not-verified	suite	no	no
++7.23-7	authorization-server	1819	not-verified	suite	yes	no
++7.23-8	resource-server	1819	not-verified	suite	yes	no
++7.23-9	resource-server	1819	not-verified	suite	yes	no
++7.23-10	authorization-server	1820	not-verified	suite	yes	no
++7.23-11	authorization-server	1820	not-verified	suite	yes	no
++7-1820-4	authorization-server	1820	not-verified	suite	no	no
++7.23-12	authorization-server	1820	not-verified	suite	yes	no
++7-1820-6	authorization-server	1820	not-verified	suite	no	no
++7.23-13	authorization-server	1821	not-verified	suite	yes	no
++7-1822-0	authorization-server	1822	not-verified	suite	no	no
++7.23-14	authorization-server	1823	not-verified	suite	yes	no
++7.23-14b	resource-server	1823	not-verified	suite	no	no
++7.23-15	authorization-server	1823	not-verified	suite	yes	no
++7-1823-5	authorization-server	1823	not-verified	suite	no	no
++7.23-16	authorization-server	1823	not-verified	suite	yes	no
++7.23-16b	resource-server	1823	not-verified	suite	no	no
++7.23-17	authorization-server	1824	not-verified	suite	yes	no
++7.23-18	authorization-server	1824	not-verified	suite	yes	no
++7.23-19	authorization-server	1824	not-verified	suite	yes	no
++7.23-20	authorization-server	1825	not-verified	suite	yes	no
++7.23-21	authorization-server	1825	not-verified	suite	yes	no
++7.23-22	authorization-server	1826	not-verified	suite	yes	no
++7.23-22b	authorization-server	1826	not-verified	suite	no	no
++7.23-23	authorization-server	1826	not-verified	suite	yes	no
++7.23-23b	authorization-server	1826	not-verified	suite	no	no
++7-1826-2	authorization-server	1826	not-verified	suite	no	no
++7.23-24	authorization-server	1826	not-verified	suite	yes	no
++7.23-25	authorization-server	1826	not-verified	suite	yes	no
++7.23-26	authorization-server	1827	not-verified	suite	yes	no
++7.23-27	authorization-server	1827	not-verified	suite	yes	no
++7.23-28	authorization-server	1827	not-verified	suite	yes	no
++7.23-29	authorization-server	1828	not-verified	suite	yes	no
++7.23-30	authorization-server	1828	not-verified	suite	yes	no
++7.23-31	authorization-server	1828	not-verified	suite	yes	no
++7.23-32	authorization-server	1828	not-verified	suite	yes	no
++7.23-33	authorization-server	1828	not-verified	suite	yes	no
++7.23-34	authorization-server	1829	not-verified	target	yes	no
++7.23-35	authorization-server	1829	not-verified	target	yes	no
++7.23-36	authorization-server	1829	not-verified	suite	yes	no
++7.23-36b	authorization-server	1829	not-verified	suite	no	no
++7.23-37	authorization-server	1829	not-verified	suite	yes	no
++7.24-2	authorization-server	1847	not-verified	target	yes	no
++7.24-3	authorization-server	1847	not-verified	target	yes	no
++8.0-1	resource-server	1951	not-verified	target	yes	no
++8.L1957a	resource-server	1957	not-verified	suite	no	no
++8.L1957b	resource-server	1957	not-verified	suite	no	no
++8.L1958a	resource-server	1958	not-verified	suite	no	no
++8.L1959a	resource-server	1959	not-verified	suite	no	no
++8.L1959b	resource-server	1959	not-verified	suite	no	no
++8.L1959c	resource-server	1959	not-verified	suite	no	no
++8.L1960a	resource-server	1960	not-verified	suite	no	no
++8.L1960b	resource-server	1960	not-verified	suite	no	no
++8.L1961a	resource-server	1961	not-verified	suite	no	no
++8.L1962a	resource-server	1962	not-verified	suite	no	no
++8.L1963a	resource-server	1963	not-verified	suite	no	no
++8.L1965a	resource-server	1965	not-verified	suite	no	no
++8.L1965b	resource-server	1965	not-verified	suite	no	no
++8.L1967a	resource-server	1967	not-verified	suite	no	no
++8.L1969a	resource-server	1969	not-verified	suite	no	no
++8.L1969b	resource-server	1969	not-verified	suite	no	no
++8.L1969c	resource-server	1969	not-verified	suite	no	no
++8.1-4	resource-server	1971	not-verified	suite	yes	no
++8.2-1	resource-server	1975	not-verified	target	yes	no
++8.2-2	resource-server	1977	not-verified	suite	yes	no
++8.2-3	resource-server	1977	not-verified	suite	yes	no
++8.L1977c	resource-server	1977	not-verified	suite	no	no
++8.2-4	resource-server	1979	not-verified	suite	yes	no
++8.2-5	resource-server	1979	not-verified	suite	yes	no
++8.2-6	resource-server	1981	not-verified	suite	yes	no
++8.L1983a	resource-server	1983	not-verified	suite	no	no
++8.2-7	resource-server	1983	not-verified	suite	yes	no
++8.2-8	resource-server	1983	not-verified	suite	yes	no
++8.2-9	resource-server	1985	not-verified	suite	yes	no
++8.2-10	resource-server	1985	not-verified	suite	yes	no
++8.2-11	resource-server	1985	not-verified	suite	yes	no
++8.3-1	resource-server	1991	not-verified	suite	yes	no
++8.L1995a	authorization-server	1995	not-verified	suite	no	no
++8.L1996a	authorization-server	1996	not-verified	suite	no	no
++8.3-2a	authorization-server	1997	not-verified	suite	no	no
++8.3-2b	resource-server	1997	not-verified	target	no	no
++8.L1997b	resource-server	1997	not-verified	target	no	no
++8.L1998a	authorization-server	1998	not-verified	suite	no	no
++8.L1999a	authorization-server	1999	not-verified	suite	no	no
++8.L2000a	authorization-server	2000	not-verified	suite	no	no
++8.L2000b	authorization-server	2000	not-verified	suite	no	no
++8.L2001a	authorization-server	2001	not-verified	suite	no	no
++8.L2002a	authorization-server	2002	not-verified	suite	no	no
++8.L2002b	authorization-server	2002	not-verified	suite	no	no
++8.3-3	authorization-server	2002	not-verified	suite	yes	no
++8.L2002d	resource-server	2002	not-verified	suite	no	no
++8.3-4	authorization-server	2004	not-verified	suite	yes	no
++8.3-5	authorization-server	2004	not-verified	suite	yes	no
++8.3-6	authorization-server	2004	not-verified	suite	yes	no
++8.3-7	resource-server	2004	not-verified	suite	yes	no
++8.L2006a	authorization-server	2006	not-verified	suite	no	no
++8.L2006b	resource-server	2006	not-verified	suite	no	no
++8.L2006c	resource-server	2006	not-verified	suite	no	no
++8.L2006d	resource-server	2006	not-verified	suite	no	no
++8.3-9	authorization-server	2008	not-verified	suite	yes	no
++8.3-10	resource-server	2008	not-verified	suite	yes	no
++8.3-11	resource-server	2008	not-verified	suite	yes	yes
++8.3-12	resource-server	2010	not-verified	suite	yes	no
++8.3-13	resource-server	2010	not-verified	suite	yes	no
++8.3-14	resource-server	2010	not-verified	suite	yes	no
++8.3-15	resource-server	2012	not-verified	suite	yes	no
++8.3-16	resource-server	2012	not-verified	suite	yes	no
++8.3-17a	resource-server	2014	not-verified	suite	no	no
++8.3-17b	resource-server	2014	not-verified	suite	no	no
++8.L2014b	resource-server	2014	not-verified	suite	no	no
++8.L2014c	resource-server	2014	not-verified	suite	no	no
++8.3-18	authorization-server	2014	not-verified	suite	yes	no
++8.L2016a	resource-server	2016	not-verified	suite	no	no
++8.3-19	resource-server	2016	not-verified	suite	yes	no
++8.L2016e	resource-server	2016	not-verified	suite	no	no
++8.L2018a	resource-server	2018	not-verified	suite	no	no
++8.3-21	resource-server	2018	not-verified	suite	yes	no
++8.L2018c	resource-server	2018	not-verified	suite	no	no
++8.4-1	authorization-server	2022	not-verified	suite	yes	no
++8.4-3	authorization-server	2022	not-verified	suite	yes	no
++8.4-4a	resource-server	2026	not-verified	suite	no	no
++8.4-4b	resource-server	2026	not-verified	suite	no	no
++8.L2028a	authorization-server	2028	not-verified	suite	no	no
++8.L2028b	resource-server	2028	not-verified	suite	no	no
++8.L2030a	resource-server	2030	not-verified	suite	no	no
++8.L2030b	resource-server	2030	not-verified	suite	no	no
++8.5-1	resource-server	2034	not-verified	suite	yes	no
++8.L2036a	resource-server	2036	not-verified	suite	no	no
++8.L2036b	resource-server	2036	not-verified	suite	no	no
++8.L2036c	resource-server	2036	not-verified	suite	no	no
++8.L2038a	resource-server	2038	not-verified	suite	no	no
++8.L2038b	resource-server	2038	not-verified	suite	no	no
++8.5-3	resource-server	2040	not-verified	suite	yes	no
++8.5-4	resource-server	2040	not-verified	suite	yes	no
++8.L2044a	resource-server	2044	not-verified	suite	no	no
++8.L2045a	resource-server	2045	not-verified	suite	no	no
++8.L2046a	resource-server	2046	not-verified	suite	no	no
++8.L2047a	resource-server	2047	not-verified	suite	no	no
++8.5-5	resource-server	2047	not-verified	suite	yes	yes
++8.L2048a	resource-server	2048	not-verified	suite	no	no
++8.L2052a	resource-server	2052	not-verified	suite	no	no
++8.L2054a	resource-server	2054	not-verified	suite	no	no
++8.L2054b	resource-server	2054	not-verified	suite	no	no
++8.L2056a	resource-server	2056	not-verified	suite	no	no
++8.L2060c	resource-server	2060	not-verified	suite	no	no
++8.L2060d	resource-server	2060	not-verified	suite	no	no
++8.L2071a	resource-server	2071	not-verified	suite	no	no
++8.L2107a	resource-server	2107	not-verified	suite	no	no
++8.L2107b	resource-server	2107	not-verified	suite	no	no
++8.L2109a	resource-server	2109	not-verified	suite	no	no
++8.L2110a	resource-server	2110	not-verified	suite	no	no
++8.L2110b	resource-server	2110	not-verified	suite	no	no
++8.L2110c	resource-server	2110	not-verified	suite	no	no
++8.L2110d	resource-server	2110	not-verified	suite	no	no
++8.L2110e	resource-server	2110	not-verified	suite	no	no
++8.L2110f	resource-server	2110	not-verified	suite	no	no
++8.L2110g	resource-server	2110	not-verified	suite	no	no
++8.10-1	resource-server	2175	not-verified	suite	no	no
++8.L2179a	resource-server	2179	not-verified	suite	no	no
++8.L2179b	resource-server	2179	not-verified	suite	no	no
++8.L2179c	resource-server	2179	not-verified	suite	no	no
++8.L2179d	resource-server	2179	not-verified	suite	no	no
++8.L2183a	resource-server	2183	not-verified	suite	no	no
++8.L2184a	resource-server	2184	not-verified	suite	no	no
++8.L2185a	resource-server	2185	not-verified	suite	no	no
++8.L2187a	resource-server	2187	not-verified	suite	no	no
++8.10-8	resource-server	2187	not-verified	suite	yes	no
++8.L2193a	resource-server	2193	not-verified	suite	no	no
++8.10-10	resource-server	2193	not-verified	suite	no	no
++8.L2195a	resource-server	2195	not-verified	suite	no	no
++8.10-5	resource-server	2195	not-verified	suite	yes	no
++8.10-6	resource-server	2195	not-verified	suite	yes	no
++8.L2195d	resource-server	2195	not-verified	suite	no	no
++8.L2195e	resource-server	2195	not-verified	suite	no	no
++8.L2195f	resource-server	2195	not-verified	suite	no	no
++8.L2197a	resource-server	2197	not-verified	suite	no	no
++8.L2197b	resource-server	2197	not-verified	suite	no	no
++8.L2212a	resource-server	2212	not-verified	suite	no	no
++8.L2218a	resource-server	2218	not-verified	suite	no	no
++8.L2218b	resource-server	2218	not-verified	suite	no	no
++8.L2220a	resource-server	2220	not-verified	suite	no	no
++8.L2221a	resource-server	2221	not-verified	suite	no	no
++8.L2222a	resource-server	2222	not-verified	suite	no	no
++8.L2222b	resource-server	2222	not-verified	suite	no	no
++8.L2223a	resource-server	2223	not-verified	suite	no	no
++8.L2223b	resource-server	2223	not-verified	suite	no	no
++8.L2223c	resource-server	2223	not-verified	suite	no	no
++8.L2223d	resource-server	2223	not-verified	suite	no	no
++8.L2224a	resource-server	2224	not-verified	suite	no	no
++8.L2225a	resource-server	2225	not-verified	suite	no	no
++8.L2226a	resource-server	2226	not-verified	suite	no	no
++8.L2226b	resource-server	2226	not-verified	suite	no	no
++8.L2226c	resource-server	2226	not-verified	suite	no	no
++8.12-33	resource-server	2228	not-verified	suite	no	no
++8.12-7	resource-server	2228	not-verified	suite	yes	no
++8.12-8	resource-server	2230	not-verified	suite	yes	no
++8.L2230b	resource-server	2230	not-verified	suite	no	no
++8.L2232a	resource-server	2232	not-verified	suite	no	no
++8.L2232c	resource-server	2232	not-verified	suite	no	no
++8.12-9	resource-server	2232	not-verified	suite	yes	no
++8.L2234a	resource-server	2234	not-verified	suite	no	no
++8.L2234b	resource-server	2234	not-verified	suite	no	no
++8.12-34	resource-server	2234	not-verified	suite	no	no
++8.L2235a	resource-server	2235	not-verified	suite	no	no
++8.L2236a	resource-server	2236	not-verified	suite	no	no
++8.L2236b	resource-server	2236	not-verified	suite	no	no
++8.12-11	resource-server	2239	not-verified	suite	yes	no
++8.12-35	resource-server	2239	not-verified	suite	no	no
++8.L2241a	resource-server	2241	not-verified	suite	no	no
++8.L2241b	resource-server	2241	not-verified	suite	no	no
++8.L2243a	resource-server	2243	not-verified	suite	no	no
++8.L2243b	resource-server	2243	not-verified	suite	no	no
++8.L2243c	resource-server	2243	not-verified	suite	no	no
++8.L2245a	resource-server	2245	not-verified	suite	no	no
++8.L2245b	resource-server	2245	not-verified	suite	no	no
++8.L2245c	resource-server	2245	not-verified	suite	no	no
++8.L2245d	resource-server	2245	not-verified	suite	no	no
++8.L2245e	resource-server	2245	not-verified	suite	no	no
++8.L2245f	resource-server	2245	not-verified	suite	no	no
++8.L2245g	resource-server	2245	not-verified	suite	no	no
++8.L2245h	resource-server	2245	not-verified	suite	no	no
++8.12-32	resource-server	2245	not-verified	suite	yes	no
++8.L2247a	resource-server	2247	not-verified	suite	no	no
++8.L2247b	resource-server	2247	not-verified	suite	no	no
++8.L2247e	resource-server	2247	not-verified	suite	no	no
++8.L2249a	resource-server	2249	not-verified	suite	no	no
++8.L2251a	resource-server	2251	not-verified	suite	no	no
++8.12-14	resource-server	2251	not-verified	suite	yes	no
++8.L2251c	resource-server	2251	not-verified	suite	no	no
++8.L2251d	resource-server	2251	not-verified	suite	no	no
++8.L2253a	resource-server	2253	not-verified	suite	no	no
++8.L2253b	resource-server	2253	not-verified	suite	no	no
++8.L2253c	resource-server	2253	not-verified	suite	no	no
++8.L2255a	resource-server	2255	not-verified	suite	no	no
++8.L2255b	resource-server	2255	not-verified	suite	no	no
++8.12-17	resource-server	2255	not-verified	suite	yes	yes
++8.L2255d	resource-server	2255	not-verified	suite	no	no
++8.L2255e	resource-server	2255	not-verified	suite	no	no
++8.L2255f	resource-server	2255	not-verified	suite	no	no
++8.L2257a	resource-server	2257	not-verified	suite	no	no
++8.L2259a	resource-server	2259	not-verified	suite	no	no
++8.L2259b	resource-server	2259	not-verified	suite	no	no
++8.L2259c	resource-server	2259	not-verified	suite	no	no
++8.12-27	resource-server	2261	not-verified	suite	yes	no
++8.12-18	resource-server	2263	not-verified	suite	no	no
++8.12-19	resource-server	2292	not-verified	suite	yes	no
++8.L2334a	resource-server	2334	not-verified	suite	no	no
++8.L2334b	resource-server	2334	not-verified	suite	no	no
++8.L2334c	resource-server	2334	not-verified	suite	no	no
++8.13-1	resource-server	2334	not-verified	suite	no	no
++8.L2336a	resource-server	2336	not-verified	suite	no	no
++8.13-2	resource-server	2336	not-verified	suite	yes	no
++8.13-5	resource-server	2336	not-verified	suite	no	no
++8.L2336d	resource-server	2336	not-verified	suite	no	no
++8.13-3	resource-server	2336	not-verified	suite	yes	no
++8.13-6	resource-server	2336	not-verified	suite	yes	no
++8.14-3	resource-server	2345	not-verified	suite	yes	no
++8.14-1	resource-server	2345	not-verified	suite	yes	no
++8.L2345c	resource-server	2345	not-verified	suite	no	no
++8.15-1	resource-server	2354	not-verified	suite	yes	no
++8.15-2	resource-server	2354	not-verified	suite	yes	no
++8.15-3	resource-server	2354	not-verified	suite	yes	no
++8.15-4	resource-server	2356	not-verified	suite	yes	no
++8.L2356b	resource-server	2356	not-verified	suite	no	no
++8.L2358a	resource-server	2358	not-verified	suite	no	no
++8.L2359a	resource-server	2359	not-verified	suite	no	no
++8.L2360a	resource-server	2360	not-verified	suite	no	no
++8.L2362a	resource-server	2362	not-verified	suite	no	no
++8.L2364a	resource-server	2364	not-verified	suite	no	no
++8.L2364b	resource-server	2364	not-verified	suite	no	no
++8.L2367a	resource-server	2367	not-verified	suite	no	no
++8.L2368a	resource-server	2368	not-verified	suite	no	no
++8.L2369a	resource-server	2369	not-verified	suite	no	no
++8.L2370a	resource-server	2370	not-verified	suite	no	no
++8.L2373a	resource-server	2373	not-verified	suite	no	no
++8.L2374a	resource-server	2374	not-verified	suite	no	no
++8.15-7	resource-server	2376	not-verified	suite	yes	no
++8.15-8	resource-server	2376	not-verified	suite	yes	no
++8.15-9	resource-server	2376	not-verified	suite	yes	no
++8.15-10	authorization-server	2376	not-verified	suite	yes	yes
++8.L2380a	resource-server	2380	not-verified	suite	no	no
++8.L2384a	resource-server	2384	not-verified	suite	no	no
++8.L2384b	resource-server	2384	not-verified	suite	no	no
++8.16-8	resource-server	2413	not-verified	suite	yes	no
++8.L2414a	resource-server	2414	not-verified	suite	no	no
++8.L2415a	resource-server	2415	not-verified	suite	no	no
++8.L2416a	resource-server	2416	not-verified	suite	no	no
++8.L2416b	resource-server	2416	not-verified	suite	no	no
++8.L2417a	resource-server	2417	not-verified	suite	no	no
++8.L2417b	resource-server	2417	not-verified	suite	no	no
++8.L2417c	resource-server	2417	not-verified	suite	no	no
++8.L2418a	resource-server	2418	not-verified	suite	no	no
++8.L2419a	resource-server	2419	not-verified	suite	no	no
++8.L2420a	resource-server	2420	not-verified	suite	no	no
++8.L2420b	resource-server	2420	not-verified	suite	no	no
++8.L2421a	resource-server	2421	not-verified	suite	no	no
++8.L2422a	resource-server	2422	not-verified	suite	no	no
++8.L2423a	resource-server	2423	not-verified	suite	no	no
++8.L2424a	resource-server	2424	not-verified	suite	no	no
++8.L2425a	resource-server	2425	not-verified	suite	no	no
++8.L2426a	resource-server	2426	not-verified	suite	no	no
++8.L2427a	resource-server	2427	not-verified	suite	no	no
++8.L2428a	resource-server	2428	not-verified	suite	no	no
++8.L2429a	resource-server	2429	not-verified	suite	no	no
++8.L2430a	resource-server	2430	not-verified	suite	no	no
++8.L2431a	resource-server	2431	not-verified	suite	no	no
++8.L2431b	resource-server	2431	not-verified	suite	no	no
++8.L2432a	resource-server	2432	not-verified	suite	no	no
++8.16-7	resource-server	2434	not-verified	suite	yes	no
++8.L2434b	resource-server	2434	not-verified	suite	no	no
++8.16-6	resource-server	2434	not-verified	suite	no	no
++8.17-1	resource-server	2438	not-verified	suite	yes	no
++8.17-4	resource-server	2442	not-verified	suite	yes	no
++8.17-5	resource-server	2442	not-verified	suite	yes	no
++8.L2442e	resource-server	2442	not-verified	suite	no	no
++8.L2482a	resource-server	2482	not-verified	suite	no	no
++8.17-8	resource-server	2482	not-verified	suite	yes	no
++8.L2482c	resource-server	2482	not-verified	suite	no	no
++8.17-9	resource-server	2482	not-verified	suite	yes	no
++8.L2482e	resource-server	2482	not-verified	suite	no	no
++8.17-10	resource-server	2484	not-verified	suite	yes	no
++8.17-11	resource-server	2484	not-verified	suite	yes	no
++8.L2484c	resource-server	2484	not-verified	suite	no	no
++8.17-12	resource-server	2486	not-verified	suite	yes	no
++8.17-13	resource-server	2486	not-verified	suite	yes	no
++8.17-14	resource-server	2486	not-verified	suite	yes	no
++8.17-17	resource-server	2490	not-verified	suite	yes	no
++8.17-18	resource-server	2492	not-verified	suite	yes	no
++8.17-20	resource-server	2494	not-verified	suite	yes	no
++8.17-21	resource-server	2494	not-verified	suite	yes	no
++8.L2498c	resource-server	2498	not-verified	suite	no	no
++8.L2500a	resource-server	2500	not-verified	suite	no	no
++AS-1	authorization-server	2514	not-verified	target	no	no
++AS-2a	authorization-server	2515	not-verified	target	no	no
++AS-2b	authorization-server	2515	not-verified	target	no	no
++AS-2c	authorization-server	2515	not-verified	target	no	no
++AS-2d	authorization-server	2515	not-verified	target	no	no
++AS-3a	authorization-server	2516	not-verified	target	no	no
++AS-3b	authorization-server	2516	not-verified	target	no	no
++AS-4	authorization-server	2517	not-verified	target	no	no
++AS-5a	authorization-server	2518	not-verified	target	no	no
++AS-5b	authorization-server	2518	not-verified	target	no	no
++AS-5c	authorization-server	2518	not-verified	target	no	no
++AS-6a	authorization-server	2519	not-verified	target	no	no
++AS-6b	authorization-server	2519	not-verified	target	no	no
++AS-6c	authorization-server	2519	not-verified	target	no	no
++AS-7a	authorization-server	2520	not-verified	target	no	no
++AS-7b	authorization-server	2520	not-verified	target	no	no
++AS-7b-mn	authorization-server	2520	not-verified	suite	no	no
++AS-7c	authorization-server	2520	not-verified	target	no	no
++AS-7d	authorization-server	2520	not-verified	target	no	no
++AS-8	authorization-server	2521	not-verified	target	no	no
++AS-9	authorization-server	2522	not-verified	target	no	no
++AS-10	authorization-server	2523	not-verified	target	no	no
++AS-11a	authorization-server	2524	not-verified	target	no	no
++AS-11b	authorization-server	2524	not-verified	target	no	no
++AS-11c	authorization-server	2524	not-verified	target	no	no
++AS-12	authorization-server	2525	not-verified	target	no	no
++AS-13a	authorization-server	2526	not-verified	target	no	no
++AS-13b	authorization-server	2526	not-verified	target	no	no
++AS-13c	authorization-server	2526	not-verified	suite	no	no
++AS-13d	authorization-server	2526	not-verified	suite	no	no
++AS-14a	authorization-server	2527	not-verified	target	no	no
++AS-14b	authorization-server	2527	not-verified	target	no	no
++AS-14c	authorization-server	2527	not-verified	target	no	no
++AS-15a	authorization-server	2528	not-verified	target	no	no
++AS-15b	authorization-server	2528	not-verified	target	no	no
++AS-15c	authorization-server	2530	not-verified	target	no	no
++AS-16a	authorization-server	2532	not-verified	target	no	no
++AS-16b	authorization-server	2532	not-verified	target	no	no
++AS-18a	authorization-server	2534	not-verified	suite	no	no
++AS-18b	authorization-server	2534	not-verified	suite	no	no
++AS-19a	authorization-server	2535	not-verified	suite	no	no
++AS-19b	authorization-server	2535	not-verified	suite	no	no
++AS-20	authorization-server	2536	not-verified	target	no	no
++AS-21a	authorization-server	2537	not-verified	target	no	no
++AS-21b	authorization-server	2537	not-verified	target	no	no
++AS-22a	authorization-server	2538	not-verified	target	no	no
++AS-22b	authorization-server	2538	not-verified	target	no	no
++AS-22c	authorization-server	2538	not-verified	target	no	no
++AS-23a	authorization-server	2539	not-verified	target	no	no
++AS-23b	authorization-server	2539	not-verified	target	no	no
++AS-23c	authorization-server	2539	not-verified	target	no	no
++AS-24a	authorization-server	2540	not-verified	target	no	no
++AS-24b	authorization-server	2540	not-verified	target	no	no
++AS-24c	authorization-server	2540	not-verified	target	no	no
++AS-25	authorization-server	2541	not-verified	target	no	no
++AS-26	authorization-server	2542	not-verified	suite	no	no
++AS-27a	authorization-server	2543	not-verified	target	no	no
++AS-27b	authorization-server	2543	not-verified	target	no	no
++AS-27c	authorization-server	2543	not-verified	target	no	no
++AS-27d	authorization-server	2543	not-verified	target	no	no
++AS-27e	authorization-server	2543	not-verified	target	no	no
++AS-27f	authorization-server	2543	not-verified	target	no	no
++AS-28a	authorization-server	2544	not-verified	target	no	no
++AS-28b	authorization-server	2544	not-verified	target	no	no
++AS-28c	authorization-server	2544	not-verified	target	no	no
++AS-28d	authorization-server	2544	not-verified	target	no	no
++AS-29a	authorization-server	2545	not-verified	target	no	no
++AS-29b	authorization-server	2545	not-verified	target	no	no
++AS-29c	authorization-server	2545	not-verified	target	no	no
++AS-29d	authorization-server	2545	not-verified	target	no	no
++AS-29e	authorization-server	2545	not-verified	target	no	no
++AS-30a	authorization-server	2546	not-verified	target	no	no
++AS-30b	authorization-server	2546	not-verified	target	no	no
++AS-30c	authorization-server	2546	not-verified	target	no	no
++AS-30d	authorization-server	2546	not-verified	target	no	no
++AS-30e	authorization-server	2546	not-verified	target	no	no
++AS-31a	authorization-server	2547	not-verified	target	no	no
++AS-31b	authorization-server	2547	not-verified	target	no	no
++AS-31c	authorization-server	2547	not-verified	target	no	no
++AS-32	authorization-server	2548	not-verified	target	no	no
++AS-33	authorization-server	2549	not-verified	target	no	no
++AS-34a	authorization-server	2550	not-verified	target	no	no
++AS-34b	authorization-server	2550	not-verified	target	no	no
++AS-34c	authorization-server	2550	not-verified	target	no	no
++AS-34d	authorization-server	2550	not-verified	target	no	no
++AS-35	authorization-server	2551	not-verified	target	no	no
++AS-35b	authorization-server	2551	not-verified	suite	no	no
++AS-36a	authorization-server	2552	not-verified	suite	no	no
++AS-36b	authorization-server	2552	not-verified	suite	no	no
++AS-36c	authorization-server	2552	not-verified	suite	no	no
++AS-36d	authorization-server	2552	not-verified	target	no	no
++AS-36e	authorization-server	2552	not-verified	suite	no	no
++AS-36f	authorization-server	2552	not-verified	suite	no	no
++AS-36g	authorization-server	2552	not-verified	suite	no	no
++AS-37a	authorization-server	2553	not-verified	suite	no	no
++AS-37b	authorization-server	2553	not-verified	suite	no	no
++AS-37c	authorization-server	2553	not-verified	suite	no	no
++AS-37d	authorization-server	2553	not-verified	suite	no	no
++AS-37e	authorization-server	2553	not-verified	suite	no	no
++AS-38	authorization-server	2554	not-verified	target	no	no
++AS-39	authorization-server	2555	not-verified	target	no	no
++AS-40	authorization-server	2556	not-verified	target	no	no
++AS-41a	authorization-server	2557	not-verified	suite	no	no
++AS-41b	authorization-server	2557	not-verified	suite	no	no
++AS-42a	authorization-server	2558	not-verified	suite	no	no
++AS-42b	authorization-server	2558	not-verified	suite	no	no
++AS-42c	authorization-server	2558	not-verified	suite	no	no
++AS-42d	authorization-server	2558	not-verified	suite	no	no
++AS-42e	authorization-server	2558	not-verified	suite	no	no
++AS-42f	authorization-server	2558	not-verified	suite	no	no
++AS-43a	authorization-server	2559	not-verified	suite	no	no
++AS-43b	authorization-server	2559	not-verified	suite	no	no
++AS-43c	authorization-server	2559	not-verified	suite	no	no
++AS-44a	authorization-server	2560	not-verified	suite	no	no
++AS-44b	authorization-server	2560	not-verified	suite	no	no
++AS-44c	authorization-server	2560	not-verified	target	no	no
++AS-44d	authorization-server	2560	not-verified	suite	no	no
++AS-44e	authorization-server	2560	not-verified	suite	no	no
++AS-44f	authorization-server	2560	not-verified	target	no	no
++AS-44g	authorization-server	2560	not-verified	suite	no	no
++AS-44h	authorization-server	2560	not-verified	suite	no	no
++AS-44i	authorization-server	2560	not-verified	target	no	no
++AS-45	authorization-server	2561	not-verified	target	no	no
++AS-46a	authorization-server	2562	not-verified	target	no	no
++AS-46b	authorization-server	2562	not-verified	target	no	no
++AS-46c	authorization-server	2562	not-verified	target	no	no
++AS-46d	authorization-server	2562	not-verified	target	no	no
++AS-47	authorization-server	2563	not-verified	target	no	no
++AS-48a	authorization-server	2564	not-verified	target	no	no
++AS-48b	authorization-server	2564	not-verified	target	no	no
++AS-48c	authorization-server	2564	not-verified	target	no	no
++AS-48d	authorization-server	2564	not-verified	target	no	no
++AS-49	authorization-server	2565	not-verified	target	no	no
++AS-50a	authorization-server	2566	not-verified	target	no	no
++AS-50b	authorization-server	2566	not-verified	target	no	no
++AS-51a	authorization-server	2567	not-verified	target	no	no
++AS-51b	authorization-server	2567	not-verified	target	no	no
++AS-51c	authorization-server	2567	not-verified	target	no	no
++AS-51d	authorization-server	2567	not-verified	target	no	no
++AS-52a	authorization-server	2568	not-verified	target	no	no
++AS-52b	authorization-server	2568	not-verified	target	no	no
++AS-52c	authorization-server	2568	not-verified	target	no	no
++AS-53a	authorization-server	2569	not-verified	target	no	no
++AS-53b	authorization-server	2569	not-verified	target	no	no
++AS-53c	authorization-server	2569	not-verified	target	no	no
++AS-54a	authorization-server	2570	not-verified	target	no	no
++AS-54b	authorization-server	2570	not-verified	target	no	no
++AS-54c	authorization-server	2570	not-verified	target	no	no
++AS-55a	authorization-server	2571	not-verified	target	no	no
++AS-55b	authorization-server	2571	not-verified	target	no	no
++AS-56a	authorization-server	2572	not-verified	target	no	no
++AS-56b	authorization-server	2572	not-verified	target	no	no
++AS-56c	authorization-server	2572	not-verified	target	no	no
++AS-56d	authorization-server	2572	not-verified	target	no	no
++AS-57a	authorization-server	2573	not-verified	target	no	no
++AS-57b	authorization-server	2573	not-verified	target	no	no
++RS-1	resource-server	2579	not-verified	target	no	no
++RS-2a	resource-server	2580	not-verified	target	no	no
++RS-2b	resource-server	2580	not-verified	target	no	no
++RS-2c	resource-server	2580	not-verified	suite	no	no
++RS-3a	resource-server	2581	not-verified	suite	no	no
++RS-3b	resource-server	2581	not-verified	suite	no	no
++RS-3c	resource-server	2581	not-verified	suite	no	no
++RS-4	resource-server	2582	not-verified	suite	no	no
++RS-5a	resource-server	2583	not-verified	suite	no	no
++RS-5b	resource-server	2583	not-verified	target	no	no
++RS-6	resource-server	2584	not-verified	target	no	no
++RS-7a	resource-server	2585	not-verified	suite	no	no
++RS-7b	resource-server	2585	not-verified	target	no	no
++RS-7c	resource-server	2585	not-verified	suite	no	no
++RS-8	resource-server	2586	not-verified	target	no	no
++RS-9a	resource-server	2587	not-verified	target	no	no
++RS-9a-lookup-order	resource-server	2587	not-verified	suite	no	no
++RS-9b	resource-server	2587	not-verified	suite	no	no
++RS-10	resource-server	2589	not-verified	target	no	no
++RS-11a	resource-server	2590	not-verified	target	no	no
++RS-11b	resource-server	2590	not-verified	suite	no	no
++RS-12a	resource-server	2591	not-verified	suite	no	no
++RS-12b	resource-server	2591	not-verified	target	no	no
++RS-13	resource-server	2592	not-verified	target	no	no
++RS-14	resource-server	2593	not-verified	suite	no	no
++RS-15a	resource-server	2594	not-verified	target	no	no
++RS-15b	resource-server	2594	not-verified	suite	no	no
++RS-15c	resource-server	2594	not-verified	suite	no	no
++RS-16a	resource-server	2595	not-verified	target	no	no
++RS-16b	resource-server	2595	not-verified	suite	no	no
++RS-16c	resource-server	2595	not-verified	suite	no	no
++RS-17	resource-server	2596	not-verified	suite	no	no
++RS-18a	resource-server	2597	not-verified	target	no	no
++RS-18b	resource-server	2597	not-verified	suite	no	no
++RS-18c	resource-server	2597	not-verified	suite	no	no
++RS-18d	resource-server	2597	not-verified	suite	no	no
++RS-18e	resource-server	2597	not-verified	suite	no	no
++RS-19	resource-server	2598	not-verified	target	no	no
++RS-19-expired	resource-server	2598	not-verified	suite	no	no
++RS-19-revoked	resource-server	2598	not-verified	suite	no	no
++RS-20a	resource-server	2599	not-verified	suite	no	no
++RS-20b	resource-server	2599	not-verified	suite	no	no
++RS-20c	resource-server	2599	not-verified	target	no	no
++RS-20d	resource-server	2599	not-verified	target	no	no
++RS-21a	resource-server	2600	not-verified	target	no	no
++RS-21b	resource-server	2600	not-verified	target	no	no
++RS-21c	resource-server	2600	not-verified	suite	no	no
++RS-22a	resource-server	2601	not-verified	target	no	no
++RS-22b	resource-server	2601	not-verified	suite	no	no
++RS-22c	resource-server	2601	not-verified	target	no	no
++RS-22d	resource-server	2601	not-verified	suite	no	no
++RS-23a	resource-server	2602	not-verified	target	no	no
++RS-23b	resource-server	2602	not-verified	suite	no	no
++RS-23c	resource-server	2602	not-verified	suite	no	no
++RS-23d	resource-server	2602	not-verified	suite	no	no
++RS-23e	resource-server	2602	not-verified	target	no	no
++RS-23f	resource-server	2602	not-verified	suite	no	no
++RS-24a	resource-server	2603	not-verified	suite	no	no
++RS-24b	resource-server	2603	not-verified	suite	no	no
++RS-24c	resource-server	2603	not-verified	suite	no	no
++RS-25a	resource-server	2604	not-verified	suite	no	no
++RS-25b	resource-server	2604	not-verified	suite	no	no
++RS-25c	resource-server	2604	not-verified	suite	no	no
++RS-25d	resource-server	2604	not-verified	suite	no	no
++RS-25e	resource-server	2604	not-verified	suite	no	no
++RS-26a	resource-server	2605	not-verified	target	no	no
++RS-26b	resource-server	2605	not-verified	suite	no	no
++RS-27a	resource-server	2606	not-verified	suite	no	no
++RS-27b	resource-server	2606	not-verified	suite	no	no
++RS-28a	resource-server	2607	not-verified	suite	no	no
++RS-28b	resource-server	2607	not-verified	suite	no	no
++RS-28c	resource-server	2607	not-verified	suite	no	no
++RS-28d	resource-server	2607	not-verified	suite	no	no
++RS-28e	resource-server	2607	not-verified	suite	no	no
++RS-29a	resource-server	2608	not-verified	suite	no	no
++RS-29b	resource-server	2608	not-verified	target	no	no
++RS-30a	resource-server	2609	not-verified	suite	no	no
++RS-30b	resource-server	2609	not-verified	suite	no	no
++RS-30c	resource-server	2609	not-verified	target	no	no
++RS-30d	resource-server	2609	not-verified	suite	no	no
++RS-31a	resource-server	2610	not-verified	target	no	no
++RS-31b	resource-server	2610	not-verified	suite	no	no
++RS-32a	resource-server	2611	not-verified	target	no	no
++RS-32b	resource-server	2611	not-verified	suite	no	no
++RS-33a	resource-server	2612	not-verified	target	no	no
++RS-33b	resource-server	2612	not-verified	suite	no	no
++P1-1	authorization-server	2666	not-verified	suite	no	no
++P1-2	authorization-server	2666	not-verified	suite	no	no
++P1-3	authorization-server	2666	not-verified	suite	no	no
++P1-4	authorization-server	2666	not-verified	suite	no	no
++P1-5	authorization-server	2666	not-verified	suite	no	no
++P1a-1	authorization-server	2667	not-verified	suite	no	no
++P1a-2	authorization-server	2667	not-verified	suite	no	no
++P1a-3	authorization-server	2667	not-verified	suite	no	no
++P2-1	authorization-server	2668	not-verified	suite	no	no
++P2-2	authorization-server	2668	not-verified	suite	no	no
++P3-1	authorization-server	2669	not-verified	suite	no	no
++P3-2	authorization-server	2669	not-verified	suite	no	no
++P3-4	authorization-server	2669	not-verified	suite	no	no
++P3-5	authorization-server	2669	not-verified	suite	no	no
++P4-2	authorization-server	2670	not-verified	suite	no	no
++P4-3	authorization-server	2670	not-verified	suite	no	no
++P4-4	authorization-server	2670	not-verified	suite	no	no
++P4-5	authorization-server	2670	not-verified	suite	no	no
++P4-6	authorization-server	2670	not-verified	suite	no	no
++P4-7	authorization-server	2670	not-verified	suite	no	no
++P4-8	authorization-server	2670	not-verified	suite	no	no
++P4-9	authorization-server	2670	not-verified	suite	no	no
++P5-1	authorization-server	2671	not-verified	suite	no	no
++P5-2	authorization-server	2671	not-verified	suite	no	no
++P5-3	authorization-server	2671	not-verified	suite	no	no
++P5-4	authorization-server	2671	not-verified	suite	no	no
++P6-1	authorization-server	2672	not-verified	suite	no	no
++P6-2	authorization-server	2672	not-verified	suite	no	no
++P6-3	authorization-server	2672	not-verified	suite	no	no
++P7-1	authorization-server	2673	not-verified	suite	no	no
++P7-2	authorization-server	2673	not-verified	suite	no	no
++P7-3	authorization-server	2673	not-verified	suite	no	no
++P8-1	authorization-server	2674	not-verified	suite	no	no
++P8-2	authorization-server	2674	not-verified	suite	no	no
++P8-3	authorization-server	2674	not-verified	suite	no	no
++P9-1	authorization-server	2675	not-verified	suite	no	no
++P9-2	authorization-server	2675	not-verified	suite	no	no
++C1a-3	authorization-server	2677	not-verified	suite	no	no
++C4-4	authorization-server	2679	not-verified	suite	no	no
++C7-3	authorization-server	2682	not-verified	suite	no	no
++C7-4	authorization-server	2682	not-verified	suite	no	no
++C7-7	authorization-server	2682	not-verified	suite	no	no
++C9-4	authorization-server	2684	not-verified	suite	no	no
++C9-5	authorization-server	2684	not-verified	suite	no	no
++C9-6	authorization-server	2684	not-verified	suite	no	no
++D1-1	authorization-server	2685	not-verified	suite	no	no
++D1-2	authorization-server	2685	not-verified	suite	no	no
++D1-3	authorization-server	2685	not-verified	suite	no	no
++D1-4	authorization-server	2685	not-verified	suite	no	no
++D1a-1	authorization-server	2686	not-verified	suite	no	no
++D1a-2	authorization-server	2686	not-verified	suite	no	no
++D1a-3	authorization-server	2686	not-verified	suite	no	no
++D1a-4	authorization-server	2686	not-verified	suite	no	no
++D1a-5	resource-server	2686	not-verified	suite	no	no
++D1a-6	authorization-server	2686	not-verified	suite	no	no
++D1a-7	resource-server	2686	not-verified	suite	no	no
++D1a-8	authorization-server	2686	not-verified	suite	no	no
++D2-1	authorization-server	2687	not-verified	suite	no	no
++D2-2	authorization-server	2687	not-verified	suite	no	no
++D2-3	authorization-server	2687	not-verified	suite	no	no
++D3-1	authorization-server	2688	not-verified	suite	no	no
++D3-2	authorization-server	2688	not-verified	suite	no	no
++D3-3	authorization-server	2688	not-verified	suite	no	no
++D3-4	authorization-server	2688	not-verified	suite	no	no
++D4-1	authorization-server	2689	not-verified	suite	no	no
++D4-2	authorization-server	2689	not-verified	suite	no	no
++D4-3	authorization-server	2689	not-verified	suite	no	no
++D4-4	authorization-server	2689	not-verified	suite	no	no
++D4-5	authorization-server	2689	not-verified	suite	no	no
++D4-6	authorization-server	2689	not-verified	suite	no	no
++D4-7	authorization-server	2689	not-verified	suite	no	no
++D4-8	authorization-server	2689	not-verified	suite	no	no
++D4-9	authorization-server	2689	not-verified	suite	no	no
++D4-10	authorization-server	2689	not-verified	suite	no	no
++D5-1	authorization-server	2690	not-verified	suite	no	no
++D5-2	authorization-server	2690	not-verified	suite	no	no
++D5-3	authorization-server	2690	not-verified	suite	no	no
++D5-4	authorization-server	2690	not-verified	suite	no	no
++D5-5	authorization-server	2690	not-verified	suite	no	no
++D5-6	authorization-server	2690	not-verified	suite	no	no
++O6-1	resource-server	2703	not-verified	suite	no	no
++O6-2	resource-server	2703	not-verified	suite	no	no
++O7-1	authorization-server	2704	not-verified	suite	no	no
++O7-2	authorization-server	2704	not-verified	suite	no	no
++S10-declaration-retrieval-hygiene-1	authorization-server	2722	not-verified	target	no	no
++S10-token-security-1	resource-server	2730	not-verified	suite	no	no
++S10-token-security-2	resource-server	2730	not-verified	suite	no	no
++S10-token-security-3	authorization-server	2730	not-verified	suite	no	no
++S10-token-security-4	resource-server	2732	not-verified	suite	no	no
++S10-token-security-5	resource-server	2732	not-verified	suite	no	no
++S10-token-security-6	authorization-server	2736	not-verified	suite	no	no
++S10-token-security-7	authorization-server	2736	not-verified	suite	no	no
++S10-token-security-8	authorization-server	2736	not-verified	suite	no	no
++S10-token-security-9	authorization-server	2736	not-verified	suite	no	no
++S10-token-security-10	authorization-server	2738	not-verified	suite	no	no
++S10-token-security-11	authorization-server	2740	not-verified	suite	no	no
++S10-token-security-12	authorization-server	2740	not-verified	suite	no	no
++S10-token-security-12-mn	authorization-server	2740	not-verified	suite	no	no
++S10-token-security-13	authorization-server	2742	not-verified	suite	no	no
++S10-token-security-14	authorization-server	2742	not-verified	suite	no	no
++S10-token-security-15	authorization-server	2742	not-verified	suite	no	no
++S10-token-security-16	authorization-server	2742	not-verified	suite	no	no
++S10-token-security-17	authorization-server	2743	not-verified	suite	no	no
++S10-token-security-18	authorization-server	2743	not-verified	suite	no	no
++S10-token-security-19	authorization-server	2743	not-verified	suite	no	no
++S10-token-security-20	authorization-server	2743	not-verified	suite	no	no
++S10-token-security-21a	authorization-server	2743	not-verified	suite	no	no
++S10-token-security-21b	authorization-server	2743	not-verified	suite	no	no
++S10-grant-integrity-1	authorization-server	2749	not-verified	target	no	no
++S10-grant-integrity-2	authorization-server	2751	not-verified	target	no	no
++S10-revocation-1	authorization-server	2777	not-verified	suite	no	no
++S10-revocation-2	authorization-server	2777	not-verified	suite	no	no
++S10-revocation-3	authorization-server	2777	not-verified	suite	no	no
++S10-revocation-4	authorization-server	2777	not-verified	suite	no	no
++S10-revocation-5	authorization-server	2777	not-verified	suite	no	no
++S10-revocation-6	authorization-server	2777	not-verified	suite	no	no
++S10-revocation-7	authorization-server	2777	not-verified	suite	no	no
++S10-revocation-8	authorization-server	2779	not-verified	suite	no	no
++S10-revocation-9	authorization-server	2779	not-verified	suite	no	no
++S10-revocation-10	authorization-server	2779	not-verified	suite	no	no
++S10-revocation-12a	authorization-server	2781	not-verified	suite	no	no
++S10-revocation-12b	authorization-server	2781	not-verified	suite	no	no
++S10-revocation-13	authorization-server	2781	not-verified	suite	no	no
++S10-revocation-15	authorization-server	2781	not-verified	suite	no	no
++S10-revocation-16	authorization-server	2783	not-verified	suite	no	no
++S10-revocation-17	authorization-server	2783	not-verified	suite	no	no
++S10-revocation-18	authorization-server	2783	not-verified	suite	no	no
++S10-revocation-19	authorization-server	2783	not-verified	suite	no	no
++S10-revocation-20	authorization-server	2785	not-verified	suite	no	no
++S11-data-minimization-2	authorization-server	2799	not-verified	suite	no	no
++S11-purpose-limitation-1	authorization-server	2803	not-verified	suite	no	no
++S11-auditability-and-transparency-boundary-1	authorization-server	2809	not-verified	suite	no	no
++S12-predicate-based-grant-scoping-1	resource-server	2888	not-verified	suite	no	no
++S12-extensions-1	resource-server	2896	not-verified	suite	no	no
++S12-extensions-2	resource-server	2896	not-verified	suite	no	no
++SA-1	authorization-server	3223	not-verified	suite	no	no
++SA-1b	authorization-server	3223	not-verified	suite	no	no
++3.0-2a	client	233	out-of-scope		no	no
++3.0-2b	client	233	out-of-scope		no	no
++4.2-2a	collection-runtime	274	out-of-scope		no	no
++4.2-2b	collection-runtime	274	out-of-scope		no	no
++4.3-4	client	284	out-of-scope		yes	no
++4.4-8	client	317	out-of-scope		yes	no
++4.4-9	client	319	out-of-scope		yes	no
++4.4-12	client	321	out-of-scope		yes	no
++4.4-13	client	323	out-of-scope		yes	no
++4.6-1a	collection-runtime	398	out-of-scope		no	no
++4.6-1b	collection-runtime	398	out-of-scope		no	no
++4.6-2	collection-runtime	402	out-of-scope		yes	no
++4.6-3	source-declaration	402	out-of-scope		yes	no
++4.6-4	source-declaration	402	out-of-scope		yes	no
++4.6-5a	collection-runtime	402	out-of-scope		no	no
++4.6-9a	collection-runtime	404	out-of-scope		no	no
++4.6-11	client	408	out-of-scope		yes	no
++4.6-14	profile-publisher	412	out-of-scope		no	no
++4.6-13	profile-publisher	412	out-of-scope		yes	no
++4.7-5	profile-publisher	437	out-of-scope		yes	no
++4.7-6	profile-publisher	441	out-of-scope		yes	no
++4.7-7	profile-publisher	441	out-of-scope		yes	no
++4.7-32	profile-publisher	443	out-of-scope		no	no
++4.7-9	client	443	out-of-scope		yes	no
++4.7-10	client	445	out-of-scope		yes	no
++4.7-33	client	445	out-of-scope		no	no
++4.7-12	client	447	out-of-scope		yes	no
++4.7-34	profile-publisher	462	out-of-scope		no	no
++4.7-35	client	462	out-of-scope		no	no
++4.7-30a	profile-publisher	472	out-of-scope		no	no
++4.7-30b	profile-publisher	473	out-of-scope		no	no
++4.7-30c	profile-publisher	474	out-of-scope		no	no
++4.7-30d	profile-publisher	475	out-of-scope		no	no
++4.7-30e	profile-publisher	476	out-of-scope		no	no
++4.7-30f	profile-publisher	477	out-of-scope		no	no
++4.7-30g	profile-publisher	478	out-of-scope		no	no
++4.7-30h	profile-publisher	479	out-of-scope		no	no
++4.7-31	client	481	out-of-scope		yes	no
++4.8-1	source-declaration	513	out-of-scope		yes	no
++4.11-3a	client	599	out-of-scope		no	no
++4.11-3b	client	599	out-of-scope		no	no
++5.3-2	source-declaration	781	out-of-scope		yes	no
++5.3-3	source-declaration	787	out-of-scope		yes	no
++5.3-5	source-declaration	790	out-of-scope		yes	no
++5.R798-1	source-declaration	798	out-of-scope		no	no
++5.R798-3	source-declaration	798	out-of-scope		no	no
++5.R798-4	source-declaration	798	out-of-scope		no	no
++5.3-10	source-declaration	802	out-of-scope		yes	no
++5.4-1	source-declaration	811	out-of-scope		no	no
++5.4-4-sd	source-declaration	817	out-of-scope		no	no
++5.4-5	client	819	out-of-scope		yes	no
++5.5-1	source-declaration	856	out-of-scope		yes	no
++5.5-2	source-declaration	856	out-of-scope		yes	no
++5.5-3	source-declaration	856	out-of-scope		yes	no
++5.5-4	declaration-publisher	856	out-of-scope		yes	no
++5.L856-1	source-declaration	856	out-of-scope		yes	no
++5.5-6	source-declaration	858	out-of-scope		yes	no
++5.R868-1	source-declaration	868	out-of-scope		no	no
++5.R875-1	source-declaration	875	out-of-scope		no	no
++5.R875-2	source-declaration	875	out-of-scope		no	no
++5.6-4	source-declaration	877	out-of-scope		yes	no
++5.L877-1	source-declaration	877	out-of-scope		yes	no
++5.8-1	source-declaration	916	out-of-scope		no	no
++5.8-4-cl	client	920	out-of-scope		no	no
++5.10-1	client	934	out-of-scope		yes	no
++5.R936-1	source-declaration	936	out-of-scope		no	no
++6.R1057-2	client	1057	out-of-scope		no	no
++6.L1090-1-sn	client	1090	out-of-scope		no	no
++6.L1090-2	client	1090	out-of-scope		yes	no
++6.6-1-y	client	1090	out-of-scope		no	no
++6.6-1	client	1090	out-of-scope		yes	no
++6.L1091-1	client	1091	out-of-scope		yes	no
++6.L1091-1-m	client	1091	out-of-scope		no	no
++6.6-4	client	1091	out-of-scope		yes	no
++6.7-4	client	1112	out-of-scope		yes	no
++6.7-4-y	client	1112	out-of-scope		no	no
++6.R1112-4	profile-publisher	1112	out-of-scope		no	no
++6.7-5	profile-publisher	1112	out-of-scope		yes	no
++6.8-4	client	1144	out-of-scope		yes	no
++6.8-5	registry-maintainer	1146	out-of-scope		yes	no
++6.8-6	profile-publisher	1146	out-of-scope		yes	no
++6.8-7	profile-publisher	1146	out-of-scope		yes	no
++6.8-8	registry-maintainer	1148	out-of-scope		yes	no
++6.8-9	profile-publisher	1148	out-of-scope		yes	no
++6.8-10	profile-publisher	1148	out-of-scope		yes	no
++6.8-11	profile-publisher	1148	out-of-scope		yes	no
++6.8-12a	profile-publisher	1148	out-of-scope		no	no
++6.8-12b	client	1148	out-of-scope		no	no
++6.8-13	profile-publisher	1150	out-of-scope		yes	no
++6.8-14	profile-publisher	1150	out-of-scope		yes	no
++6.8-15	profile-publisher	1150	out-of-scope		yes	no
++6.8-16	profile-publisher	1150	out-of-scope		yes	no
++6.8-17	profile-publisher	1150	out-of-scope		yes	no
++6.8-18	profile-publisher	1150	out-of-scope		yes	no
++6.8-19	client	1154	out-of-scope		yes	no
++6.9-1	client	1164	out-of-scope		yes	no
++6.9-3	client	1164	out-of-scope		yes	no
++6.9-4	client	1164	out-of-scope		yes	no
++6.9-5	client	1164	out-of-scope		yes	no
++6.10-1	client	1172	out-of-scope		yes	no
++6.11-21	client	1210	out-of-scope		yes	no
++6.15-15	client	1268	out-of-scope		yes	no
++6.16-7	profile-publisher	1278	out-of-scope		yes	no
++6.17-1	source-declaration	1318	out-of-scope		yes	no
++7-reconciliation-1603	client	1603	out-of-scope		no	no
++7-reconciliation-1604	client	1604	out-of-scope		no	no
++7-erasure-1637	client	1637	out-of-scope		no	no
++7-erasure-1638	client	1638	out-of-scope		no	no
++7-1333-2	client	1333	out-of-scope		no	no
++7.0-3	profile-publisher	1333	out-of-scope		yes	no
++7.0-3b	profile-publisher	1333	out-of-scope		no	no
++7.3-6	client	1419	out-of-scope		yes	no
++7.3-7	client	1419	out-of-scope		yes	no
++7.3-8	client	1419	out-of-scope		yes	no
++7.3-11	profile-publisher	1421	out-of-scope		yes	no
++7-1483-6	client	1483	out-of-scope		no	no
++7.8-2	profile-publisher	1483	out-of-scope		yes	no
++7.13-1	client	1540	out-of-scope		no	no
++7-1542-0	client	1542	out-of-scope		no	no
++7-1543-1	client	1543	out-of-scope		no	no
++7.13-2	client	1543	out-of-scope		yes	no
++7.14-1b	client	1558	out-of-scope		no	no
++7.14-2	client	1558	out-of-scope		yes	no
++7.14-3	client	1558	out-of-scope		yes	no
++7.14-4	client	1558	out-of-scope		yes	no
++7.14-5	client	1558	out-of-scope		yes	no
++7.14-6	client	1558	out-of-scope		yes	no
++7-1569-2	client	1569	out-of-scope		no	no
++7.16-1	client	1582	out-of-scope		yes	no
++7.16-2	client	1582	out-of-scope		yes	no
++7.L1582-1	client	1582	out-of-scope		yes	no
++7.17-3	client	1595	out-of-scope		yes	no
++7-1597-0	client	1597	out-of-scope		no	no
++7-1597-2	client	1597	out-of-scope		no	no
++7-1599-0	client	1599	out-of-scope		no	no
++7.17-6	client	1599	out-of-scope		yes	no
++7.17-8	client	1608	out-of-scope		yes	no
++7-1608-5	client	1608	out-of-scope		no	no
++7.L1608-1	client	1608	out-of-scope		yes	no
++7-1608-8	client	1608	out-of-scope		no	no
++7-1608-9	client	1608	out-of-scope		no	no
++7.17-9	client	1608	out-of-scope		yes	no
++7.18-3	client	1623	out-of-scope		yes	no
++7.18-4	client	1623	out-of-scope		yes	no
++7-1633-0	client	1633	out-of-scope		no	no
++7.18-6	client	1633	out-of-scope		yes	no
++7.18-7	client	1633	out-of-scope		yes	no
++7.18-9	client	1640	out-of-scope		yes	no
++7.18-10	client	1640	out-of-scope		yes	no
++7.18-11	client	1642	out-of-scope		yes	no
++7-1644-0	client	1644	out-of-scope		no	no
++7.18-13	client	1644	out-of-scope		yes	no
++7.18-13b	client	1644	out-of-scope		no	no
++7-1646-0	client	1646	out-of-scope		no	no
++7.18-14	client	1646	out-of-scope		yes	no
++7.18-15	client	1646	out-of-scope		yes	no
++7.18-16	client	1646	out-of-scope		yes	no
++7.18-17	client	1646	out-of-scope		yes	no
++7-1648-0	client	1648	out-of-scope		no	no
++7.L1648-2	client	1648	out-of-scope		yes	no
++7.18-18	client	1648	out-of-scope		yes	no
++7-1650-2	client	1650	out-of-scope		no	no
++7.18-21	client	1650	out-of-scope		yes	no
++7-1658-0	client	1658	out-of-scope		no	no
++7.19-1	client	1658	out-of-scope		yes	no
++7.19-2	client	1658	out-of-scope		yes	no
++7.19-3	client	1658	out-of-scope		yes	no
++7.19-4	client	1660	out-of-scope		yes	no
++7.19-5	client	1662	out-of-scope		yes	no
++7.19-6	client	1662	out-of-scope		yes	no
++7.19-7	client	1662	out-of-scope		yes	no
++7.20-1	client	1668	out-of-scope		yes	no
++7.20-2	client	1668	out-of-scope		yes	no
++7.20-3	client	1672	out-of-scope		yes	no
++7.20-4	client	1672	out-of-scope		yes	no
++7.20-5	client	1674	out-of-scope		no	no
++7.20-6	client	1674	out-of-scope		no	no
++7.20-8	client	1676	out-of-scope		yes	no
++7.20-9	client	1676	out-of-scope		yes	no
++7-1698-3	client	1698	out-of-scope		no	no
++7.21-3	client	1698	out-of-scope		yes	no
++7.21-4	client	1709	out-of-scope		yes	no
++7.21-7	client	1713	out-of-scope		yes	no
++7-1713-4	client	1713	out-of-scope		no	no
++7.21-8	client	1713	out-of-scope		yes	no
++7-1715-0	client	1715	out-of-scope		no	no
++7-1715-0b	client	1715	out-of-scope		no	no
++7.21-12	client	1715	out-of-scope		yes	no
++7.21-13	client	1715	out-of-scope		yes	no
++7-1804-0	client	1804	out-of-scope		no	no
++7.22-2	client	1804	out-of-scope		yes	no
++7.22-2b	client	1804	out-of-scope		no	no
++7.L1808-2	client	1808	out-of-scope		yes	no
++7.24-4	client	1847	out-of-scope		yes	no
++7.24-5	client	1849	out-of-scope		yes	no
++7.24-6	client	1849	out-of-scope		yes	no
++8.L2016c	profile-publisher	2016	out-of-scope		no	no
++8.3-20	profile-publisher	2016	out-of-scope		yes	no
++8.4-2	client	2022	out-of-scope		yes	no
++8.5-6	client	2050	out-of-scope		yes	no
++8.5-7	client	2050	out-of-scope		yes	no
++8.5-10	client	2054	out-of-scope		yes	no
++8.L2054d	client	2054	out-of-scope		no	no
++8.6-1	client	2060	out-of-scope		yes	no
++8.6-2	specification-publisher	2060	out-of-scope		yes	no
++8.11-1	client	2203	out-of-scope		yes	no
++8.12-1	client	2219	out-of-scope		yes	no
++8.L2232b	client	2232	out-of-scope		no	no
++8.L2247c	client	2247	out-of-scope		no	no
++8.L2247d	client	2247	out-of-scope		no	no
++8.12-13	client	2249	out-of-scope		yes	no
++8.16-1	client	2398	out-of-scope		yes	no
++8.L2402a	client	2402	out-of-scope		no	no
++8.16-2	client	2403	out-of-scope		no	no
++8.16-3	client	2404	out-of-scope		yes	no
++8.16-4	client	2405	out-of-scope		yes	no
++8.16-5	client	2407	out-of-scope		no	no
++8.17-2	profile-publisher	2440	out-of-scope		yes	no
++8.17-3	client	2442	out-of-scope		yes	no
++8.L2442b	client	2442	out-of-scope		no	no
++8.17-6	client	2444	out-of-scope		yes	no
++8.17-15	client	2488	out-of-scope		yes	no
++8.17-16	client	2488	out-of-scope		yes	no
++8.L2488c	client	2488	out-of-scope		no	no
++8.17-19	client	2492	out-of-scope		yes	no
++8.L2498a	specification-publisher	2498	out-of-scope		no	no
++8.17-22	specification-publisher	2498	out-of-scope		yes	no
++8.17-23	profile-publisher	2498	out-of-scope		yes	no
++CL-1	client	2620	out-of-scope		no	no
++CL-2	client	2621	out-of-scope		no	no
++CL-3a	client	2622	out-of-scope		no	no
++CL-3b	client	2622	out-of-scope		no	no
++CL-4	client	2623	out-of-scope		no	no
++CL-5a	client	2624	out-of-scope		no	no
++CL-5b	client	2624	out-of-scope		no	no
++CL-5c	client	2624	out-of-scope		no	no
++CL-6a	client	2625	out-of-scope		no	no
++CL-6b	client	2625	out-of-scope		no	no
++CL-7a	client	2626	out-of-scope		no	no
++CL-7b	client	2626	out-of-scope		no	no
++CL-7c	client	2626	out-of-scope		no	no
++CL-7d	client	2626	out-of-scope		no	no
++CL-8a	client	2627	out-of-scope		no	no
++CL-8b	client	2627	out-of-scope		no	no
++CL-8c	client	2627	out-of-scope		no	no
++CL-9a	client	2628	out-of-scope		no	no
++CL-9b	client	2628	out-of-scope		no	no
++CL-9c	client	2628	out-of-scope		no	no
++CL-10a	client	2629	out-of-scope		no	no
++CL-10b	client	2629	out-of-scope		no	no
++CL-10c	client	2629	out-of-scope		no	no
++CL-11a	client	2630	out-of-scope		no	no
++CL-11b	client	2630	out-of-scope		no	no
++CL-12	client	2631	out-of-scope		no	no
++CL-13a	client	2632	out-of-scope		no	no
++CL-13b	client	2632	out-of-scope		no	no
++CL-14	client	2633	out-of-scope		no	no
++CL-15a	client	2634	out-of-scope		no	no
++CL-15b	client	2634	out-of-scope		no	no
++CL-15c	client	2634	out-of-scope		no	no
++CL-16a	client	2635	out-of-scope		no	no
++CL-16b	client	2635	out-of-scope		no	no
++CL-16c	client	2635	out-of-scope		no	no
++CL-16d	client	2635	out-of-scope		no	no
++CL-16e	client	2635	out-of-scope		no	no
++CL-16f	client	2635	out-of-scope		no	no
++CL-17a	client	2636	out-of-scope		no	no
++CL-17b	client	2636	out-of-scope		no	no
++CL-17c	client	2636	out-of-scope		no	no
++CL-18	client	2637	out-of-scope		no	no
++CL-19a	client	2638	out-of-scope		no	no
++CL-19b	client	2638	out-of-scope		no	no
++CL-20a	client	2639	out-of-scope		no	no
++CL-20b	client	2639	out-of-scope		no	no
++CL-21a	client	2640	out-of-scope		no	no
++CL-21b	client	2640	out-of-scope		no	no
++CL-21c	client	2640	out-of-scope		no	no
++CL-21d	client	2640	out-of-scope		no	no
++CL-22a	client	2641	out-of-scope		no	no
++CL-22b	client	2641	out-of-scope		no	no
++CL-22c	client	2641	out-of-scope		no	no
++CL-23a	client	2642	out-of-scope		no	no
++CL-23b	client	2642	out-of-scope		no	no
++CL-24	client	2643	out-of-scope		no	no
++CL-25a	client	2644	out-of-scope		no	no
++CL-25b	client	2644	out-of-scope		no	no
++CL-26a	client	2645	out-of-scope		no	no
++CL-26b	client	2645	out-of-scope		no	no
++CL-27	client	2646	out-of-scope		no	no
++CL-28	client	2647	out-of-scope		no	no
++CL-29	client	2648	out-of-scope		no	no
++CL-30a	client	2649	out-of-scope		no	no
++CL-30b	client	2649	out-of-scope		no	no
++CL-30c	client	2649	out-of-scope		no	no
++CL-31a	client	2650	out-of-scope		no	no
++CL-31b	client	2650	out-of-scope		no	no
++CL-32a	client	2651	out-of-scope		no	no
++CL-32b	client	2651	out-of-scope		no	no
++CL-33a	client	2652	out-of-scope		no	no
++CL-33b	client	2652	out-of-scope		no	no
++P2-3	client	2668	out-of-scope		no	no
++P3-3	client	2669	out-of-scope		no	no
++P4-1	client	2670	out-of-scope		no	no
++C1-1	client	2676	out-of-scope		no	no
++C1-2	client	2676	out-of-scope		no	no
++C1-3	client	2676	out-of-scope		no	no
++C1-4	client	2676	out-of-scope		no	no
++C1-5	client	2676	out-of-scope		no	no
++C1a-1	client	2677	out-of-scope		no	no
++C1a-2	client	2677	out-of-scope		no	no
++C1a-4	client	2677	out-of-scope		no	no
++C1a-5	client	2677	out-of-scope		no	no
++C2-1	client	2678	out-of-scope		no	no
++C2-2	conformance-report-publisher	2678	out-of-scope		no	no
++C2-3	conformance-report-publisher	2678	out-of-scope		no	no
++C2-4	client	2678	out-of-scope		no	no
++C2-5	client	2678	out-of-scope		no	no
++C2-6	client	2678	out-of-scope		no	no
++C2-7	conformance-report-publisher	2678	out-of-scope		no	no
++C4-1	client	2679	out-of-scope		no	no
++C4-2	client	2679	out-of-scope		no	no
++C4-3	client	2679	out-of-scope		no	no
++C5a-1	client	2680	out-of-scope		no	no
++C5a-2	client	2680	out-of-scope		no	no
++C6-1	client	2681	out-of-scope		no	no
++C6-2	client	2681	out-of-scope		no	no
++C6-3	client	2681	out-of-scope		no	no
++C6-4	client	2681	out-of-scope		no	no
++C7-1	conformance-report-publisher	2682	out-of-scope		no	no
++C7-2	conformance-report-publisher	2682	out-of-scope		no	no
++C7-5	conformance-report-publisher	2682	out-of-scope		no	no
++C7-6	registry-maintainer	2682	out-of-scope		no	no
++C8-1	client	2683	out-of-scope		no	no
++C8-2	client	2683	out-of-scope		no	no
++C8-3	client	2683	out-of-scope		no	no
++C8-4	conformance-report-publisher	2683	out-of-scope		no	no
++C8-5	conformance-report-publisher	2683	out-of-scope		no	no
++C9-1	client	2684	out-of-scope		no	no
++C9-2	client	2684	out-of-scope		no	no
++C9-3	client	2684	out-of-scope		no	no
++C9-7	client	2684	out-of-scope		no	no
++O1-1	client	2698	out-of-scope		no	no
++O2-1	client	2699	out-of-scope		no	no
++O3-1	client	2700	out-of-scope		no	no
++O4-1	client	2701	out-of-scope		no	no
++O5-1	client	2702	out-of-scope		no	no
++O5-2	client	2702	out-of-scope		no	no
++O5-3	client	2702	out-of-scope		no	no
++O8-1	client	2705	out-of-scope		no	no
++O8-2	client	2705	out-of-scope		no	no
++O9-1	client	2706	out-of-scope		no	no
++O9a-1	conformance-report-publisher	2707	out-of-scope		no	no
++O9a-2	client	2707	out-of-scope		no	no
++O10-1	client	2708	out-of-scope		no	no
++O10-2	client	2708	out-of-scope		no	no
++HD-report-1	conformance-report-publisher	2658	out-of-scope		no	no
++HD-report-2	conformance-report-publisher	2658	out-of-scope		no	no
++HD-report-3	conformance-report-publisher	2660	out-of-scope		no	no
++HD-test-1	conformance-report-publisher	2660	out-of-scope		no	no
++HD-test-2	conformance-report-publisher	2660	out-of-scope		no	no
++HD-test-3	conformance-report-publisher	2662	out-of-scope		no	no
++IR-report-1	conformance-report-publisher	2694	out-of-scope		no	no
++IR-report-2	conformance-report-publisher	2694	out-of-scope		no	no
++S10-credential-handling-1	collection-runtime	2755	out-of-scope		no	no
++S10-connector-trust-1	collection-runtime	2759	out-of-scope		no	no
++S10-record-content-and-automated-agents-1	client	2765	out-of-scope		no	no
++S10-revocation-11	client	2781	out-of-scope		no	no
++S10-revocation-14	client	2781	out-of-scope		no	no
++S10-revocation-21	client	2787	out-of-scope		no	no
++S10-revocation-22	client	2787	out-of-scope		no	no
++S10-revocation-23	client	2787	out-of-scope		no	no
++S10-revocation-24	client	2787	out-of-scope		no	no
++S11-data-minimization-1	client	2799	out-of-scope		no	no
++S11-auditability-and-transparency-boundary-2	specification-publisher	2811	out-of-scope		no	no
++S12-predicate-based-grant-scoping-2	source-declaration	2890	out-of-scope		no	no
++S12-predicate-based-grant-scoping-3	source-declaration	2890	out-of-scope		no	no
++S12-predicate-based-grant-scoping-4	source-declaration	2890	out-of-scope		no	no
++S12-predicate-based-grant-scoping-4-m	source-declaration	2890	out-of-scope		no	no
++S12-extensions-3	client	2896	out-of-scope		no	no
+diff --git a/packages/conformance-suite/scripts/core-reconciliation.mjs b/packages/conformance-suite/scripts/core-reconciliation.mjs
+new file mode 100644
+index 00000000..1c03b49f
+--- /dev/null
++++ b/packages/conformance-suite/scripts/core-reconciliation.mjs
+@@ -0,0 +1,158 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++// A source inventory is not a conformance denominator. An editor must decide which
++// normative blocks contain independently violable predicates, including without a keyword.
++const fence = /^\s{0,3}(?<marker>`{3,}|~{3,})/u;
++const heading = /^#{1,6}\s+/u;
++const tableRow = /^\s*\|/u;
++const listMarker = /^\s*(?:\d+[.)]|[-+*])\s/u;
++const tableDivider = /^\s*\|[\s:|-]+$/u;
++const blank = /^\s*$/u;
++const separator = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/u;
++
++const lineBreak = /\r?\n/u;
++const isBoundary = (raw) => blank.test(raw) || separator.test(raw) || tableDivider.test(raw);
++
++export function sourceBlocks(markdown) {
++  const blocks = [];
++  let lines = [];
++  let start = 0;
++  let context = "";
++  let openFence = null;
++  let fenceLines = [];
++  let fenceStart = 0;
++  const push = (line, text, kind) => blocks.push({ id: `${kind}:${line}`, line, text, kind, heading: context });
++  const flush = () => {
++    if (lines.length) {
++      push(start, lines.join("\n"), listMarker.test(lines[0]) ? "list-item" : "prose");
++      lines = [];
++    }
++  };
++  const appendOrdinary = (raw, line) => {
++    if (listMarker.test(raw)) {
++      flush();
++    }
++    if (!lines.length) {
++      start = line;
++    }
++    lines.push(raw);
++  };
++  for (const [i, raw] of markdown.split(lineBreak).entries()) {
++    const line = i + 1;
++    const marker = fence.exec(raw)?.groups?.marker;
++    if (openFence !== null) {
++      fenceLines.push(raw);
++      if (marker?.startsWith(openFence)) {
++        push(fenceStart, fenceLines.join("\n"), "fenced");
++        fenceLines = [];
++        openFence = null;
++      }
++      continue;
++    }
++    if (marker) {
++      flush();
++      openFence = marker;
++      fenceStart = line;
++      fenceLines = [raw];
++    } else if (heading.test(raw)) {
++      flush();
++      context = raw.replace(heading, "");
++    } else if (isBoundary(raw)) {
++      flush();
++    } else if (tableRow.test(raw)) {
++      flush();
++      push(line, raw, "table-row");
++    } else {
++      appendOrdinary(raw, line);
++    }
++  }
++  flush();
++  if (openFence !== null) {
++    // Preserve a broken fence as a review candidate instead of swallowing the remaining source.
++    push(fenceStart, fenceLines.join("\n"), "unclosed-fence");
++  }
++  return blocks;
++}
++
++const norm = (text) =>
++  String(text ?? "")
++    .replaceAll("**", "")
++    .replace(/\s+/gu, " ")
++    .trim();
++
++function validateAtom(blockId, a, { units, assigned, errors, byId }) {
++  const key = `${blockId}:${norm(a.predicate)}`;
++  if (!norm(a.predicate) || units.has(key)) {
++    errors.push(`duplicate or empty predicate ${key}`);
++  }
++  units.add(key);
++  if (assigned.has(a.id)) {
++    errors.push(`ledger row mapped twice ${a.id}`);
++  }
++  assigned.add(a.id);
++  const row = byId.get(a.id);
++  if (row) {
++    if (!a.role || a.role !== row.role) {
++      errors.push(`role differs for ${a.id}`);
++    }
++    if (!a.condition || norm(a.condition) !== norm(row.condition)) {
++      errors.push(`applicability differs for ${a.id}`);
++    }
++  } else {
++    errors.push(`predicate without a ledger row ${a.id}`);
++  }
++}
++
++/**
++ * Decisions must come from review of the locked-text blocks, never from the ledger rows.
++ * Each decision includes the verbatim block quote so moved or edited text invalidates it.
++ * Primary coverage is one-to-one per atomic predicate. Additional citations may be
++ * accounted for using reasoned exclusions (for example a conformance index restatement).
++ */
++export function reconcileCore(markdown, decisions, rows) {
++  const blocks = sourceBlocks(markdown);
++  const indexed = new Map(blocks.map((block) => [block.id, block]));
++  const byId = new Map();
++  const handled = new Set();
++  const assigned = new Set();
++  const units = new Set();
++  const errors = [];
++  for (const r of rows) {
++    if (byId.has(r.id)) {
++      errors.push(`duplicate ledger ID ${r.id}`);
++    }
++    byId.set(r.id, r);
++  }
++  for (const d of decisions) {
++    const block = indexed.get(d.block);
++    if (!block || norm(d.quote) !== norm(block.text)) {
++      errors.push(`source anchor mismatch ${d.block}`);
++      continue;
++    }
++    if (handled.has(d.block)) {
++      errors.push(`duplicate reviewed block ${d.block}`);
++      continue;
++    }
++    handled.add(d.block);
++    if (d.exclusion?.trim() && !d.atoms?.length) {
++      continue;
++    }
++    if (d.exclusion || !d.atoms?.length) {
++      errors.push(`needs atoms or a reasoned exclusion ${d.block}`);
++      continue;
++    }
++    for (const atom of d.atoms) {
++      validateAtom(d.block, atom, { units, assigned, errors, byId });
++    }
++  }
++  const unreviewedBlocks = blocks.filter((b) => !handled.has(b.id)).map(({ id }) => id);
++  const unmappedRows = rows.filter((r) => !assigned.has(r.id)).map(({ id }) => id);
++  return {
++    reconciled: errors.length === 0 && unreviewedBlocks.length === 0 && unmappedRows.length === 0,
++    sourceBlockCount: blocks.length,
++    errors,
++    unreviewedBlocks,
++    unmappedRows,
++  };
++}
+diff --git a/packages/conformance-suite/test/core-reconciliation.test.mjs b/packages/conformance-suite/test/core-reconciliation.test.mjs
+new file mode 100644
+index 00000000..08f107ef
+--- /dev/null
++++ b/packages/conformance-suite/test/core-reconciliation.test.mjs
+@@ -0,0 +1,70 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
++import { test } from "node:test";
++import { reconcileCore, sourceBlocks } from "../scripts/core-reconciliation.mjs";
++
++const sample = [
++  "# Fixture",
++  "",
++  "| Field | Requirement |",
++  "| --- | --- |",
++  "| timestamp | RFC3339 |",
++  "",
++  "Read a receipt and enforce expiry.",
++  "",
++  "1. Read the receipt (index only).",
++  "",
++  "~~~ts",
++  "// example",
++  "~~~",
++].join("\n");
++const blocks = sourceBlocks(sample);
++const admissions = [
++  { id: "a", role: "AS", condition: "always", predicate: "read a receipt" },
++  { id: "b", role: "AS", condition: "bound", predicate: "enforce expiry" },
++];
++const reviewed = blocks.map((b) =>
++  b.line === 7
++    ? { block: b.id, quote: b.text, atoms: admissions }
++    : { block: b.id, quote: b.text, exclusion: "Fixture: structural, redundant or example." }
++);
++const rows = admissions.map(({ id, role, condition }) => ({ id, role, condition }));
++
++test("unkeyworded prose/table bands, an explicit index item, and an example are all inventoried", () => {
++  assert.deepEqual(
++    blocks.map(({ id }) => id),
++    ["table-row:3", "table-row:5", "prose:7", "list-item:9", "fenced:11"]
++  );
++  assert.equal(reconcileCore(sample, reviewed, rows).reconciled, true);
++});
++
++test("fails closed on missing source decisions, missing and extra rows, and compound overlap", () => {
++  assert.equal(reconcileCore(sample, reviewed.slice(1), rows).reconciled, false);
++  assert.equal(reconcileCore(sample, reviewed, rows.slice(1)).reconciled, false);
++  assert.equal(reconcileCore(sample, reviewed, [...rows, { ...rows[0], id: "extra" }]).reconciled, false);
++  assert.equal(reconcileCore(sample, reviewed, [...rows, rows[0]]).reconciled, false);
++  const double = reviewed.map((r) =>
++    "atoms" in r ? { ...r, atoms: [admissions[0], { ...admissions[0], id: "b" }] } : r
++  );
++  assert.equal(reconcileCore(sample, double, rows).reconciled, false);
++});
++
++test("fails closed on source drift, incorrect role and misattributed applicability", () => {
++  assert.equal(
++    reconcileCore(sample.replace("Read a receipt", "Read an access grant"), reviewed, rows).reconciled,
++    false
++  );
++  assert.equal(reconcileCore(sample, reviewed, [{ ...rows[0], role: "RS" }, rows[1]]).reconciled, false);
++  assert.equal(reconcileCore(sample, reviewed, [{ ...rows[0], condition: "sometimes" }, rows[1]]).reconciled, false);
++});
++
++test("the pinned Core source is enumerated, and unreviewed does not certify coverage", () => {
++  const source = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8");
++  const result = reconcileCore(source, [], []);
++  assert.ok(result.sourceBlockCount > 100);
++  assert.equal(result.unreviewedBlocks.length, result.sourceBlockCount);
++  assert.equal(result.reconciled, false);
++});

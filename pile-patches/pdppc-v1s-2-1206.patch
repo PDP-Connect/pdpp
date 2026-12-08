@@ -1,0 +1,186 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index a82383c5..5ab435b1 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { V1_REQUIRED_FIELD_BINDING_CASES } from "./v1-02-migrate-authorization-s2.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -17,7 +18,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+  * and each reports the missing family adapter as a named input.
+  */
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+-  authorization: AUTHORIZATION_CASES,
++  authorization: [...AUTHORIZATION_CASES, ...V1_REQUIRED_FIELD_BINDING_CASES],
+   heldData: HELD_DATA_FAMILY_CASES,
+   resources: RESOURCE_CASES,
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+diff --git a/packages/conformance-suite/src/harness/standins/v1-02-migrate-authorization-s2.ts b/packages/conformance-suite/src/harness/standins/v1-02-migrate-authorization-s2.ts
+new file mode 100644
+index 00000000..2d0c3500
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/standins/v1-02-migrate-authorization-s2.ts
+@@ -0,0 +1,38 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { createAuthorizationStandIn } from "./authorization.ts";
++
++export function requiredFieldAuthorizationFixture(fault?: "owner-omission" | "unavailable-issuance") {
++  const family = createAuthorizationStandIn();
++  const { review, request } = family;
++  if (fault === "unavailable-issuance") {
++    return {
++      ...family,
++      request(req: Request) {
++        return new URL(req.url).pathname.endsWith("/token")
++          ? Promise.resolve(new Response(null, { status: 503 }))
++          : request(req);
++      },
++    };
++  }
++  if (fault !== "owner-omission" || !review) {
++    return family;
++  }
++  return {
++    ...family,
++    async review(...args: Parameters<typeof review>) {
++      const observed = await review(...args);
++      if (!observed?.shown) {
++        return observed;
++      }
++      return {
++        ...observed,
++        shown: {
++          ...observed.shown,
++          streams: observed.shown.streams.map((stream) => ({ ...stream, required_fields: [] })),
++        },
++      };
++    },
++  };
++}
+diff --git a/packages/conformance-suite/src/tests/v1-02-migrate-authorization-s2.ts b/packages/conformance-suite/src/tests/v1-02-migrate-authorization-s2.ts
+new file mode 100644
+index 00000000..4cc9674d
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/v1-02-migrate-authorization-s2.ts
+@@ -0,0 +1,83 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { isDeepStrictEqual } from "node:util";
++import type { FamilyCase } from "../harness/runner.ts";
++import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
++import type { AssertionOutcome } from "../report/result.ts";
++import { requirementRecords } from "../requirements/records/index.ts";
++import { stage } from "./authorization-family-grants.ts";
++import { observed, record, selection, text } from "./authorization-family-support.ts";
++
++const missing = (missingInput: string): AssertionOutcome => ({ outcome: "not-verified", missingInput });
++const floor = [FIXTURE.floor];
++const expectation = (source: string, matches: boolean, success: string, failure: string) =>
++  observed(source, matches, success, failure);
++
++export const V1_REQUIRED_FIELD_BINDING_CASES: readonly FamilyCase<"authorization">[] = [
++  {
++    caseId: "6.11-7/authorization-family-required-fields-on-exact-surfaces",
++    family: "authorization",
++    requirements: requirementRecords(["6.11-7", "6.11-8", "6.11-10"]),
++    verdict: "per-record",
++    async run(family) {
++      // The minimum's field deliberately differs from the independently declared schema floor.
++      const pending = await stage(
++        family,
++        selection({
++          access_mode: "continuous",
++          streams: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum], minimum: { fields: [FIXTURE.minimum] } }],
++        })
++      );
++      const byRecord = {
++        "6.11-7": missing("A decoded issued StreamGrant for the retained fixture stream"),
++        "6.11-8": missing("A decoded issued StreamGrant for the retained fixture stream"),
++        "6.11-10": missing("A captured final owner review of the retained fixture stream"),
++      };
++      const displayed = pending.review.shown?.streams.find(({ name }) => name === FIXTURE.stream);
++      if (displayed !== undefined) {
++        byRecord["6.11-10"] = expectation(
++          "Captured final owner review",
++          isDeepStrictEqual(displayed.required_fields, floor),
++          "The owner review showed the fields that remain in each record projection.",
++          "The captured owner review did not identify the expected persistent field set."
++        );
++      }
++      try {
++        const { code } = await pending.finish();
++        const reply = code ? await pending.client.redeem(code) : undefined;
++        if (reply?.status !== 200) {
++          return { byRecord };
++        }
++        const body = record(await reply.json());
++        const details = body.authorization_details;
++        if (!(text(body.access_token) && Array.isArray(details)) || details.length !== 1) {
++          return { byRecord };
++        }
++        const { streams } = record(record(details[0]).grant);
++        const target = Array.isArray(streams)
++          ? streams.map(record).find(({ name }) => name === FIXTURE.stream)
++          : undefined;
++        if (target) {
++          if (Array.isArray(target.fields)) {
++            byRecord["6.11-7"] = expectation(
++              "Decoded issued StreamGrant allowlist",
++              floor.every((field) => (target.fields as unknown[]).includes(field)),
++              "The resolved field allowlist included the declared schema floor.",
++              "The issued allowlist omitted a schema-required field."
++            );
++          }
++          byRecord["6.11-8"] = expectation(
++            "Decoded issued StreamGrant required_fields",
++            isDeepStrictEqual(target.required_fields, floor),
++            "The issued required_fields matched the schema-required set.",
++            "The issued required_fields omitted or changed the schema-required set."
++          );
++        }
++      } catch {
++        // A later missing exchange does not erase an already observed owner-view decision.
++      }
++      return { byRecord };
++    },
++  },
++];
+diff --git a/packages/conformance-suite/test/v1-02-migrate-authorization-s2.test.ts b/packages/conformance-suite/test/v1-02-migrate-authorization-s2.test.ts
+new file mode 100644
+index 00000000..29912c6d
+--- /dev/null
++++ b/packages/conformance-suite/test/v1-02-migrate-authorization-s2.test.ts
+@@ -0,0 +1,26 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { requiredFieldAuthorizationFixture } from "../src/harness/standins/v1-02-migrate-authorization-s2.ts";
++import { V1_REQUIRED_FIELD_BINDING_CASES } from "../src/tests/v1-02-migrate-authorization-s2.ts";
++
++for (const [fault, expected] of [
++  [undefined, ["pass", "pass", "pass"]],
++  ["owner-omission", ["pass", "pass", "fail"]],
++  ["unavailable-issuance", ["not-verified", "not-verified", "pass"]],
++] as const) {
++  test(`required-field verdicts are evidence-specific: ${fault ?? "observed"}`, async () => {
++    const [entry] = V1_REQUIRED_FIELD_BINDING_CASES;
++    assert.ok(entry);
++    const results = await runFamilyAssertions(entry, {
++      families: { authorization: requiredFieldAuthorizationFixture(fault) },
++    });
++    assert.deepEqual(
++      results.map(({ outcome }) => outcome),
++      [...expected]
++    );
++  });
++}

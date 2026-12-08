@@ -1,0 +1,177 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index a82383c5..362faa72 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { V1_REVIEW_TERMS_CASES } from "./v1-03-migrate-authorization-s4.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -17,7 +18,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+  * and each reports the missing family adapter as a named input.
+  */
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+-  authorization: AUTHORIZATION_CASES,
++  authorization: [...AUTHORIZATION_CASES, ...V1_REVIEW_TERMS_CASES],
+   heldData: HELD_DATA_FAMILY_CASES,
+   resources: RESOURCE_CASES,
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+diff --git a/packages/conformance-suite/src/harness/standins/v1-03-migrate-authorization-s4.ts b/packages/conformance-suite/src/harness/standins/v1-03-migrate-authorization-s4.ts
+new file mode 100644
+index 00000000..b17bccc6
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/standins/v1-03-migrate-authorization-s4.ts
+@@ -0,0 +1,36 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { createAuthorizationStandIn } from "./authorization.ts";
++
++export function reviewTermsFixture(fault?: "review-purpose" | "grant-retention") {
++  const family = createAuthorizationStandIn();
++  const { review } = family;
++  if (fault === "review-purpose" && review) {
++    return {
++      ...family,
++      async review(...args: Parameters<typeof review>) {
++        const result = await review(...args);
++        return result?.shown
++          ? { ...result, shown: { ...result.shown, purposeDescription: "Unrelated fixture purpose" } }
++          : result;
++      },
++    };
++  }
++  if (fault !== "grant-retention") {
++    return family;
++  }
++  return {
++    ...family,
++    async request(req: Request) {
++      const response = await family.request(req);
++      if (!new URL(req.url).pathname.endsWith("/token") || response.status !== 200) {
++        return response;
++      }
++      const body = (await response.json()) as { authorization_details: [{ grant: { retention?: unknown } }] };
++      const { grant } = body.authorization_details[0];
++      grant.retention = undefined;
++      return Response.json(body);
++    },
++  };
++}
+diff --git a/packages/conformance-suite/src/tests/v1-03-migrate-authorization-s4.ts b/packages/conformance-suite/src/tests/v1-03-migrate-authorization-s4.ts
+new file mode 100644
+index 00000000..e598cead
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/v1-03-migrate-authorization-s4.ts
+@@ -0,0 +1,78 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { isDeepStrictEqual } from "node:util";
++import type { FamilyCase } from "../harness/runner.ts";
++import type { AssertionOutcome } from "../report/result.ts";
++import { requirementRecords } from "../requirements/records/index.ts";
++import { stage } from "./authorization-family-grants.ts";
++import { observed, record, selection, text } from "./authorization-family-support.ts";
++import { PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
++
++const missing = (missingInput: string): AssertionOutcome => ({ outcome: "not-verified", missingInput });
++const purposeFound = (code: unknown, description: unknown) =>
++  code === PURPOSE_CODE && description === PURPOSE_DESCRIPTION;
++const purpose = (surface: string, matches: boolean) =>
++  observed(
++    surface,
++    matches,
++    "The requested purpose was present and unchanged.",
++    "The purpose was missing or different."
++  );
++const retention = (surface: string, value: unknown) =>
++  observed(
++    surface,
++    isDeepStrictEqual(value, RETENTION),
++    "The specified retention was present and unchanged.",
++    "The specified retention was missing or different."
++  );
++
++export const V1_REVIEW_TERMS_CASES: readonly FamilyCase<"authorization">[] = [
++  {
++    caseId: "6.16-9/authorization-family-purpose-and-retention-surfaces",
++    family: "authorization",
++    requirements: requirementRecords(["6.16-9", "6.16-10", "6.16-11", "6.16-12"]),
++    verdict: "per-record",
++    async run(family) {
++      const pending = await stage(
++        family,
++        selection({ purpose_description: PURPOSE_DESCRIPTION, retention: RETENTION })
++      );
++      const review = pending.review.shown;
++      const byRecord = {
++        "6.16-9": review
++          ? purpose("Captured final owner review", purposeFound(review.purposeCode, review.purposeDescription))
++          : missing("Captured final owner review"),
++        "6.16-10": missing("Decoded issued grant for the ordinary fixture approval"),
++        "6.16-11": review
++          ? retention("Captured final owner review", review.retention)
++          : missing("Captured final owner review"),
++        "6.16-12": missing("Decoded issued grant for the ordinary fixture approval"),
++      };
++      try {
++        const { code } = await pending.finish();
++        const reply = code ? await pending.client.redeem(code) : undefined;
++        if (reply?.status !== 200) {
++          return { byRecord };
++        }
++        const body = record(await reply.json());
++        const details = body.authorization_details;
++        if (!(text(body.access_token) && Array.isArray(details)) || details.length !== 1) {
++          return { byRecord };
++        }
++        const grant = record(record(details[0]).grant);
++        if (!(text(grant.grant_id) && Array.isArray(grant.streams))) {
++          return { byRecord };
++        }
++        byRecord["6.16-10"] = purpose(
++          "Decoded issued grant",
++          purposeFound(grant.purpose_code, grant.purpose_description)
++        );
++        byRecord["6.16-12"] = retention("Decoded issued grant", grant.retention);
++      } catch {
++        // Missing issuance evidence does not negate a captured owner review.
++      }
++      return { byRecord };
++    },
++  },
++];
+diff --git a/packages/conformance-suite/test/v1-03-migrate-authorization-s4.test.ts b/packages/conformance-suite/test/v1-03-migrate-authorization-s4.test.ts
+new file mode 100644
+index 00000000..d7a11a02
+--- /dev/null
++++ b/packages/conformance-suite/test/v1-03-migrate-authorization-s4.test.ts
+@@ -0,0 +1,24 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { reviewTermsFixture } from "../src/harness/standins/v1-03-migrate-authorization-s4.ts";
++import { V1_REVIEW_TERMS_CASES } from "../src/tests/v1-03-migrate-authorization-s4.ts";
++
++for (const [fault, want] of [
++  [undefined, ["pass", "pass", "pass", "pass"]],
++  ["review-purpose", ["fail", "pass", "pass", "pass"]],
++  ["grant-retention", ["pass", "pass", "pass", "fail"]],
++] as const) {
++  test(`review and issued terms decide independently: ${fault ?? "ordinary"}`, async () => {
++    const [entry] = V1_REVIEW_TERMS_CASES;
++    assert.ok(entry);
++    const results = await runFamilyAssertions(entry, { families: { authorization: reviewTermsFixture(fault) } });
++    assert.deepEqual(
++      results.map(({ outcome }) => outcome),
++      [...want]
++    );
++  });
++}

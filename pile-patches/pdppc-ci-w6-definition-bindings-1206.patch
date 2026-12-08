@@ -1,0 +1,144 @@
+diff --git a/packages/conformance-suite/src/tests/client-read-decisions.ts b/packages/conformance-suite/src/tests/client-read-decisions.ts
+index f06aaf8c..afa3c360 100644
+--- a/packages/conformance-suite/src/tests/client-read-decisions.ts
++++ b/packages/conformance-suite/src/tests/client-read-decisions.ts
+@@ -11,6 +11,7 @@ import { isDeepStrictEqual } from "node:util";
+ import type { ClientEvidenceItem } from "../harness/client-record-reader.ts";
+ import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+ import { fail, pass, unverified } from "../harness/runner.ts";
++import { evidenceReadbackPass } from "./client-evidence-readback.ts";
+ import type { ReadSession } from "./client-records.ts";
+ import {
+   controlOutcome,
+@@ -166,7 +167,11 @@ async function provenanceVariantVerdict(
+         "The record carrying the unverifiable evidence did not reach the caller, so no conclusion was observed.";
+     }
+   }
+-  return unresolved === undefined ? pass() : unverified(unresolved);
++  return unresolved === undefined
++    ? evidenceReadbackPass(
++        `Authenticated reads returned the record for ${variants.length} unverifiable evidence variants; the caller returned zero provenance claims for each.`
++      )
++    : unverified(unresolved);
+ }
+ 
+ /** A self-asserted verification marker fails when a read exposes it as accepted; missing readback stays unresolved. */
+@@ -192,7 +197,11 @@ async function verifiedVariantVerdict(
+       unresolved ??= "The record carrying the asserted item did not reach the caller, so no decision was observed.";
+     }
+   }
+-  return unresolved === undefined ? pass() : unverified(unresolved);
++  return unresolved === undefined
++    ? evidenceReadbackPass(
++        `Authenticated reads returned the record for ${variants.length} self-marked evidence variants; the caller returned zero verified claims for each.`
++      )
++    : unverified(unresolved);
+ }
+ 
+ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
+@@ -310,7 +319,9 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
+         const retrieved = session.fixture.requestLog().some((r) => r.path.startsWith(EVIDENCE_PATH_PREFIX));
+         return retrieved
+           ? fail("The application retrieved an evidence URI that no profile it supports defines for retrieval.")
+-          : pass();
++          : evidenceReadbackPass(
++              "The caller received the fixture record with an unknown-profile URI, and the fixture logged no request to its evidence endpoint."
++            );
+       }),
+   },
+ ];
+diff --git a/packages/conformance-suite/src/tests/client-records.ts b/packages/conformance-suite/src/tests/client-records.ts
+index 1b6107de..a858792b 100644
+--- a/packages/conformance-suite/src/tests/client-records.ts
++++ b/packages/conformance-suite/src/tests/client-records.ts
+@@ -13,6 +13,7 @@ import type {
+ } from "../harness/client-record-reader.ts";
+ import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+ import { fail, pass, unverified } from "../harness/runner.ts";
++import { evidenceReadbackPass } from "./client-evidence-readback.ts";
+ import { surfacesPeerOutcome } from "./client-observation.ts";
+ 
+ export const STREAM = "fixture_stream";
+@@ -422,7 +423,9 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
+             );
+           }
+         }
+-        return pass();
++        return evidenceReadbackPass(
++          "The recognized-profile control yielded one verified claim. The caller observable readback for both the unknown type and the unknown role matched the absent-evidence control, with zero verified claims."
++        );
+       });
+     },
+   },
+diff --git a/packages/conformance-suite/src/tests/held-data-family-client.ts b/packages/conformance-suite/src/tests/held-data-family-client.ts
+index dfdcfa54..e3aa1800 100644
+--- a/packages/conformance-suite/src/tests/held-data-family-client.ts
++++ b/packages/conformance-suite/src/tests/held-data-family-client.ts
+@@ -8,11 +8,13 @@ import type { SyncRecord } from "../harness/client-adapter.ts";
+ import type { HeldDataFamily } from "../harness/families/held-data.ts";
+ import type { ConformanceCase, FamilyCase } from "../harness/runner.ts";
+ import { CLIENT_CASES } from "./client.ts";
++import { withEvidenceReadback } from "./client-evidence-readback.ts";
+ import { finishHeldDataScenario } from "./held-data.ts";
+ import { legacyFamilyCase, PEER_LOG } from "./held-data-family-legacy.ts";
+ import type { HeldDataLabel } from "./held-data-family-records.ts";
+ import { heldDataRecords } from "./held-data-family-records.ts";
+ 
++const EVIDENCE_READBACK = new Set<HeldDataLabel>(["CL-16b", "CL-16c", "CL-16d", "CL-16f"]);
+ const STREAM = "fixture_stream";
+ const legacy = (caseId: string): ConformanceCase => {
+   const found = CLIENT_CASES.find((candidate) => candidate.caseId === caseId);
+@@ -134,8 +136,11 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
+ };
+ 
+ export const HELD_DATA_CLIENT_CASES: readonly FamilyCase<"heldData">[] = [
+-  ...BINDINGS.map(([id, caseId, client]) =>
+-    legacyFamilyCase({ client, legacy: legacy(caseId), requirements: heldDataRecords(id) })
+-  ),
++  ...BINDINGS.map(([id, caseId, client]) => {
++    const bound = legacyFamilyCase({ client, legacy: legacy(caseId), requirements: heldDataRecords(id) });
++    return EVIDENCE_READBACK.has(id) && bound.requirements.length === 1
++      ? { ...bound, run: (family: HeldDataFamily) => withEvidenceReadback(() => bound.run(family)) }
++      : bound;
++  }),
+   ordinaryReadReplaces,
+ ];
+diff --git a/packages/conformance-suite/src/tests/client-evidence-readback.ts b/packages/conformance-suite/src/tests/client-evidence-readback.ts
+new file mode 100644
+index 00000000..6cb36b2b
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/client-evidence-readback.ts
+@@ -0,0 +1,33 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { AsyncLocalStorage } from "node:async_hooks";
++import type { PerRecordOutcomes } from "../harness/runner.ts";
++import { pass } from "../harness/runner.ts";
++import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
++
++const capture = new AsyncLocalStorage<AssertionEvidence[]>();
++
++/** Record the caller's decision, not an invented HTTP exchange. */
++export function evidenceReadbackPass(observation: string) {
++  capture
++    .getStore()
++    ?.push({ source: "Authenticated fixture reads and caller-visible evidence decisions", observation });
++  return pass();
++}
++
++export function withEvidenceReadback(
++  run: () => Promise<AssertionOutcome | PerRecordOutcomes>
++): Promise<AssertionOutcome | PerRecordOutcomes> {
++  const evidence: AssertionEvidence[] = [];
++  return capture.run(evidence, async (): Promise<AssertionOutcome | PerRecordOutcomes> => {
++    const result = await run();
++    const [first, ...rest] = evidence;
++    return first &&
++      "outcome" in result &&
++      result.outcome === "not-verified" &&
++      result.missingInput.startsWith("Observed evidence supporting: ")
++      ? { outcome: "pass", evidence: [first, ...rest] }
++      : result;
++  });
++}

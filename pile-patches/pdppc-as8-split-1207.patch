@@ -1,0 +1,421 @@
+diff --git a/packages/conformance-suite/src/report/requirements.ts b/packages/conformance-suite/src/report/requirements.ts
+index 7bdc04ea..6b447701 100644
+--- a/packages/conformance-suite/src/report/requirements.ts
++++ b/packages/conformance-suite/src/report/requirements.ts
+@@ -177,42 +177,6 @@ interface ClauseAssessment extends ClauseRollUp {
+ const RESULT_PRECEDENCE: readonly ClauseResult[] = ["fail", "not-verified", "advisory", "pass", "not-applicable"];
+ 
+ type CaseFinding = Pick<CaseResult, "detail" | "evidence" | "httpStatuses" | "observation" | "outcome">;
+-type CapturedExchange = NonNullable<CaseFinding["evidence"]>[number];
+-
+-function observedActive(exchange: CapturedExchange | undefined, expected: boolean): boolean {
+-  if (exchange?.response?.status !== 200) {
+-    return false;
+-  }
+-  try {
+-    const body: unknown = JSON.parse(exchange.response.body);
+-    return typeof body === "object" && body !== null && "active" in body && body.active === expected;
+-  } catch {
+-    return false;
+-  }
+-}
+-
+-function clauseCaseOutcome(
+-  clause: ClauseEntry,
+-  { caseId, outcome }: ClauseCaseEntry,
+-  finding: CaseFinding | undefined
+-): ClauseCaseOutcome {
+-  // AS-8 keeps the RFC SHOULD advisory as a case outcome. Credit its separate
+-  // Core MUST only when the report still has the case's two ordered observations.
+-  if (clause.clauseId !== "10.8-12" || caseId !== "AS-8/revoked-token-introspects-inactive" || outcome !== "advisory") {
+-    return outcome;
+-  }
+-  const [before, after] = finding?.evidence ?? [];
+-  const request = before?.request;
+-  return request?.url &&
+-    request.method &&
+-    after?.request?.url === request.url &&
+-    after.request.method === request.method &&
+-    observedActive(before, true) &&
+-    observedActive(after, false)
+-    ? "pass"
+-    : "not-verified";
+-}
+-
+ export function caseRole(caseId: string): Role | undefined {
+   const scope = caseId.split("/")[0] ?? "";
+   const roles = clauseById(scope)?.role.filter(isCoreRole);
+@@ -294,7 +258,7 @@ export function assessClause(
+       return caseBinding === role || (caseBinding === undefined && unresolved);
+     });
+     const executable = rollUpClauseResult({
+-      caseOutcomes: roleCases.map((entry) => clauseCaseOutcome(clause, entry, results.get(entry.caseId))),
++      caseOutcomes: roleCases.map(({ outcome }) => outcome),
+       level: clause.level,
+       observable: clause.observable,
+       ...(gapNote ? { gapNote } : {}),
+diff --git a/packages/conformance-suite/src/tests/authorization-server.ts b/packages/conformance-suite/src/tests/authorization-server.ts
+index 26cc79a8..daa3e64f 100644
+--- a/packages/conformance-suite/src/tests/authorization-server.ts
++++ b/packages/conformance-suite/src/tests/authorization-server.ts
+@@ -25,7 +25,7 @@ import { grantSchemaViolations } from "../harness/grant-schema.ts";
+ import type { PdppResponse } from "../harness/http.ts";
+ import { isNonDecision, request } from "../harness/http.ts";
+ import type { ConformanceCase } from "../harness/runner.ts";
+-import { advisory, arrange, fail, pass } from "../harness/runner.ts";
++import { advisory, arrange, fail, pass, shareObservation } from "../harness/runner.ts";
+ import { unverified } from "./held-data.ts";
+ import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
+ import { reachedReview } from "./selection-validation.ts";
+@@ -220,6 +220,60 @@ export function normalizeGrant(grant: Record<string, unknown>): Record<string, u
+ 
+ const INTROSPECTION_BASIC = /^Basic\s+realm="introspection"$/iu;
+ 
++// Both cases use one grant, one revocation and the same observations per suite run.
++const observeRevokedIntrospection = shareObservation(async ({ adapter, streams }) => {
++  const [stream] = streams;
++  if (!stream) {
++    return unverified("The adapter seeded no streams.");
++  }
++  const grant = await adapter.issueGrant({
++    streams: [{ name: stream.name, fields: [...stream.fields] }],
++  });
++  if (!grant) {
++    return unverified("The target could not issue a grant for a seeded stream.");
++  }
++
++  // Establish that introspection reports this token active first; otherwise a
++  // later active:false proves nothing about revocation. Like AS-9, a
++  // co-located AS with no RFC 8414 metadata may still expose the same
++  // obligation through `coLocatedIntrospect` (Core Section 8's local
++  // equivalent), so try that before giving up on missing evidence.
++  const doIntrospect = (token: string) => introspectByAnyRoute(adapter, token);
++
++  const before = await arrange("introspection (prerequisite)", () => doIntrospect(grant.accessToken));
++  if (!before) {
++    return unverified(
++      "AS-8 applies to this target regardless of topology, but it publishes no RFC 8414 introspection_endpoint the suite can authenticate to (none, or one that refused the suite's credentials with 401/403) and the adapter names no known co-located equivalent, so this suite has no mechanism to observe revocation reflection here. Missing evidence, not an inapplicable requirement."
++    );
++  }
++  if (before.status !== 200 || (before.json as IntrospectionBody | undefined)?.active !== true) {
++    return unverified("Introspection did not report the fresh token as active, so revocation cannot be isolated.");
++  }
++
++  await adapter.revokeGrant(grant.grantId);
++
++  const after = await doIntrospect(grant.accessToken);
++  if (!after) {
++    return unverified(
++      "The adapter could not observe introspection after revocation; the token state remains unverified."
++    );
++  }
++  if (after.status !== 200) {
++    return fail(`Expected 200 from introspection after revocation, got ${after.status}.`, [
++      before.evidence,
++      after.evidence,
++    ]);
++  }
++  const body = after.json as IntrospectionBody | undefined;
++  if (body?.active !== false) {
++    return fail(
++      "Introspection still reports a revoked token as active. Section 9 item 8 requires revocation to be reflected immediately in introspection responses.",
++      [before.evidence, after.evidence]
++    );
++  }
++  return { body, evidence: [before.evidence, after.evidence] };
++});
++
+ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
+   // ---------------------------------------------------------------- AS-9 ---
+   // AS-9 is `applicability: "always"` (grant-bound tokens with PDPP extension
+@@ -321,95 +375,31 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
+     },
+   },
+ 
+-  // ---------------------------------------------------------------- AS-8 ---
+-  // Two normative levels, kept apart on purpose.
+-  //
+-  // The MUST: Core Section 9 AS item 8 requires revocation to be "reflected
+-  // immediately in introspection responses (`active: false`)". That is the whole
+-  // of what Core pins here, and failing it is a conformance failure.
+-  //
+-  // The SHOULD: RFC 7662 Section 2.2 says an authorization server "SHOULD NOT"
+-  // include extra information about an inactive token. Core does not restate or
+-  // strengthen that clause — no text in spec-core.md raises it to a MUST the way
+-  // Section 8 does for `error="invalid_token"`. So a target that returns
+-  // `active: false` while still echoing the subject or grant is CONFORMANT and is
+-  // reported `advisory`, not `fail`. Calling it a failed MUST would mean telling
+-  // an implementer their conforming server is non-conformant, on a clause the
+-  // specification never made binding.
+-  // AS-8 is `applicability: "always"`: Section 9 item 8's obligation to reflect
+-  // revocation immediately applies to every AS. Item 8's own text names
+-  // "introspection responses" as the mechanism, but unlike item 18 ("For a
+-  // separated AS and RS...") it carries no topology qualifier, and Core Section
+-  // 8 lets a co-located AS satisfy the same obligation through a local
+-  // equivalent. So a missing introspection endpoint here is missing evidence
+-  // (Not verified), not grounds to mark the requirement inapplicable.
++  // The Core MUST and the RFC recommendation contribute separate case outcomes.
+   {
+     caseId: "AS-8/revoked-token-introspects-inactive",
+     requirementId: "AS-8",
+-    assertion:
+-      "After revocation, introspection reports active false (MUST); extra disclosure on the inactive response is reported as advisory (RFC 7662 SHOULD NOT).",
+-    async run({ adapter, streams }) {
+-      const [stream] = streams;
+-      if (!stream) {
+-        return unverified("The adapter seeded no streams.");
+-      }
+-      const grant = await adapter.issueGrant({
+-        streams: [{ name: stream.name, fields: [...stream.fields] }],
+-      });
+-      if (!grant) {
+-        return unverified("The target could not issue a grant for a seeded stream.");
+-      }
+-
+-      // Establish that introspection reports this token active first; otherwise a
+-      // later active:false proves nothing about revocation. Like AS-9, a
+-      // co-located AS with no RFC 8414 metadata may still expose the same
+-      // obligation through `coLocatedIntrospect` (Core Section 8's local
+-      // equivalent), so try that before giving up on missing evidence.
+-      const doIntrospect = (token: string) => introspectByAnyRoute(adapter, token);
+-
+-      const before = await arrange("introspection (prerequisite)", () => doIntrospect(grant.accessToken));
+-      if (!before) {
+-        return unverified(
+-          "AS-8 applies to this target regardless of topology, but it publishes no RFC 8414 introspection_endpoint the suite can authenticate to (none, or one that refused the suite's credentials with 401/403) and the adapter names no known co-located equivalent, so this suite has no mechanism to observe revocation reflection here. Missing evidence, not an inapplicable requirement."
+-        );
+-      }
+-      if (before.status !== 200 || (before.json as IntrospectionBody | undefined)?.active !== true) {
+-        return unverified("Introspection did not report the fresh token as active, so revocation cannot be isolated.");
+-      }
+-
+-      await adapter.revokeGrant(grant.grantId);
+-
+-      const after = await doIntrospect(grant.accessToken);
+-      if (!after) {
+-        return unverified(
+-          "The adapter could not observe introspection after revocation; the token state remains unverified."
+-        );
+-      }
+-      if (after.status !== 200) {
+-        return fail(`Expected 200 from introspection after revocation, got ${after.status}.`, [
+-          before.evidence,
+-          after.evidence,
+-        ]);
+-      }
+-      const body = after.json as IntrospectionBody | undefined;
+-      if (body?.active !== false) {
+-        return fail(
+-          "Introspection still reports a revoked token as active. Section 9 item 8 requires revocation to be reflected immediately in introspection responses.",
+-          [before.evidence, after.evidence]
+-        );
++    assertion: "After revocation, introspection immediately reports active false.",
++    async run(context) {
++      const exchange = await observeRevokedIntrospection(context);
++      return "body" in exchange ? pass(exchange.evidence) : exchange;
++    },
++  },
++  {
++    caseId: "AS-8/inactive-introspection-withholds-token-details",
++    requirementId: "AS-8",
++    assertion: "An inactive introspection response withholds token details (RFC 7662 Section 2.2 SHOULD NOT).",
++    async run(context) {
++      const exchange = await observeRevokedIntrospection(context);
++      if (!("body" in exchange)) {
++        return unverified("The run did not observe an inactive response after revocation.");
+       }
+-      // The MUST is satisfied at this point: active is false. Anything below is
+-      // a recommendation, and is reported at that level.
+       const disclosed = (["subject_id", "client_id", "grant_id", "authorization_details"] as const).filter(
+-        (key) => body[key] !== undefined
++        (key) => exchange.body[key] !== undefined
+       );
+-      if (disclosed.length > 0) {
+-        return advisory(
+-          `Revocation is correctly reflected (active: false), which is what Core Section 9 AS item 8 requires. The inactive introspection response additionally disclosed ${disclosed.join(", ")}. RFC 7662 Section 2.2 says an authorization server SHOULD NOT include that information, and Core does not raise that clause to a MUST, so this is a recommendation rather than a conformance failure. A holder of a revoked token string can still learn whose it was and what it covered.`,
+-          [before.evidence, after.evidence]
+-        );
+-      }
+-      return pass([before.evidence, after.evidence]);
++      return disclosed.length > 0
++        ? advisory(`The inactive response included ${disclosed.join(", ")}. RFC 7662 Section 2.2 recommends withholding token details.`, exchange.evidence)
++        : pass(exchange.evidence);
+     },
+   },
+ 
+diff --git a/packages/conformance-suite/targets/reference-implementation.expected.json b/packages/conformance-suite/targets/reference-implementation.expected.json
+index c088b79a..2c83eaef 100644
+--- a/packages/conformance-suite/targets/reference-implementation.expected.json
++++ b/packages/conformance-suite/targets/reference-implementation.expected.json
+@@ -453,7 +453,8 @@
+     "AS-7/pre-registered-public-clients-carry-no-private-state": "pass",
+     "AS-7/requester-label-follows-authorized-sources": "not-verified",
+     "AS-7/reviewed-client-display-bindings-match-issued-links": "not-verified",
+-    "AS-8/revoked-token-introspects-inactive": "advisory",
++    "AS-8/inactive-introspection-withholds-token-details": "advisory",
++    "AS-8/revoked-token-introspects-inactive": "pass",
+     "AS-8/signed-token-status-inactive-after-revocation-before-expiry": "not-verified",
+     "AS-9/introspection-carries-pdpp-extensions": "pass",
+     "AS-9/separated-core-client-context-carries-approved-bindings": "not-verified",
+diff --git a/packages/conformance-suite/test/as8-revocation-advisory.test.ts b/packages/conformance-suite/test/as8-revocation-advisory.test.ts
+deleted file mode 100644
+index 774e78a7..00000000
+--- a/packages/conformance-suite/test/as8-revocation-advisory.test.ts
++++ /dev/null
+@@ -1,51 +0,0 @@
+-// Copyright The PDP-Connect Contributors
+-// SPDX-License-Identifier: Apache-2.0
+-
+-import assert from "node:assert/strict";
+-import { test } from "node:test";
+-
+-import { assessClause } from "../src/report/requirements.ts";
+-import type { CaseResult } from "../src/report/result.ts";
+-import { clauseById } from "../src/requirements/matrix.ts";
+-
+-const caseId = "AS-8/revoked-token-introspects-inactive";
+-const roles = new Set(["authorization-server"] as const);
+-const clause = clauseById("10.8-12");
+-assert.ok(clause);
+-
+-function reply(body: string, status = 200, url = "https://synthetic.invalid/introspect") {
+-  return { request: { method: "POST", url, headers: {} }, response: { status, headers: {}, body } };
+-}
+-
+-function finding(evidence?: CaseResult["evidence"], outcome: CaseResult["outcome"] = "advisory") {
+-  return {
+-    caseId,
+-    requirementId: "AS-8",
+-    assertion: "The revoked token becomes inactive immediately.",
+-    ...(evidence && { evidence }),
+-    outcome,
+-  } satisfies CaseResult;
+-}
+-
+-const active = reply('{"active":true}');
+-const inactive = reply('{"active":false,"client_id":"synthetic-public-client"}');
+-
+-test("AS-8 advisory credits only the MUST actually proved by the before-and-after exchange", () => {
+-  const assessment = assessClause(clause, new Map([[caseId, finding([active, inactive])]]), roles);
+-  assert.equal(assessment.result, "pass");
+-  assert.equal(assessment.applicableByRole[0]?.result, "pass");
+-  assert.equal(assessment.cases[0]?.outcome, "advisory", "the recommendation remains visible");
+-});
+-
+-test("AS-8 advisory without both decoded, same-route observations cannot pass", () => {
+-  for (const evidence of [
+-    undefined,
+-    [inactive],
+-    [active, reply("unparseable")],
+-    [active, reply('{"active":true}')],
+-    [active, reply('{"active":false}', 401)],
+-    [active, reply('{"active":false}', 200, "https://synthetic.invalid/unrelated")],
+-  ]) {
+-    assert.equal(assessClause(clause, new Map([[caseId, finding(evidence)]]), roles).result, "not-verified");
+-  }
+-});
+diff --git a/packages/conformance-suite/test/report-publication.test.ts b/packages/conformance-suite/test/report-publication.test.ts
+index 6d217b00..168b53f2 100644
+--- a/packages/conformance-suite/test/report-publication.test.ts
++++ b/packages/conformance-suite/test/report-publication.test.ts
+@@ -489,8 +489,8 @@ describe("the AS and RS baseline migrates the same way", () => {
+   );
+   const migrated = importLegacyAssessment(baseline, { id: "reference", version: "baseline", limits: [] });
+ 
+-  it("keeps all 421 cases with their tallies and an incomplete verdict", () => {
+-    assert.equal(migrated.rows.length, 421);
++  it("keeps all 422 cases with their tallies and an incomplete verdict", () => {
++    assert.equal(migrated.rows.length, 422);
+     assert.deepEqual(
+       migrated.rows.map(({ caseId }) => caseId).sort(byCodeUnit),
+       Object.keys(baseline.cases).sort(byCodeUnit)
+@@ -498,7 +498,7 @@ describe("the AS and RS baseline migrates the same way", () => {
+     assert.doesNotThrow(() => assertNoDrops(Object.keys(baseline.cases), migrated));
+     assert.ok(migrated.rows.every(({ subject }) => subject === "reference"));
+     assert.deepEqual(migrated.legacyTallies, {
+-      pass: 15,
++      pass: 16,
+       fail: 10,
+       advisory: 1,
+       skip: 0,
+diff --git a/packages/conformance-suite/test/as8-revocation-levels.test.ts b/packages/conformance-suite/test/as8-revocation-levels.test.ts
+new file mode 100644
+index 00000000..b9d97a9b
+--- /dev/null
++++ b/packages/conformance-suite/test/as8-revocation-levels.test.ts
+@@ -0,0 +1,75 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
++import type { PdppResponse } from "../src/harness/http.ts";
++import { makeContext, runCases } from "../src/harness/runner.ts";
++import { assessClause } from "../src/report/requirements.ts";
++import { clauseById } from "../src/requirements/matrix.ts";
++import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
++
++const mustId = "AS-8/revoked-token-introspects-inactive";
++const advisoryId = "AS-8/inactive-introspection-withholds-token-details";
++
++function response(json: unknown): PdppResponse {
++  return {
++    body: new TextEncoder().encode(JSON.stringify(json)),
++    evidence: { request: { method: "POST", url: "https://synthetic.invalid/introspect", headers: {} },
++      response: { status: 200, headers: {}, body: "" } },
++    headers: new Headers(),
++    json,
++    status: 200,
++    text: JSON.stringify(json),
++  };
++}
++
++async function verdicts(after: PdppResponse | null) {
++  let issued = 0;
++  let revoked = 0;
++  let reads = 0;
++  const adapter = {
++    roles: ["authorization-server"],
++    issueGrant: async () => {
++      issued++;
++      return { accessToken: "synthetic-token", grantId: "synthetic-grant" };
++    },
++    revokeGrant: async () => { revoked++; },
++    coLocatedIntrospect: async () => {
++      reads++;
++      return revoked ? after : response({ active: true });
++    },
++  } as unknown as TargetAdapter;
++  const streams = [{ name: "fixture", fields: ["example"] }] as unknown as SeededStream[];
++  const cases = AUTHORIZATION_SERVER_CASES.filter(({ caseId }) => caseId === mustId || caseId === advisoryId);
++  const results = await runCases(cases, makeContext(adapter, streams));
++  return { results, byId: new Map(results.map(result => [result.caseId, result])), issued, revoked, reads };
++}
++
++test("AS-8 passes the Core MUST and separately reports the RFC advisory from the same observation", async () => {
++  const { byId, issued, revoked, reads } = await verdicts(response({ active: false, client_id: "fixture-client" }));
++  const must = byId.get(mustId);
++  const recommendation = byId.get(advisoryId);
++  assert.equal(must?.outcome, "pass");
++  assert.equal(recommendation?.outcome, "advisory");
++  assert.equal(must?.evidence?.length, 2);
++  assert.deepEqual(recommendation?.evidence, must?.evidence);
++  assert.deepEqual([issued, revoked, reads], [1, 1, 2]);
++  const clause = clauseById("10.8-12");
++  assert.ok(clause);
++  const assessment = assessClause(clause, byId, new Set(["authorization-server"]));
++  assert.equal(assessment.result, "pass");
++  assert.deepEqual(assessment.cases.map(({ caseId }) => caseId), [mustId]);
++});
++
++test("the RFC recommendation can pass but cannot convert failed or missing revocation evidence", async () => {
++  for (const [after, outcomes] of [
++    [response({ active: false }), ["pass", "pass"]],
++    [response({ active: true }), ["fail", "not-verified"]],
++    [null, ["not-verified", "not-verified"]],
++  ] as const) {
++    const { results } = await verdicts(after);
++    assert.deepEqual(results.map(({ outcome }) => outcome), outcomes);
++  }
++});

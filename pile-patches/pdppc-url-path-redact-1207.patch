@@ -1,0 +1,99 @@
+diff --git a/packages/conformance-suite/src/harness/http.ts b/packages/conformance-suite/src/harness/http.ts
+index 0bff7a81..08933599 100644
+--- a/packages/conformance-suite/src/harness/http.ts
++++ b/packages/conformance-suite/src/harness/http.ts
+@@ -55,12 +55,45 @@ function credentialEvidenceName(key: string): boolean {
+ 
+ const REDIRECT_SIGNATURE = /^(?:sig|signature|(?:x-amz|x-goog)-signature)$/iu;
+ 
++const OPAQUE_PATH_VALUE = /^[A-Za-z0-9_~+=-]{24,}$/u;
++const ROUTE_WORDS = /^[a-z]+(?:[-_][a-z]+)+$/u;
++
++function opaquePathValue(value: string): boolean {
++  if (!OPAQUE_PATH_VALUE.test(value) || ROUTE_WORDS.test(value)) return false;
++  const counts = new Map<string, number>();
++  for (const character of value) counts.set(character, (counts.get(character) ?? 0) + 1);
++  let entropy = 0;
++  for (const count of counts.values()) {
++    const frequency = count / value.length;
++    entropy -= frequency * Math.log2(frequency);
++  }
++  return entropy >= 3.7;
++}
++
++function redactPathSegment(segment: string): string {
++  let decoded = segment;
++  try {
++    decoded = decodeURIComponent(segment);
++  } catch {
++    // Invalid percent/UTF-8 encoding is still possible in captured URLs.
++    decoded = segment.replace(/%([0-7][0-9a-f])/giu, (_match, hex: string) =>
++      String.fromCharCode(Number.parseInt(hex, 16))
++    );
++  }
++  // A percent-encoded delimiter can be part of a value, never a pathname split.
++  return decoded.search(JWT_SECRET) >= 0 || decoded.search(HTTP_AUTH_SECRET) >= 0 || opaquePathValue(decoded)
++    ? encodeURIComponent(REDACTED)
++    : segment;
++}
++
++
+ function redactUrl(url: URL): string {
+   if (url.protocol !== "http:" && url.protocol !== "https:") {
+     return REDACTED;
+   }
+   const safe = new URL(url);
+   safe.hash = ""; // Fragments are not HTTP evidence and may carry credential material.
++  safe.pathname = safe.pathname.split("/").map(redactPathSegment).join("/");
+   for (const key of new Set(safe.searchParams.keys())) {
+     if (credentialEvidenceName(key) || REDIRECT_SIGNATURE.test(key)) {
+       safe.searchParams.set(key, REDACTED);
+diff --git a/packages/conformance-suite/test/http-path-evidence-redaction.test.ts b/packages/conformance-suite/test/http-path-evidence-redaction.test.ts
+new file mode 100644
+index 00000000..f270bbb1
+--- /dev/null
++++ b/packages/conformance-suite/test/http-path-evidence-redaction.test.ts
+@@ -0,0 +1,43 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { request } from "../src/harness/http.ts";
++
++const BASE = "https://example.invalid";
++const PLACEHOLDER = "%3Credacted%3E";
++
++test("captured Location hides a synthetic JWT-shaped path segment", async (t) => {
++  const fixture = ["eyJhbGciOiJub25lIn0", "eyJzdWIiOiJmaXh0dXJlIn0", "fixture"].join(".");
++  t.mock.method(globalThis, "fetch", async () =>
++    new Response(null, { status: 302, headers: { Location: "/reset/" + fixture } })
++  );
++  const result = await request(BASE, "/oauth/token");
++  assert.equal(result.evidence.response.headers.location, BASE + "/reset/" + PLACEHOLDER);
++  assert.equal(result.headers.get("location"), "/reset/" + fixture, "wire response is unchanged");
++});
++
++test("captured request hides a synthetic opaque path value without changing the wire request", async (t) => {
++  const fixture = "Q8jv2KPa1Zt6Rm4Nx9Fh3Yw7Cg5Ds0";
++  const path = "/claim/" + fixture;
++  let sent: string | undefined;
++  t.mock.method(globalThis, "fetch", async (url: URL) => {
++    sent = url.pathname;
++    return new Response(null, { status: 204 });
++  });
++  const result = await request(BASE, path);
++  assert.equal(sent, path);
++  assert.equal(result.evidence.request.url, BASE + "/claim/" + PLACEHOLDER);
++});
++
++test("captured URL hides a synthetic bearer-shaped segment and preserves ordinary route names", async (t) => {
++  t.mock.method(globalThis, "fetch", async () =>
++    new Response(null, { status: 302, headers: { Location: "/credential/Bearer%20fixture123456789" } })
++  );
++  for (const path of ["/oauth/token", "/v1/streams/x/records", "/v1/streams/ordinary-hyphenated-stream-name/records"]) {
++    const result = await request(BASE, path);
++    assert.equal(result.evidence.request.url, BASE + path);
++    assert.equal(result.evidence.response.headers.location, BASE + "/credential/" + PLACEHOLDER);
++  }
++});

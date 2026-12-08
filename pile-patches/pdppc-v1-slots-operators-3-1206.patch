@@ -1,0 +1,251 @@
+diff --git a/docs/reference/conformance-normative-matrix.md b/docs/reference/conformance-normative-matrix.md
+index fde0c16e..9cee9973 100644
+--- a/docs/reference/conformance-normative-matrix.md
++++ b/docs/reference/conformance-normative-matrix.md
+@@ -84,9 +84,9 @@ above the clause total.
+ 
+ | Observable | Clauses |
+ | --- | --- |
+-| black-box-http | 387 |
++| black-box-http | 386 |
+ | adapter-observed | 156 |
+-| review-only | 85 |
++| review-only | 86 |
+ | declaration-static | 23 |
+ | client-capture | 122 |
+ | artifact-static | 2 |
+@@ -408,7 +408,7 @@ For Core `data-access` details, if it offers client-initiated revocation, ends g
+ | --- | --- | --- | --- | --- | --- | --- |
+ | `7.15-3` | 1569 | SHOULD | client-capture | — | — | — |
+ | `7.18-30` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt`<br>`AS-25/P4-family-delete-without-owner-receipt-date`<br>`AS-39/D5-conveyed-delete-without-receipt-date` | — | — |
+-| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | — | — |
++| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors`<br>`AS-39/advertises-valid-lifecycle-endpoint` | — | — |
+ | `10.8-1` | 2777 | MUST | black-box-http | `AS-25/P5-family-refresh-without-disposition`<br>`AS-25/P4-current-family-token-records-owner-delete`<br>`AS-25/P4-superseded-refresh-public-authentication`<br>`AS-25/P4-superseded-refresh-confidential-authentication` | Current and superseded refresh tokens are exercised over one grant. Other access tokens, multi-grant refresh families and scope variants remain unverified. | [revocation-scope](#revocation-scope) |
+ | `10.8-2` | 2777 | MUST | black-box-http | `AS-25/P5-family-access-without-disposition`<br>`AS-25/P5-standalone-access-without-disposition` | — | — |
+ | `10.8-3` | 2777 | MUST | black-box-http | `AS-25/P5-family-access-without-disposition`<br>`AS-25/P5-standalone-access-without-disposition` | — | — |
+@@ -530,7 +530,7 @@ Resolves each request as Request resolution defines before final approval. Treat
+ | `6.16-4` | 1276 | MUST | black-box-http | `AS-45/owner-narrowing-does-not-accept-new-recipient-terms` | Exercises a proposed retention change for which the recipient supplies no acceptance. Repeat for a purpose change, capability-only advertisement, standing terms, and successful acceptance before revised review. | [recipient-authority](#recipient-authority) |
+ | `6.16-5` | 1276 | MUST | black-box-http | `AS-45/owner-narrowing-does-not-accept-new-recipient-terms` | Exercises a proposed retention change for which the recipient supplies no acceptance. Repeat for a purpose change, capability-only advertisement, standing terms, and successful acceptance before revised review. | [recipient-authority](#recipient-authority) |
+ | `6.16-6` | 1278 | MUST | adapter-observed | `AS-45/unrepresented-owner-condition-is-not-a-core-term` | Observes refusal or the Core constraints rendered for one synthetic owner condition. Other conditions and representations remain unobserved. | [recipient-authority](#recipient-authority) |
+-| `6.16-7` | 1278 | MUST | review-only | — | For each supported companion that adds recipient terms, trace a synthetic term from its documented representation through recipient acceptance, final review, and the resulting grant or evidence. | [recipient-companion-terms](#recipient-companion-terms) |
++| `6.16-7` | 1278 | MUST | review-only | Signed statement slot (not a pass): `6.16-7` | For each supported companion that adds recipient terms, trace a synthetic term from its documented representation through recipient acceptance, final review, and the resulting grant or evidence. | [recipient-companion-terms](#recipient-companion-terms) |
+ | `6.16-8` | 1280 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum` | Checks continuous access on data narrowing. Repeat with single_use and the same client, policy and data changes. | [recipient-authority](#recipient-authority) |
+ | `6.16-9` | 1282 | MUST | adapter-observed | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | The mapped case reads the actual final review for a synthetic explicit purpose. Exercise a resolved standing purpose and the Appendix A presentation path separately. | [recipient-reviewed-terms](#recipient-reviewed-terms) |
+ | `6.16-10` | 1282 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum` | — | — |
+@@ -641,7 +641,7 @@ Its operator does not use owner data held in the AS role for AI training, except
+ 
+ | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
+ | --- | --- | --- | --- | --- | --- | --- |
+-| `6.9-6` | 1164 | MUST | review-only | — | An operator's own use of the data it holds in its AS or RS role is an attestation. No request, adapter fixture or client capture can show that no training job reads that data, so the suite offers no case and never reports a pass. Reproduce the review with the operator-training-use procedure: inventory training jobs and their inputs, trace a seeded synthetic dataset, and compare each use with a training grant issued to the operator as a client. | [training-operator-use](#training-operator-use) |
++| `6.9-6` | 1164 | MUST | review-only | Signed statement slot (not a pass): `6.9-6`<br>Signed statement slot (not a pass): `6.9-6-rs` | An operator's own use of the data it holds in its AS or RS role is an attestation. No request, adapter fixture or client capture can show that no training job reads that data, so the suite offers no case and never reports a pass. Reproduce the review with the operator-training-use procedure: inventory training jobs and their inputs, trace a seeded synthetic dataset, and compare each use with a training grant issued to the operator as a client. | [training-operator-use](#training-operator-use) |
+ 
+ ### AS-39 (authorization-server, MUST)
+ 
+@@ -651,7 +651,7 @@ Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endp
+ | --- | --- | --- | --- | --- | --- | --- |
+ | `7.18-30` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt`<br>`AS-25/P4-family-delete-without-owner-receipt-date`<br>`AS-39/D5-conveyed-delete-without-receipt-date` | — | — |
+ | `7.21-1` | 1688 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | One public-client query and write refusal are exercised. Other authentication modes and operation shapes remain unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
+-| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | — | — |
++| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors`<br>`AS-39/advertises-valid-lifecycle-endpoint` | — | — |
+ | `7.21-3` | 1698 | MUST | client-capture | `CL-21/observed-client-names-grants-as-lifecycle-requires` | The client's own capture of public-client lifecycle requests is checked for one grant_id. A client that sent none stays unverified. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
+ | `7.21-4` | 1709 | MUST | black-box-http | `CL-21/observed-client-names-grants-as-lifecycle-requires` | Corrected to the client role: the clause states what a write names, and the AS's refusal of a malformed request is 7.21-5. Only writes the client captured are judged. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
+ | `7.21-5` | 1709 | MUST | black-box-http | `AS-39/D2d-observed-malformed-requests-are-rejected-with-invalid-request` | Refusals recorded for a malformed request, a missing grant_id, instruction_id, reported_at or retained_until, an unknown report, disposition or token_type_hint value, and a request carrying both report and pdpp_disposition must each be HTTP 400 invalid_request. A missing token is not judged. The 7.21-25 date checks stay with their own case. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
+@@ -851,7 +851,7 @@ Shows in final owner review what happens to held data after the grant ends, as R
+ | `6.16-4` | 1276 | MUST | black-box-http | `AS-45/owner-narrowing-does-not-accept-new-recipient-terms` | Exercises a proposed retention change for which the recipient supplies no acceptance. Repeat for a purpose change, capability-only advertisement, standing terms, and successful acceptance before revised review. | [recipient-authority](#recipient-authority) |
+ | `6.16-5` | 1276 | MUST | black-box-http | `AS-45/owner-narrowing-does-not-accept-new-recipient-terms` | Exercises a proposed retention change for which the recipient supplies no acceptance. Repeat for a purpose change, capability-only advertisement, standing terms, and successful acceptance before revised review. | [recipient-authority](#recipient-authority) |
+ | `6.16-6` | 1278 | MUST | adapter-observed | `AS-45/unrepresented-owner-condition-is-not-a-core-term` | Observes refusal or the Core constraints rendered for one synthetic owner condition. Other conditions and representations remain unobserved. | [recipient-authority](#recipient-authority) |
+-| `6.16-7` | 1278 | MUST | review-only | — | For each supported companion that adds recipient terms, trace a synthetic term from its documented representation through recipient acceptance, final review, and the resulting grant or evidence. | [recipient-companion-terms](#recipient-companion-terms) |
++| `6.16-7` | 1278 | MUST | review-only | Signed statement slot (not a pass): `6.16-7` | For each supported companion that adds recipient terms, trace a synthetic term from its documented representation through recipient acceptance, final review, and the resulting grant or evidence. | [recipient-companion-terms](#recipient-companion-terms) |
+ | `6.16-8` | 1280 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum` | Checks continuous access on data narrowing. Repeat with single_use and the same client, policy and data changes. | [recipient-authority](#recipient-authority) |
+ | `6.16-9` | 1282 | MUST | adapter-observed | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | The mapped case reads the actual final review for a synthetic explicit purpose. Exercise a resolved standing purpose and the Appendix A presentation path separately. | [recipient-reviewed-terms](#recipient-reviewed-terms) |
+ | `6.16-10` | 1282 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum` | — | — |
+@@ -1167,7 +1167,7 @@ Implements API versioning: supports the exact `0.1` contract, selects it for an
+ | `8.17-20` | 2494 | MUST | black-box-http | `RS-11/reusable-versioned-representations-vary-by-contract` | Checks a reusable read with independently established cache policy and two confirmed version-dependent representations. Other cache routes, intermediaries and variants remain unobserved. | [http-version-cache](#http-version-cache) |
+ | `8.17-21` | 2494 | MUST | client-capture | `RS-11/authorized-browser-preflight-and-read-permit-version` | Checks one independently approved loopback browser origin and credential policy using ordinary OPTIONS and Core GET. Other origin policies and browser runtime behavior require deployment evidence. | [http-version-cors](#http-version-cors) |
+ | `8.17-22` | 2498 | MUST | black-box-http | `RS-11/incompatible-list-format-keeps-its-own-http-version` | Compares distinctly versioned list representations. Other incompatible operations and deployment contracts require equivalent captures. | [independent-versions](#independent-versions) |
+-| `8.17-23` | 2498 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [profile-core-compatibility](#profile-core-compatibility) |
++| `8.17-23` | 2498 | MUST | review-only | Signed statement slot (not a pass): `8.17-23` | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [profile-core-compatibility](#profile-core-compatibility) |
+ 
+ ### RS-12 (resource-server, MUST)
+ 
+@@ -1355,7 +1355,7 @@ Never treats `processing_permissions` or a processing credential as read authori
+ 
+ | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
+ | --- | --- | --- | --- | --- | --- | --- |
+-| `6.9-6` | 1164 | MUST | review-only | — | An operator's own use of the data it holds in its AS or RS role is an attestation. No request, adapter fixture or client capture can show that no training job reads that data, so the suite offers no case and never reports a pass. Reproduce the review with the operator-training-use procedure: inventory training jobs and their inputs, trace a seeded synthetic dataset, and compare each use with a training grant issued to the operator as a client. | [training-operator-use](#training-operator-use) |
++| `6.9-6` | 1164 | MUST | review-only | Signed statement slot (not a pass): `6.9-6`<br>Signed statement slot (not a pass): `6.9-6-rs` | An operator's own use of the data it holds in its AS or RS role is an attestation. No request, adapter fixture or client capture can show that no training job reads that data, so the suite offers no case and never reports a pass. Reproduce the review with the operator-training-use procedure: inventory training jobs and their inputs, trace a seeded synthetic dataset, and compare each use with a training grant issued to the operator as a client. | [training-operator-use](#training-operator-use) |
+ 
+ ### RS-30 (resource-server, MUST)
+ 
+@@ -1552,7 +1552,7 @@ Trains on PDPP inputs only when every contributing PDPP input has covering train
+ | `6.9-3` | 1164 | MUST | client-capture | `CL-17/training-contributing-inputs` | Requires a registered, advertised defining profile and version with observed artifacts from the tested role. | — |
+ | `6.9-4` | 1164 | MUST | adapter-observed | `CL-17/training-contributing-inputs`<br>`CL-17/legacy-purpose-confers-no-training-authority` | The inert sink exercises a synthetic input held under a legacy purpose alone. Coverage and authority under a registered profile and any other training path need separate evidence. | [training-input-scope](#training-input-scope) |
+ | `6.9-5` | 1164 | MUST | client-capture | — | Pending evidence procedure: training-recipient-restriction. | [training-recipient-restriction](#training-recipient-restriction) |
+-| `6.9-6` | 1164 | MUST | review-only | — | An operator's own use of the data it holds in its AS or RS role is an attestation. No request, adapter fixture or client capture can show that no training job reads that data, so the suite offers no case and never reports a pass. Reproduce the review with the operator-training-use procedure: inventory training jobs and their inputs, trace a seeded synthetic dataset, and compare each use with a training grant issued to the operator as a client. | [training-operator-use](#training-operator-use) |
++| `6.9-6` | 1164 | MUST | review-only | Signed statement slot (not a pass): `6.9-6`<br>Signed statement slot (not a pass): `6.9-6-rs` | An operator's own use of the data it holds in its AS or RS role is an attestation. No request, adapter fixture or client capture can show that no training job reads that data, so the suite offers no case and never reports a pass. Reproduce the review with the operator-training-use procedure: inventory training jobs and their inputs, trace a seeded synthetic dataset, and compare each use with a training grant issued to the operator as a client. | [training-operator-use](#training-operator-use) |
+ 
+ ### CL-18 (client, MUST)
+ 
+@@ -1970,9 +1970,9 @@ reports.
+ | `6.8-13` | 1150 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [processing-recipient-registration](#processing-recipient-registration) |
+ | `6.8-14` | 1150 | MUST | black-box-http | — | Pending evidence procedure: processing-recipient-registration. | [processing-recipient-registration](#processing-recipient-registration) |
+ | `6.8-15` | 1150 | MUST | black-box-http | — | Pending evidence procedure: processing-recipient-registration. | [processing-recipient-registration](#processing-recipient-registration) |
+-| `6.8-16` | 1150 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [processing-recipient-registration](#processing-recipient-registration) |
+-| `6.8-17` | 1150 | MUST | black-box-http | — | Pending evidence procedure: processing-recipient-registration. | [processing-recipient-registration](#processing-recipient-registration) |
+-| `6.8-18` | 1150 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. | [processing-recipient-registration](#processing-recipient-registration) |
++| `6.8-16` | 1150 | MUST | review-only | Signed statement slot (not a pass): `6.8-16` | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [processing-recipient-registration](#processing-recipient-registration) |
++| `6.8-17` | 1150 | MUST | review-only | Signed statement slot (not a pass): `6.8-17` | Pending evidence procedure: processing-recipient-registration. | [processing-recipient-registration](#processing-recipient-registration) |
++| `6.8-18` | 1150 | MUST | review-only | Signed statement slot (not a pass): `6.8-18` | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. | [processing-recipient-registration](#processing-recipient-registration) |
+ | `6.8-20` | 1154 | MUST | black-box-http | `AS-36/processing-approval` | Requires a registered, advertised defining profile and version with observed artifacts from the tested role. | — |
+ | `6.8-21` | 1154 | MUST | black-box-http | `AS-36/processing-approval` | Requires a registered, advertised defining profile and version with observed artifacts from the tested role. | — |
+ | `6.8-22` | 1154 | MUST | black-box-http | `AS-36/processing-approval` | Requires a registered, advertised defining profile and version with observed artifacts from the tested role. | — |
+@@ -1998,7 +1998,7 @@ reports.
+ | `6.15-15` | 1268 | MUST | client-capture | `6.15-15/job-sufficiency-depends-on-returned-records` | One job requires a returned title under an unchanged grant. Other application requirements remain unobserved. | [client-application-sufficiency](#client-application-sufficiency) |
+ | `6.16-21` | 1282 | MUST | adapter-observed | `AS-45/grant-carries-reviewed-expiry` | Checks a configured expiry on final review after narrowing the data time window. Other expiry policies and equivalent date wording need separate evidence. | [recipient-reviewed-terms](#recipient-reviewed-terms) |
+ | `7.0-2` | 1333 | MUST | black-box-http | `AS-24/core-request-allows-only-one-data-access-detail` | — | — |
+-| `7.0-3` | 1333 | MUST | review-only | — | For each supported companion that expands a detail, approve one permitted outcome and decline another. Compare each request identifier with its documented correlation in the recorded outcomes. | [companion-detail-correlation](#companion-detail-correlation) |
++| `7.0-3` | 1333 | MUST | review-only | Signed statement slot (not a pass): `7.0-3`<br>Signed statement slot (not a pass): `7.0-3b` | For each supported companion that expands a detail, approve one permitted outcome and decline another. Compare each request identifier with its documented correlation in the recorded outcomes. | [companion-detail-correlation](#companion-detail-correlation) |
+ | `7.2-3` | 1405 | MUST | black-box-http | `AS-51/staged-review-uses-retained-declaration`<br>`AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Checks a non-empty floor at initial issuance and an issuance after a declaration revision. A target that requires a fresh review on revision change still needs a capture of the fresh decision. | [reviewed-required-fields](#reviewed-required-fields) |
+ | `7.2-4` | 1405 | MUST | black-box-http | `AS-51/refresh-keeps-frozen-floor` | Compares the same synthetic Core grant at initial and refresh delivery after the declaration changes. Other later authorization results and companion bindings need an equivalent capture. | [reviewed-required-fields](#reviewed-required-fields) |
+ | `7.2-8` | 1411 | MUST | black-box-http | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | — | — |
+@@ -2035,7 +2035,7 @@ reports.
+ | `8.3-15` | 2012 | MUST | black-box-http | `RS-30/separated-malformed-required-fields-fail-closed` | Checks five isolated field-floor faults on a separated list request. Check co-located state and other read surfaces separately. | [required-field-introspection](#required-field-introspection) |
+ | `8.3-16` | 2012 | MUST | adapter-observed | `RS-30/separated-sparse-read-follows-frozen-introspected-floor` | Checks an independently changed current schema on a sparse separated list read. Other fallback inputs, current declaration changes and read surfaces need separate evidence. | [required-field-introspection](#required-field-introspection) |
+ | `8.3-18` | 2014 | MUST | black-box-http | `AS-9/separated-core-client-context-carries-approved-bindings` | Checks the initial normal Core token response. Repeat for every other client-facing result channel. | [instance-introspection-bindings](#instance-introspection-bindings) |
+-| `8.3-20` | 2016 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [profile-token-kind-namespace](#profile-token-kind-namespace) |
++| `8.3-20` | 2016 | MUST | review-only | Signed statement slot (not a pass): `8.3-20` | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [profile-token-kind-namespace](#profile-token-kind-namespace) |
+ | `8.4-3` | 2022 | MUST | black-box-http | `AS-1/unsupported-detail-type` | The AS refuses an unknown detail beside a valid Core detail. Other supported authorization entry points and an unknown detail submitted alone require equivalent evidence. | [rar-type-and-members](#rar-type-and-members) |
+ | `8.5-3` | 2040 | MUST | black-box-http | `RS-16/protected-resource-metadata-published` | — | — |
+ | `8.5-4` | 2040 | MUST | black-box-http | `RS-25/client-freshness-granularity-is-advertised`<br>`RS-25/freshness-capability-is-discoverable` | Checks for a granularity declaration when sampled client responses or ordinary collection captures attach freshness. | [protected-resource-discovery](#protected-resource-discovery) |
+diff --git a/packages/conformance-suite/scripts/render-matrix-md.ts b/packages/conformance-suite/scripts/render-matrix-md.ts
+index bcd14ea2..696fc4b5 100644
+--- a/packages/conformance-suite/scripts/render-matrix-md.ts
++++ b/packages/conformance-suite/scripts/render-matrix-md.ts
+@@ -62,6 +62,7 @@ function clauseRow(clause: ClauseEntry): string {
+   const profileCheck = clause.role.includes("profile-publisher") ? profilePublisherCheckId(clause.clauseId) : undefined;
+   const cases =
+     [
++      ...(clause.statementSlotIds ?? []).map((id) => `Signed statement slot (not a pass): \`${id}\``),
+       ...clause.caseIds.map((id) => `\`${id}\``),
+       ...(sourceCheck ? [`Source: \`${sourceCheck}\``] : []),
+       ...(profileCheck ? [`Profile publisher: \`${profileCheck}\``] : []),
+diff --git a/packages/conformance-suite/src/requirements/matrix.ts b/packages/conformance-suite/src/requirements/matrix.ts
+index c044edf0..e5004cb9 100644
+--- a/packages/conformance-suite/src/requirements/matrix.ts
++++ b/packages/conformance-suite/src/requirements/matrix.ts
+@@ -78,6 +78,8 @@ export interface ClauseEntry {
+   readonly role: readonly ClauseRole[];
+   readonly specAnchor: string;
+   readonly specFile?: string;
++  /** Atomic signed-statement slots; these are not executable checks or score credit. */
++  readonly statementSlotIds?: readonly string[];
+   readonly text: string;
+ }
+ 
+@@ -2697,6 +2699,7 @@ const SECTION_6: readonly ClauseEntry[] = [
+     applicability: "the defining profile covers independent-recipient disclosure",
+     observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["6.8-16"],
+     gapNote:
+       "The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes.",
+   },
+@@ -2708,8 +2711,9 @@ const SECTION_6: readonly ClauseEntry[] = [
+     text: "It MUST identify any copy or result that remains usable after those effects.",
+     specAnchor: "#processing-permissions",
+     applicability: "the defining profile covers independent-recipient disclosure",
+-    observable: "black-box-http",
++    observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["6.8-17"],
+   },
+   {
+     clauseId: "6.8-18",
+@@ -2721,6 +2725,7 @@ const SECTION_6: readonly ClauseEntry[] = [
+     applicability: "the defining profile covers independent-recipient disclosure",
+     observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["6.8-18"],
+     gapNote:
+       "The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe.",
+   },
+@@ -2890,6 +2895,7 @@ const SECTION_6: readonly ClauseEntry[] = [
+     applicability: "an AS or RS operator uses data held in that operator role for AI training",
+     observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["6.9-6", "6.9-6-rs"],
+     gapNote:
+       "An operator's own use of the data it holds in its AS or RS role is an attestation. No request, adapter fixture or client capture can show that no training job reads that data, so the suite offers no case and never reports a pass. Reproduce the review with the operator-training-use procedure: inventory training jobs and their inputs, trace a seeded synthetic dataset, and compare each use with a training grant issued to the operator as a client.",
+   },
+@@ -4420,6 +4426,7 @@ const SECTION_6: readonly ClauseEntry[] = [
+     applicability: "a companion profile adds recipient obligations",
+     observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["6.16-7"],
+     gapNote:
+       "For each supported companion that adds recipient terms, trace a synthetic term from its documented representation through recipient acceptance, final review, and the resulting grant or evidence.",
+   },
+@@ -4667,6 +4674,7 @@ const SECTION_7: readonly ClauseEntry[] = [
+     applicability: "a companion binding expands one requested detail into several resolved details",
+     observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["7.0-3", "7.0-3b"],
+     gapNote:
+       "For each supported companion that expands a detail, approve one permitted outcome and decline another. Compare each request identifier with its documented correlation in the recorded outcomes.",
+   },
+@@ -8478,6 +8486,7 @@ const SECTION_8: readonly ClauseEntry[] = [
+     applicability: "a profile outside the PDPP-published namespace defines a token kind",
+     observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["8.3-20"],
+     gapNote:
+       "The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe.",
+   },
+@@ -10236,6 +10245,7 @@ const SECTION_8: readonly ClauseEntry[] = [
+     applicability: "a companion profile uses Core HTTP contract 0.1",
+     observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["8.17-23"],
+     gapNote:
+       "The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe.",
+   },
+diff --git a/packages/conformance-suite/test/processing-publisher-statement-slots.test.ts b/packages/conformance-suite/test/processing-publisher-statement-slots.test.ts
+new file mode 100644
+index 00000000..12cc18b6
+--- /dev/null
++++ b/packages/conformance-suite/test/processing-publisher-statement-slots.test.ts
+@@ -0,0 +1,34 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { CLAUSE_MATRIX, hasClauseCheck } from "../src/requirements/matrix.ts";
++import { requirementRecord } from "../src/requirements/records/index.ts";
++import { EXTERNAL_ACTOR_STATEMENT_DUTIES } from "../src/source/family-statements.ts";
++
++test("operator duties cite role-bound statement slots without executable credit", () => {
++  const publishers = new Set(EXTERNAL_ACTOR_STATEMENT_DUTIES.map(({ requirement }) => requirement.id));
++  const ids = ["6.8-16", "6.8-17", "6.8-18", "6.9-6", "6.16-7", "7.0-3", "8.3-20", "8.17-23"];
++  for (const id of ids) {
++    const row = CLAUSE_MATRIX.find((candidate) => candidate.clauseId === id);
++    assert.ok(row);
++    const slots = [id];
++    if (id === "6.9-6") {
++      slots.push("6.9-6-rs");
++    }
++    if (id === "7.0-3") {
++      slots.push("7.0-3b");
++    }
++    assert.deepEqual(row.statementSlotIds, slots);
++    assert.equal(hasClauseCheck(row), false);
++    for (const slot of slots) {
++      assert.equal(requirementRecord(slot).evidenceMethod, "signed-statement");
++      if (id !== "6.9-6") {
++        assert.equal(requirementRecord(slot).role, "profile-publisher");
++        assert.ok(publishers.has(slot));
++      }
++    }
++  }
++  assert.equal(requirementRecord("6.9-6").role, "authorization-server");
++  assert.equal(requirementRecord("6.9-6-rs").role, "resource-server");
++});

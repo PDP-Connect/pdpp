@@ -1,0 +1,151 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index a82383c5..77293c73 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { V1_OFFLINE_DISPOSITION_CASES } from "./v1-03-migrate-authorization-s19.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -17,7 +18,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+  * and each reports the missing family adapter as a named input.
+  */
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+-  authorization: AUTHORIZATION_CASES,
++  authorization: [...AUTHORIZATION_CASES, ...V1_OFFLINE_DISPOSITION_CASES],
+   heldData: HELD_DATA_FAMILY_CASES,
+   resources: RESOURCE_CASES,
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+diff --git a/packages/conformance-suite/src/harness/standins/v1-03-migrate-authorization-s19.ts b/packages/conformance-suite/src/harness/standins/v1-03-migrate-authorization-s19.ts
+new file mode 100644
+index 00000000..53bb1f59
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/standins/v1-03-migrate-authorization-s19.ts
+@@ -0,0 +1,29 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import { createAuthorizationStandIn } from "./authorization.ts";
++export function fixture(mode: "ordinary" | "wrong" | "missing") {
++  const family = createAuthorizationStandIn(),
++    { review } = family;
++  if (!review || mode === "ordinary") {
++    return family;
++  }
++  return {
++    ...family,
++    async review(...args: Parameters<typeof review>) {
++      const result = await review(...args);
++      if (!result?.shown?.disclosureStatements) {
++        return result;
++      }
++      const rows = result.shown.disclosureStatements;
++      const disclosureStatements =
++        mode === "missing"
++          ? rows.filter(({ facet }) => facet !== "outage-keeps-indefinitely")
++          : rows.map((row) =>
++              row.facet === "not-running-does-not-check"
++                ? { ...row, text: "The app still checks for deletion requests while it is not running." }
++                : row
++            );
++      return { ...result, shown: { ...result.shown, disclosureStatements } };
++    },
++  };
++}
+diff --git a/packages/conformance-suite/src/tests/v1-03-migrate-authorization-s19.ts b/packages/conformance-suite/src/tests/v1-03-migrate-authorization-s19.ts
+new file mode 100644
+index 00000000..829c5cff
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/v1-03-migrate-authorization-s19.ts
+@@ -0,0 +1,60 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import type { FamilyCase } from "../harness/runner.ts";
++import { requirementRecords } from "../requirements/records/index.ts";
++import { oauth, observed, reviewFrom, selection } from "./authorization-family-support.ts";
++
++const offline =
++  "An app that is not running does not check. It learns of the request only when it next runs and checks.";
++const outage =
++  "If this server stops answering permanently, the app may keep using this data for the approved purpose indefinitely.";
++const wrong = "The app still checks for deletion requests while it is not running.";
++const missing = (missingInput: string) => ({ outcome: "not-verified" as const, missingInput });
++function offlineVerdict(text: string | undefined) {
++  if (text === wrong) {
++    return observed(
++      "Captured ordinary owner review",
++      false,
++      "",
++      "Review explicitly said the app checks while not running."
++    );
++  }
++  if (text === offline) {
++    return observed(
++      "Captured ordinary owner review",
++      true,
++      "The review explained the offline client checks only once running again.",
++      ""
++    );
++  }
++  return missing("Recognized English review wording for a client that is not running");
++}
++export const V1_OFFLINE_DISPOSITION_CASES: readonly FamilyCase<"authorization">[] = [
++  {
++    caseId: "6.R1294-1/authorization-family-ordinary-offline-disclosures",
++    family: "authorization",
++    requirements: requirementRecords(["6.R1294-1", "6.R1295-1"]),
++    verdict: "per-record",
++    async run(family) {
++      const client = await oauth(family);
++      const review = await reviewFrom(family, await client.direct([selection()]));
++      const rows = review.shown?.disclosureStatements?.filter(({ language }) => language === "en") ?? [];
++      const a = rows.find(({ facet }) => facet === "not-running-does-not-check")?.text;
++      const b = rows.find(({ facet }) => facet === "outage-keeps-indefinitely")?.text;
++      return {
++        byRecord: {
++          "6.R1294-1": offlineVerdict(a),
++          "6.R1295-1":
++            b === outage
++              ? observed(
++                  "Captured ordinary no-retention-limit owner review",
++                  true,
++                  "The owner was told about continuing use for the approved purpose in a permanent outage.",
++                  ""
++                )
++              : missing("Recognized permanent-outage wording for an ordinary grant with no retention limit"),
++        },
++      };
++    },
++  },
++];
+diff --git a/packages/conformance-suite/test/v1-03-migrate-authorization-s19.test.ts b/packages/conformance-suite/test/v1-03-migrate-authorization-s19.test.ts
+new file mode 100644
+index 00000000..df4fdffe
+--- /dev/null
++++ b/packages/conformance-suite/test/v1-03-migrate-authorization-s19.test.ts
+@@ -0,0 +1,23 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { fixture } from "../src/harness/standins/v1-03-migrate-authorization-s19.ts";
++import { V1_OFFLINE_DISPOSITION_CASES } from "../src/tests/v1-03-migrate-authorization-s19.ts";
++
++for (const [mode, want] of [
++  ["ordinary", ["pass", "pass"]],
++  ["wrong", ["fail", "pass"]],
++  ["missing", ["pass", "not-verified"]],
++] as const) {
++  test(`offline and outage evidence: ${mode}`, async () => {
++    const [entry] = V1_OFFLINE_DISPOSITION_CASES;
++    assert.ok(entry);
++    const a = await runFamilyAssertions(entry, { families: { authorization: fixture(mode) } });
++    assert.deepEqual(
++      a.map((x) => x.outcome),
++      [...want]
++    );
++  });
++}

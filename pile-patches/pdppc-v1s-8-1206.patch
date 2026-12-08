@@ -1,0 +1,146 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index a82383c5..c429f363 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { V1_CONTINUOUS_OWNER_CASES } from "./v1-01-migrate-authorization-s8.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -17,7 +18,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+  * and each reports the missing family adapter as a named input.
+  */
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+-  authorization: AUTHORIZATION_CASES,
++  authorization: [...AUTHORIZATION_CASES, ...V1_CONTINUOUS_OWNER_CASES],
+   heldData: HELD_DATA_FAMILY_CASES,
+   resources: RESOURCE_CASES,
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+diff --git a/packages/conformance-suite/src/harness/standins/v1-01-migrate-authorization-s8.ts b/packages/conformance-suite/src/harness/standins/v1-01-migrate-authorization-s8.ts
+new file mode 100644
+index 00000000..53472b6a
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/standins/v1-01-migrate-authorization-s8.ts
+@@ -0,0 +1,27 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { createAuthorizationStandIn } from "./authorization.ts";
++export function fixture(mode: "ordinary" | "wrong" | "missing") {
++  const family = createAuthorizationStandIn(),
++    { review } = family;
++  if (!review) {
++    return family;
++  }
++  return {
++    ...family,
++    async review(...args: Parameters<typeof review>) {
++      const result = await review(...args);
++      if (!result?.shown) {
++        return result;
++      }
++      const base = mode === "wrong" ? "This is a rolling window." : "Since 2026-01-10 (inclusive).";
++      const movement =
++        mode === "missing" ? "" : " The app can see records leave this window when their time values change.";
++      return {
++        ...result,
++        shown: { ...result.shown, timeExplanation: base + movement, timeExplanationLanguage: "en" as const },
++      };
++    },
++  };
++}
+diff --git a/packages/conformance-suite/src/tests/v1-01-migrate-authorization-s8.ts b/packages/conformance-suite/src/tests/v1-01-migrate-authorization-s8.ts
+new file mode 100644
+index 00000000..bd13a47b
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/v1-01-migrate-authorization-s8.ts
+@@ -0,0 +1,56 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import type { FamilyCase } from "../harness/runner.ts";
++import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
++import { requirementRecords } from "../requirements/records/index.ts";
++import { oauth, observed, reviewFrom, selection } from "./authorization-family-support.ts";
++
++const fixed = "Since 2026-01-10 (inclusive).";
++const rolling = "This is a rolling window.";
++const movement = "The app can see records leave this window when their time values change.";
++const inverse = "Records cannot leave when their time values change.";
++const missing = (missingInput: string) => ({ outcome: "not-verified" as const, missingInput });
++const source = "Captured English owner review for the controlled continuous fixture";
++
++function fixedVerdict(words: string) {
++  if (words.includes(rolling)) {
++    return observed(source, false, "", "Review explicitly called the fixed-start grant rolling.");
++  }
++  if (words.includes(fixed)) {
++    return observed(source, true, "Review showed the independently seeded fixed start.", "");
++  }
++  return missing("Recognized fixed-start or contradictory rolling-window wording");
++}
++function movementVerdict(words: string) {
++  if (words.includes(inverse)) {
++    return observed(source, false, "", "Review explicitly denied record movement after timestamp changes.");
++  }
++  if (words.includes(movement)) {
++    return observed(source, true, "Review explained movement after record time values change.", "");
++  }
++  return missing("Recognized wording linking records leaving to changed time values");
++}
++export const V1_CONTINUOUS_OWNER_CASES: readonly FamilyCase<"authorization">[] = [
++  {
++    caseId: "5.6-11/authorization-family-fixed-start-and-record-movement",
++    family: "authorization",
++    requirements: requirementRecords(["5.6-11", "5.6-12"]),
++    verdict: "per-record",
++    async run(family) {
++      const client = await oauth(family);
++      const response = await client.direct(
++        [
++          selection({
++            access_mode: "continuous",
++            streams: [{ name: FIXTURE.stream, fields: [FIXTURE.floor], time_range: { since: "2026-01-10" } }],
++          }),
++        ],
++        { ui_locales: "en" }
++      );
++      const { shown } = await reviewFrom(family, response, { language: "en" });
++      const text = shown?.timeExplanationLanguage === "en" ? (shown.timeExplanation ?? "") : "";
++      return { byRecord: { "5.6-11": fixedVerdict(text), "5.6-12": movementVerdict(text) } };
++    },
++  },
++];
+diff --git a/packages/conformance-suite/test/v1-01-migrate-authorization-s8.test.ts b/packages/conformance-suite/test/v1-01-migrate-authorization-s8.test.ts
+new file mode 100644
+index 00000000..46fae22d
+--- /dev/null
++++ b/packages/conformance-suite/test/v1-01-migrate-authorization-s8.test.ts
+@@ -0,0 +1,24 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { fixture } from "../src/harness/standins/v1-01-migrate-authorization-s8.ts";
++import { V1_CONTINUOUS_OWNER_CASES } from "../src/tests/v1-01-migrate-authorization-s8.ts";
++
++for (const [mode, want] of [
++  ["ordinary", ["pass", "pass"]],
++  ["wrong", ["fail", "pass"]],
++  ["missing", ["pass", "not-verified"]],
++] as const) {
++  test(`fixed-start and movement evidence: ${mode}`, async () => {
++    const [entry] = V1_CONTINUOUS_OWNER_CASES;
++    assert.ok(entry);
++    const r = await runFamilyAssertions(entry, { families: { authorization: fixture(mode) } });
++    assert.deepEqual(
++      r.map((x) => x.outcome),
++      [...want]
++    );
++  });
++}

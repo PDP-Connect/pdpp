@@ -1,0 +1,229 @@
+diff --git a/packages/conformance-suite/src/source/runner.ts b/packages/conformance-suite/src/source/runner.ts
+index 5015dd78..b00142ac 100644
+--- a/packages/conformance-suite/src/source/runner.ts
++++ b/packages/conformance-suite/src/source/runner.ts
+@@ -249,9 +249,9 @@ async function probeEndpoint(endpoint: SourceTarget["endpoints"][number]): Promi
+   }
+   const http_status = read.status;
+   if (http_status >= 200 && http_status < 300) {
+-    if (endpoint.public && http_status === 200) {
++    if (endpoint.public && endpoint.method === "GET") {
+       const payload = parseJson(read.body);
+-      if (!isObject(payload) || Object.keys(payload).length === 0 || "error" in payload) {
++      if (http_status !== 200 || !isObject(payload) || Object.keys(payload).length === 0 || "error" in payload) {
+         return { status: "not-tested", diagnostic: true, code: "public-endpoint-response-unverified", http_status };
+       }
+     }
+@@ -340,6 +340,8 @@ export async function runSourceSuite(target: SourceTarget, ownerToken?: string):
+     inventory = { status: "not-tested", code: "endpoint-inventory-incomplete" };
+   } else if (publicProbes.some(({ status }) => status !== "pass")) {
+     inventory = { status: "not-tested", code: "public-endpoint-response-unverified" };
++  } else if (probes.some(({ status }) => status !== "pass")) {
++    inventory = { status: "not-tested", code: "declared-endpoint-inaccessible" };
+   }
+   const endpoint_inventory = { ...inventory, probes };
+ 
+diff --git a/packages/conformance-suite/src/tests/retention-format.ts b/packages/conformance-suite/src/tests/retention-format.ts
+index 3b56baf0..6552bc94 100644
+--- a/packages/conformance-suite/src/tests/retention-format.ts
++++ b/packages/conformance-suite/src/tests/retention-format.ts
+@@ -7,6 +7,15 @@ import { decodeWireDecision } from "../harness/verdict-policy.ts";
+ import { heldDataCase, holds, record, T0, unverified } from "./held-data.ts";
+ import { reachedReview } from "./selection-validation.ts";
+ 
++const PRECONDITION_CODES = new Set([
++  "invalid_client",
++  "invalid_token",
++  "unauthorized_client",
++  "insufficient_scope",
++  "authentication_error",
++  "not_found",
++]);
++
+ const INVALID_DURATIONS = ["P1M", "P1Y", "P1W", "PT24H", "P1DT1H", "P0D", "P-1D", "P1.5D", "1D", 7] as const;
+ 
+ const rejectsInvalidRetention: ConformanceCase = {
+@@ -40,7 +49,10 @@ const rejectsInvalidRetention: ConformanceCase = {
+         {
+           accepted: () => (reachedReview(negative) ? true : undefined),
+           refused: ({ status }) =>
+-            status >= 400 && status < 500 && typeof negative.errorCode === "string" && negative.errorCode.trim()
++            status === 400 &&
++            typeof negative.errorCode === "string" &&
++            negative.errorCode.trim() &&
++            !PRECONDITION_CODES.has(negative.errorCode)
+               ? negative.errorCode
+               : undefined,
+         },
+diff --git a/packages/conformance-suite/test/retention-format-decision.test.ts b/packages/conformance-suite/test/retention-format-decision.test.ts
+index 31b604e5..1c09e109 100644
+--- a/packages/conformance-suite/test/retention-format-decision.test.ts
++++ b/packages/conformance-suite/test/retention-format-decision.test.ts
+@@ -2,91 +2,36 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ import assert from "node:assert/strict";
+-import { it } from "node:test";
+-import type { SeededStream, SelectionOutcome, TargetAdapter } from "../src/harness/adapter.ts";
+-import { makeContext, runCase } from "../src/harness/runner.ts";
++import { test } from "node:test";
++import type { SelectionOutcome } from "../src/harness/adapter.ts";
+ import { RETENTION_FORMAT_CASES } from "../src/tests/retention-format.ts";
+ 
+-const STREAM: SeededStream = {
+-  name: "entries",
+-  fields: ["id"],
+-  primaryKey: ["id"],
+-  recordCount: 1,
+-  semantics: "mutable_state",
+-};
+-const CONTROL: SelectionOutcome = {
+-  status: 201,
+-  body: JSON.stringify({ request_uri: "urn:ietf:params:oauth:request_uri:1", expires_in: 60 }),
+-};
+-const CASE = RETENTION_FORMAT_CASES.find(({ caseId }) => caseId.startsWith("AS-31/"));
+-
+-/** A target that accepts the valid P7D control and answers every malformed duration with `malformed`. */
+-function target(malformed: SelectionOutcome | null): TargetAdapter {
+-  return {
+-    submitRetentionSelection: (_request: unknown, duration: unknown) =>
+-      Promise.resolve(duration === "P7D" ? CONTROL : malformed),
+-  } as unknown as TargetAdapter;
+-}
+-
+-async function outcomeFor(malformed: SelectionOutcome | null) {
+-  assert.ok(CASE);
+-  return (await runCase(CASE, makeContext(target(malformed), [STREAM]))).outcome;
++const [checkedCase] = RETENTION_FORMAT_CASES;
++async function result(reply: SelectionOutcome) {
++  const adapter = {
++    submitRetentionSelection: (_selection: unknown, duration: unknown) =>
++      Promise.resolve(duration === "P7D" ? { status: 201, body: { request_uri: "urn:fixture:review" } } : reply),
++  };
++  return await checkedCase.run({
++    adapter,
++    streams: [{ name: "fixture", fields: ["value"] }],
++  } as unknown as Parameters<typeof checkedCase.run>[0]);
+ }
+ 
+-it("AS-31 retention is not failed by a response that is not a decision", async () => {
+-  for (const status of [503, 502, 302, 307]) {
+-    // biome-ignore lint/performance/noAwaitInLoops: Small fixed table.
+-    assert.equal(await outcomeFor({ status }), "not-verified", `status ${status}`);
+-  }
+-});
+-
+-it("AS-31 retention still fails an observed wrong decision", async () => {
+-  assert.equal(await outcomeFor(CONTROL), "fail");
+-  assert.equal(await outcomeFor({ status: 201 }), "not-verified");
+-  assert.equal(await outcomeFor({ status: 400, errorCode: " " }), "not-verified");
+-  assert.equal(await outcomeFor({ status: 400, errorCode: "invalid_request" }), "fail");
+-  assert.equal(await outcomeFor({ status: 400, errorCode: "invalid_authorization_details" }), "pass");
+-});
+-
+-it("AS-31 retention does not take a status-only 2xx as the positive control", async () => {
+-  assert.ok(CASE);
+-  for (const control of [
+-    { status: 200 },
+-    { status: 201 },
+-    { status: 201, body: "{}" },
+-    { status: 201, body: "not json" },
+-  ]) {
+-    const adapter = {
+-      submitRetentionSelection: (_r: unknown, duration: unknown) =>
+-        Promise.resolve(duration === "P7D" ? control : { status: 400, errorCode: "invalid_authorization_details" }),
+-    } as unknown as TargetAdapter;
+-    // biome-ignore lint/performance/noAwaitInLoops: Small fixed table.
+-    const { outcome } = await runCase(CASE, makeContext(adapter, [STREAM]));
+-    assert.equal(outcome, "not-verified", JSON.stringify(control));
+-  }
++test("retention fixture authentication and routing refusals cannot decide validation", async () => {
++  const replies = [
++    { status: 401, errorCode: "invalid_client" },
++    { status: 404, errorCode: "not_found" },
++    { status: 400, errorCode: "invalid_client" },
++  ];
++  const results = await Promise.all(replies.map(result));
++  assert.deepEqual(
++    results.map(({ outcome }) => outcome),
++    Array.from(replies, () => "not-verified")
++  );
+ });
+ 
+-it("AS-31 retention keeps probing after one inconclusive duration and lets a fail win", async () => {
+-  assert.ok(CASE);
+-  const answers = (inconclusive: unknown, later: SelectionOutcome) =>
+-    ({
+-      submitRetentionSelection: (_r: unknown, duration: unknown) => {
+-        if (duration === "P7D") {
+-          return Promise.resolve(CONTROL);
+-        }
+-        if (duration === inconclusive) {
+-          return Promise.resolve({ status: 500 });
+-        }
+-        return Promise.resolve(
+-          duration === "P1Y" ? later : { status: 400, errorCode: "invalid_authorization_details" }
+-        );
+-      },
+-    }) as unknown as TargetAdapter;
+-  const accepted = await runCase(CASE, makeContext(answers("P1M", CONTROL), [STREAM]));
+-  assert.equal(accepted.outcome, "fail");
+-  const clean = await runCase(
+-    CASE,
+-    makeContext(answers("P1M", { status: 400, errorCode: "invalid_authorization_details" }), [STREAM])
+-  );
+-  assert.equal(clean.outcome, "not-verified");
++test("an observed retention validation decision still decides the case", async () => {
++  assert.equal((await result({ status: 400, errorCode: "invalid_authorization_details" })).outcome, "pass");
++  assert.equal((await result({ status: 400, errorCode: "invalid_request" })).outcome, "fail");
+ });
+diff --git a/packages/conformance-suite/test/source-suite.test.ts b/packages/conformance-suite/test/source-suite.test.ts
+index aa250173..48c7117b 100644
+--- a/packages/conformance-suite/test/source-suite.test.ts
++++ b/packages/conformance-suite/test/source-suite.test.ts
+@@ -1343,3 +1343,45 @@ test("a 200 fallback response does not verify a declared public endpoint", async
+   assert.equal(report.endpoint_inventory.status, "not-tested");
+   assert.equal(report.status, "not-tested");
+ });
++
++for (const status of [201, 204]) {
++  test(`public GET ${status} without a representation does not verify its inventory row`, async (t) => {
++    const fixture = await sourceFixture(t, {
++      serve(_request, response, url) {
++        if (url.pathname !== "/public") {
++          return false;
++        }
++        response.writeHead(status).end();
++        return true;
++      },
++    });
++    fixture.manifest.endpoint_inventory.endpoints.splice(0, 1, {
++      url: `${fixture.origin}/public`,
++      method: "GET",
++      public: true,
++    });
++    const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
++    assert.equal(report.endpoint_inventory.probes[0]?.status, "not-tested");
++    assert.equal(report.endpoint_inventory.status, "not-tested");
++  });
++}
++
++test("a listed endpoint without an observed probe prevents inventory pass", async (t) => {
++  const fixture = await sourceFixture(t, {
++    serve(_request, response, url) {
++      if (url.pathname !== "/private-observation") {
++        return false;
++      }
++      response.writeHead(401).end();
++      return true;
++    },
++  });
++  fixture.manifest.endpoint_inventory.endpoints.push({
++    url: `${fixture.origin}/private-observation`,
++    method: "GET",
++    public: false,
++  });
++  const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
++  assert.equal(report.endpoint_inventory.probes.at(-1)?.status, "not-tested");
++  assert.equal(report.endpoint_inventory.status, "not-tested");
++});

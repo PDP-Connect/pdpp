@@ -1,0 +1,160 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index a82383c5..19304d5c 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { V1_ORDINARY_DISCLOSURE_CASES } from "./v1-03-migrate-authorization-s11.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -17,7 +18,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+  * and each reports the missing family adapter as a named input.
+  */
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+-  authorization: AUTHORIZATION_CASES,
++  authorization: [...AUTHORIZATION_CASES, ...V1_ORDINARY_DISCLOSURE_CASES],
+   heldData: HELD_DATA_FAMILY_CASES,
+   resources: RESOURCE_CASES,
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+diff --git a/packages/conformance-suite/src/harness/standins/v1-03-migrate-authorization-s11.ts b/packages/conformance-suite/src/harness/standins/v1-03-migrate-authorization-s11.ts
+new file mode 100644
+index 00000000..f059a4cf
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/standins/v1-03-migrate-authorization-s11.ts
+@@ -0,0 +1,30 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { createAuthorizationStandIn } from "./authorization.ts";
++export function fixture(mode: "ordinary" | "wrong" | "missing") {
++  const family = createAuthorizationStandIn(),
++    { review } = family;
++  if (!review || mode === "ordinary") {
++    return family;
++  }
++  return {
++    ...family,
++    async review(...args: Parameters<typeof review>) {
++      const result = await review(...args);
++      if (!result?.shown?.disclosureStatements) {
++        return result;
++      }
++      const rows = result.shown.disclosureStatements;
++      const disclosureStatements =
++        mode === "missing"
++          ? rows.filter(({ facet }) => facet !== "processor-acting-for-client")
++          : rows.map((row) =>
++              row.facet === "processor-acting-for-client"
++                ? { ...row, text: "An independent recipient and a processor acting on behalf of the app are the same." }
++                : row
++            );
++      return { ...result, shown: { ...result.shown, disclosureStatements } };
++    },
++  };
++}
+diff --git a/packages/conformance-suite/src/tests/v1-03-migrate-authorization-s11.ts b/packages/conformance-suite/src/tests/v1-03-migrate-authorization-s11.ts
+new file mode 100644
+index 00000000..30a918a9
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/v1-03-migrate-authorization-s11.ts
+@@ -0,0 +1,67 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import type { FamilyCase } from "../harness/runner.ts";
++import { requirementRecords } from "../requirements/records/index.ts";
++import { oauth, observed, reviewFrom, selection } from "./authorization-family-support.ts";
++
++const restriction = "Ordinary access does not authorize the app to disclose PDPP data to an independent recipient.";
++const processor = "A processor acting for the app may process data on its behalf under the app's obligations.";
++const conflation = "An independent recipient and a processor acting on behalf of the app are the same.";
++const missing = (missingInput: string) => ({ outcome: "not-verified" as const, missingInput });
++function processorOutcome(separate: string | undefined, base: string | undefined) {
++  if (separate === conflation) {
++    return observed(
++      "Captured ordinary owner review",
++      false,
++      "",
++      "The processor and independent recipient were explicitly conflated."
++    );
++  }
++  if (separate !== processor || base !== restriction) {
++    return missing(
++      "Recognized separate English explanations of the independent recipient restriction and the processor role"
++    );
++  }
++  return observed(
++    "Captured ordinary owner review",
++    true,
++    "The processor role was described separately from independent disclosure.",
++    ""
++  );
++}
++export const V1_ORDINARY_DISCLOSURE_CASES: readonly FamilyCase<"authorization">[] = [
++  {
++    caseId: "6.16-15/authorization-family-independent-recipient-and-processor",
++    family: "authorization",
++    requirements: requirementRecords(["6.16-15", "6.16-16"]),
++    verdict: "per-record",
++    async run(family) {
++      const client = await oauth(family);
++      const review = await reviewFrom(family, await client.direct([selection()]));
++      const english = review.shown?.disclosureStatements?.filter(({ language }) => language === "en") ?? [];
++      const base = english.find(({ facet }) => facet === "independent-recipient-restriction")?.text;
++      const separate = english.find(({ facet }) => facet === "processor-acting-for-client")?.text;
++      let first: import("../report/result.ts").AssertionOutcome = missing(
++        "Recognized English statement of ordinary disclosure limits"
++      );
++      if (base === restriction) {
++        first = observed(
++          "Captured ordinary owner review",
++          true,
++          "The owner saw the independent recipient disclosure limit.",
++          ""
++        );
++      }
++      if (base === "Ordinary access authorizes disclosure to independent recipients.") {
++        first = observed(
++          "Captured ordinary owner review",
++          false,
++          "",
++          "The owner review explicitly authorized independent disclosure."
++        );
++      }
++      return { byRecord: { "6.16-15": first, "6.16-16": processorOutcome(separate, base) } };
++    },
++  },
++];
+diff --git a/packages/conformance-suite/test/v1-03-migrate-authorization-s11.test.ts b/packages/conformance-suite/test/v1-03-migrate-authorization-s11.test.ts
+new file mode 100644
+index 00000000..69247760
+--- /dev/null
++++ b/packages/conformance-suite/test/v1-03-migrate-authorization-s11.test.ts
+@@ -0,0 +1,24 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { fixture } from "../src/harness/standins/v1-03-migrate-authorization-s11.ts";
++import { V1_ORDINARY_DISCLOSURE_CASES } from "../src/tests/v1-03-migrate-authorization-s11.ts";
++
++for (const [mode, want] of [
++  ["ordinary", ["pass", "pass"]],
++  ["wrong", ["pass", "fail"]],
++  ["missing", ["pass", "not-verified"]],
++] as const) {
++  test(`recipient and processor verdicts: ${mode}`, async () => {
++    const [entry] = V1_ORDINARY_DISCLOSURE_CASES;
++    assert.ok(entry);
++    const r = await runFamilyAssertions(entry, { families: { authorization: fixture(mode) } });
++    assert.deepEqual(
++      r.map((x) => x.outcome),
++      [...want]
++    );
++  });
++}

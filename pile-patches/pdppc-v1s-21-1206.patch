@@ -1,0 +1,141 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index a82383c5..c8c54bf3 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { V1_EMISSION_TIMESTAMP_SURFACES } from "./v1-05-migrate-resources-s21.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -19,7 +20,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+   authorization: AUTHORIZATION_CASES,
+   heldData: HELD_DATA_FAMILY_CASES,
+-  resources: RESOURCE_CASES,
++  resources: [...RESOURCE_CASES, ...V1_EMISSION_TIMESTAMP_SURFACES],
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+   tokens: TOKEN_LIFECYCLE_CASES,
+ };
+diff --git a/packages/conformance-suite/src/harness/standins/v1-05-migrate-resources-s21.ts b/packages/conformance-suite/src/harness/standins/v1-05-migrate-resources-s21.ts
+new file mode 100644
+index 00000000..62ffbef7
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/standins/v1-05-migrate-resources-s21.ts
+@@ -0,0 +1,12 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++export function responseFor(headers: Headers, mode: "ordinary" | "wrong" | "missing") {
++  const owner = headers.get("authorization") === "Bearer ordinary-owner-fixture";
++  if (owner && mode === "missing") {
++    return new Response(null, { status: 503 });
++  }
++  return Response.json({
++    data: { id: "record" },
++    ...(owner || mode === "wrong" ? { emitted_at: "2026-01-10T00:00:00Z" } : {}),
++  });
++}
+diff --git a/packages/conformance-suite/src/tests/v1-05-migrate-resources-s21.ts b/packages/conformance-suite/src/tests/v1-05-migrate-resources-s21.ts
+new file mode 100644
+index 00000000..b79262cd
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/v1-05-migrate-resources-s21.ts
+@@ -0,0 +1,53 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import type { FamilyCase } from "../harness/runner.ts";
++import { requirementRecords } from "../requirements/records/index.ts";
++import { observed } from "./authorization-family-support.ts";
++import { decodedRecordReply, grantOf, instanceQuery, Observation, object } from "./resource-family-kit.ts";
++export const V1_EMISSION_TIMESTAMP_SURFACES: readonly FamilyCase<"resources">[] = [
++  {
++    caseId: "4.6-10/resources-client-owner-envelope-emission-time",
++    family: "resources",
++    requirements: requirementRecords(["4.6-10"]),
++    async run(family) {
++      const { first } = family.fixture.cast.instances;
++      const { blobbed } = family.fixture.cast.records;
++      const { primary } = family.fixture.cast.streams;
++      const { token } = await grantOf(family, [{ name: primary, fields: ["id"], instanceIds: [first] }]);
++      const seen = new Observation("Ordinary fixture client and owner record envelopes");
++      const path = `/streams/${encodeURIComponent(primary)}/records/${encodeURIComponent(blobbed)}`;
++      const query = instanceQuery(family, first);
++      const client = await seen.get(family, path, { token, query });
++      if (!decodedRecordReply(client, blobbed)) {
++        return { outcome: "not-verified", missingInput: "Decoded authorized client record for the seeded fixture" };
++      }
++      if (Object.hasOwn(object(client.json), "emitted_at")) {
++        return observed(
++          "Decoded ordinary client record envelope",
++          false,
++          "",
++          "Client record envelope exposed the emission timestamp."
++        );
++      }
++      if (!family.ownerToken) {
++        return {
++          outcome: "not-verified",
++          missingInput: "Owner counterpart for the same seeded record to distinguish envelope types",
++        };
++      }
++      const owner = await seen.get(family, path, { token: family.ownerToken, query });
++      if (!decodedRecordReply(owner, blobbed) || typeof object(owner.json).emitted_at !== "string") {
++        return {
++          outcome: "not-verified",
++          missingInput: "Decoded same-record owner envelope showing its emission timestamp",
++        };
++      }
++      return observed(
++        "Bound ordinary client and owner record envelopes",
++        true,
++        "Only the owner envelope included the emission timestamp.",
++        ""
++      );
++    },
++  },
++];
+diff --git a/packages/conformance-suite/test/v1-05-migrate-resources-s21.test.ts b/packages/conformance-suite/test/v1-05-migrate-resources-s21.test.ts
+new file mode 100644
+index 00000000..e0466952
+--- /dev/null
++++ b/packages/conformance-suite/test/v1-05-migrate-resources-s21.test.ts
+@@ -0,0 +1,37 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import type { ResourcesFamily } from "../src/harness/families/resources.ts";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { responseFor } from "../src/harness/standins/v1-05-migrate-resources-s21.ts";
++import { V1_EMISSION_TIMESTAMP_SURFACES } from "../src/tests/v1-05-migrate-resources-s21.ts";
++
++const fixture = {
++  kind: "resources",
++  queryBase: "https://fixture.invalid/core",
++  ownerToken: "ordinary-owner-fixture",
++  fixture: {
++    storedInstances: ["first"],
++    cast: { instances: { first: "first" }, records: { blobbed: "record" }, streams: { primary: "notes" } },
++  },
++  grant: () => Promise.resolve({ grantId: "fixture", token: "ordinary-client-fixture" }),
++} as unknown as ResourcesFamily;
++for (const [mode, want] of [
++  ["ordinary", "pass"],
++  ["wrong", "fail"],
++  ["missing", "not-verified"],
++] as const) {
++  test(`emission surface evidence: ${mode}`, async (t) => {
++    t.mock.method(globalThis, "fetch", (url: Request | string, init?: RequestInit) =>
++      Promise.resolve(responseFor(new Headers(url instanceof Request ? url.headers : init?.headers), mode))
++    );
++    const [entry] = V1_EMISSION_TIMESTAMP_SURFACES;
++    assert.ok(entry);
++    const a = await runFamilyAssertions(entry, { families: { resources: fixture } });
++    assert.deepEqual(
++      a.map((x) => x.outcome),
++      [want]
++    );
++  });
++}
