@@ -102,7 +102,8 @@ jobs:
         with:
           name: conformance-self-test
           path: |
-            ${{ runner.temp }}/conformance/results.json
+            ${{ runner.temp }}/conformance/report.json
+            ${{ runner.temp }}/conformance/assessment.json
             ${{ runner.temp }}/conformance/classification.json
           if-no-files-found: error
           retention-days: 14
