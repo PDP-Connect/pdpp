@@ -349,6 +349,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   // Applied by the freshness step (resources-freshness.ts), which runs on the reply after this table.
   ...FRESHNESS_FAULTS,
   "8.L2038b": () => undefined,
+  "metadata-lists-every-source": () => undefined,
   "8.L2056a": () => undefined,
   "8.L2060c": () => undefined,
   "8.L2060d": () => undefined,
@@ -357,6 +358,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "RS-11b": () => undefined,
   "S12-extensions-1": () => undefined,
   "RS-17": () => undefined,
+  "serves-unknown-kind-labelled-unknown": () => undefined,
   "RS-27a": () => undefined,
   "RS-27b": () => undefined,
   "4.6-5b": ({ exchange, reply }) => {

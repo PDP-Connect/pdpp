@@ -837,6 +837,7 @@ export type ResourceFault =
   | "RS-27a"
   | "RS-27b"
   | "8.L2038b"
+  | "metadata-lists-every-source"
   | "8.L2056a"
   | "8.L2060c"
   | "8.L2060d"
@@ -845,6 +846,7 @@ export type ResourceFault =
   | "RS-11b"
   | "S12-extensions-1"
   | "RS-17"
+  | "serves-unknown-kind-labelled-unknown"
   | "RS-25e"
   | "8.L2197b"
   | "8.L2232c"
@@ -1000,6 +1002,7 @@ export const RESOURCE_FAULTS = [
   "RS-27a",
   "RS-27b",
   "8.L2038b",
+  "metadata-lists-every-source",
   "8.L2056a",
   "8.L2060c",
   "8.L2060d",
@@ -1008,6 +1011,7 @@ export const RESOURCE_FAULTS = [
   "RS-11b",
   "S12-extensions-1",
   "RS-17",
+  "serves-unknown-kind-labelled-unknown",
   "RS-25e",
   "8.L2197b",
   "8.L2232c",

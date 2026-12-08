@@ -176,6 +176,12 @@ const intervals = defineCase("client-freshness-opens-only-at-the-declared-bounda
     if (!(baseline && entryOn(baseline, instances.first))) {
       return seen.unobservable("A client record page that attaches freshness in the controlled collection fixture");
     }
+    // Without a null baseline the later null would not show the interval rule: an earlier success could exist.
+    if (entryOn(baseline, instances.first)?.last_success_at !== null) {
+      return seen.unobservable(
+        "A controlled collection fixture with no earlier success: client freshness of the instance is null before the timed operations"
+      );
+    }
     if (value === undefined || value < MINIMUM) {
       if (metadata.status === 200 && object(metadata.json).resource === family.resource) {
         seen.expect(
@@ -257,8 +263,8 @@ const noVerdict = defineCase(
       const verdicts = freshness.flatMap((entry) => freshnessVerdictMembers(object(entry)));
       seen.expect(
         verdicts.length === 0,
-        "The freshness entries reported no staleness verdict.",
-        "A freshness entry reported a staleness verdict.",
+        "The freshness entries carried no member under a recognized staleness-verdict spelling.",
+        "A freshness entry carried a member under a recognized staleness-verdict spelling.",
         [reply]
       );
     }
@@ -269,7 +275,7 @@ const noVerdict = defineCase(
     }
     return seen.sampledOutcome(
       "RS-25e/freshness-reports-observations-without-a-staleness-verdict",
-      "Freshness entries on the client stream listing, stream metadata and record-page replies where supplied"
+      "Freshness entries on the client stream listing, stream metadata and record-page replies where supplied, searched for the recognized verdict spellings (stale, is_stale, staleness, staleness_verdict, or a fresh/stale value under status, freshness_status or verdict); other spellings are not judged"
     );
   }
 );

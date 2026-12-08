@@ -17,6 +17,29 @@ export function secondResource(front: string, second: ResourcesFamily): Resource
   };
 }
 
+/** True for the metadata URL of the front's own resource and for the second source's. */
+export const isMetadataPath = (path: string): boolean =>
+  path === METADATA_PATH || path === `${METADATA_PATH}${SECOND_SOURCE_PATH}`;
+
+/**
+ * Seeded fault for Core 2038: every metadata URL serves one document that keeps its own correct `resource`
+ * member and also lists the identifier of every source, instead of one document per resource identifier.
+ */
+export function listEverySource(front: string, second: ResourcesFamily, own: Reply): Reply {
+  if (own.status !== 200) {
+    return own;
+  }
+  let document: unknown;
+  try {
+    document = JSON.parse(own.body?.toString("utf8") ?? "");
+  } catch {
+    return own;
+  }
+  const { "content-length": _length, ...headers } = own.headers;
+  const body = { ...(document as Record<string, unknown>), resources: [front, secondResource(front, second).resource] };
+  return { ...own, headers, body: Buffer.from(JSON.stringify(body)) };
+}
+
 /** Both protected sources are routed by one listener and select separate real stores and grants. */
 export async function forwardSecondResource(
   front: string,
