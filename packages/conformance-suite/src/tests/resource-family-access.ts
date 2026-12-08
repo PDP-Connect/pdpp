@@ -6,6 +6,7 @@
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../harness/families/resources.ts";
 import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
+import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import {
@@ -70,6 +71,66 @@ async function observeBlobFetch(
 const keys = (value: unknown) => Object.keys(object(value));
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value) => b.includes(value));
+
+function fieldOrder(record: "4.7-14a" | "4.7-14b" | "4.7-14c", slug: string): FamilyCase<"resources"> {
+  return defineCase(slug, [record], async (family) => {
+    const introspection =
+      record === "4.7-14b"
+        ? input(family.introspection, "A cooperating AS control for an inactive answer to the same grant")
+        : undefined;
+    const { instances, streams } = family.fixture.cast;
+    const { token } = await grantOf(family, [
+      { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
+    const reader = new Observation("Explicit fields decision order");
+    const read = (stream: string, fields: string) =>
+      reader.get(family, `/streams/${encodeURIComponent(stream)}/records`, { token, query: { fields } });
+    const baseline = await read(streams.primary, "body");
+    if (introspection) {
+      introspection.answer(token, "inactive");
+      introspection.advance(61);
+    }
+    const deciding =
+      record === "4.7-14a"
+        ? await read(streams.related, "label.x")
+        : await read(record === "4.7-14b" ? streams.primary : streams.related, "body");
+    const error = errorOf(deciding);
+    const evidence = [
+      {
+        source: "Ordinary resource replies",
+        observation:
+          `Control HTTP ${baseline.status}; shape ${captureBodyShape(baseline.json, true)}. ` +
+          `Deciding HTTP ${deciding.status}; shape ${captureBodyShape(deciding.json, true)}.`,
+      },
+    ] as const;
+    const expectedCodes = {
+      "4.7-14a": [400, "invalid_request", "fields"],
+      "4.7-14b": [401, "authentication_error", undefined],
+      "4.7-14c": [403, "grant_stream_not_allowed", undefined],
+    } as const;
+    const [status, expectedCode, param] = expectedCodes[record];
+    const expected =
+      deciding.status === status && error.code === expectedCode && (param === undefined || error.param === param);
+    if (!(expected || isNonDecision(deciding.status)) && (deciding.status === 200 || typeof error.code === "string")) {
+      return {
+        outcome: "fail",
+        detail: "The explicit fields request reached the wrong validation or authorization decision.",
+        evidence,
+      };
+    }
+    if (!expected || baseline.status !== 403 || errorOf(baseline).code !== "field_not_granted") {
+      return {
+        outcome: "not-verified",
+        missingInput: "The deciding refusal and a live granted-stream control that reaches field comparison.",
+      };
+    }
+    return { outcome: "pass", evidence };
+  });
+}
+
+const syntaxFirst = fieldOrder("4.7-14a", "explicit-fields-syntax-before-stream");
+const grantBeforeFields = fieldOrder("4.7-14b", "active-grant-before-field-comparison");
+const streamBeforeFields = fieldOrder("4.7-14c", "stream-before-field-comparison");
 
 const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
@@ -1188,6 +1249,9 @@ const streamCountScopes = defineCase("stream-list-counts-match-token-scope", ["8
 });
 
 export const ACCESS_CASES: readonly FamilyCase<"resources">[] = [
+  syntaxFirst,
+  grantBeforeFields,
+  streamBeforeFields,
   endpoints,
   streamCountScopes,
   enforcement,

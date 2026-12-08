@@ -198,6 +198,11 @@ interface Page {
   readonly revision: number;
 }
 
+/** Sparse field syntax accepts only nonempty top-level names. */
+export function invalidSparseFields(fields: string | null): boolean {
+  return fields?.split(",").some((field) => !field || NON_TOP_LEVEL_FIELD.test(field)) ?? false;
+}
+
 /** Small in-memory RS. Only the grant's frozen terms participate in disclosure. */
 export function createFixtureResources(
   base: string,
@@ -469,10 +474,6 @@ export function createFixtureResources(
       return;
     }
     const requested = url.searchParams.get("fields")?.split(",");
-    if (requested?.some((field) => !field || NON_TOP_LEVEL_FIELD.test(field))) {
-      resourceError(response, 400, "invalid_request", "fields");
-      return;
-    }
     const outside = requested?.filter((field) => !stream.fields.includes(field)) ?? [];
     if (outside.length) {
       resourceError(
@@ -504,6 +505,10 @@ export function createFixtureResources(
         record_count: records.filter((row) => matches(row, grant, stream)).length,
       }));
       resourceJson(response, 200, { object: "list", data });
+      return;
+    }
+    if (path.kind === "records" && invalidSparseFields(url.searchParams.get("fields"))) {
+      resourceError(response, 400, "invalid_request", "fields");
       return;
     }
     const selected = grant.streams.find(({ name }) => name === path.name);

@@ -15,6 +15,7 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import { invalidSparseFields } from "../client-resources.ts";
 import type {
   IntrospectionAnswerChange,
   ResourceFault,
@@ -40,6 +41,7 @@ export const POSITIVE_CACHE_SECONDS = 60;
 export const COMPANION_KIND = "https://kinds.conformance.invalid/companion";
 const UNGRANTED_FIELD = "pdpp-not-granted-field";
 const FORM = "application/x-www-form-urlencoded";
+const RECORDS_PATH = /^\/v1\/streams\/[^/]+\/records$/u;
 const STREAM_PATH = /^\/v1\/streams\/(?<stream>[^/]+)(?:\/|$)/u;
 
 const none = () => undefined;
@@ -49,6 +51,9 @@ const none = () => undefined;
  * entries in the stand-in's FAULTS table do nothing.
  */
 export const INTROSPECTION_FAULTS = {
+  "4.7-14a": none,
+  "4.7-14b": none,
+  "4.7-14c": none,
   // The RS sends its introspection request as GET with the token in the query.
   "8.L1957a": none,
   // The RS calls the introspection endpoint without authenticating.
@@ -214,7 +219,8 @@ function refusal(
   type: string,
   code: string,
   message: string,
-  extra: Record<string, string> = {}
+  extra: Record<string, string> = {},
+  param?: string
 ): Reply {
   const requestId = `stand-in-${randomBytes(4).toString("hex")}`;
   return {
@@ -226,7 +232,9 @@ function refusal(
       "Request-Id": requestId,
       ...extra,
     },
-    body: Buffer.from(JSON.stringify({ error: { type, code, message, request_id: requestId } })),
+    body: Buffer.from(
+      JSON.stringify({ error: { type, code, message, request_id: requestId, ...(param && { param }) } })
+    ),
   };
 }
 
@@ -386,11 +394,17 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     cache.set(token, { answer, until: Math.min(at + lifetime, exp) });
   }
 
+  const fixtureFieldsDenial = () =>
+    refusal(403, "permission_error", "field_not_granted", "Fields outside the grant: body.", {}, "fields");
+
   /** Enforce a changed answer from the answer alone. Undefined lets the store serve the request. */
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one ordered list of Core checks; each fault turns off exactly one of them.
   function enforce(exchange: Exchange, answer: Json): Reply | undefined {
     const fault = options.active();
     if (answer.active !== true) {
+      if (fault === "4.7-14b" && exchange.query.get("fields") === "body") {
+        return fixtureFieldsDenial();
+      }
       return fault === "8.1-4" ? undefined : unauthorized("The access token is not active.");
     }
     const kind = answer.pdpp_token_kind;
@@ -410,11 +424,22 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     if (!grant) {
       return fault === "8.L1959a" ? undefined : unauthorized("The token has no resolved authorization context.");
     }
+    if (
+      fault !== "4.7-14a" &&
+      exchange.method === "GET" &&
+      RECORDS_PATH.test(exchange.path) &&
+      invalidSparseFields(exchange.query.get("fields"))
+    ) {
+      return refusal(400, "invalid_request_error", "invalid_request", "Invalid sparse fieldset.", {}, "fields");
+    }
     const streams = rows(grant.streams).map(object);
     const requested = STREAM_PATH.exec(exchange.path)?.groups?.stream;
     const stream =
       requested === undefined ? undefined : streams.find(({ name }) => name === decodeURIComponent(requested));
     if (requested !== undefined && !stream && fault !== "8.L2006b") {
+      if (fault === "4.7-14c" && exchange.query.get("fields") === "body") {
+        return fixtureFieldsDenial();
+      }
       return refusal(403, "permission_error", "grant_stream_not_allowed", "The grant does not include this stream.");
     }
     const floorInvalid = (message: string) =>
@@ -514,7 +539,10 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
         const owner = resolveOwner(answer);
         return owner ? { owner } : { refused: grantInvalid("The owner context is invalid.") };
       }
-      const refused = changes.has(token) || options.owners.has(token) ? enforce(exchange, answer) : undefined;
+      const fault = options.active();
+      const probesFieldOrder = fault === "4.7-14a" || fault === "4.7-14c";
+      const refused =
+        changes.has(token) || options.owners.has(token) || probesFieldOrder ? enforce(exchange, answer) : undefined;
       return refused ? { refused } : {};
     },
     inbound: () => {
