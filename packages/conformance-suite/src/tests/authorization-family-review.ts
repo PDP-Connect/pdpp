@@ -17,6 +17,7 @@ import {
   reviewFrom,
   selection,
   text,
+  withProcessingApplicability,
 } from "./authorization-family-support.ts";
 import { DATE_RANGE, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
 
@@ -262,7 +263,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
   }),
 
-  {
+  withProcessingApplicability({
     ...defineAuthorizationCase(
       [
         "AS-45",
@@ -400,7 +401,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       "6.R1299-1":
         "needs an app-offered deletion in the final review, which the family never requests; without one the statement that choosing deletion binds the app at once has no surface to be judged on.",
     },
-  },
+  }, ["6.R1289-1", "6.R1296-1"]),
 
   defineAuthorizationCase(["5.10-8"], "inert-client-review-text", async (family) => {
     const client = await oauth(family);

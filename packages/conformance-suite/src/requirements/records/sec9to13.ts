@@ -4040,7 +4040,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2682, condition: "From the instruction's effective time" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2682,
+      condition: "A processing permission's defining profile is published and supported.",
+    },
     text: "From the instruction's effective time, the AS issues no processing authority that permits use of the covered data.",
   },
   {
@@ -4050,7 +4054,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2682,
+      condition: "A processing permission's defining profile is published and supported.",
+    },
     text: "Authority already issued ends within the cessation bound of the permission's registered defining profile and version.",
   },
   {
@@ -4080,7 +4088,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2682,
+      condition: "A processing permission's defining profile is published and supported.",
+    },
     text: "The owner sees the stop time.",
   },
   {

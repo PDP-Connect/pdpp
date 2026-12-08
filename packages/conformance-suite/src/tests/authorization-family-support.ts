@@ -180,6 +180,70 @@ export async function discovery(family: AuthorizationFamily) {
   return record(await response.json());
 }
 
+/** Core §§6.9 and 9 (lines 1144, 1146, 1166 and 2660): an empty observed inventory
+ * cannot supply a registered processing permission. An adapter's claim alone is not evidence.
+ */
+export function withProcessingApplicability(
+  testCase: FamilyCase<"authorization">,
+  ids: readonly string[]
+): FamilyCase<"authorization"> {
+  const selected = new Set(ids);
+  const reasons = testCase.unjudged ?? {};
+  const remaining = Object.fromEntries(Object.entries(reasons).filter(([id]) => !selected.has(id)));
+  return {
+    ...testCase,
+    unjudged: remaining,
+    verdict: "per-record",
+    async run(family) {
+      const result = await testCase.run(family);
+      if (!("byRecord" in result)) {
+        return result;
+      }
+      const byRecord = { ...result.byRecord };
+      let noPermission: string | undefined;
+      if (family.processingPermission === undefined) {
+        try {
+          const metadata = await discovery(family);
+          const inventory = metadata.pdpp_processing_permissions_supported;
+          if (
+            typeof metadata.issuer === "string" &&
+            URL.canParse(metadata.issuer) &&
+            (inventory === undefined || (Array.isArray(inventory) && inventory.length === 0))
+          ) {
+            noPermission = inventory === undefined ? "absent" : "an empty array";
+          }
+        } catch {
+          // Missing metadata must not erase the results of the ordinary approval/review exchange.
+        }
+      }
+      for (const { id, trigger } of testCase.requirements) {
+        const prior = byRecord[id];
+        if (!selected.has(id) || (prior && prior.outcome !== "not-verified")) {
+          continue;
+        }
+        byRecord[id] =
+          noPermission && trigger.kind !== "unconditional"
+            ? {
+                outcome: "not-applicable",
+                condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+                evidence: [
+                  {
+                    source: "RFC 8414 authorization-server metadata (GET, HTTP 200); locked Core lines 1144, 1146, 1166 and 2660",
+                    observation: `The processing-permission advertisement is ${noPermission}; Core says this means none are supported. The AI training identifier is reserved until public registration.`,
+                  },
+                ],
+              }
+            : (prior ?? {
+                outcome: "not-verified",
+                cause: "target",
+                missingInput: reasons[id] ?? "Verified metadata and a supported, publicly registered processing profile.",
+              });
+      }
+      return { byRecord };
+    },
+  };
+}
+
 export async function oauth(family: AuthorizationFamily, client = family.client) {
   const metadata = await discovery(family);
   function endpoint(name: string) {

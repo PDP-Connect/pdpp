@@ -4,7 +4,6 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
-import type { FamilyCase } from "../harness/runner.ts";
 import type { DeclarationFetchTrace } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -21,6 +20,7 @@ import {
   reviewFrom,
   selection,
   text,
+  withProcessingApplicability,
 } from "./authorization-family-support.ts";
 import { restoredRouteDecision } from "./authorization-restored-route.ts";
 import { INSTANT_RANGE } from "./selection-request-shape.ts";
@@ -186,7 +186,7 @@ function withPermissionVerdict(control: AssertionOutcome, permission: AssertionO
   return { "6.8-24b": control, "AS-36d": permission, "6.8-24a": both };
 }
 
-const processingAuthority: FamilyCase<"authorization"> = {
+const processingAuthority = withProcessingApplicability({
   ...defineAuthorizationCase(
     [
       "AS-36d",
@@ -334,7 +334,10 @@ const processingAuthority: FamilyCase<"authorization"> = {
     "7-1650-0":
       "NV-T named input: a registered processing profile and an owner instruction covering data a processing grant covers. The stand-in issues no such grant to stop.",
   },
-};
+}, [
+  "AS-36a", "AS-36b", "AS-36c", "AS-36d", "AS-36e", "AS-36f", "AS-36g",
+  "AS-37a", "AS-37c", "AS-37d", "AS-37e", "6.8-22-mn", "C7-3", "C7-4", "C7-7", "7-1650-0",
+]);
 
 export const AUTHORIZATION_ADMISSION_CASES = [
   defineAuthorizationCase(["AS-12"], "declared-view-field-membership", async (family) => {

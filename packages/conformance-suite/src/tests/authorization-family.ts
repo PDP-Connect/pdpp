@@ -562,15 +562,9 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
 /** Evidence slots outside an in-process calibration scope. Include these in a broader assessment. */
 export const AUTHORIZATION_EVIDENCE_GAPS: readonly AssessedAssertion[] = [
   {
-    suffix: "registered-permission-approval",
-    ids: ["AS-36a", "AS-36b", "AS-36c", "AS-36e", "AS-36f", "AS-36g"],
-    missingInput: "A published, registered defining profile and an AS that implements its complete contract.",
-  },
-  {
     suffix: "processing-authority-separate-from-read",
-    ids: ["AS-37a", "AS-37b", "AS-37c", "AS-37d", "AS-37e"],
-    missingInput:
-      "A registered profile with a processing authority exchange and independent read-window, expiry and revocation observations.",
+    ids: ["AS-37b"],
+    missingInput: "A registered profile with a processing authority exchange and revocation and grant-expiry observations.",
   },
   {
     suffix: "erasure-ends-processing-authority",
