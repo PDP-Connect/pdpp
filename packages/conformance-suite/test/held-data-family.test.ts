@@ -94,12 +94,11 @@ for (const fault of HELD_DATA_FAULTS) {
       JSON.stringify(results)
     );
     for (const result of results) {
+      const gap = PARTIAL_CASE_GAPS[result.caseId];
       assert.ok(
         result.outcome === "pass" ||
           result.outcome === "fail" ||
-          (result.outcome === "not-verified" &&
-            PARTIAL_CASE_GAPS[result.caseId] &&
-            result.missingInput.includes(PARTIAL_CASE_GAPS[result.caseId])) ||
+          (result.outcome === "not-verified" && gap && result.missingInput.includes(gap)) ||
           (ownerReturnNeedsControl(result.caseId) &&
             result.outcome === "not-verified" &&
             result.missingInput ===

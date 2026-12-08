@@ -689,6 +689,7 @@ function instructionMetadataMismatch(
   if (retainedUntil !== LEGAL_RETENTION.event || basis !== LEGAL_RETENTION.basis || scope !== LEGAL_RETENTION.scope) {
     return fail("The record's exception is not the scope, basis and end the application reported.");
   }
+  return undefined;
 }
 
 /**

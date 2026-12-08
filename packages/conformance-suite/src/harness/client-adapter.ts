@@ -1652,9 +1652,10 @@ export async function createPdppClientUnderTest(
       ) {
         return { ok: false, status: 0 };
       }
+      const requestedType = selection.type === LIFECYCLE_RECOVERY ? LIFECYCLE_RECOVERY : FIXTURE_SELECTION.type;
       const supportsType =
         Array.isArray(metadata.authorization_details_types_supported) &&
-        metadata.authorization_details_types_supported.includes(selection.type);
+        metadata.authorization_details_types_supported.includes(requestedType);
       if (!(supportsType || defectSet.has("skip-detail-type-check"))) {
         return { ok: false, status: 0 };
       }
