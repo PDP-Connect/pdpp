@@ -34,11 +34,11 @@
 
 import type { Server } from "node:http";
 import { createServer } from "node:http";
-import type { TargetAdapter, UrlHostedClientOutcome } from "../harness/adapter.ts";
+import type { TargetAdapter, UrlHostedClientFixture, UrlHostedClientOutcome } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision, outcomeExchange } from "../harness/http.ts";
 import { closeLoopback, listenLoopback } from "../harness/loopback.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, unverified } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 
 const NO_HOOK =
@@ -52,12 +52,7 @@ const NO_HOOK =
  * network to run a test would be a worse neighbour than the bug it is looking
  * for.
  */
-async function serveDocument(): Promise<{
-  readonly url: string;
-  /** Replace what the server serves, before the next offer. */
-  readonly setBody: (body: string) => void;
-  readonly close: () => Promise<void>;
-}> {
+async function serveDocument(): Promise<UrlHostedClientFixture> {
   let current = "";
   const server: Server = createServer((_request, response) => {
     response.writeHead(200, { "content-type": "application/json" });
@@ -91,6 +86,18 @@ function trustsLoopback(adapter: TargetAdapter): boolean {
   return hosts.includes("127.0.0.1");
 }
 
+async function identityFixture(adapter: TargetAdapter): Promise<UrlHostedClientFixture | undefined> {
+  const supplied = await adapter.openUrlHostedClientFixture?.();
+  if (supplied) {
+    return supplied;
+  }
+  return trustsLoopback(adapter) ? serveDocument() : undefined;
+}
+
+function isHttps(hosted: UrlHostedClientFixture): boolean {
+  return URL.canParse(hosted.url) && new URL(hosted.url).protocol === "https:";
+}
+
 /** A valid client ID metadata document asserting the URL it is served from. */
 function validDocument(documentUrl: string, redirectUri: string): string {
   return JSON.stringify({
@@ -113,13 +120,10 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
       if (!adapter.offerUrlHostedClientIdentity) {
         return unverified(NO_HOOK);
       }
-      if (!trustsLoopback(adapter)) {
-        return unverified(
-          `This deployment fetches client identity documents only from ${JSON.stringify(adapter.urlHostedClientHosts ?? [])}, none of which the suite can serve from. A document served from an untrusted host is refused by the SSRF gate every conforming AS has — a local-policy denial under clause 6.1-3, not evidence about this clause.`
-        );
+      const hosted = await identityFixture(adapter);
+      if (!hosted) {
+        return unverified("A trusted HTTPS host that can serve a controlled client identity document.");
       }
-
-      const hosted = await serveDocument();
       try {
         const document = validDocument(hosted.url, REDIRECT_URI);
         hosted.setBody(document);
@@ -133,10 +137,21 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         }
         const evidence = outcomeEvidence(outcome);
 
-        return unverified(
-          "A valid client identity document retrieved over HTTPS from its client_id URL and a decision about that identity. The controlled document was served over loopback HTTP.",
-          evidence
-        );
+        if (!isHttps(hosted) || outcome.documentFetched !== true) {
+          return unverified("A valid client identity document fetched over HTTPS from its client_id URL.", evidence);
+        }
+        if (outcome.policyDenied || outcome.status === undefined || isNonDecision(outcome.status)) {
+          return unverified(
+            "An identity decision independent of authorization policy or a transport failure.",
+            evidence
+          );
+        }
+        if (outcome.accepted) {
+          return pass(evidence);
+        }
+        return outcome.errorCode === "unregistered_client"
+          ? fail("The server refused the valid HTTPS identity solely because it was unregistered.", evidence)
+          : unverified("The reason for refusal of the valid HTTPS identity.", evidence);
       } finally {
         await hosted.close();
       }
@@ -157,13 +172,10 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
       if (!adapter.offerUrlHostedClientIdentity) {
         return unverified(NO_HOOK);
       }
-      if (!trustsLoopback(adapter)) {
-        return unverified(
-          "This deployment fetches client identity documents only from hosts the suite cannot serve from, so a refusal could not be attributed to the document's content."
-        );
+      const hosted = await identityFixture(adapter);
+      if (!hosted) {
+        return unverified("A trusted HTTPS host that can serve the valid and mismatched identities.");
       }
-
-      const hosted = await serveDocument();
       try {
         hosted.setBody(validDocument(hosted.url, REDIRECT_URI));
         // The positive control FIRST, on the same host and the same hook. A
@@ -218,6 +230,15 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
             `The AS returned ${outcome.status ?? "no status"} while checking the mismatched client document; no identity decision was observed.`,
             evidence
           );
+        }
+        if (
+          isHttps(hosted) &&
+          outcome.documentFetched === true &&
+          !outcome.policyDenied &&
+          outcome.status === 400 &&
+          outcome.errorCode === "invalid_client"
+        ) {
+          return pass(evidence);
         }
         return unverified(
           "An HTTPS identity validation control and an observed refusal specifically for the mismatched client_id.",

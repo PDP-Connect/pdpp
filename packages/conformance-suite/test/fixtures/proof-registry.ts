@@ -866,6 +866,22 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
+    caseId: "AS-50/valid-url-hosted-client-identity-accepted",
+    proof: "review-cs5-client-identity.test.ts: refusal solely for lack of registration after a valid HTTPS fetch",
+  },
+  {
+    caseId: "AS-50/malformed-url-hosted-client-identity-refused",
+    proof: "review-cs5-client-identity.test.ts: acceptance of a fetched document asserting another identity",
+  },
+  {
+    caseId: "CL-8/reads-source-kind-from-grant",
+    proof: "client-conformance.test.ts: asserting a source kind in the request instead of reading the issued class",
+  },
+  {
+    caseId: "8.L2232-1/client-branches-on-warning-code-not-message-text",
+    proof: "client-conformance.test.ts: wording changes the outcome and withholds credit on the recommendation",
+  },
+  {
     caseId: "CL-7/retry-after-stays-authoritative",
     proof: "client-http-authority-1207.test.ts: one missing first status leaves a later early retry observable",
   },

@@ -869,6 +869,13 @@ export interface UrlHostedClientOffer {
   readonly redirectUri: string;
 }
 
+export interface UrlHostedClientFixture {
+  readonly close: () => Promise<void>;
+  readonly setBody: (body: string) => void;
+  /** HTTPS document URL that the authorization server can reach for this trial. */
+  readonly url: string;
+}
+
 /** What an AS did with an offered URL-hosted client identity. */
 export interface UrlHostedClientOutcome {
   /**
@@ -1453,6 +1460,19 @@ export interface TargetAdapter {
   offerUrlHostedClientIdentity?: (offer: UrlHostedClientOffer) => Promise<UrlHostedClientOutcome | null>;
   readonly openProviderAction?: OpenProviderAction;
 
+  /**
+   * Hosts this deployment will fetch a URL-hosted client identity document
+   * from, as the ADAPTER's own statement of its configured allowlist.
+   *
+   * A refusal is only attributable to these clauses when the host was trusted
+   * in the first place. Empty or absent means the deployment performs no
+   * outbound client-document fetch at all, which reports the cases Not verified
+   * rather than `fail`: declining to implement an optional discovery path is
+   * not rejecting a valid identity.
+   */
+  /** Make a trusted, disposable HTTPS document endpoint available to the identity probes. */
+  readonly openUrlHostedClientFixture?: () => Promise<UrlHostedClientFixture | null>;
+
   /** Read independently configured facts and ordinary captures from a disposable HTTP fixture. */
   operatorHttpFixture?: () => Promise<OperatorHttpFixture | null>;
 
@@ -1736,17 +1756,6 @@ export interface TargetAdapter {
    * deployment has no such seam, which reports clause 4.2-4 Not verified naming this hook.
    */
   unrecognizedSemanticsFixture?: () => Promise<UnrecognizedSemanticsFixture | null>;
-
-  /**
-   * Hosts this deployment will fetch a URL-hosted client identity document
-   * from, as the ADAPTER's own statement of its configured allowlist.
-   *
-   * A refusal is only attributable to these clauses when the host was trusted
-   * in the first place. Empty or absent means the deployment performs no
-   * outbound client-document fetch at all, which reports the cases Not verified
-   * rather than `fail`: declining to implement an optional discovery path is
-   * not rejecting a valid identity.
-   */
   readonly urlHostedClientHosts?: readonly string[];
 
   /**

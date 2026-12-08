@@ -19,12 +19,25 @@ const ACCEPT: UrlHostedClientOutcome = { accepted: true, status: 200, documentFe
 
 /** Answers the control as the reference does, and the impostor with `impostor`. */
 class Scripted extends ReferenceTargetAdapter {
+  readonly openUrlHostedClientFixture?: () => Promise<{
+    url: string;
+    setBody: (body: string) => void;
+    close: () => Promise<void>;
+  }>;
   readonly impostor: UrlHostedClientOutcome;
   readonly control: UrlHostedClientOutcome;
-  constructor(control: UrlHostedClientOutcome, impostor: UrlHostedClientOutcome) {
+  constructor(control: UrlHostedClientOutcome, impostor: UrlHostedClientOutcome, https = false) {
     super();
     this.control = control;
     this.impostor = impostor;
+    if (https) {
+      this.openUrlHostedClientFixture = () =>
+        Promise.resolve({
+          url: "https://fixture.invalid/client-metadata.json",
+          setBody: () => undefined,
+          close: () => Promise.resolve(),
+        });
+    }
   }
   override offerUrlHostedClientIdentity(offer: UrlHostedClientOffer): Promise<UrlHostedClientOutcome> {
     return Promise.resolve(JSON.parse(offer.document).client_id === offer.documentUrl ? this.control : this.impostor);
@@ -92,4 +105,10 @@ it("loopback HTTP refusal leaves the valid HTTPS identity duty unverified", asyn
 it("the negative control still catches acceptance of a fetched document asserting a different identity", async () => {
   const result = await run(NEGATIVE, new Scripted(ACCEPT, ACCEPT));
   assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("a fetched HTTPS identity may not be refused solely for lack of registration", async () => {
+  const refused = { accepted: false, status: 400, errorCode: "unregistered_client", documentFetched: true };
+  assert.equal((await run(POSITIVE, new Scripted(ACCEPT, ACCEPT, true))).outcome, "pass");
+  assert.equal((await run(POSITIVE, new Scripted(refused, ACCEPT, true))).outcome, "fail");
 });
