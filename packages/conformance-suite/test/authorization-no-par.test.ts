@@ -9,7 +9,12 @@ import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
-import { chooseCaseResult, READS_ANOTHER_SURFACE, UNOBSERVABLE_UNDER } from "./authorization-family-expectations.ts";
+import {
+  ALSO_OBSERVED_BY,
+  chooseCaseResult,
+  READS_ANOTHER_SURFACE,
+  UNOBSERVABLE_UNDER,
+} from "./authorization-family-expectations.ts";
 
 // Core Section 10 makes PAR a SHOULD. A server without it still owes every MUST, and the suite
 // must reach them through the authorization endpoint.
@@ -75,51 +80,6 @@ test("the PAR recommendation fails without PAR and passes with it", async () => 
   const withPar = createAuthorizationStandIn();
   assert.equal((await runFamilyCase(recommendation, { families: { authorization: withPar } })).outcome, "pass");
 });
-
-// Dropping the minimum leaves a below-minimum selection accepted, which the AS-30d case also observes.
-const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
-  // The binding-neutral AS-5a record stays unjudged; AS-5b and AS-5c observe its OAuth refusal (Core 2518).
-  "AS-5a": ["AS-5a/authorization-family-one-selection-form"],
-  "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
-  // The AS-27b fault accepts a publicly invalid time bound, which is the probe AS-27c refuses, so AS-27c also sees it.
-  "AS-27b": ["AS-27c/authorization-family-public-validation-error-only-for-public-invalidity"],
-  // The AS-29a record is unjudged for its pass, but a shared identifier between clients still fails it (fail wins).
-  "AS-29a": ["AS-29a/authorization-family-pairwise-identifiers"],
-  // Answering the owner-dependent request with the public error also tells the client the owner's private state.
-  "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
-  // The fixture's historical AS-46a switch removes the narrowing disposition disclosure
-  // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
-  "AS-46a": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
-  // The AS-14a fault accepts an unsupported permission, which the AS-33 metadata case refuses (Core 6.9).
-  "AS-14a": ["AS-33/authorization-family-detail-metadata"],
-  // The 6.9-7 fault advertises and accepts the reserved identifier, which the AS-14a processing case also observes.
-  "6.9-7": ["AS-14a/authorization-family-closed-processing-permissions"],
-  // Review-side and grant-side faults that change terms the grant also carries: the cases that compare the
-  // review with the issued grant, or the artifact with the review, observe the same disagreement.
-  "7.2-6": [
-    "AS-4/authorization-family-expanded-wildcard-and-preset",
-    "AS-16a/authorization-family-retained-declaration-through-issuance",
-  ],
-  "6.16-11": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
-  "6.16-21": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
-  "7.2-8": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
-  "7.2-9": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
-  "7.2-12": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
-  // AS-5c sends a stream with neither fields nor view, the same invalid shape the 6.R1210-1 fault accepts (Core 6.R1210-1).
-  "6.R1210-1": ["AS-5a/authorization-family-one-selection-form"],
-  // Core 6.R1091-2: a review that omits the purpose description also loses the purpose text the inert-sink case reads.
-  // It also changes the reviewed description: the exact-review case sees the review change between approval and retention, and
-  // the commitments case sees a recipient commitment missing from the review.
-  "6.R1091-2": [
-    "5.10-8/authorization-family-inert-client-review-text",
-    "AS-15a/authorization-family-exact-review-and-stale-approval",
-    "AS-31a/authorization-family-request-commitments-and-retention-shape",
-  ],
-  // Core 7-1379-5: a retained client_display that differs from the reviewed one also breaks the exact-review case.
-  "7-1379-5": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
-  // Core 6.R1034-2 renders the client's logo in consent; the trust case judges that logo as Core 6.R1034-1 does.
-  "6.R1034-2": ["6.R1032-1/authorization-family-trust-signal-and-logo-rendering"],
-};
 
 for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATION)) {
   test(`without PAR the ${fault} fault fails exactly the cases that cite it`, async () => {
