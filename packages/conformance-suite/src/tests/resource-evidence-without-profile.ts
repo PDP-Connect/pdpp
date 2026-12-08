@@ -8,7 +8,7 @@ import { IncompleteExchange } from "../harness/incomplete-exchange.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
-import { dataOf, grantOf, instanceQuery, Observation, object } from "./resource-family-kit.ts";
+import { dataOf, grantOf, instanceQuery, Observation, object, servedHandle } from "./resource-family-kit.ts";
 
 export function evidenceConditionAbsent(
   recordId: "4.7-8a" | "4.7-8b" | "4.7-29a" | "RS-28b",
@@ -44,12 +44,15 @@ export async function withoutEvidenceProfile(family: ResourcesFamily, caseId: st
   }
   const stream = streams.primary;
   const instanceId = instances.first;
-  const { token } = await grantOf(family, [{ name: stream, fields: ["id", "title"], instanceIds: [instanceId] }]);
+  const grant = await grantOf(family, [{ name: stream, fields: ["id", "title"], instanceIds: [instanceId] }]);
+  const { token } = grant;
+  // A client read carries the grant's handle for the instance (Core 2183), which a pairwise server names apart.
+  const handle = servedHandle(grant, instanceId);
   const base = `/streams/${encodeURIComponent(stream)}/records`;
   const seen = new Observation("Ordinary record read without an evidence profile", true);
   const reply = await seen.get(family, `${base}/${encodeURIComponent(records.shared)}`, {
     token,
-    query: instanceQuery(family, instanceId),
+    query: instanceQuery(family, handle),
   });
   const row = object(reply.json);
   if (
@@ -57,7 +60,7 @@ export async function withoutEvidenceProfile(family: ResourcesFamily, caseId: st
     row.object !== "record" ||
     row.id !== records.shared ||
     row.deleted === true ||
-    row.instance_id !== instanceId ||
+    row.instance_id !== handle ||
     row.stream !== stream
   ) {
     throw new MissingFamilyInput("An ordinary decoded record read to observe delivery without an evidence profile");
@@ -98,7 +101,7 @@ export async function withoutEvidenceProfile(family: ResourcesFamily, caseId: st
         `${caseId}@RS-28c`,
         "Ordinary client record read without an evidence item; item shape, references and verification were not exercised."
       ),
-      "RS-28d": await tombstoneWithoutEvidence(family, `${caseId}@RS-28d`, { base, stream, instanceId, token }),
+      "RS-28d": await tombstoneWithoutEvidence(family, `${caseId}@RS-28d`, { base, stream, instanceId, handle, token }),
       "RS-28e": await ownerWithoutEvidence(family, base, records.shared, instanceId),
     },
   };
@@ -143,7 +146,13 @@ async function ownerWithoutEvidence(
 async function tombstoneWithoutEvidence(
   family: ResourcesFamily,
   caseId: string,
-  { base, stream, instanceId, token }: { base: string; stream: string; instanceId: string; token: string }
+  {
+    base,
+    stream,
+    instanceId,
+    handle,
+    token,
+  }: { base: string; stream: string; instanceId: string; handle: string; token: string }
 ): Promise<AssertionOutcome> {
   const write = family.controls?.write;
   if (!write) {
@@ -155,7 +164,7 @@ async function tombstoneWithoutEvidence(
   const read = (changes_since: string) =>
     seen.get(family, base, { token, query: { changes_since, fields: "title", limit: "100" } });
   const record = (row: Readonly<Record<string, unknown>>) =>
-    row.id === id && row.stream === stream && row.instance_id === instanceId && row.object === "record";
+    row.id === id && row.stream === stream && row.instance_id === handle && row.object === "record";
   try {
     await write({ kind: "upsert", stream, instanceId, id, data: { id, title: "Tombstone control" } });
     const before = await read("beginning").finally(() => write({ kind: "remove", stream, instanceId, id }));

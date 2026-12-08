@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 
 test("AS-15 distinguishes revision refusal, generic refusal and issued token without a grant record", async () => {
@@ -17,7 +17,7 @@ test("AS-15 distinguishes revision refusal, generic refusal and issued token wit
     ["generic", "not-verified"],
     ["token-only", "fail"],
   ] as const) {
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     const stage = adapter.stageApproval.bind(adapter);
     adapter.stageApproval = async (wanted) => {
       const approval = await stage(wanted);

@@ -8,13 +8,13 @@ import http from "node:http";
 import { it } from "node:test";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_METADATA_CASES } from "../src/tests/resource-metadata.ts";
 
 async function runMetadataCase(caseId: string) {
   const found = RESOURCE_METADATA_CASES.find((candidate) => candidate.caseId === caseId);
   assert.ok(found, caseId);
-  const adapter = new ReferenceTargetAdapter();
+  const adapter = new SelfTestAdapter();
   const { streams } = await adapter.setup();
   try {
     return await runCase(found, makeContext(adapter, streams));
@@ -25,7 +25,7 @@ async function runMetadataCase(caseId: string) {
 
 const VERSION_CASE = "RS-11/exact-version-and-response-confirmation-variants";
 
-it("RS-11 passes on the clean reference target", async () => {
+it("RS-11 passes on the clean self-test target", async () => {
   const result = await runMetadataCase(VERSION_CASE);
   assert.equal(result.outcome, "pass", result.detail ?? "");
 });
@@ -47,7 +47,7 @@ it("a refusal to select Core does not decide whitespace comparison or selected r
     return send(input, init);
   });
   const cases = ALL_CASES.filter(({ caseId }) => caseId.startsWith("RS-11/") || caseId.startsWith("8.5-5/"));
-  const { assessment } = await runAssessedSuite(new ReferenceTargetAdapter(), cases, {}, true);
+  const { assessment } = await runAssessedSuite(new SelfTestAdapter(), cases, {}, true);
   assert.ok(assessment);
   const outcome = (id: string) => assessment.records.find(({ record }) => record.id === id)?.outcome;
   assert.equal(outcome("8.17-4"), "not-verified");
@@ -114,7 +114,7 @@ for (const status of [429, 503]) {
   it(`RS-11 leaves a selected-version records request answered ${status} not verified`, async (t) => {
     const found = RESOURCE_METADATA_CASES.find((candidate) => candidate.caseId === VERSION_CASE);
     assert.ok(found);
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     const originalFetch = globalThis.fetch.bind(globalThis);
     let interrupted = 0;
     t.mock.method(globalThis, "fetch", (...args: Parameters<typeof fetch>) => {

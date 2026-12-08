@@ -12,6 +12,7 @@ import type { TokenLifecycleFault } from "../src/harness/families/tokens.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
+import { LEGACY_RECORD_CASES } from "../src/tests/case-judgements.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
@@ -119,8 +120,13 @@ test("every closed record is no longer a suite gap on the authorization server",
   }
 });
 
-test("every closed record is cited by a registered family case", () => {
-  const cited = new Set(registeredFamilyCaseList().flatMap((testCase) => testCase.requirements.map(({ id }) => id)));
+test("every closed record is cited by a registered family case, or judged by a named legacy case", () => {
+  // P4-7, S10-revocation-16 and S10-revocation-17 need the lifecycle deployment's crash seams, which only
+  // AS-44/P4-revocation-completes-after-durable-request-crash reads (LEGACY_RECORD_CASES).
+  const cited = new Set([
+    ...registeredFamilyCaseList().flatMap((testCase) => testCase.requirements.map(({ id }) => id)),
+    ...Object.keys(LEGACY_RECORD_CASES),
+  ]);
   for (const id of CLOSED) {
     assert.ok(cited.has(id), `${id} is not cited by any registered family case`);
   }

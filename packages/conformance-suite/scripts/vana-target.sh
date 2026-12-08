@@ -54,7 +54,7 @@
 #
 # 1. `stop` kills ONLY the PID recorded in the state directory. It never
 #    pattern-matches process names — a broad `pkill -f tsx` twice took out the
-#    caller's own shell during development of the sibling reference target.
+#    caller's own shell during development of another target launcher.
 #
 # 2. This script NEVER writes to the checkout it is pointed at. PDPP_VANA_PS is
 #    read as a source of git objects and nothing else. The tree that is built
@@ -685,7 +685,7 @@ await writeFile(
     protocol_version: "0.1.0",
     source: { kind: "connector", id: SOURCE_ID },
     declaration_version: "2026-08-11",
-    publisher: { id: "https://vana.org" },
+    publisher: { id: "https://pdpp.dev/conformance-suite" },
     display: { name: "Spotify" },
     streams: [
       {

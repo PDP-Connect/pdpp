@@ -14,6 +14,7 @@
 // match goes to review, and facets without tested wording stay open.
 
 import { isDeepStrictEqual } from "node:util";
+import { unavailableHook } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type {
@@ -46,7 +47,10 @@ function languageCase(
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
       const fixture = await adapter.selectionFixture?.();
-      return fixture && hook(fixture) ? exercise(fixture) : unverified(MISSING);
+      if (!fixture) {
+        return unverified(unavailableHook(adapter, "selectionFixture", MISSING));
+      }
+      return hook(fixture) ? exercise(fixture) : unverified(MISSING);
     },
   };
 }

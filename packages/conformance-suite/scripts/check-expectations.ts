@@ -4,7 +4,7 @@
 // Compare the entire pinned result, including evidence gaps. Only matching,
 // reviewed fields may be published. The full local reports contain diagnostics.
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RequirementsReport } from "../src/report/requirements.ts";
 import type { CaseResult } from "../src/report/result.ts";
@@ -22,6 +22,10 @@ const report: ReturnType<typeof shareableReport> = JSON.parse(readFileSync(join(
 const { header } = requirements;
 const safeIdentity = /^sha256:[a-f0-9]{64}$/u;
 const scopeDigest = /^[a-f0-9]{64}$/u;
+// A deployed target's launcher records what ran in two manifests and states their digests as the
+// review identity. A target with no deployment (the in-process self-test) states none, and then its run
+// directory must hold no manifest either. The expected file pins whichever applies, so a run that loses
+// or gains a review identity differs from its pinned result.
 const targetReviewIdentity = report.target.reviewIdentity;
 if (
   report.disclosure !== "shareable" ||
@@ -33,11 +37,6 @@ if (
   report.target.baseUrl !== header.targetBaseUrl ||
   report.target.id !== header.targetId ||
   report.target.version !== header.targetVersion ||
-  !targetReviewIdentity ||
-  !scopeDigest.test(targetReviewIdentity.deploymentSha256) ||
-  !scopeDigest.test(targetReviewIdentity.adapterFixtureSha256) ||
-  targetReviewIdentity.deploymentSha256 !== header.targetReviewIdentity?.deploymentSha256 ||
-  targetReviewIdentity.adapterFixtureSha256 !== header.targetReviewIdentity?.adapterFixtureSha256 ||
   report.suite.version !== header.suiteVersion ||
   report.suite.sha256 !== header.suiteSha256 ||
   report.spec.sha256 !== header.specSha256 ||
@@ -46,15 +45,30 @@ if (
 ) {
   throw new Error("The report and clause results identify different runs or empty role coverage.");
 }
+const MANIFESTS = ["deployment-manifest.json", "adapter-fixture-manifest.json"] as const;
 const manifestSha256 = (name: string) =>
   createHash("sha256")
     .update(readFileSync(join(runDir, name)))
     .digest("hex");
-if (
-  targetReviewIdentity.deploymentSha256 !== manifestSha256("deployment-manifest.json") ||
-  targetReviewIdentity.adapterFixtureSha256 !== manifestSha256("adapter-fixture-manifest.json")
-) {
-  throw new Error("The report identity does not match the deployment and adapter fixture manifests.");
+if (targetReviewIdentity) {
+  if (
+    !(
+      scopeDigest.test(targetReviewIdentity.deploymentSha256) &&
+      scopeDigest.test(targetReviewIdentity.adapterFixtureSha256)
+    ) ||
+    targetReviewIdentity.deploymentSha256 !== header.targetReviewIdentity?.deploymentSha256 ||
+    targetReviewIdentity.adapterFixtureSha256 !== header.targetReviewIdentity?.adapterFixtureSha256
+  ) {
+    throw new Error("The report and clause results identify different runs: their review identities differ.");
+  }
+  if (
+    targetReviewIdentity.deploymentSha256 !== manifestSha256("deployment-manifest.json") ||
+    targetReviewIdentity.adapterFixtureSha256 !== manifestSha256("adapter-fixture-manifest.json")
+  ) {
+    throw new Error("The report identity does not match the deployment and adapter fixture manifests.");
+  }
+} else if (header.targetReviewIdentity || MANIFESTS.some((name) => existsSync(join(runDir, name)))) {
+  throw new Error("The report and clause results identify different runs: only one states a review identity.");
 }
 
 function results(entries: readonly (readonly [string, string])[]): Record<string, string> {
@@ -70,8 +84,8 @@ const actual = {
   identity: {
     target: header.targetId,
     targetVersion: header.targetVersion,
-    deploymentSha256: targetReviewIdentity.deploymentSha256,
-    adapterFixtureSha256: targetReviewIdentity.adapterFixtureSha256,
+    deploymentSha256: targetReviewIdentity?.deploymentSha256 ?? null,
+    adapterFixtureSha256: targetReviewIdentity?.adapterFixtureSha256 ?? null,
     roles: header.targetRoles.toSorted().join(","),
     specSha256: header.specSha256,
     suiteVersion: header.suiteVersion,
@@ -96,7 +110,7 @@ const actual = {
   ),
 };
 if (!(Object.keys(actual.cases).length && Object.keys(actual.must).length && Object.keys(actual.byRole).length)) {
-  throw new Error("The reference run produced empty case, MUST or role results.");
+  throw new Error("The run produced empty case, MUST or role results.");
 }
 const json = `${JSON.stringify(actual, null, 2)}\n`;
 if (option === "--update") {
@@ -113,13 +127,13 @@ if (option === "--update") {
   }
   let differences = 0;
   for (const key of sections) {
-    const want: Record<string, string> = expected[key] ?? {};
-    const got: Record<string, string> = actual[key];
+    const want: Record<string, string | null> = expected[key] ?? {};
+    const got: Record<string, string | null> = actual[key];
     for (const id of new Set([...Object.keys(want), ...Object.keys(got)])) {
       if (want[id] !== got[id]) {
         console.error(`${key} ${id}: expected ${want[id] ?? "(absent)"}, got ${got[id] ?? "(absent)"}`);
         if (key === "must" || key === "should") {
-          // The reference run is synthetic, so its clause row is safe to show and says why it changed.
+          // A shareable clause row carries no credential or record value; it says why the result changed.
           const row = clauses.find(({ clauseId }) => clauseId === id);
           console.error(`  clause row: ${JSON.stringify(row).slice(0, 4000)}`);
         }

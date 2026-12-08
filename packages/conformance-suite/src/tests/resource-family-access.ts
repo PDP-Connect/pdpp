@@ -36,6 +36,7 @@ import {
   observeBlobDelivery,
   resourceDecision,
   rows,
+  servedHandle,
 } from "./resource-family-kit.ts";
 
 const TRAILING_SLASH = /\/$/u;
@@ -45,11 +46,12 @@ async function observeBlobFetch(
   family: ResourcesFamily,
   seen: Observation,
   list: PdppResponse,
-  instanceId: string,
+  { instanceId, served }: { readonly instanceId: string; readonly served: string },
   recordId: string,
   token: string
 ): Promise<void> {
-  const record = dataOf(list).find((row) => row.instance_id === instanceId && row.id === recordId);
+  // The client's rows and fetch_url name the grant's handle; the fixture names the owner's instance (Core 2183).
+  const record = dataOf(list).find((row) => row.instance_id === served && row.id === recordId);
   if (list.status !== 200 || !record) {
     seen.unresolved("The fixture blob record in a successful list");
     return;
@@ -57,7 +59,7 @@ async function observeBlobFetch(
   const { fetch_url: fetchUrl } = object(object(record.data).blob_ref);
   const url = typeof fetchUrl === "string" ? resolveResponseLink(list, fetchUrl) : undefined;
   const selector = url ? URL.parse(url)?.searchParams.get("instance_id") : undefined;
-  if (!url || selector !== instanceId) {
+  if (!url || selector !== served) {
     seen.expect(false, "", "The fixture blob record did not include a fetch_url with its instance_id.", [list]);
     return;
   }
@@ -139,11 +141,14 @@ const streamBeforeFields = fieldOrder("4.7-14c", "stream-before-field-comparison
 const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Core query endpoints and owner delete", true);
-  const { token } = await grantOf(family, [
+  const grant = await grantOf(family, [
     { name: names.primary, fields: ["id", "title", "blob_ref"], instanceIds: [instances.first] },
     { name: names.related, fields: ["id", "name"], instanceIds: [instances.first] },
   ]);
+  const { token } = grant;
   const authorization = { token };
+  // The client reads the instance by its grant's handle; the owner deletes by the owner's handle (Core 2183).
+  const handle = servedHandle(grant, instances.first);
   const streams = await seen.get(family, "/streams", authorization);
   seen.expectResponse(
     streams,
@@ -170,14 +175,16 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   });
   seen.expectResponse(
     list,
-    list.status === 200 && idsOf(list).includes(`${instances.first}/${records.blobbed}`),
+    list.status === 200 && idsOf(list).includes(`${handle}/${records.blobbed}`),
     "List records returned granted records.",
-    `List records returned ${list.status}.`,
+    list.status === 200
+      ? `List records returned 200 without the granted record ${records.blobbed} under the grant's instance handle.`
+      : `List records returned ${list.status}.`,
     "A protocol decision for the list resource-server reply"
   );
   const single = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, {
     ...authorization,
-    query: instanceQuery(family, instances.first),
+    query: instanceQuery(family, handle),
   });
   seen.expectResponse(
     single,
@@ -186,12 +193,13 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     `Get a single record returned ${single.status}.`,
     "A protocol decision for the single resource-server reply"
   );
-  await observeBlobFetch(family, seen, list, instances.first, records.blobbed, token);
+  await observeBlobFetch(family, seen, list, { instanceId: instances.first, served: handle }, records.blobbed, token);
   if (seen.failed) {
     return seen.outcome();
   }
   const deletePath = `/streams/${names.primary}/records/${records.deletable}`;
-  const selector = instanceQuery(family, instances.first);
+  const selector = instanceQuery(family, handle);
+  const ownerSelector = instanceQuery(family, instances.first);
   const clientDelete = await seen.get(family, deletePath, {
     ...authorization,
     method: "DELETE",
@@ -216,7 +224,7 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     "The granted client could not read the fixture record after the client DELETE.",
     "A granted read between the client and owner DELETE probes"
   );
-  const deleted = await seen.get(family, deletePath, { token: ownerToken, method: "DELETE", query: selector });
+  const deleted = await seen.get(family, deletePath, { token: ownerToken, method: "DELETE", query: ownerSelector });
   // Core defines DELETE success as a 204 with no response body; the following read checks the effect.
   seen.expectResponse(
     deleted,
@@ -265,14 +273,17 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ENFORCEMENT
   seen.expectResponse(
     list,
     list.status === 200 &&
-      sameSet(idsOf(list), [`${instances.first}/${records.shared}`, `${instances.first}/${records.blobbed}`]),
+      sameSet(idsOf(list), [
+        `${servedHandle(narrow, instances.first)}/${records.shared}`,
+        `${servedHandle(narrow, instances.first)}/${records.blobbed}`,
+      ]),
     "Only the granted resources were returned.",
     "The resources filter did not limit the list to its fixture records.",
     "A protocol decision for the list resource-server reply"
   );
   const hidden = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
     ...authorization,
-    query: instanceQuery(family, instances.first),
+    query: instanceQuery(family, servedHandle(narrow, instances.first)),
   });
   seen.expectResponse(
     hidden,
@@ -297,8 +308,8 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ENFORCEMENT
     instanceList,
     instanceList.status === 200 &&
       sameSet(idsOf(instanceList), [
-        `${instances.second}/${records.shared}`,
-        `${instances.second}/${records.secondOnly}`,
+        `${servedHandle(other, instances.second)}/${records.shared}`,
+        `${servedHandle(other, instances.second)}/${records.secondOnly}`,
       ]),
     "Only records of the granted instance were returned.",
     "The instance-restricted grant did not yield the expected fixture records.",
@@ -346,9 +357,11 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"
   seen.expectResponse(
     first,
     first.status === 200 &&
-      idsOf(first).includes(`${instances.first}/${records.shared}`) &&
+      idsOf(first).includes(`${servedHandle(titles, instances.first)}/${records.shared}`) &&
       dataOf(first).every(
-        (row) => row.instance_id === instances.first && keys(row.data).every((key) => titleFields.includes(key))
+        (row) =>
+          row.instance_id === servedHandle(titles, instances.first) &&
+          keys(row.data).every((key) => titleFields.includes(key))
       ),
     "The first grant disclosed only its own instance and allowed fields.",
     "The first grant disclosed a row or field outside its grant, or omitted the fixture record.",
@@ -357,9 +370,11 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"
   seen.expectResponse(
     second,
     second.status === 200 &&
-      idsOf(second).includes(`${instances.second}/${records.shared}`) &&
+      idsOf(second).includes(`${servedHandle(bodies, instances.second)}/${records.shared}`) &&
       dataOf(second).every(
-        (row) => row.instance_id === instances.second && keys(row.data).every((key) => bodyFields.includes(key))
+        (row) =>
+          row.instance_id === servedHandle(bodies, instances.second) &&
+          keys(row.data).every((key) => bodyFields.includes(key))
       ),
     "The second grant disclosed only its own instance and allowed fields.",
     "The second grant disclosed a row or field outside its grant, or omitted the fixture record.",
@@ -402,9 +417,10 @@ const errors = defineCase(
   ["RS-6", "8.L1963a", "8.L2384a", "8.L2414a", "8.L2418a", "8.L2422a", "8.L2429a", "8.L2434b", "8.L2500a"],
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
-    const { token } = await grantOf(family, [
+    const grant = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
+    const { token } = grant;
     const probes = [
       {
         label: "missing token",
@@ -433,7 +449,7 @@ const errors = defineCase(
       {
         label: "unknown record",
         path: `/streams/${names.primary}/records/${UNHELD_RECORD_PROBE_ID}`,
-        options: { token, query: instanceQuery(family, instances.first) },
+        options: { token, query: instanceQuery(family, servedHandle(grant, instances.first)) },
         status: 404,
         type: "not_found_error",
         code: "not_found",
@@ -1025,7 +1041,7 @@ const clientMetadata = defineCase(
         body.freshness === undefined ||
         (Array.isArray(body.freshness) &&
           entries.length === 1 &&
-          entries.every(({ instance_id: id }) => id === instances.first) &&
+          entries.every(({ instance_id: id }) => id === servedHandle(grant, instances.first)) &&
           entries.every((entry) => !Object.hasOwn(entry, "last_failure_at")));
       freshness.expectResponse(
         response,
@@ -1155,6 +1171,11 @@ function hasCoreMetadataValues(document: Readonly<Record<string, unknown>>, reso
   );
 }
 
+/**
+ * Core 2484: version rules "do not override ... the authentication requirements of this section: an
+ * inactive token still produces the required HTTP 401 response and Bearer challenge." A version refusal in
+ * place of the challenge therefore decides the challenge record; it is not a missing observation.
+ */
 function expectCoreChallenge(
   observation: Observation,
   response: PdppResponse,
@@ -1162,17 +1183,14 @@ function expectCoreChallenge(
   success: string,
   failure: string
 ): void {
-  if (response.status === 400 && errorOf(response).code === "unsupported_version") {
-    observation.unresolved(
-      "An authentication response under Core HTTP 0.1. See RS-11/http-contract-confirmation-on-read."
-    );
-    return;
-  }
+  const versionRefusal = response.status === 400 && errorOf(response).code === "unsupported_version";
   observation.expectResponse(
     response,
     response.status === 401 && matches,
     success,
-    failure,
+    versionRefusal
+      ? `${failure} It refused the request version first; Core version rules do not override the 401 challenge.`
+      : failure,
     "A protocol decision for the challenged resource request"
   );
 }

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { GrantRequest, IssuedGrant, StagedApproval } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CONSENT_ARTIFACT_CASES } from "../src/tests/consent-artifact.ts";
 
 const UNTIL = /until/u;
@@ -16,7 +16,7 @@ const CASE_ID = "AS-15/final-approval-artifact-carries-resolved-terms";
 
 type Mutate = (artifact: Record<string, unknown>) => Record<string, unknown>;
 
-class Reshaped extends ReferenceTargetAdapter {
+class Reshaped extends SelfTestAdapter {
   requests: GrantRequest[] = [];
   readonly hideGrant: boolean;
   readonly mutate: Mutate;
@@ -98,7 +98,7 @@ describe("AS-15 final approval artifact: empty facts and a dropped until bound a
 
 describe("AS-3 client claims stay outside the resolved grant", () => {
   const CLAIMS_CASE = "AS-3/client-claims-stay-outside-the-resolved-grant";
-  class Leaky extends ReferenceTargetAdapter {
+  class Leaky extends SelfTestAdapter {
     readonly leak: Record<string, unknown>;
     constructor(leak: Record<string, unknown>) {
       super();

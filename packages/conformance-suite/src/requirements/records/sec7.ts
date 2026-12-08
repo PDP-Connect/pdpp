@@ -14,7 +14,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1411,
-      condition: "Earlier declaration display text affected an owner choice.",
+      condition: "Declaration display text shown on an earlier consent step that affected an owner choice",
     },
   },
   {
@@ -27,7 +27,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1433,
-      condition: "The owner chooses to disclose a global subject identifier.",
+      condition: "only when the owner explicitly chooses to disclose it to that client",
     },
   },
   {
@@ -37,7 +37,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The AS MUST NOT change a client's `subject.id` between the pairwise value and the chosen identifier in a later grant.",
-    trigger: { kind: "core-condition", coreLine: 1433, condition: "A client has a fixed subject identifier." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1433,
+      condition: "only when the owner explicitly chooses to disclose it to that client",
+    },
   },
   {
     id: "7.4-6",
@@ -46,7 +50,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "The RS MUST NOT disclose it to a client.",
-    trigger: { kind: "core-condition", coreLine: 1435, condition: "The RS holds an internal subject identifier." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1435,
+      condition: "The AS and RS MAY also keep an internal subject identifier",
+    },
   },
   {
     id: "7.5-1a",
@@ -56,7 +64,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "authenticate each listed grantor;",
-    trigger: { kind: "core-condition", coreLine: 1443, condition: "The AS issues a grant with grantors." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1443,
+      condition: "An authorization server that issues a grant with `grantors`",
+    },
   },
   {
     id: "7.5-1b",
@@ -69,8 +81,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1446,
-      condition:
-        "A prospective grantor is shown subject-specific information or asked to approve, whether or not a grant is later issued.",
+      condition: "before showing a prospective grantor any subject-specific information or accepting their approval",
     },
   },
   {
@@ -80,7 +91,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The AS MUST reject approval when verification fails.",
-    trigger: { kind: "core-condition", coreLine: 1446, condition: "Grantor authority verification fails." },
+    trigger: { kind: "core-condition", coreLine: 1446, condition: "when verification fails" },
   },
   {
     id: "7.5-1d",
@@ -90,7 +101,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "show each grantor, on the approval surface, that they approve on the subject's behalf and in which capacity;",
-    trigger: { kind: "core-condition", coreLine: 1443, condition: "The AS issues a grant with grantors." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1443,
+      condition: "An authorization server that issues a grant with `grantors`",
+    },
   },
   {
     id: "7.5-1e",
@@ -100,7 +115,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "bind each grantor and capacity into the final approval artifact with the other decision fields;",
-    trigger: { kind: "core-condition", coreLine: 1443, condition: "The AS issues a grant with grantors." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1443,
+      condition: "An authorization server that issues a grant with `grantors`",
+    },
   },
   {
     id: "7.5-1f",
@@ -113,7 +132,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1443,
-      condition: "The AS records any decision for a grant with grantors, whether or not it issues the grant.",
+      condition: "An authorization server that issues a grant with `grantors`",
     },
   },
   {
@@ -127,7 +146,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1603,
-      condition: "A read or refresh fails in a way that shows the grant may have ended.",
+      condition: "a read or refresh fails in a way that shows the grant may have ended",
     },
   },
   {
@@ -138,7 +157,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "isolated-control",
     text: "the client resumes from suspension or power-off after an attempt fell due.",
-    trigger: { kind: "core-condition", coreLine: 1604, condition: "The client resumes after an attempt fell due." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1604,
+      condition: "the client resumes from suspension or power-off after an attempt fell due",
+    },
   },
   {
     id: "7-erasure-1637",
@@ -148,7 +171,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "isolated-control",
     text: "its first authenticated receipt of the instruction plus the deletion bound;",
-    trigger: { kind: "core-condition", coreLine: 1631, condition: "An erasure instruction applies." },
+    trigger: { kind: "core-condition", coreLine: 1633, condition: "On learning of an erasure instruction" },
   },
   {
     id: "7-erasure-1638",
@@ -158,7 +181,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "isolated-control",
     text: "each record's [retention ceiling](#grant-retention).",
-    trigger: { kind: "core-condition", coreLine: 1631, condition: "An erasure instruction applies." },
+    trigger: { kind: "core-condition", coreLine: 1633, condition: "On learning of an erasure instruction" },
   },
   {
     id: "7-1333-1",
@@ -188,7 +211,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1333,
-      condition: "No companion binding defines a credential covering several grants.",
+      condition:
+        "A companion binding, such as a grant package, can define a credential that covers several grants. Without such a credential",
     },
   },
   {
@@ -201,7 +225,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1333,
-      condition: "An authorization request carries more than one data-access element.",
+      condition:
+        "A companion binding, such as a grant package, can define a credential that covers several grants. Without such a credential",
     },
   },
   {
@@ -214,7 +239,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1333,
-      condition: "A companion binding expands one requested detail into several resolved details.",
+      condition: "A companion binding that expands one requested detail into several resolved details",
     },
   },
   {
@@ -227,7 +252,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1333,
-      condition: "A companion binding expands one requested detail into several resolved details.",
+      condition: "A companion binding that expands one requested detail into several resolved details",
     },
   },
   {
@@ -258,7 +283,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1405,
-      condition: "The AS refreshes a token or returns a later authorization result.",
+      condition: "when it refreshes a token or returns a later authorization result",
     },
   },
   {
@@ -313,7 +338,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "If `client_claims` are rendered during final review, the final approval artifact and review revision MUST also bind the normalized exact claims with client attribution.",
-    trigger: { kind: "core-condition", coreLine: 1411, condition: "`client_claims` are rendered during final review." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1411,
+      condition: "If `client_claims` are rendered during final review",
+    },
   },
   {
     id: "7.2-11",
@@ -322,7 +351,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "For each declaration display value that final review renders, the final approval artifact and review revision MUST also bind which value it is and the exact string shown.",
-    trigger: { kind: "core-condition", coreLine: 1411, condition: "Final review renders a declaration display value." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1411,
+      condition: "For each declaration display value that final review renders",
+    },
   },
   {
     id: "7.2-12",
@@ -331,7 +364,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "For a value chosen from a language map, they MUST bind the chosen language tag, not the whole map (see [Display language](#display-language)).",
-    trigger: { kind: "core-condition", coreLine: 1411, condition: "A displayed value is chosen from a language map." },
+    trigger: { kind: "core-condition", coreLine: 1411, condition: "For a value chosen from a language map" },
   },
   {
     id: "7.2-14",
@@ -370,7 +403,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1411,
-      condition: "Instance eligibility or the reviewed revision becomes stale before approval.",
+      condition: "If instance eligibility or the reviewed revision becomes stale before approval",
     },
   },
   {
@@ -416,7 +449,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "Omitted optional streams are not grants and MUST NOT appear as authorized in the result.",
-    trigger: { kind: "core-condition", coreLine: 1417, condition: "An optional stream was omitted from the grant." },
+    trigger: { kind: "core-condition", coreLine: 1417, condition: "Omitted optional streams" },
   },
   {
     id: "7.3-6",
@@ -443,7 +476,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "isolated-control",
     text: "A client unable to obtain or interpret the result MUST NOT request disclosure.",
-    trigger: { kind: "core-condition", coreLine: 1419, condition: "The client cannot obtain or interpret the result." },
+    trigger: { kind: "core-condition", coreLine: 1419, condition: "A client unable to obtain or interpret the result" },
   },
   {
     id: "7-1419-3",
@@ -464,7 +497,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1421,
-      condition: "A companion binding defines a credential covering several grants.",
+      condition: "For a credential that a companion binding defines to cover several grants",
     },
   },
   {
@@ -477,7 +510,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1421,
-      condition: "A companion binding defines a credential covering several grants.",
+      condition: "For a credential that a companion binding defines to cover several grants",
     },
   },
   {
@@ -490,7 +523,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1421,
-      condition: "A companion binding supports tokens covering several grants.",
+      condition:
+        "a credential that a companion binding defines to cover several grants … A binding supporting such tokens",
     },
   },
   {
@@ -576,7 +610,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1433,
-      condition: "The owner explicitly chooses to disclose a global identifier to a client.",
+      condition: "only when the owner explicitly chooses to disclose it to that client",
     },
   },
   {
@@ -604,7 +638,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "RS MUST reject grants with unsupported major versions, returning 400 `unsupported_version`.",
-    trigger: { kind: "core-condition", coreLine: 1473, condition: "A grant carries an unsupported major version." },
+    trigger: { kind: "core-condition", coreLine: 1473, condition: "grants with unsupported major versions" },
   },
   {
     id: "7-1477-0",
@@ -616,7 +650,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1477,
-      condition: "Persisted authorization state has an unsupported version or an unvalidatable shape.",
+      condition:
+        "any persisted authorization state whose version or shape it cannot validate against a supported contract",
     },
   },
   {
@@ -626,11 +661,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The reader MUST NOT reconstruct missing authorization or binding facts from current configuration.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1477,
-      condition: "Persisted authorization state is missing authorization or binding facts.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1477, condition: "missing authorization or binding facts" },
   },
   {
     id: "7-1477-2",
@@ -642,7 +673,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1477,
-      condition: "A deployment can neither support nor migrate persisted authorization state.",
+      condition: "A deployment that cannot support or explicitly migrate such state",
     },
   },
   {
@@ -655,7 +686,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1483,
-      condition: "The AS issues the first token of a single_use grant.",
+      condition: "`single_use` … The window opens at the first client access token issuance for the grant",
     },
   },
   {
@@ -668,7 +699,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1483,
-      condition: "The AS issues the first token of a single_use grant.",
+      condition: "The window opens at the first client access token issuance for the grant",
     },
   },
   {
@@ -690,7 +721,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1483,
-      condition: "A later token in the same refresh-token family is issued inside the window.",
+      condition: "A later access token in the same refresh-token family",
     },
   },
   {
@@ -703,7 +734,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1483,
-      condition: "A binding lets a later token carry a single_use grant.",
+      condition:
+        "A later access token in the same refresh-token family MAY carry the grant, but only inside the window … A binding that allows this",
     },
   },
   {
@@ -713,7 +745,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "After the window ends, no access token carries the grant, and introspection MUST NOT report the grant active for reads.",
-    trigger: { kind: "core-condition", coreLine: 1483, condition: "The single_use read window has ended." },
+    trigger: { kind: "core-condition", coreLine: 1483, condition: "After the window ends" },
   },
   {
     id: "7.8-4",
@@ -722,7 +754,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "After first issuance, the AS MUST reject further access-token issuance against the consumed grant, except a successor access token from the same refresh-token family issued before the window ends.",
-    trigger: { kind: "core-condition", coreLine: 1483, condition: "A single_use grant has been consumed." },
+    trigger: { kind: "core-condition", coreLine: 1483, condition: "`single_use` … After first issuance" },
   },
   {
     id: "7-1484-4",
@@ -731,7 +763,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "Each client access token issued against it SHOULD have a finite expiration; the AS SHOULD issue such a token from a refresh-token family, which allows renewal without re-consent while the family remains valid.",
-    trigger: { kind: "core-condition", coreLine: 1484, condition: "The AS issues a token for a continuous grant." },
+    trigger: { kind: "core-condition", coreLine: 1484, condition: "Each client access token issued against it" },
   },
   {
     id: "7-1484-4b",
@@ -740,7 +772,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "Each client access token issued against it SHOULD have a finite expiration; the AS SHOULD issue such a token from a refresh-token family, which allows renewal without re-consent while the family remains valid.",
-    trigger: { kind: "core-condition", coreLine: 1484, condition: "The AS issues a token for a continuous grant." },
+    trigger: { kind: "core-condition", coreLine: 1484, condition: "Each client access token issued against it" },
   },
   {
     id: "7.9-1",
@@ -749,7 +781,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "When a grant is revoked, read access ends and the AS MUST issue no further processing authority under it.",
-    trigger: { kind: "core-condition", coreLine: 1492, condition: "A grant is revoked." },
+    trigger: { kind: "core-condition", coreLine: 1492, condition: "When a grant is revoked" },
   },
   {
     id: "7.9-2",
@@ -758,7 +790,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The AS MUST NOT issue processing authority that outlasts it.",
-    trigger: { kind: "core-condition", coreLine: 1493, condition: "The grant has `expires_at`." },
+    trigger: { kind: "core-condition", coreLine: 1493, condition: "If a grant has `expires_at`" },
   },
   {
     id: "7.9-3",
@@ -767,7 +799,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "An erasure instruction is the exception: from its effective time, the AS MUST issue no further processing authority, under any grant of the same client, that permits use of the data the instruction covers ([Erasure](#erasure)).",
-    trigger: { kind: "core-condition", coreLine: 1495, condition: "An erasure instruction takes effect." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1495,
+      condition: "An erasure instruction is the exception: from its effective time",
+    },
   },
   {
     id: "7.9-4",
@@ -779,7 +815,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1495,
-      condition: "An advance erasure instruction has a known future effective time.",
+      condition: "a known future effective time of an advance instruction",
     },
   },
   {
@@ -807,7 +843,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "isolated-control",
     text: "The resource server SHOULD report a present but invalid stored value to the operator.",
-    trigger: { kind: "core-condition", coreLine: 1512, condition: "A stored time-field value is present but invalid." },
+    trigger: { kind: "core-condition", coreLine: 1512, condition: "a present but invalid stored value" },
   },
   {
     id: "7.12-1",
@@ -816,7 +852,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "Authorization server UIs SHOULD model this flow as revocation followed by a new grant request.",
-    trigger: { kind: "core-condition", coreLine: 1528, condition: "The owner narrows a grant." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1528,
+      condition: "Grant narrowing (reducing the scope of an existing grant)",
+    },
   },
   {
     id: "7.12-2",
@@ -828,7 +868,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1530,
-      condition: "The owner withdraws a grant in the narrowing flow.",
+      condition: "The revocation in this flow is an owner withdrawal and carries a disposition",
     },
   },
   {
@@ -841,7 +881,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1530,
-      condition: "The owner withdraws a grant in the narrowing flow.",
+      condition: "The revocation in this flow is an owner withdrawal and carries a disposition",
     },
   },
   {
@@ -913,7 +953,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "`client_display`, when retained, contains requester metadata presented during consent.",
-    trigger: { kind: "core-condition", coreLine: 1379, condition: "`client_display` is retained." },
+    trigger: { kind: "core-condition", coreLine: 1379, condition: "`client_display`, when retained" },
   },
   {
     id: "7-1379-7",
@@ -923,7 +963,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "A displayed `policy_uri` or `tos_uri` is retained as its exact URI target.",
-    trigger: { kind: "core-condition", coreLine: 1379, condition: "A `policy_uri` or `tos_uri` is displayed." },
+    trigger: { kind: "core-condition", coreLine: 1379, condition: "A displayed `policy_uri` or `tos_uri`" },
   },
   {
     id: "7-1380-4",
@@ -1036,7 +1076,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1389,
-      condition: "`processing_permissions` includes the AI training permission.",
+      condition: "when `processing_permissions` includes `https://pdpp.dev/processing/ai_training`",
     },
   },
   {
@@ -1057,7 +1097,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "When present, this is a non-empty list of distinct approving representatives.",
-    trigger: { kind: "core-condition", coreLine: 1390, condition: "The grant has `grantors`." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1390,
+      condition: "when representatives approved on the subject's behalf",
+    },
   },
   {
     id: "7-1390-8",
@@ -1067,7 +1111,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "Each entry is exactly `{ id, capacity }`.",
-    trigger: { kind: "core-condition", coreLine: 1390, condition: "The grant has `grantors`." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1390,
+      condition: "when representatives approved on the subject's behalf",
+    },
   },
   {
     id: "7-1390-9",
@@ -1078,7 +1126,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     // Slot: uniqueness of an approving person's identifier across the AS namespace cannot be enumerated from a client exchange; the AS's identifier registry is the evidence.
     evidenceMethod: "signed-statement",
     text: "`id` is an opaque identifier of the approving person, unique within the issuing AS's namespace.",
-    trigger: { kind: "core-condition", coreLine: 1390, condition: "The grant has `grantors`." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1390,
+      condition: "when representatives approved on the subject's behalf",
+    },
   },
   {
     id: "7-1390-10",
@@ -1088,7 +1140,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "Like `subject.id`, it is pairwise for the grant's client (see [Pairwise identifiers](#pairwise-identifiers)).",
-    trigger: { kind: "core-condition", coreLine: 1390, condition: "The grant has `grantors`." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1390,
+      condition: "when representatives approved on the subject's behalf",
+    },
   },
   {
     id: "7-1390-11",
@@ -1098,7 +1154,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "`capacity` is an absolute URI that names the basis on which that person approved, such as a parental or legal-representative capacity defined by a profile or deployment.",
-    trigger: { kind: "core-condition", coreLine: 1390, condition: "The grant has `grantors`." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1390,
+      condition: "when representatives approved on the subject's behalf",
+    },
   },
   {
     id: "7-1391-5",
@@ -1108,7 +1168,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Core preserves or ignores an unknown extension value and does not parse it.",
-    trigger: { kind: "core-condition", coreLine: 1391, condition: "The grant has an unknown extension value." },
+    trigger: { kind: "core-condition", coreLine: 1391, condition: "an unknown extension value" },
   },
   {
     id: "7-1391-6",
@@ -1118,7 +1178,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "An extension cannot widen what the grant authorizes or weaken Core semantics.",
-    trigger: { kind: "core-condition", coreLine: 1391, condition: "The grant carries extensions." },
+    trigger: { kind: "core-condition", coreLine: 1391, condition: "An extension" },
   },
   {
     id: "7-1391-7",
@@ -1248,7 +1308,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "An empty array represents an empty floor.",
-    trigger: { kind: "core-condition", coreLine: 1400, condition: "The stream's schema-required floor is empty." },
+    trigger: { kind: "core-condition", coreLine: 1405, condition: "when its value is an empty array" },
   },
   {
     id: "7-1401-4",
@@ -1268,7 +1328,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "If absent, client list reads sort by `instance_id` and canonical key string.",
-    trigger: { kind: "core-condition", coreLine: 1401, condition: "The stream grant has no `sort_field`." },
+    trigger: { kind: "core-condition", coreLine: 2245, condition: "When the grant has no `sort_field`" },
   },
   {
     id: "7-1402-4",
@@ -1278,7 +1338,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "Frozen `{ field, type, since?, until? }` resolved from the retained declaration.",
-    trigger: { kind: "core-condition", coreLine: 1402, condition: "The stream grant has a `time_constraint`." },
+    trigger: { kind: "core-condition", coreLine: 1516, condition: "A time-bounded grant" },
   },
   {
     id: "7-1402-5",
@@ -1288,7 +1348,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "`field` and `type` are required and at least one bound is present.",
-    trigger: { kind: "core-condition", coreLine: 1402, condition: "The stream grant has a `time_constraint`." },
+    trigger: { kind: "core-condition", coreLine: 1516, condition: "A time-bounded grant" },
   },
   {
     id: "7-1402-6",
@@ -1298,7 +1358,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "`type` is `date` or `date-time`; the AS sets it at issuance from the field's format in the retained declaration.",
-    trigger: { kind: "core-condition", coreLine: 1402, condition: "The stream grant has a `time_constraint`." },
+    trigger: { kind: "core-condition", coreLine: 1516, condition: "A time-bounded grant" },
   },
   {
     id: "7-1402-7",
@@ -1308,7 +1368,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "Each bound has that type.",
-    trigger: { kind: "core-condition", coreLine: 1402, condition: "The stream grant has a `time_constraint`." },
+    trigger: { kind: "core-condition", coreLine: 1516, condition: "A time-bounded grant" },
   },
   {
     id: "7-1402-8",
@@ -1318,7 +1378,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "`since` is inclusive; `until` is exclusive.",
-    trigger: { kind: "core-condition", coreLine: 1402, condition: "The stream grant has a `time_constraint`." },
+    trigger: { kind: "core-condition", coreLine: 1516, condition: "A time-bounded grant" },
   },
   {
     id: "7-1403-4",
@@ -1328,7 +1388,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "Authorized record IDs in canonical key string encoding.",
-    trigger: { kind: "core-condition", coreLine: 1403, condition: "The stream grant has `resources`." },
+    trigger: { kind: "core-condition", coreLine: 1190, condition: "a stream with `resources`" },
   },
   {
     id: "7-1403-5",
@@ -1348,7 +1408,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Absent means all records.",
-    trigger: { kind: "core-condition", coreLine: 1403, condition: "The stream grant has no `resources`." },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.13-1",
@@ -1357,7 +1417,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "Unless an erasure instruction applies, the client MAY keep the grant's held data and MAY use it only within the grant's surviving-use terms:",
-    trigger: { kind: "core-condition", coreLine: 1540, condition: "No erasure instruction applies to the grant." },
+    trigger: { kind: "core-condition", coreLine: 1540, condition: "Unless an erasure instruction applies" },
   },
   {
     id: "7-1542-0",
@@ -1367,7 +1427,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "For a grant without a processing permission, the surviving use is use for the grant's approved purpose, within its `retention`, excluding independent-recipient disclosure ([Independent-recipient disclosure](#independent-recipient-disclosure)).",
-    trigger: { kind: "core-condition", coreLine: 1542, condition: "The grant carries no processing permission." },
+    trigger: { kind: "core-condition", coreLine: 1542, condition: "For a grant without a processing permission" },
   },
   {
     id: "7-1543-1",
@@ -1376,7 +1436,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "The client MAY keep data held under that grant alone.",
-    trigger: { kind: "core-condition", coreLine: 1543, condition: "The grant carries a processing permission." },
+    trigger: { kind: "core-condition", coreLine: 1543, condition: "For a grant that carries a processing permission" },
   },
   {
     id: "7.13-2",
@@ -1385,7 +1445,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "Already-issued processing authority remains usable only to the extent, and until the cessation deadline, permitted by its defining profile; the client MUST NOT otherwise use the data.",
-    trigger: { kind: "core-condition", coreLine: 1543, condition: "The grant carries a processing permission." },
+    trigger: { kind: "core-condition", coreLine: 1543, condition: "For a grant that carries a processing permission" },
   },
   {
     id: "7.14-1",
@@ -1433,7 +1493,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1558,
-      condition: "The client cannot establish that a use deadline has not passed.",
+      condition: "If the client cannot establish that a use deadline has not passed",
     },
   },
   {
@@ -1443,7 +1503,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "Before further use after an interruption, it MUST establish whether disposal is overdue and complete any overdue disposal.",
-    trigger: { kind: "core-condition", coreLine: 1558, condition: "The client uses held data after an interruption." },
+    trigger: { kind: "core-condition", coreLine: 1558, condition: "Before further use after an interruption" },
   },
   {
     id: "7.14-6",
@@ -1455,7 +1515,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1558,
-      condition: "The client cannot establish that a disposal deadline remains in the future.",
+      condition: "If it cannot establish that a disposal deadline remains in the future",
     },
   },
   {
@@ -1465,7 +1525,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The AS MUST obtain an explicit disposition for each grant in the action's scope.",
-    trigger: { kind: "core-condition", coreLine: 1566, condition: "The owner withdraws a grant at the AS." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1566,
+      condition: "Owner withdrawal at the AS, including disconnecting a whole client or a package",
+    },
   },
   {
     id: "7-1566-3",
@@ -1474,7 +1538,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "One choice MAY apply to all.",
-    trigger: { kind: "core-condition", coreLine: 1566, condition: "The owner withdraws a grant at the AS." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1566,
+      condition: "Owner withdrawal at the AS, including disconnecting a whole client or a package",
+    },
   },
   {
     id: "7.15-2",
@@ -1483,7 +1551,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "Before the final step, the AS MUST list the complete affected set and distinguish grants it will end from ended grants whose held-data disposition it will record.",
-    trigger: { kind: "core-condition", coreLine: 1566, condition: "The owner withdraws a grant at the AS." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1566,
+      condition: "Owner withdrawal at the AS, including disconnecting a whole client or a package",
+    },
   },
   {
     id: "7-1569-2",
@@ -1492,7 +1564,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "exchange",
     text: "The client SHOULD convey the choice as `pdpp_disposition` on the revocation request (Section 10).",
-    trigger: { kind: "core-condition", coreLine: 1569, condition: "The owner directs the client to revoke the grant." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1569,
+      condition: "Client-initiated revocation at the owner's direction",
+    },
   },
   {
     id: "7.15-4",
@@ -1504,7 +1580,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1572,
-      condition: "The AS ends a grant that the owner did not ask to end.",
+      condition: "The AS ends a grant that the owner did not ask to end",
     },
   },
   {
@@ -1517,7 +1593,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1572,
-      condition: "The AS ends a grant that the owner did not ask to end.",
+      condition: "The AS ends a grant that the owner did not ask to end",
     },
   },
   {
@@ -1530,7 +1606,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1574,
-      condition: "The AS is about to stop answering lifecycle queries for good.",
+      condition: "Before an AS stops answering lifecycle queries for good",
     },
   },
   {
@@ -1543,7 +1619,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1574,
-      condition: "The AS is about to stop answering lifecycle queries for good.",
+      condition: "Before an AS stops answering lifecycle queries for good",
     },
   },
   {
@@ -1556,7 +1632,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1574,
-      condition: "The AS is about to stop answering lifecycle queries for good.",
+      condition: "Before an AS stops answering lifecycle queries for good",
     },
   },
   {
@@ -1566,7 +1642,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "Any interface through which the owner ends a grant, including a programmatic or MCP interface, MUST require an explicit disposition for every grant in the action's scope.",
-    trigger: { kind: "core-condition", coreLine: 1576, condition: "The owner ends a grant through any interface." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1576,
+      condition: "Any interface through which the owner ends a grant",
+    },
   },
   {
     id: "7.15-9",
@@ -1575,7 +1655,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The AS MUST reject a request that lacks one and MUST NOT apply a default.",
-    trigger: { kind: "core-condition", coreLine: 1576, condition: "The owner ends a grant without a disposition." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1576,
+      condition: "an explicit disposition for every grant in the action's scope … a request that lacks one",
+    },
   },
   {
     id: "7.15-9b",
@@ -1584,7 +1668,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The AS MUST reject a request that lacks one and MUST NOT apply a default.",
-    trigger: { kind: "core-condition", coreLine: 1576, condition: "The owner ends a grant without a disposition." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1576,
+      condition: "an explicit disposition for every grant in the action's scope … a request that lacks one",
+    },
   },
   {
     id: "7.15-10",
@@ -1593,7 +1681,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "On an interactive surface, the AS MUST present `keep` and `delete` before the final step, with neither preselected.",
-    trigger: { kind: "core-condition", coreLine: 1576, condition: "The owner ends a grant on an interactive surface." },
+    trigger: { kind: "core-condition", coreLine: 1576, condition: "On an interactive surface" },
   },
   {
     id: "7.15-11",
@@ -1602,7 +1690,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "For `keep`, the AS MUST show the surviving-use terms and the retention limit.",
-    trigger: { kind: "core-condition", coreLine: 1576, condition: "The owner is offered the `keep` disposition." },
+    trigger: { kind: "core-condition", coreLine: 1576, condition: "For `keep`" },
   },
   {
     id: "7.15-12",
@@ -1611,7 +1699,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "For `delete`, it MUST show the statements that [Erasure](#erasure) requires.",
-    trigger: { kind: "core-condition", coreLine: 1576, condition: "The owner is offered the `delete` disposition." },
+    trigger: { kind: "core-condition", coreLine: 1576, condition: "For `delete`" },
   },
   {
     id: "7-1578-0",
@@ -1629,7 +1717,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The AS MUST durably record the election as an erasure instruction whose effective time is the end of the grant.",
-    trigger: { kind: "core-condition", coreLine: 1578, condition: "The owner elects deletion before a grant ends." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1578,
+      condition: "The AS MAY let the owner elect deletion before a grant ends",
+    },
   },
   {
     id: "7.15-14",
@@ -1638,7 +1730,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "Before that time, the election alone MUST NOT revoke the grant, prohibit use, or prohibit issuance of processing authority.",
-    trigger: { kind: "core-condition", coreLine: 1578, condition: "The owner elects deletion before a grant ends." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1578,
+      condition: "The AS MAY let the owner elect deletion before a grant ends",
+    },
   },
   {
     id: "7.15-15",
@@ -1647,11 +1743,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "An immediate erasure request for the same grant MUST end the grant and make that instruction effective at that ending.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1578,
-      condition: "An immediate erasure request arrives for a grant with an advance election.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1578, condition: "An immediate erasure request for the same grant" },
   },
   {
     id: "7.15-16",
@@ -1660,11 +1752,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "It MUST retain the instruction identifier and original acceptance record.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1578,
-      condition: "An immediate erasure request arrives for a grant with an advance election.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1578, condition: "An immediate erasure request for the same grant" },
   },
   {
     id: "7.15-17",
@@ -1673,7 +1761,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "While held data of an ended grant may remain ([Lifecycle durability](#lifecycle-durability)), the AS MUST let the owner request its erasure.",
-    trigger: { kind: "core-condition", coreLine: 1578, condition: "Held data of an ended grant may remain." },
+    trigger: { kind: "core-condition", coreLine: 1578, condition: "While held data of an ended grant may remain" },
   },
   {
     id: "7.15-18",
@@ -1682,7 +1770,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "An effective instruction MUST NOT be cancelled or postponed.",
-    trigger: { kind: "core-condition", coreLine: 1578, condition: "An erasure instruction is effective." },
+    trigger: { kind: "core-condition", coreLine: 1578, condition: "An effective instruction" },
   },
   {
     id: "7.16-1",
@@ -1694,7 +1782,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1582,
-      condition: "The client offers the owner a way to disconnect or end access.",
+      condition: "A client that offers the owner a way to disconnect it, or to end its access",
     },
   },
   {
@@ -1707,7 +1795,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1582,
-      condition: "The client offers the owner a way to disconnect or end access.",
+      condition: "A client that offers the owner a way to disconnect it, or to end its access",
     },
   },
   {
@@ -1717,7 +1805,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "exchange",
     text: "The client SHOULD convey it to the AS, with the time of the choice as `reported_at`: as `pdpp_disposition` on the revocation request (Section 10), or through the [grant lifecycle operation](#grant-lifecycle) when no revocation is involved.",
-    trigger: { kind: "core-condition", coreLine: 1582, condition: "The owner chooses `delete` in the client." },
+    trigger: { kind: "core-condition", coreLine: 1582, condition: "When the owner chooses `delete`" },
   },
   {
     id: "7.17-1",
@@ -1726,7 +1814,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The AS MUST NOT return a positive assessment for a grant to which an erasure instruction applies.",
-    trigger: { kind: "core-condition", coreLine: 1593, condition: "An erasure instruction applies to the grant." },
+    trigger: { kind: "core-condition", coreLine: 1593, condition: "a grant to which an erasure instruction applies" },
   },
   {
     id: "7.17-2",
@@ -1762,7 +1850,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "isolated-control",
     text: "A client that cannot reach the AS keeps its held data and MAY continue to use it as the grant permits.",
-    trigger: { kind: "core-condition", coreLine: 1597, condition: "The client cannot reach the AS." },
+    trigger: { kind: "core-condition", coreLine: 1597, condition: "A client that cannot reach the AS" },
   },
   {
     id: "7-1599-0",
@@ -1774,7 +1862,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1599,
-      condition: "The client runs and it, or a party acting for it, holds held data of a grant.",
+      condition: "While the client runs and it, or a party acting for it, holds any held data of a grant",
     },
   },
   {
@@ -1784,11 +1872,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "isolated-control",
     text: "If it later holds such data again, the duty resumes, and once a reconciliation interval has passed it MUST start a lifecycle query before further use.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1599,
-      condition: "The client holds held data of a grant again after a gap.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1599, condition: "If it later holds such data again" },
   },
   {
     id: "7.17-8",
@@ -1797,11 +1881,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "isolated-control",
     text: "While the client runs, unless an attempt succeeds, it MUST start its next attempt within the retry interval of the preceding attempt's start, even if that attempt remains unanswered.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1608,
-      condition: "An attempt has not succeeded and the client runs and holds held data.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1608, condition: "While the client runs, unless an attempt succeeds" },
   },
   {
     id: "7-1608-5",
@@ -1810,7 +1890,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "isolated-control",
     text: "On resume after an attempt fell due, it MUST start a lifecycle query before further use.",
-    trigger: { kind: "core-condition", coreLine: 1608, condition: "The client resumes after an attempt fell due." },
+    trigger: { kind: "core-condition", coreLine: 1608, condition: "On resume after an attempt fell due" },
   },
   {
     id: "7.L1608-1",
@@ -1820,7 +1900,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     // Slot: The wire shows only attempt times, and any gap sequence at or under the retry interval fits some jittered exponential policy; the suite judges the interval cap (7.17-8) and leaves the policy to the client's statement.
     evidenceMethod: "signed-statement",
     text: "The client SHOULD space retries by exponential backoff with jitter, capped at the retry interval.",
-    trigger: { kind: "core-condition", coreLine: 1608, condition: "The client retries a lifecycle query." },
+    trigger: { kind: "core-condition", coreLine: 1608, condition: "While the client runs, unless an attempt succeeds" },
   },
   {
     id: "7-1608-8",
@@ -1832,7 +1912,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1608,
-      condition: "Every attempt for a reconciliation interval has failed at the transport level.",
+      condition: "After every attempt for at least one reconciliation interval has failed at the transport level",
     },
   },
   {
@@ -1842,7 +1922,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "isolated-control",
     text: "When the AS sends `Retry-After`, the client MAY wait that long instead of the retry interval.",
-    trigger: { kind: "core-condition", coreLine: 1608, condition: "The AS sends `Retry-After`." },
+    trigger: { kind: "core-condition", coreLine: 1608, condition: "When the AS sends `Retry-After`" },
   },
   {
     id: "7.17-9",
@@ -1851,7 +1931,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "isolated-control",
     text: "The reconciliation interval takes precedence over `Retry-After`: the client MUST still attempt a query once per reconciliation interval.",
-    trigger: { kind: "core-condition", coreLine: 1608, condition: "The AS sends `Retry-After`." },
+    trigger: { kind: "core-condition", coreLine: 1608, condition: "When the AS sends `Retry-After`" },
   },
   {
     id: "7.18-1",
@@ -1869,7 +1949,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "A later `keep` disposition, a retry, expiry, a new grant, or reapproval MUST NOT cancel it.",
-    trigger: { kind: "core-condition", coreLine: 1614, condition: "An erasure instruction has been accepted." },
+    trigger: { kind: "core-condition", coreLine: 1614, condition: "An accepted erasure instruction" },
   },
   {
     id: "7.18-3",
@@ -1878,7 +1958,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "A derivative that mixes covered data with other data MUST be deleted, or regenerated without the covered data.",
-    trigger: { kind: "core-condition", coreLine: 1623, condition: "A derivative mixes covered data with other data." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1623,
+      condition: "A derivative that mixes covered data with other data",
+    },
   },
   {
     id: "7.18-4",
@@ -1887,11 +1971,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "Regeneration MUST remove the old derivative.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1623,
-      condition: "A derivative is regenerated without the covered data.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1623, condition: "regenerated without the covered data" },
   },
   {
     id: "7-1633-0",
@@ -1900,7 +1980,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "Stop use. On learning of an erasure instruction, the client MUST stop use of the covered data as soon as practicable, including queued and in-flight work.",
-    trigger: { kind: "core-condition", coreLine: 1633, condition: "The client learns of an erasure instruction." },
+    trigger: { kind: "core-condition", coreLine: 1633, condition: "On learning of an erasure instruction" },
   },
   {
     id: "7.18-6",
@@ -1909,7 +1989,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "It MUST stop no later than the stop-use bound after the effective time.",
-    trigger: { kind: "core-condition", coreLine: 1633, condition: "The client learns of an erasure instruction." },
+    trigger: { kind: "core-condition", coreLine: 1633, condition: "On learning of an erasure instruction" },
   },
   {
     id: "7.18-7",
@@ -1921,7 +2001,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1633,
-      condition: "The client learns of the instruction after the stop-use deadline.",
+      condition: "If it learns of the instruction after that deadline",
     },
   },
   {
@@ -1934,7 +2014,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1640,
-      condition: "The client has a first authenticated receipt of an erasure instruction.",
+      condition:
+        "The first authenticated receipt is the first lifecycle answer that carries the instruction, or the owner's `delete` choice made in the client",
     },
   },
   {
@@ -1947,7 +2028,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1640,
-      condition: "The client has a first authenticated receipt of an erasure instruction.",
+      condition:
+        "The first authenticated receipt is the first lifecycle answer that carries the instruction, or the owner's `delete` choice made in the client",
     },
   },
   {
@@ -1957,7 +2039,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "A restore MUST replay deletion state before any restored data becomes usable.",
-    trigger: { kind: "core-condition", coreLine: 1642, condition: "A backup is restored." },
+    trigger: { kind: "core-condition", coreLine: 1642, condition: "A restore" },
   },
   {
     id: "7-1644-0",
@@ -1966,7 +2048,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "Overdue disposal. A client that misses a deletion deadline, for example while powered off, MUST complete the deletion before any further use of data of that grant.",
-    trigger: { kind: "core-condition", coreLine: 1644, condition: "The client misses a deletion deadline." },
+    trigger: { kind: "core-condition", coreLine: 1644, condition: "A client that misses a deletion deadline" },
   },
   {
     id: "7.18-13",
@@ -1975,7 +2057,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "It MUST record the missed deadline and MUST NOT report the deletion as completed on time.",
-    trigger: { kind: "core-condition", coreLine: 1644, condition: "The client misses a deletion deadline." },
+    trigger: { kind: "core-condition", coreLine: 1644, condition: "A client that misses a deletion deadline" },
   },
   {
     id: "7.18-13b",
@@ -1984,7 +2066,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "It MUST record the missed deadline and MUST NOT report the deletion as completed on time.",
-    trigger: { kind: "core-condition", coreLine: 1644, condition: "The client misses a deletion deadline." },
+    trigger: { kind: "core-condition", coreLine: 1644, condition: "A client that misses a deletion deadline" },
   },
   {
     id: "7-1646-0",
@@ -1996,7 +2078,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1646,
-      condition: "Law requires the client to keep some covered data.",
+      condition: "Where law requires the client to keep some covered data",
     },
   },
   {
@@ -2009,7 +2091,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1646,
-      condition: "Law requires the client to keep some covered data.",
+      condition: "Where law requires the client to keep some covered data",
     },
   },
   {
@@ -2022,7 +2104,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1646,
-      condition: "Law requires the client to keep some covered data.",
+      condition: "Where law requires the client to keep some covered data",
     },
   },
   {
@@ -2035,7 +2117,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1646,
-      condition: "Law requires the client to keep some covered data.",
+      condition: "Where law requires the client to keep some covered data",
     },
   },
   {
@@ -2048,7 +2130,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1646,
-      condition: "Law requires the client to keep some covered data.",
+      condition: "Where law requires the client to keep some covered data",
     },
   },
   {
@@ -2071,7 +2153,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1648,
-      condition: "A public client lacks current client authentication after its grant ends.",
+      condition:
+        "A report needs current client authentication, which a public client usually lacks after its grant ends",
     },
   },
   {
@@ -2094,7 +2177,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
       kind: "core-condition",
       coreLine: 1650,
       condition:
-        "An erasure instruction has reached its effective time and covers data that a processing-permission grant of the same client also covers.",
+        "From an instruction's effective time, when it covers data that a grant of the same client carrying a processing permission also covers",
     },
   },
   {
@@ -2107,8 +2190,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1650,
-      condition:
-        "An erasure instruction covers data that a processing-permission grant of the same client also covers.",
+      condition: "when it covers data that a grant of the same client carrying a processing permission also covers",
     },
   },
   {
@@ -2121,7 +2203,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1650,
-      condition: "The client has not learned of an effective erasure instruction.",
+      condition: "A client that has not learned of an effective erasure instruction",
     },
   },
   {
@@ -2162,7 +2244,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "When the owner chooses `delete`, the AS MUST state the applicable scope and exceptions.",
-    trigger: { kind: "core-condition", coreLine: 1652, condition: "The owner chooses `delete`." },
+    trigger: { kind: "core-condition", coreLine: 1652, condition: "When the owner chooses `delete`" },
   },
   {
     id: "7.18-25",
@@ -2171,7 +2253,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "It MUST state that the client learns of the instruction only when it obtains an answer from the AS, which it attempts daily while it runs.",
-    trigger: { kind: "core-condition", coreLine: 1652, condition: "The owner chooses `delete`." },
+    trigger: { kind: "core-condition", coreLine: 1652, condition: "When the owner chooses `delete`" },
   },
   {
     id: "7.18-26",
@@ -2180,7 +2262,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "It MUST state that an attempt is not an answer, and that there is no maximum delivery delay.",
-    trigger: { kind: "core-condition", coreLine: 1652, condition: "The owner chooses `delete`." },
+    trigger: { kind: "core-condition", coreLine: 1652, condition: "When the owner chooses `delete`" },
   },
   {
     id: "7.18-27",
@@ -2189,7 +2271,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "It MUST state what happens if the AS stops answering for good before the client receives the instruction.",
-    trigger: { kind: "core-condition", coreLine: 1652, condition: "The owner chooses `delete`." },
+    trigger: { kind: "core-condition", coreLine: 1652, condition: "When the owner chooses `delete`" },
   },
   {
     id: "7.18-28",
@@ -2198,11 +2280,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "For a grant that carries a processing permission, it MUST state that the client may keep the data but gains no use or processing authority.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1652,
-      condition: "The owner chooses `delete` for a grant that carries a processing permission.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1652, condition: "For a grant that carries a processing permission" },
   },
   {
     id: "7.18-29",
@@ -2211,7 +2289,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The AS MUST describe these as duties of conforming clients, not proof of remote deletion.",
-    trigger: { kind: "core-condition", coreLine: 1652, condition: "The owner chooses `delete`." },
+    trigger: { kind: "core-condition", coreLine: 1652, condition: "When the owner chooses `delete`" },
   },
   {
     id: "7.18-30",
@@ -2229,7 +2307,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "It MAY show a date measured from a reported receipt time.",
-    trigger: { kind: "core-condition", coreLine: 1654, condition: "A receipt time has been reported." },
+    trigger: { kind: "core-condition", coreLine: 1654, condition: "a reported receipt time" },
   },
   {
     id: "7.18-31",
@@ -2247,7 +2325,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: 'Until a receipt is reported, it MUST show the latest recorded stage and no deletion date, for example "sent on 2 November; no receipt reported".',
-    trigger: { kind: "core-condition", coreLine: 1654, condition: "No receipt has been reported." },
+    trigger: { kind: "core-condition", coreLine: 1654, condition: "Until a receipt is reported" },
   },
   {
     id: "7-1658-0",
@@ -2268,7 +2346,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1658,
-      condition: "The client lets another party hold or process PDPP data.",
+      condition: "A client MAY let another party hold or process PDPP data for it",
     },
   },
   {
@@ -2281,7 +2359,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1658,
-      condition: "The client lets another party hold or process PDPP data.",
+      condition: "A client MAY let another party hold or process PDPP data for it",
     },
   },
   {
@@ -2294,7 +2372,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1658,
-      condition: "The client lets another party hold or process PDPP data.",
+      condition: "A client MAY let another party hold or process PDPP data for it",
     },
   },
   {
@@ -2315,8 +2393,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     text: "The client MUST relay every erasure instruction to each party acting for it.",
     trigger: {
       kind: "core-condition",
-      coreLine: 1662,
-      condition: "The client has a party acting for it and an erasure instruction applies.",
+      coreLine: 1658,
+      condition: "A client MAY let another party hold or process PDPP data for it",
     },
   },
   {
@@ -2328,8 +2406,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     text: "The client MUST relay the deadlines as absolute times.",
     trigger: {
       kind: "core-condition",
-      coreLine: 1662,
-      condition: "The client has a party acting for it and an erasure instruction applies.",
+      coreLine: 1658,
+      condition: "A client MAY let another party hold or process PDPP data for it",
     },
   },
   {
@@ -2339,7 +2417,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "The client MUST keep a record of the parties it informed and their confirmations.",
-    trigger: { kind: "core-condition", coreLine: 1662, condition: "The client has a party acting for it." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1658,
+      condition: "A client MAY let another party hold or process PDPP data for it",
+    },
   },
   {
     id: "7.20-1",
@@ -2360,7 +2442,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1668,
-      condition: "The client discloses data under a registered processing permission.",
+      condition: "a registered processing permission expressly covers that disclosure … when it discloses the data",
     },
   },
   {
@@ -2415,11 +2497,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "A client relying on that exception MUST limit the disclosure to what the obligation requires.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1676,
-      condition: "A client discloses PDPP data under the legal-requirement exception.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1676, condition: "a disclosure that applicable law requires" },
   },
   {
     id: "7.20-9",
@@ -2428,11 +2506,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "The client MUST record the data disclosed, recipient, time, and legal obligation, unless law prohibits that record.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1676,
-      condition: "A client discloses PDPP data under the legal-requirement exception.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1676, condition: "a disclosure that applicable law requires" },
   },
   {
     id: "7.21-1",
@@ -2450,7 +2524,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "Discovery. In the OAuth binding, the AS MUST advertise the operation as `pdpp_grant_lifecycle_endpoint` in its RFC 8414 metadata.",
-    trigger: { kind: "core-condition", coreLine: 1692, condition: "The AS offers the OAuth binding." },
+    trigger: { kind: "core-condition", coreLine: 1692, condition: "In the OAuth binding" },
   },
   {
     id: "7-1698-3",
@@ -2477,11 +2551,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "exchange",
     text: "A write MUST name exactly one grant.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1694,
-      condition: "The request carries `report` or `pdpp_disposition`, so it is a write.",
-    },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.21-5",
@@ -2490,12 +2560,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The AS MUST reject, with HTTP 400 `invalid_request`, a malformed request, a missing required parameter, an unknown parameter value, and a request that carries both `report` and `pdpp_disposition`.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1709,
-      condition:
-        "A request is malformed, lacks a required parameter, has an unknown parameter value, or carries both `report` and `pdpp_disposition`.",
-    },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.21-6",
@@ -2504,11 +2569,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The AS MUST accept any access token or refresh token that it issued to that client and that covers the grant, whether active, expired, superseded, or revoked.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1713,
-      condition: "A public client queries with a token the AS issued to it that covers the grant.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1713, condition: "A public client authenticates with `token`" },
   },
   {
     id: "7.21-7",
@@ -2517,7 +2578,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "exchange",
     text: "A confidential client MUST authenticate as at the token endpoint.",
-    trigger: { kind: "core-condition", coreLine: 1713, condition: "A confidential client sends a lifecycle query." },
+    trigger: { kind: "core-condition", coreLine: 1713, condition: "A confidential client" },
   },
   {
     id: "7-1713-4",
@@ -2526,7 +2587,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "exchange",
     text: "It MAY omit `token`; the AS then authorizes each `grant_id` by checking that it issued that grant to the client.",
-    trigger: { kind: "core-condition", coreLine: 1713, condition: "A confidential client sends a lifecycle query." },
+    trigger: { kind: "core-condition", coreLine: 1713, condition: "A confidential client" },
   },
   {
     id: "7.21-8",
@@ -2535,7 +2596,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "exchange",
     text: "A token bound to a key under [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) (DPoP) MUST come with a valid DPoP proof for that key.",
-    trigger: { kind: "core-condition", coreLine: 1713, condition: "A lifecycle request presents a DPoP-bound token." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1713,
+      condition: "A token bound to a key under [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) (DPoP)",
+    },
   },
   {
     id: "7-1715-0",
@@ -2544,7 +2609,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "exchange",
     text: "Assertions and proofs. A client that authenticates with a JWT assertion ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)) MUST set its `aud` to the AS issuer identifier and MUST include a non-empty `jti` string that uniquely identifies the assertion for that client.",
-    trigger: { kind: "core-condition", coreLine: 1715, condition: "A client authenticates with a JWT assertion." },
+    trigger: { kind: "core-condition", coreLine: 1715, condition: "A client that authenticates with a JWT assertion" },
   },
   {
     id: "7-1715-0b",
@@ -2553,7 +2618,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "exchange",
     text: "Assertions and proofs. A client that authenticates with a JWT assertion ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)) MUST set its `aud` to the AS issuer identifier and MUST include a non-empty `jti` string that uniquely identifies the assertion for that client.",
-    trigger: { kind: "core-condition", coreLine: 1715, condition: "A client authenticates with a JWT assertion." },
+    trigger: { kind: "core-condition", coreLine: 1715, condition: "A client that authenticates with a JWT assertion" },
   },
   {
     id: "7.21-10",
@@ -2562,11 +2627,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The AS MUST reject an assertion with any other audience or with a missing or empty `jti`.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1715,
-      condition: "An assertion carries another audience or a missing or empty `jti`.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1715, condition: "A client that authenticates with a JWT assertion" },
   },
   {
     id: "7.21-11",
@@ -2575,11 +2636,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "It MUST reject reuse of a `jti` already accepted for that client while the previously accepted assertion remains valid.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1715,
-      condition: "A `jti` already accepted for the client is reused while its assertion remains valid.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1715, condition: "A client that authenticates with a JWT assertion" },
   },
   {
     id: "7.21-12",
@@ -2588,7 +2645,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "exchange",
     text: "A DPoP proof MUST carry `htm` `POST` and an `htu` equal to the lifecycle endpoint URL.",
-    trigger: { kind: "core-condition", coreLine: 1715, condition: "A lifecycle request carries a DPoP proof." },
+    trigger: { kind: "core-condition", coreLine: 1715, condition: "A DPoP proof" },
   },
   {
     id: "7.21-13",
@@ -2597,11 +2654,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "exchange",
     text: "When `token` is an access token, the proof MUST carry `ath` for that token.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1715,
-      condition: "A lifecycle request carries a DPoP proof and `token` is an access token.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1715, condition: "A DPoP proof … When `token` is an access token" },
   },
   {
     id: "7.21-14",
@@ -2610,7 +2663,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The AS MUST check the proof as RFC 9449 Section 4.3 defines, including `jti` replay detection.",
-    trigger: { kind: "core-condition", coreLine: 1715, condition: "A lifecycle request carries a DPoP proof." },
+    trigger: { kind: "core-condition", coreLine: 1715, condition: "A DPoP proof" },
   },
   {
     id: "7-1716-0",
@@ -2619,7 +2672,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "Compromise. The AS MAY disable a token for lifecycle use when it learns that the token is compromised.",
-    trigger: { kind: "core-condition", coreLine: 1716, condition: "The AS learns that a token is compromised." },
+    trigger: { kind: "core-condition", coreLine: 1716, condition: "when it learns that the token is compromised" },
   },
   {
     id: "7.21-15",
@@ -2637,7 +2690,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "It MUST then refuse that token for this operation.",
-    trigger: { kind: "core-condition", coreLine: 1716, condition: "The AS has disabled a token for lifecycle use." },
+    trigger: { kind: "core-condition", coreLine: 1716, condition: "The AS MAY disable a token for lifecycle use" },
   },
   {
     id: "7-1717-0",
@@ -2646,7 +2699,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "Recovery. A client whose tokens are disabled for lifecycle use MUST be able to recover lifecycle access without a new data grant and without read access.",
-    trigger: { kind: "core-condition", coreLine: 1717, condition: "A client's tokens are disabled for lifecycle use." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1717,
+      condition: "A client whose tokens are disabled for lifecycle use",
+    },
   },
   {
     id: "7.21-18",
@@ -2655,7 +2712,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "For a public client, the AS MUST support [lifecycle recovery](#lifecycle-recovery).",
-    trigger: { kind: "core-condition", coreLine: 1717, condition: "The client is public." },
+    trigger: { kind: "core-condition", coreLine: 1717, condition: "For a public client" },
   },
   {
     id: "7-1718-0",
@@ -2676,7 +2733,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1735,
-      condition: "The grant is unknown, was not issued to the client, or is not covered by the presented token.",
+      condition: "the grant is unknown, was not issued to the client, or is not covered by the presented token",
     },
   },
   {
@@ -2695,7 +2752,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The AS MAY rate-limit the operation with HTTP 429, but MUST admit at least one query per grant per retry interval from each client.",
-    trigger: { kind: "core-condition", coreLine: 1739, condition: "The AS rate-limits the operation." },
+    trigger: { kind: "core-condition", coreLine: 1739, condition: "The AS MAY rate-limit the operation with HTTP 429" },
   },
   {
     id: "7.21-22",
@@ -2704,7 +2761,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The AS MUST end the grant if it has not ended.",
-    trigger: { kind: "core-condition", coreLine: 1746, condition: "A request carries `pdpp_disposition=delete`." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1746,
+      condition: "`pdpp_disposition=delete` conveys an immediate erasure request",
+    },
   },
   {
     id: "7.21-23",
@@ -2713,11 +2774,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "When `reported_at` is present, the request also reports that receipt, and the AS MUST record that event time under the rules for `report=received`.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1746,
-      condition: "A `pdpp_disposition=delete` request carries `reported_at`.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1746, condition: "When `reported_at` is present" },
   },
   {
     id: "7.21-24",
@@ -2726,11 +2783,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "When it is absent, the AS records the erasure request but MUST NOT infer a receipt time or a receipt-based deadline from the request's arrival.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1746,
-      condition: "A `pdpp_disposition=delete` request carries no `reported_at`.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1746, condition: "`reported_at` … When it is absent" },
   },
   {
     id: "7.21-25",
@@ -2739,11 +2792,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The AS MUST reject, with `invalid_request`, a `reported_at` later than the request, a `retained_until` in none of its three forms, and a date-time `retained_until` earlier than `reported_at`.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1748,
-      condition: "A write carries a `reported_at` or `retained_until` that Core refuses.",
-    },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.21-26",
@@ -2752,7 +2801,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The AS MUST NOT show a `retained` report, or the absence of a report, as completed deletion.",
-    trigger: { kind: "core-condition", coreLine: 1748, condition: "The AS holds a `retained` report or no report." },
+    trigger: { kind: "core-condition", coreLine: 1748, condition: "a `retained` report, or the absence of a report" },
   },
   {
     id: "7.21-27",
@@ -2761,7 +2810,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "It MUST show the end of a `retained` report in the form the client gave: a date, the event or condition, or that the end is unknown.",
-    trigger: { kind: "core-condition", coreLine: 1748, condition: "The AS shows a `retained` report." },
+    trigger: { kind: "core-condition", coreLine: 1748, condition: "Each `retained` report" },
   },
   {
     id: "7-1804-0",
@@ -2806,7 +2855,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The AS MUST reject a malformed or mixed request with `invalid_authorization_details`.",
-    trigger: { kind: "core-condition", coreLine: 1804, condition: "A recovery request is malformed or mixed." },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.22-4",
@@ -2815,7 +2864,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The AS MUST authenticate the owner and verify that it issued each named grant to the requesting client for that owner, including when the grant has ended.",
-    trigger: { kind: "core-condition", coreLine: 1806, condition: "A recovery request names grants." },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.22-5",
@@ -2824,7 +2873,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "It MUST reject the element with `invalid_authorization_details` when any grant fails that check, without revealing which grant failed.",
-    trigger: { kind: "core-condition", coreLine: 1806, condition: "A named grant fails the issuance check." },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.22-6",
@@ -2833,7 +2882,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "Before approval it MUST show the client, source, purpose, and issue date of each grant.",
-    trigger: { kind: "core-condition", coreLine: 1806, condition: "A recovery request names grants." },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.22-7",
@@ -2842,7 +2891,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "It MUST state that recovery permits lifecycle queries, erasure reports, and client-conveyed erasure requests for those grants, but gives no read or processing authority.",
-    trigger: { kind: "core-condition", coreLine: 1806, condition: "A recovery request names grants." },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.22-8",
@@ -2851,7 +2900,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The approved grant identifier set and client binding MUST be fixed in the approval artifact and retained consent evidence.",
-    trigger: { kind: "core-condition", coreLine: 1806, condition: "The owner approves a recovery request." },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7-1808-3",
@@ -2860,7 +2909,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The AS MAY give it an expiry; absence of an expiry does not make it expired.",
-    trigger: { kind: "core-condition", coreLine: 1808, condition: "The owner approves a recovery request." },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.L1808-1",
@@ -2869,7 +2918,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The AS SHOULD keep a recovery token valid for lifecycle writes until at least the deletion bound after the client's first authenticated receipt of each covered instruction.",
-    trigger: { kind: "core-condition", coreLine: 1808, condition: "The owner approves a recovery request." },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.22-9",
@@ -2878,7 +2927,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "Its lifecycle validity is separate from introspection `active`: introspection MUST report `active: false`, and the RS MUST reject it.",
-    trigger: { kind: "core-condition", coreLine: 1808, condition: "The AS issues a recovery token." },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.22-9b",
@@ -2887,7 +2936,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Its lifecycle validity is separate from introspection `active`: introspection MUST report `active: false`, and the RS MUST reject it.",
-    trigger: { kind: "core-condition", coreLine: 1808, condition: "The AS issues a recovery token." },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.22-10",
@@ -2896,7 +2945,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "Issuance MUST NOT create or reopen any data grant, read window, or processing authority.",
-    trigger: { kind: "core-condition", coreLine: 1808, condition: "The AS issues a recovery token." },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.L1808-2",
@@ -2908,7 +2957,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1808,
-      condition: "The AS refused a report because the client's credential had expired.",
+      condition: "a report that the AS refused because its credential had expired",
     },
   },
   {
@@ -3012,7 +3061,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1739,
-      condition: "The AS cannot compute an answer from ordered state.",
+      condition: "When the AS cannot compute an answer from ordered state",
     },
   },
   {
@@ -3023,7 +3072,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "If an advance instruction exists, it becomes effective at that ending.",
-    trigger: { kind: "core-condition", coreLine: 1746, condition: "A `pdpp_disposition=delete` request arrives." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1746,
+      condition: "`pdpp_disposition=delete` conveys an immediate erasure request",
+    },
   },
   {
     id: "7-1746-3",
@@ -3033,7 +3086,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "If an effective instruction exists, the AS returns it without changing its clocks.",
-    trigger: { kind: "core-condition", coreLine: 1746, condition: "A `pdpp_disposition=delete` request arrives." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1746,
+      condition: "`pdpp_disposition=delete` conveys an immediate erasure request",
+    },
   },
   {
     id: "7-1746-4",
@@ -3043,7 +3100,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "Otherwise the AS records a new instruction whose acceptance and effective times are the time it durably records the request.",
-    trigger: { kind: "core-condition", coreLine: 1746, condition: "A `pdpp_disposition=delete` request arrives." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1746,
+      condition: "`pdpp_disposition=delete` conveys an immediate erasure request",
+    },
   },
   {
     id: "7-1748-1",
@@ -3063,11 +3124,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "A repeated report of that kind succeeds and changes nothing.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1748,
-      condition: "A repeated `received` or `completed` report arrives.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1748, condition: "A repeated report of that kind" },
   },
   {
     id: "7-1748-3",
@@ -3097,7 +3154,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "On approval, the token response issues a lifecycle-only access token for exactly the approved grants, returns the approved recovery element in `authorization_details`, and returns no refresh token.",
-    trigger: { kind: "core-condition", coreLine: 1808, condition: "The owner approves a recovery request." },
+    trigger: { kind: "core-condition", coreLine: 1808, condition: "On approval" },
   },
   {
     id: "7-1808-11",
@@ -3116,11 +3173,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The AS MUST disclose that limitation in its durability statement below.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1814,
-      condition: "The AS has a restore, failover or rollback path that its declared mechanism does not detect.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1814, condition: "A path that the mechanism does not detect" },
   },
   {
     id: "7.23-2",
@@ -3129,11 +3182,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The AS MUST NOT declare that its mechanism detects a path on which it does not fail closed.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1814,
-      condition: "The AS declares that its mechanism detects a restore, failover or rollback path.",
-    },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.23-3",
@@ -3163,7 +3212,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1817,
-      condition: "A backup restore or failover goes through a path the AS declares its mechanism detects.",
+      condition: "A backup restore or a failover through a path that the AS declares its mechanism detects",
     },
   },
   {
@@ -3185,7 +3234,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1818,
-      condition: "The RS makes a read decision without asking the AS.",
+      condition: "the RS, or any other component, that makes one of these decisions without asking the AS",
     },
   },
   {
@@ -3207,7 +3256,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1819,
-      condition: "The RS authorizes a read with a cached introspection result.",
+      condition: "A resource server MAY authorize a read using an introspection result cached under Section 8",
     },
   },
   {
@@ -3220,7 +3269,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1819,
-      condition: "The RS authorizes a read with a cached introspection result.",
+      condition: "A resource server MAY authorize a read using an introspection result cached under Section 8",
     },
   },
   {
@@ -3233,7 +3282,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1819,
-      condition: "A read path establishes status directly instead of using a cached result.",
+      condition: "A read path that establishes status directly instead of using such a cached result",
     },
   },
   {
@@ -3246,7 +3295,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1820,
-      condition: "A replica or restored store cannot show that it includes every terminal event.",
+      condition: "A replica or restored store may be unable to show that it includes those events",
     },
   },
   {
@@ -3259,7 +3308,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1820,
-      condition: "A replica or restored store cannot show that it includes every terminal event.",
+      condition: "A replica or restored store may be unable to show that it includes those events",
     },
   },
   {
@@ -3272,7 +3321,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1820,
-      condition: "A replica or restored store cannot show that it includes every terminal event.",
+      condition: "A replica or restored store may be unable to show that it includes those events",
     },
   },
   {
@@ -3285,7 +3334,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1820,
-      condition: "A replica or restored store cannot show that it includes every terminal event.",
+      condition: "A replica or restored store may be unable to show that it includes those events",
     },
   },
   {
@@ -3298,7 +3347,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1820,
-      condition: "A replica or restored store cannot show that it includes every terminal event.",
+      condition: "A replica or restored store may be unable to show that it includes those events",
     },
   },
   {
@@ -3321,7 +3370,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1822,
-      condition: "The AS has shown the owner a time by which processing stops.",
+      condition: "Once the AS shows the owner a time by which processing stops",
     },
   },
   {
@@ -3334,7 +3383,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1823,
-      condition: "A restore or failover goes through a declared path.",
+      condition: "After a restore or failover through a declared path",
     },
   },
   {
@@ -3347,7 +3396,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1823,
-      condition: "A restore or failover goes through a declared path.",
+      condition: "After a restore or failover through a declared path",
     },
   },
   {
@@ -3375,7 +3424,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "If an enforcement point cannot establish currency, it MUST fail closed as this section requires until authoritative facts are recovered.",
-    trigger: { kind: "core-condition", coreLine: 1823, condition: "An enforcement point cannot establish currency." },
+    trigger: { kind: "core-condition", coreLine: 1823, condition: "If an enforcement point cannot establish currency" },
   },
   {
     id: "7.23-16b",
@@ -3384,7 +3433,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "isolated-control",
     text: "If an enforcement point cannot establish currency, it MUST fail closed as this section requires until authoritative facts are recovered.",
-    trigger: { kind: "core-condition", coreLine: 1823, condition: "An enforcement point cannot establish currency." },
+    trigger: { kind: "core-condition", coreLine: 1823, condition: "If an enforcement point cannot establish currency" },
   },
   {
     id: "7.23-17",
@@ -3402,7 +3451,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The AS MUST NOT reuse either after any restore, failover, or rollback, whether or not its mechanism detects it.",
-    trigger: { kind: "core-condition", coreLine: 1824, condition: "A restore, failover or rollback has happened." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1824,
+      condition: "after any restore, failover, or rollback, whether or not its mechanism detects it",
+    },
   },
   {
     id: "7.23-19",
@@ -3411,11 +3464,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "On a declared path, it MUST NOT reassign a pairwise identifier.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1824,
-      condition: "A restore or failover goes through a declared path.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1824, condition: "On a declared path" },
   },
   {
     id: "7.23-20",
@@ -3424,7 +3473,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "While the AS cannot establish a grant's history, it MUST fail closed for that grant: it issues and re-delivers no token, issues no processing authority, reports no active introspection result, and returns no positive assessment.",
-    trigger: { kind: "core-condition", coreLine: 1825, condition: "The AS cannot establish a grant's history." },
+    trigger: { kind: "core-condition", coreLine: 1825, condition: "While the AS cannot establish a grant's history" },
   },
   {
     id: "7.23-21",
@@ -3433,7 +3482,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "It MUST NOT rebuild an active grant from an older backup.",
-    trigger: { kind: "core-condition", coreLine: 1825, condition: "The AS cannot establish a grant's history." },
+    trigger: { kind: "core-condition", coreLine: 1825, condition: "While the AS cannot establish a grant's history" },
   },
   {
     id: "7.23-22",
@@ -3442,7 +3491,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "While its history is unavailable, the AS MUST still accept an owner's revocation, disposition, or erasure request, and MUST NOT reject one for that reason.",
-    trigger: { kind: "core-condition", coreLine: 1826, condition: "The AS's history is unavailable." },
+    trigger: { kind: "core-condition", coreLine: 1826, condition: "While its history is unavailable" },
   },
   {
     id: "7.23-22b",
@@ -3451,7 +3500,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "While its history is unavailable, the AS MUST still accept an owner's revocation, disposition, or erasure request, and MUST NOT reject one for that reason.",
-    trigger: { kind: "core-condition", coreLine: 1826, condition: "The AS's history is unavailable." },
+    trigger: { kind: "core-condition", coreLine: 1826, condition: "While its history is unavailable" },
   },
   {
     id: "7.23-23",
@@ -3460,7 +3509,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "It MUST record each such request durably before it acknowledges it, and MUST apply each to the history before any answer for the affected grant once the history is re-established.",
-    trigger: { kind: "core-condition", coreLine: 1826, condition: "The AS's history is unavailable." },
+    trigger: { kind: "core-condition", coreLine: 1826, condition: "While its history is unavailable" },
   },
   {
     id: "7.23-23b",
@@ -3469,7 +3518,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "It MUST record each such request durably before it acknowledges it, and MUST apply each to the history before any answer for the affected grant once the history is re-established.",
-    trigger: { kind: "core-condition", coreLine: 1826, condition: "The AS's history is unavailable." },
+    trigger: { kind: "core-condition", coreLine: 1826, condition: "While its history is unavailable" },
   },
   {
     id: "7-1826-2",
@@ -3478,7 +3527,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "It MAY return a recorded erasure instruction at once, as the bullet above permits.",
-    trigger: { kind: "core-condition", coreLine: 1826, condition: "The AS's history is unavailable." },
+    trigger: { kind: "core-condition", coreLine: 1826, condition: "While its history is unavailable" },
   },
   {
     id: "7.23-24",
@@ -3487,7 +3536,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "It MUST show the owner that the action is recorded and pending, and that the AS issues no tokens or processing authority and returns no positive assessments for the affected grants meanwhile.",
-    trigger: { kind: "core-condition", coreLine: 1826, condition: "The AS's history is unavailable." },
+    trigger: { kind: "core-condition", coreLine: 1826, condition: "While its history is unavailable" },
   },
   {
     id: "7.23-25",
@@ -3496,7 +3545,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "It MUST explain that read access ends within Section 10's bounded propagation period; an existing cached introspection result can permit reads only within its original cache lifetime and applicable read deadline.",
-    trigger: { kind: "core-condition", coreLine: 1826, condition: "The AS's history is unavailable." },
+    trigger: { kind: "core-condition", coreLine: 1826, condition: "While its history is unavailable" },
   },
   {
     id: "7.23-26",
@@ -3505,7 +3554,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "For an action affecting several grants, the AS MUST durably record a result for each grant.",
-    trigger: { kind: "core-condition", coreLine: 1827, condition: "An owner action affects several grants." },
+    trigger: { kind: "core-condition", coreLine: 1827, condition: "For an action affecting several grants" },
   },
   {
     id: "7.23-27",
@@ -3514,7 +3563,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "It MUST NOT report the action complete until every requested grant ending and every requested disposition has been durably recorded.",
-    trigger: { kind: "core-condition", coreLine: 1827, condition: "An owner action affects several grants." },
+    trigger: { kind: "core-condition", coreLine: 1827, condition: "For an action affecting several grants" },
   },
   {
     id: "7.23-28",
@@ -3523,11 +3572,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "A partial result MUST identify each grant as recorded or pending, without treating a pending result as complete.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1827,
-      condition: "An owner action affects several grants and some are pending.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1827, condition: "A partial result" },
   },
   {
     id: "7.23-29",
@@ -3557,7 +3602,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1828,
-      condition: "The deployment declares no mechanism that detects the rollback.",
+      condition: "unless the deployment declares a mechanism that detects it",
     },
   },
   {
@@ -3570,7 +3615,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1828,
-      condition: "The deployment declares no mechanism that detects the rollback.",
+      condition: "unless the deployment declares a mechanism that detects it",
     },
   },
   {
@@ -3580,7 +3625,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "An AS that keeps its history on a single disk MUST NOT claim that the record survives loss of that disk.",
-    trigger: { kind: "core-condition", coreLine: 1828, condition: "The AS keeps its history on a single disk." },
+    trigger: { kind: "core-condition", coreLine: 1828, condition: "An AS that keeps its history on a single disk" },
   },
   {
     id: "7.23-34",
@@ -3616,7 +3661,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "It MAY compact resolved history to minimal terminal records, but MUST preserve the facts needed to prevent a restore, replay, or later issuance from reviving ended authority or cancelling erasure.",
-    trigger: { kind: "core-condition", coreLine: 1829, condition: "The AS compacts resolved history." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1829,
+      condition: "It MAY compact resolved history to minimal terminal records",
+    },
   },
   {
     id: "7.23-37",
@@ -3625,7 +3674,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "These records MUST NOT contain deleted source data.",
-    trigger: { kind: "core-condition", coreLine: 1829, condition: "The AS compacts resolved history." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1829,
+      condition: "It MAY compact resolved history to minimal terminal records",
+    },
   },
   {
     id: "7.24-2",
@@ -3643,7 +3696,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The AS MUST reject any other form, including months, years, weeks, and time components, with `invalid_authorization_details` in the OAuth/RAR binding.",
-    trigger: { kind: "core-condition", coreLine: 1847, condition: "A `max_duration` has any form other than `PnD`." },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.24-4",
@@ -3655,7 +3708,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1847,
-      condition: "The client receives a `max_duration` in a form other than `PnD`.",
+      condition: "A client that receives a `max_duration` in any other form",
     },
   },
   {
@@ -3677,7 +3730,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1849,
-      condition: "The client cannot complete qualifying anonymization by the ceiling.",
+      condition: "A client that cannot complete qualifying anonymization by the ceiling",
     },
   },
 ];

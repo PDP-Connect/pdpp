@@ -229,6 +229,14 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   };
   /** RFC 7662 result or the actual co-located equivalent used by the RS. */
   introspect: (token: string) => Promise<unknown>;
+  /**
+   * The AS's answer when the client itself asks about its token: the introspection endpoint presented with
+   * the client's own credential (a public client sends its `client_id`), or the deployment's client-facing
+   * equivalent. A refusal is an answer. `introspect` is the resource server's channel, where Core 2002 puts
+   * `pdpp_instance_bindings`, so it cannot show what a client receives (AS-18b). Absent when the adapter has
+   * no client channel to call; AS-18b then reads Not verified naming it.
+   */
+  readonly introspectAsClient?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
   /** Identify the issued grant from a deployment's extra token response fields for setup only. */
   readonly legacyGrantIdForSetup?: (body: Readonly<Record<string, unknown>>) => string | undefined;
   readonly metadataUrl: string;

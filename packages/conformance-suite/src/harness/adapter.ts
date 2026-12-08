@@ -6,10 +6,10 @@
 //
 // Everything the suite knows about a target comes through this interface. The
 // test bodies speak HTTP against `baseUrl` and nothing else — no import of a
-// reference server, no in-process handle, no privileged back door. That is what
+// self-test server, no in-process handle, no privileged back door. That is what
 // makes a result portable: the same suite run against a different vendor's
 // resource server exercises the same code path, and a target that passes cannot
-// have passed by virtue of being the reference implementation.
+// have passed by virtue of being the suite's own fixture.
 //
 // The adapter's job is the two things a black-box HTTP client genuinely cannot
 // do for itself: obtain credentials (the spec deliberately leaves owner-token
@@ -151,6 +151,19 @@ const CREDENTIAL_KEY =
   /(?:token|secret|password|passwd|api[_-]?key|authorization|credential|assertion|dpop|private[_-]?key|session|cookie|code|bearer)/iu;
 
 /** Keeps a target's refusal readable and removes anything shaped like a credential it may have echoed. */
+/**
+ * Why a target supplies no given optional hook, as the target states it: the product feature or deployment
+ * control it lacks. A case that needs the hook reports this statement as its missing input, and the
+ * generic absence when the target says nothing.
+ */
+export function unavailableHook(
+  adapter: Pick<TargetAdapter, "unavailable">,
+  hook: keyof TargetAdapter,
+  generic: string
+): string {
+  return adapter.unavailable?.[hook] ?? generic;
+}
+
 export function redactCredentials(text: string): string {
   const redactText = (value: string) =>
     redactNamedValues(
@@ -201,8 +214,8 @@ export interface SeededStream {
    * Core Section 5: "Streams that cannot define a stable `consent_time_field`
    * simply omit it. The absence of `consent_time_field` is the normative signal
    * that the stream does not support time-range filtering." So ABSENCE here is
-   * load-bearing rather than merely unknown — it is what makes clauses 5.2-4
-   * and 6.8-2 observable, since both are about refusing `time_range` on a
+   * load-bearing rather than merely unknown — it is what makes clauses 5.3-7
+   * and 6.11-14 observable, since both are about refusing `time_range` on a
    * stream that declares no such field. A suite with no time-range-incapable
    * stream cannot construct that negative at all.
    *
@@ -1160,7 +1173,7 @@ export type ConsumedGrantIssuance =
 
 /**
  * What a target must provide to be testable. Implemented once per target; the
- * in-repo reference target under `src/targets/` is one implementation and
+ * in-repo self-test target under `src/targets/` is one implementation and
  * carries no privileges the contract does not give every other.
  */
 export interface TargetAdapter {
@@ -1433,6 +1446,12 @@ export interface TargetAdapter {
    * `ClientUnderTest` instead.
    */
   readonly lifecycleWireTrace?: () => Promise<LifecycleWireTrace | null>;
+
+  /**
+   * Scope limits that hold for the whole subject, whichever cases run, in plain public words. The
+   * assessment states them with the limits each family states.
+   */
+  readonly limits?: readonly string[];
 
   /**
    * The adapter's own statement, independent of anything the target reports,
@@ -1757,6 +1776,11 @@ export interface TargetAdapter {
    * such seam, which reports the case Not verified naming this hook.
    */
   tokenWithIntrospectedKind?: (kind: string, request: GrantRequest) => Promise<{ readonly accessToken: string } | null>;
+  /**
+   * The target's statement of why it supplies no given optional hook, keyed by hook name: the product
+   * feature or deployment control it lacks (for example a controllable clock). See unavailableHook.
+   */
+  readonly unavailable?: Readonly<Partial<Record<keyof TargetAdapter, string>>>;
 
   /**
    * A fresh empty disposable stream whose stored semantics value the RS cannot recognize,

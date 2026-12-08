@@ -335,7 +335,7 @@ export const learnedParameterException = heldDataCase(
   async (_fixture, deployment) =>
     absentCapability(deployment, "learned-parameters", [], {
       coreLine: 2707,
-      condition: "A supported registered profile can supply valid processing authority",
+      condition: "a supported registered profile can supply valid processing authority",
     }) ??
     unverified(
       "A declaration that no supported registered profile can supply processing authority; none is published, so the exception cannot be exercised."

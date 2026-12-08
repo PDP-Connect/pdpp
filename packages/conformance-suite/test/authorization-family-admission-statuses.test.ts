@@ -10,7 +10,7 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import type { AssertionResult } from "../src/report/result.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { PROCESSING_ABSENCE_RECORDS } from "../src/tests/authorization-profile-absence.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
@@ -263,7 +263,7 @@ test("AS-14 leaves a rate-limited reserved-permission probe not-verified", async
 
 for (const status of [400, 429]) {
   test(`AS-14 leaves an undecoded reserved permission HTTP ${status} not-verified after a decoded control`, async () => {
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     adapter.submitSelection = async (request) =>
       request.processingPermissions?.includes("https://pdpp.dev/processing/ai_training")
         ? { status }
@@ -304,7 +304,7 @@ for (const status of [401, 503]) {
     const address = await listenLoopback(server);
     ({ port } = address);
     context.after(() => closeLoopback(server));
-    const base = new ReferenceTargetAdapter();
+    const base = new SelfTestAdapter();
     const overrides = {
       authorizationServerUrl: `http://127.0.0.1:${port}`,
       introspectionCredentials: { clientId: "fixture-rs", clientSecret: "fixture-secret" },
@@ -379,7 +379,7 @@ test("historical narrowing injection witnesses AS-46c, not unexercised security 
 });
 
 test("AS-14 pass records the decoded selection refusal as its evidence, and an accepted reserved permission still fails", async () => {
-  const adapter = new ReferenceTargetAdapter();
+  const adapter = new SelfTestAdapter();
   const testCase = AUTHORIZATION_SERVER_CASES.find(
     ({ caseId }) => caseId === "AS-14/reserved-ai-training-permission-refused"
   );

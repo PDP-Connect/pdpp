@@ -6,8 +6,7 @@
 // The authorization cases ask for the suite's own synthetic source (SELECTION_FIXTURE in
 // harness/selection-fixture.ts), never for a product source. This module writes that source as a
 // Core SourceDeclaration the boot script hands the server, and seeds one record per stream through
-// the owner ingest route so the server has an instance to resolve. The streams match what the
-// DataConnect target registers for the same cases (selectionSource in data-connect-families.ts).
+// the owner ingest route so the server has an instance to resolve.
 //
 // Nothing here is tailored to what the server understands. The declaration is written in Core's
 // shape (per-stream `views` with `id`, `selection_presets` with `id`); a server that reads another
@@ -37,7 +36,7 @@ interface FixtureStream {
   readonly views?: Readonly<Record<string, readonly string[]>>;
 }
 
-/** The fixture streams, as the DataConnect target registers them for the same cases. */
+/** The fixture streams the authorization cases select from. */
 export const VANA_SELECTION_STREAMS: readonly FixtureStream[] = [
   {
     name: FIXTURE.stream,

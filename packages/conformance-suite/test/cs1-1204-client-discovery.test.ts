@@ -14,7 +14,7 @@ import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS } from "../src/harness/client-oauth.ts";
 import type { OpenDiscoveredReader } from "../src/harness/client-record-reader.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_DISCOVERY_CASES } from "../src/tests/client-discovery.ts";
 
 const AS_METADATA = "/.well-known/oauth-authorization-server";
@@ -67,7 +67,7 @@ function fakeClient(behavior: Behavior): ClientUnderTest {
 async function runCl12(client: ClientUnderTest) {
   const testCase = CLIENT_DISCOVERY_CASES.find((candidate) => candidate.caseId === CL12);
   assert.ok(testCase);
-  return await runCase(testCase, { ...makeContext(new ReferenceTargetAdapter(), []), client });
+  return await runCase(testCase, { ...makeContext(new SelfTestAdapter(), []), client });
 }
 
 it("CL-12: a client that never fetched the unsupported metadata is not credited with gating on it", async () => {
@@ -151,7 +151,7 @@ for (const prefix of ["8.5-6/", "CL-32/", "12.4-3/resource"]) {
     const client = await createPdppClientUnderTest();
     t.after(() => client.fixture.close());
     const result = await runCase(testCase, {
-      ...makeContext(new ReferenceTargetAdapter(), []),
+      ...makeContext(new SelfTestAdapter(), []),
       client: { ...client, openDiscoveredReader: readsBothBases },
     });
     assert.equal(result.outcome, "fail", result.detail ?? "");
@@ -183,7 +183,7 @@ it("CL-18 examines permissions in every captured authorization detail", async (t
   const testCase = CLIENT_DISCOVERY_CASES.find(({ caseId }) => caseId.startsWith("CL-18/"));
   assert.ok(testCase);
   const verdict = await runCase(testCase, {
-    ...makeContext(new ReferenceTargetAdapter(), []),
+    ...makeContext(new SelfTestAdapter(), []),
     client: {
       ...client,
       async authorize(selection) {

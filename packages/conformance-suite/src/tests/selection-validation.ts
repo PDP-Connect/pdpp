@@ -18,7 +18,7 @@ const SELECTION_ERROR = "invalid_authorization_details";
 /**
  * True only when the outcome is a decoded pushed-authorization-request success
  * (RFC 9126: HTTP 201 and a JSON body carrying a non-empty `request_uri`; the
- * in-process reference target names its review handle `session_id`). A bare
+ * in-process self-test target names its review handle `session_id`). A bare
  * 2xx, an empty body or a redirect is not evidence the ordinary selection reached
  * review, so it cannot serve as a positive control.
  */
@@ -696,7 +696,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     },
   },
 
-  // Clauses 5.2-4 and 6.8-2, the time-range consent boundary.
+  // Clauses 5.3-7 and 6.11-14, the time-range consent boundary.
   //
   // Both say the same thing from two directions: the AS must refuse
   // `time_range` on a stream that declares no `consent_time_field`. Core fixes

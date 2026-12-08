@@ -153,6 +153,8 @@ function assertionView(assertion: AssessedAssertion, row: RecordAssessment | und
     coreLine: assertion.requirement.coreLine,
     coreText: assessmentText(assertion.requirement.text),
     outcome: assertion.outcome,
+    // The record's own outcome, so a row never reads as the record's verdict when the record is settled otherwise.
+    recordOutcome: row?.outcome,
     accountModel,
     modelMode,
     remainingDuty,
@@ -219,8 +221,12 @@ function optionalView({ record }: RecordAssessment) {
 }
 
 /** A duty that falls on another party in this deployment: whose it is, the Core lines that say so, and the declaration. */
-function otherPartyView({ record, otherParty }: RecordAssessment) {
+function otherPartyView(
+  { record, otherParty }: RecordAssessment,
+  cases: readonly ReturnType<typeof assertionView>[] = []
+) {
   return {
+    cases,
     requirementId: assessmentText(record.id),
     role: assessmentText(record.role),
     coreLine: record.coreLine,
@@ -283,6 +289,13 @@ export function assessmentView(report: AssessmentReport) {
   );
   const gap = (row: RecordAssessment) => gapView(row, attestedSlots.get(row.record.id));
   const finding = (assertion: AssessedAssertion) => assertionView(assertion, byCase.get(assertion.caseId));
+  // A case under a record that is another party's is shown with that record, never among the subject's own rows.
+  const isSettledApart = ({ caseId }: AssessedAssertion) => byCase.get(caseId)?.outcome === "other-party";
+  const ownRows = (list: readonly AssessedAssertion[]) => list.filter((assertion) => !isSettledApart(assertion));
+  const settledApartCases = (row: RecordAssessment) =>
+    [...report.required, ...report.should, ...report.may]
+      .filter((assertion) => row.caseIds.includes(assertion.caseId))
+      .map(finding);
   const roles = [...new Set(required.map(({ record }) => record.role))].map((role) => {
     const records = required.filter((entry) => entry.record.role === role);
     const ids = new Set(records.map(({ record }) => record.id));
@@ -305,12 +318,12 @@ export function assessmentView(report: AssessmentReport) {
             .map(({ requirementId }) => requirementId)
         ).size,
       },
-      assertions: report.required.filter(({ requirement }) => requirement.role === role).map(finding),
+      assertions: ownRows(report.required.filter(({ requirement }) => requirement.role === role)).map(finding),
       gaps: records.filter(({ basis, outcome }) => basis !== "cases" && outcome === "not-verified").map(gap),
       notTested: records.filter(({ outcome }) => outcome === "not-tested").map(notTestedView),
       otherParty: report.records
         .filter(({ outcome, record }) => record.role === role && outcome === "other-party")
-        .map(otherPartyView),
+        .map((row) => otherPartyView(row, settledApartCases(row))),
       declaredInapplicable: records
         .filter(({ basis }) => basis === "declared-inapplicable")
         .map(declaredInapplicableView),
@@ -404,6 +417,12 @@ export function assessmentView(report: AssessmentReport) {
       otherParty: report.counts.otherParty,
       pass: report.records.filter(({ outcome }) => outcome === "pass").length - scopedPass,
       scopedPass,
+      // A SHOULD Fail is a missed recommendation, not a required failure: the two are counted apart.
+      requiredFail: report.records.filter(({ outcome, record }) => outcome === "fail" && isRequiredLevel(record.level))
+        .length,
+      recommendedFail: report.records.filter(
+        ({ outcome, record }) => outcome === "fail" && !isRequiredLevel(record.level)
+      ).length,
     },
     exitCode: report.exitCode,
     exitCodeDisagrees,
@@ -411,7 +430,7 @@ export function assessmentView(report: AssessmentReport) {
     verdict,
     requiredScopedPass,
     roles,
-    should: report.should.map(finding),
+    should: ownRows(report.should).map(finding),
     shouldGaps: report.records
       .filter(
         ({ record, basis, outcome }) =>
@@ -420,7 +439,7 @@ export function assessmentView(report: AssessmentReport) {
           outcome === "not-verified"
       )
       .map(gap),
-    may: report.may.map(finding),
+    may: ownRows(report.may).map(finding),
     mayGaps: report.records
       .filter(({ record, basis, outcome }) => record.level === "may" && basis !== "cases" && outcome === "not-verified")
       .map(gap),

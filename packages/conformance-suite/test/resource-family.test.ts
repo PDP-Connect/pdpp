@@ -1107,10 +1107,29 @@ test("RS-2b accepts a projected field frozen by the issued grant's required floo
   });
 });
 
-test("the bundled client DELETE refusal fails when its structured error omits request_id", async () => {
+// Core Errors: every 4xx with a body "returns a structured error" of { type, code, message, param?, request_id }.
+test("the bundled stand-in refuses a client DELETE with a complete structured error", async () => {
   await behind({}, async (family) => {
     const result = await runFamilyCase(byId("RS-1"), { families: { resources: family } });
-    assert.equal(result.outcome, "fail");
-    assert.ok(result.detail.includes("client DELETE"));
+    assert.equal(result.outcome, "pass");
   });
+});
+
+test("a client DELETE refusal fails RS-1 when its structured error omits request_id", async () => {
+  await behind(
+    {
+      edit: ({ method }, answer) => {
+        if (method !== "DELETE" || answer.status !== 403) {
+          return answer;
+        }
+        const { request_id: _omitted, ...error } = parseAnswer(answer).error as Record<string, unknown>;
+        return json(answer, { error });
+      },
+    },
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-1"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail");
+      assert.ok(result.detail.includes("client DELETE"));
+    }
+  );
 });

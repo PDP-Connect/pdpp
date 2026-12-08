@@ -21,7 +21,7 @@ import {
   SELECTION_FIXTURE as FIXTURE,
 } from "../src/harness/selection-fixture.ts";
 import { compareConsentTimes } from "../src/source/consent-time.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../src/tests/authorization-review-privacy.ts";
 import {
   DATE_RANGE,
@@ -585,7 +585,7 @@ function statementExplanation(bounded: boolean, defect?: string): string {
 
 for (const testCase of SELECTION_REQUEST_SHAPE_CASES) {
   it(`${testCase.caseId} discriminates accepted malformed requests and rejected controls`, async () => {
-    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    const adapter: TargetAdapter = new SelfTestAdapter();
     adapter.selectionFixture = async () => fixture();
     const clean = await runCase(testCase, makeContext(adapter, []));
     assert.equal(clean.outcome, "pass", clean.detail ?? "");
@@ -625,7 +625,7 @@ it("cursor-only selection uses a selectable stream and a valid bounded control b
 
   async function replay(seeded: readonly SeededStream[], responses: readonly SelectionOutcome[]) {
     const requests: SelectionRequest[] = [];
-    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    const adapter: TargetAdapter = new SelfTestAdapter();
     adapter.submitSelection = async (request) => {
       requests.push(request);
       return responses[requests.length - 1] ?? null;
@@ -691,7 +691,7 @@ const TRACE_ONLY_PASS = "representative-authority-precedes-private-review";
 
 for (const testCase of SELECTION_RESOLUTION_CASES) {
   it(`${testCase.caseId} discriminates a faulty captured decision`, async () => {
-    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    const adapter: TargetAdapter = new SelfTestAdapter();
     const defect = DEFECTS[testCase.caseId.split("/")[1] ?? ""];
     assert.ok(defect);
     adapter.selectionFixture = async () => fixture();
@@ -710,7 +710,7 @@ for (const testCase of SELECTION_RESOLUTION_CASES) {
 
 it("a required-stream refusal passes on the access_denied exchange it rests on, and the issued-choice fault still fails", async () => {
   const testCase = resolutionCase("declining-required-stream-refuses-detail");
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.selectionFixture = async () => fixture();
   const clean = await runCase(testCase, makeContext(adapter, []));
   assert.equal(clean.outcome, "pass", clean.detail ?? "");
@@ -732,14 +732,14 @@ it("an explicit instant minimum rejects a one-nanosecond loss at either end", as
     ["lower bound", "minimum-rounds-since"],
     ["upper bound", "minimum-rounds-until"],
   ] as const) {
-    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    const adapter: TargetAdapter = new SelfTestAdapter();
     adapter.selectionFixture = async () => fixture(defect);
     // biome-ignore lint/performance/noAwaitInLoops: Run independent full transactions for each defect.
     const faulty = await runCase(testCase, makeContext(adapter, []));
     assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
     assert.ok(faulty.detail?.includes(bound), faulty.detail ?? "");
   }
-  const incomplete = await runCase(testCase, makeContext(new ReferenceTargetAdapter(), []));
+  const incomplete = await runCase(testCase, makeContext(new SelfTestAdapter(), []));
   assert.equal(incomplete.outcome, "not-verified");
 });
 
@@ -748,7 +748,7 @@ it("two-stream approval distinguishes malformed evidence from an unarranged or u
     caseId.endsWith("/two-stream-floors-bind-owner-approval")
   );
   assert.ok(testCase);
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   for (const [defect, outcome, evidence] of [
     ["omit-second-floor-stream", "fail", "issued grant"],
     ["duplicate-second-floor-stream", "fail", "issued grant"],
@@ -771,7 +771,7 @@ it("a missing approval artifact does not hide a contradictory required-field rev
     caseId.endsWith("/floor-and-recipient-terms-bind-review-and-retained-evidence")
   );
   assert.ok(testCase);
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.selectionFixture = async () => fixture("unread-approval-artifact");
   const incomplete = await runCase(testCase, makeContext(adapter, []));
   assert.equal(incomplete.outcome, "not-verified");
@@ -787,7 +787,7 @@ it("a temporary wider grant in the issuance journal fails even when the journal 
     caseId.endsWith("/unresolved-choices-cannot-issue-a-wider-field-grant")
   );
   assert.ok(testCase);
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   for (const defect of ["wider-grant-unmatched-approval", "uninspectable-then-wider-grant"]) {
     adapter.selectionFixture = async () => fixture(defect);
     // biome-ignore lint/performance/noAwaitInLoops: Each defect uses a separate owner transaction.
@@ -805,7 +805,7 @@ it("reviewed client display must equal the artifact display and must not be empt
     caseId.endsWith("/reviewed-client-display-bindings-match-issued-links")
   );
   assert.ok(testCase);
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   for (const [defect, evidence] of [
     ["artifact-extra-display", "differs from the final approval artifact"],
     ["empty-display", "rendered no requester metadata"],
@@ -824,7 +824,7 @@ it("the leap-second case accepts uppercase issuance, fails refusal and invalid a
     caseId.endsWith("/ordinary-bounds-accept-lowercase-and-actual-leap-second")
   );
   assert.ok(testCase);
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   const normal = fixture();
   adapter.selectionFixture = async () => fixture("uppercase-bounds");
   const uppercase = await runCase(testCase, makeContext(adapter, []));
@@ -891,7 +891,7 @@ it("published privacy scope and the three archived refusal comparisons have inde
     status: "exercised" as const,
   };
   const clean = { supportedEntryPoints: ["authorization"], published: [published], observations: [observed] };
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   const run = (entry: typeof inventory, archive: AuthorizationPrivacyArchive) => {
     adapter.authorizationPrivacyFixture = async () => ({ archive });
     return runCase(entry, makeContext(adapter, []));
@@ -944,7 +944,7 @@ it("interactive authorization privacy compares captured pre-authentication state
     ({ caseId }) => caseId === "AS-52/private-review-finishes-before-client-denial"
   );
   assert.ok(testCase);
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   const declined = [before, authenticated, completed, denied];
   adapter.authorizationPrivacyFixture = async () => ({
     reviewBoundary: { declined, ineligible: [before, authenticated, explained, completed, denied] },
@@ -974,7 +974,7 @@ it("private review permits omitted explanations and rejects every misplaced or l
     ({ caseId }) => caseId === "AS-52/private-review-finishes-before-client-denial"
   );
   assert.ok(testCase);
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   const declined = [before, authenticated, completed, denied];
   const good = [before, authenticated, explained, completed, denied];
   const run = (
@@ -1016,7 +1016,7 @@ it("privacy equivalence withholds a verdict on adapter-labelled values encoding 
     caseId.endsWith("/private-review-finishes-before-client-denial")
   );
   assert.ok(testCase);
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   const capture = (value: string): AuthorizationReviewEvent => ({
     kind: "client",
     transcript: {
@@ -1050,7 +1050,7 @@ it("ordinary PAR evidence withholds a verdict when differing URIs are unexplaine
   });
   const eligible = capture("one");
   const ineligible = capture("two");
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.authorizationPrivacyFixture = async () => ({ pushed: { eligible, ineligible } });
   const clean = await runCase(testCase, makeContext(adapter, []));
   assert.equal(clean.outcome, "not-verified", clean.detail ?? "");
@@ -1076,7 +1076,7 @@ it("ordinary noninteractive evidence detects a fixture hint substituted for owne
   };
   const authenticatedControl = { ...missingOwner, callback: { code: "synthetic-authorization-code" } };
   const captures = { eligible: missingOwner, ineligible: missingOwner, withHint: missingOwner, authenticatedControl };
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.authorizationPrivacyFixture = async () => ({ noninteractive: captures });
   const clean = await runCase(testCase, makeContext(adapter, []));
   assert.equal(clean.outcome, "pass", clean.detail ?? "");
@@ -1102,7 +1102,7 @@ it("a credential in an unauthenticated noninteractive capture fails even when th
   };
   const brokenControl = { ...missingOwner, callback: { error: "server_error" } };
   const withCredential = { ...missingOwner, callback: { code: "synthetic-authorization-code" } };
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   const run = async (withHint: typeof missingOwner | typeof withCredential) => {
     adapter.authorizationPrivacyFixture = async () => ({
       noninteractive: {
@@ -1126,7 +1126,7 @@ it("routes alternative budget-date wording to human review", async () => {
   );
   assert.ok(testCase);
   for (const defect of ["localized-date", "unrecognized-extra-date-wording"]) {
-    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    const adapter: TargetAdapter = new SelfTestAdapter();
     adapter.selectionFixture = async () => fixture(defect);
     // biome-ignore lint/performance/noAwaitInLoops: Each wording uses a separate capture.
     const result = await runCase(testCase, makeContext(adapter, []));
@@ -1147,13 +1147,13 @@ it("checks the source-date fallback only when the retained date field has no mea
     ["localized-source-date", "not-verified"],
   ] as const;
   for (const [snapshot, expected] of trials) {
-    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    const adapter: TargetAdapter = new SelfTestAdapter();
     adapter.selectionFixture = async () => ({ ...fixture(snapshot), budgetDateMeaning: null });
     // biome-ignore lint/performance/noAwaitInLoops: Each wording uses a separate local snapshot.
     const result = await runCase(testCase, makeContext(adapter, []));
     assert.equal(result.outcome, expected, `${snapshot}: ${result.detail ?? ""}`);
   }
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   const { clientId, instanceId, submit } = fixture("source-recorded-date");
   adapter.selectionFixture = async () => ({ clientId, instanceId, submit });
   const unreadDeclaration = await runCase(testCase, makeContext(adapter, []));
@@ -1173,7 +1173,7 @@ it("temporal disclosure rejects omitted or contradictory controlled wording and 
   for (const [suffix, defect, expected] of trials) {
     const caseUnderTest = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId.endsWith(suffix));
     assert.ok(caseUnderTest);
-    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    const adapter: TargetAdapter = new SelfTestAdapter();
     adapter.selectionFixture = async () => fixture(defect);
     // biome-ignore lint/performance/noAwaitInLoops: Each controlled defect uses its own consent fixture.
     const result = await runCase(caseUnderTest, makeContext(adapter, []));
@@ -1206,7 +1206,7 @@ it("discriminates consent defects on one observed surface at a time", async () =
   for (const [suffix, defect, expected, diagnostic] of trials) {
     const caseUnderTest = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId.endsWith(suffix));
     assert.ok(caseUnderTest);
-    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    const adapter: TargetAdapter = new SelfTestAdapter();
     adapter.selectionFixture = async () => fixture(defect);
     // biome-ignore lint/performance/noAwaitInLoops: Each mutant changes a single independent capture.
     const result = await runCase(caseUnderTest, makeContext(adapter, []));
@@ -1224,7 +1224,7 @@ const resolutionCase = (suffix: string) => {
 };
 
 async function runWith(testCase: (typeof SELECTION_RESOLUTION_CASES)[number], wrapped: SelectionFixture) {
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.selectionFixture = async () => wrapped;
   return (await runCase(testCase, makeContext(adapter, []))).outcome;
 }
@@ -1321,7 +1321,7 @@ it("a transient response for a valid selection is not reported as refusal", asyn
 it("a 429 on the valid request-shape control is not a target failure", async () => {
   const [testCase] = SELECTION_REQUEST_SHAPE_CASES;
   assert.ok(testCase);
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.selectionFixture = async () => ({
     ...fixture(),
     submit: async () => ({ outcome: { status: 429 } }),
@@ -1333,7 +1333,7 @@ it("a 429 on the valid request-shape control is not a target failure", async () 
 it("a 429 on a malformed request-shape leg is not reported as a wrong refusal", async () => {
   const [testCase] = SELECTION_REQUEST_SHAPE_CASES;
   assert.ok(testCase);
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   const normal = fixture();
   let attempts = 0;
   adapter.selectionFixture = async () => ({
@@ -1350,7 +1350,7 @@ it("a 429 on a malformed request-shape leg is not reported as a wrong refusal", 
 it("an invalid request that reached owner review fails even when the PAR reply redirected", async () => {
   const [testCase] = SELECTION_REQUEST_SHAPE_CASES;
   assert.ok(testCase);
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   const normal = fixture();
   let attempts = 0;
   adapter.selectionFixture = async () => ({

@@ -24,7 +24,7 @@ import type {
   RecordOperatorFixture,
 } from "../src/harness/record-operator-fixture.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RECORD_CONTINUATION_CASES, timeMarkers, tokenDisclosure } from "../src/tests/record-continuation.ts";
 
 const AS_INTEGER = /as an integer/u;
@@ -367,7 +367,7 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
 
 async function runCaseWith(caseId: string, defect: Defect, semantics: FixtureSemantics, separated = false) {
   const sim = simulate(defect, semantics);
-  const inner = new ReferenceTargetAdapter();
+  const inner = new SelfTestAdapter();
   const { streams } = await inner.setup();
   const server = createServer((incoming, response) => {
     const url = new URL(incoming.url ?? "/", "http://fixture.invalid");

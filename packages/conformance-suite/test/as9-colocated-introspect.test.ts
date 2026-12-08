@@ -31,7 +31,7 @@ import type { PdppResponse } from "../src/harness/http.ts";
 import { request } from "../src/harness/http.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { DEFAULT_FIXTURES, ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { DEFAULT_FIXTURES, SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 
 const AS9_CASE = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-9/introspection-carries-pdpp-extensions");
@@ -153,17 +153,17 @@ class StubIntrospectServer {
 }
 
 /**
- * Wraps `ReferenceTargetAdapter` (co-located, no RFC 8414 metadata) with a
+ * Wraps `SelfTestAdapter` (co-located, no RFC 8414 metadata) with a
  * `coLocatedIntrospect` hook backed by a `StubIntrospectServer`, so the AS-9
  * case exercises the fallback path this change adds rather than any of the
- * reference target's own HTTP surface.
+ * self-test target's own HTTP surface.
  */
 class StubbedAdapter implements TargetAdapter {
-  private readonly inner: ReferenceTargetAdapter;
+  private readonly inner: SelfTestAdapter;
   readonly stub: StubIntrospectServer;
 
   constructor(deviate?: Deviate) {
-    this.inner = new ReferenceTargetAdapter(DEFAULT_FIXTURES);
+    this.inner = new SelfTestAdapter(DEFAULT_FIXTURES);
     this.stub = new StubIntrospectServer(deviate);
   }
 
@@ -200,8 +200,8 @@ class StubbedAdapter implements TargetAdapter {
       return null;
     }
     // Bind a stub-recognized token to the same grant id, independent of the
-    // reference target's own token: the case must observe the STUB's
-    // introspection answer, not the reference server's.
+    // self-test target's own token: the case must observe the STUB's
+    // introspection answer, not the self-test server's.
     const stubToken = this.stub.issueClientToken(
       issued.grantId,
       (issued.tokenResponseBody as { authorization_details: { grant: unknown }[] }).authorization_details[0]?.grant
@@ -238,11 +238,11 @@ describe("AS-9 co-located introspection fallback (coLocatedIntrospect)", () => {
   });
 
   it("still reports skip (missing evidence) when the adapter supplies no coLocatedIntrospect hook", async () => {
-    // The reference adapter now IMPLEMENTS coLocatedIntrospect, so the hook is
+    // The self-test adapter now IMPLEMENTS coLocatedIntrospect, so the hook is
     // removed here to model a target that has none. Deleting it keeps this
     // guard about the fallback's behaviour, which is what it protects: "no
     // hook" must remain skip (missing evidence), never pass or unsupported.
-    const adapter = new ReferenceTargetAdapter(DEFAULT_FIXTURES);
+    const adapter = new SelfTestAdapter(DEFAULT_FIXTURES);
     (adapter as { coLocatedIntrospect?: unknown }).coLocatedIntrospect = undefined;
     const { streams } = await adapter.setup();
     try {

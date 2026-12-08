@@ -53,7 +53,17 @@ export type NormativeLevel = "must" | "should" | "may";
  */
 export type RequirementLevel = NormativeLevel | "must-not" | "should-not" | "normative-statement";
 
+/**
+ * Joins the verbatim Core spans of a condition that has several parts, all of which must hold. No single span of a
+ * Core line may state the whole condition ("A DPoP proof … When `token` is an access token"). The joined text stays
+ * the one equality key and display label every consumer already uses; `conditionSpans` recovers the parts.
+ */
+export const CONDITION_SPAN_SEPARATOR = " … ";
+
+export const conditionSpans = (condition: string): readonly string[] => condition.split(CONDITION_SPAN_SEPARATOR);
+
 export interface CoreCondition {
+  /** One verbatim span of the cited Core line, or several joined by `CONDITION_SPAN_SEPARATOR`, all of which hold. */
   readonly condition: string;
   readonly coreLine: number;
 }

@@ -259,7 +259,7 @@ export function runsUnderPlan(
 export async function assessFamilies(
   adapter: Pick<
     TargetAdapter,
-    "answersInProcess" | "beginFamilyCase" | "declarations" | "families" | "targetId" | "targetVersion"
+    "answersInProcess" | "beginFamilyCase" | "declarations" | "families" | "limits" | "targetId" | "targetVersion"
   >,
   roles: ConformanceReport["target"]["roles"],
   options: {
@@ -290,7 +290,10 @@ export async function assessFamilies(
       answersInProcess: adapter.answersInProcess === true,
     }),
   ];
-  const limits = Object.values(adapter.families ?? {}).flatMap((family) => family?.limits ?? []);
+  const limits = [
+    ...(adapter.limits ?? []),
+    ...Object.values(adapter.families ?? {}).flatMap((family) => family?.limits ?? []),
+  ];
   return assessPlan({
     suite: { ...SUITE, ...readSuiteRevision() },
     subject: shareableAssessmentSubject({

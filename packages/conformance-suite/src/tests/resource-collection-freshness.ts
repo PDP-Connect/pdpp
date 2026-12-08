@@ -7,7 +7,16 @@ import type { CollectionOperation, ResourceCollectionTimeline } from "../harness
 import { freshnessVerdictMembers } from "./freshness-verdict.ts";
 import { protectedResourceMetadataUrl } from "./resource-family-access.ts";
 import { carriesFailureTime, secondsOf, usesUtcBoundary } from "./resource-family-freshness.ts";
-import { decodedListReply, defineCase, grantOf, input, Observation, object, rows } from "./resource-family-kit.ts";
+import {
+  decodedListReply,
+  defineCase,
+  grantOf,
+  input,
+  Observation,
+  object,
+  rows,
+  servedHandle,
+} from "./resource-family-kit.ts";
 
 const MINIMUM = 3600;
 const RANGE = { since: "2026-01-01T00:00:00Z", until: "2026-02-01T00:00:00Z" };
@@ -235,9 +244,11 @@ const noVerdict = defineCase(
   ["RS-25e"],
   async (family) => {
     const { streams, instances } = family.fixture.cast;
-    const { token } = await grantOf(family, [
+    const grant = await grantOf(family, [
       { name: streams.primary, instanceIds: [instances.first], fields: ["id", "title"] },
     ]);
+    const { token } = grant;
+    const handle = servedHandle(grant, instances.first);
     const seen = new Observation("Freshness on ordinary client stream and record surfaces", true);
     const stream = `/streams/${encodeURIComponent(streams.primary)}`;
     const listing = await seen.get(family, "/streams", { token });
@@ -255,7 +266,7 @@ const noVerdict = defineCase(
       if (
         reply.status !== 200 ||
         !Array.isArray(freshness) ||
-        !freshness.some((entry) => object(entry).instance_id === instances.first)
+        !freshness.some((entry) => object(entry).instance_id === handle)
       ) {
         continue;
       }

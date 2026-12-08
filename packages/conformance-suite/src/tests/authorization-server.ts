@@ -58,7 +58,7 @@ interface IntrospectionBody {
  * metadata rather than assuming a path.
  *
  * RFC 7662 fixes no location, and RFC 8414 exists so a caller does not have to
- * guess: the reference implementation publishes `/introspect`, while a suite
+ * guess: one assessed implementation publishes `/introspect`, while a suite
  * assuming `/oauth/introspect` would report every introspection requirement as
  * untested against a perfectly conforming server. Guessing a path is testing our
  * own convention, which is the same defect the query-base assumption was.

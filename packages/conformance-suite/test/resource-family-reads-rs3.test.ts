@@ -8,15 +8,7 @@ import { test } from "node:test";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
 import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
-import {
-  behind,
-  byId,
-  completeFixtureDeleteRefusal,
-  json,
-  parsed,
-  rowsOf,
-  sinceOf,
-} from "./fixtures/resource-front.ts";
+import { behind, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
 
 const INSTANCE_PARAM = /instance_id=[^"&]+/u;
 const RECORDS = /\/streams\/[^/]+\/records$/u;
@@ -41,7 +33,7 @@ test("a blob endpoint may deliver a 302 with Location and no-store", async () =>
               headers: { location: "/fixture-signed-blob", "cache-control": "no-store" },
               body: "",
             }
-          : completeFixtureDeleteRefusal({ method }, answer),
+          : answer,
     },
     async (family) => {
       for (const id of ["RS-1", "RS-23e", "RS-18a"]) {

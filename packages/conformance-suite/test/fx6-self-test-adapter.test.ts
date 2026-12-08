@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SourceDeclarationSubmission } from "../src/harness/adapter.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 
 const baseDeclaration: SourceDeclarationSubmission = {
   declarationVersion: "v1",
@@ -25,7 +25,7 @@ const baseStream =
   })();
 
 test("same declaration key refuses changes to parsed stream content", async () => {
-  const adapter = new ReferenceTargetAdapter();
+  const adapter = new SelfTestAdapter();
   assert.equal((await adapter.submitDeclaration(baseDeclaration)).accepted, true);
   const changed: SourceDeclarationSubmission = {
     ...baseDeclaration,
@@ -40,7 +40,7 @@ test("same declaration key refuses changes to parsed stream content", async () =
   assert.equal(result.accepted, false);
   assert.equal(result.errorCode, "declaration_equivocation");
 
-  const presetAdapter = new ReferenceTargetAdapter();
+  const presetAdapter = new SelfTestAdapter();
   assert.equal((await presetAdapter.submitDeclaration(baseDeclaration)).accepted, true);
   const changedPreset: SourceDeclarationSubmission = {
     ...baseDeclaration,
@@ -52,7 +52,7 @@ test("same declaration key refuses changes to parsed stream content", async () =
 });
 
 test("same declaration key refuses a change in source provenance", async () => {
-  const adapter = new ReferenceTargetAdapter();
+  const adapter = new SelfTestAdapter();
   const connector: SourceDeclarationSubmission = {
     ...baseDeclaration,
     source: { kind: "connector", id: "https://rs.example/pdpp/reference" },
@@ -69,7 +69,7 @@ test("same declaration key refuses a change in source provenance", async () => {
 });
 
 test("schema validation walks schema-valued keywords only", async () => {
-  const adapter = new ReferenceTargetAdapter();
+  const adapter = new SelfTestAdapter();
   const declaration: SourceDeclarationSubmission = {
     ...baseDeclaration,
     streams: [
@@ -87,7 +87,7 @@ test("schema validation walks schema-valued keywords only", async () => {
 });
 
 test("schema validation still finds remote refs inside property schema maps", async () => {
-  const result = await new ReferenceTargetAdapter().submitDeclaration({
+  const result = await new SelfTestAdapter().submitDeclaration({
     ...baseDeclaration,
     streams: [
       {
@@ -100,7 +100,7 @@ test("schema validation still finds remote refs inside property schema maps", as
 });
 
 test("selection rejects time ranges that wildcard into incapable streams", async () => {
-  const result = await new ReferenceTargetAdapter().submitSelection({
+  const result = await new SelfTestAdapter().submitSelection({
     streams: [{ name: "*", fields: ["*"] }],
     timeRange: { since: "2026-01-01T00:00:00Z" },
   } as never);
@@ -108,7 +108,7 @@ test("selection rejects time ranges that wildcard into incapable streams", async
 });
 
 test("selection rejects empty stream and field selections", async () => {
-  const adapter = new ReferenceTargetAdapter();
+  const adapter = new SelfTestAdapter();
   const emptyStreams = await adapter.submitSelection({ streams: [] } as never);
   const emptyFields = await adapter.submitSelection({ streams: [{ name: "conversations", fields: [] }] } as never);
   assert.equal(emptyStreams.status, 400);
@@ -116,7 +116,7 @@ test("selection rejects empty stream and field selections", async () => {
 });
 
 test("URL hosted identity fetch does not follow redirects and is bounded", async () => {
-  const adapter = new ReferenceTargetAdapter();
+  const adapter = new SelfTestAdapter();
   const originalFetch = globalThis.fetch;
   let init: RequestInit | undefined;
   globalThis.fetch = ((_input: string | URL | Request, options?: RequestInit) => {

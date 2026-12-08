@@ -138,7 +138,13 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   family: FamilyAdapters[Kind]
 ) {
-  const run = () => testCase.run(family);
+  const run = async () => {
+    // A target whose store outlives one case returns it to the fixture first (see ResourcesFamily.beforeCase).
+    if ("beforeCase" in family && typeof family.beforeCase === "function") {
+      await family.beforeCase();
+    }
+    return testCase.run(family);
+  };
   if (testCase.requirements.length === 1) {
     // Once a protocol contradiction has been recorded, a fixture error or teardown cannot erase it.
     return withSingleAssertionRecorder(run, () => true);

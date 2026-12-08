@@ -39,7 +39,11 @@ import { recordedExample, sampledPass } from "./tested-example.ts";
 export const REQUIREMENTS_REPORT_VERSION = "2";
 
 /** A clause result reflects the evidence for all of the target's roles that it binds. */
-export type ClauseResult = "pass" | "advisory" | "fail" | "not-applicable" | "not-verified";
+/**
+ * `out-of-scope` marks a clause that binds only roles the target does not claim. It is listed apart and is
+ * never Not applicable: Not applicable needs evidence that a claimed role's condition does not hold.
+ */
+export type ClauseResult = "pass" | "advisory" | "fail" | "not-applicable" | "not-verified" | "out-of-scope";
 
 /** Only cases for an unclaimed role are marked `not-run`. */
 export type ClauseCaseOutcome = Outcome | "not-run";
@@ -112,7 +116,14 @@ export interface RequirementsReport {
   };
 }
 
-export const CLAUSE_RESULTS: readonly ClauseResult[] = ["pass", "advisory", "fail", "not-applicable", "not-verified"];
+export const CLAUSE_RESULTS: readonly ClauseResult[] = [
+  "pass",
+  "advisory",
+  "fail",
+  "not-applicable",
+  "not-verified",
+  "out-of-scope",
+];
 
 export interface ClauseRollUp extends Partial<SampledPass> {
   readonly reason?: string;
@@ -302,8 +313,10 @@ export function assessClause(
       return { result, ...(match.reason ? { reason: match.reason } : {}), ...sample, applicableByRole, cases };
     }
   }
+  // A Core role the target does not claim puts the clause out of scope. A clause that binds only another
+  // party (a publisher, a source declaration) stays Not applicable to the target, with that party's evidence.
   return {
-    result: "not-applicable",
+    result: clause.role.some(isCoreRole) ? "out-of-scope" : "not-applicable",
     reason: "The target claims none of the roles this clause binds.",
     applicableByRole,
     cases,

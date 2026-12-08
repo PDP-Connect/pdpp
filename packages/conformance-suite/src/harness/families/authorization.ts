@@ -151,6 +151,17 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly close: () => Promise<void>;
   }>;
   readonly otherClient?: AuthorizationFamily["client"];
+  /**
+   * Set when the deployment's client-facing authorization entry is outside the assessed deployment and the
+   * adapter plays that step through `request`. `exchangeOf` names the exchange really sent for a response of
+   * the played step (undefined for any other response), so evidence never calls it the advertised endpoint.
+   * `missing` names the client-reachable entry the run lacks: AS-1, which needs a client's request accepted at
+   * an entry of the assessed deployment, reads Not verified naming it instead of passing on the played step.
+   */
+  readonly playedEntry?: {
+    readonly exchangeOf: (response: Response) => string | undefined;
+    readonly missing: string;
+  };
   readonly privacyReport?: () => Promise<readonly AuthorizationPrivacyFinding[]>;
   /**
    * A processing permission this AS advertises as supported and whose request its owner review can approve.
@@ -309,6 +320,7 @@ export const AUTHORIZATION_FAULTS = [
   "6.R1295-1",
   "6.R1297-1",
   "6.R1298-1",
+  "6.R1299-1",
   "6.8-24a",
   "O7-1",
 ] as const;

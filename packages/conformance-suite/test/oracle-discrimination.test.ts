@@ -11,7 +11,7 @@
 // because the resulting green report is taken as evidence.
 //
 // The oracle: each negative case is run twice against a real HTTP server — once
-// against a clean reference target (must pass) and once against the same server
+// against a clean self-test target (must pass) and once against the same server
 // with the one defect that violates that case's requirement (must fail). A case
 // that passes both runs cannot discriminate and is reported as broken.
 //
@@ -52,9 +52,8 @@ import type {
 } from "../src/harness/record-operator-fixture.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { DEFAULT_FIXTURES, ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
-import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
-import type { Defect } from "../src/targets/reference-server.ts";
+import { DEFAULT_FIXTURES, SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+import type { Defect } from "../src/targets/self-test-server.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { CLIENT_IDENTITY_CASES } from "../src/tests/client-identity.ts";
 import { CONSENT_ARTIFACT_CASES } from "../src/tests/consent-artifact.ts";
@@ -88,7 +87,7 @@ const OWNER_NAMESPACE_DISPOSITION = /multiInstanceOwnerNamespaceDisposable/u;
 const TERMINAL_DELTA_OMITTED_RECORD = /terminal delta omitted the expected record/u;
 const EXACT_COMMITTED_VALUE = /exact committed value/u;
 
-class MultiInstanceWithoutSortField extends ReferenceTargetAdapter {
+class MultiInstanceWithoutSortField extends SelfTestAdapter {
   override issueMultiInstanceGrant() {
     return super.issueMultiInstanceGrant(false);
   }
@@ -147,7 +146,7 @@ async function runAgainst(
   defects: readonly Defect[],
   fixtures: typeof DEFAULT_FIXTURES = DEFAULT_FIXTURES
 ): Promise<{ outcome: string; detail?: string }> {
-  const adapter = new ReferenceTargetAdapter(fixtures, new Set(defects));
+  const adapter = new SelfTestAdapter(fixtures, new Set(defects));
   const { streams } = await adapter.setup();
   // The revocation case waits out the 60-second propagation ceiling before it
   // fails; shorten it so the violating run does not cost a minute.
@@ -178,7 +177,7 @@ describe("negative oracles discriminate conforming from violating targets", () =
       assert.equal(
         clean.outcome,
         "pass",
-        `${caseId} did not pass against the clean reference target: ${clean.detail ?? "(no detail)"}`
+        `${caseId} did not pass against the clean self-test target: ${clean.detail ?? "(no detail)"}`
       );
 
       const violating = await runAgainst(caseId, [defect]);
@@ -227,7 +226,7 @@ describe("RS-9 refusals require working list controls", () => {
   });
 
   it("leaves both cases unverified when the adapter omits their declaration facts", async () => {
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     const { streams } = await adapter.setup();
     try {
       const withoutViews = Object.create(adapter, { declaredViews: { value: undefined } }) as TargetAdapter;
@@ -253,7 +252,7 @@ describe("positive controls hold", () => {
     "RS-16/unauthenticated-request-refused",
     "RS-16/protected-resource-metadata-published",
   ]) {
-    it(`${caseId} passes against the clean reference target`, async () => {
+    it(`${caseId} passes against the clean self-test target`, async () => {
       const result = await runAgainst(caseId, []);
       assert.equal(result.outcome, "pass", `${caseId}: ${result.detail ?? "(no detail)"}`);
     });
@@ -261,7 +260,7 @@ describe("positive controls hold", () => {
 });
 
 it("ordinary continuation reports the unobserved owner subject when its independent fixture is absent", async () => {
-  const adapter = new ReferenceTargetAdapter();
+  const adapter = new SelfTestAdapter();
   Object.defineProperty(adapter, "foreignSubjectRecordIds", { configurable: true, value: () => Promise.resolve(null) });
   const { streams } = await adapter.setup();
   try {
@@ -344,7 +343,7 @@ it("RS-7 changes ordinary fields and preserves consent time and the cursor", asy
     })),
   };
   const writes: string[] = [];
-  const adapter = new ReferenceTargetAdapter([fixture, ...otherStreams]);
+  const adapter = new SelfTestAdapter([fixture, ...otherStreams]);
   const writeRecordField = adapter.writeRecordField.bind(adapter);
   t.mock.method(adapter, "writeRecordField", (stream: string, recordId: string, field: string, value: unknown) => {
     writes.push(field);
@@ -433,19 +432,19 @@ describe("RS-12 attributes a foreign 200 only to a record the seeded subject alo
   // Both subjects hold a stream of the same name with the same records (the
   // scope-ignoring server hands the foreign token that store, which here is also
   // the foreign subject's own). A 200 is then valid, not a leak.
-  class AlikeStores extends ReferenceTargetAdapter {
+  class AlikeStores extends SelfTestAdapter {
     override foreignSubjectRecordIds(stream: string): Promise<readonly string[] | null> {
       const fixture = DEFAULT_FIXTURES.find((f) => f.name === stream);
       return Promise.resolve((fixture?.records ?? []).map((r) => String(r.id)));
     }
   }
   /** Same, but the adapter cannot say what the foreign store holds. */
-  class UnknownForeignStore extends ReferenceTargetAdapter {
+  class UnknownForeignStore extends SelfTestAdapter {
     override foreignSubjectRecordIds = undefined as never;
   }
 
   /** The hook exists but answers null, which the contract defines as unknown. */
-  class NullForeignStore extends ReferenceTargetAdapter {
+  class NullForeignStore extends SelfTestAdapter {
     override foreignSubjectRecordIds(): Promise<readonly string[] | null> {
       return Promise.resolve(null);
     }
@@ -477,7 +476,7 @@ describe("RS-12 attributes a foreign 200 only to a record the seeded subject alo
 });
 
 it("RS-14 accepts equivalent metadata with reordered object keys", async () => {
-  const adapter = new ReferenceTargetAdapter();
+  const adapter = new SelfTestAdapter();
   const { streams } = await adapter.setup();
   try {
     // Reverse fixture object keys independently of the HTTP response.
@@ -498,7 +497,7 @@ it("RS-14 accepts equivalent metadata with reordered object keys", async () => {
 });
 
 it("RS-14 accepts equivalent metadata with a reordered required array", async () => {
-  const adapter = new ReferenceTargetAdapter();
+  const adapter = new SelfTestAdapter();
   const { streams } = await adapter.setup();
   try {
     const reordered = streams.map((s) => ({
@@ -524,7 +523,7 @@ it("RS-14 accepts equivalent metadata with a reordered required array", async ()
 
 const SYNTHETIC_TOKEN_PATTERN = /token_[0-9]+/u;
 
-class SingleUseReferenceAdapter extends ReferenceTargetAdapter {
+class SingleUseSelfTestAdapter extends SelfTestAdapter {
   constructor(defects: ReadonlySet<Defect> = new Set()) {
     super(undefined, defects, { singleUseGrants: true });
   }
@@ -541,36 +540,20 @@ async function runSingleUseCase(adapter: TargetAdapter) {
 
 describe("AS-10 observes the issuance decision for the same consumed grant", () => {
   it("skips when the adapter has no direct issuance hook", async () => {
-    const adapter = new SingleUseReferenceAdapter();
+    const adapter = new SingleUseSelfTestAdapter();
     Object.defineProperty(adapter, "reissueAgainstConsumedGrant", { value: undefined });
     const result = await runSingleUseCase(adapter);
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 
-  it("marks pinned reference consent replay inconclusive without calling the endpoint", async () => {
-    const adapter = new ReferenceAsAdapter({
-      asUrl: "http://127.0.0.1:1",
-      rsUrl: "http://127.0.0.1:1",
-      capabilities: new SingleUseReferenceAdapter().capabilities,
-      dcrInitialAccessToken: "unused",
-      roles: ["authorization-server"],
-      source: { kind: "connector", id: "https://fixture.invalid/connector" },
-      streams: [],
-      subjectId: "synthetic-owner",
-      targetId: "pinned-reference-adapter-guard",
-      targetVersion: "synthetic",
-    });
-    assert.equal((await adapter.reissueAgainstConsumedGrant()).kind, "inconclusive");
-  });
-
   it("passes on a refusal from the synthetic target's actual issuance path", async () => {
-    const result = await runSingleUseCase(new SingleUseReferenceAdapter());
+    const result = await runSingleUseCase(new SingleUseSelfTestAdapter());
     assert.equal(result.outcome, "pass", result.detail ?? "");
     assert.deepEqual(result.evidence ?? [], [], "the stand-in decided this in its own process, so no request is cited");
   });
 
   it("fails when the same issuance path issues another token", async () => {
-    const adapter = new SingleUseReferenceAdapter(new Set(["reissue-consumed-single-use-grant"]));
+    const adapter = new SingleUseSelfTestAdapter(new Set(["reissue-consumed-single-use-grant"]));
     const result = await runSingleUseCase(adapter);
     assert.equal(result.outcome, "fail", result.detail ?? "");
     assert.deepEqual(result.evidence ?? [], [], "the stand-in decided this in its own process, so no request is cited");
@@ -578,7 +561,7 @@ describe("AS-10 observes the issuance decision for the same consumed grant", () 
   });
 
   it("skips an unclassified successful response and retains sanitized evidence", async () => {
-    const adapter = new SingleUseReferenceAdapter();
+    const adapter = new SingleUseSelfTestAdapter();
     adapter.reissueAgainstConsumedGrant = () =>
       Promise.resolve({
         kind: "inconclusive",
@@ -594,7 +577,7 @@ describe("AS-10 observes the issuance decision for the same consumed grant", () 
   });
 
   it("skips a refusal attributed to another grant", async () => {
-    const adapter = new SingleUseReferenceAdapter();
+    const adapter = new SingleUseSelfTestAdapter();
     const issue = adapter.reissueAgainstConsumedGrant.bind(adapter);
     adapter.reissueAgainstConsumedGrant = async (grantId) => {
       const result = await issue(grantId);
@@ -607,7 +590,7 @@ describe("AS-10 observes the issuance decision for the same consumed grant", () 
 });
 
 it("AS-14 skips when the selection response is unobserved", async () => {
-  const adapter = new ReferenceTargetAdapter();
+  const adapter = new SelfTestAdapter();
   const submit = adapter.submitSelection.bind(adapter);
   adapter.submitSelection = async (detail) => (detail.processingPermissions ? (null as never) : submit(detail));
   const { streams } = await adapter.setup();
@@ -698,7 +681,7 @@ class CodeReplayStageableAdapter implements Omit<TargetAdapter, "stageApproval">
 
 describe("AS-19 replay oracle discriminates genuine token-endpoint code replay", () => {
   it("passes when the token endpoint refuses replay with a structured invalid_grant", async () => {
-    const inner = new ReferenceTargetAdapter();
+    const inner = new SelfTestAdapter();
     const adapter = new CodeReplayStageableAdapter(inner, () => ({ status: 400, errorCode: "invalid_grant" }));
     const { streams } = await adapter.setup();
     try {
@@ -713,7 +696,7 @@ describe("AS-19 replay oracle discriminates genuine token-endpoint code replay",
   });
 
   it("fails when replaying the same code issues a further access token, even under the same grant id", async () => {
-    const inner = new ReferenceTargetAdapter();
+    const inner = new SelfTestAdapter();
     const adapter = new CodeReplayStageableAdapter(inner, () => ({ status: 200, accessToken: "second-live-token" }));
     const { streams } = await adapter.setup();
     try {
@@ -729,7 +712,7 @@ describe("AS-19 replay oracle discriminates genuine token-endpoint code replay",
   });
 
   it("fails on an unstructured or wrongly-coded refusal, not just any non-200", async () => {
-    const inner = new ReferenceTargetAdapter();
+    const inner = new SelfTestAdapter();
     const adapter = new CodeReplayStageableAdapter(inner, () => ({ status: 500 }));
     const { streams } = await adapter.setup();
     try {
@@ -744,7 +727,7 @@ describe("AS-19 replay oracle discriminates genuine token-endpoint code replay",
   });
 
   it("skips when the adapter has no replayLastCode hook", async () => {
-    const inner = new ReferenceTargetAdapter();
+    const inner = new SelfTestAdapter();
     const adapter = new CodeReplayStageableAdapter(inner, () => ({ status: 400, errorCode: "invalid_grant" }));
     const { streams } = await adapter.setup();
     const original = adapter.stageApproval;
@@ -767,7 +750,7 @@ describe("AS-19 replay oracle discriminates genuine token-endpoint code replay",
   });
 
   it("skips when the replay attempt is a transport failure rather than a refusal", async () => {
-    const inner = new ReferenceTargetAdapter();
+    const inner = new SelfTestAdapter();
     const adapter = new CodeReplayStageableAdapter(inner, () => null);
     const { streams } = await adapter.setup();
     try {
@@ -784,7 +767,7 @@ describe("AS-19 replay oracle discriminates genuine token-endpoint code replay",
 
 /**
  * RS-1's blob-fetch case (get-blob-bytes) needs a real byte-serving HTTP
- * endpoint to discriminate against — the in-process ReferenceServer has none,
+ * endpoint to discriminate against — the in-process SelfTestServer has none,
  * and the bundled-target defect matrix above only mutates JSON/status
  * behaviour. This tiny standalone server is the independent truth source for
  * that one case: it serves the SAME upload bytes at /v1/blobs/:id in one of
@@ -974,7 +957,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
     return { server, baseUrl: `http://127.0.0.1:${address.port}` };
   }
 
-  /** Wraps the reference adapter, pointing baseUrl/blobFixture at the tiny blob server. */
+  /** Wraps the self-test adapter, pointing baseUrl/blobFixture at the tiny blob server. */
   class BlobFixtureAdapter implements TargetAdapter {
     readonly capabilities: TargetAdapter["capabilities"];
     readonly roles: TargetAdapter["roles"];
@@ -1006,7 +989,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
   async function runBlobCase(mode: Mode, useDigest = false, caseId = "RS-1/get-blob-bytes") {
     redirectTargetHit = false;
     const { server, baseUrl } = await startBlobServer(mode);
-    const inner = new ReferenceTargetAdapter();
+    const inner = new SelfTestAdapter();
     const { streams } = await inner.setup();
     const fixture: BlobFixture = {
       blobId: BLOB_ID,
@@ -1161,7 +1144,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
     it("skips when the adapter supplies no outOfGrantBlobId", async () => {
       redirectTargetHit = false;
       const { server, baseUrl } = await startBlobServer("enforces-out-of-grant-blob");
-      const inner = new ReferenceTargetAdapter();
+      const inner = new SelfTestAdapter();
       const { streams } = await inner.setup();
       const fixture: BlobFixture = {
         blobId: BLOB_ID,
@@ -1235,7 +1218,7 @@ describe("multi-instance list-records cases skip, naming the hook, on a target w
     "RS-7/changes-since-accepted-on-multi-instance-grant",
   ]) {
     it(`${caseId} is skip, not pass or fail, without the hook`, async () => {
-      const inner = new ReferenceTargetAdapter();
+      const inner = new SelfTestAdapter();
       const { streams } = await inner.setup();
       try {
         // A view over the real adapter with the hook removed; the prototype
@@ -1257,7 +1240,7 @@ describe("multi-instance list-records cases skip, naming the hook, on a target w
  * `reseed` rewrites the adapter's declared streams before the case runs.
  */
 async function runCountingDeletes(
-  adapter: ReferenceTargetAdapter,
+  adapter: SelfTestAdapter,
   caseId: string,
   reseed: (streams: readonly SeededStream[]) => readonly SeededStream[] = (streams) => streams,
   deleteStatus?: 405 | 501
@@ -1287,7 +1270,7 @@ describe("the single-instance owner read needs independent scope and a working e
   const caseId = "RS-23/owner-single-instance-read-allows-omitted-selector";
 
   it("skips when the fixture does not establish single-instance scope", async () => {
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     Object.defineProperty(adapter, "singleInstanceOwnerReadFixture", { value: undefined });
     const { streams } = await adapter.setup();
     try {
@@ -1300,7 +1283,7 @@ describe("the single-instance owner read needs independent scope and a working e
   });
 
   it("skips when the owner scope fixture cannot read its configuration", async () => {
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     mock.method(adapter, "singleInstanceOwnerReadFixture", () => {
       throw new Error("Connection inventory unavailable");
     });
@@ -1313,7 +1296,7 @@ describe("the single-instance owner read needs independent scope and a working e
   });
 
   it("skips without reading with the selector omitted when the explicit control misses", async () => {
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     const { streams } = await adapter.setup();
     try {
       const fixture = await adapter.singleInstanceOwnerReadFixture();
@@ -1337,7 +1320,7 @@ describe("the single-instance client read needs independent scope and a working 
   const caseId = "RS-23/client-single-instance-read-allows-omitted-selector";
 
   it("skips without a fixture", async (t) => {
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     t.mock.method(adapter, "singleInstanceClientReadFixture", () => Promise.resolve(null));
     const result = await runCase(caseById(caseId), makeContext(adapter, []));
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
@@ -1345,7 +1328,7 @@ describe("the single-instance client read needs independent scope and a working 
   });
 
   it("sends no detail GET when the frozen grant cannot establish the seeded record's scope", async (t) => {
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     const { streams } = await adapter.setup();
     try {
       const fixture = await adapter.singleInstanceClientReadFixture();
@@ -1377,7 +1360,7 @@ describe("the single-instance client read needs independent scope and a working 
   });
 
   it("skips after one GET when the explicit selector cannot return the seeded record", async (t) => {
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     const { streams } = await adapter.setup();
     try {
       const fixture = await adapter.singleInstanceClientReadFixture();
@@ -1460,7 +1443,7 @@ describe("single-instance read payload", () => {
         : scenarios;
     for (const scenario of cases) {
       it(`${role} reports ${scenario.outcome} when ${scenario.name}`, async (t) => {
-        const adapter = new ReferenceTargetAdapter();
+        const adapter = new SelfTestAdapter();
         const fixture = { id, instanceId, stream, ...(scenario.withoutSeed ? {} : { expectedData: seededData }) };
         const grant = {
           accessToken: token,
@@ -1502,8 +1485,8 @@ describe("the owner fan-in delete case sends no DELETE unless the adapter vouche
   const OWNER_CASE = "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in";
 
   /** The synthetic target with its disposable-namespace declaration withheld. */
-  function undeclared(defects: readonly Defect[] = []): ReferenceTargetAdapter {
-    const adapter = new ReferenceTargetAdapter(undefined, new Set(defects));
+  function undeclared(defects: readonly Defect[] = []): SelfTestAdapter {
+    const adapter = new SelfTestAdapter(undefined, new Set(defects));
     Object.defineProperty(adapter, "multiInstanceOwnerNamespaceDisposable", { value: false });
     return adapter;
   }
@@ -1536,7 +1519,7 @@ describe("the owner fan-in delete case sends no DELETE unless the adapter vouche
   });
 
   it("passes a clean declared target and sends DELETE only after the declaration", async () => {
-    const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), OWNER_CASE);
+    const { result, deletes } = await runCountingDeletes(new SelfTestAdapter(), OWNER_CASE);
     assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
     assert.equal(deletes.length, 3);
   });
@@ -1562,27 +1545,27 @@ describe("tombstone and window cases delete only declared disposable records, bo
   for (const caseId of DELETING_CASES) {
     for (const status of [405, 501] as const) {
       it(`${caseId} skips when DELETE returns ${status} before any tombstone can be observed`, async () => {
-        const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId, undefined, status);
+        const { result, deletes } = await runCountingDeletes(new SelfTestAdapter(), caseId, undefined, status);
         assert.equal(deletes.length, 1);
         assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
       });
     }
 
     it(`${caseId} sends zero DELETE calls and skips when no disposableOwnerRecords are declared`, async () => {
-      const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId, withoutDeclaration);
+      const { result, deletes } = await runCountingDeletes(new SelfTestAdapter(), caseId, withoutDeclaration);
       assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
       assert.deepEqual(deletes, []);
     });
 
     it(`${caseId} sends zero DELETE calls when a declared id does not match the observed instance`, async () => {
-      const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId, withOtherInstance);
+      const { result, deletes } = await runCountingDeletes(new SelfTestAdapter(), caseId, withOtherInstance);
       assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
       assert.deepEqual(deletes, []);
     });
 
     it(`${caseId} fails, rather than passes or skips, when a delete answers 200 instead of 204`, async () => {
       const { result, deletes } = await runCountingDeletes(
-        new ReferenceTargetAdapter(undefined, new Set<Defect>(["owner-delete-returns-200"])),
+        new SelfTestAdapter(undefined, new Set<Defect>(["owner-delete-returns-200"])),
         caseId
       );
       assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
@@ -1593,7 +1576,7 @@ describe("tombstone and window cases delete only declared disposable records, bo
 
   for (const caseId of DELETING_CASES) {
     it(`${caseId} names the observed instance in every DELETE it sends`, async () => {
-      const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId);
+      const { result, deletes } = await runCountingDeletes(new SelfTestAdapter(), caseId);
       assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
       assert.ok(deletes.length > 0);
       for (const url of deletes) {
@@ -1610,7 +1593,7 @@ it("AS-15/final-approval-artifact-carries-resolved-terms compares the artifact w
   // conformant AS.
   const STAGED_EXPIRY = "2030-01-01T00:00:00Z";
   const SEPARATE_EXPIRY = "2031-01-01T00:00:00Z";
-  class DivergingSeparateGrant extends ReferenceTargetAdapter {
+  class DivergingSeparateGrant extends SelfTestAdapter {
     private expiry: string = SEPARATE_EXPIRY;
 
     override async issueGrant(request: GrantRequest): Promise<IssuedGrant | null> {
@@ -1652,135 +1635,6 @@ it("AS-15/final-approval-artifact-carries-resolved-terms compares the artifact w
   }
 });
 
-describe("AS-15 claim binding in the reference consent review response", () => {
-  // Reduced replay of the single-review wire contract in DataConnect
-  // 59a3fb480e7f3e2d68d46b1e4ee2cb23d505d113 (auth.ts and routes/as-consent.ts).
-  // Fixture digests were prepared separately from the check. The response never
-  // copies values from the live request, even where the fixture should agree.
-  const clientId = "registered-client";
-  const requestUri = "urn:fixture:pending-consent";
-  const commitments = [
-    "Data used only for this study and deleted at its conclusion.",
-    "No third-party sharing of any record retrieved under this grant.",
-  ];
-  const review = {
-    version: "reference.approval-review.v1",
-    client: { registration_mode: "dynamic", client_id: clientId },
-    client_claims: { commitments },
-    resolved_streams: [{ name: "items" }],
-    subject: { id: "fixture-owner" },
-  };
-  const response = {
-    approval_review: review,
-    approval_review_revision: "reference.approval-review.v1:sha256:MRYIXj2tY1QOyWHijTr3QchtB3SrQCfTn_sTl6-sGJk",
-    batch: false,
-    request_uri: requestUri,
-  };
-
-  const { client_claims: _claims, ...reviewWithoutClaims } = review;
-  // Core 6.3-2 and 7.2-10 require evidence of final presentation before a
-  // contradiction here can establish a clause failure. This replay only sees
-  // the staged JSON, so a mismatch and an absent binding both leave a gap.
-  for (const replay of [
-    { name: "accepts the exact attributed commitments", body: response, detail: null },
-    {
-      name: "leaves binding unverified when the matching review has null claims",
-      body: {
-        ...response,
-        approval_review: { ...review, client_claims: null },
-        approval_review_revision: "reference.approval-review.v1:sha256:6wSnMunowgsBnGzlokr63Ik5q3IjqCVTyvcC_tNPccY",
-      },
-      detail: "no client claims",
-    },
-    {
-      name: "leaves binding unverified when the matching review omits claims",
-      body: {
-        ...response,
-        approval_review: reviewWithoutClaims,
-        approval_review_revision: "reference.approval-review.v1:sha256:Z3bP12xIGE17VxwpZTqFLWHGAerbdqrlT3I_I4j-kVk",
-      },
-      detail: "no client claims",
-    },
-    {
-      name: "leaves binding unverified for another pending request",
-      body: { ...response, request_uri: "urn:fixture:other-consent" },
-      detail: "pending request",
-    },
-    {
-      name: "leaves binding unverified when the revision does not digest the returned commitments",
-      body: {
-        ...response,
-        approval_review_revision: "reference.approval-review.v1:sha256:2rH37lUSXHCRZmzj9NBGXG0plThIX-YB31AeBWcLnKc",
-      },
-      detail: "does not digest",
-    },
-    {
-      name: "leaves binding unverified with an extra commitment and a matching digest",
-      body: {
-        ...response,
-        approval_review: { ...review, client_claims: { commitments: [...commitments, "An unsubmitted commitment."] } },
-        approval_review_revision: "reference.approval-review.v1:sha256:dMxtPnXlRqFmpvUYx3Jp-Ak6SmG992lTMV70kfyoYww",
-      },
-      detail: "exact submitted client commitments",
-    },
-    {
-      name: "leaves binding unverified with a different artifact client and a matching digest",
-      body: {
-        ...response,
-        approval_review: { ...review, client: { ...review.client, client_id: "unrelated-client" } },
-        approval_review_revision: "reference.approval-review.v1:sha256:Hf9xEWWV78OfQFWeesp6WPsC0OI60Bje0RiLjyKq3nA",
-      },
-      detail: "different client",
-    },
-  ]) {
-    it(replay.name, async (t) => {
-      const fetch = t.mock.method(globalThis, "fetch", (input: URL | string, init?: RequestInit) => {
-        const url = new URL(input);
-        switch (url.pathname) {
-          case "/oauth/register":
-            return Promise.resolve(Response.json({ client_id: clientId }, { status: 201 }));
-          case "/oauth/authorize": {
-            assert.equal(url.searchParams.get("client_id"), clientId);
-            const [detail] = JSON.parse(url.searchParams.get("authorization_details") ?? "[]");
-            assert.deepEqual(detail?.client_claims, { commitments });
-            return Promise.resolve(
-              Response.redirect(`http://fixture.invalid/consent?request_uri=${encodeURIComponent(requestUri)}`)
-            );
-          }
-          case "/consent/review":
-            assert.equal(init?.method, "POST");
-            assert.deepEqual(JSON.parse(String(init?.body)), { request_uri: requestUri, subject_id: "fixture-owner" });
-            return Promise.resolve(Response.json(replay.body));
-          default:
-            assert.fail(`Unexpected request to ${url.pathname}`);
-        }
-      });
-      const adapter = new ReferenceAsAdapter({
-        asUrl: "http://fixture.invalid",
-        rsUrl: "http://fixture.invalid",
-        capabilities: new ReferenceTargetAdapter().capabilities,
-        dcrInitialAccessToken: "fixture-dcr-token",
-        roles: ["authorization-server"],
-        source: { kind: "connector", id: "https://fixture.invalid/connector" },
-        streams: [{ name: "items", fields: ["id"], primaryKey: ["id"], semantics: "mutable_state", recordCount: 1 }],
-        subjectId: "fixture-owner",
-        targetId: "fixture",
-        targetVersion: "fixture",
-      });
-      const { streams } = await adapter.setup();
-      const result = await runCase(
-        caseById("AS-15/rendered-client-claims-bound-with-attribution"),
-        makeContext(adapter, streams)
-      );
-      assert.equal(fetch.mock.callCount(), 3);
-      assert.equal(result.outcome, replay.detail ? "not-verified" : "pass", result.detail ?? "(no detail)");
-      if (replay.detail) {
-        assert.ok(result.detail?.includes(replay.detail), result.detail ?? "(no detail)");
-      }
-    });
-  }
-});
-
 describe("AS-15 claim binding in the synthetic review format", () => {
   for (const { name, defect, untagged, outcome } of [
     { name: "accepts the fixture's exact bindings", outcome: "pass" },
@@ -1789,7 +1643,7 @@ describe("AS-15 claim binding in the synthetic review format", () => {
     { name: "skips an untagged artifact that echoes the staged revision", untagged: true, outcome: "not-verified" },
   ] satisfies readonly { name: string; defect?: Defect; untagged?: boolean; outcome: string }[]) {
     it(name, async (t) => {
-      const adapter = new ReferenceTargetAdapter(undefined, new Set<Defect>(defect ? [defect] : []));
+      const adapter = new SelfTestAdapter(undefined, new Set<Defect>(defect ? [defect] : []));
       if (untagged) {
         const stageApproval = adapter.stageApproval.bind(adapter);
         t.mock.method(adapter, "stageApproval", async (request: GrantRequest) => {
@@ -1839,7 +1693,7 @@ async function runWireFixture(
     | "sparseProjectionFixture"
   > = {}
 ) {
-  const inner = new ReferenceTargetAdapter();
+  const inner = new SelfTestAdapter();
   const { streams } = await inner.setup();
   const server = createServer((incoming, response) => {
     const url = new URL(incoming.url ?? "/", "http://fixture.invalid");
@@ -3387,7 +3241,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
 describe("8.13-6: a detail read naming an instance the grant does not list is refused", () => {
   const caseId = "RS-23/client-detail-refuses-instance-outside-grant";
 
-  it("passes against the reference target", async () => {
+  it("passes against the self-test target", async () => {
     const result = await runAgainst(caseId, []);
     assert.equal(result.outcome, "pass", result.detail ?? "");
   });
@@ -3400,7 +3254,7 @@ describe("8.13-6: a detail read naming an instance the grant does not list is re
 
   for (const fault of ["wrong identity", "wrong seeded value"] as const) {
     it(`skips when the covered selector returns 200 with the ${fault}`, async (t) => {
-      const adapter = new ReferenceTargetAdapter();
+      const adapter = new SelfTestAdapter();
       const id = "seeded-key";
       const instanceId = "seeded-instance";
       const stream = "notes";
@@ -3445,13 +3299,13 @@ describe("8.13-6: a detail read naming an instance the grant does not list is re
 describe("8.10-12: a client record list's freshness entries carry no staleness verdict", () => {
   const caseId = "RS-25/record-list-freshness-entries-carry-no-staleness-verdict";
 
-  // The reference target attaches no freshness, so the verdict branch is judged
+  // The self-test target attaches no freshness, so the verdict branch is judged
   // on a stubbed record list that carries the entries under test.
   async function runWithListFreshness(
     t: { mock: { method: typeof mock.method } },
     freshness: (instanceId: string) => unknown[]
   ) {
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     const { streams } = await adapter.setup();
     try {
       const fixture = await adapter.singleInstanceClientReadFixture();
@@ -3487,7 +3341,7 @@ describe("8.10-12: a client record list's freshness entries carry no staleness v
   });
 
   it("skips without observing a verdict when the list attaches no freshness", async (t) => {
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     const { streams } = await adapter.setup();
     try {
       t.mock.method(globalThis, "fetch", () =>

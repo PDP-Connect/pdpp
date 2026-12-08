@@ -25,12 +25,11 @@ const JUDGED: readonly (readonly [record: string, fault: AuthorizationFault])[] 
   ["6.R1295-1", "6.R1295-1"],
   ["6.R1297-1", "6.R1297-1"],
   ["6.R1298-1", "6.R1298-1"],
+  // Core 1299 is a statement the review shows whatever the app offers (Core 1652 gives it as fixed text).
+  ["6.R1299-1", "6.R1299-1"],
   ["6.8-24a", "6.8-24a"],
   ["O7-1", "O7-1"],
 ];
-
-/** Records a registered case cites with a named reason, because the stand-in supplies no processing input for them. */
-const NAMED = ["6.R1299-1", "AS-37c", "AS-37d", "C7-3", "C7-4", "C7-7"];
 
 const citing = (record: string, judged: boolean): FamilyCase<"authorization"> | undefined =>
   AUTHORIZATION_CASES.find(
@@ -58,14 +57,5 @@ for (const [record, fault] of JUDGED) {
     assert.equal(clean.find((result) => result.caseId === id)?.outcome, "pass", `${record} with the fault off`);
     const faulted = await runFamilyAssertions(testCase, { families: { authorization: standInFor(testCase, fault) } });
     assert.equal(faulted.find((result) => result.caseId === id)?.outcome, "fail", `${record} with the ${fault} fault`);
-  });
-}
-
-for (const record of NAMED) {
-  test(`${record} is cited with a named reason the stand-in cannot supply`, () => {
-    const testCase = citing(record, false);
-    assert.ok(testCase, `${record} is not cited with a named reason`);
-    const reason = testCase.unjudged?.[record] ?? "";
-    assert.ok(reason.length > 40, `${record} reason is too short: ${reason}`);
   });
 }

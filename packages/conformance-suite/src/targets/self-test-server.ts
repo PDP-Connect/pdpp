@@ -3,8 +3,8 @@
 //
 // A minimal, in-process PDPP resource server used to exercise the suite itself.
 //
-// This is NOT the PDPP reference implementation and makes no conformance claim
-// on its behalf. It exists for one reason: a conformance suite whose oracles
+// It is no product and makes no conformance claim on anyone's behalf. It exists
+// for one reason: a conformance suite whose oracles
 // have never been shown to fail is untrustworthy. A test that asserts "the
 // server refused the ungranted stream" passes equally against a correct server
 // and against a suite whose assertion is unreachable. So this server is built
@@ -206,7 +206,7 @@ export type Defect =
   | "resolve-view-uri-by-substring"
   /**
    * Accepts `time_range` on a stream that declares no `consent_time_field`,
-   * instead of refusing it (clauses 5.2-4 and 6.8-2).
+   * instead of refusing it (clauses 5.3-7 and 6.11-14).
    *
    * Models the server that treats `time_range` as a generic query filter and
    * applies it to whatever timestamp it happens to have, rather than to the
@@ -446,7 +446,7 @@ export type Defect =
    * Omits `next_changes_since` from the terminal page of a `changes_since`
    * response (clause 8.9-15).
    *
-   * Exactly the behaviour the reference target exhibited before this batch,
+   * Exactly the behaviour the self-test target exhibited before this batch,
    * kept as a defect so the RS-8 oracle is proven against the real thing rather
    * than a stand-in. A client with no resume token must full-resync every
    * session, which is the cost incremental sync exists to avoid.
@@ -572,7 +572,7 @@ export interface StreamFixture {
   /**
    * The field `time_range` is evaluated against (Core Section 5). OMITTING it
    * is the normative signal that the stream is not time-range-capable, which is
-   * what clauses 5.2-4 and 6.8-2 need a stream to demonstrate.
+   * what clauses 5.3-7 and 6.11-14 need a stream to demonstrate.
    */
   readonly consentTimeField?: string;
   readonly cursorField?: string;
@@ -806,7 +806,7 @@ const SEEDED_SOURCE = { kind: "connector", id: "https://registry.pdpp.dev/connec
 const DEFAULT_PURPOSE = "https://pdpp.dev/purpose/personalization";
 export const FOREIGN_SUBJECT = "subject_foreign";
 
-export class ReferenceServer {
+export class SelfTestServer {
   private server?: Server;
   private port = 0;
   private readonly grants = new Map<string, GrantState>();
@@ -947,7 +947,7 @@ export class ReferenceServer {
     // every adapter in the process — so without this copy one case's deletion
     // is visible to the next server built from the same fixtures.
     //
-    // Found by a test, not by reading: after the reference target gained
+    // Found by a test, not by reading: after the self-test target gained
     // `changes_since`, the RS-7 tombstone case deleted a record from
     // DEFAULT_FIXTURES and a LATER case in the same file, running against a
     // freshly constructed server, could no longer paginate two records. A
@@ -2606,7 +2606,7 @@ export class ReferenceServer {
     }
     return {
       resource: this.baseUrl,
-      resource_name: "PDPP conformance reference target",
+      resource_name: "PDPP conformance self-test",
       ...(this.has("omit-enumerable-authorization-server-list") ? {} : { authorization_servers: [this.baseUrl] }),
       pdpp_core_query_base: this.has("advertise-version-at-missing-base") ? "/future-contract" : "/v1",
       pdpp_token_kinds_supported: ["owner", "client"],

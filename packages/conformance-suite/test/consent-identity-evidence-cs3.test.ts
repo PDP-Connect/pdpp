@@ -14,7 +14,7 @@ import type {
   SelectionFixture,
   SelectionReviewTerms,
 } from "../src/harness/selection-fixture.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CONSENT_IDENTITY_CASES } from "../src/tests/consent-identity-evidence.ts";
 import { DATA_ACCESS } from "../src/tests/selection-request-shape.ts";
 
@@ -30,7 +30,7 @@ const bare: SelectionFixture = {
 async function outcome(caseId: string, selection: Partial<SelectionFixture>) {
   const testCase = CONSENT_IDENTITY_CASES.find((candidate) => candidate.caseId === caseId);
   assert.ok(testCase, caseId);
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.selectionFixture = async () => ({ ...bare, ...selection });
   return (await runCase(testCase, makeContext(adapter, []))).outcome;
 }

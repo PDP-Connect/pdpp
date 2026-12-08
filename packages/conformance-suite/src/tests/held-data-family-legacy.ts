@@ -18,7 +18,7 @@ import type { AssertionEvidence, AssertionOutcome, CaseApplicability, Evidence }
 import { observationProvenance } from "../report/result.ts";
 import { describeTestedExample, recordedExample, sampledPass } from "../report/tested-example.ts";
 import { clauseById } from "../requirements/matrix.ts";
-import { ReferenceTargetAdapter } from "../targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../targets/self-test-adapter.ts";
 import { capturedExchangeEvidence } from "./client-observation.ts";
 import { captureHeldDataReadbacks, finishHeldDataScenario } from "./held-data.ts";
 
@@ -140,7 +140,7 @@ export function legacyFamilyCase({
             captureHeldDataReadbacks(() =>
               captureClientSessions(async () => {
                 registerCapturedClientSession(() => client.fixture.requestLog().slice(start));
-                return await runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
+                return await runCase(legacy, { ...makeContext(new SelfTestAdapter(), []), client });
               })
             )
           );

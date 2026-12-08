@@ -116,7 +116,9 @@ test("protected metadata can publish a root-relative Core query base", async (t)
   }
 });
 
-test("a refusal to select Core does not act as a missing header on a 401 challenge", async () => {
+// Core 2484: version rules "do not override ... the authentication requirements of this section: an inactive
+// token still produces the required HTTP 401 response and Bearer challenge."
+test("a version refusal in place of the 401 challenge fails the challenge records", async () => {
   const peer = await startResourceStandIn();
   const nativeFetch = globalThis.fetch;
   globalThis.fetch = (input, init) => {
@@ -131,10 +133,12 @@ test("a refusal to select Core does not act as a missing header on a 401 challen
     assert.ok(probe);
     const result = await runFamilyAssertions(probe, { families: { resources: peer } });
     const identity = result.find(({ caseId }) => caseId.endsWith("@8.L2038a"));
-    const challenge = result.find(({ caseId }) => caseId.endsWith("@8.L2036a"));
     assert.equal(identity?.outcome, "pass");
-    assert.equal(challenge?.outcome, "not-verified");
-    assert.ok(challenge.missingInput.includes("Core HTTP 0.1"));
+    for (const record of ["8.L2036a", "8.L2036b", "8.L2036c", "RS-16c"]) {
+      const challenge = result.find(({ caseId }) => caseId.endsWith(`@${record}`));
+      assert.equal(challenge?.outcome, "fail", record);
+      assert.ok(String(challenge.detail).includes("Core version rules do not override the 401 challenge"));
+    }
   } finally {
     globalThis.fetch = nativeFetch;
     await peer.close();

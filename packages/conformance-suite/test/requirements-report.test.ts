@@ -26,7 +26,7 @@ import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { clauseFragments, makeSpecLocator, normalizeSpecText } from "../src/requirements/spec-scan.ts";
 import { ALL_CASES, runAssessedSuite, SUITE } from "../src/suite.ts";
 import { SUITE_SHA256 } from "../src/suite-identity.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 
 const SYNTHETIC_FAILURE = /synthetic failure/u;
 const MISSING_CITATION = /not found in the spec/u;
@@ -66,7 +66,7 @@ test("a sampled duty passes on its recorded cases and an observed failure still 
   const cases = ALL_CASES.filter(({ caseId }) => clause.caseIds.includes(caseId));
   assert.equal(cases.length, 2);
 
-  const clean = await runAssessedSuite(new ReferenceTargetAdapter(), cases, {}, true);
+  const clean = await runAssessedSuite(new SelfTestAdapter(), cases, {}, true);
   assert.ok(clean.assessment);
   // The formatter requires a clean revision for publication. Provide that identity for this test fixture.
   const report = shareableReport({
@@ -107,14 +107,14 @@ test("a sampled duty passes on its recorded cases and an observed failure still 
     }
   }
 
-  const withoutSecond = await runAssessedSuite(new ReferenceTargetAdapter(), cases.slice(0, 1), {}, true);
+  const withoutSecond = await runAssessedSuite(new SelfTestAdapter(), cases.slice(0, 1), {}, true);
   assert.equal(
     withoutSecond.assessment?.records.find(({ record: entry }) => entry.id === clause.clauseId)?.outcome,
     "not-verified"
   );
 
   const faulted = await runAssessedSuite(
-    new ReferenceTargetAdapter(undefined, new Set(["accept-combined-http-version"])),
+    new SelfTestAdapter(undefined, new Set(["accept-combined-http-version"])),
     cases,
     {},
     true
@@ -712,7 +712,7 @@ test("owner view checkpoint rejection gives no credit to the client restart clau
   assert.deepEqual(restart.cases, [{ caseId: clientCase, outcome: "not-verified" }]);
   outcomes.set(clientCase, { outcome: "pass" });
   assert.equal(assessClause(client, outcomes, roles).result, "pass");
-  assert.equal(assessClause(client, outcomes, new Set(["resource-server"])).result, "not-applicable");
+  assert.equal(assessClause(client, outcomes, new Set(["resource-server"])).result, "out-of-scope");
 });
 
 test("detail expansion reports the client obligation independently of the owner permission", () => {
@@ -739,7 +739,7 @@ test("per-clause results distinguish an unclaimed role from missing proof within
   const clauses = buildRequirementsReport(report, SPEC);
   const unclaimed = clauses.must.find((entry) => entry.clauseId === "6.3-1");
   const missing = clauses.must.find((entry) => entry.clauseId === "4.4-11");
-  assert.equal(unclaimed?.result, "not-applicable");
+  assert.equal(unclaimed?.result, "out-of-scope");
   assert.deepEqual(unclaimed?.applicableByRole, []);
   assert.equal(missing?.result, "not-verified");
   assert.ok(missing?.cases.some((entry) => entry.outcome === "not-verified"));

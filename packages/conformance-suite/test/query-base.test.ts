@@ -26,7 +26,7 @@ import { CoreContractUnavailable, requestCoreBytes } from "../src/harness/http.t
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 
 const STREAMS: readonly SeededStream[] = [
@@ -41,7 +41,7 @@ const STREAMS: readonly SeededStream[] = [
 
 describe("endpoint paths follow the target's declared query base", () => {
   it("defaults to /v1 when a target declares no base", () => {
-    const context = makeContext(new ReferenceTargetAdapter(), STREAMS);
+    const context = makeContext(new SelfTestAdapter(), STREAMS);
     assert.equal(context.path("/streams"), "/v1/streams");
     assert.equal(context.wellKnownPath(), "/.well-known/oauth-protected-resource");
   });
@@ -109,7 +109,7 @@ describe("endpoint paths follow the target's declared query base", () => {
       targetVersion: "0",
       baseUrl: `http://127.0.0.1:${address.port}`,
       roles: ["resource-server"],
-      capabilities: new ReferenceTargetAdapter().capabilities,
+      capabilities: new SelfTestAdapter().capabilities,
       streams: STREAMS,
     });
 
@@ -133,7 +133,7 @@ describe("endpoint paths follow the target's declared query base", () => {
       targetVersion: "0",
       baseUrl: `http://127.0.0.1:${address.port}`,
       roles: ["resource-server"],
-      capabilities: new ReferenceTargetAdapter().capabilities,
+      capabilities: new SelfTestAdapter().capabilities,
       streams: STREAMS,
     });
 
@@ -177,7 +177,7 @@ describe("ordinary RS behavior must be observed under the locked Core HTTP contr
         baseUrl: `http://127.0.0.1:${address.port}`,
         queryBase: "/sandbox/v1",
         roles: ["resource-server"],
-        capabilities: new ReferenceTargetAdapter().capabilities,
+        capabilities: new SelfTestAdapter().capabilities,
         streams: STREAMS,
         grants: { preprovisioned: [{ accessToken: "fixture", grantId: "fixture", streams: STREAMS }] },
       });

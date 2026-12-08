@@ -7,7 +7,7 @@
 // about a list read -- `limit` is records per page, records use the frozen grant sort, `next_cursor` continues the walk,
 // `changes_since` works on a `mutable_state` stream -- has to hold across the
 // instances, not per instance. A single-instance grant cannot show any of it
-// failing, and a reference implementation shipped each of the four defects
+// failing, and an assessed implementation shipped each of the four defects
 // below while passing every single-instance case. The `issueMultiInstanceGrant`
 // adapter hook supplies the fixture; a target without it reports Not verified naming
 // the hook.

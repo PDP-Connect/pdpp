@@ -3,7 +3,7 @@
 //
 // Resource Server family cases. Each case cites the inventory records it observes; the stand-in's fault for that id changes the behavior the case observes.
 
-import type { ResourceStreamSelection, ResourcesFamily } from "../harness/families/resources.ts";
+import type { ResourceGrant, ResourceStreamSelection, ResourcesFamily } from "../harness/families/resources.ts";
 import { describeResourceExchange } from "../harness/families/resources.ts";
 import type { PdppResponse, RequestOptions } from "../harness/http.ts";
 import { isNonDecision, request, requestCore, resolveResponseLink } from "../harness/http.ts";
@@ -407,12 +407,24 @@ export function resolveFetchUrl(reference: string, responseUrl: string): string 
 
 export const errorOf = (response: PdppResponse) => object(object(response.json).error);
 
+/**
+ * The instance handle a grant's client is served for a cast instance: the grant's handle (Core 439, 2183),
+ * which is the cast's own handle unless the target serves clients pairwise handles (Core 1429).
+ */
+export function servedHandle(grant: Pick<ResourceGrant, "handles">, instance: string): string {
+  return grant.handles?.[instance] ?? instance;
+}
+
 /** The grant a case needs, or the named missing input. */
 export async function grantOf(family: ResourcesFamily, streams: readonly ResourceStreamSelection[]) {
   try {
     return await family.grant(streams);
   } catch (error) {
-    throw new MissingFamilyInput("An approved client grant for the case's synthetic selection", { cause: error });
+    // The adapter's named reason, when it gives one, is the input the case lacks.
+    const reason = error instanceof MissingFamilyInput ? `: ${error.message}` : "";
+    throw new MissingFamilyInput(`An approved client grant for the case's synthetic selection${reason}`, {
+      cause: error,
+    });
   }
 }
 

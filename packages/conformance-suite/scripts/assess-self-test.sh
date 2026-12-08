@@ -2,10 +2,12 @@
 # Copyright The PDP-Connect Contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# Assess the bundled in-process reference target (`--target reference`) with one
-# command from a clean clone of this repository.
+# Run the suite's self-test with one command from a clean clone of this repository.
+# The self-test drives every case against the suite's own fault-free stand-ins
+# (`--target self-test`). It shows the cases and oracles working end to end and
+# makes no claim about any deployed implementation; its report says so.
 #
-#   bash packages/conformance-suite/scripts/assess-bundled-reference.sh --out <absolute dir outside the checkout>
+#   bash packages/conformance-suite/scripts/assess-self-test.sh --out <absolute dir outside the checkout>
 #
 # The command installs the workspace dependencies from the lockfile (network needed
 # on a cold store; a warm store takes seconds), runs the suite from its package
@@ -14,13 +16,13 @@
 # 1 observed failure or unrunnable report, 2 incomplete evidence. Exit 70 means the
 # script could not produce all five files. Exit 64 means a usage error.
 #
-# The bundled target runs in-process and needs no external checkout. The pinned
-# DataConnect reference launcher (scripts/reference-target.sh) is a separate path.
+# CI compares the run with targets/self-test.expected.json:
+#   node --import tsx scripts/check-expectations.ts <out> targets/self-test.expected.json
 set -euo pipefail
 umask 077
 
 die() {
-  printf 'assess-bundled-reference: %s\n' "$1" >&2
+  printf 'assess-self-test: %s\n' "$1" >&2
   exit "${2:-64}"
 }
 
@@ -55,14 +57,14 @@ for f in report.json report.md requirements.json assessment.json assessment.md; 
   rm -f -- "$out/$f"
 done
 
-printf 'assess-bundled-reference: installing workspace dependencies from the lockfile\n' >&2
+printf 'assess-self-test: installing workspace dependencies from the lockfile\n' >&2
 (cd "$root" && pnpm install --frozen-lockfile) ||
   die "pnpm install --frozen-lockfile failed; see the output above" 70
 
 rc=0
 (
   cd "$here"
-  node --import tsx src/cli.ts --target reference \
+  node --import tsx src/cli.ts --target self-test \
     --json "$out/report.json" --markdown "$out/report.md" \
     --requirements-json "$out/requirements.json" \
     --assessment-json "$out/assessment.json" --assessment-markdown "$out/assessment.md"
@@ -72,5 +74,5 @@ for f in report.json report.md requirements.json assessment.json assessment.md; 
   [ -s "$out/$f" ] || die "the suite did not write $out/$f (suite exit $rc)" 70
 done
 
-printf 'assess-bundled-reference: reports in %s (suite exit %s: 0 complete pass, 1 failure, 2 incomplete evidence)\n' "$out" "$rc" >&2
+printf 'assess-self-test: reports in %s (suite exit %s: 0 complete pass, 1 failure, 2 incomplete evidence)\n' "$out" "$rc" >&2
 exit "$rc"

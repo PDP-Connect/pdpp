@@ -33,7 +33,11 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Positive introspection results MUST NOT be cached for more than 60 seconds, and never past `exp` when present.",
-    trigger: { kind: "core-condition", coreLine: 1957, condition: "The RS caches positive introspection results" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1819,
+      condition: "A resource server MAY authorize a read using an introspection result cached under Section 8",
+    },
   },
   {
     id: "8.L1958a",
@@ -179,7 +183,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 1969,
       capability: "current-serving-metadata-routing",
-      condition: "The RS uses current serving metadata to route, describe or reject",
+      condition:
+        "Current serving metadata MAY route a granted instance, describe current schemas or query capabilities, or reject a request that cannot currently be served",
     },
   },
   {
@@ -210,7 +215,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1975,
-      condition: "The deployment offers provider actions alongside PDPP data access",
+      condition:
+        "Provider-defined permissions continue to govern actions such as posting, sending, editing, and deleting",
     },
   },
   {
@@ -223,7 +229,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1975,
-      condition: "The deployment offers provider actions alongside PDPP data access",
+      condition:
+        "Provider-defined permissions continue to govern actions such as posting, sending, editing, and deleting",
     },
   },
   {
@@ -236,7 +243,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1975,
-      condition: "The deployment offers provider actions alongside PDPP data access",
+      condition:
+        "Provider-defined permissions continue to govern actions such as posting, sending, editing, and deleting",
     },
   },
   {
@@ -250,7 +258,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 1977,
       capability: "legacy-interfaces",
-      condition: "The deployment keeps legacy interfaces outside the declared PDPP surface",
+      condition: "Legacy interfaces MAY retain their existing permission model outside the declared PDPP surface",
     },
   },
   {
@@ -260,11 +268,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "When an operation needs both permissions, the server MUST verify both before execution.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1979,
-      condition: "An operation needs both action and data permissions",
-    },
+    trigger: { kind: "core-condition", coreLine: 1979, condition: "When an operation needs both permissions" },
   },
   {
     id: "8.2-5",
@@ -273,11 +277,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Denial of action permission MUST NOT cancel independently approved reads unless the authorization transaction explicitly requires both.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1979,
-      condition: "An operation needs both action and data permissions",
-    },
+    trigger: { kind: "core-condition", coreLine: 1979, condition: "When an operation needs both permissions" },
   },
   {
     id: "8.2-6",
@@ -289,7 +289,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1975,
-      condition: "The deployment offers provider actions alongside PDPP data access",
+      condition:
+        "Provider-defined permissions continue to govern actions such as posting, sending, editing, and deleting",
     },
   },
   {
@@ -303,7 +304,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 1983,
       capability: "action-receipt",
-      condition: "The server returns a minimal action receipt under the action permission alone",
+      condition: "A server MAY return a minimal action receipt under the action permission alone",
     },
   },
   {
@@ -317,7 +318,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 1983,
       capability: "action-receipt",
-      condition: "The server returns a minimal action receipt under the action permission alone",
+      condition: "A server MAY return a minimal action receipt under the action permission alone",
     },
   },
   {
@@ -342,8 +343,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "If the action response would disclose unauthorized data, the server MUST redact that data or refuse the operation.",
     trigger: {
       kind: "core-condition",
-      coreLine: 1975,
-      condition: "The deployment offers provider actions alongside PDPP data access",
+      coreLine: 1985,
+      condition: "If the action response would disclose unauthorized data",
     },
   },
   {
@@ -356,7 +357,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1975,
-      condition: "The deployment offers provider actions alongside PDPP data access",
+      condition:
+        "Provider-defined permissions continue to govern actions such as posting, sending, editing, and deleting",
     },
   },
   {
@@ -369,7 +371,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1975,
-      condition: "The deployment offers provider actions alongside PDPP data access",
+      condition:
+        "Provider-defined permissions continue to govern actions such as posting, sending, editing, and deleting",
     },
   },
   {
@@ -379,7 +382,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "For separated AS/RS deployments, the RS MUST authenticate to the AS introspection endpoint as required by RFC 7662.",
-    trigger: { kind: "core-condition", coreLine: 1991, condition: "Separated AS/RS deployment" },
+    trigger: { kind: "core-condition", coreLine: 1991, condition: "For separated AS/RS deployments" },
   },
   {
     id: "8.L1995a",
@@ -412,7 +415,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 1997,
       capability: "internal-subject-id",
-      condition: "The introspection subject_id differs from the grant's pairwise subject.id",
+      condition: "It MAY be an internal identifier that differs from the grant's pairwise `subject.id`",
     },
   },
   {
@@ -573,7 +576,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "passive",
     text: "The separated RS MUST enforce only from that response and MUST NOT make a second AS lookup while handling the request.",
-    trigger: { kind: "core-condition", coreLine: 2006, condition: "Separated AS/RS deployment" },
+    trigger: { kind: "core-condition", coreLine: 1991, condition: "For separated AS/RS deployments" },
   },
   {
     id: "8.L2006c",
@@ -582,7 +585,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "passive",
     text: "The separated RS MUST enforce only from that response and MUST NOT make a second AS lookup while handling the request.",
-    trigger: { kind: "core-condition", coreLine: 2006, condition: "Separated AS/RS deployment" },
+    trigger: { kind: "core-condition", coreLine: 1991, condition: "For separated AS/RS deployments" },
   },
   {
     id: "8.L2006d",
@@ -595,7 +598,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2006,
       capability: "co-located-local-equivalent",
-      condition: "The AS and RS are co-located",
+      condition: "A co-located AS and RS",
     },
   },
   {
@@ -614,7 +617,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "The separated RS MUST obtain this set only from that grant in the authenticated introspection response.",
-    trigger: { kind: "core-condition", coreLine: 2008, condition: "Separated AS/RS deployment" },
+    trigger: { kind: "core-condition", coreLine: 1991, condition: "For separated AS/RS deployments" },
   },
   {
     id: "8.3-11",
@@ -623,7 +626,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "A co-located RS MUST obtain the same set through its local equivalent.",
-    trigger: { kind: "core-condition", coreLine: 2008, condition: "Co-located AS and RS" },
+    trigger: { kind: "core-condition", coreLine: 2008, condition: "A co-located RS" },
   },
   {
     id: "8.3-12",
@@ -677,11 +680,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "A separated RS MUST resolve each handle only through this member and MUST fail closed when a binding is missing.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2014,
-      condition: "A separated RS resolves a handle for a client or owner token.",
-    },
+    trigger: { kind: "core-condition", coreLine: 2014, condition: "A separated RS" },
   },
   {
     id: "8.3-17b",
@@ -690,11 +689,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "A separated RS MUST resolve each handle only through this member and MUST fail closed when a binding is missing.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2014,
-      condition: "A separated RS receives a request that needs a handle with no binding.",
-    },
+    trigger: { kind: "core-condition", coreLine: 2014, condition: "A separated RS" },
   },
   {
     id: "8.L2014b",
@@ -736,7 +731,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2016,
       capability: "additional-token-kinds",
-      condition: "The deployment introduces a companion-profile token kind",
+      condition: "Deployments MAY introduce additional token kinds in companion profiles",
     },
   },
   {
@@ -759,7 +754,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2016,
       capability: "profile-short-token-kind",
-      condition: "A PDPP-published profile defines a short token kind",
+      condition: "A kind that a PDPP-published profile ([Source kinds](#source-kinds)) defines",
     },
   },
   {
@@ -769,11 +764,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "profile-publisher",
     evidenceMethod: "signed-statement",
     text: "Any other profile-defined kind MUST be an absolute URI that the profile's publisher controls, so that kinds from different profiles do not collide.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2016,
-      condition: "A profile defines a token kind that is not PDPP-published",
-    },
+    trigger: { kind: "core-condition", coreLine: 2016, condition: "Any other profile-defined kind" },
   },
   {
     id: "8.L2016e",
@@ -792,7 +783,11 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Positive introspection results MUST NOT be cached for more than 60 seconds, and never past `exp` when present.",
-    trigger: { kind: "core-condition", coreLine: 2018, condition: "The RS caches positive introspection results" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1819,
+      condition: "A resource server MAY authorize a read using an introspection result cached under Section 8",
+    },
   },
   {
     id: "8.3-21",
@@ -804,7 +799,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2018,
-      condition: "The deployment uses self-contained JWT access tokens",
+      condition: "Self-contained JWTs (e.g., signed JWTs) are allowed as an optimization",
     },
   },
   {
@@ -817,7 +812,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2018,
-      condition: "The deployment uses self-contained JWT access tokens",
+      condition: "Self-contained JWTs (e.g., signed JWTs) are allowed as an optimization",
     },
   },
   {
@@ -854,11 +849,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "The RS MUST derive the `subject_id` from the introspection response and MUST reject any request attempting to access data outside that subject's scope.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2026,
-      condition: "An owner-authenticated operation uses an owner token.",
-    },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "8.4-4b",
@@ -867,11 +858,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "The RS MUST derive the `subject_id` from the introspection response and MUST reject any request attempting to access data outside that subject's scope.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2026,
-      condition: "An owner-authenticated operation requests data outside the introspected subject's scope.",
-    },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "8.L2028a",
@@ -904,7 +891,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2030,
       capability: "self-export",
-      condition: "The RS supports owner self-export through the client query endpoints",
+      condition:
+        "An owner holding a valid owner token MAY query their own data using the standard client query endpoints without a client grant",
     },
   },
   {
@@ -991,7 +979,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2040,
-      condition: "The RS attaches freshness to a client-token response",
+      condition: "when the resource server attaches `freshness` to a client-token response",
     },
   },
   {
@@ -1054,7 +1042,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2040,
-      condition: "The RS attaches freshness to a client-token response",
+      condition: "when the resource server attaches `freshness` to a client-token response",
     },
   },
   {
@@ -1091,7 +1079,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "A PDPP resource server MUST publish `authorization_servers` when that set is enumerable, so a client can reach the issuer without prior configuration.",
-    trigger: { kind: "core-condition", coreLine: 2054, condition: "The set of authorization servers is enumerable" },
+    trigger: { kind: "core-condition", coreLine: 2054, condition: "when that set is enumerable" },
   },
   {
     id: "8.L2054b",
@@ -1100,11 +1088,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "When the set is not enumerable, the resource server MUST omit the member rather than publish a partial list.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2054,
-      condition: "The set of authorization servers is not enumerable",
-    },
+    trigger: { kind: "core-condition", coreLine: 2054, condition: "When the set is not enumerable" },
   },
   {
     id: "8.5-10",
@@ -1132,7 +1116,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Core neither requires it nor constrains its contents, and a resource server that implements no extension omits it.",
-    trigger: { kind: "core-condition", coreLine: 2056, condition: "The RS implements no extension profile" },
+    trigger: { kind: "core-condition", coreLine: 2056, condition: "a resource server that implements no extension" },
   },
   {
     id: "8.6-1",
@@ -1262,7 +1246,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       coreLine: 2110,
       capability: "client-metadata-availability",
       condition:
-        "The RS reports availability or freshness or rejects an unavailable operation in client stream metadata",
+        "Current metadata MAY report availability or `freshness` (see [Freshness metadata](#freshness)), or reject an unavailable operation",
     },
   },
   {
@@ -1294,7 +1278,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2175,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition:
+        "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
     },
   },
   {
@@ -1309,7 +1294,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2175,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition:
+        "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
     },
   },
   {
@@ -1324,7 +1310,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2175,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition:
+        "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
     },
   },
   {
@@ -1339,7 +1326,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2175,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition:
+        "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
     },
   },
   {
@@ -1354,7 +1342,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2175,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition:
+        "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
     },
   },
   {
@@ -1369,7 +1358,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2175,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition:
+        "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
     },
   },
   {
@@ -1384,7 +1374,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2175,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition:
+        "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
     },
   },
   {
@@ -1399,7 +1390,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2175,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition:
+        "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
     },
   },
   {
@@ -1428,7 +1420,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2175,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition:
+        "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
     },
   },
   {
@@ -1438,11 +1431,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Failure timing. A client-token response MUST NOT carry `last_failure_at` or any other failure time.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2193,
-      condition: "The RS serves a client-token response.",
-    },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "8.10-10",
@@ -1455,7 +1444,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2193,
       capability: "owner-last-failure-at",
-      condition: "The RS carries last_failure_at in an owner-token freshness entry",
+      condition: "An owner-token response MAY carry `last_failure_at` in each entry",
     },
   },
   {
@@ -1483,7 +1472,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2175,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition:
+        "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
     },
   },
   {
@@ -1512,7 +1502,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2175,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition:
+        "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
     },
   },
   {
@@ -1527,7 +1518,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2175,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition:
+        "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
     },
   },
   {
@@ -1542,7 +1534,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2175,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition:
+        "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
     },
   },
   {
@@ -1557,7 +1550,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2175,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition:
+        "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
     },
   },
   {
@@ -1572,7 +1566,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2175,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition:
+        "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
     },
   },
   {
@@ -1759,7 +1754,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2228,
       capability: "owner-current-capability-reads",
-      condition: "The RS supports owner-token current-capability reads",
+      condition:
+        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
     },
   },
   {
@@ -1800,7 +1796,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2232,
       capability: "list-warnings",
-      condition: "The RS returns non-fatal warnings in a list response",
+      condition: "A list response MAY carry a `meta.warnings[]` array",
     },
   },
   {
@@ -1829,7 +1825,11 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Warnings are not errors and MUST NOT change the HTTP status.",
-    trigger: { kind: "core-condition", coreLine: 2232, condition: "The RS returns a non-fatal warning" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2232,
+      condition: "A list response MAY carry a `meta.warnings[]` array",
+    },
   },
   {
     id: "8.L2234a",
@@ -1861,7 +1861,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2234,
       capability: "owner-current-capability-filters",
-      condition: "The RS accepts owner-token exact and range filters",
+      condition:
+        "Owner-token current-capability reads MAY accept exact filters on declared top-level scalar fields and range filters explicitly declared by current serving metadata",
     },
   },
   {
@@ -1876,7 +1877,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2228,
       capability: "owner-current-capability-reads",
-      condition: "The RS supports owner-token current-capability reads",
+      condition:
+        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
     },
   },
   {
@@ -1919,7 +1921,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2239,
       capability: "owner-current-capability-expansion",
-      condition: "The RS accepts owner-token declared expansion",
+      condition: "Owner-token current-capability reads MAY use declared expansion against current serving metadata",
     },
   },
   {
@@ -1934,7 +1936,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2228,
       capability: "owner-current-capability-reads",
-      condition: "The RS supports owner-token current-capability reads",
+      condition:
+        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
     },
   },
   {
@@ -1949,7 +1952,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2228,
       capability: "owner-current-capability-reads",
-      condition: "The RS supports owner-token current-capability reads",
+      condition:
+        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
     },
   },
   {
@@ -1964,7 +1968,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2228,
       capability: "owner-current-capability-reads",
-      condition: "The RS supports owner-token current-capability reads",
+      condition:
+        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
     },
   },
   {
@@ -1979,7 +1984,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2228,
       capability: "owner-current-capability-reads",
-      condition: "The RS supports owner-token current-capability reads",
+      condition:
+        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
     },
   },
   {
@@ -1994,7 +2000,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2228,
       capability: "owner-current-capability-reads",
-      condition: "The RS supports owner-token current-capability reads",
+      condition:
+        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
     },
   },
   {
@@ -2290,7 +2297,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2228,
       capability: "owner-current-capability-reads",
-      condition: "The RS supports owner-token current-capability reads",
+      condition:
+        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
     },
   },
   {
@@ -2315,7 +2323,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2228,
       capability: "owner-current-capability-reads",
-      condition: "The RS supports owner-token current-capability reads",
+      condition:
+        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
     },
   },
   {
@@ -2330,7 +2339,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2228,
       capability: "owner-current-capability-reads",
-      condition: "The RS supports owner-token current-capability reads",
+      condition:
+        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
     },
   },
   {
@@ -2354,7 +2364,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2263,
       capability: "record-evidence",
-      condition: "The RS attaches evidence to records",
+      condition: "A record in the response MAY carry `evidence`",
     },
   },
   {
@@ -2407,7 +2417,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2263,
       capability: "record-evidence",
-      condition: "The RS attaches evidence to records",
+      condition: "A record in the response MAY carry `evidence`",
     },
   },
   {
@@ -2581,7 +2591,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "For an owner token authorized for blob fetch, the RS applies its subject, source, connection, and operation scope and verifies that a record of the selected instance, readable under that scope, references the blob.",
-    trigger: { kind: "core-condition", coreLine: 2362, condition: "The owner token is authorized for blob fetch" },
+    trigger: { kind: "core-condition", coreLine: 2362, condition: "For an owner token authorized for blob fetch" },
   },
   {
     id: "8.L2364a",
@@ -2621,7 +2631,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "`Content-Length` if known",
-    trigger: { kind: "core-condition", coreLine: 2368, condition: "The blob length is known" },
+    trigger: { kind: "core-condition", coreLine: 2368, condition: "`Content-Length` if known" },
   },
   {
     id: "8.L2369a",
@@ -2641,7 +2651,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "`Accept-Ranges: bytes` if range requests are supported",
-    trigger: { kind: "core-condition", coreLine: 2370, condition: "The RS supports range requests" },
+    trigger: { kind: "core-condition", coreLine: 2370, condition: "if range requests are supported" },
   },
   {
     id: "8.L2373a",
@@ -2655,7 +2665,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2372,
       capability: "signed-url-blob-delivery",
-      condition: "The RS answers with a redirect response (HTTP 302)",
+      condition: "Redirect response (HTTP 302)",
     },
   },
   {
@@ -2670,7 +2680,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2372,
       capability: "signed-url-blob-delivery",
-      condition: "The RS answers with a redirect response (HTTP 302)",
+      condition: "Redirect response (HTTP 302)",
     },
   },
   {
@@ -2684,7 +2694,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2376,
       capability: "signed-url-blob-delivery",
-      condition: "A positive status result was cached",
+      condition: "the positive-status cache expiry",
     },
   },
   {
@@ -2784,7 +2794,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2403,
       capability: "error-type-refinement",
-      condition: "The client refines recovery behavior with a recognized error type or code",
+      condition: "A recognized `error.type` or `error.code`",
     },
   },
   {
@@ -2816,7 +2826,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2407,
       capability: "retain-unknown-error-identifiers",
-      condition: "The client retains unknown error identifiers for diagnostics",
+      condition: "Clients MAY retain unknown identifiers for diagnostics",
     },
   },
   {
@@ -2861,7 +2871,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2228,
       capability: "owner-current-capability-reads",
-      condition: "The RS supports owner-token current-capability reads",
+      condition:
+        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
     },
   },
   {
@@ -2952,11 +2963,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Expansion requests a stream not in the grant.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2421,
-      condition: "A client expansion reaches a stream outside the grant.",
-    },
+    trigger: { kind: "core-condition", coreLine: 2421, condition: "Expansion requests a stream not in the grant" },
   },
   {
     id: "8.L2422a",
@@ -2979,7 +2986,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2423,
-      condition: "A client request filter is evaluated against the grant's frozen time constraint.",
+      condition: "Request filters exceed the grant's frozen `time_constraint`",
     },
   },
   {
@@ -3113,7 +3120,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2434,
       capability: "grant-lifecycle-error-codes",
-      condition: "Authenticated context establishes why the token is inactive",
+      condition: "When authenticated context establishes the cause",
     },
   },
   {
@@ -3354,7 +3361,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2494,
-      condition: "A response is reusable by an HTTP cache and depends on PDPP-Version",
+      condition: "If a response is reusable by an HTTP cache and its representation depends on `PDPP-Version`",
     },
   },
   {
@@ -3367,7 +3374,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2494,
-      condition: "The deployment supports browser cross-origin clients",
+      condition: "A deployment supporting browser cross-origin clients",
     },
   },
   {
@@ -3381,7 +3388,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2498,
       capability: "later-release-retains-identifier",
-      condition: "A later document release retains the identifier 0.1",
+      condition: "A later document release MAY retain the identifier `0.1`",
     },
   },
   {

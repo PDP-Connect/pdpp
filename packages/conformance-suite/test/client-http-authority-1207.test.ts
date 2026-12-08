@@ -17,7 +17,7 @@ import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { openRecordReaderWith } from "../src/harness/standins/client-readers.ts";
 import { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 
 const REDIRECT = "CL-7/redirect-status-and-location-stay-authoritative";
@@ -38,7 +38,7 @@ function caseById(caseId: string) {
 async function run(caseId: string, wrap: (client: ClientUnderTest) => ClientUnderTest, defects: ClientDefect[] = []) {
   const client = await createPdppClientUnderTest(defects);
   try {
-    return await runCase(caseById(caseId), { ...makeContext(new ReferenceTargetAdapter(), []), client: wrap(client) });
+    return await runCase(caseById(caseId), { ...makeContext(new SelfTestAdapter(), []), client: wrap(client) });
   } finally {
     await client.fixture.close();
   }
@@ -266,7 +266,7 @@ describe("the four records no longer wait on the suite", () => {
     const client = await createPdppClientUnderTest(defects);
     try {
       const withReader = { ...client, openRecordReader: openRecordReaderWith(new Set(defects)) };
-      const context = { ...makeContext(new ReferenceTargetAdapter(), []), client: wrap(withReader) };
+      const context = { ...makeContext(new SelfTestAdapter(), []), client: wrap(withReader) };
       const results: Awaited<ReturnType<typeof runCase>>[] = [];
       for (const caseId of caseIds.filter((id) => only.includes(id))) {
         // biome-ignore lint/performance/noAwaitInLoops: the cases share one fixture's request log.

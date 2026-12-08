@@ -94,6 +94,11 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
   "O6-1": { caseIds: ["RS-2/O6-fresh-owner-grant-uses-own-recipient"] },
   "O6-2": { caseIds: ["RS-2/O6-fresh-owner-grant-uses-own-recipient"] },
   "8.L2226c": { caseIds: ["RS-7/expired-sync-cursor-reported-as-gone"] },
+  // Core 2670 (P4 variant) and 2783: only this case reads the lifecycle deployment's crashAfterRetainingRevocation and
+  // restartAfterRevocationCrash seams, so it states each record's own outcome.
+  "P4-7": { caseIds: ["AS-44/P4-revocation-completes-after-durable-request-crash"] },
+  "S10-revocation-16": { caseIds: ["AS-44/P4-revocation-completes-after-durable-request-crash"] },
+  "S10-revocation-17": { caseIds: ["AS-44/P4-revocation-completes-after-durable-request-crash"] },
 };
 
 /** The verdict judges every cited record. */
@@ -121,10 +126,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   "AS-52a/authorization-family-owner-independent-entry-points": ALL,
   "6.12-29/authorization-family-equivalent-refusal-transcripts": ALL,
-  "AS-56a/authorization-family-independent-recipient-disclosure": {
-    "AS-56d":
-      "needs a requested processing permission the target supports as a known control, and an unsupported or unknown permission, to show neither yields an ordinary grant or a silent substitution; the stand-in advertises an empty permission set (AS-14a refuses every permission) and the case reads review rows only",
-  },
   // AS-3a, AS-16a and AS-31a state each cited record's own outcome in their case (verdict "per-record"),
   // so the grant-shape records they decide need no entry here.
   "AS-57a/authorization-family-matched-private-selection-variants": ALL,
@@ -336,15 +337,10 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   "S10-token-security-12/token-family-code-replay-refused": ALL,
   "AS-19a/token-family-concurrent-code-redemption": ALL,
-  // Confidential revocation after an interrupted request: the crash atoms need a durable store between retention and effect.
-  "AS-25/token-family-retired-refresh-disposition-after-interruption": {
-    "S10-revocation-16":
-      "the stand-in keeps grant state in memory and applies a revocation's effects before it drops the reply, so no step between durable retention of the request's grant scope and its first effect exists to observe",
-    "S10-revocation-17":
-      "the conveyed disposition and the family revocation are one step in the stand-in, so a crash cannot fall between them; the write order that this record requires is not observable here",
-    "P4-7":
-      "the stand-in cannot crash after it durably retains a request and before it completes the request's effects: it completes the effects and then drops the reply (its memory limit, TOKEN_LIFECYCLE_MEMORY_LIMIT)",
-  },
+  // Its interruption control, `crashAfterNextRevocation`, stops the AS after every effect. The records that need a stop
+  // between durable retention and the first effect (S10-revocation-16, S10-revocation-17, P4-7) are decided by
+  // AS-44/P4-revocation-completes-after-durable-request-crash, which reads the lifecycle deployment's crash seams.
+  "AS-25/token-family-retired-refresh-disposition-after-interruption": ALL,
   "8.10-1/freshness-lists-each-authorized-instance-once": {
     "8.L2184a":
       "when the server's last collection really finished is neither controllable nor observable from the wire, so a last_success_at cannot be checked against it",

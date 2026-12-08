@@ -12,14 +12,14 @@ import { describe, it } from "node:test";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 
 const AS20 =
   ALL_CASES.find((c) => c.caseId === "AS-20/refresh-reuse-revokes-the-family") ??
   assert.fail("AS-20/refresh-reuse-revokes-the-family must exist");
 
-class BlankControlAdapter extends ReferenceTargetAdapter {
-  override readonly capabilities = { ...new ReferenceTargetAdapter().capabilities, refreshTokens: true };
+class BlankControlAdapter extends SelfTestAdapter {
+  override readonly capabilities = { ...new SelfTestAdapter().capabilities, refreshTokens: true };
   private proxyUrl: string | undefined;
   private readonly blanked = new Set<string>();
   private readonly blankFirstRead: boolean;

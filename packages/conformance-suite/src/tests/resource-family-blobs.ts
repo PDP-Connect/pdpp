@@ -24,6 +24,7 @@ import {
   object,
   observeBlobDelivery,
   observeLeg,
+  servedHandle,
 } from "./resource-family-kit.ts";
 import { observeSubjectPrivacy } from "./resource-family-subject.ts";
 
@@ -139,9 +140,10 @@ const blobReadable = defineCase(
     const full = await grantOf(family, [
       { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first] },
     ]);
+    const fullHandle = servedHandle(full, instances.first);
     const read = await served.get(family, `/streams/${names.primary}/records/${records.blobbed}`, {
       token: full.token,
-      query: instanceQuery(family, instances.first),
+      query: instanceQuery(family, fullHandle),
     });
     const url = fetchUrlOf(read);
     if (!url) {
@@ -149,7 +151,7 @@ const blobReadable = defineCase(
       if (
         read.status !== 200 ||
         delivered.id !== records.blobbed ||
-        delivered.instance_id !== instances.first ||
+        delivered.instance_id !== fullHandle ||
         typeof delivered.data !== "object" ||
         delivered.data === null
       ) {
@@ -468,9 +470,11 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Client reads", true);
   return observing(seen, async () => {
-    const { token } = await grantOf(family, [
+    const grant = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
+    const { token } = grant;
+    const handle = servedHandle(grant, instances.first);
     const internalId = input(
       family.fixture.internalSubjectId || undefined,
       "The independently configured private subject identifier"
@@ -484,12 +488,12 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
     clean("stream metadata", metadata);
     const detail = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, {
       token,
-      query: instanceQuery(family, instances.first),
+      query: instanceQuery(family, handle),
     });
     clean("record detail", detail);
     const absent = await seen.get(family, `/streams/${names.primary}/records/${records.absent}`, {
       token,
-      query: instanceQuery(family, instances.first),
+      query: instanceQuery(family, handle),
     });
     clean("not-found error", absent);
     if (streams.status !== 200 || !dataOf(streams).some((row) => row.name === names.primary)) {

@@ -1890,7 +1890,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
 
   // --------------------------------------------------------------- RS-10 ---
   // Clause 8.9-7: unsupported query shapes MUST be rejected with 400. A `limit`
-  // that is not a plain integer is one. A reference implementation coerced
+  // that is not a plain integer is one. An assessed implementation coerced
   // them: `abc` and `-1` fell back to the default page size, `1.5` and `1junk`
   // became 1 -- each answering a question the client did not ask. Not asserted:
   // `limit=0`, which the spec text leaves undefined. The over-max clamp

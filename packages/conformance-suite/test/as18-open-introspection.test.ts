@@ -17,7 +17,7 @@ import { describe, it } from "node:test";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 
 type Refusal = "oauth" | "reference" | "generic" | "private-context" | "private-subject";
 
@@ -85,8 +85,8 @@ class IntrospectionServer {
 }
 
 /** The bundled target, relabelled as a separated deployment whose AS is `asUrl`. */
-class SeparatedAdapter extends ReferenceTargetAdapter {
-  override readonly capabilities = { ...new ReferenceTargetAdapter().capabilities, separatedDeployment: true };
+class SeparatedAdapter extends SelfTestAdapter {
+  override readonly capabilities = { ...new SelfTestAdapter().capabilities, separatedDeployment: true };
   readonly introspectionCredentials = { clientId: "synthetic-rs", clientSecret: "synthetic-secret" };
   private readonly asUrl: string;
 

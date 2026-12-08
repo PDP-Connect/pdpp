@@ -17,7 +17,7 @@ import type { ClientDefect, ClientUnderTest, CoreClientFixture } from "../src/ha
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { openRecordReaderWith } from "../src/harness/standins/client-readers.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 import { CLIENT_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
 
@@ -32,7 +32,7 @@ function caseById(caseId: string) {
 
 async function runClientCase(caseId: string, defects: readonly ClientDefect[]) {
   const client = await createPdppClientUnderTest(defects);
-  const target = new ReferenceTargetAdapter();
+  const target = new SelfTestAdapter();
   try {
     return await runCase(caseById(caseId), { ...makeContext(target, []), client });
   } finally {
@@ -61,7 +61,7 @@ it("CL-32 fails a decoded seeded read missing its known record and leaves an und
     const client = await createPdppClientUnderTest();
     try {
       const result = await runCase(caseById("CL-32/pins-http-version-on-record-read"), {
-        ...makeContext(new ReferenceTargetAdapter(), []),
+        ...makeContext(new SelfTestAdapter(), []),
         client: {
           ...client,
           surfacesPeerOutcome,
@@ -85,7 +85,7 @@ it("CL-32 fails a decoded seeded read missing its known record and leaves an und
 
 it("CL-32 reports an observed missing version header even when the seeded page is undecodable", async () => {
   const client = await createPdppClientUnderTest(["omit-http-version"]);
-  const target = new ReferenceTargetAdapter();
+  const target = new SelfTestAdapter();
   try {
     const result = await runCase(caseById("CL-32/pins-http-version-on-record-read"), {
       ...makeContext(target, []),
@@ -124,7 +124,7 @@ it("CL-7 allows an HTTP fallback that discards malformed identifiers", async () 
   const client = await createPdppClientUnderTest();
   try {
     const result = await runCase(caseById("CL-7/unknown-error-identifiers-do-not-break-parser"), {
-      ...makeContext(new ReferenceTargetAdapter(), []),
+      ...makeContext(new SelfTestAdapter(), []),
       client: {
         ...client,
         readPage: async (stream) => {
@@ -141,7 +141,7 @@ it("CL-7 allows an HTTP fallback that discards malformed identifiers", async () 
 
 it("CL-8 keeps a bare absence claim unverified for both provenance cases", async () => {
   const client = await createPdppClientUnderTest([], { declaresProvenancePolicy: false });
-  const target = new ReferenceTargetAdapter();
+  const target = new SelfTestAdapter();
   try {
     for (const id of [
       "CL-8/reads-source-kind-from-grant",
@@ -163,7 +163,7 @@ it("CL-8 keeps a bare absence claim unverified for both provenance cases", async
 
 it("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier is unresolved for an application that cannot select by view", async () => {
   const client = await createPdppClientUnderTest([], { selectsByView: false });
-  const target = new ReferenceTargetAdapter();
+  const target = new SelfTestAdapter();
   try {
     const result = await runCase(caseById("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"), {
       ...makeContext(target, []),
@@ -177,7 +177,7 @@ it("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier is unresolved for an 
 
 it("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier passes when every identifier reaches the fixture unchanged", async () => {
   const client = await createPdppClientUnderTest();
-  const target = new ReferenceTargetAdapter();
+  const target = new SelfTestAdapter();
   try {
     const result = await runCase(caseById("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"), {
       ...makeContext(target, []),
@@ -261,7 +261,7 @@ async function runOverOtherShape(via: "par" | "form", tamper: boolean) {
   const base = await createPdppClientUnderTest();
   try {
     const verdict = await runCase(caseById("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"), {
-      ...makeContext(new ReferenceTargetAdapter(), []),
+      ...makeContext(new SelfTestAdapter(), []),
       client: overOtherShape(base, via, tamper),
     });
     if (via === "par" && !tamper) {
@@ -336,7 +336,7 @@ it("CL-32 passes a client that retries its seeded read with PDPP-Version 0.1 on 
   const client = await createPdppClientUnderTest();
   try {
     const result = await runCase(caseById("CL-32/pins-http-version-on-record-read"), {
-      ...makeContext(new ReferenceTargetAdapter(), []),
+      ...makeContext(new SelfTestAdapter(), []),
       client: {
         ...client,
         readPage: async (stream) => {
@@ -362,7 +362,7 @@ describe("a client with no sync session is judged on the pagination it can run",
     const client = await createPdppClientUnderTest(defects);
     try {
       return await runCase(caseById(caseId), {
-        ...makeContext(new ReferenceTargetAdapter(), []),
+        ...makeContext(new SelfTestAdapter(), []),
         client: noSync(client),
       });
     } finally {
@@ -395,7 +395,7 @@ async function runWithClient(
   const client = await createPdppClientUnderTest(defects);
   try {
     return await runCase(caseById(caseId), {
-      ...makeContext(new ReferenceTargetAdapter(), []),
+      ...makeContext(new SelfTestAdapter(), []),
       client: adapt(client),
     });
   } finally {
