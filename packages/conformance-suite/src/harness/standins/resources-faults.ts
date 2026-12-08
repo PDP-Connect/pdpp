@@ -6,7 +6,12 @@
 
 import type { ClientFixtureRecord } from "../client-resources.ts";
 import type { ResourceFault, ResourceStreamFixture } from "../families/resources.ts";
-import { SYNC_LATE_INSERT_TITLE, UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../families/resources.ts";
+import {
+  RESOURCE_SCOPE_PROBE_LIMITS as SCOPE_LIMIT,
+  SYNC_LATE_INSERT_TITLE,
+  UNHELD_RECORD_PROBE_ID,
+  UNISSUED_TOKEN_PROBE,
+} from "../families/resources.ts";
 import { compareRecordSortValues } from "../record-order.ts";
 import type { ResourceNames } from "./resources-data.ts";
 import { FRESHNESS_FAULTS } from "./resources-freshness.ts";
@@ -185,6 +190,40 @@ function horizonFault(id: ResourceFault): Fault {
 }
 
 export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
+  "7-1398-6": async ({ exchange, reply, token, widen, forward }) =>
+    isRecordsList(exchange.path) &&
+    exchange.query.get("limit") === SCOPE_LIMIT.perStream &&
+    reply.status === 200 &&
+    token
+      ? forward({ token: await widen(token, "scope") })
+      : undefined,
+  "7-1398-7": ({ exchange, names, reply }) => {
+    const body = parsed(reply);
+    if (
+      exchange.query.get("limit") !== SCOPE_LIMIT.fanIn ||
+      !isRecordsList(exchange.path) ||
+      reply.status !== 200 ||
+      !Array.isArray(body.data)
+    ) {
+      return;
+    }
+    return withJson(reply, {
+      ...body,
+      data: body.data.filter((row) => row.id !== names.records.shared || row.instance_id !== names.instances.second),
+    });
+  },
+  "7-1403-6": ({ exchange, reply }) => {
+    const body = parsed(reply);
+    if (
+      exchange.query.get("limit") !== SCOPE_LIMIT.unrestricted ||
+      !isRecordsList(exchange.path) ||
+      reply.status !== 200 ||
+      !Array.isArray(body.data)
+    ) {
+      return;
+    }
+    return withJson(reply, { ...body, data: body.data.slice(1) });
+  },
   "8.L2255a": horizonFault("8.L2255a"),
   "8.L2255d": horizonFault("8.L2255d"),
   "8.L2255e": horizonFault("8.L2255e"),

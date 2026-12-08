@@ -357,7 +357,12 @@ export const UNHELD_RECORD_PROBE_ID = "pdpp-unheld-probe";
 export const UNISSUED_TOKEN_PROBE = "pdpp-not-issued-token";
 export const SYNC_LATE_INSERT_TITLE = "synthetic write after page one";
 
+export const RESOURCE_SCOPE_PROBE_LIMITS = { perStream: "96", fanIn: "97", unrestricted: "98" } as const;
+
 export type ResourceFault =
+  | "7-1398-6"
+  | "7-1398-7"
+  | "7-1403-6"
   | OwnerQueryFault
   | "8.L1957a"
   | "8.3-1"
@@ -482,6 +487,9 @@ export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, R
   close: () => Promise<void>;
 };
 export const RESOURCE_FAULTS = [
+  "7-1398-6",
+  "7-1398-7",
+  "7-1403-6",
   ...OWNER_QUERY_FAULTS,
   "8.L1957a",
   "8.3-1",
