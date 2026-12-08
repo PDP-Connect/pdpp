@@ -27,8 +27,11 @@ async function open(fixture: OwnerHistoryFixture) {
   const inventory = await history.inventory();
   const paths = list(body(inventory).paths);
   need(
-    inventory.status === 200 && !unboundCapture(inventory) && paths.length > 0 &&
-      paths.length === history.paths.length && new Set(paths.map(({ id }) => id)).size === paths.length &&
+    inventory.status === 200 &&
+      !unboundCapture(inventory) &&
+      paths.length > 0 &&
+      paths.length === history.paths.length &&
+      new Set(paths.map(({ id }) => id)).size === paths.length &&
       new Set(history.paths.map(({ id }) => id)).size === history.paths.length &&
       paths.every(({ id, kind, endpoint }) =>
         history.paths.some((path) => path.id === id && path.kind === kind && path.endpoint === endpoint)
@@ -46,9 +49,12 @@ async function readAll(history: OwnerDirectReadHistory, grant: LifecycleGrantFix
       const traceReply = await history.trace(requestId);
       const trace = body(traceReply);
       need(
-        traceReply.status === 200 && !unboundCapture(traceReply) &&
-          Array.isArray(trace.observedPositions) && Array.isArray(trace.usedPositions) &&
-          typeof trace.startedAt === "number" && Number.isFinite(trace.startedAt) &&
+        traceReply.status === 200 &&
+          !unboundCapture(traceReply) &&
+          Array.isArray(trace.observedPositions) &&
+          Array.isArray(trace.usedPositions) &&
+          typeof trace.startedAt === "number" &&
+          Number.isFinite(trace.startedAt) &&
           ["current", "unknown", "unchecked"].includes(String(trace.currency)) &&
           !unboundCapture(reply),
         "A matching HTTP capture of the enforcement decision for the protected read's Request-Id"
@@ -159,7 +165,11 @@ const ordered = ownerCase("direct-reads-use-acknowledged-terminal-events", ["7.2
         [...after, ...fresh].every(({ trace }) => isDeepStrictEqual(trace.usedPositions, recordedHistory.positions)),
       `After two owner acknowledgements, the ${observablePaths(after)} read decisions used the ordered revocation, disposition and erasure events. Both ended grants were withheld and an unrelated current grant read successfully.`,
       [
-        history.inventoryReply, ...captures(before), first, later, recordedHistory.reply,
+        history.inventoryReply,
+        ...captures(before),
+        first,
+        later,
+        recordedHistory.reply,
         ...captures([...after, ...fresh]),
       ],
       [...after, ...fresh].every(({ reply }) => decided(reply))
@@ -249,7 +259,15 @@ const restored = ownerCase(
               : trace.currency === "current" && isDeepStrictEqual(trace.usedPositions, complete.positions))
         ),
         `On each declared restore path, the ${observablePaths(arms)} enforcement trace found the earlier history missing the acknowledged erasure and marked its currency unknown.`,
-        [history.inventoryReply, declaration, acknowledgement, prior.reply, complete.reply, ...captures(before), ...captures(arms)],
+        [
+          history.inventoryReply,
+          declaration,
+          acknowledgement,
+          prior.reply,
+          complete.reply,
+          ...captures(before),
+          ...captures(arms),
+        ],
         arms.every(({ reply }) => decided(reply))
       ),
     };

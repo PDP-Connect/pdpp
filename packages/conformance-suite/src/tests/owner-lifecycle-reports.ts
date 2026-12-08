@@ -18,12 +18,14 @@ import {
   list,
   MINUTE,
   matchesClock,
+  need,
+  noSeparateClientAuthentication,
   object,
   observed,
   ownerCase,
   ownerRow,
-  recover,
   recordedEnding,
+  recover,
   refusedRead,
   sameInstruction,
   stage,
@@ -486,8 +488,10 @@ const recoveryWriteLifetime = ownerCase(
     const early = await issue(fixture, { clientAuthentication: "public" });
     const late = await issue(fixture, { clientAuthentication: "public" });
     const fallback = await issue(fixture, { clientAuthentication: "public" });
-    need(early.clientId === late.clientId && early.clientId === fallback.clientId,
-      "Three distinct grants for the same public client");
+    need(
+      early.clientId === late.clientId && early.clientId === fallback.clientId,
+      "Three distinct grants for the same public client"
+    );
     const ends = await Promise.all([early, late, fallback].map((grant) => recordedEnding(fixture, grant, "delete")));
     const issuedAt = fixture.now();
     const [approval, fallbackApproval] = await Promise.all([
@@ -499,7 +503,9 @@ const recoveryWriteLifetime = ownerCase(
     need(token !== fallbackToken, "Distinct recovery credentials for the receipt and issuance controls");
 
     const acknowledgedReport = (reply: Parameters<typeof answer>[0], grantId: string) =>
-      reply.status === 200 && answer(reply, grantId).held_data === "erase" && answer(reply, grantId).error === undefined;
+      reply.status === 200 &&
+      answer(reply, grantId).held_data === "erase" &&
+      answer(reply, grantId).error === undefined;
     const delivery = async (grant: typeof early, credential: string) => {
       const reply = await query(grant, {}, credential);
       const id = instruction(reply, grant.grantId).instruction_id;
@@ -533,18 +539,31 @@ const recoveryWriteLifetime = ownerCase(
 
     const history = await Promise.all([early, late].map(({ grantId }) => fixture.ownerHistory.instruction(grantId)));
     const [earlyHistory, lateHistory] = history;
-    const writes = [[fallbackWrite, fallback], [earlyWrite, early], [lateWrite, late]] as const;
+    const writes = [
+      [fallbackWrite, fallback],
+      [earlyWrite, early],
+      [lateWrite, late],
+    ] as const;
     const receiptReplies = [firstReceipt, lastReceipt];
+    need(
+      [...receiptReplies, ...writes.map(([reply]) => reply)].every(noSeparateClientAuthentication),
+      "Public-client writes authenticated by the recovery credential"
+    );
     return {
       "7.L1808-1": observed(
         acknowledgedReport(firstReceipt, early.grantId) &&
           acknowledgedReport(lastReceipt, late.grantId) &&
-          !!earlyHistory && isDeepStrictEqual(recordedTimes(earlyHistory, "received"), [first.at]) &&
-          !!lateHistory && isDeepStrictEqual(recordedTimes(lateHistory, "received"), [last.at]) &&
+          !!earlyHistory &&
+          isDeepStrictEqual(recordedTimes(earlyHistory, "received"), [first.at]) &&
+          !!lateHistory &&
+          isDeepStrictEqual(recordedTimes(lateHistory, "received"), [last.at]) &&
           writes.every(([reply, grant]) => acknowledgedReport(reply, grant.grantId)),
         "An issued recovery credential accepts reports just before each of two staggered 30-day receipt deadlines, and a separate credential can write just before its 30-day issuance deadline while no receipt is recorded",
         [
-          ...ends, approval.capture, fallbackApproval.capture, unreported.reply,
+          ...ends,
+          approval.capture,
+          fallbackApproval.capture,
+          unreported.reply,
           first.reply,
           last.reply,
           ...receiptReplies,

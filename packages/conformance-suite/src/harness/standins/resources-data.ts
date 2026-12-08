@@ -17,7 +17,6 @@ const blobRef = (blobId: string, contentType: string) => ({
   size_bytes: BLOB_BYTES.length,
   sha256: createHash("sha256").update(BLOB_BYTES).digest("hex"),
 });
-const ref = (stream: string, id: string) => ({ source_id: SOURCE_ID, stream, record_id: id });
 
 /** The identities the stand-in seeds. Another set is the same store under other names. */
 export interface ResourceNames {
@@ -52,11 +51,12 @@ export interface ResourceData {
 }
 
 /** The stand-in's declaration, records, blob and the cast the cases read, under the given names. */
-export function resourceData(names: ResourceNames = DEFAULT_NAMES): ResourceData {
+export function resourceData(names: ResourceNames = DEFAULT_NAMES, sourceId = SOURCE_ID): ResourceData {
+  const ref = (stream: string, id: string) => ({ source_id: sourceId, stream, record_id: id });
   const { instances, records, streams, titles } = names;
   const both = [instances.first, instances.second];
   const blob = {
-    sourceId: SOURCE_ID,
+    sourceId,
     instanceId: instances.first,
     id: "blob-a",
     contentType: "text/plain",
@@ -91,7 +91,7 @@ export function resourceData(names: ResourceNames = DEFAULT_NAMES): ResourceData
   ];
   const sources: readonly ClientFixtureSource[] = [
     {
-      id: SOURCE_ID,
+      id: sourceId,
       kind: "connector",
       version: "1",
       streams: streamFixtures.map(({ references: _references, ...stream }) =>
@@ -108,7 +108,7 @@ export function resourceData(names: ResourceNames = DEFAULT_NAMES): ResourceData
     createdAt: unknown,
     extra: Record<string, unknown> = {}
   ): ClientFixtureRecord => ({
-    sourceId: SOURCE_ID,
+    sourceId,
     stream: streams.primary,
     instance_id: instance,
     id,
@@ -121,7 +121,7 @@ export function resourceData(names: ResourceNames = DEFAULT_NAMES): ResourceData
     label: string | null,
     field: string
   ): ClientFixtureRecord => ({
-    sourceId: SOURCE_ID,
+    sourceId,
     stream,
     instance_id: instance,
     id,

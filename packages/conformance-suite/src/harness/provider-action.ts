@@ -11,6 +11,16 @@ export interface StampPermissions {
 }
 
 export interface ProviderActionFixture {
+  /** The provider profile's ordinary paths and separately provisioned caller.
+   * The suite sends the reads and action requests and records the complete replies. */
+  readonly exchange?: {
+    readonly token: string;
+    readonly providerReadUrl: string;
+    readonly governedReadUrl: string;
+    readonly stampUrl: string;
+    /** Frozen disclosure fields independently read from the issued grant, or null without a grant. */
+    readonly grantedFields: readonly string[] | null;
+  };
   /** Independent ordered recorder of disclosure resolution, in-memory appends and injected failures.
    * The sink generates a fresh opaque ID at append time, independently of the source data and response. */
   journal: () => Promise<readonly StampEvent[]>;

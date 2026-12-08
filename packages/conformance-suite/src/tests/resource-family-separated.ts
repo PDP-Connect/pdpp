@@ -9,7 +9,13 @@ import type {
   ResourcesFamily,
 } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { isNonDecision, matchesCapturedResponse, requestFieldOnWire, requestHeaderOnWire, requestUrlOnWire } from "../harness/http.ts";
+import {
+  isNonDecision,
+  matchesCapturedResponse,
+  requestFieldOnWire,
+  requestHeaderOnWire,
+  requestUrlOnWire,
+} from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -837,21 +843,31 @@ async function revocationWitness(facet: Facet, candidate: ResourceGrant) {
   const clientId = issuance && requestFieldOnWire(issuance.evidence, "client_id");
   const refresh = tokenBody.refresh_token;
   input(
-    metadata.status === 200 && matchesCapturedResponse(metadata, "GET") &&
-      typeof issuer === "string" && URL.parse(issuer)?.origin === URL.parse(requestUrlOnWire(metadata.evidence) ?? "")?.origin &&
-      typeof tokenUrl === "string" && typeof revokeUrl === "string" &&
-      issuance?.status === 200 && matchesCapturedResponse(issuance, "POST") &&
+    metadata.status === 200 &&
+      matchesCapturedResponse(metadata, "GET") &&
+      typeof issuer === "string" &&
+      URL.parse(issuer)?.origin === URL.parse(requestUrlOnWire(metadata.evidence) ?? "")?.origin &&
+      typeof tokenUrl === "string" &&
+      typeof revokeUrl === "string" &&
+      issuance?.status === 200 &&
+      matchesCapturedResponse(issuance, "POST") &&
       requestUrlOnWire(issuance.evidence) === tokenUrl &&
-      tokenBody.access_token === candidate.token && typeof clientId === "string" && typeof refresh === "string" &&
-      Array.isArray(tokenBody.authorization_details) && tokenBody.authorization_details.some((detail) => {
-        const grant = object(object(detail).grant);
+      tokenBody.access_token === candidate.token &&
+      typeof clientId === "string" &&
+      typeof refresh === "string" &&
+      Array.isArray(tokenBody.authorization_details) &&
+      tokenBody.authorization_details.some((entry) => {
+        const grant = object(object(entry).grant);
         return grant.grant_id === candidate.grantId && object(grant.client).client_id === clientId;
       }),
     "Matching issuer metadata and OAuth issuance captures binding the access and refresh credentials to the tested grant"
   );
   return (reply: PdppResponse) =>
-    reply.status === 200 && matchesCapturedResponse(reply, "POST") && requestUrlOnWire(reply.evidence) === revokeUrl &&
-    requestFieldOnWire(reply.evidence, "token") === refresh && requestFieldOnWire(reply.evidence, "client_id") === clientId;
+    reply.status === 200 &&
+    matchesCapturedResponse(reply, "POST") &&
+    requestUrlOnWire(reply.evidence) === revokeUrl &&
+    requestFieldOnWire(reply.evidence, "token") === refresh &&
+    requestFieldOnWire(reply.evidence, "client_id") === clientId;
 }
 
 export const HELD_REVOCATION_RESPONSE_CASE = defineCase(
@@ -914,6 +930,7 @@ export const HELD_REVOCATION_RESPONSE_CASE = defineCase(
     const pending = readPair(candidate.token).catch(() => null);
     let group: string;
     let revocation: PdppResponse;
+    let replies: Awaited<typeof pending>;
     try {
       group = input(await held.ready, "Both requests awaiting the same computed positive AS result before revocation");
       revocation = await revoke(candidate);
@@ -924,8 +941,9 @@ export const HELD_REVOCATION_RESPONSE_CASE = defineCase(
       await facet.advance(MAX_AGE + 1);
     } finally {
       await held.release();
+      replies = await pending;
     }
-    const [staleRecord, staleBlob] = input(await pending, "The two protected replies after the delayed AS result");
+    const [staleRecord, staleBlob] = input(replies, "The two protected replies after the delayed AS result");
     const requests = facet.requests().slice(requestCursor);
     const lookups = facet.calls().slice(lookupCursor);
     const arms = [
@@ -944,13 +962,17 @@ export const HELD_REVOCATION_RESPONSE_CASE = defineCase(
     ];
     const age = arms.map(({ path, response }) => {
       const requestId = response.headers.get("request-id");
-      const matching = requests.filter((request) =>
-        request.requestId === requestId && request.path.endsWith(path) && request.status === response.status
+      const matching = requests.filter(
+        (request) =>
+          request.requestId === requestId && request.path.endsWith(path) && request.status === response.status
       );
       const protectedRequest = input(
         matchesCapturedResponse(response, "GET") &&
           requestHeaderOnWire(response.evidence, "authorization") === `Bearer ${candidate.token}` &&
-          requestId && matching.length === 1 && matching[0],
+          requestId !== null &&
+          requestId.length > 0 &&
+          matching.length === 1 &&
+          matching[0],
         "A matching protected request, bearer, and Request-Id tied to the held lookup and its actual response"
       );
       const calls = lookups.filter(({ inbound }) => inbound === protectedRequest.inbound);

@@ -3471,9 +3471,9 @@ describe("8.10-12: a client record list's freshness entries carry no staleness v
     }
   }
 
-  it("passes when every entry carries only Core's members", async (t) => {
+  it("passes with benign extension members", async (t) => {
     const result = await runWithListFreshness(t, (instanceId) => [
-      { instance_id: instanceId, last_success_at: "2026-04-06T15:00:00Z" },
+      { instance_id: instanceId, last_success_at: "2026-04-06T15:00:00Z", collection_count: 4, staleness_seconds: 120 },
     ]);
     assert.equal(result.outcome, "pass", result.detail ?? "");
   });

@@ -12,7 +12,7 @@ import type { IncomingMessage } from "node:http";
 import { createServer } from "node:http";
 import { startClientFixture } from "../client-adapter.ts";
 import { FIXTURE_AS_PATHS } from "../client-oauth.ts";
-import type { ClientFixtureRecord } from "../client-resources.ts";
+import type { ClientFixtureRecord, FixtureAlternateContract } from "../client-resources.ts";
 import { rejectBearer, resourceError, selectResourceVersion } from "../client-resources.ts";
 import type { EvidenceProfileFixture } from "../evidence-profile-fixture.ts";
 import type {
@@ -20,14 +20,19 @@ import type {
   ResourceFailureProbe,
   ResourceFault,
   ResourceGrant,
+  ResourceProcessingRequest,
   ResourceStandIn,
   ResourceStreamSelection,
+  ResourcesFamily,
   ResourceWrite,
 } from "../families/resources.ts";
 import { RESOURCE_FAULTS, RESOURCE_PROBE_HEADER } from "../families/resources.ts";
 import { request as observeRequest } from "../http.ts";
 import { closeLoopback, listenLoopback } from "../loopback.ts";
 import { revisedResourceSource } from "../resource-declaration-fixture.ts";
+import { EVIDENCE_DISCOVERY_MEMBER } from "../resource-extension.ts";
+import type { ResourceProvenanceProbe } from "../resource-provenance.ts";
+import { collectionHistory } from "./collection-history.ts";
 import type { ResourceNames } from "./resources-data.ts";
 import { DEFAULT_NAMES, INTERNAL_SUBJECT_ID, resourceData, SOURCE_ID } from "./resources-data.ts";
 import type { EvidenceProfileFault } from "./resources-evidence-profile.ts";
@@ -38,8 +43,10 @@ import { freshnessFront } from "./resources-freshness.ts";
 import { startIntrospection } from "./resources-introspection.ts";
 import { ownerReads } from "./resources-owner.ts";
 import { ownerData } from "./resources-owner-data.ts";
+import { providerActions } from "./resources-provider-actions.ts";
 import type { SeparatedResourceFault } from "./resources-separated.ts";
 import { separatedClientReads, separatedIssuer, signedBlobDelivery } from "./resources-separated.ts";
+import { forwardSecondResource, secondResource } from "./resources-topology.ts";
 
 const QUERY_BASE = "/v1";
 const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
@@ -105,14 +112,26 @@ export async function startResourceStandIn(
     readonly ownerFilter?: OwnerFilterFault;
     readonly evidenceProfile?: EvidenceProfileFault;
     readonly separated?: SeparatedResourceFault;
+    readonly alternateResourceContract?: () => FixtureAlternateContract | undefined;
+    readonly provenance?: Pick<ResourceProvenanceProbe, "policy" | "streams">;
+    readonly sourceId?: string;
+    readonly secondSource?: ResourcesFamily;
+    readonly extension?: "core-only" | "registered-evidence";
+    readonly collection?: ReturnType<typeof collectionHistory>;
     readonly failureProbe?: ResourceFailureKind;
     readonly failureFault?: "8.L2431a" | "8.L2431b";
   } = {}
-): Promise<ResourceStandIn & ResourceFailureProbe> {
+): Promise<
+  ResourceStandIn &
+    ResourceFailureProbe & {
+      requestProcessingPermission: ResourceProcessingRequest;
+    }
+> {
   // Positive control for item shape, not an independently validated profile.
   const attester = evidenceFixture === undefined ? undefined : generateKeyPairSync("ed25519");
   const profile = evidenceProfileFront(faults.evidenceProfile);
-  const seeded = resourceData(names);
+  const sourceId = faults.sourceId ?? SOURCE_ID;
+  const seeded = resourceData(names, sourceId);
   const { producer: producerFault, revision: revisionFault, ownerFilter: ownerFilterFault } = faults;
   let [declaration] = seeded.sources;
   const issuedVersions = new Map<string, string>();
@@ -129,6 +148,7 @@ export async function startResourceStandIn(
     seeded.blob
   );
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
+    ...(faults.alternateResourceContract && { alternateResourceContract: faults.alternateResourceContract }),
     sources: seeded.sources,
     records,
     blobs: [seeded.blob],
@@ -158,7 +178,8 @@ export async function startResourceStandIn(
   let frontUrl = "";
   const usedReadQuota = new Set<string>();
   const limiterDenials = new Set<string>();
-  const freshness = freshnessFront();
+  const actions = providerActions();
+  const freshness = freshnessFront(Date.now(), faults.collection);
   // The RS resolves each protected request by authenticated introspection at its authorization server.
   const introspection = await startIntrospection({
     active: () => active,
@@ -169,6 +190,7 @@ export async function startResourceStandIn(
     owners: owned.scopes,
     separated: () => separated !== undefined,
     separatedFault: faults.separated,
+    ...(faults.provenance && { knownProvenanceKinds: faults.provenance.policy.knownKinds }),
     verifiedJwt: (token, now) => separated?.verify(token, now),
     stored: [...new Set(seeded.streamFixtures.flatMap(({ instanceIds }) => instanceIds))],
   }).catch(async (error: unknown) => {
@@ -177,11 +199,11 @@ export async function startResourceStandIn(
   });
 
   // Ordinary OAuth against the peer's authorization server: PAR, approval, code exchange.
-  async function oauthGrant(streams: readonly ResourceStreamSelection[]): Promise<ResourceGrant> {
+  async function pushAuthorization(streams: readonly ResourceStreamSelection[], permission?: string) {
     const { client, metadataUrl } = peer.tokenLifecycle;
     const metadata = object(await (await fetch(metadataUrl)).json());
     const post = (endpoint: unknown, fields: Record<string, string>) =>
-      fetch(String(endpoint), {
+      observeRequest(peer.url, String(endpoint), {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams(fields).toString(),
@@ -190,7 +212,8 @@ export async function startResourceStandIn(
     const state = randomBytes(8).toString("base64url");
     const detail = {
       ...peer.tokenLifecycle.ordinaryDetail,
-      source: { id: SOURCE_ID },
+      source: { id: sourceId },
+      ...(permission && { processing_permissions: [permission] }),
       streams: streams.map((stream) => ({
         name: stream.name,
         fields: stream.fields,
@@ -208,7 +231,12 @@ export async function startResourceStandIn(
       state,
       authorization_details: JSON.stringify([detail]),
     });
-    const requestUri = object(await pushed.json()).request_uri;
+    return { client, metadata, post, verifier, pushed };
+  }
+
+  async function oauthGrant(streams: readonly ResourceStreamSelection[]): Promise<ResourceGrant> {
+    const { client, metadata, verifier, pushed } = await pushAuthorization(streams);
+    const requestUri = object(pushed.json).request_uri;
     const approval = new URL(String(metadata.authorization_endpoint));
     approval.searchParams.set("client_id", client.id);
     approval.searchParams.set("request_uri", String(requestUri));
@@ -329,6 +357,11 @@ export async function startResourceStandIn(
           resource_name: "Fixture records",
           pdpp_token_kinds_supported: ["owner", "client"],
           pdpp_self_export_supported: true,
+          ...(faults.extension === "core-only" && active === "8.L2056a" && { capabilities: {} }),
+          ...(faults.extension === "registered-evidence" &&
+            active !== "S12-extensions-2" && {
+              capabilities: { [EVIDENCE_DISCOVERY_MEMBER]: true },
+            }),
         },
         outHeaders
       );
@@ -380,8 +413,14 @@ export async function startResourceStandIn(
       ),
       body: await readBody(request),
     };
+    const routed = await forwardSecondResource(frontUrl, faults.secondSource, exchange, active === "8.L2038b");
+    if (routed) {
+      response.writeHead(routed.status, routed.headers);
+      response.end(routed.body);
+      return;
+    }
     const presented = BEARER.exec(request.headers.authorization ?? "")?.groups?.token;
-    const profileReceipt = profile.receive(exchange, presented);
+    const profileReceipt = actions.receive(exchange, presented, active) ?? profile.receive(exchange, presented);
     if (profileReceipt) {
       response.writeHead(profileReceipt.status, profileReceipt.headers);
       response.end(profileReceipt.body);
@@ -416,7 +455,7 @@ export async function startResourceStandIn(
       const inbound = introspection.inbound();
       const version = fault === "ignore-http-version" ? undefined : exchange.headers["pdpp-version"];
       if (!selectResourceVersion(version, response)) {
-        introspection.served(inbound, exchange.path, response.statusCode, String(response.getHeader("Request-Id")));
+        introspection.served(inbound, exchange.path, response.statusCode);
         return;
       }
       const admitted = await introspection.admit(exchange, token, inbound);
@@ -438,7 +477,11 @@ export async function startResourceStandIn(
       } else {
         resourceError(response, 404, "not_found");
       }
-      introspection.served(inbound, exchange.path, response.statusCode, String(response.getHeader("Request-Id")));
+      const requestId = response.getHeader("Request-Id");
+      introspection.served(inbound, exchange.path, response.statusCode, {
+        ...(typeof requestId === "string" && { requestId }),
+        ...(admitted.provenance && { provenance: admitted.provenance }),
+      });
       return;
     }
     // Existing deletes use the main owner's local decision. Reads use the AS's resolved scope.
@@ -611,6 +654,34 @@ export async function startResourceStandIn(
         current: (query) => call({ query }),
         hidden: (id) => records.find((record) => record.id === id)?.data.body,
       });
+      if (faults.extension === "registered-evidence") {
+        const body = object(parseJson(reply.body));
+        if (active === "8.L2060c" && body.object === "list" && Array.isArray(body.data)) {
+          reply = jsonReply(
+            reply.status,
+            {
+              ...body,
+              data: body.data.map((row) =>
+                object(row).deleted === true ? { ...object(row), profile_hint: true } : row
+              ),
+            },
+            reply.headers
+          );
+        }
+        if (active === "S12-extensions-1" && !owner && body.object === "record" && body.deleted !== true) {
+          const stored = records.find(
+            (row) => row.id === body.id && row.instance_id === body.instance_id && row.stream === body.stream
+          );
+          reply = jsonReply(
+            reply.status,
+            { ...body, data: { ...object(body.data), body: stored?.data.body } },
+            reply.headers
+          );
+        }
+        if (active === "8.L2060d" && body.object === "stream_metadata") {
+          reply = jsonReply(reply.status, { ...body, profile_hint: true }, reply.headers);
+        }
+      }
       // Freshness is attached after any fault has run, so a fault for another record never takes it away.
       reply = freshness.attach(
         {
@@ -653,7 +724,7 @@ export async function startResourceStandIn(
         : [
             ...rest,
             {
-              sourceId: SOURCE_ID,
+              sourceId,
               stream: change.stream,
               instance_id: change.instanceId,
               id: change.id,
@@ -721,6 +792,15 @@ export async function startResourceStandIn(
       (key !== data.id && producerFault !== "stores-mismatched-key")
     ) {
       return rejected();
+    }
+    const semantics = faults.provenance?.streams.find(({ name }) => name === stream)?.semantics;
+    if (semantics && semantics !== "mutable_state") {
+      if (semantics !== "append_only") {
+        return rejected();
+      }
+      if (records.some((row) => row.stream === stream && row.instance_id === instanceId && row.id === key)) {
+        return jsonReply(409, { records_conflicted: 1 });
+      }
     }
     await write(
       op === "delete"
@@ -811,7 +891,7 @@ export async function startResourceStandIn(
       "The RS-to-AS introspection call is real HTTP to an endpoint on this host; the store behind the RS shares the authorization server's grants, so the RS enforces only an answer the cooperating authorization server changed.",
     ],
     fixture: {
-      sourceId: SOURCE_ID,
+      sourceId,
       internalSubjectId: INTERNAL_SUBJECT_ID,
       ownerQuery: owned.fixture,
       ownerExportRecords: { [names.streams.primary]: [names.records.blobbed, names.records.secondOnly] },
@@ -846,7 +926,124 @@ export async function startResourceStandIn(
       clientReads.reset();
       return Promise.resolve();
     },
-    openEvidenceProfile,
+    ...(faults.extension !== "core-only" && { openEvidenceProfile }),
+    async requestProcessingPermission(selection, permission) {
+      return (await pushAuthorization(selection, permission)).pushed;
+    },
+    async openProvenanceProbe() {
+      const policy = { knownKinds: ["connector"], unknownKind: "future-provenance" };
+      const streams = [
+        { name: names.streams.related, field: "name", semantics: "append_only" },
+        { name: names.streams.primary, field: "title", semantics: "mutable_state" },
+        { name: names.streams.unrelated, field: "label", semantics: "future-stream-semantics" },
+      ];
+      const deployment = await startResourceStandIn(names, undefined, { provenance: { policy, streams } });
+      deployment.fault(active === "RS-17" ? active : undefined);
+      return {
+        family: deployment,
+        policy,
+        streams,
+        close: deployment.close,
+        writeDecision(reply) {
+          const payload = object(reply.json);
+          if (reply.status === 200 && payload.records_accepted === 1) {
+            return "accepted";
+          }
+          if (reply.status === 200 && payload.records_rejected === 1) {
+            return "rejected";
+          }
+          return reply.status === 409 && payload.records_conflicted === 1 ? "conflict" : undefined;
+        },
+      };
+    },
+    async openContractChange() {
+      const secondContract = "0.2-fixture";
+      const initialFault = active;
+      let enabled = false;
+      const deployment = await startResourceStandIn(names, undefined, {
+        extension: "registered-evidence",
+        alternateResourceContract: () =>
+          enabled
+            ? {
+                id: secondContract,
+                selectWhenAbsent: initialFault === "8.17-8",
+                shareContinuations: initialFault === "RS-11b",
+              }
+            : undefined,
+      });
+      return {
+        family: deployment,
+        secondContract,
+        enable: () => {
+          enabled = true;
+          return Promise.resolve();
+        },
+        close: deployment.close,
+      };
+    },
+    async openProtectedSources() {
+      const second = await startResourceStandIn(
+        { ...names, titles: { ...names.titles, sharedFirst: "Independent second source" } },
+        undefined,
+        { sourceId: "https://connector.example.test/secondary" }
+      );
+      const deployment = await startResourceStandIn(names, undefined, { secondSource: second }).catch(
+        async (error: unknown) => {
+          await second.close();
+          throw error;
+        }
+      );
+      deployment.fault(active === "8.L2038b" ? active : undefined);
+      return {
+        sources: [deployment, secondResource(deployment.resource, second)],
+        close: async () => {
+          await deployment.close();
+          await second.close();
+        },
+      };
+    },
+    async openExtensionDeployment(configuration) {
+      const deployment = await startResourceStandIn(names, undefined, { extension: configuration });
+      deployment.fault(
+        active === "8.L2056a" ||
+          active === "8.L2060c" ||
+          active === "8.L2060d" ||
+          active === "S12-extensions-2" ||
+          active === "S12-extensions-1"
+          ? active
+          : undefined
+      );
+      return {
+        family: deployment,
+        installedProfiles: configuration === "core-only" ? [] : [EVIDENCE_DISCOVERY_MEMBER],
+        requestProcessingPermission: (selection, permission) =>
+          deployment.requestProcessingPermission(selection, permission),
+        close: deployment.close,
+      };
+    },
+    async openProviderAction(rights) {
+      if (!rights.data) {
+        return actions.open(frontUrl, randomUUID(), rights, null);
+      }
+      const grant = await oauthGrant([
+        { name: names.streams.primary, instanceIds: [names.instances.first], fields: ["id", "title"] },
+      ]);
+      const { streams } = object(grant.issuedGrant);
+      const stream = Array.isArray(streams)
+        ? streams.find((item) => object(item).name === names.streams.primary)
+        : undefined;
+      const { fields: granted } = object(stream);
+      const fields = Array.isArray(granted)
+        ? granted.filter((field): field is string => typeof field === "string")
+        : [];
+      return actions.open(frontUrl, grant.token, rights, fields);
+    },
+    async openCollectionTimeline() {
+      const collection = collectionHistory();
+      const family = await startResourceStandIn(names, undefined, { collection });
+      family.fault(active === "RS-25b" || active === "RS-25c" ? active : undefined);
+      return { family, timeline: collection.timeline, close: family.close };
+    },
     submitRecord,
     controls: { ...peer.tokenLifecycle.controls, write },
     grant: oauthGrant,

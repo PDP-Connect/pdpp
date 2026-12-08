@@ -124,9 +124,10 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
       },
     }),
     ...(introspect && {
-      introspect: (token) => captured(introspect(token), endpoints?.introspection, "POST", "recovery introspection", {
-        matches: (reply) => requestFieldOnWire(reply.evidence, "token") === token,
-      }),
+      introspect: (token) =>
+        captured(introspect(token), endpoints?.introspection, "POST", "recovery introspection", {
+          matches: (reply) => requestFieldOnWire(reply.evidence, "token") === token,
+        }),
     }),
     ...(openDirectReads && {
       async openDirectReads() {
@@ -134,20 +135,25 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
         const { durability } = direct;
         return {
           ...direct,
-          inventory: () => captured(direct.inventory(), direct.endpoints.inventory, "GET", "direct read path inventory"),
+          inventory: () =>
+            captured(direct.inventory(), direct.endpoints.inventory, "GET", "direct read path inventory"),
           ledger: () => captured(direct.ledger(), direct.endpoints.ledger, "GET", "acknowledged terminal ledger"),
           ...(durability && {
-            durability: () => captured(durability(), direct.endpoints.durability, "GET", "direct-read durability statement"),
+            durability: () =>
+              captured(durability(), direct.endpoints.durability, "GET", "direct-read durability statement"),
           }),
-          trace: (requestId) => captured(direct.trace(requestId), direct.endpoints.trace, "GET", "direct read decision trace", {
-            matches: (reply) => body(reply).requestId === requestId &&
-              URL.parse(requestUrlOnWire(reply.evidence) ?? "")?.searchParams.get("request_id") === requestId,
-          }),
+          trace: (requestId) =>
+            captured(direct.trace(requestId), direct.endpoints.trace, "GET", "direct read decision trace", {
+              matches: (reply) =>
+                body(reply).requestId === requestId &&
+                URL.parse(requestUrlOnWire(reply.evidence) ?? "")?.searchParams.get("request_id") === requestId,
+            }),
           paths: direct.paths.map((path) => ({
             ...path,
-            read: (grant) => captured(path.read(grant), path.endpoint, "GET", "ordinary direct read", {
-              bearer: grant.accessToken,
-            }),
+            read: (grant) =>
+              captured(path.read(grant), path.endpoint, "GET", "ordinary direct read", {
+                bearer: grant.accessToken,
+              }),
           })),
         };
       },
@@ -240,6 +246,12 @@ function capturedValues(reply: PdppResponse): string {
   }
   if (Array.isArray(data.reports)) {
     shape.push(`${data.reports.length} stored reports`);
+  }
+  if (Array.isArray(data.events)) {
+    shape.push(`${data.events.length} acknowledged terminal positions`);
+  }
+  if (Array.isArray(data.usedPositions) && ["current", "unknown", "unchecked"].includes(String(data.currency))) {
+    shape.push(`history currency ${data.currency}, ${data.usedPositions.length} positions used`);
   }
   const choices = rows.filter(hasChoices).length;
   if (rows.some((row) => row.choices !== undefined)) {
@@ -357,28 +369,45 @@ export const issue = async (
   options: Parameters<OwnerLifecycleFixture["issue"]>[0] = {}
 ) => need(await fixture.issue(options), "An ordinarily issued disposable OAuth grant for the owner lifecycle");
 
-export async function recordedEnding(fixture: OwnerHistoryFixture, grant: LifecycleGrantFixture, choice: "keep" | "delete") {
+export async function recordedEnding(
+  fixture: OwnerHistoryFixture,
+  grant: LifecycleGrantFixture,
+  choice: "keep" | "delete"
+) {
   const surface = need(
     fixture.ownerHistory.endingSurfaces.find(({ kind }) => kind === "interactive"),
     "The owner operation that acknowledges a recorded terminal event"
   );
   const reply = await surface.submit({ grantId: grant.grantId }, { [grant.grantId]: choice });
   return need(
-    !unboundCapture(reply) && reply.status === 200 && body(reply).complete === true &&
-      stage(ownerRow(reply, grant.grantId).stage) === "recorded" && reply,
+    !unboundCapture(reply) &&
+      reply.status === 200 &&
+      body(reply).complete === true &&
+      stage(ownerRow(reply, grant.grantId).stage) === "recorded" &&
+      reply,
     "A matching capture of the owner's acknowledgement for the tested grant"
   );
 }
 
-export async function capturedRecovery(
-  fixture: OwnerHistoryFixture,
-  clientId: string,
-  grantIds: readonly string[]
-) {
-  const reply = await need(fixture.recoverWithCapture, "A captured OAuth exchange for lifecycle recovery")(clientId, grantIds);
+export function noSeparateClientAuthentication(reply: PdppResponse) {
+  return (
+    requestHeaderOnWire(reply.evidence, "authorization") === null &&
+    requestFieldOnWire(reply.evidence, "client_secret") === undefined &&
+    requestFieldOnWire(reply.evidence, "client_assertion") === undefined
+  );
+}
+
+export async function capturedRecovery(fixture: OwnerHistoryFixture, clientId: string, grantIds: readonly string[]) {
+  const reply = await need(fixture.recoverWithCapture, "A captured OAuth exchange for lifecycle recovery")(
+    clientId,
+    grantIds
+  );
   need(
-    reply && matchesEndpoint(reply, fixture.ownerHistory.captures?.endpoints.issuance) &&
-      matchesCapturedResponse(reply, "POST") && requestFieldOnWire(reply.evidence, "client_id") === clientId,
+    reply &&
+      matchesEndpoint(reply, fixture.ownerHistory.captures?.endpoints.issuance) &&
+      matchesCapturedResponse(reply, "POST") &&
+      requestFieldOnWire(reply.evidence, "client_id") === clientId &&
+      noSeparateClientAuthentication(reply),
     "A matching HTTP capture from the configured recovery token endpoint for the requesting client"
   );
   const capture = need(reply, "A recovery token response");
@@ -387,9 +416,15 @@ export async function capturedRecovery(
   const [detail] = details;
   const ids = detail?.grant_ids;
   const token = need(
-    capture.status === 200 && details.length === 1 && detail?.type === LIFECYCLE_RECOVERY &&
-      Array.isArray(ids) && ids.length === grantIds.length && grantIds.every((id) => ids.includes(id)) &&
-      typeof response.access_token === "string" && response.access_token && response.refresh_token === undefined &&
+    capture.status === 200 &&
+      details.length === 1 &&
+      detail?.type === LIFECYCLE_RECOVERY &&
+      Array.isArray(ids) &&
+      ids.length === grantIds.length &&
+      grantIds.every((id) => ids.includes(id)) &&
+      typeof response.access_token === "string" &&
+      response.access_token &&
+      response.refresh_token === undefined &&
       response.access_token,
     "A captured lifecycle-only token issued for exactly the approved grant set"
   );

@@ -305,6 +305,7 @@ export interface ClientFixture {
 }
 
 export interface ClientFixtureOptions extends ClientFixtureAuthorizationOptions {
+  readonly alternateResourceContract?: () => import("./client-resources.ts").FixtureAlternateContract | undefined;
   readonly blobs?: readonly ClientFixtureBlob[];
   readonly directReadHistory?: DirectReadHistory;
   readonly ownerHistoryToken?: string;
@@ -1282,12 +1283,20 @@ async function startFixture(
       return;
     }
 
-    if (!(legacyToken || selectResourceVersion(captured.headers["pdpp-version"], response))) {
+    const alternate = options.alternateResourceContract?.();
+    if (!(legacyToken || selectResourceVersion(captured.headers["pdpp-version"], response, alternate))) {
       return;
     }
     if ((path.kind !== "records" && path.kind !== "record") || !(legacyToken || scriptedReads)) {
       if (active.grant) {
-        resources.serve(url, path, active.grant, response);
+        const version = response.getHeader("PDPP-Version");
+        resources.serve(
+          url,
+          path,
+          active.grant,
+          response,
+          !alternate?.shareContinuations && typeof version === "string" ? version : "0.1"
+        );
       } else {
         resourceError(response, 403, "grant_stream_not_allowed");
       }

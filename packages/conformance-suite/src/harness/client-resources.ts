@@ -75,12 +75,24 @@ export function resourceJson(response: ServerResponse, status: number, body: unk
   response.end(JSON.stringify(body));
 }
 
-export function selectResourceVersion(value: string | undefined, response: ServerResponse): boolean {
-  if (value === undefined || value === "0.1") {
-    response.setHeader("PDPP-Version", "0.1");
+/** The disposable peer can enable another compatible contract without retiring Core 0.1. */
+export interface FixtureAlternateContract {
+  readonly id: string;
+  readonly selectWhenAbsent: boolean;
+  readonly shareContinuations: boolean;
+}
+
+export function selectResourceVersion(
+  value: string | undefined,
+  response: ServerResponse,
+  alternate?: FixtureAlternateContract
+): boolean {
+  const selected = value ?? (alternate?.selectWhenAbsent ? alternate.id : "0.1");
+  if (selected === "0.1" || selected === alternate?.id) {
+    response.setHeader("PDPP-Version", selected);
     return true;
   }
-  const valid = HTTP_TOKEN.test(value);
+  const valid = value !== undefined && HTTP_TOKEN.test(value);
   resourceError(response, 400, valid ? "unsupported_version" : "invalid_request", "PDPP-Version");
   return false;
 }
@@ -351,7 +363,8 @@ export function createFixtureResources(
     stream: FixtureStreamGrant,
     fields: readonly string[],
     rows: readonly ClientFixtureRecord[],
-    response: ServerResponse
+    response: ServerResponse,
+    contract: string
   ) {
     const { searchParams: query } = url;
     const askedLimit = query.get("limit") ?? "25";
@@ -364,7 +377,7 @@ export function createFixtureResources(
     const direction = order === "asc" ? 1 : -1;
     const since = query.get("changes_since");
     const cursor = query.get("cursor");
-    const context = JSON.stringify([grant.grant_id, stream.name, [...fields].sort(compareCodePoints), order, "0.1"]);
+    const context = JSON.stringify([grant.grant_id, stream.name, [...fields].sort(compareCodePoints), order, contract]);
     const pageContext = JSON.stringify([context, since]);
     const page = cursor === null ? undefined : pages.get(cursor);
     const prior = since === null || since === "beginning" ? undefined : changes.get(since);
@@ -451,7 +464,8 @@ export function createFixtureResources(
     path: ResourcePath & { name: string },
     grant: FixtureGrant,
     stream: FixtureStreamGrant,
-    response: ServerResponse
+    response: ServerResponse,
+    contract: string
   ) {
     if (path.kind === "stream") {
       resourceJson(response, 200, {
@@ -496,7 +510,7 @@ export function createFixtureResources(
       return;
     }
     const fields = requested ? [...new Set([...stream.required_fields, ...requested])] : stream.fields;
-    servePage(url, grant, stream, fields, rows, response);
+    servePage(url, grant, stream, fields, rows, response, contract);
   }
 
   function serve(
@@ -504,6 +518,7 @@ export function createFixtureResources(
     path: ResourcePath,
     grant: FixtureGrant,
     response: ServerResponse,
+    contract = "0.1",
     redirectBlob?: (blob: ClientFixtureBlob) => string
   ) {
     if (path.kind === "blob") {
@@ -532,7 +547,7 @@ export function createFixtureResources(
       resourceError(response, 403, "grant_stream_not_allowed");
       return;
     }
-    serveStream(url, path, grant, selected, response);
+    serveStream(url, path, grant, selected, response, contract);
   }
 
   return {

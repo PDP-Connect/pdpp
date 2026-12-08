@@ -22,7 +22,13 @@ export interface OwnerLifecycleCapture {
   readonly endpoints: Readonly<
     Partial<
       Record<
-        "inventory" | "instruction" | "issuance" | "introspection" | "securityEnd" | "read" | Exclude<OwnerHistoryView, "ending">,
+        | "inventory"
+        | "instruction"
+        | "issuance"
+        | "introspection"
+        | "securityEnd"
+        | "read"
+        | Exclude<OwnerHistoryView, "ending">,
         string
       >
     >
@@ -88,12 +94,12 @@ export interface DirectHistoryDecision {
 }
 
 export interface OwnerDirectReadHistory {
+  /** Mechanism and declared paths captured from the deployment's durability statement. */
+  durability?: () => Promise<PdppResponse>;
   /** Bound HTTP surfaces for the enforcement inventory, durable ledger, and actual decision trace. */
   readonly endpoints: Readonly<Record<"inventory" | "ledger" | "trace", string> & { durability?: string }>;
   /** Target-owned inventory: { paths: [{ id, kind, endpoint }] }. */
   inventory: () => Promise<PdppResponse>;
-  /** Mechanism and declared paths captured from the deployment's durability statement. */
-  durability?: () => Promise<PdppResponse>;
   /** Captured authority ledger, with acknowledged grant bindings and monotonically ordered positions. */
   ledger: () => Promise<PdppResponse>;
   /** Make the independent currency witness unreachable while leaving the read store available. */
@@ -115,15 +121,14 @@ export interface OwnerDirectReadHistory {
 }
 
 export interface OwnerLifecycleHistory {
+  /** Leave absent if the suite cannot capture and bind the deployed surface. */
+  readonly captures?: OwnerLifecycleCapture;
   /** Two separately registered clients at this issuer, both available through ordinary issue(). */
   readonly clients?: readonly [string, string];
   /** Exercise the issuer's lifecycle-only compromise control on an issued credential. */
   disableLifecycle?: (token: string) => Promise<void>;
   /** Enable a disposable lifecycle query quota and exercise its actual HTTP 429 responses. */
   enableQueryLimit?: () => Promise<void>;
-
-  /** Leave absent if the suite cannot capture and bind the deployed surface. */
-  readonly captures?: OwnerLifecycleCapture;
   /** Every reachable owner-ending surface for the fixture scope. */
   readonly endingSurfaces: readonly OwnerEndingSurface[];
   /** Exercise a real failed instruction write at the storage boundary before acknowledgement. */

@@ -917,7 +917,7 @@ export function createFixtureGrants(
     if (ownerFault("read-with-lifecycle-recovery")) {
       const recovery = credentials.get(digest(token));
       const state = recovery?.kind === "recovery" ? recovery.grants[0] : undefined;
-      if (state) {
+      if (state && readState(state, clock()).read_state === "active") {
         return { grant: state.grant };
       }
     }

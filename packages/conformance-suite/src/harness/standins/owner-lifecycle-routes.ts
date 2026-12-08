@@ -189,7 +189,13 @@ export function ownerLifecycleRoutes(
       oauthJson(response, 200, introspect(String(object(body)?.token)));
     } else if (method === "GET" && route === "direct-read-paths" && direct) {
       oauthJson(response, 200, {
-        paths: [{ id: "ordinary-record", kind: "ordinary", endpoint: new URL("/v1/streams/fixture_stream/records", url).href }],
+        paths: [
+          {
+            id: "ordinary-record",
+            kind: "ordinary",
+            endpoint: new URL("/v1/streams/fixture_stream/records", url).href,
+          },
+        ],
       });
     } else if (method === "GET" && route === "direct-read-trace" && direct) {
       const trace = direct.trace(url.searchParams.get("request_id") ?? "");

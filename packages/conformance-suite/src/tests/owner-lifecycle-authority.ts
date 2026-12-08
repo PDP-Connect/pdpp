@@ -30,10 +30,7 @@ async function registeredClientGrants(fixture: OwnerHistoryFixture) {
     need(issuedArtifact(fixture, b), "A captured OAuth issue for the second grant and client"),
   ];
   need(
-    a.clientId === first &&
-      b.clientId === second &&
-      a.accessToken !== b.accessToken &&
-      a.grantId !== b.grantId,
+    a.clientId === first && b.clientId === second && a.accessToken !== b.accessToken && a.grantId !== b.grantId,
     "Separate captured OAuth grants and issued client bindings for both lifecycle clients"
   );
   return { a, b, issuance: issuance.map(({ reply }) => reply) };
@@ -137,7 +134,13 @@ const queryQuota = ownerCase(
       "7.21-21b": observed(
         admitted.every(([reply, grant]) => status(reply, grant.grantId, "active", "permitted")),
         "After an observed HTTP 429, each client can still query its other grants within the retry interval and can query each grant again in the next interval",
-        [...issuance, ...otherIssues.map(({ reply }) => reply), aLimited, bLimited, ...admitted.map(([reply]) => reply)],
+        [
+          ...issuance,
+          ...otherIssues.map(({ reply }) => reply),
+          aLimited,
+          bLimited,
+          ...admitted.map(([reply]) => reply),
+        ],
         admitted.every(([reply]) => reply.status === 429 || decodedAnswer(reply))
       ),
     };

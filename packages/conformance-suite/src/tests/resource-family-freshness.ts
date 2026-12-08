@@ -40,12 +40,12 @@ interface Listed extends Carried {
 }
 
 /** The unix seconds of an RFC 3339 instant, or undefined when the value is not one. */
-function secondsOf(value: unknown): number | undefined {
+export function secondsOf(value: unknown): number | undefined {
   const parsed = typeof value === "string" ? parseRfc3339Instant(value) : undefined;
   return parsed === undefined ? undefined : parsed.unixMillis / 1000;
 }
 
-function carriesFailureTime(value: unknown, failureContext = false): boolean {
+export function carriesFailureTime(value: unknown, failureContext = false): boolean {
   if (Array.isArray(value)) {
     return value.some((entry) => carriesFailureTime(entry, failureContext));
   }
@@ -61,7 +61,7 @@ function carriesFailureTime(value: unknown, failureContext = false): boolean {
   });
 }
 
-function usesUtcBoundary(value: unknown, granularity: number): boolean {
+export function usesUtcBoundary(value: unknown, granularity: number): boolean {
   if (typeof value !== "string" || !UTC.test(value)) {
     return false;
   }

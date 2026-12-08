@@ -277,8 +277,10 @@ for (const fault of [undefined, "accept-late-held-answer-for-record", "accept-la
     const decisions = await runSeparated(fixture, [...SEPARATED_RESOURCE_CASES, scenario]);
     const result = resultFor(decisions, "D1a-7");
     assert.equal(result.outcome, fault ? "fail" : "pass", JSON.stringify(result));
-    assert.deepEqual(decisions.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId),
-      fault ? [result.caseId] : []);
+    assert.deepEqual(
+      decisions.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId),
+      fault ? [result.caseId] : []
+    );
     if (!fault) {
       const { openSeparatedResources: _open, ...absent } = fixture;
       const [missing] = await runFamilyAssertions(scenario, { families: { resources: absent } });
@@ -360,4 +362,36 @@ test("an owner comparison needs a seeded body outside the granted required field
   const verdict = resultFor(replies, "8.L1958a");
   assert.equal(verdict.outcome, "not-verified");
   assert.ok(verdict.missingInput.includes("body outside the sampled client grant"));
+});
+
+test("the held-answer case requires a captured revocation of the tested grant", async (t) => {
+  const fixture = await startResourceStandIn();
+  t.after(fixture.close);
+  const open = fixture.openSeparatedResources;
+  const scenario = FAMILY_CASES.resources?.find(({ requirements }) => requirements.some(({ id }) => id === "D1a-7"));
+  assert.ok(open && scenario);
+  const { streams, instances } = fixture.fixture.cast;
+  const stream = fixture.fixture.streams.find(({ name }) => name === streams.primary);
+  const [result] = await runFamilyAssertions(scenario, {
+    families: {
+      resources: {
+        ...fixture,
+        openSeparatedResources: async () => {
+          const facet = await open();
+          const revoke = facet.revokeWithReceipt;
+          assert.ok(revoke);
+          const other = await fixture.grant([
+            {
+              name: streams.primary,
+              fields: [...new Set([...(stream?.requiredFields ?? []), "id", "title"])],
+              instanceIds: [instances.first],
+            },
+          ]);
+          return { ...facet, revokeWithReceipt: () => revoke(other) };
+        },
+      },
+    },
+  });
+  assert.equal(result?.outcome, "not-verified");
+  assert.ok(result.missingInput.includes("tested grant's successful revocation"));
 });

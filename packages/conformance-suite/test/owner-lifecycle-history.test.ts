@@ -109,10 +109,12 @@ const mutations: readonly {
   {
     fault: "arrival-as-receipt",
     fails: ["P9-2", "7-1748-1", "AS-42d", "AS-43b", "AS-43c", "C4-4", "D5-3", "D5-4", "D5-5", "D5-6"],
+    unverified: ["7.L1808-1"],
   },
   {
     fault: "infer-client-receipt",
     fails: ["P9-2", "7-1748-1", "AS-42d", "AS-43b", "AS-43c", "C4-4", "D5-3", "D5-4", "D5-6"],
+    unverified: ["7.L1808-1"],
   },
   { fault: "deadline-from-acceptance", fails: ["AS-43b", "D5-4", "D5-5"] },
   { fault: "deadline-from-first-return", fails: ["AS-43b", "D5-5"] },
@@ -319,7 +321,7 @@ test("an adapter cannot supply direct read currency by editing the captured trac
             ...direct,
             trace: async (id) => {
               const reply = await direct.trace(id);
-              return { ...reply, json: { ...reply.json as object, usedPositions: [101] } };
+              return { ...reply, json: { ...(reply.json as object), usedPositions: [101] } };
             },
           };
         },

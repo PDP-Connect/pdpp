@@ -120,7 +120,7 @@ export function separatedClientReads(
         reader = createFixtureResources(base, sources(), stored, blobs);
         readers.set(key, reader);
       }
-      reader.serve(url, path, grant, response, redirectBlob);
+      reader.serve(url, path, grant, response, version, redirectBlob);
     },
   };
 }
