@@ -331,7 +331,7 @@ for (const { role, full, partial } of SERVER_ROWS) {
   });
 }
 
-test("server legacy links and family cases leave 173 authorization-server and 191 resource-server records as suite gaps", () => {
+test("server legacy links and family cases leave 140 authorization-server and 191 resource-server records as suite gaps", () => {
   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
@@ -341,9 +341,12 @@ test("server legacy links and family cases leave 173 authorization-server and 19
   // can close the same record, so the count is not the sum of the groups' own drops: the number below is read from
   // buildAssessmentPlan after every group is merged. The resource-access group (round 3) closed sixteen resource-server
   // records (metadata, challenge, owner and client stream metadata, the grant-enforcement and error clauses) and took
-  // the resource-server count to 224; the authorization-server count is unchanged.
+  // the resource-server count to 224; the authorization-server count is unchanged. The lifecycle group (round 3) took
+  // the authorization server to 173. The tokens group (round 3: per-record verdicts for single-use windows, expiration,
+  // code replay and introspection members) then took it to 140, read from buildAssessmentPlan with both groups merged;
+  // the resource-server count is unchanged at 191.
   const gaps = (role: "authorization-server" | "resource-server") =>
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
-  assert.equal(gaps("authorization-server"), 173);
+  assert.equal(gaps("authorization-server"), 140);
   assert.equal(gaps("resource-server"), 191);
 });
