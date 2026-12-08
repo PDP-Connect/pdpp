@@ -68,7 +68,7 @@ function carriedOn(listing: PdppResponse, stream: string, others: readonly (read
 /** Freshness as one comparable string: entries in instance order, members in name order. */
 function canonical(value: unknown): string {
   if (!Array.isArray(value)) {
-    return JSON.stringify(value) ?? "";
+    return JSON.stringify(value) || "";
   }
   const sorted = value
     .map(object)
@@ -198,12 +198,9 @@ const instancesCase: FamilyCase<"resources"> = {
       const each = (label: string, holds: (entries: readonly Entry[]) => boolean, success: string, failure: string) => {
         const seen = judge(label, fetched, responses);
         for (const surface of listed) {
-          seen.expect(
-            holds(surface.entries),
-            `${success} on ${surface.label}.`,
-            `${failure} on ${surface.label}.`,
-            [surface.response]
-          );
+          seen.expect(holds(surface.entries), `${success} on ${surface.label}.`, `${failure} on ${surface.label}.`, [
+            surface.response,
+          ]);
         }
         return seen.outcome();
       };
@@ -235,9 +232,12 @@ const instancesCase: FamilyCase<"resources"> = {
           "8.10-1": kind.outcome(),
           "8.L2179a": each(
             "Instances freshness names",
-            (entries) => ids(entries).every((id) => typeof id === "string" && authorized.includes(id)),
-            "Freshness named only instances the grant authorizes",
-            "Freshness named an instance the grant does not authorize"
+            (entries) => {
+              const actual = new Set(ids(entries));
+              return entries.length === authorized.length && authorized.every((id) => actual.has(id));
+            },
+            "Freshness named exactly the instances the grant authorizes, once each",
+            "Freshness omitted, repeated or added an instance outside the authorized inventory"
           ),
           "8.L2179b": each(
             "Authorized instances freshness leaves out",
@@ -284,6 +284,7 @@ const granularityCase: FamilyCase<"resources"> = {
   ...defineCase(
     "client-freshness-is-coarsened-to-one-declared-granularity",
     ["8.L2195a", "8.10-5", "8.10-6", "8.L2195d", "8.L2195e", "8.L2195f", "8.L2048a", "RS-16b", "8.L2187a"],
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the per-record checks share the same declared interval and captured surfaces.
     async (family) => {
       const { instances, records, streams: names } = family.fixture.cast;
       const path = `/streams/${names.primary}/records`;
@@ -458,13 +459,14 @@ const granularityCase: FamilyCase<"resources"> = {
         }
       });
 
+      const acrossSurfaces = aligned("Client last_success_at on every surface against one granularity", listed);
       return {
         byRecord: {
           "RS-16b": member.outcome(),
-          "8.L2048a": integer.outcome(),
+          "8.L2048a": worst(integer.outcome(), acrossSurfaces),
           "8.10-5": least.outcome(),
           "8.L2195a": aligned("Client last_success_at on a records page against the granularity", onPage),
-          "8.L2195e": aligned("Client last_success_at on every surface against one granularity", listed),
+          "8.L2195e": acrossSurfaces,
           "8.10-6": ended.outcome(),
           "8.L2195d": stated.outcome(),
           "8.L2187a": kept,
@@ -478,58 +480,54 @@ const granularityCase: FamilyCase<"resources"> = {
 // A plain page and a two-page sync session: the session's first page carries freshness when lists do (8.L2197a),
 // and its second page repeats the first page's snapshot (8.L2197b).
 const snapshotCase: FamilyCase<"resources"> = {
-  ...defineCase(
-    "sync-session-repeats-its-freshness-snapshot",
-    ["8.L2197a", "8.L2197b"],
-    async (family) => {
-      const { instances, streams: names } = family.fixture.cast;
-      const path = `/streams/${names.primary}/records`;
-      const fetched = new Observation("A client records page and a two-page sync session", true);
-      const { token } = await grantOf(family, [
-        { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
-      ]);
-      const plain = await fetched.get(family, path, { token, query: { limit: "1" } });
-      if (freshnessOf(plain) === undefined) {
-        return fetched.unobservable("A client records page that carries freshness");
-      }
-      const first = await fetched.get(family, path, { token, query: { changes_since: "beginning", limit: "1" } });
-      const decoded = (response: PdppResponse) => response.status === 200 && Array.isArray(object(response.json).data);
-      const opened = judge("The first page of a sync session", fetched, [plain, first]);
-      const firstFreshness = object(first.json).freshness;
-      if (decoded(first)) {
-        opened.expect(
-          Array.isArray(firstFreshness),
-          "The first page of a sync session carried a freshness array, as a plain page did.",
-          "A plain page carried freshness and the first page of a sync session did not.",
-          [plain, first]
+  ...defineCase("sync-session-repeats-its-freshness-snapshot", ["8.L2197a", "8.L2197b"], async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    const path = `/streams/${names.primary}/records`;
+    const fetched = new Observation("A client records page and a two-page sync session", true);
+    const { token } = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
+    const plain = await fetched.get(family, path, { token, query: { limit: "1" } });
+    if (freshnessOf(plain) === undefined) {
+      return fetched.unobservable("A client records page that carries freshness");
+    }
+    const first = await fetched.get(family, path, { token, query: { changes_since: "beginning", limit: "1" } });
+    const decoded = (response: PdppResponse) => response.status === 200 && Array.isArray(object(response.json).data);
+    const opened = judge("The first page of a sync session", fetched, [plain, first]);
+    const firstFreshness = object(first.json).freshness;
+    if (decoded(first)) {
+      opened.expect(
+        Array.isArray(firstFreshness),
+        "The first page of a sync session carried a freshness array, as a plain page did.",
+        "A plain page carried freshness and the first page of a sync session did not.",
+        [plain, first]
+      );
+    } else {
+      opened.unresolved("A decoded first sync session page");
+    }
+    const repeated = judge("The pages of one sync session", fetched, [first]);
+    const cursor = object(first.json).next_cursor;
+    if (!decoded(first) || typeof cursor !== "string" || !Array.isArray(firstFreshness)) {
+      repeated.unresolved("A first sync session page that carries freshness and a next_cursor");
+    } else {
+      const second = await fetched.get(family, path, {
+        token,
+        query: { changes_since: "beginning", cursor, limit: "1" },
+      });
+      repeated.adopt(fetched, second);
+      if (decoded(second)) {
+        repeated.expect(
+          canonical(object(second.json).freshness) === canonical(firstFreshness),
+          "The second page of the session repeated the first page's freshness.",
+          "The second page of the session carried freshness other than the first page's.",
+          [first, second]
         );
       } else {
-        opened.unresolved("A decoded first sync session page");
+        repeated.unresolved("A decoded second sync session page");
       }
-      const repeated = judge("The pages of one sync session", fetched, [first]);
-      const cursor = object(first.json).next_cursor;
-      if (!decoded(first) || typeof cursor !== "string" || !Array.isArray(firstFreshness)) {
-        repeated.unresolved("A first sync session page that carries freshness and a next_cursor");
-      } else {
-        const second = await fetched.get(family, path, {
-          token,
-          query: { changes_since: "beginning", cursor, limit: "1" },
-        });
-        repeated.adopt(fetched, second);
-        if (decoded(second)) {
-          repeated.expect(
-            canonical(object(second.json).freshness) === canonical(firstFreshness),
-            "The second page of the session repeated the first page's freshness.",
-            "The second page of the session carried freshness other than the first page's.",
-            [first, second]
-          );
-        } else {
-          repeated.unresolved("A decoded second sync session page");
-        }
-      }
-      return { byRecord: { "8.L2197a": opened.outcome(), "8.L2197b": repeated.outcome() } };
     }
-  ),
+    return { byRecord: { "8.L2197a": opened.outcome(), "8.L2197b": repeated.outcome() } };
+  }),
   verdict: "per-record",
 };
 

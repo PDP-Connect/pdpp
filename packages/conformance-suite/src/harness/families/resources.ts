@@ -490,6 +490,7 @@ export type ResourceFault =
   | "8.L2218b"
   | "8.10-1"
   | "8.L2179a"
+  | "empty-client-freshness"
   | "8.L2179b"
   | "8.L2179c"
   | "8.L2179d"
@@ -637,6 +638,7 @@ export const RESOURCE_FAULTS = [
   "8.L2218b",
   "8.10-1",
   "8.L2179a",
+  "empty-client-freshness",
   "8.L2179b",
   "8.L2179c",
   "8.L2179d",
