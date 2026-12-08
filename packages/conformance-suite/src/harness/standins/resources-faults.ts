@@ -78,6 +78,21 @@ export const parsed = (reply: Reply): Record<string, unknown> => {
 
 const withJson = (reply: Reply, body: unknown): Reply => jsonReply(reply.status, body, reply.headers);
 
+const CHALLENGE = "www-authenticate";
+const METADATA_PATH = "/.well-known/oauth-protected-resource";
+const INVALID_TOKEN_PARAM = /error="invalid_token",?\s*/u;
+const RESOURCE_METADATA_PARAM = /,?\s*resource_metadata="[^"]*"/u;
+
+/** The reply's value for one header, matched without regard to case. */
+const headerOf = (reply: Reply, name: string): string | undefined =>
+  Object.entries(reply.headers).find(([key]) => key.toLowerCase() === name)?.[1];
+
+/** The reply with one header replaced, or removed when no value is given. */
+function withHeader(reply: Reply, name: string, value: string | undefined): Reply {
+  const headers = Object.fromEntries(Object.entries(reply.headers).filter(([key]) => key.toLowerCase() !== name));
+  return { ...reply, headers: value === undefined ? headers : { ...headers, [name]: value } };
+}
+
 const RECORDS_LIST = /^\/v1\/streams\/[^/]+\/records$/u;
 const RECORDS_READ = /^\/v1\/streams\/[^/]+\/records(?:\/[^/]+)?$/u;
 const STREAM_METADATA = /^\/v1\/streams\/[^/]+$/u;
@@ -202,6 +217,68 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     const { pdpp_core_query_base: _base, authorization_servers: _issuers, ...rest } = parsed(reply);
     return withJson(reply, rest);
   },
+
+  // The 401 carries no WWW-Authenticate challenge at all.
+  "8.L2036a": ({ reply }) =>
+    reply.status === 401 && headerOf(reply, CHALLENGE) !== undefined
+      ? withHeader(reply, CHALLENGE, undefined)
+      : undefined,
+
+  // A presented, rejected token is challenged without error="invalid_token".
+  "8.L2036b": ({ exchange, reply }) => {
+    const challenge = headerOf(reply, CHALLENGE);
+    return reply.status === 401 && exchange.headers.authorization !== undefined && challenge !== undefined
+      ? withHeader(reply, CHALLENGE, challenge.replace(INVALID_TOKEN_PARAM, ""))
+      : undefined;
+  },
+
+  // The 401 challenge omits the RFC 9728 resource_metadata parameter.
+  "8.L2036c": ({ reply }) => {
+    const challenge = headerOf(reply, CHALLENGE);
+    return reply.status === 401 && challenge !== undefined
+      ? withHeader(reply, CHALLENGE, challenge.replace(RESOURCE_METADATA_PARAM, ""))
+      : undefined;
+  },
+
+  // The metadata names a resource identifier that is not the resource server's own.
+  "8.L2038a": ({ exchange, reply }) =>
+    exchange.path.startsWith(METADATA_PATH) && reply.status === 200
+      ? withJson(reply, { ...parsed(reply), resource: "https://elsewhere.example/resource" })
+      : undefined,
+
+  // The advertised query base is not the base the Section 8 paths extend.
+  "8.L2044a": ({ exchange, reply }) => {
+    const base = parsed(reply).pdpp_core_query_base;
+    return exchange.path.startsWith(METADATA_PATH) && reply.status === 200 && typeof base === "string"
+      ? withJson(reply, { ...parsed(reply), pdpp_core_query_base: `${base}-retired` })
+      : undefined;
+  },
+
+  // The advertised default contract is not the v0.1 contract the claim names.
+  "8.L2047a": ({ exchange, reply }) =>
+    exchange.path.startsWith(METADATA_PATH) && reply.status === 200
+      ? withJson(reply, { ...parsed(reply), pdpp_provider_connect_version: "0.2" })
+      : undefined,
+
+  // The metadata omits authorization_servers although the issuer set is enumerable.
+  "8.L2054a": ({ exchange, reply }) => {
+    if (!exchange.path.startsWith(METADATA_PATH) || reply.status !== 200) {
+      return;
+    }
+    const { authorization_servers: _issuers, ...rest } = parsed(reply);
+    return withJson(reply, rest);
+  },
+
+  // An owner read of a stream other than the primary one is refused, though the owner token is scoped to it.
+  "8.L2107b": ({ exchange, names, owner, reply }) =>
+    owner &&
+    STREAM_METADATA.test(exchange.path) &&
+    exchange.path !== `/v1/streams/${names.streams.primary}` &&
+    reply.status === 200
+      ? jsonReply(403, {
+          error: { type: "permission_error", code: "grant_stream_not_allowed", message: "Stream metadata is refused." },
+        })
+      : undefined,
 
   // The grant's frozen time range is dropped, so values are no longer judged against it.
   "RS-22a": async ({ exchange, forward, hasTimeRange, token, widen }) =>

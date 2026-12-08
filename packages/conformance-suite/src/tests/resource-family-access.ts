@@ -168,7 +168,9 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1", "8.L20
   return seen.outcome();
 });
 
-const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], async (family) => {
+const ENFORCEMENT_RECORDS = ["RS-2a", "8.L1959b", "8.L1962a"] as const;
+
+const enforcement = defineCase("grant-constraints-bound-every-read", ENFORCEMENT_RECORDS, async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Grant enforcement on client reads", true);
   const narrow = await grantOf(family, [
@@ -309,7 +311,7 @@ const predicate = defineCase(
   }
 );
 
-const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
+const errors = defineCase("structured-errors", ["RS-6", "8.L1963a"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Errors from client reads", true);
   const { token } = await grantOf(family, [
@@ -445,7 +447,7 @@ const unknownParameters = defineCase(
   }
 );
 
-const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], async (family) => {
+const versioning = defineCase("version-selection-and-rejection", ["RS-11a", "8.L2047a"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
   const seen = new Observation("PDPP-Version on client reads", true);
   const { token } = await grantOf(family, [
@@ -515,7 +517,7 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
 
 const clientMetadata = defineCase(
   "client-stream-metadata-is-a-grant-projection",
-  ["RS-15a", "8.L2110b", "8.L2110d", "RS-15b", "RS-15c"],
+  ["RS-15a", "8.L2110a", "8.L2110b", "8.L2110c", "8.L2110d", "8.L2110f", "8.L2110g", "RS-15b", "RS-15c"],
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const seen = new Observation("Stream metadata read with a client token", true);
@@ -553,31 +555,44 @@ const clientMetadata = defineCase(
 );
 
 // The owner reads the whole stream: every declared field, and the query, view and relationship capabilities it holds.
-const ownerMetadata = defineCase("owner-stream-metadata-is-whole", ["RS-14", "8.L2109a"], async (family) => {
-  const { streams: names } = family.fixture.cast;
-  const seen = new Observation("Stream metadata read with the owner token", true);
-  const owner = input(family.ownerToken, "Owner token for the store");
-  const declared = input(
-    family.fixture.streams.find(({ name }) => name === names.primary)?.fields,
-    "The declared fields of the primary stream"
-  );
-  const response = await seen.get(family, `/streams/${names.primary}`, { token: owner });
-  const body = object(response.json);
-  seen.expectResponse(
-    response,
-    response.status === 200 &&
-      body.object === "stream_metadata" &&
-      sameSet(keys(object(body.schema).properties), declared) &&
-      typeof body.query === "object" &&
-      body.query !== null &&
-      Array.isArray(body.views) &&
-      Array.isArray(body.relationships),
-    "Owner stream metadata listed every declared field with its query, view and relationship capabilities.",
-    `Owner stream metadata returned ${response.status} without every declared field, or without its query, view and relationship capabilities.`,
-    "A protocol decision for the owner metadata resource-server reply"
-  );
-  return seen.outcome();
-});
+const ownerMetadata = defineCase(
+  "owner-stream-metadata-is-whole",
+  ["RS-14", "8.L2109a", "8.L2107b"],
+  async (family) => {
+    const { streams: names } = family.fixture.cast;
+    const seen = new Observation("Stream metadata read with the owner token", true);
+    const owner = input(family.ownerToken, "Owner token for the store");
+    const declared = input(
+      family.fixture.streams.find(({ name }) => name === names.primary)?.fields,
+      "The declared fields of the primary stream"
+    );
+    const response = await seen.get(family, `/streams/${names.primary}`, { token: owner });
+    const body = object(response.json);
+    seen.expectResponse(
+      response,
+      response.status === 200 &&
+        body.object === "stream_metadata" &&
+        sameSet(keys(object(body.schema).properties), declared) &&
+        typeof body.query === "object" &&
+        body.query !== null &&
+        Array.isArray(body.views) &&
+        Array.isArray(body.relationships),
+      "Owner stream metadata listed every declared field with its query, view and relationship capabilities.",
+      `Owner stream metadata returned ${response.status} without every declared field, or without its query, view and relationship capabilities.`,
+      "A protocol decision for the owner metadata resource-server reply"
+    );
+    // The owner token is scoped to the whole store, so a second stream of the store is readable too.
+    const related = await seen.get(family, `/streams/${names.related}`, { token: owner });
+    seen.expectResponse(
+      related,
+      related.status === 200 && object(related.json).object === "stream_metadata",
+      "Owner stream metadata read the related stream of the store.",
+      `Owner stream metadata for the related stream returned ${related.status}.`,
+      "A protocol decision for the related owner metadata resource-server reply"
+    );
+    return seen.outcome();
+  }
+);
 
 // A client grant reads metadata only for the streams it grants: a stream the grant leaves out is refused.
 const clientMetadataScope = defineCase("client-metadata-only-for-granted-streams", ["8.L2107a"], async (family) => {
@@ -606,77 +621,138 @@ export function protectedResourceMetadataUrl(resourceId: string): string {
   return new URL(`/.well-known/oauth-protected-resource${path}${resource.search}`, resource.origin).href;
 }
 
-const protectedMetadata = defineCase("protected-resource-metadata-and-challenge", ["RS-16a"], async (family) => {
-  const seen = new Observation("RFC 9728 metadata and unauthenticated request", true);
-  const metadataUrl = protectedResourceMetadataUrl(family.resource);
-  const metadata = await seen.raw(family, metadataUrl);
-  const document = object(metadata.json);
-  const challenged = await seen.raw(family, family.protectedUrl, { headers: { "PDPP-Version": "0.1" } });
-  const challenge = challenged.headers.get("www-authenticate") ?? "";
-  const required = [
-    "pdpp_core_query_base",
-    "pdpp_token_kinds_supported",
-    "pdpp_self_export_supported",
-    "pdpp_provider_connect_version",
-  ];
-  seen.expectResponse(
-    metadata,
-    metadata.status === 200 &&
-      document.resource === family.resource &&
-      required.every((key) => Object.hasOwn(document, key)),
-    "Metadata carried resource and the four required members.",
-    "Metadata omitted resource or a required pdpp_ member.",
-    "A protocol decision for the metadata resource-server reply"
-  );
-  seen.expectResponse(
-    challenged,
-    challenged.status === 401 &&
-      BEARER_WORD.test(challenge) &&
-      challenge.includes(`resource_metadata="${metadataUrl}"`),
-    "The 401 challenge named the metadata document.",
-    "The 401 challenge omitted Bearer or the resource_metadata parameter.",
-    "A protocol decision for the challenged resource-server reply"
-  );
-  return seen.outcome();
-});
-
-const metadataMembers = defineCase("metadata-names-issuer-and-query-base", ["RS-16a"], async (family) => {
-  const seen = new Observation("RFC 9728 metadata document", true);
-  const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource), {
-    headers: { "PDPP-Version": "9.9" },
-  });
-  const document = object(metadata.json);
-  if (
-    !(
+const protectedMetadata = defineCase(
+  "protected-resource-metadata-and-challenge",
+  ["RS-16a", "RS-16c", "8.L2036a", "8.L2036b", "8.L2036c", "8.L2038a"],
+  async (family) => {
+    const document = new Observation("RFC 9728 metadata document", true);
+    const unauthenticated = new Observation("Unauthenticated request for the protected resource", true);
+    const rejected = new Observation("Request presenting a rejected bearer token", true);
+    const identity = new Observation("RFC 9728 resource identifier", true);
+    const scheme = new Observation("RFC 6750 challenge scheme", true);
+    const pointer = new Observation("RFC 9728 challenge metadata pointer", true);
+    const metadataUrl = protectedResourceMetadataUrl(family.resource);
+    const metadata = await document.raw(family, metadataUrl);
+    const metadataBody = object(metadata.json);
+    const challenged = await unauthenticated.raw(family, family.protectedUrl, { headers: { "PDPP-Version": "0.1" } });
+    const challengeText = challenged.headers.get("www-authenticate") ?? "";
+    const required = [
+      "pdpp_core_query_base",
+      "pdpp_token_kinds_supported",
+      "pdpp_self_export_supported",
+      "pdpp_provider_connect_version",
+    ];
+    document.expectResponse(
+      metadata,
       metadata.status === 200 &&
-      metadata.json !== null &&
-      typeof metadata.json === "object" &&
-      !Array.isArray(metadata.json)
-    )
-  ) {
-    const decision = resourceDecision(metadata, () => false, "decoded protected-resource metadata");
-    seen.expectDecision(decision, "Decoded metadata.", "A decoded refusal rejected the metadata request.");
+        metadataBody.resource === family.resource &&
+        required.every((key) => Object.hasOwn(metadataBody, key)),
+      "Metadata carried resource and the four required members.",
+      "Metadata omitted resource or a required pdpp_ member.",
+      "A protocol decision for the metadata resource-server reply"
+    );
+    identity.adopt(document, metadata);
+    identity.expectResponse(
+      metadata,
+      metadata.status === 200 && metadataBody.resource === family.resource,
+      "The metadata named the resource server's own identifier.",
+      "The metadata named a resource identifier that is not the resource server's own.",
+      "A protocol decision for the metadata identifier reply"
+    );
+    scheme.adopt(unauthenticated, challenged);
+    scheme.expectResponse(
+      challenged,
+      challenged.status === 401 && BEARER_WORD.test(challengeText),
+      "The 401 challenge named the Bearer scheme.",
+      "The 401 challenge omitted the Bearer scheme.",
+      "A protocol decision for the challenged resource-server reply"
+    );
+    pointer.adopt(unauthenticated, challenged);
+    pointer.expectResponse(
+      challenged,
+      challenged.status === 401 && challengeText.includes(`resource_metadata="${metadataUrl}"`),
+      "The 401 challenge named the metadata document.",
+      "The 401 challenge omitted the resource_metadata parameter.",
+      "A protocol decision for the challenged resource-server reply"
+    );
+    // A token that was presented and rejected is named as invalid_token in the same challenge.
+    const refused = await rejected.raw(family, family.protectedUrl, {
+      headers: { "PDPP-Version": "0.1" },
+      token: "not-an-issued-token",
+    });
+    const refusedChallenge = refused.headers.get("www-authenticate") ?? "";
+    rejected.expectResponse(
+      refused,
+      refused.status === 401 && refusedChallenge.includes('error="invalid_token"'),
+      "A rejected token was challenged with error=invalid_token.",
+      "A rejected token's challenge omitted error=invalid_token.",
+      "A protocol decision for the rejected-token resource-server reply"
+    );
+    const challengeOutcome = joinOutcomes([scheme.outcome(), pointer.outcome()]);
+    return {
+      byRecord: {
+        "RS-16a": joinOutcomes([document.outcome(), challengeOutcome]),
+        "RS-16c": challengeOutcome,
+        "8.L2036a": scheme.outcome(),
+        "8.L2036b": rejected.outcome(),
+        "8.L2036c": pointer.outcome(),
+        "8.L2038a": identity.outcome(),
+      },
+    };
+  }
+);
+
+const metadataMembers = defineCase(
+  "metadata-names-issuer-and-query-base",
+  ["RS-16a", "8.L2044a", "8.L2054a"],
+  async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    const seen = new Observation("RFC 9728 metadata document", true);
+    const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource), {
+      headers: { "PDPP-Version": "9.9" },
+    });
+    const document = object(metadata.json);
+    if (
+      !(
+        metadata.status === 200 &&
+        metadata.json !== null &&
+        typeof metadata.json === "object" &&
+        !Array.isArray(metadata.json)
+      )
+    ) {
+      const decision = resourceDecision(metadata, () => false, "decoded protected-resource metadata");
+      seen.expectDecision(decision, "Decoded metadata.", "A decoded refusal rejected the metadata request.");
+      return seen.outcome();
+    }
+    seen.expect(
+      rows(document.authorization_servers).length > 0 &&
+        rows(document.authorization_servers).every((entry) => typeof entry === "string"),
+      "authorization_servers named the issuer.",
+      "Metadata omitted authorization_servers although the issuer set is enumerable.",
+      [metadata]
+    );
+    const base = typeof document.pdpp_core_query_base === "string" ? document.pdpp_core_query_base : "";
+    seen.expect(
+      URL.canParse(base) &&
+        Array.isArray(document.pdpp_token_kinds_supported) &&
+        typeof document.pdpp_self_export_supported === "boolean" &&
+        typeof document.pdpp_provider_connect_version === "string",
+      "The Core query base and the other members have their documented types.",
+      "A required pdpp_ member was missing or had the wrong type.",
+      [metadata]
+    );
+    // The Section 8 paths extend the advertised base: the stream list is served at base/streams.
+    const grant = await grantOf(family, [{ name: names.primary, fields: ["id"], instanceIds: [instances.first] }]);
+    const listing = URL.canParse(base) ? await seen.raw(family, `${base}/streams`, { token: grant.token }) : undefined;
+    seen.expect(
+      listing?.status === 200 && Array.isArray(object(listing.json).data),
+      "The advertised query base serves the stream list at its Section 8 path.",
+      "The advertised query base does not serve the stream list, so the Section 8 paths do not extend it.",
+      listing ? [listing] : []
+    );
     return seen.outcome();
   }
-  seen.expect(
-    rows(document.authorization_servers).length > 0 &&
-      rows(document.authorization_servers).every((entry) => typeof entry === "string"),
-    "authorization_servers named the issuer.",
-    "Metadata omitted authorization_servers although the issuer set is enumerable.",
-    [metadata]
-  );
-  const base = typeof document.pdpp_core_query_base === "string" ? document.pdpp_core_query_base : "";
-  seen.expect(
-    URL.canParse(base) &&
-      Array.isArray(document.pdpp_token_kinds_supported) &&
-      typeof document.pdpp_self_export_supported === "boolean" &&
-      typeof document.pdpp_provider_connect_version === "string",
-    "The Core query base and the other members have their documented types.",
-    "A required pdpp_ member was missing or had the wrong type.",
-    [metadata]
-  );
-  return seen.outcome();
-});
+);
 
 export const ACCESS_CASES: readonly FamilyCase<"resources">[] = [
   endpoints,

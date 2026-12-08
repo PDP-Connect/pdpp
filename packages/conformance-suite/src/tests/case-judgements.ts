@@ -168,7 +168,11 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "CL-30/O2-independent-tool-call-blocked": ALL,
   "CL-30/O5-independent-reuse-is-not-processor-use": ALL,
   // Resource cases.
+  "RS-2a/grant-constraints-bound-every-read": ALL,
+  "RS-6/structured-errors": ALL,
   "RS-2b/each-disclosure-under-one-grant": ALL,
+  "RS-11a/version-selection-and-rejection": ALL,
+  "RS-16a/metadata-names-issuer-and-query-base": ALL,
   "RS-22c/absent-or-invalid-time-excluded-everywhere": ALL,
   "RS-26a/withheld-members-are-absent": ALL,
   "RS-30c/required-fields-survive-narrowing": ALL,
@@ -198,6 +202,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "the probe shows a client filter on an undeclared field is refused with 400 invalid_request; a refusal made after a declaration check returns the same reply, so the order is not visible on the wire",
   },
   "RS-15a/client-stream-metadata-is-a-grant-projection": {
+    "8.L2110g":
+      "the clause that a source-declaration change after grant issuance is not visible here needs a declaration change between issuance and the read, and the family has no control for one; the probe reads the client metadata of an unchanged declaration",
     "RS-15b":
       "the probe shows the client metadata carries no query, view or relationship capability; the clause that no source-declaration change made after grant issuance reaches the metadata needs a declaration change between issuance and the read, and the family has no control for one",
     "RS-15c":
@@ -226,6 +232,8 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "RS-10/unknown-parameters-and-shapes-rejected",
   // One blob exchange decides the instance selector (8.15-1, 8.15-2) as separate observations.
   "RS-23e/blob-fetch-requires-instance-id",
+  // One challenge exchange decides the RFC 9728 pointer, scheme and rejected-token clauses as separate observations.
+  "RS-16a/protected-resource-metadata-and-challenge",
   // One blob exchange decides the readable-reference rule as separate refusals, not as one verdict.
   "RS-18a/blob-served-only-through-a-readable-reference",
 ]);
