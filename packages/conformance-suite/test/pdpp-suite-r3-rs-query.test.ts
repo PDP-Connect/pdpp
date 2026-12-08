@@ -20,12 +20,16 @@ const CLOSED: readonly { readonly record: string; readonly caseId: string; reado
   { record: "8.L2224a", caseId: "RS-10/unknown-parameters-and-shapes-rejected", fault: "8.L2224a" },
   { record: "8.L2225a", caseId: "RS-10/unknown-parameters-and-shapes-rejected", fault: "8.L2225a" },
   { record: "8.L2234b", caseId: "RS-5b/client-request-predicates-rejected", fault: "RS-5b" },
+  { record: "8.L2221a", caseId: "RS-5b/client-request-predicates-rejected", fault: "RS-5b" },
   { record: "8.L2223c", caseId: "8.L2223c/fields-are-top-level-names-only", fault: "8.L2223c" },
   { record: "RS-31b", caseId: "RS-31a/mixed-fields-request-refused-whole", fault: "RS-31b" },
   { record: "RS-22b", caseId: "RS-22c/absent-or-invalid-time-excluded-everywhere", fault: "RS-22b" },
   { record: "8.L2218a", caseId: "8.L2218a/default-page-and-clamped-limit", fault: "8.L2218a" },
   { record: "8.L2218b", caseId: "8.L2218a/default-page-and-clamped-limit", fault: "8.L2218b" },
   { record: "8.L2232c", caseId: "8.L2218a/default-page-and-clamped-limit", fault: "8.L2232c" },
+  { record: "7-1401-5", caseId: "RS-33a/list-order-follows-the-frozen-sort-field", fault: "RS-33a" },
+  { record: "RS-33b", caseId: "RS-33a/list-order-follows-the-frozen-sort-field", fault: "8.L2245b" },
+  { record: "7-1402-8", caseId: "RS-22a/time-bounds-follow-the-frozen-type", fault: "7-1402-8" },
 ];
 
 const caseOf = (caseId: string): FamilyCase<"resources"> => {
