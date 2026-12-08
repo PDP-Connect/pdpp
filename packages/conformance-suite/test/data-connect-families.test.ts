@@ -15,6 +15,7 @@ import { DataConnectFamilies, reviewTerms } from "../src/targets/data-connect-fa
 import { startAliasRelay } from "../src/targets/data-connect-relay.ts";
 import { withDataConnectFamilies } from "../src/targets/data-connect-target.ts";
 import { oauth, selection } from "../src/tests/authorization-family-support.ts";
+import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 const AS = "http://as.test";
@@ -332,6 +333,34 @@ test("the relay rewrites the resource metadata origin in WWW-Authenticate and pr
     assert.equal(response.headers.get("set-cookie"), "session=untouched; HttpOnly");
   } finally {
     await relay.stop();
+  }
+});
+
+test("resource probes cannot judge the other contract that DataConnect serves by default", async () => {
+  const product = fakeProduct();
+  const requestVersions: (string | null)[] = [];
+  const send: typeof fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    if (new URL(request.url).pathname === "/v1/streams/notes/records") {
+      const version = request.headers.get("PDPP-Version");
+      requestVersions.push(version);
+      return version === "0.1"
+        ? Response.json({ error: { code: "unsupported_version" } }, { status: 400 })
+        : Response.json({ data: [{ data: { title: "Legacy shape" } }] }, { headers: { "PDPP-Version": "2026-04-06" } });
+    }
+    return product.send(request);
+  };
+  const supply = new DataConnectFamilies(config(send));
+  try {
+    const families = await supply.start();
+    const sparseRead = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/required-fields-survive-narrowing"));
+    assert.ok(sparseRead);
+    const [result] = await runFamilyAssertions(sparseRead, { families });
+    assert.equal(result?.outcome, "not-verified");
+    assert.ok(result.blockedBy?.includes("RS-11/http-contract-confirmation-on-read"));
+    assert.deepEqual(requestVersions, ["0.1"]);
+  } finally {
+    await supply.stop();
   }
 });
 

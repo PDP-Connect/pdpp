@@ -6,7 +6,7 @@
 import type { ResourceStreamSelection, ResourcesFamily } from "../harness/families/resources.ts";
 import { describeResourceExchange } from "../harness/families/resources.ts";
 import type { PdppResponse, RequestOptions } from "../harness/http.ts";
-import { isNonDecision, request, resolveResponseLink } from "../harness/http.ts";
+import { isNonDecision, request, requestCore, resolveResponseLink } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { decodeWireDecision, recordDecodedFailure } from "../harness/verdict-policy.ts";
@@ -38,10 +38,15 @@ export class Observation {
   async get(
     family: ResourcesFamily,
     path: string,
-    options: RequestOptions & { readonly query?: Record<string, string | undefined> } = {}
+    options: RequestOptions & {
+      readonly observeVersion?: true;
+      readonly query?: Record<string, string | undefined>;
+    } = {}
   ): Promise<PdppResponse> {
-    const response = await request(family.queryBase, `${family.queryBase}${path}`, {
-      ...options,
+    const { observeVersion, ...requestOptions } = options;
+    const send = family.requireCoreVersion && !observeVersion ? requestCore : request;
+    const response = await send(family.queryBase, `${family.queryBase}${path}`, {
+      ...requestOptions,
       advertisedEvidenceQueryBase: family.queryBase,
     });
     if (!isNonDecision(response.status)) {

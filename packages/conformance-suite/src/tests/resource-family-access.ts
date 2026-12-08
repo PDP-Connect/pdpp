@@ -681,7 +681,7 @@ const versioning = defineCase(
     ]);
     const path = `/streams/${names.primary}/records`;
     const absentSeen = new Observation("PDPP-Version absent on a client read", true);
-    const absent = await absentSeen.get(family, path, { token, query: { limit: "1" } });
+    const absent = await absentSeen.get(family, path, { token, observeVersion: true, query: { limit: "1" } });
     absentSeen.expectResponse(
       absent,
       absent.status === 200 && absent.headers.get("pdpp-version") === "0.1",
@@ -693,6 +693,7 @@ const versioning = defineCase(
     const exactSeen = new Observation("PDPP-Version 0.1 on a client read", true);
     const exact = await exactSeen.get(family, path, {
       token,
+      observeVersion: true,
       headers: { "PDPP-Version": "0.1" },
       query: { limit: "1" },
     });
@@ -714,6 +715,7 @@ const versioning = defineCase(
       // biome-ignore lint/performance/noAwaitInLoops: each alias is one exchange, made in the probe order.
       const response = await aliasCode.get(family, path, {
         token,
+        observeVersion: true,
         headers: { "PDPP-Version": alias },
         query: { limit: "1" },
       });
@@ -756,6 +758,7 @@ const versioning = defineCase(
       // biome-ignore lint/performance/noAwaitInLoops: each malformed value is one exchange, made in the probe order.
       const response = await malformedSeen.get(family, path, {
         token,
+        observeVersion: true,
         headers: { "PDPP-Version": malformed },
         query: { limit: "1" },
       });
@@ -779,6 +782,7 @@ const versioning = defineCase(
     const main = new Observation("PDPP-Version on refused and metadata reads", true);
     const refused = await main.get(family, `/streams/${names.unrelated}`, {
       token,
+      observeVersion: true,
       headers: { "PDPP-Version": "0.1" },
     });
     main.expectResponse(

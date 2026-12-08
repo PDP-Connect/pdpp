@@ -625,6 +625,7 @@ export class DataConnectFamilies {
     const ownerBearer = await this.ownerToken(OPEN_OWNER).catch(() => undefined);
     const resources: ResourcesFamily = {
       kind: "resources",
+      requireCoreVersion: true,
       ...(ownerBearer ? { ownerToken: ownerBearer } : {}),
       limits: DATA_CONNECT_LIMITS,
       get fixture() {
