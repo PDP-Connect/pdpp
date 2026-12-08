@@ -3,6 +3,7 @@
 //
 // Sub-area 2: reads, projections, field disclosure, time bounds, instances and order.
 
+import { isDeepStrictEqual } from "node:util";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { SPARSE_LIST_PROBE_LIMIT } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -37,6 +38,7 @@ const sameSet = (a: readonly string[], b: readonly string[]) => {
   const [left, right] = [sorted(a), sorted(b)];
   return left.length === right.length && left.every((value, index) => value === right[index]);
 };
+const INVENTED_FIELD = /\bzzzzzz\b/gu;
 const keys = (value: unknown) => Object.keys(object(value));
 const ids = (response: PdppResponse) => dataOf(response).map((row) => String(row.id));
 
@@ -246,12 +248,8 @@ async function observeSyncHandles(family: ResourcesFamily, rows: Observation, to
     "A protocol decision for the first resource-server reply"
   );
   await observeLeg(tombstone, async () => {
-    if (typeof resume !== "string") {
-      tombstone.expect(
-        false,
-        "",
-        `The first sync page returned ${first.status} and carried no next_changes_since to resume from.`
-      );
+    if (first.status !== 200 || typeof resume !== "string" || resume.length === 0) {
+      tombstone.unresolved("A successful opening sync page with a terminal checkpoint before removal");
       return;
     }
     if (!write) {
@@ -397,6 +395,11 @@ const requiredFloor = defineCase(
   }
 );
 
+const noReturnedRecords = (response: PdppResponse): boolean => {
+  const { data } = object(response.json);
+  return data === undefined || (Array.isArray(data) && data.length === 0);
+};
+
 // One exchange, three observations: the whole-read refusal decides RS-31a, 8.L2223a and 4.7-16; the
 // error's `param` and its named fields decide 4.7-17a and 4.7-17b, and are judged on their own.
 const mixedFields: FamilyCase<"resources"> = {
@@ -422,7 +425,7 @@ const mixedFields: FamilyCase<"resources"> = {
       const named = [...new Set(fieldTokens.filter((field) => ["title", "body", "created_at"].includes(field)))];
       refusal.expectResponse(
         response,
-        response.status === 403 && error.code === "field_not_granted" && object(response.json).data === undefined,
+        matchesResourceError(response, "field_not_granted") && noReturnedRecords(response),
         "The whole read was refused as field_not_granted with no records.",
         "The mixed request did not yield 403 field_not_granted with no records.",
         "A protocol decision for the response resource-server reply"
@@ -460,17 +463,14 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
-  const shape = (response: PdppResponse, name: string) => {
-    const error = errorOf(response);
-    const { request_id: _id, ...rest } = error;
+  const shape = (response: PdppResponse) => {
+    const { error, ...body } = object(response.json);
+    const { request_id: _id, message, ...classification } = object(error);
+    // The required field name can change the byte length of an otherwise identical error.
     const headers = Object.fromEntries(
       [...response.headers].filter(([header]) => !["date", "request-id", "content-length"].includes(header))
     );
-    return JSON.stringify({
-      status: response.status,
-      headers,
-      error: { ...rest, message: String(rest.message ?? "").replaceAll(name, "<name>") },
-    });
+    return { status: response.status, headers, body: { ...body, error: classification }, message };
   };
   const existing = await seen.get(family, `/streams/${names.primary}/records`, {
     token,
@@ -481,21 +481,29 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
     query: { fields: "title,zzzzzz" },
   });
   const refused = (response: PdppResponse) =>
-    response.status === 403 &&
-    errorOf(response).code === "field_not_granted" &&
-    object(response.json).data === undefined;
-  seen.expect(
-    refused(existing) && refused(invented),
-    "Both requests were refused as field_not_granted with no records.",
-    `The refusals were ${existing.status} and ${invented.status}; each must be 403 field_not_granted with no records.`,
-    [existing, invented].filter((reply) => typeof errorOf(reply).code === "string")
-  );
-  seen.expect(
-    shape(existing, "body") === shape(invented, "zzzzzz"),
-    "A schema-known and an invented ungranted name were refused identically.",
-    "The normalized refusals differed.",
-    [existing, invented].filter((reply) => typeof errorOf(reply).code === "string")
-  );
+    matchesResourceError(response, "field_not_granted") && noReturnedRecords(response);
+  for (const response of [existing, invented]) {
+    seen.expectResponse(
+      response,
+      refused(response),
+      "The request was refused as field_not_granted with no records.",
+      `An ungranted field request returned HTTP ${response.status} without the required field_not_granted refusal.`,
+      "The resource response to an ungranted field request"
+    );
+  }
+  if (refused(existing) && refused(invented)) {
+    const { message: existingMessage, ...existingShape } = shape(existing);
+    const { message: inventedMessage, ...inventedShape } = shape(invented);
+    // The invented name is a sentinel. Substitute it in that message only so a literal "request body" stays intact.
+    const sameMessage =
+      typeof inventedMessage === "string" && inventedMessage.replace(INVENTED_FIELD, "body") === existingMessage;
+    seen.expect(
+      sameMessage && isDeepStrictEqual(existingShape, inventedShape),
+      "A schema-known and an invented ungranted name were refused identically.",
+      "The normalized refusals differed.",
+      [existing, invented]
+    );
+  }
   return seen.outcome();
 });
 

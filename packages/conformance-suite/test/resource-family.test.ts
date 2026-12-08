@@ -20,6 +20,7 @@ import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
 import { FAMILY_AUDIT_PROOFS } from "./fixtures/proof-registry.ts";
+import { behind, json, parsed as parseAnswer, rowsOf } from "./fixtures/resource-front.ts";
 
 // Owner-query faults are tested per record across the full registered family in pdpp-suite-owner-query.test.ts.
 const LEGACY_RESOURCE_FAULTS = RESOURCE_FAULTS.filter(
@@ -129,7 +130,7 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   [FAMILY_AUDIT_PROOFS.pinnedHorizon.nextSessionDefect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
   "8.3-2b": ["RS-12b"],
   // These probes require a particular Core refusal, so stripping its type breaks that probe too.
-  "RS-6": ["RS-1", "RS-5b", "RS-10", "RS-18a", "RS-23e", "8.L2416b"],
+  "RS-6": ["RS-1", "RS-5b", "RS-10", "RS-18a", "RS-23e", "RS-31a", "RS-32a", "8.L2416b"],
   "RS-31a": ["RS-32a", "8.L2416b"],
   "RS-32a": ["8.L2416b"],
   // The composite stand-in fault also permits expansion under Core 2600.
@@ -239,6 +240,56 @@ const byId = (id: string) => {
   assert.ok(found, id);
   return found;
 };
+
+test("a different refusal on the outside-stream read leaves the metadata version verdict intact", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ url }, answer) =>
+        url.pathname.endsWith(`/streams/${peer.fixture.cast.streams.unrelated}`) && answer.status === 403
+          ? { ...answer, status: 404 }
+          : answer,
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-11a"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2047a"))?.outcome, "pass");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-11a"))?.outcome, "fail");
+    }
+  );
+});
+
+test("RS-2a rejects one resource returned twice in place of the two granted resources", async () => {
+  await behind(
+    {
+      edit: ({ url }, answer) => {
+        const body = parseAnswer(answer);
+        const records = rowsOf(body);
+        return url.pathname.endsWith("/records") && records.length === 2
+          ? json(answer, { ...body, data: [records[0], records[0]] })
+          : answer;
+      },
+    },
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-2a"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail");
+    }
+  );
+});
+
+test("a transient reply to a malformed request leaves its structured-error row unverified", async () => {
+  await behind(
+    {
+      edit: ({ url }, answer) =>
+        url.searchParams.get("limit") === "0" || url.searchParams.get("limit") === "not-an-integer"
+          ? { ...answer, status: 503, body: "{}" }
+          : answer,
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-6"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2414a"))?.outcome, "not-verified");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2418a"))?.outcome, "pass");
+    }
+  );
+});
 
 /** Forwards to the stand-in, letting a test change a request or a reply on the way. */
 async function through(

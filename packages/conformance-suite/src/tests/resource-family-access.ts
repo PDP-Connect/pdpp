@@ -14,6 +14,7 @@ import {
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
+import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -64,8 +65,10 @@ async function observeBlobFetch(
 }
 
 const keys = (value: unknown) => Object.keys(object(value));
-const sameSet = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((value) => b.includes(value));
+function sameSet(a: readonly string[], b: readonly string[]): boolean {
+  const expected = [...b].sort(compareCodePoints);
+  return a.length === b.length && [...a].sort(compareCodePoints).every((value, index) => value === expected[index]);
+}
 
 function fieldOrder(record: "4.7-14a" | "4.7-14b" | "4.7-14c", slug: string): FamilyCase<"resources"> {
   return defineCase(slug, [record], async (family) => {
@@ -432,15 +435,12 @@ const errors = defineCase(
       // biome-ignore lint/performance/noAwaitInLoops: each probe is one exchange, made in the table's order.
       const response = await seen.get(family, probe.path, probe.options);
       const error = errorOf(response);
-      seen.expect(
-        response.status === probe.status &&
-          error.type === probe.type &&
-          error.code === probe.code &&
-          typeof error.message === "string" &&
-          typeof error.request_id === "string",
+      seen.expectResponse(
+        response,
+        response.status === probe.status && error.type === probe.type && matchesResourceError(response, probe.code),
         `The ${probe.label} error carried type, code, message and request_id.`,
         `The ${probe.label} response had status ${response.status} but did not match the expected error envelope.`,
-        typeof error.code === "string" && typeof error.type === "string" ? [response] : []
+        `A resource response to the ${probe.label} probe`
       );
       structured.set(probe.label, seen.outcome());
       const header = new Observation(`Request-Id header on the ${probe.label} reply`, true);
@@ -778,7 +778,7 @@ const versioning = defineCase(
       );
     }
 
-    const main = new Observation("PDPP-Version on refused and metadata reads", true);
+    const main = new Observation("PDPP-Version on a refused read", true);
     const refused = await main.get(family, `/streams/${names.unrelated}`, {
       token,
       observeVersion: true,
@@ -791,11 +791,14 @@ const versioning = defineCase(
       "An error response omitted the selected PDPP-Version.",
       "A protocol decision for the refused resource-server reply"
     );
-    const metadata = await main.raw(family, protectedResourceMetadataUrl(family.resource));
-    main.expect(
-      object(metadata.json).pdpp_provider_connect_version === "0.1",
+    const metadataVersion = new Observation("Default contract in protected resource metadata", true);
+    const metadata = await metadataVersion.raw(family, protectedResourceMetadataUrl(family.resource));
+    metadataVersion.expectResponse(
+      metadata,
+      metadata.status === 200 && object(metadata.json).pdpp_provider_connect_version === "0.1",
       "Protected resource metadata publishes 0.1 as the default contract.",
-      'Protected resource metadata did not publish pdpp_provider_connect_version "0.1".'
+      'Protected resource metadata did not publish pdpp_provider_connect_version "0.1".',
+      "The protected resource metadata document"
     );
 
     const absentOutcome = absentSeen.outcome();
@@ -813,8 +816,9 @@ const versioning = defineCase(
           malformedOutcome,
           disclosure,
           main.outcome(),
+          metadataVersion.outcome(),
         ]),
-        "8.L2047a": main.outcome(),
+        "8.L2047a": metadataVersion.outcome(),
         "8.L2482a": absentOutcome,
         "8.L2482c": joinOutcomes([exactOutcome, alternate.outcome()]),
         "8.L2482e": identity.outcome(),

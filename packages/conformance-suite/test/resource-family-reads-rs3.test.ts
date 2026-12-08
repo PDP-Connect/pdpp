@@ -88,6 +88,39 @@ test("RS-31a accepts the exact ungranted field names in a non-comma message", as
 
 // ---- RS-32a needs two refusals
 
+test("a field refusal can explicitly include an empty data array", async () => {
+  const edit = (exchange: Exchange, answer: Answer) =>
+    isList(exchange) && answer.status === 403 ? json(answer, { ...parsed(answer), data: [] }) : answer;
+  assert.equal(await verdict("RS-31a", { edit }), "pass");
+  assert.equal(await verdict("RS-32a", { edit }), "pass");
+});
+
+test("matching refusals may use the word body independently of the refused field name", async () => {
+  const outcome = await verdict("RS-32a", {
+    edit: (exchange, answer) => {
+      const field = exchange.url.searchParams.get("fields")?.split(",")[1];
+      const body = parsed(answer);
+      return isList(exchange) && answer.status === 403 && field
+        ? json(answer, {
+            ...body,
+            error: { ...(body.error as object), message: `Request body cannot name field ${field}.` },
+          })
+        : answer;
+    },
+  });
+  assert.equal(outcome, "pass");
+});
+
+test("differing refusal metadata can disclose whether an ungranted field exists", async () => {
+  const outcome = await verdict("RS-32a", {
+    edit: (exchange, answer) =>
+      isList(exchange) && answer.status === 403
+        ? json(answer, { ...parsed(answer), meta: { known: exchange.url.searchParams.get("fields") === "title,body" } })
+        : answer,
+  });
+  assert.equal(outcome, "fail");
+});
+
 test("RS-32a does not pass two identical lists that served the ungranted field and refused nothing", async () => {
   const outcome = await verdict("RS-32a", {
     answer: (exchange) =>
