@@ -316,7 +316,10 @@ export function createFixtureAuthorization(
       oauthJson(response, 400, { error: "invalid_grant" });
       return;
     }
-    codes.delete(code);
+    // A code is consumed by its first successful redemption. The fault keeps it redeemable so a repeat issues a token.
+    if (!grants.faultEnabled("S10-token-security-12")) {
+      codes.delete(code);
+    }
     const { approval } = pending;
     if (approval.kind === "recovery") {
       const result = grants.issueRecovery(approval.grantIds);

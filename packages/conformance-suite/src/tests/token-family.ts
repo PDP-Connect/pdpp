@@ -385,6 +385,10 @@ function combines(decisions: readonly ("pass" | "fail" | "not-verified")[]): Ass
 const PASS_ROUTES: Partial<Record<TokenLifecycleFault, readonly TokenRoute[]>> = {
   "AS-8": ["Token introspection"],
   "AS-9": ["POST token endpoint (authorization code)", "Token introspection"],
+  "S10-token-security-12": [
+    "POST token endpoint (authorization code)",
+    "POST token endpoint (repeated authorization code)",
+  ],
   "AS-10": ["Token introspection", "RS ordinary read", "POST token endpoint (repeated authorization code)"],
   "AS-20": ["POST token endpoint (authorization code)", "POST token endpoint (refresh)", "Token introspection"],
   "AS-25": ["POST revocation endpoint", "POST lifecycle endpoint"],
@@ -718,6 +722,39 @@ function replayOutcome(
     "The single-use response carried refresh authority or continuous-family replay was not contained."
   );
 }
+
+/**
+ * One authorization code, redeemed, then redeemed again with the same verifier. The repeat must return invalid_grant
+ * and issue no token (S10-12, S10-12-mn, AS-19b). Atomic consumption under two simultaneous redemptions is not sent here.
+ */
+const codeReplay = defineCase(
+  "S10-token-security-12",
+  "token-family-code-replay-refused",
+  async (family) => {
+    const as = await oauth(family);
+    await issue(family, as);
+    const replay = await as.redeemAgain().catch(() => undefined);
+    if (!replay || isNonDecision(replay.status)) {
+      return unresolved(
+        "Repeated authorization code redemption",
+        "A decoded invalid_grant reply to the repeated redemption"
+      );
+    }
+    const body = object(replay.json);
+    const refused =
+      replay.status === 400 &&
+      body.error === "invalid_grant" &&
+      !("access_token" in body) &&
+      !("refresh_token" in body);
+    return observed(
+      "Repeated authorization code redemption with the same PKCE verifier",
+      refused,
+      "The repeated redemption returned invalid_grant and issued no token.",
+      "The repeated redemption issued a token or did not return invalid_grant."
+    );
+  },
+  ["AS-19a", "AS-19b", "S10-token-security-11", "S10-token-security-12-mn"]
+);
 
 const refreshEligibility = defineCase(
   "AS-20",
@@ -1466,6 +1503,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   revocationStatus,
   binding,
   singleUseWindow,
+  codeReplay,
   refreshEligibility,
   confidentialDisposition,
   refreshResult,

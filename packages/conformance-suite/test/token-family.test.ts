@@ -55,14 +55,10 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   }
   const clean = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase)))).flat();
   for (const result of clean) {
-    assert.equal(
-      result.outcome,
-      ["AS-9/", "AS-10/", "AS-39/"].some((prefix) => result.caseId.startsWith(prefix)) ? "not-verified" : "pass",
-      JSON.stringify(result)
-    );
+    assert.equal(result.outcome, unverifiedInCleanRun(result.caseId) ? "not-verified" : "pass", JSON.stringify(result));
   }
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 18);
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 3);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 21);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 5);
   for (const result of clean) {
     if (result.outcome === "pass") {
       assert.ok(
@@ -78,9 +74,20 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   assert.deepEqual(report.subject.limits, [TOKEN_LIFECYCLE_MEMORY_LIMIT]);
 });
 
+/** Cases whose every assertion is Not verified in a clean run, by design. */
+const UNVERIFIED_PREFIXES = ["AS-9/", "AS-10/", "AS-39/"] as const;
+/** Assertions a case leaves Not verified by a reasoned judgement: the stand-in cannot show the duty it names. */
+const UNJUDGED_BY_DESIGN = [
+  "S10-token-security-12/token-family-code-replay-refused@AS-19a",
+  "S10-token-security-12/token-family-code-replay-refused@S10-token-security-11",
+];
+const unverifiedInCleanRun = (caseId: string) =>
+  [...UNVERIFIED_PREFIXES].some((prefix) => caseId.startsWith(prefix)) || UNJUDGED_BY_DESIGN.includes(caseId);
+
 /** The records a seeded fault fails, where the case records more than the one the fault is named for. */
 const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "AS-20": ["AS-20", "S10-token-security-18"],
+  "S10-token-security-12": ["AS-19b", "S10-token-security-12", "S10-token-security-12-mn"],
   "S10-token-security-10": ["S10-token-security-10"],
   "S10-token-security-16": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
   "S10-token-security-17": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
@@ -109,8 +116,9 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
       assert.ok(
         result.outcome === "pass" ||
           result.outcome === "fail" ||
-          (["AS-9/", "AS-10/", "AS-39/", "AS-35/", "AS-20/"].some((prefix) => result.caseId.startsWith(prefix)) &&
-            result.outcome === "not-verified"),
+          ([...UNVERIFIED_PREFIXES, "AS-35/", "AS-20/"].some((prefix) => result.caseId.startsWith(prefix)) &&
+            result.outcome === "not-verified") ||
+          (UNJUDGED_BY_DESIGN.includes(result.caseId) && result.outcome === "not-verified"),
         JSON.stringify(result)
       );
     }

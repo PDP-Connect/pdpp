@@ -213,6 +213,12 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // AS-20/token-family-no-single-use-refresh-token is per-record: its case returns byRecord and declares
   // that in token-family.ts, so it has no entry here (an entry would force every-record).
   "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed": ALL,
+  "S10-token-security-12/token-family-code-replay-refused": {
+    "AS-19a":
+      "atomic consumption is decided only under two simultaneous redemptions of one code; this case redeems the code once and then again in sequence, and the stand-in's single synchronous step cannot show the difference, so the atomic part is not observed (the sequential refusal is judged by AS-19b and S10-token-security-12)",
+    "S10-token-security-11":
+      "the same atomicity atom as AS-19a: two simultaneous redemptions of one code are not sent, so atomic consumption under concurrency is not observed; the sequential refusal of a repeat is judged by S10-token-security-12",
+  },
 };
 
 /**
