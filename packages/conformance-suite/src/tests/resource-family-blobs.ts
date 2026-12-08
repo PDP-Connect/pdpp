@@ -82,6 +82,32 @@ const cacheDirectives = (value: string | null | undefined) =>
     .map((part) => part.trim().toLowerCase())
     .filter((part) => part.length > 0);
 
+function compareBlobRefusals(
+  unknown: Observation,
+  reference: PdppResponse | undefined,
+  refusals: readonly (readonly [Observation, PdppResponse])[]
+): AssertionOutcome {
+  const same = new Observation("Withheld and unknown blob refusals", true);
+  if (reference === undefined || !matchesResourceError(reference, "blob_not_found")) {
+    same.unresolved("a structured refusal for a known-absent blob used as the comparison");
+  } else {
+    same.adopt(unknown, reference);
+    const expected = comparableBlobRefusal(reference);
+    for (const [seen, reply] of refusals) {
+      if (matchesResourceError(reply, "blob_not_found")) {
+        same.adopt(seen, reply);
+        same.expect(
+          isDeepStrictEqual(comparableBlobRefusal(reply), expected),
+          "The withheld blob refusal matched the unknown blob refusal.",
+          "The withheld blob refusal was distinguishable from the unknown blob refusal.",
+          [reference, reply]
+        );
+      }
+    }
+  }
+  return same.outcome();
+}
+
 const blobReadable = defineCase(
   "blob-served-only-through-a-readable-reference",
   [
@@ -182,7 +208,7 @@ const blobReadable = defineCase(
       fetched.status === 200 && directives.includes("private") && directives.includes("no-store"),
       "The blob fetch carried Cache-Control: private, no-store.",
       `The blob fetch carried Cache-Control ${JSON.stringify(fetched.headers.get("cache-control") ?? null)}, not private, no-store.`,
-      "A protocol decision for the blob fetch reply"
+      "A direct blob representation carrying Cache-Control"
     );
     const headSeen = new Observation("HEAD of the blob with the token", true);
     const head = await headSeen.raw(family, url, { token: full.token, method: "HEAD" });
@@ -305,24 +331,7 @@ const blobReadable = defineCase(
         `After the referencing record was removed the blob got ${reply.status}.`
       );
     });
-    const same = new Observation("Withheld and unknown blob refusals", true);
-    if (unknownBlobRefusal === undefined || !matchesResourceError(unknownBlobRefusal, "blob_not_found")) {
-      same.unresolved("a structured refusal for a known-absent blob used as the comparison");
-    } else {
-      same.adopt(unknown, unknownBlobRefusal);
-      const expected = comparableBlobRefusal(unknownBlobRefusal);
-      for (const [seen, reply] of knownBlobRefusals) {
-        if (matchesResourceError(reply, "blob_not_found")) {
-          same.adopt(seen, reply);
-          same.expect(
-            isDeepStrictEqual(comparableBlobRefusal(reply), expected),
-            "The withheld blob refusal matched the unknown blob refusal.",
-            "The withheld blob refusal was distinguishable from the unknown blob refusal.",
-            [unknownBlobRefusal, reply]
-          );
-        }
-      }
-    }
+    const same = compareBlobRefusals(unknown, unknownBlobRefusal, knownBlobRefusals);
     const whole = joinOutcomes([
       served.outcome(),
       anonymousOutcome,
@@ -352,7 +361,7 @@ const blobReadable = defineCase(
         "8.L2358a": joinOutcomes([servedOutcome, scopedOutcome]),
         // The projection decides whether the blob_ref field is served; the same token without it is refused.
         "8.L2360a": joinOutcomes([servedOutcome, projectedOutcome]),
-        "8.L2364b": joinOutcomes([projectedOutcome, narrowOutcome, removedOutcome, scopedOutcome, same.outcome()]),
+        "8.L2364b": joinOutcomes([projectedOutcome, narrowOutcome, removedOutcome, scopedOutcome, same]),
         "8.L2428a": joinOutcomes([unknownOutcome, removedOutcome, narrowOutcome, projectedOutcome, scopedOutcome]),
         "8.L2367a": typed.outcome(),
         "8.L2369a": cached.outcome(),
@@ -374,7 +383,7 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13", "
   const owner = input(family.ownerToken, "Owner token for the store");
   const known = family.fixture.ownerExportRecords?.[names.primary];
   const witnesses = input(
-    known?.length && known,
+    known?.length ? known : undefined,
     "Independently arranged records authorized for the tested owner bearer"
   );
   const path = `/streams/${names.primary}/records`;
@@ -388,7 +397,7 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13", "
     "The owner reply did not list each fixture record authorized for this bearer.",
     "a response to the owner listing"
   );
-  const detail = expected[0];
+  const [detail] = expected;
   if (!seen.failed && typeof detail?.id === "string" && typeof detail.instance_id === "string") {
     const reply = await seen.get(family, `${path}/${encodeURIComponent(detail.id)}`, {
       token: owner,

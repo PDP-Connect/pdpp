@@ -209,6 +209,11 @@ export function input<T>(value: T | undefined | null | false, name: string): T {
   return value;
 }
 
+export function decodedStreamListReply(reply: Pick<PdppResponse, "status" | "json">): boolean {
+  const { object: kind, data } = object(reply.json);
+  return reply.status === 200 && kind === "list" && Array.isArray(data);
+}
+
 export function decodedListReply(reply: Pick<PdppResponse, "status" | "json">): boolean {
   const { object: kind, data, has_more: hasMore } = object(reply.json);
   return reply.status === 200 && kind === "list" && Array.isArray(data) && typeof hasMore === "boolean";

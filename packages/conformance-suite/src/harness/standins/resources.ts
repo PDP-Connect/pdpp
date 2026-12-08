@@ -154,7 +154,7 @@ export async function startResourceStandIn(
   const introspection = await startIntrospection({
     active: () => active,
     introspect: async (bearer) => {
-      const answer = await peer.tokenLifecycle.introspect(bearer);
+      const answer = object(await peer.tokenLifecycle.introspect(bearer));
       return answer.active === true ? { ...answer, subject_id: INTERNAL_SUBJECT_ID } : answer;
     },
     owners: owned.scopes,

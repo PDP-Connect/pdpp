@@ -459,7 +459,7 @@ const mixedFields: FamilyCase<"resources"> = {
       message.adopt(refusal, response);
       const error = errorOf(response);
       const text = typeof error.message === "string" ? error.message : "";
-      const fieldTokens = text.match(/[A-Za-z_][A-Za-z0-9_]*/gu) ?? [];
+      const fieldTokens: readonly string[] = text.match(/[A-Za-z_][A-Za-z0-9_]*/gu) ?? [];
       const requested = ["title", "body", "created_at"];
       const declared = family.fixture.streams.find(({ name }) => name === names.primary)?.fields ?? [];
       const extraNames = declared.filter(

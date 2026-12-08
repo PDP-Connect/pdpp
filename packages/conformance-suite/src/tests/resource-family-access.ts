@@ -22,6 +22,7 @@ import {
   dataOf,
   decodedListReply,
   decodedRecordReply,
+  decodedStreamListReply,
   defineCase,
   errorOf,
   grantOf,
@@ -1494,7 +1495,7 @@ const metadataTruth = defineCase(
       selfExport.unresolved("An owner bearer independently authorized for this stream and read operation");
       // Self-export is optional, so use the owner-scoped stream listing as a separate witness.
       const ownerListing = await kinds.get(family, "/streams", { token: ownerToken });
-      if (decodedListReply(ownerListing)) {
+      if (decodedStreamListReply(ownerListing)) {
         expectAdvertisedKind(kinds, listed, "owner", ownerListing);
       } else {
         kinds.unresolved("A recognized owner token on an owner-scoped route");
@@ -1520,7 +1521,7 @@ async function compareStreamCounts(
   });
   const streamItems = dataOf(listing);
   const names = streamItems.map((row) => row.name).filter((name) => typeof name === "string");
-  const listDecoded = decodedListReply(listing);
+  const listDecoded = decodedStreamListReply(listing);
   seen.expectDecision(
     resourceDecision(
       listing,
