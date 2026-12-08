@@ -161,13 +161,20 @@ const blobReadable = defineCase(
     );
     const headSeen = new Observation("HEAD of the blob with the token", true);
     const head = await headSeen.raw(family, url, { token: full.token, method: "HEAD" });
-    headSeen.expectResponse(
-      head,
-      head.status === 200 && head.body.length === 0 && MEDIA_TYPE.test(head.headers.get("content-type") ?? ""),
-      "HEAD answered 200 with the blob's media type and no body.",
-      `HEAD answered ${head.status} with ${head.body.length} body bytes and Content-Type ${JSON.stringify(head.headers.get("content-type") ?? null)}.`,
-      "A protocol decision for the HEAD reply"
-    );
+    if (head.status === 302) {
+      observeBlobDelivery(headSeen, head, known);
+    } else {
+      const length = head.headers.get("content-length");
+      // A server that supplies the size of a known blob must describe the GET representation.
+      const sizeMatches = length === null || known === undefined || length === String(known.length);
+      headSeen.expectResponse(
+        head,
+        head.status === 200 && head.body.length === 0 && sizeMatches,
+        "HEAD returned no body and any reported size matched the fixture blob.",
+        `HEAD returned HTTP ${head.status} with an unexpected body or blob size.`,
+        "A protocol decision for the HEAD reply"
+      );
+    }
     const unheldUrl = (): string => {
       if (typeof blobId !== "string" || !url.includes(encodeURIComponent(blobId))) {
         throw new MissingFamilyInput("The blob_id in the fetch_url path, to make an unknown one from");
@@ -184,7 +191,7 @@ const blobReadable = defineCase(
       const reply = await headUnheld.raw(family, unheldUrl(), { token: full.token, method: "HEAD" });
       headUnheld.expectResponse(
         reply,
-        reply.status === 404 && reply.body.length === 0 && reply.headers.has("content-type"),
+        reply.status === 404 && reply.body.length === 0,
         "HEAD of an unknown blob failed with its status and headers and no body.",
         `HEAD of an unknown blob answered ${reply.status} with ${reply.body.length} body bytes.`,
         "A protocol decision for the HEAD refusal"

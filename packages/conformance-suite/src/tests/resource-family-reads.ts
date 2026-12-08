@@ -163,25 +163,18 @@ const instanceHandles = defineCase(
 
     await observeSyncHandles(family, syncRows, tombstone, token);
 
-    const missing = await required.get(family, `/streams/${names.primary}/records/${records.shared}`, { token });
-    required.expectResponse(
-      missing,
-      missing.status === 400 && errorOf(missing).code === "invalid_request",
-      "A single read without instance_id was rejected before lookup.",
-      `A single read without instance_id returned ${missing.status}, not 400 invalid_request, though the grant lists two instances.`,
-      "A protocol decision for the missing resource-server reply"
-    );
-    // The requirement turns on the query context alone: a key held in one instance is refused the same way.
-    const missingOnce = await required.get(family, `/streams/${names.primary}/records/${records.secondOnly}`, {
-      token,
-    });
-    required.expectResponse(
-      missingOnce,
-      missingOnce.status === 400 && errorOf(missingOnce).code === "invalid_request",
-      "A key held in one instance, read without instance_id, was rejected too.",
-      `A key held in one instance, read without instance_id, returned ${missingOnce.status}, not 400 invalid_request.`,
-      "A protocol decision for the single-instance resource-server reply"
-    );
+    // Held in two instances, held in one, and not held at all: selector validation must come before lookup.
+    for (const id of [records.shared, records.secondOnly, records.absent]) {
+      // biome-ignore lint/performance/noAwaitInLoops: Capture each refusal in the order of its lookup scenario.
+      const missing = await required.get(family, `/streams/${names.primary}/records/${id}`, { token });
+      required.expectResponse(
+        missing,
+        matchesResourceError(missing, "invalid_request"),
+        "A single read without instance_id was rejected as 400 invalid_request before lookup.",
+        `A single read without instance_id returned HTTP ${missing.status}, without the required 400 invalid_request.`,
+        "A resource response to the missing-selector probe"
+      );
+    }
 
     const second = await selected.get(family, `/streams/${names.primary}/records/${records.shared}`, {
       token,
@@ -608,10 +601,14 @@ const pageSize: FamilyCase<"resources"> = {
           data: { id, title: id },
         });
       }
+      const hasContinuation = (reply: PdppResponse) => {
+        const { has_more: more, next_cursor: cursor } = object(reply.json);
+        return more === true && typeof cursor === "string" && cursor.length > 0;
+      };
       const list = await defaults.get(family, path, { token });
       defaults.expectResponse(
         list,
-        list.status === 200 && dataOf(list).length === 25 && object(list.json).has_more === true,
+        list.status === 200 && dataOf(list).length === 25 && hasContinuation(list),
         "A list with no limit returned the default 25 records and more to come.",
         `A list with no limit returned ${dataOf(list).length} records; the default page is 25.`,
         "A protocol decision for the default-page resource-server reply"
@@ -619,7 +616,7 @@ const pageSize: FamilyCase<"resources"> = {
       const clamped = await clampPage.get(family, path, { token, query: { limit: "500" } });
       clampPage.expectResponse(
         clamped,
-        clamped.status === 200 && dataOf(clamped).length === 100,
+        clamped.status === 200 && dataOf(clamped).length === 100 && hasContinuation(clamped),
         "A limit of 500 returned a page of 100 records.",
         `A limit of 500 returned ${clamped.status} with ${dataOf(clamped).length} records; the page is clamped to 100.`,
         "A protocol decision for the clamped resource-server reply"
@@ -629,9 +626,13 @@ const pageSize: FamilyCase<"resources"> = {
       clampWarning.adopt(clampPage, clamped);
       clampWarning.expectResponse(
         clamped,
-        clamped.status === 200 && warnings.some((warning) => object(warning).code === "limit_clamped"),
-        "The clamped page carried a limit_clamped warning.",
-        "The clamped page carried no limit_clamped warning, so a client cannot tell it was bounded.",
+        clamped.status === 200 &&
+          warnings.some((warning) => {
+            const { code, message } = object(warning);
+            return code === "limit_clamped" && typeof message === "string" && message.trim().length > 0;
+          }),
+        "The clamped page carried a limit_clamped warning with a message.",
+        "The clamped page did not carry a limit_clamped warning with a message.",
         "A protocol decision for the clamped resource-server reply"
       );
       const clampOutcome = joinOutcomes([clampPage.outcome(), clampWarning.outcome()]);

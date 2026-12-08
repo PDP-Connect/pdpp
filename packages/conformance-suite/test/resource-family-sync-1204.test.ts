@@ -160,6 +160,24 @@ const withoutOwner = ({ ownerToken: _owner, ...rest }: ResourcesFamily): Resourc
 const clientSync = (peer: ResourcesFamily, exchange: Exchange) =>
   bearer(exchange) !== peer.ownerToken && sinceOf(exchange) !== null && sinceOf(exchange) !== "beginning";
 
+test("the terminal-page check requires a nonempty checkpoint", async () => {
+  await behind(
+    {
+      edit: (exchange, answer) => {
+        const body = parsed(answer);
+        return beginsSync(exchange) && body.has_more === false
+          ? json(answer, { ...body, next_changes_since: "" })
+          : answer;
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-8"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@4.4-14"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@4.4-15"))?.outcome, "pass");
+    }
+  );
+});
+
 test("an unavailable opening sync page leaves the delta checks unverified", async () => {
   await behind(
     {

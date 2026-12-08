@@ -6,6 +6,24 @@ import { test } from "node:test";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { behind, json, parsed } from "./fixtures/resource-front.ts";
+
+test("the advertised Core query base may be a root-relative path", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/metadata-names-issuer-and-query-base"));
+  assert.ok(probe);
+  await behind(
+    {
+      edit: ({ url }, answer) =>
+        url.pathname === "/.well-known/oauth-protected-resource"
+          ? json(answer, { ...parsed(answer), pdpp_core_query_base: "/v1/" })
+          : answer,
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(probe, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2044a"))?.outcome, "pass");
+    }
+  );
+});
 
 test("a published issuer is verified independently of the missing Core query base", async () => {
   const peer = await startResourceStandIn();

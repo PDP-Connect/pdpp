@@ -173,8 +173,16 @@ const terminalOnly: FamilyCase<"resources"> = {
           token,
           query: { changes_since: "beginning", limit: "2", ...(cursor ? { cursor } : {}) },
         });
-        const more = object(page.json).has_more === true;
-        const replies = page.status === 200 && typeof object(page.json).has_more === "boolean" ? [page] : [];
+        const body = object(page.json);
+        if (
+          page.status !== 200 ||
+          body.object !== "list" ||
+          !Array.isArray(body.data) ||
+          typeof body.has_more !== "boolean"
+        ) {
+          break;
+        }
+        const more = body.has_more;
         if (more) {
           sawInterim = true;
           interim.adopt(paging, page);
@@ -182,16 +190,17 @@ const terminalOnly: FamilyCase<"resources"> = {
             next(page) === undefined,
             `Page ${pages + 1} carried no next_changes_since.`,
             `Page ${pages + 1} was not terminal but carried next_changes_since.`,
-            replies
+            [page]
           );
         } else {
           sawTerminal = true;
           terminal.adopt(paging, page);
+          const checkpoint = next(page);
           terminal.expect(
-            typeof next(page) === "string",
+            typeof checkpoint === "string" && checkpoint.length > 0,
             `Page ${pages + 1} was terminal and carried next_changes_since.`,
             `Page ${pages + 1} was terminal but carried no next_changes_since.`,
-            replies
+            [page]
           );
         }
         const nextCursor = object(page.json).next_cursor;

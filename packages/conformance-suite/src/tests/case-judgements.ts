@@ -173,7 +173,10 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // Resource cases.
   "RS-2a/grant-constraints-bound-every-read": ALL,
   "RS-6/structured-errors": ALL,
-  "RS-2b/each-disclosure-under-one-grant": ALL,
+  "RS-2b/each-disclosure-under-one-grant": {
+    "RS-2a":
+      "the paired reads exercise only the grants' instance and field isolation, without other frozen constraints",
+  },
   "RS-11a/version-selection-and-rejection": ALL,
   "RS-16a/metadata-names-issuer-and-query-base": ALL,
   "RS-22c/absent-or-invalid-time-excluded-everywhere": ALL,

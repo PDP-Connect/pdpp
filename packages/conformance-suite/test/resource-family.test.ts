@@ -96,7 +96,6 @@ test("the cases take every identity from the family's fixture", async () => {
 
 const RS6_MISSING = [
   ["RS-22c/absent-or-invalid-time-excluded-everywhere", "decoded refusal or served record for invalid time"],
-  ["RS-23a/instance-handles-on-records-and-reads", "decoded refusal or served record for the uncovered instance"],
   ["8.L2223c/fields-are-top-level-names-only", "decoded invalid_request or a decoded list response"],
   ["RS-21a/tokens-bind-to-their-query-context", "decoded token reused under another order reply"],
   ["RS-21b/session-order-expansion-and-opaque-tokens", "decoded expansion refusal or returned session"],
@@ -130,7 +129,7 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   [FAMILY_AUDIT_PROOFS.pinnedHorizon.nextSessionDefect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
   "8.3-2b": ["RS-12b"],
   // These probes require a particular Core refusal, so stripping its type breaks that probe too.
-  "RS-6": ["RS-1", "RS-5b", "RS-10", "RS-18a", "RS-23e", "RS-31a", "RS-32a", "8.L2416b"],
+  "RS-6": ["RS-1", "RS-5b", "RS-10", "RS-18a", "RS-23a", "RS-23e", "RS-31a", "RS-32a", "8.L2416b"],
   "RS-31a": ["RS-32a", "8.L2416b"],
   "RS-32a": ["8.L2416b"],
   // The composite stand-in fault also permits expansion under Core 2600.
@@ -146,6 +145,7 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   // The field-order probe also requires the RS to stop honoring a previously cached grant.
   "8.L1957b": ["4.7-14b"],
   "8.1-4": ["4.7-14b"],
+  "8.L2006c": ["8.L2006b"],
   "8.L2223c": ["4.7-14a"],
   "RS-1": ["8.L2345c"],
   "8.L2336a": ["8.L2345c"],
@@ -164,7 +164,7 @@ for (const fault of LEGACY_RESOURCE_FAULTS) {
     assert.deepEqual(
       results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId),
       RESOURCE_CASES.filter(({ requirements }) =>
-        requirements.some(({ id }) => id === fault || ALSO_FAILS[fault]?.includes(id))
+        requirements.some(({ id }) => (id === fault && fault !== "8.L2197a") || ALSO_FAILS[fault]?.includes(id))
       ).map(({ caseId }) => caseId),
       JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
     );
@@ -174,6 +174,7 @@ for (const fault of LEGACY_RESOURCE_FAULTS) {
 // A fault can also remove a prerequisite for a different oracle. Each disappearance has to name that input.
 const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonly [string, string])[]>>> = {
   "RS-6": RS6_MISSING,
+  "8.L2197a": [["8.L2197a/sync-session-repeats-its-freshness-snapshot", "carrying the optional freshness array"]],
   "RS-21a": SYNC_INSERT_MISSING,
   "4.4-14": [
     ...SYNC_INSERT_MISSING,
@@ -202,7 +203,7 @@ for (const fault of LEGACY_RESOURCE_FAULTS) {
     assert.deepEqual(
       failing,
       RESOURCE_CASES.filter(({ requirements }) =>
-        requirements.some(({ id }) => id === fault || ALSO_FAILS[fault]?.includes(id))
+        requirements.some(({ id }) => (id === fault && fault !== "8.L2197a") || ALSO_FAILS[fault]?.includes(id))
       ).map(({ caseId }) => caseId),
       JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
     );
@@ -287,6 +288,31 @@ test("a transient reply to a malformed request leaves its structured-error row u
       const results = await runFamilyAssertions(byId("RS-6"), { families: { resources: family } });
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2414a"))?.outcome, "not-verified");
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2418a"))?.outcome, "pass");
+    }
+  );
+});
+
+test("RS-2b rejects a record member granted only to the other client token", async () => {
+  await behind(
+    {
+      edit: ({ url }, answer) => {
+        const body = parseAnswer(answer);
+        const records = rowsOf(body);
+        if (!url.pathname.endsWith("/records") || answer.status !== 200) {
+          return answer;
+        }
+        return json(answer, {
+          ...body,
+          data: records.map((row) => ({
+            ...row,
+            data: { ...(row.data as object), title: "fixture", body: "fixture" },
+          })),
+        });
+      },
+    },
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-2b"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail");
     }
   );
 });

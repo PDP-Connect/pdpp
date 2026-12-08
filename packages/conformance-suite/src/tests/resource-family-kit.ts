@@ -11,6 +11,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { decodeWireDecision, recordDecodedFailure } from "../harness/verdict-policy.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
+import { recordedExample, sampledPass } from "../report/tested-example.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 
 export const object = (value: unknown): Readonly<Record<string, unknown>> =>
@@ -144,6 +145,18 @@ export class Observation {
       return this.outcome();
     }
     throw new MissingFamilyInput(missingInput);
+  }
+
+  sampledOutcome(caseId: string, assertion: string): AssertionOutcome {
+    const outcome = this.outcome();
+    if (outcome.outcome !== "pass") {
+      return outcome;
+    }
+    const evidence = [...this.deciding.keys()].flatMap((reply) =>
+      "evidence" in reply ? [(reply as PdppResponse).evidence] : []
+    );
+    const example = recordedExample({ caseId, assertion, evidence });
+    return example ? { ...outcome, ...sampledPass([example]) } : outcome;
   }
 
   outcome(): AssertionOutcome {

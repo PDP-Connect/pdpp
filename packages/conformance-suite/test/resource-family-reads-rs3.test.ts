@@ -60,6 +60,42 @@ test("RS-22a does not take a list that repeats one record for the expected two",
   );
 });
 
+test("a required instance selector is validated before looking up a missing key", async () => {
+  const outcome = await verdict("RS-23a", (peer) => ({
+    answer: ({ url }) =>
+      url.pathname.endsWith(`/records/${peer.fixture.cast.records.absent}`) && !url.searchParams.has("instance_id")
+        ? {
+            status: 404,
+            headers: { "content-type": "application/json", "pdpp-version": "0.1" },
+            body: JSON.stringify({
+              error: { code: "not_found", type: "not_found_error", message: "No record", request_id: "probe" },
+            }),
+          }
+        : undefined,
+  }));
+  assert.equal(outcome, "fail");
+});
+
+test("the page-limit warning must include a message", async () => {
+  const outcome = await verdict("8.L2218a", {
+    edit: ({ url }, answer) =>
+      url.searchParams.get("limit") === "500"
+        ? json(answer, { ...parsed(answer), meta: { warnings: [{ code: "limit_clamped" }] } })
+        : answer,
+  });
+  assert.equal(outcome, "fail");
+});
+
+test("HEAD of a known blob must not report a different size", async () => {
+  const outcome = await verdict("RS-18a", {
+    edit: ({ url, method }, answer) =>
+      method === "HEAD" && BLOB.test(url.pathname) && answer.status === 200
+        ? { ...answer, headers: { ...answer.headers, "content-length": "1" } }
+        : answer,
+  });
+  assert.equal(outcome, "fail");
+});
+
 test("RS-31a does not take an error that names one ungranted field twice for the two it must name", async () => {
   const outcome = await verdict("RS-31a", {
     edit: (exchange, answer) => {

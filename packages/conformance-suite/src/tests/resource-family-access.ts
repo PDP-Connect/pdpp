@@ -38,6 +38,7 @@ import {
 
 const CONTROL_CHARACTER = /\p{Cc}/u;
 const BEARER_WORD = /\bBearer\b/iu;
+const TRAILING_SLASHES = /\/+$/u;
 async function observeBlobFetch(
   family: ResourcesFamily,
   seen: Observation,
@@ -303,11 +304,14 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ENFORCEMENT
     "The instance-restricted grant did not yield the expected fixture records.",
     "A protocol decision for the instanceList resource-server reply"
   );
-  return seen.outcome();
+  return seen.sampledOutcome(
+    "RS-2a/grant-constraints-bound-every-read",
+    "Outside-stream metadata, the frozen resource subset in list and detail reads, and a grant for the other instance"
+  );
 });
 
 const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"], async (family) => {
-  const { instances, streams: names } = family.fixture.cast;
+  const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Two grants for one client over one stream", true);
   const titles = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
@@ -326,22 +330,29 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"
   seen.expectResponse(
     first,
     first.status === 200 &&
-      dataOf(first).length > 0 &&
-      dataOf(first).every((row) => row.instance_id === instances.first),
-    "The first grant disclosed only its own instance.",
-    "The first grant's read crossed into the other grant's instance.",
+      idsOf(first).includes(`${instances.first}/${records.shared}`) &&
+      dataOf(first).every(
+        (row) => row.instance_id === instances.first && keys(row.data).every((key) => key === "id" || key === "title")
+      ),
+    "The first grant disclosed only its own instance and allowed fields.",
+    "The first grant disclosed a row or field outside its grant, or omitted the fixture record.",
     "A protocol decision for the first resource-server reply"
   );
   seen.expectResponse(
     second,
     second.status === 200 &&
-      dataOf(second).length > 0 &&
-      dataOf(second).every((row) => row.instance_id === instances.second),
-    "The second grant disclosed only its own instance.",
-    "The second grant's read crossed into the other grant's instance.",
+      idsOf(second).includes(`${instances.second}/${records.shared}`) &&
+      dataOf(second).every(
+        (row) => row.instance_id === instances.second && keys(row.data).every((key) => key === "id" || key === "body")
+      ),
+    "The second grant disclosed only its own instance and allowed fields.",
+    "The second grant disclosed a row or field outside its grant, or omitted the fixture record.",
     "A protocol decision for the second resource-server reply"
   );
-  return seen.outcome();
+  return seen.sampledOutcome(
+    "RS-2b/each-disclosure-under-one-grant",
+    "Two client grants for the same stream, each with a different instance and different fields"
+  );
 });
 
 const predicate = defineCase(
@@ -1055,12 +1066,23 @@ const metadataMembers = defineCase(
       metadata.json !== null &&
       typeof metadata.json === "object" &&
       !Array.isArray(metadata.json);
-    const base = typeof document.pdpp_core_query_base === "string" ? document.pdpp_core_query_base : "";
+    const advertised = typeof document.pdpp_core_query_base === "string" ? document.pdpp_core_query_base : "";
+    const url = advertised.startsWith("/") ? URL.parse(advertised, family.resource) : URL.parse(advertised);
+    // Send the fixture bearer only to the configured resource origin.
+    const base =
+      url &&
+      url.origin === URL.parse(family.queryBase)?.origin &&
+      !url.search &&
+      !url.hash &&
+      !url.username &&
+      !url.password
+        ? `${url.origin}${url.pathname.replace(TRAILING_SLASHES, "")}`
+        : undefined;
     const baseSeen = new Observation("Core query base in RFC 9728 metadata", true);
     let listing: Awaited<ReturnType<Observation["get"]>> | undefined;
     let listingInput: string | undefined;
     // Only the base record needs a grant and a listing. Keep a missing control local to that record.
-    if (decoded && URL.canParse(base)) {
+    if (decoded && base !== undefined) {
       try {
         const grant = await grantOf(family, [{ name: names.primary, fields: ["id"], instanceIds: [instances.first] }]);
         listing = await baseSeen.get({ ...family, queryBase: base }, "/streams", { token: grant.token });
@@ -1101,16 +1123,16 @@ const metadataMembers = defineCase(
     );
     baseSeen.adopt(seen, metadata);
     baseSeen.expect(
-      URL.canParse(base),
-      "Metadata supplied an absolute Core query base.",
-      "Metadata did not supply an absolute Core query base.",
+      base !== undefined,
+      "Metadata supplied a usable Core query base at the configured resource origin.",
+      "Metadata did not supply a usable Core query base at the configured resource origin.",
       [metadata]
     );
     if (listing) {
       baseSeen.expectResponse(
         listing,
-        listing.status === 200 && Array.isArray(object(listing.json).data),
-        "The advertised query base serves the stream list at its Section 8 path.",
+        listing.status === 200 && dataOf(listing).some(({ name }) => name === names.primary),
+        "The advertised query base listed the stream the fixture grant authorizes.",
         "The advertised query base does not serve the stream list at its Section 8 path.",
         "A Core stream list at the advertised query base"
       );
