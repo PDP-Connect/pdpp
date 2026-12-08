@@ -27,7 +27,7 @@ import type {
   ResourcesFamily,
   ResourceWrite,
 } from "../harness/families/resources.ts";
-import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
+import type { TokenLifecycleFamily, TokenOwnerChoice } from "../harness/families/tokens.ts";
 import type { FamilyAdapters } from "../harness/family.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
@@ -694,14 +694,40 @@ export class DataConnectFamilies {
 
   private readonly introspectTokenFamily = (token: string): Promise<unknown> => this.introspectResponse(token);
 
+  private async approveTokenRequest(authorizationUrl: string, choice?: TokenOwnerChoice): Promise<string | null> {
+    if (choice?.expiresAt !== undefined) {
+      throw new MissingFamilyInput("An owner review control that sets the grant expiry");
+    }
+    const opened = await this.send(authorizationUrl, { redirect: "manual" });
+    const location = opened.headers.get("location");
+    const requestUri = location && new URL(location, this.config.asUrl).searchParams.get("request_uri");
+    if (opened.status !== 302 || !requestUri) {
+      throw this.refused(`OAuth authorization answered ${opened.status} without a pending owner review`);
+    }
+    const review = await this.stepJson("consent review", () =>
+      this.json(`${this.config.asUrl}/consent/review`, { request_uri: requestUri, subject_id: this.config.subjectId })
+    );
+    const revision = text(review.approval_review_revision);
+    if (!revision) {
+      throw this.refused("consent review returned no approval_review_revision");
+    }
+    const approved = await this.json(`${this.config.asUrl}/consent/approve`, {
+      request_uri: requestUri,
+      approval_review_revision: revision,
+    });
+    if (approved.status !== 302) {
+      throw this.refused(`consent approval answered ${approved.status} without an authorization callback`);
+    }
+    return approved.headers.get("location");
+  }
+
   private async tokensFamily(metadataUrl: string): Promise<TokenLifecycleFamily> {
     const clientId = await this.registerClient("pdpp-conformance-families-tokens");
     return {
       kind: "tokens",
-      limits: [
-        "Owner approval is not part of the tokens family's interface; see docs/targets/data-connect.md.",
-        ...DATA_CONNECT_LIMITS,
-      ],
+      limits: DATA_CONNECT_LIMITS,
+      authorizationEntry: "direct",
+      approve: (url, choice) => this.approveTokenRequest(url, choice),
       client: { id: clientId, redirectUri: CALLBACK, authentication: "public" },
       metadataUrl,
       ordinaryDetail: {

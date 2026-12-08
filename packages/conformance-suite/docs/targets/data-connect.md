@@ -84,10 +84,11 @@ Two arrangement facts shape the adapter.
 | `advanceTo`                               | none                                                                   | no controllable clock               |
 | `crashAfterNextRevocation`, `restart`     | none                                                                   | no interruption or restart hook     |
 
-The cases complete authorization by following the authorization endpoint to a code with no owner
-step. data-connect needs an owner decision, and `TokenLifecycleFamily` has no approval control, so
-these cases cannot obtain a code. They read Not verified naming the missing owner-approval step
-unless the run shows otherwise. That is a family-interface gap, not a product Fail.
+Token cases start with a direct OAuth authorization request. The adapter finalizes and approves
+the pending review for the seeded owner and returns the actual callback. The cases validate its state
+and redeem the code with their PKCE verifier. Cases that need the owner to choose a grant expiry
+remain Not verified because this approval path offers no such control. The authorization family
+assesses the advertised PAR endpoint separately.
 
 ### authorization (AS)
 

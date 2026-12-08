@@ -10,10 +10,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
-import { MissingFamilyInput } from "../src/harness/runner.ts";
+import { MissingFamilyInput, runFamilyAssertions } from "../src/harness/runner.ts";
 import { DataConnectFamilies, reviewTerms } from "../src/targets/data-connect-families.ts";
 import { startAliasRelay } from "../src/targets/data-connect-relay.ts";
 import { withDataConnectFamilies } from "../src/targets/data-connect-target.ts";
+import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 const AS = "http://as.test";
 const RS = "http://rs.test";
@@ -120,6 +121,77 @@ test("the families supply authorization, tokens and resources, and name no heldD
     );
     assert.equal(families.tokens?.client.authentication, "public");
   } finally {
+    await supply.stop();
+  }
+});
+
+test("token cases take the direct authorization route and finish the owner's review before redeeming the code", async () => {
+  const product = fakeProduct();
+  const callback = "http://127.0.0.1/conformance-callback";
+  let state: string | null = null;
+  let reviewed = false;
+  let redemptions = 0;
+  const send: typeof fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(request.url);
+    switch (url.pathname) {
+      case "/.well-known/oauth-authorization-server":
+        return reply({
+          authorization_endpoint: `${AS}/oauth/authorize`,
+          pushed_authorization_request_endpoint: `${AS}/oauth/par`,
+          token_endpoint: `${AS}/oauth/token`,
+        });
+      case "/oauth/par":
+        return reply({ error: "invalid_request" }, 400);
+      case "/oauth/authorize":
+        assert.equal(request.redirect, "manual");
+        assert.equal(url.searchParams.get("redirect_uri"), callback);
+        state = url.searchParams.get("state");
+        assert.ok(state && url.searchParams.has("code_challenge"));
+        return new Response(null, { status: 302, headers: { location: "/consent?request_uri=urn:par:1" } });
+      case "/consent/review":
+        reviewed = true;
+        assert.deepEqual(await request.json(), { request_uri: "urn:par:1", subject_id: "subject_x" });
+        return reply({ approval_review_revision: "reviewed-revision" });
+      case "/consent/approve":
+        assert.ok(reviewed);
+        assert.deepEqual(await request.json(), {
+          request_uri: "urn:par:1",
+          approval_review_revision: "reviewed-revision",
+        });
+        return new Response(null, {
+          status: 302,
+          headers: { location: `${callback}?${new URLSearchParams({ code: "fixture-code", state: state ?? "" })}` },
+        });
+      case "/oauth/token": {
+        const form = new URLSearchParams(await request.clone().text());
+        if (form.get("grant_type") !== "authorization_code") {
+          break;
+        }
+        assert.equal(form.get("code"), "fixture-code");
+        assert.ok(form.get("code_verifier"));
+        redemptions += 1;
+        return redemptions === 1
+          ? reply({ access_token: "fixture-access", authorization_details: [{ grant: { grant_id: "fixture-grant" } }] })
+          : reply({ error: "invalid_grant" }, 400);
+      }
+      default:
+        break;
+    }
+    return product.send(request);
+  };
+  const supply = new DataConnectFamilies(config(send));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = send;
+  try {
+    const families = await supply.start();
+    const replay = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.includes("token-family-code-replay-refused"));
+    assert.ok(replay);
+    const results = await runFamilyAssertions(replay, { families });
+    assert.equal(redemptions, 2);
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@S10-token-security-12"))?.outcome, "pass");
+  } finally {
+    globalThis.fetch = originalFetch;
     await supply.stop();
   }
 });

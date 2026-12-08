@@ -215,6 +215,8 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
    * verified, naming this input.
    */
   readonly approve?: (authorizationUrl: string, choice?: TokenOwnerChoice) => Promise<string | null>;
+  /** How to start the setup exchange for token probes. Defaults to using PAR when advertised. */
+  readonly authorizationEntry?: "direct";
   readonly client: {
     readonly id: string;
     readonly redirectUri: string;
