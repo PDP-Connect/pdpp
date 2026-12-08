@@ -3,6 +3,7 @@
 
 import type { AssertionEvidence, AssertionOutcome } from "../../report/result.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
+import type { LifecycleFixture } from "../lifecycle-deployment.ts";
 import type { OwnerLifecycleFixture } from "../owner-lifecycle.ts";
 
 export type TokenRoute =
@@ -233,6 +234,8 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   readonly observeOwnerErasureConfirmation?: (grantId: string) => Promise<OwnerErasureConfirmation | null>;
   /** Open real owner actions, OAuth grants and independently captured history in a disposable namespace. */
   readonly openOwnerLifecycle?: () => Promise<OwnerLifecycleFixture>;
+  /** Open an extended access profile fixture without requiring owner display or history readback. */
+  readonly openPackageLifecycle?: () => Promise<LifecycleFixture & { readonly now: () => number }>;
   /** A synthetic selection the adapter can arrange through normal OAuth. */
   readonly ordinaryDetail: Readonly<Record<string, unknown>>;
   /** Ordinary read with the token under the selected 0.1 contract. */

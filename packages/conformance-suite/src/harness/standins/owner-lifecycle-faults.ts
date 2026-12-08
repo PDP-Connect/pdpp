@@ -3,6 +3,14 @@
 
 export type OwnerLifecycleFault =
   | "default-missing-disposition"
+  | "default-missing-at-owner-review"
+  | "default-missing-at-owner-api"
+  | "reword-owner-history"
+  | "omit-optional-deletion-date"
+  | "negate-deletion-duty"
+  | "extra-history-metadata"
+  | "extra-decommission-grant"
+  | "malformed-owner-review"
   | "preselect-disposition"
   | "omit-single-use"
   | "omit-retention-limit"
@@ -31,5 +39,6 @@ export type OwnerLifecycleFault =
   | "deadline-from-acceptance"
   | "deadline-from-first-return"
   | "misreport-sent-stage"
+  | "accept-pending-write"
   | "ack-failed-write"
   | "lose-persisted-instruction";

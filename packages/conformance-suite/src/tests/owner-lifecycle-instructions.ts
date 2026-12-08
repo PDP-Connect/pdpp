@@ -1,23 +1,26 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { isDeepStrictEqual } from "node:util";
+import { redactCredentials } from "../harness/adapter.ts";
 import {
   answer,
   available,
   body,
   decodedAnswer,
+  immediateClocks,
   instruction,
   issue,
   MINUTE,
+  matchesClock,
   need,
   object,
   observed,
   ownerCase,
   refusedRead,
+  sameInstruction,
+  stage,
   status,
   successfulRead,
-  time,
 } from "./owner-lifecycle-kit.ts";
 
 const advancement = ownerCase(
@@ -30,10 +33,10 @@ const advancement = ownerCase(
     const clientEnds = await issue(fixture, { expiresAt: expiry });
     const startsNew = await issue(fixture, { expiresAt: expiry });
     need(
-      expires.expiresAt === expiry && clientEnds.expiresAt === expiry,
-      "Two issued grants with the fixture's controlled expiry"
+      expires.expiresAt === expiry && clientEnds.expiresAt === expiry && startsNew.expiresAt === expiry,
+      "Three issued grants with the fixture's controlled expiry"
     );
-    need(successfulRead(await fixture.ownerHistory.read(expires)), "An active grant before its erasure election");
+    const baseline = await fixture.ownerHistory.read(expires);
 
     const election = await fixture.ownerErase(expires.grantId, "at-end");
     const otherElection = await fixture.ownerErase(clientEnds.grantId, "at-end");
@@ -44,44 +47,44 @@ const advancement = ownerCase(
 
     await fixture.advanceTo(acceptedAt + MINUTE);
     const ending = await query(clientEnds, { pdpp_disposition: "delete" });
+    const whenClientEnded = fixture.now();
     const newEnding = await query(startsNew, { pdpp_disposition: "delete" });
     const earlyStorage = await fixture.ownerHistory.instruction(clientEnds.grantId);
     const newStorage = await fixture.ownerHistory.instruction(startsNew.grantId);
-    const whenClientEnded = fixture.now();
     await fixture.advanceTo(expiry);
     const expired = await query(expires);
     const nowRefused = await fixture.ownerHistory.read(expires);
 
     const recorded = (reply: typeof earlyStorage, wire: Readonly<Record<string, unknown>>) =>
-      reply.status === 200 && isDeepStrictEqual(object(body(reply).instruction), wire);
+      reply.status === 200 && sameInstruction(object(body(reply).instruction), wire);
     const hasClocks = (wire: Readonly<Record<string, unknown>>, accepted: number, effective: number) =>
       typeof wire.instruction_id === "string" &&
-      time(wire.accepted_at) === accepted &&
-      time(wire.effective_at) === effective &&
-      time(wire.stop_use_by) === effective + 48 * 60 * MINUTE;
+      matchesClock(fixture, wire.accepted_at, accepted) &&
+      matchesClock(fixture, wire.effective_at, effective) &&
+      typeof wire.effective_at === "string" &&
+      matchesClock(fixture, wire.stop_use_by, Date.parse(wire.effective_at) + 48 * 60 * MINUTE);
     const atExpiry = instruction(expired, expires.grantId);
     const early = instruction(ending, clientEnds.grantId);
     const created = instruction(newEnding, startsNew.grantId);
     return {
       "AS-42c": observed(
-        election.acknowledged &&
+        successfulRead(baseline) &&
           status(pre, expires.grantId, "active", "permitted") &&
           successfulRead(stillReadable) &&
           status(expired, expires.grantId, "expired", "erase") &&
           refusedRead(nowRefused) &&
           hasClocks(atExpiry, acceptedAt, expiry) &&
-          atExpiry.instruction_id === election.instruction?.id,
+          (!election.instruction || atExpiry.instruction_id === election.instruction.id),
         "An advance erasure leaves ordinary access live and takes effect at the observed grant expiry",
-        [pre, stillReadable, expired, nowRefused],
+        [baseline, pre, stillReadable, expired, nowRefused],
         decodedAnswer(pre) && decodedAnswer(expired) && available(stillReadable) && available(nowRefused)
       ),
       "7-1746-2": observed(
-        otherElection.acknowledged &&
-          status(beforeOther, clientEnds.grantId, "active", "permitted") &&
+        status(beforeOther, clientEnds.grantId, "active", "permitted") &&
           status(ending, clientEnds.grantId, "revoked", "erase") &&
-          time(answer(ending, clientEnds.grantId).ended_at) === whenClientEnded &&
+          matchesClock(fixture, answer(ending, clientEnds.grantId).ended_at, whenClientEnded) &&
           hasClocks(early, acceptedAt, whenClientEnded) &&
-          early.instruction_id === otherElection.instruction?.id &&
+          (!otherElection.instruction || early.instruction_id === otherElection.instruction.id) &&
           recorded(earlyStorage, early),
         "An authenticated delete makes the earlier election effective at the new ending and preserves its original acceptance",
         [beforeOther, ending, earlyStorage],
@@ -104,27 +107,30 @@ const durability = ownerCase(
   "owner-erasure-acknowledgement-follows-durable-record",
   ["AS-42a"],
   async (fixture, query) => {
-    const failNext = need(
-      fixture.ownerHistory.failNextInstructionWrite,
-      "A disposable failure at the instruction persistence boundary"
-    );
-    const reopen = need(
-      fixture.ownerHistory.reopenInstructions,
-      "Reopen terminal instructions after discarding volatile state"
-    );
+    const { failNextInstructionWrite: failNext, reopenInstructions: reopen } = fixture.ownerHistory;
+    const domains = fixture.ownerHistory.captures?.instructionFailureDomains;
+    if (!(failNext && reopen && domains?.length)) {
+      return {
+        "AS-42a": {
+          outcome: "not-verified",
+          cause: "suite",
+          missingInput:
+            "Adapter test controls for injecting an instruction persistence failure, reopening the durable history, and identifying the exercised failure domains.",
+        },
+      };
+    }
     const surface = need(
       fixture.ownerHistory.endingSurfaces.find(({ kind }) => kind === "interactive"),
       "A normal owner delete surface"
     );
     const failed = await issue(fixture);
     const committed = await issue(fixture);
-    need(
-      successfulRead(await fixture.ownerHistory.read(failed)),
-      "A live grant under the deliberately failed instruction write"
-    );
+    const before = await fixture.ownerHistory.read(failed);
     await failNext();
     const rejected = await surface.submit({ grantId: failed.grantId }, { [failed.grantId]: "delete" });
     const failedHistory = await fixture.ownerHistory.instruction(failed.grantId);
+    const failedAnswer = await query(failed);
+    const failedRead = await fixture.ownerHistory.read(failed);
     const acknowledged = await surface.submit({ grantId: committed.grantId }, { [committed.grantId]: "delete" });
     const initial = await query(committed);
     await reopen();
@@ -132,31 +138,74 @@ const durability = ownerCase(
     const read = await fixture.ownerHistory.read(committed);
     const stored = await fixture.ownerHistory.instruction(committed.grantId);
     const delivered = instruction(initial, committed.grantId);
-    const failureObserved = rejected.status >= 400 && body(rejected).complete !== true;
-    return {
-      "AS-42a": observed(
+    const retryAt = fixture.now();
+    const retry = await surface.submit({ grantId: failed.grantId }, { [failed.grantId]: "delete" });
+    const retryAnswer = await query(failed);
+    const retryStored = await fixture.ownerHistory.instruction(failed.grantId);
+    const retryInstruction = instruction(retryAnswer, failed.grantId);
+    const failureBody = body(rejected);
+    const failedRow = Array.isArray(failureBody.grants)
+      ? failureBody.grants.map(object).find(({ grantId }) => grantId === failed.grantId)
+      : undefined;
+    const pending = failureBody.complete === false && stage(failedRow?.stage) === "pending";
+    const failureObserved =
+      failureBody.complete !== true &&
+      stage(failedRow?.stage) !== "recorded" &&
+      (pending || (rejected.status >= 400 && rejected.status < 500));
+    const remainedLive = status(failedAnswer, failed.grantId, "active", "permitted") && successfulRead(failedRead);
+    const pendingFailClosed =
+      pending &&
+      failedAnswer.status === 503 &&
+      body(failedAnswer).error === "temporarily_unavailable" &&
+      refusedRead(failedRead);
+    const durabilityOutcome = observed(
+      successfulRead(before) &&
         failureObserved &&
-          body(failedHistory).instruction === undefined &&
-          acknowledged.status === 200 &&
-          status(initial, committed.grantId, "revoked", "erase") &&
-          status(after, committed.grantId, "revoked", "erase") &&
-          typeof delivered.instruction_id === "string" &&
-          Number.isFinite(time(delivered.accepted_at)) &&
-          isDeepStrictEqual(delivered, object(body(stored).instruction)) &&
-          isDeepStrictEqual(instruction(after, committed.grantId), delivered) &&
-          refusedRead(read),
-        "A failed persistence write is unacknowledged and a separately acknowledged instruction survives a reload with its terminal effect",
-        [rejected, failedHistory, acknowledged, initial, after, stored, read],
-        (available(rejected) ||
-          (rejected.status === 503 &&
-            (body(rejected).complete === false || body(rejected).error === "temporarily_unavailable"))) &&
-          available(acknowledged) &&
-          decodedAnswer(initial) &&
-          decodedAnswer(after) &&
-          stored.status === 200 &&
-          available(read)
-      ),
-    };
+        (remainedLive || pendingFailClosed) &&
+        failedHistory.status === 200 &&
+        body(failedHistory).instruction === undefined &&
+        acknowledged.status >= 200 &&
+        acknowledged.status < 300 &&
+        status(initial, committed.grantId, "revoked", "erase") &&
+        status(after, committed.grantId, "revoked", "erase") &&
+        sameInstruction(delivered, object(body(stored).instruction)) &&
+        sameInstruction(instruction(after, committed.grantId), delivered) &&
+        refusedRead(read) &&
+        retry.status >= 200 &&
+        retry.status < 300 &&
+        status(retryAnswer, failed.grantId, "revoked", "erase") &&
+        immediateClocks(fixture, retryInstruction, retryAt) &&
+        sameInstruction(retryInstruction, object(body(retryStored).instruction)),
+      "A failed write is not acknowledged as durable, its grant can be retried after reopen, and an acknowledged instruction stays effective",
+      [
+        before,
+        rejected,
+        failedHistory,
+        failedAnswer,
+        failedRead,
+        acknowledged,
+        initial,
+        after,
+        stored,
+        read,
+        retry,
+        retryAnswer,
+        retryStored,
+      ],
+      stored.status === 200 && retryStored.status === 200
+    );
+    if (durabilityOutcome.outcome !== "not-verified") {
+      return {
+        "AS-42a": {
+          ...durabilityOutcome,
+          evidence: [
+            ...durabilityOutcome.evidence,
+            { source: "Adapter-declared storage failure domains", observation: redactCredentials(domains.join(", ")) },
+          ],
+        },
+      };
+    }
+    return { "AS-42a": durabilityOutcome };
   }
 );
 

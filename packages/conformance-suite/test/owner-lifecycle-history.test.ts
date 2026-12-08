@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
+import type { OwnerEndingScope, OwnerLifecycleFixture } from "../src/harness/owner-lifecycle.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import type { OwnerLifecycleFault } from "../src/harness/standins/owner-lifecycle-faults.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
@@ -13,7 +14,6 @@ import { OWNER_REPORT_CASES } from "../src/tests/owner-lifecycle-reports.ts";
 
 const cases = [...OWNER_ENDING_CASES, ...OWNER_INSTRUCTION_CASES, ...OWNER_REPORT_CASES];
 const MISSING_OWNER_OPERATION = /owner-ending and erasure-history operation/u;
-const unverified = new Set(["AS-41b", "AS-43a"]);
 
 for (const scenario of cases) {
   test(`${scenario.caseId} judges the real fixture exchanges and names missing inputs`, async (t) => {
@@ -21,9 +21,8 @@ for (const scenario of cases) {
     t.after(peer.close);
     assert.ok(FAMILY_CASES.tokens?.includes(scenario));
     const clean = await runFamilyAssertions(scenario, { families: { tokens: peer.tokenLifecycle } });
-    for (const [index, item] of clean.entries()) {
-      const id = scenario.requirements[index]?.id ?? "";
-      assert.equal(item.outcome, unverified.has(id) ? "not-verified" : "pass", JSON.stringify(item));
+    for (const item of clean) {
+      assert.equal(item.outcome, "pass", JSON.stringify(item));
     }
     const { openOwnerLifecycle: _open, ...missing } = peer.tokenLifecycle;
     const absent = await runFamilyAssertions(scenario, { families: { tokens: missing } });
@@ -35,61 +34,191 @@ for (const scenario of cases) {
   });
 }
 
-const mutations: readonly (readonly [OwnerLifecycleFault, string, string?])[] = [
-  ["default-missing-disposition", "P1-2"],
-  ["default-missing-disposition", "AS-41a"],
-  ["default-missing-disposition", "7.15-9b"],
-  ["preselect-disposition", "P1-1", "7.15-11"],
-  ["omit-single-use", "AS-41b"],
-  ["omit-retention-limit", "7.15-11", "P1-1"],
-  ["omit-delete-scope", "7.15-12", "P1-1"],
-  ["omit-delete-scope", "AS-43a"],
-  ["apply-one-choice-to-all", "P1-3"],
-  ["ignore-erasure-after-keep", "P1-5", "P1-3"],
-  ["hide-security-reason", "7.15-4b", "P7-1"],
-  ["hide-security-reason", "P7-2", "P7-3"],
-  ["security-ending-erases", "P7-1"],
-  ["ignore-security-delete", "P7-3", "P7-1"],
-  ["omit-decommission-grant", "P9-1"],
-  ["omit-decommission-warning", "P9-2", "P9-1"],
-  ["immediate-keeps-active", "AS-42b"],
-  ["advance-ends-early", "AS-42c", "7-1746-4"],
-  ["advance-restarts-clock", "7-1746-2", "AS-42c"],
-  ["new-wrong-clock", "7-1746-4", "7-1746-2"],
-  ["first-return-at-acceptance", "7-1652-0", "7-1748-1"],
-  ["first-return-at-acceptance", "AS-42d", "D5-4"],
-  ["drop-exception-report", "AS-42d", "7-1748-1"],
-  ["drop-first-completion", "7-1748-1", "7-1652-0"],
-  ["overwrite-first-report", "7-1748-2", "7-1748-1"],
-  ["overwrite-retained", "7-1748-3", "C9-4"],
-  ["overwrite-retained", "C9-5", "C9-6"],
-  ["display-retained-as-completed", "AS-42e", "C9-5"],
-  ["display-retained-as-completed", "C9-4", "C9-6"],
-  ["accept-invalid-retained-end", "C9-6", "C9-5"],
-  ["arrival-as-receipt", "D5-5"],
-  ["infer-client-receipt", "D5-6", "D5-5"],
-  ["deadline-from-acceptance", "AS-43b", "C4-4"],
-  ["deadline-from-first-return", "AS-43b", "D5-4"],
-  ["deadline-from-acceptance", "D5-4", "7-1748-1"],
-  ["deadline-before-receipt", "C4-4", "7-1748-1"],
-  ["misreport-sent-stage", "AS-43c", "C4-4"],
-  ["misreport-sent-stage", "D5-3", "D5-4"],
-  ["ack-failed-write", "AS-42a"],
-  ["lose-persisted-instruction", "AS-42a"],
+// These are the full non-pass vectors. Several faults affect two requirements
+// that describe the same observable event in Core. All omitted records must pass.
+const mutations: readonly {
+  fault: OwnerLifecycleFault;
+  fails: readonly string[];
+  unverified?: readonly string[];
+}[] = [
+  { fault: "default-missing-disposition", fails: ["7.15-9b", "AS-41a", "P1-2"] },
+  { fault: "default-missing-at-owner-review", fails: ["7.15-9b", "AS-41a"] },
+  { fault: "default-missing-at-owner-api", fails: ["7.15-9b", "AS-41a", "P1-2"] },
+  { fault: "reword-owner-history", fails: [] },
+  { fault: "omit-optional-deletion-date", fails: ["D5-4"] },
+  { fault: "negate-deletion-duty", fails: ["7.15-12", "AS-43a"] },
+  { fault: "extra-history-metadata", fails: [] },
+  { fault: "extra-decommission-grant", fails: ["P9-1"] },
+  { fault: "malformed-owner-review", fails: ["P1-1", "7.15-11", "7.15-12", "AS-41b", "AS-43a"] },
+  { fault: "preselect-disposition", fails: ["P1-1", "AS-41b", "P7-2", "7.15-4b", "P9-1"] },
+  { fault: "omit-single-use", fails: ["P1-1", "7.15-11", "7.15-12", "AS-41b"] },
+  { fault: "omit-retention-limit", fails: ["7.15-11"] },
+  { fault: "omit-delete-scope", fails: ["7.15-12", "AS-43a"] },
+  { fault: "apply-one-choice-to-all", fails: ["7.15-9b", "AS-41a", "P1-2", "P1-3", "AS-41b"], unverified: ["P1-5"] },
+  { fault: "ignore-erasure-after-keep", fails: ["P1-5"] },
+  { fault: "hide-security-reason", fails: ["7.15-4b", "P7-2"] },
+  { fault: "security-ending-erases", fails: ["P7-1", "P7-2", "7.15-4b", "P7-3"] },
+  { fault: "ignore-security-delete", fails: ["P7-3"] },
+  { fault: "omit-decommission-grant", fails: ["P9-1", "P9-2"] },
+  { fault: "omit-decommission-warning", fails: ["P9-2"] },
+  {
+    fault: "immediate-keeps-active",
+    fails: [
+      "AS-41b",
+      "7.15-9b",
+      "AS-41a",
+      "P1-2",
+      "P1-3",
+      "P7-1",
+      "P7-2",
+      "7.15-4b",
+      "P7-3",
+      "AS-42b",
+      "P9-2",
+      "7-1746-2",
+      "7-1746-4",
+      "AS-42a",
+      "7-1652-0",
+      "AS-42d",
+      "AS-43c",
+      "C4-4",
+      "D5-3",
+      "D5-5",
+      "D5-6",
+    ],
+    unverified: ["P1-5", "7-1748-1", "7-1748-2", "AS-43b", "D5-4", "7-1748-3", "AS-42e", "C9-4", "C9-5", "C9-6"],
+  },
+  { fault: "advance-ends-early", fails: ["AS-42c", "7-1746-2"] },
+  { fault: "advance-restarts-clock", fails: ["7-1746-2"] },
+  { fault: "new-wrong-clock", fails: ["P1-5", "P7-3", "AS-42b", "7-1746-4", "AS-42a", "7-1652-0", "AS-42d"] },
+  { fault: "first-return-at-acceptance", fails: ["7-1652-0", "AS-42d"] },
+  { fault: "drop-exception-report", fails: ["AS-42d", "7-1748-3", "AS-42e", "C9-4", "C9-5"] },
+  { fault: "drop-first-completion", fails: ["7-1748-1", "AS-42d", "D5-4"] },
+  { fault: "overwrite-first-report", fails: ["7-1748-2"] },
+  { fault: "overwrite-retained", fails: ["7-1748-3", "C9-5"] },
+  { fault: "display-retained-as-completed", fails: ["AS-42e", "C9-4", "C9-5"] },
+  { fault: "accept-invalid-retained-end", fails: ["7-1748-3", "AS-42e", "C9-5", "C9-6"] },
+  {
+    fault: "arrival-as-receipt",
+    fails: ["P9-2", "7-1748-1", "AS-42d", "AS-43b", "AS-43c", "C4-4", "D5-3", "D5-4", "D5-5", "D5-6"],
+  },
+  {
+    fault: "infer-client-receipt",
+    fails: ["P9-2", "7-1748-1", "AS-42d", "AS-43b", "AS-43c", "C4-4", "D5-3", "D5-4", "D5-6"],
+  },
+  { fault: "deadline-from-acceptance", fails: ["AS-43b", "D5-4", "D5-5"] },
+  { fault: "deadline-from-first-return", fails: ["AS-43b", "D5-5"] },
+  { fault: "deadline-before-receipt", fails: ["C4-4", "AS-43b", "AS-43c", "D5-3", "D5-6"] },
+  { fault: "misreport-sent-stage", fails: ["AS-43c", "D5-3", "P9-2"] },
+  { fault: "ack-failed-write", fails: ["AS-42a"] },
+  { fault: "lose-persisted-instruction", fails: ["AS-42a"] },
+  { fault: "accept-pending-write", fails: [] },
 ];
 
-for (const [fault, record, sibling] of mutations) {
-  test(`${record} fails when the stand-in ${fault}`, async (t) => {
+for (const { fault, fails, unverified = [] } of mutations) {
+  test(`${fault} gives every owner lifecycle record its own expected outcome`, async (t) => {
     const peer = await startClientFixture();
     t.after(peer.close);
-    const scenario = cases.find(({ requirements }) => requirements.some(({ id }) => id === record));
-    assert.ok(scenario);
     peer.tokenLifecycle.ownerLifecycleFault(fault);
-    const results = await runFamilyAssertions(scenario, { families: { tokens: peer.tokenLifecycle } });
-    const resultFor = (id: string) => results[scenario.requirements.findIndex((requirement) => requirement.id === id)];
-    assert.equal(resultFor(record)?.outcome, "fail", JSON.stringify(results));
-    if (sibling) {
-      assert.equal(resultFor(sibling)?.outcome, "pass", JSON.stringify(results));
+    const outcomes: Array<readonly [string, string | undefined]> = [];
+    for (const scenario of cases) {
+      // biome-ignore lint/performance/noAwaitInLoops: a seeded fault is shared, but each case has its own namespace.
+      const results = await runFamilyAssertions(scenario, { families: { tokens: peer.tokenLifecycle } });
+      outcomes.push(...scenario.requirements.map(({ id }, index) => [id, results[index]?.outcome] as const));
     }
+    function expected(id: string) {
+      if (fails.includes(id)) {
+        return "fail";
+      }
+      return unverified.includes(id) ? "not-verified" : "pass";
+    }
+    assert.deepEqual(
+      outcomes,
+      cases.flatMap(({ requirements }) => requirements.map(({ id }) => [id, expected(id)]))
+    );
   });
 }
+
+async function runWithOwnerFixture(id: string, change: (fixture: OwnerLifecycleFixture) => OwnerLifecycleFixture) {
+  const peer = await startClientFixture();
+  try {
+    const scenario = cases.find(({ requirements }) => requirements.some((record) => record.id === id));
+    const open = peer.tokenLifecycle.openOwnerLifecycle;
+    assert.ok(scenario && open);
+    const outcomes = await runFamilyAssertions(scenario, {
+      families: {
+        tokens: {
+          ...peer.tokenLifecycle,
+          openOwnerLifecycle: async () => change(await open()),
+        },
+      },
+    });
+    return Object.fromEntries(scenario.requirements.map((record, index) => [record.id, outcomes[index]]));
+  } finally {
+    await peer.close();
+  }
+}
+
+test("the owner roster verdict requires the JSON actually captured at the review surface", async () => {
+  const outcomes = await runWithOwnerFixture("P1-1", (fixture) => {
+    const history = fixture.ownerHistory;
+    assert.ok(history);
+    return {
+      ...fixture,
+      ownerHistory: {
+        ...history,
+        endingSurfaces: history.endingSurfaces.map((surface) => ({
+          ...surface,
+          ...(surface.review && {
+            review: async (scope: OwnerEndingScope) => {
+              const reply = await surface.review?.(scope);
+              assert.ok(reply);
+              return { ...reply, json: { grants: [] } };
+            },
+          }),
+        })),
+      },
+    };
+  });
+  assert.equal(outcomes["P1-1"]?.outcome, "not-verified");
+  assert.ok(outcomes["P1-1"].missingInput.includes("capture"));
+});
+
+test("a partial ending-interface inventory cannot pass the every-interface clause", async () => {
+  const outcomes = await runWithOwnerFixture("AS-41a", (fixture) => {
+    const history = fixture.ownerHistory;
+    assert.ok(history);
+    return { ...fixture, ownerHistory: { ...history, endingSurfaces: history.endingSurfaces.slice(0, 1) } };
+  });
+  assert.equal(outcomes["AS-41a"]?.outcome, "not-verified");
+  assert.ok(outcomes["AS-41a"].missingInput.includes("inventory"));
+});
+
+test("failure to end the third grant cannot hide the earlier two-grant owner review", async () => {
+  const outcomes = await runWithOwnerFixture("P1-1", (fixture) => ({
+    ...fixture,
+    ownerEnd: () => Promise.resolve({ acknowledged: false, status: 500 }),
+  }));
+  assert.equal(outcomes["P1-1"]?.outcome, "pass");
+  assert.equal(outcomes["AS-41b"]?.outcome, "fail");
+});
+
+test("a failed erasure setup cannot hide the already observed decommission roster", async () => {
+  const outcomes = await runWithOwnerFixture("P9-1", (fixture) => ({
+    ...fixture,
+    ownerErase: () => Promise.resolve({ acknowledged: false }),
+  }));
+  assert.equal(outcomes["P9-1"]?.outcome, "pass");
+  assert.equal(outcomes["P9-2"]?.outcome, "fail");
+});
+
+test("the sent verdict and timing evidence survive a missing recovery input", async () => {
+  const outcomes = await runWithOwnerFixture("D5-3", (fixture) => {
+    const { recover: _recover, ...withoutRecovery } = fixture;
+    return withoutRecovery;
+  });
+  assert.equal(outcomes["D5-3"]?.outcome, "pass");
+  assert.equal(outcomes["7-1652-0"]?.outcome, "pass");
+  assert.equal(outcomes["C4-4"]?.outcome, "pass");
+  assert.equal(outcomes["D5-4"]?.outcome, "not-verified");
+});

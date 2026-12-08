@@ -53,12 +53,17 @@ export async function openStandInOwnerLifecycle(
 
   const queryFor = (scope: OwnerEndingScope) =>
     "grantId" in scope ? { grant_id: scope.grantId } : { client_id: scope.clientId };
+  const endpoint = (route: string) => new URL(`${OWNER_HISTORY_PREFIX}${route}`, peer.url).href;
   const interactive: OwnerEndingSurface = {
+    id: "owner-review",
+    endpoint: endpoint("ending"),
     kind: "interactive",
     review: (scope) => ownerRequest("ending", queryFor(scope)),
     submit: (scope, choices) => ownerRequest("ending", queryFor(scope), choices),
   };
   const programmatic: OwnerEndingSurface = {
+    id: "owner-api",
+    endpoint: endpoint("end-at-api"),
     kind: "programmatic",
     submit: (scope, choices) => ownerRequest("end-at-api", queryFor(scope), choices),
   };
@@ -167,6 +172,23 @@ export async function openStandInOwnerLifecycle(
       };
     },
     ownerHistory: {
+      captures: {
+        endingInventory: () => ownerRequest("inventory"),
+        endpoints: {
+          inventory: endpoint("inventory"),
+          read: new URL("/v1/streams/fixture_stream/records", peer.url).href,
+          instruction: endpoint("instruction"),
+          securityEnd: endpoint("security"),
+          erasure: endpoint("erasure"),
+          security: endpoint("security"),
+          decommission: endpoint("decommission"),
+        },
+        instructionFailureDomains: ["instruction journal write and volatile grant ending state"],
+        processing: {
+          supported: false,
+          source: "The synthetic stand-in deployment registers no processing permission profile.",
+        },
+      },
       endingSurfaces: [interactive, programmatic],
       view: (view) => ownerRequest(view),
       instruction: (grantId) => ownerRequest("instruction", { grant_id: grantId }),

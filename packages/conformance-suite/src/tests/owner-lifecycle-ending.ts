@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import { redactCredentials } from "../harness/adapter.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import type { LifecycleDisposition, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { OwnerEndingSurface, OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
 import {
   answer,
   available,
@@ -11,6 +14,7 @@ import {
   decodedAnswer,
   decodedOwner,
   hasChoices,
+  immediateClocks,
   instruction,
   issue,
   list,
@@ -22,9 +26,12 @@ import {
   ownerRow,
   recover,
   refusedRead,
+  stage,
   status,
   successfulRead,
+  unboundCapture,
 } from "./owner-lifecycle-kit.ts";
+import { joinOutcomes } from "./resource-family-kit.ts";
 
 const endingSurface = (fixture: OwnerHistoryFixture, kind: "programmatic" | "interactive") =>
   need(
@@ -32,29 +39,81 @@ const endingSurface = (fixture: OwnerHistoryFixture, kind: "programmatic" | "int
     `An owner ${kind} ending surface`
   );
 
-const DELETE_SCOPE = /all data received.*derivatives.*stored model examples.*copies.*backups/iu;
-const DELETE_EXCEPTIONS = /legal.*learned parameters.*non-identifiable.*independently acquired/iu;
-const DISCLOSURE_STATEMENTS = {
-  delivery: /only when.*answers.*daily.*running.*attempt is not receipt.*no maximum/iu,
-  outage:
-    /never answers.*approved purpose.*retention ceiling.*indefinitely.*processing permission.*no use or processing authority/iu,
-  stopUse: /as soon as practicable.*48 hours.*effective.*at once/iu,
-  deletion: /earlier.*30 days.*first authenticated receipt.*retention ceiling/iu,
-  proof: /duties of conforming clients.*not proof/iu,
-};
-const UNDELIVERED_WARNING = /undelivered.*cannot reach.*stops answering/iu;
+const DELETE_CONTENT = [
+  /(?:all|every) (?:covered |received )?data|all data received/iu,
+  /derivatives?/iu,
+  /(?:model|training) examples/iu,
+  /copies/iu,
+  /backups/iu,
+  /legally required|legal obligations?/iu,
+  /learned parameters/iu,
+  /non-identifiable|no longer identifiable/iu,
+  /independently acquired|acquired independently/iu,
+  /(?:only when|until).*(?:answer|responds?)/iu,
+  /daily|every (?:day|24 hours)/iu,
+  /while (?:it )?(?:runs|running|operating)/iu,
+  /(?:attempt|try).*(?:is not|does not count as|isn't).*(?:answer|receipt|delivery)/iu,
+  /no maximum (?:delivery )?delay|no upper (?:limit|bound) on (?:the )?(?:delivery )?delay/iu,
+  /never (?:answers|responds|replies)|stops (?:answering|responding) for good/iu,
+  /approved purpose/iu,
+  /retention (?:ceiling|limit)|retain until/iu,
+  /indefinitely|no time limit/iu,
+  /processing permission/iu,
+  /no (?:new )?(?:use or processing authority|authority to (?:use|process))/iu,
+  /as soon as practicable|as soon as (?:reasonably )?(?:possible|feasible)/iu,
+  /48 hours|two days/iu,
+  /effective (?:time|date|event)/iu,
+  /at once|immediately/iu,
+  /earlier|whichever (?:comes|is) first/iu,
+  /30 days|thirty days/iu,
+  /first authenticated receipt|first receives? (?:an |the )?authenticated/iu,
+  /duties of conforming clients|conforming clients must/iu,
+  /not proof|does not prove/iu,
+];
+const CONTRARY_DELETE =
+  /(?:need not|must not|should not) (?:stop|delete)|(?:not all|only some) (?:covered |received )?data|(?:attempt|try) counts as receipt|(?:request|instruction) proves (?:remote )?deletion/iu;
+const UNKNOWN_UNDELIVERED = /undelivered|not (?:yet )?(?:delivered|received)|still pending/iu;
+const CANNOT_DELIVER =
+  /cannot (?:reach|learn|receive|deliver)|will (?:not|never) (?:reach|learn|receive|deliver)|no longer.*(?:deliver|receive)/iu;
+const FINAL_OUTAGE = /stops? (?:answering|responding)|shuts? down|goes offline for good/iu;
+const COMPROMISED = /\bcompromis(?:e|ed)\b/iu;
+const NOT_COMPROMISED = /(?:not|never) (?:been )?compromised/iu;
+const ORDINARY_USE = /approved purpose/iu;
+const USE_LIMIT = /(?:only|within|limited to)/iu;
+
+const listText = (value: unknown) => (Array.isArray(value) ? value.filter((item) => typeof item === "string") : []);
 
 function labelledNotice(value: unknown): boolean {
-  const notice = object(value);
-  const scope = Array.isArray(notice.scope) ? notice.scope.join(" ") : "";
-  const exceptions = Array.isArray(notice.exceptions) ? notice.exceptions.join(" ") : "";
-  return (
-    DELETE_SCOPE.test(scope) &&
-    DELETE_EXCEPTIONS.test(exceptions) &&
-    Object.entries(DISCLOSURE_STATEMENTS).every(
-      ([key, pattern]) => typeof notice[key] === "string" && pattern.test(notice[key])
-    )
-  );
+  const text = Object.values(object(value))
+    .flatMap((part) => {
+      if (typeof part === "string") {
+        return [part];
+      }
+      return listText(part);
+    })
+    .join("\n");
+  return !CONTRARY_DELETE.test(text) && DELETE_CONTENT.every((criterion) => criterion.test(text));
+}
+
+function withoutProcessing(outcome: ReturnType<typeof observed>, fixture: OwnerHistoryFixture, missingInput: string) {
+  if (outcome.outcome !== "pass") {
+    return outcome;
+  }
+  const support = fixture.ownerHistory.captures?.processing;
+  if (support?.supported === false && support.source.trim()) {
+    return {
+      ...outcome,
+      evidence: [
+        ...outcome.evidence,
+        {
+          source: redactCredentials(support.source),
+          observation:
+            "Processing subcase is not applicable under Core 2660 and 2682. The deployment declares no registered and supported processing permission.",
+        },
+      ],
+    } satisfies ReturnType<typeof observed>;
+  }
+  return { outcome: "not-verified", missingInput } as const;
 }
 
 const choices = ownerCase(
@@ -87,48 +146,10 @@ const choices = ownerCase(
       [response],
       decodedOwner(response)
     );
-    const ended = await issue(fixture);
-    need(
-      successfulRead(await fixture.ownerHistory.read(ended)),
-      "An earlier grant that disclosed data before its owner ending"
-    );
-    need(
-      (await fixture.ownerEnd([ended.grantId], { [ended.grantId]: "keep" })).acknowledged,
-      "A separately ended grant whose held data may remain"
-    );
-    const processing = await fixture.ownerHistory.issueProcessingControl?.(active);
-    const extendedReview = await review({ clientId: active.clientId });
-    const c = ownerRow(extendedReview, ended.grantId);
-    const liveRow = ownerRow(extendedReview, active.grantId);
-    const consumedRow = ownerRow(extendedReview, consumed.grantId);
-    const roleRoster = observed(
-      [liveRow, consumedRow, c].every(hasChoices) &&
-        liveRow.effect === "end-grant" &&
-        consumedRow.effect === "record-disposition" &&
-        c.effect === "record-disposition" &&
-        c.readState === "revoked",
-      "Disconnect includes a live grant, a consumed grant and a separately ended grant with held data",
-      [extendedReview],
-      decodedOwner(extendedReview)
-    );
     const terms = object(a.keep);
     const grant = object(active.issuedGrant);
-    // Check the retained and no-limit cases under the same disclosure, against the independently issued terms.
     const unbounded = object(b.keep);
-    let completeRoster = roleRoster;
-    if (roleRoster.outcome === "pass") {
-      completeRoster = processing
-        ? observed(
-            list(body(extendedReview).grants).length === 4 &&
-              hasChoices(ownerRow(extendedReview, processing.grantId)) &&
-              ownerRow(extendedReview, processing.grantId).effect === "end-grant",
-            "Disconnect distinguishes live grants from held data already in scope and includes processing grants",
-            [extendedReview],
-            decodedOwner(extendedReview)
-          )
-        : { outcome: "not-verified", missingInput: "A processing-permission grant in the affected disconnect set." };
-    }
-    return {
+    const coreReview = {
       "P1-1": observedRoster,
       "7.15-11": observed(
         terms.purpose === grant.purpose_code &&
@@ -136,10 +157,15 @@ const choices = ownerCase(
           terms.allowsNewUse === false &&
           terms.independentRecipientDisclosure === false &&
           typeof terms.ordinarySurvivingUse === "string" &&
+          ORDINARY_USE.test(terms.ordinarySurvivingUse) &&
+          USE_LIMIT.test(terms.ordinarySurvivingUse) &&
           isDeepStrictEqual(terms.retention, grant.retention) &&
           unbounded.purpose === object(consumed.issuedGrant).purpose_code &&
           unbounded.allowsNewUse === false &&
           unbounded.independentRecipientDisclosure === false &&
+          typeof unbounded.ordinarySurvivingUse === "string" &&
+          ORDINARY_USE.test(unbounded.ordinarySurvivingUse) &&
+          USE_LIMIT.test(unbounded.ordinarySurvivingUse) &&
           unbounded.retention === null,
         "Keep discloses each surviving purpose and the issued retention ceiling or its absence",
         [response],
@@ -151,7 +177,43 @@ const choices = ownerCase(
         [response],
         decodedOwner(response)
       ),
-      "AS-41b": completeRoster,
+    };
+    let ended: LifecycleGrantFixture;
+    try {
+      ended = await issue(fixture);
+    } catch (error) {
+      if (!(error instanceof MissingFamilyInput)) {
+        throw error;
+      }
+      return { ...coreReview, "AS-41b": { outcome: "not-verified", missingInput: error.message } };
+    }
+    const earlierRead = await fixture.ownerHistory.read(ended);
+    await fixture.ownerEnd([ended.grantId], { [ended.grantId]: "keep" });
+    const endedAnswer = await query(ended);
+    const extendedReview = await review({ clientId: active.clientId });
+    const c = ownerRow(extendedReview, ended.grantId);
+    const liveRow = ownerRow(extendedReview, active.grantId);
+    const consumedRow = ownerRow(extendedReview, consumed.grantId);
+    const roleRoster = observed(
+      successfulRead(earlierRead) &&
+        status(endedAnswer, ended.grantId, "revoked", "permitted") &&
+        list(body(extendedReview).grants).length === 3 &&
+        [liveRow, consumedRow, c].every(hasChoices) &&
+        liveRow.effect === "end-grant" &&
+        consumedRow.effect === "record-disposition" &&
+        c.effect === "record-disposition" &&
+        c.readState === "revoked",
+      "Disconnect includes a live grant, a consumed grant and a separately ended grant with held data",
+      [earlierRead, endedAnswer, extendedReview],
+      decodedOwner(extendedReview)
+    );
+    return {
+      ...coreReview,
+      "AS-41b": withoutProcessing(
+        roleRoster,
+        fixture,
+        "An independently observed issued processing grant for the same client and covered data, and its owner review."
+      ),
     };
   }
 );
@@ -172,48 +234,92 @@ const noDefault = ownerCase(
       fixture.ownerHistory.endingSurfaces.length > 0 && fixture.ownerHistory.endingSurfaces,
       "Owner-ending interfaces that accept exact submissions"
     );
+    const inventory = await fixture.ownerHistory.captures?.endingInventory?.();
+    const listed = inventory ? list(body(inventory).interfaces) : [];
+    const inventoryComplete =
+      inventory?.status === 200 &&
+      !unboundCapture(inventory) &&
+      listed.length === entryPoints.length &&
+      new Set(listed.map(({ id }) => id)).size === listed.length &&
+      entryPoints.every(
+        (surface) => surface.id && listed.some(({ id, kind }) => id === surface.id && kind === surface.kind)
+      );
+    const complete = { [first.grantId]: "keep", [second.grantId]: "keep" } as const;
+    // Deliberately invalid input. The adapter must forward it unchanged to the owner interface.
+    const invalid = "invalid-disposition" as LifecycleDisposition;
+    const candidates = [{}, { [first.grantId]: "keep" }, { ...complete, [second.grantId]: invalid }] as const;
+    type Attempts = readonly { refusal: PdppResponse; after: readonly [PdppResponse, PdppResponse] }[];
     const probes: Array<{
       surface: OwnerEndingSurface;
-      refusal: Awaited<ReturnType<OwnerEndingSurface["submit"]>>;
-      firstAfter: Awaited<ReturnType<typeof query>>;
-      secondAfter: Awaited<ReturnType<typeof query>>;
+      baseline: readonly [PdppResponse, PdppResponse];
+      attempts: Attempts;
     }> = [];
     for (const surface of entryPoints) {
-      // biome-ignore lint/performance/noAwaitInLoops: exact submissions share the same owner and grant set.
-      const refusal = await surface.submit(scope, { [first.grantId]: "keep" });
-      const [firstAfter, secondAfter] = await Promise.all([query(first), query(second)]);
-      probes.push({ surface, refusal, firstAfter, secondAfter });
+      // biome-ignore lint/performance/noAwaitInLoops: sample the baseline before this surface's actions.
+      const baseline = await Promise.all([query(first), query(second)]);
+      const attempts: Attempts[number][] = [];
+      for (const candidate of candidates) {
+        // biome-ignore lint/performance/noAwaitInLoops: inspect the state immediately after each owner action.
+        const refusal = await surface.submit(scope, candidate);
+        const after = await Promise.all([query(first), query(second)]);
+        attempts.push({ refusal, after });
+      }
+      probes.push({ surface, baseline, attempts });
     }
     const decisions: Array<{ kind: OwnerEndingSurface["kind"]; decided: ReturnType<typeof observed> }> = [];
-    for (const { surface, refusal, firstAfter, secondAfter } of probes) {
-      // biome-ignore lint/performance/noAwaitInLoops: consent changes the shared test owner session.
-      const control = await issue(fixture);
-      const confirmed = await surface.submit({ grantId: control.grantId }, { [control.grantId]: "keep" });
-      const ended = await query(control);
-      const missing =
-        refusal.status >= 400 &&
-        refusal.status < 500 &&
-        status(firstAfter, first.grantId, "active", "permitted") &&
-        status(secondAfter, second.grantId, "window_closed", "permitted");
+    for (const { surface, baseline, attempts } of probes) {
+      const rejected = attempts.every(
+        ({ refusal, after }) =>
+          [400, 409, 422].includes(refusal.status) &&
+          after.every((reply, index) => {
+            const grant = index === 0 ? first : second;
+            const before = answer(index === 0 ? baseline[0] : baseline[1], grant.grantId);
+            const result = answer(reply, grant.grantId);
+            return (
+              reply.status === 200 &&
+              result.read_state === before.read_state &&
+              result.held_data === before.held_data &&
+              result.ended_at === before.ended_at &&
+              isDeepStrictEqual(result.erasure, before.erasure)
+            );
+          })
+      );
+      // The submission that fills every choice uses the same scope and entry point as the rejection.
+      // biome-ignore lint/performance/noAwaitInLoops: full-scope confirmations enter the shared history in order.
+      const confirmed = await surface.submit(scope, complete);
+      const ended = await Promise.all([query(first), query(second)]);
       const decided = observed(
-        missing,
-        `The ${surface.kind} ending rejects an omitted disposition without changing either grant`,
-        [refusal, firstAfter, secondAfter, confirmed, ended],
-        available(refusal) &&
-          decodedAnswer(firstAfter) &&
-          decodedAnswer(secondAfter) &&
-          (!missing || (confirmed.status === 200 && status(ended, control.grantId, "revoked", "permitted")))
+        rejected &&
+          confirmed.status >= 200 &&
+          confirmed.status < 300 &&
+          status(ended[0], first.grantId, "revoked", "permitted") &&
+          status(ended[1], second.grantId, "revoked", "permitted"),
+        `The ${surface.kind} ending rejects empty, incomplete and invalid choices and accepts complete choices for the same grants`,
+        [...baseline, ...attempts.flatMap(({ refusal, after }) => [refusal, ...after]), confirmed, ...ended]
       );
       decisions.push({ kind: surface.kind, decided });
     }
-    const group = (selected: typeof decisions) =>
-      selected.find(({ decided }) => decided.outcome === "fail")?.decided ??
-      selected.find(({ decided }) => decided.outcome === "not-verified")?.decided ??
-      selected[0]?.decided;
+    const group = (selected: typeof decisions) => {
+      const outcomes = selected.map(({ decided }) => decided);
+      return outcomes.length ? joinOutcomes(outcomes) : undefined;
+    };
     const all = need(group(decisions), "An owner ending interface with a verified positive control");
+    let every = all;
+    if (inventoryComplete && inventory) {
+      every = joinOutcomes([
+        all,
+        observed(true, "The captured deployment inventory names every exercised owner-ending interface", [inventory]),
+      ]);
+    } else if (all.outcome !== "fail") {
+      every = {
+        outcome: "not-verified",
+        missingInput:
+          "A captured deployment ending-interface inventory and matching controls for every listed interface.",
+      };
+    }
     return {
-      "7.15-9b": all,
-      "AS-41a": all,
+      "7.15-9b": every,
+      "AS-41a": every,
       "P1-2": group(decisions.filter(({ kind }) => kind === "programmatic")) ?? {
         outcome: "not-verified",
         missingInput: "A programmatic owner ending interface.",
@@ -240,7 +346,8 @@ const afterEnding = ownerCase(
       { [kept.grantId]: "keep", [deleted.grantId]: "delete" }
     );
     const [a, b] = await Promise.all([query(kept), query(deleted)]);
-    const after = await fixture.ownerErase(kept.grantId, "now");
+    const erasureTime = fixture.now();
+    await fixture.ownerErase(kept.grantId, "now");
     const later = await query(kept);
     return {
       "P1-3": observed(
@@ -253,9 +360,9 @@ const afterEnding = ownerCase(
       ),
       "P1-5": status(a, kept.grantId, "revoked", "permitted")
         ? observed(
-            after.acknowledged &&
-              status(later, kept.grantId, "revoked", "erase") &&
-              typeof instruction(later, kept.grantId).instruction_id === "string",
+            status(later, kept.grantId, "revoked", "erase") &&
+              !("erasure" in answer(a, kept.grantId)) &&
+              immediateClocks(fixture, instruction(later, kept.grantId), erasureTime),
             "A later erasure of a kept grant records a new instruction",
             [a, later],
             decodedAnswer(a) && decodedAnswer(later)
@@ -273,9 +380,11 @@ const securityEnding = ownerCase(
     const reason = "Client declared compromised";
     const ended = await fixture.ownerHistory.securityEnd(grant.grantId, reason);
     const first = await query(grant);
+    const stored = await fixture.ownerHistory.instruction(grant.grantId);
     const offered = await fixture.ownerHistory.view("security");
     await fixture.advanceTo(fixture.now() + MINUTE);
     const stillOffered = await fixture.ownerHistory.view("security");
+    const chosenAt = fixture.now();
     const chosen = await endingSurface(fixture, "interactive").submit(
       { grantId: grant.grantId },
       { [grant.grantId]: "delete" }
@@ -283,7 +392,14 @@ const securityEnding = ownerCase(
     const after = await query(grant);
     const ownerEnding = (reply: Parameters<typeof ownerRow>[0]) => {
       const row = ownerRow(reply, grant.grantId);
-      return row.readState === "revoked" && row.reason === reason && hasChoices(row) && row.stage === "offered";
+      return (
+        row.readState === "revoked" &&
+        typeof row.reason === "string" &&
+        COMPROMISED.test(row.reason) &&
+        !NOT_COMPROMISED.test(row.reason) &&
+        hasChoices(row) &&
+        stage(row.stage) === "offered"
+      );
     };
     const reasonAndChoice = observed(
       ownerEnding(offered) && ownerEnding(stillOffered),
@@ -295,15 +411,18 @@ const securityEnding = ownerCase(
       "P7-1": observed(
         ended.status === 200 &&
           status(first, grant.grantId, "revoked", "permitted") &&
-          !("erasure" in answer(first, grant.grantId)),
+          !("erasure" in answer(first, grant.grantId)) &&
+          body(stored).instruction === undefined,
         "Security revocation ends the grant without creating an erasure instruction",
-        [ended, first],
-        available(ended) && decodedAnswer(first)
+        [ended, first, stored],
+        available(ended) && decodedAnswer(first) && stored.status === 200
       ),
       "P7-2": reasonAndChoice,
       "7.15-4b": reasonAndChoice,
       "P7-3": observed(
-        chosen.status === 200 && status(after, grant.grantId, "revoked", "erase"),
+        chosen.status === 200 &&
+          status(after, grant.grantId, "revoked", "erase") &&
+          immediateClocks(fixture, instruction(after, grant.grantId), chosenAt),
         "An explicit delete after a security ending delivers an erasure instruction",
         [chosen, after],
         available(chosen) && decodedAnswer(after)
@@ -314,24 +433,26 @@ const securityEnding = ownerCase(
 
 const immediate = ownerCase("immediate-erasure-ends-active-grant", ["AS-42b"], async (fixture, query) => {
   const grant = await issue(fixture);
-  need(successfulRead(await fixture.ownerHistory.read(grant)), "An active grant that can read through Core 0.1");
-  const requested = await fixture.ownerErase(grant.grantId, "now");
+  const before = await fixture.ownerHistory.read(grant);
+  const erasureTime = fixture.now();
+  await fixture.ownerErase(grant.grantId, "now");
   const after = await query(grant);
   const read = await fixture.ownerHistory.read(grant);
   return {
     "AS-42b": observed(
-      requested.acknowledged && status(after, grant.grantId, "revoked", "erase") && refusedRead(read),
+      successfulRead(before) &&
+        status(after, grant.grantId, "revoked", "erase") &&
+        refusedRead(read) &&
+        immediateClocks(fixture, instruction(after, grant.grantId), erasureTime),
       "Immediate erasure revokes a previously readable grant",
-      [after, read],
+      [before, after, read],
       decodedAnswer(after) && available(read)
     ),
   };
 });
 
 const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["AS-43a"], async (fixture) => {
-  const issueProcessing = fixture.ownerHistory.issueProcessingControl;
   const grant = await issue(fixture);
-  const control = await issueProcessing?.(grant);
   const review = need(endingSurface(fixture, "interactive").review, "A captured owner delete disclosure");
   const response = await review({ grantId: grant.grantId });
   const row = ownerRow(response, grant.grantId);
@@ -341,35 +462,14 @@ const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["A
     [response],
     decodedOwner(response)
   );
-  if (notice.outcome !== "pass") {
-    return { "AS-43a": notice };
-  }
-  if (!control) {
-    return {
-      "AS-43a": {
-        outcome: "not-verified",
-        missingInput:
-          "An overlapping processing grant under a deployed profile and its independently established stop time.",
-      },
-    };
-  }
-  const applied = await fixture.ownerErase(grant.grantId, "now");
-  const result = await fixture.ownerHistory.view("erasure");
   return {
-    "AS-43a": observed(
-      applied.acknowledged && timeMatches(ownerRow(result, grant.grantId).processingStopsBy, control.stopUseBy),
-      "The owner sees the covered processing stop time from the configured profile",
-      [response, result],
-      decodedOwner(result)
+    "AS-43a": withoutProcessing(
+      notice,
+      fixture,
+      "An actual overlapping processing grant, its observed cessation under the registered profile, and the owner stop-time display."
     ),
   };
 });
-
-function timeMatches(actual: unknown, expected: string) {
-  return (
-    typeof actual === "string" && Number.isFinite(Date.parse(expected)) && Date.parse(actual) === Date.parse(expected)
-  );
-}
 
 const decommission = ownerCase(
   "decommission-distinguishes-disposition-progress",
@@ -390,47 +490,59 @@ const decommission = ownerCase(
       LifecycleGrantFixture,
     ];
     const first = await fixture.ownerHistory.view("decommission");
+    const roster = observed(
+      list(body(first).grants).length === grants.length &&
+        grants.every((grant) => {
+          const row = ownerRow(first, grant.grantId);
+          return hasChoices(row) && stage(row.stage) === "offered";
+        }),
+      "Decommission offers a disposition for every grant with a held copy",
+      [first],
+      decodedOwner(first)
+    );
     for (const grant of [recorded, sent, received]) {
-      need(
-        // biome-ignore lint/performance/noAwaitInLoops: owner choices enter the same history in order.
-        (await fixture.ownerErase(grant.grantId, "now")).acknowledged,
-        "An acknowledged owner erasure before decommission"
-      );
+      // biome-ignore lint/performance/noAwaitInLoops: owner choices enter the same history in order.
+      await fixture.ownerErase(grant.grantId, "now");
     }
     const sentReply = await query(sent);
     const delivered = await query(received);
-    need(status(sentReply, sent.grantId, "revoked", "erase"), "A lifecycle answer returning the sent instruction");
-    const token = await recover(fixture, received);
-    const report = await query(
-      received,
-      {
-        report: "received",
-        instruction_id: String(instruction(delivered, received.grantId).instruction_id),
-        reported_at: new Date(fixture.now()).toISOString(),
-      },
-      token
-    );
+    const id = instruction(delivered, received.grantId).instruction_id;
+    const token = typeof id === "string" ? await recover(fixture, received) : undefined;
+    const report =
+      token && typeof id === "string"
+        ? await query(
+            received,
+            {
+              report: "received",
+              instruction_id: id,
+              reported_at: new Date(fixture.now()).toISOString(),
+            },
+            token
+          )
+        : undefined;
     const last = await fixture.ownerHistory.view("decommission");
     const row = (grant: LifecycleGrantFixture) => ownerRow(last, grant.grantId);
     const warned = (grant: LifecycleGrantFixture) =>
-      typeof row(grant).deliveryWarning === "string" && UNDELIVERED_WARNING.test(String(row(grant).deliveryWarning));
+      typeof row(grant).deliveryWarning === "string" &&
+      UNKNOWN_UNDELIVERED.test(String(row(grant).deliveryWarning)) &&
+      CANNOT_DELIVER.test(String(row(grant).deliveryWarning)) &&
+      FINAL_OUTAGE.test(String(row(grant).deliveryWarning));
     return {
-      "P9-1": observed(
-        grants.every((grant) => hasChoices(ownerRow(first, grant.grantId))),
-        "Decommission offers a disposition for every grant with a held copy",
-        [first],
-        decodedOwner(first)
-      ),
+      "P9-1": roster,
       "P9-2": observed(
-        row(offered).stage === "offered" &&
-          row(recorded).stage === "recorded" &&
-          row(sent).stage === "sent" &&
-          row(received).stage === "receipt-reported" &&
+        status(sentReply, sent.grantId, "revoked", "erase") &&
+          status(delivered, received.grantId, "revoked", "erase") &&
+          !!report &&
+          status(report, received.grantId, "revoked", "erase") &&
+          stage(row(offered).stage) === "offered" &&
+          stage(row(recorded).stage) === "recorded" &&
+          stage(row(sent).stage) === "sent" &&
+          stage(row(received).stage) === "receipt-reported" &&
           warned(recorded) &&
           warned(sent),
         "Decommission shows distinct disposition stages and warns about undelivered instructions",
-        [sentReply, report, last],
-        decodedAnswer(report) && decodedOwner(last)
+        [sentReply, delivered, ...(report ? [report] : []), last],
+        decodedOwner(last)
       ),
     };
   }

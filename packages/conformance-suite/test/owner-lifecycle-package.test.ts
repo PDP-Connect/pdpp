@@ -9,51 +9,49 @@ import { OWNER_PACKAGE_CASES } from "../src/tests/owner-lifecycle-package.ts";
 import type { LifecycleDefect } from "./fixtures/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
 
-const packageMutations: readonly (readonly [string, LifecycleDefect, string?])[] = [
-  ["P1a-1", "package-delete-skips-ended-child"],
-  ["P1a-2", "report-multi-grant-complete-with-pending", "P1a-3"],
-  ["P1a-3", "package-retry-resets-clocks", "P1a-2"],
+const packageMutations: readonly (readonly [LifecycleDefect, readonly string[]])[] = [
+  ["package-delete-skips-ended-child", ["P1a-1", "P1a-3"]],
+  ["report-multi-grant-complete-with-pending", ["P1a-2"]],
+  ["package-retry-resets-clocks", ["P1a-3"]],
+  ["package-records-wrong-instruction-clocks", ["P1a-1", "P1a-2", "P1a-3"]],
 ];
 
-for (const [record, fault, sibling] of packageMutations) {
-  test(`${record} detects package fault ${fault} through the shared credential`, async (t) => {
+for (const [fault, fails] of packageMutations) {
+  test(`all package records report the expected outcome for ${fault}`, async (t) => {
     const peer = await startClientFixture();
     t.after(peer.close);
-    const scenario = OWNER_PACKAGE_CASES.find(({ requirements }) => requirements.some(({ id }) => id === record));
-    assert.ok(scenario);
-    const run = (defect?: LifecycleDefect) =>
-      runFamilyAssertions(scenario, {
-        families: {
-          tokens: {
-            ...peer.tokenLifecycle,
-            async openOwnerLifecycle() {
-              let now = Date.UTC(2027, 0, 1);
-              const fixture = await createLifecycleDeployment(defect).open(now);
-              assert.ok(fixture);
-              return {
-                ...fixture,
-                now: () => now,
-                advanceTo: async (time) => {
-                  await fixture.advanceTo(time);
-                  now = time;
-                },
-              };
-            },
-          },
+    const { openOwnerLifecycle: _owner, ...tokens } = peer.tokenLifecycle;
+    const openPackageLifecycle = async (defect?: LifecycleDefect) => {
+      let now = Date.UTC(2027, 0, 1);
+      const fixture = await createLifecycleDeployment(defect).open(now);
+      assert.ok(fixture);
+      return {
+        ...fixture,
+        now: () => now,
+        advanceTo: async (time: number) => {
+          await fixture.advanceTo(time);
+          now = time;
         },
-      });
-    const clean = await run();
-    assert.ok(
-      clean.every(({ outcome }) => outcome === "pass"),
-      JSON.stringify(clean)
-    );
-    const mutated = await run(fault);
-    const resultFor = (id: string) => mutated[scenario.requirements.findIndex((requirement) => requirement.id === id)];
-    assert.equal(resultFor(record)?.outcome, "fail", JSON.stringify(mutated));
-    if (sibling) {
-      assert.equal(resultFor(sibling)?.outcome, "pass", JSON.stringify(mutated));
+      };
+    };
+    for (const scenario of OWNER_PACKAGE_CASES) {
+      const run = (defect?: LifecycleDefect) =>
+        runFamilyAssertions(scenario, {
+          families: { tokens: { ...tokens, openPackageLifecycle: () => openPackageLifecycle(defect) } },
+        });
+      // biome-ignore lint/performance/noAwaitInLoops: package scenarios use distinct ephemeral deployments.
+      const clean = await run();
+      assert.ok(
+        clean.every(({ outcome }) => outcome === "pass"),
+        JSON.stringify(clean)
+      );
+      const mutated = await run(fault);
+      assert.deepEqual(
+        mutated.map(({ outcome }) => outcome),
+        scenario.requirements.map(({ id }) => (fails.includes(id) ? "fail" : "pass"))
+      );
+      const main = await runFamilyAssertions(scenario, { families: { tokens } });
+      assert.ok(main.every((item) => item.outcome === "not-applicable" && item.condition.coreLine === 2660));
     }
-    const main = await runFamilyAssertions(scenario, { families: { tokens: peer.tokenLifecycle } });
-    assert.ok(main.every((item) => item.outcome === "not-verified" && item.missingInput.includes("issued package")));
   });
 }

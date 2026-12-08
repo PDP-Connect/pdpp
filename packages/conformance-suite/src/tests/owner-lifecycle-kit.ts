@@ -2,9 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { PdppResponse } from "../harness/http.ts";
-import { isNonDecision, request } from "../harness/http.ts";
+import {
+  isNonDecision,
+  matchesCapturedResponse,
+  request,
+  requestHeaderOnWire,
+  requestUrlOnWire,
+} from "../harness/http.ts";
 import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
-import type { OwnerHistoryFixture, OwnerLifecycleFixture } from "../harness/owner-lifecycle.ts";
+import type { OwnerHistoryFixture, OwnerLifecycleFixture, OwnerLifecycleHistory } from "../harness/owner-lifecycle.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
@@ -26,7 +32,7 @@ export const hasChoices = (row: Readonly<Record<string, unknown>>) =>
   row.choices.length === 2 &&
   row.choices.includes("keep") &&
   row.choices.includes("delete") &&
-  row.selected === undefined;
+  (row.selected === undefined || row.selected === null);
 export const status = (reply: PdppResponse, id: string, read: string, held: string) =>
   reply.status === 200 && answer(reply, id).read_state === read && answer(reply, id).held_data === held;
 
@@ -45,23 +51,220 @@ export const decodedOwner = (reply: PdppResponse) => reply.status === 200 && Arr
 export const decodedAnswer = (reply: PdppResponse) =>
   available(reply) && (Array.isArray(body(reply).grants) || typeof body(reply).error === "string");
 
+const ownerSources = new WeakMap<PdppResponse, { label: string; bound: boolean }>();
+
+function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory {
+  const { captures } = history;
+  const endpoints = captures?.endpoints;
+  const used = new WeakSet<PdppResponse["evidence"]>();
+  async function captured(
+    action: Promise<PdppResponse>,
+    endpoint: string | undefined,
+    method: string,
+    label: string,
+    bearer?: string
+  ) {
+    const reply = await action;
+    const actual = URL.parse(requestUrlOnWire(reply.evidence) || "");
+    const expected = URL.parse(endpoint ?? "");
+    const bound =
+      !!actual &&
+      !!expected &&
+      actual.origin === expected.origin &&
+      actual.pathname === expected.pathname &&
+      !used.has(reply.evidence) &&
+      matchesCapturedResponse(reply, method) &&
+      (bearer === undefined || requestHeaderOnWire(reply.evidence, "authorization") === `Bearer ${bearer}`);
+    if (reply.evidence) {
+      used.add(reply.evidence);
+    }
+    const snapshot = { ...reply, json: structuredClone(reply.json) };
+    ownerSources.set(snapshot, { label, bound });
+    return snapshot;
+  }
+  const inventory = captures?.endingInventory;
+  return {
+    ...history,
+    ...(captures && {
+      captures: {
+        ...captures,
+        ...(inventory && {
+          endingInventory: () => captured(inventory(), endpoints?.inventory, "GET", "ending interface inventory"),
+        }),
+      },
+    }),
+    endingSurfaces: history.endingSurfaces.map((surface) => {
+      const { review } = surface;
+      return {
+        ...surface,
+        ...(review && { review: (scope) => captured(review(scope), surface.endpoint, "GET", "owner ending review") }),
+        submit: (scope, choices) =>
+          captured(surface.submit(scope, choices), surface.endpoint, "POST", "owner ending action"),
+      };
+    }),
+    read: (grant) =>
+      captured(history.read(grant), endpoints?.read, "GET", "ordinary protected read", grant.accessToken),
+    view: (view) => captured(history.view(view), endpoints?.[view], "GET", `owner ${view} display`),
+    instruction: (id) =>
+      captured(history.instruction(id), endpoints?.instruction, "GET", "independent stored instruction history"),
+    securityEnd: (id, reason) =>
+      captured(history.securityEnd(id, reason), endpoints?.securityEnd, "POST", "security ending"),
+  };
+}
+
+export function unboundCapture(reply: PdppResponse): string | undefined {
+  const source = ownerSources.get(reply);
+  return source && !source.bound ? source.label : undefined;
+}
+
+export function stage(value: unknown): string | undefined {
+  switch (value) {
+    case "requested":
+      return "recorded";
+    case "receipt reported":
+      return "receipt-reported";
+    case "completion reported":
+      return "completed";
+    case "exception reported":
+      return "retained";
+    case "offered":
+    case "recorded":
+    case "sent":
+    case "receipt-reported":
+    case "completed":
+    case "retained":
+    case "pending":
+      return value;
+    default:
+      return undefined;
+  }
+}
+
+const dateFields = [
+  "receipt",
+  "deletionDate",
+  "processingStopsBy",
+  "firstReturnedAt",
+  "accepted_at",
+  "effective_at",
+  "stop_use_by",
+  "reported_at",
+  "recorded_at",
+] as const;
+
+function capturedValues(reply: PdppResponse): string {
+  const data = body(reply);
+  const rows = list(data.grants);
+  const details = [
+    data,
+    object(data.instruction),
+    ...rows,
+    ...rows.map((row) => object(row.erasure)),
+    ...list(data.reports),
+  ];
+  const dates = dateFields.flatMap((name) =>
+    details.flatMap((row) =>
+      typeof row[name] === "string" && Number.isFinite(Date.parse(row[name]))
+        ? [`${name}=${new Date(row[name]).toISOString()}`]
+        : []
+    )
+  );
+  const stages = rows.flatMap((row) => stage(row.stage) ?? []);
+  const shape = [`HTTP ${reply.status}`];
+  if (Array.isArray(data.grants)) {
+    shape.push(`${rows.length} grant rows`);
+  }
+  if (stages.length) {
+    shape.push(`stages: ${stages.join(", ")}`);
+  }
+  if (Array.isArray(data.reports)) {
+    shape.push(`${data.reports.length} stored reports`);
+  }
+  const choices = rows.filter(hasChoices).length;
+  if (rows.some((row) => row.choices !== undefined)) {
+    shape.push(`${choices} rows offer both unselected choices`);
+  }
+  const retention = rows.flatMap(({ retainedUntil }) => {
+    if (retainedUntil === "unknown") {
+      return ["unknown"];
+    }
+    if (typeof retainedUntil !== "string") {
+      return [];
+    }
+    if (retainedUntil.startsWith("event:")) {
+      return ["event"];
+    }
+    return Number.isFinite(Date.parse(retainedUntil)) ? ["date-time"] : ["unrecognized"];
+  });
+  if (retention.length) {
+    shape.push(`retention end forms: ${retention.join(", ")}`);
+  }
+  if (dates.length) {
+    shape.push(dates.join(", "));
+  }
+  return shape.join("; ");
+}
+
+export function sameInstruction(a: Readonly<Record<string, unknown>>, b: Readonly<Record<string, unknown>>) {
+  return (
+    typeof a.instruction_id === "string" &&
+    a.instruction_id === b.instruction_id &&
+    ["accepted_at", "effective_at", "stop_use_by"].every(
+      (field) =>
+        typeof a[field] === "string" &&
+        typeof b[field] === "string" &&
+        Number.isFinite(Date.parse(a[field])) &&
+        Date.parse(a[field]) === Date.parse(b[field])
+    )
+  );
+}
+
+export function matchesClock(fixture: OwnerLifecycleFixture, value: unknown, expected: number): boolean {
+  return (
+    typeof value === "string" &&
+    Math.abs(Date.parse(value) - expected) <= (fixture.ownerHistory?.captures?.clockUncertaintyMs ?? 0)
+  );
+}
+
+export function immediateClocks(fixture: OwnerLifecycleFixture, entry: Readonly<Record<string, unknown>>, at: number) {
+  const effective = typeof entry.effective_at === "string" ? Date.parse(entry.effective_at) : Number.NaN;
+  return (
+    typeof entry.instruction_id === "string" &&
+    entry.instruction_id.length > 0 &&
+    matchesClock(fixture, entry.accepted_at, at) &&
+    matchesClock(fixture, entry.effective_at, at) &&
+    matchesClock(fixture, entry.stop_use_by, effective + 48 * 60 * MINUTE)
+  );
+}
+
 export function observed(
   predicate: boolean,
   description: string,
   replies: readonly PdppResponse[],
   decoded = replies.every(available)
 ): AssertionOutcome {
-  if (!decoded || replies.some((reply) => !reply.evidence)) {
-    return { outcome: "not-verified", missingInput: `Captured target replies for ${description}` };
+  for (const reply of replies) {
+    const unbound = unboundCapture(reply);
+    if (unbound || !matchesCapturedResponse(reply)) {
+      return {
+        outcome: "not-verified",
+        missingInput: `A matching HTTP capture of ${unbound ?? "the target exchange"} for ${description}.`,
+      };
+    }
   }
   const evidence: [AssertionEvidence, ...AssertionEvidence[]] = [
-    { source: "Owner lifecycle", observation: description },
+    {
+      source: replies.some((reply) => ownerSources.has(reply))
+        ? "Adapter-observed owner lifecycle"
+        : "Protocol-visible lifecycle",
+      observation: description,
+    },
     ...replies.map((reply) => ({
-      source: reply.evidence.request?.url ?? "Owner lifecycle exchange",
-      observation: `HTTP ${reply.status} with ${reply.json === undefined ? "no decoded JSON" : "a decoded JSON response"}.`,
+      source: ownerSources.get(reply)?.label ?? reply.evidence.request?.url ?? "Lifecycle exchange",
+      observation: capturedValues(reply),
     })),
   ];
-  return predicate ? { outcome: "pass", evidence } : { outcome: "fail", detail: description, evidence };
+  return predicate && decoded ? { outcome: "pass", evidence } : { outcome: "fail", detail: description, evidence };
 }
 
 export async function lifecycle(fixture: OwnerLifecycleFixture) {
@@ -94,13 +297,9 @@ export const issue = async (
 ) => need(await fixture.issue(options), "An ordinarily issued disposable OAuth grant for the owner lifecycle");
 
 export async function recover(fixture: OwnerLifecycleFixture, grant: LifecycleGrantFixture) {
-  const approve = need(fixture.recover, "Owner approval of an ordinary lifecycle recovery authorization");
-  const reply = await approve(grant.clientId, [grant.grantId]);
-  const token = object(reply.body).access_token;
-  return need(
-    reply.status === 200 && typeof token === "string" && token,
-    "A recovery credential issued after owner approval"
-  );
+  const reply = await fixture.recover?.(grant.clientId, [grant.grantId]);
+  const token = object(reply?.body).access_token;
+  return reply?.status === 200 && typeof token === "string" && token ? token : undefined;
 }
 
 export function ownerCase(
@@ -113,7 +312,7 @@ export function ownerCase(
       fixture.ownerHistory,
       "Owner action, disclosure and stored instruction readback on the target"
     );
-    return run({ ...fixture, ownerHistory }, query);
+    return run({ ...fixture, ownerHistory: bindOwnerCapture(ownerHistory) }, query);
   });
 }
 

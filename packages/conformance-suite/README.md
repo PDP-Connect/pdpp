@@ -497,3 +497,21 @@ and the bearer refusal control uses the Basic scheme. The lifetime case
 tests first use of delayed answers across the 60-second and expiry bounds.
 These results do not cover every resource operation, transport encoding,
 or cache interleaving.
+
+For owner-ending and erasure-history cases, use the deployment's owner
+review, owner action, and durable history readback through
+[`openOwnerLifecycle`](src/harness/owner-lifecycle.ts). Bind the capture
+endpoints to the deployment and publish the complete ending-interface
+inventory, including any programmatic and MCP interfaces. The suite checks
+that the replies agree with the captured HTTP responses. It reports owner
+views and stored history as adapter-observed. An unavailable or mismatched
+capture leaves the dependent records Not verified. The report includes
+synthetic roster counts, stages, and dates without publishing raw views.
+
+The durability probe covers an injected instruction write failure, reopen,
+and retry of the same owner action. The reporting probe sends concurrent
+duplicate receipt and completion reports after recording the first reports.
+These cases do not model-check the state machine or exhaust concurrent
+instruction, report, and restore orderings. The bundled stand-in registers
+no processing permission and exposes no package disconnect endpoint. Use
+`openPackageLifecycle` for an independent extended access profile fixture.
