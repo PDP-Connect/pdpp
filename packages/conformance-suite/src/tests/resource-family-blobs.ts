@@ -85,9 +85,30 @@ function observeBlobRefusal(
   );
 }
 
+/** An IANA media type: a type and a subtype, with optional parameters (RFC 6838, RFC 9110 8.3.1). */
+const MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(?:\s*;.*)?$/iu;
+const cacheDirectives = (value: string | null | undefined) =>
+  (value ?? "")
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter((part) => part.length > 0);
+
 const blobReadable = defineCase(
   "blob-served-only-through-a-readable-reference",
-  ["RS-18a", "8.15-4", "RS-18b", "8.L2364a", "8.L2358a", "8.L2360a", "8.L2364b", "8.L2428a"],
+  [
+    "RS-18a",
+    "8.15-4",
+    "RS-18b",
+    "8.L2364a",
+    "8.L2358a",
+    "8.L2360a",
+    "8.L2364b",
+    "8.L2428a",
+    "8.L2367a",
+    "8.L2369a",
+    "8.L2380a",
+    "8.L2384b",
+  ],
   async (family) => {
     const { instances, records, streams: names } = family.fixture.cast;
     const write = input(family.controls?.write, "A control that changes the store's records");
@@ -133,6 +154,10 @@ const blobReadable = defineCase(
           "8.L2360a": blocked,
           "8.L2364b": blocked,
           "8.L2428a": blocked,
+          "8.L2367a": blocked,
+          "8.L2369a": blocked,
+          "8.L2380a": blocked,
+          "8.L2384b": blocked,
         },
       };
     }
@@ -149,6 +174,58 @@ const blobReadable = defineCase(
       "A protocol decision for the served resource-server reply"
     );
     const witnessMissing = fetched.status === 200 && known === undefined;
+    // The authorized fetch's headers (Core 8.L2367a, 8.L2369a) are read from that reply; HEAD (8.L2380a) and the
+    // HEAD of an unknown blob (8.L2384b) are exchanges of their own.
+    const typed = new Observation("Content-Type of the blob fetch", true);
+    typed.adopt(served, fetched);
+    typed.expectResponse(
+      fetched,
+      fetched.status === 200 && MEDIA_TYPE.test(fetched.headers.get("content-type") ?? ""),
+      "The blob fetch carried an IANA media type in Content-Type.",
+      `The blob fetch carried Content-Type ${JSON.stringify(fetched.headers.get("content-type") ?? null)}, not a media type.`,
+      "A protocol decision for the blob fetch reply"
+    );
+    const cached = new Observation("Cache-Control of the blob fetch", true);
+    cached.adopt(served, fetched);
+    const directives = cacheDirectives(fetched.headers.get("cache-control"));
+    cached.expectResponse(
+      fetched,
+      fetched.status === 200 && directives.includes("private") && directives.includes("no-store"),
+      "The blob fetch carried Cache-Control: private, no-store.",
+      `The blob fetch carried Cache-Control ${JSON.stringify(fetched.headers.get("cache-control") ?? null)}, not private, no-store.`,
+      "A protocol decision for the blob fetch reply"
+    );
+    const headSeen = new Observation("HEAD of the blob with the token", true);
+    const head = await headSeen.raw(family, url, { token: full.token, method: "HEAD" });
+    headSeen.expectResponse(
+      head,
+      head.status === 200 && head.body.length === 0 && MEDIA_TYPE.test(head.headers.get("content-type") ?? ""),
+      "HEAD answered 200 with the blob's media type and no body.",
+      `HEAD answered ${head.status} with ${head.body.length} body bytes and Content-Type ${JSON.stringify(head.headers.get("content-type") ?? null)}.`,
+      "A protocol decision for the HEAD reply"
+    );
+    const unheldUrl = (): string => {
+      if (typeof blobId !== "string" || !url.includes(encodeURIComponent(blobId))) {
+        throw new MissingFamilyInput("The blob_id in the fetch_url path, to make an unknown one from");
+      }
+      const missingBlob = new URL(url);
+      missingBlob.pathname = missingBlob.pathname.replace(
+        encodeURIComponent(blobId),
+        encodeURIComponent(`${blobId}-unheld`)
+      );
+      return missingBlob.href;
+    };
+    const headUnheld = new Observation("HEAD of a blob_id no record holds", true);
+    const headUnheldOutcome = await observeLeg(headUnheld, async () => {
+      const reply = await headUnheld.raw(family, unheldUrl(), { token: full.token, method: "HEAD" });
+      headUnheld.expectResponse(
+        reply,
+        reply.status === 404 && reply.body.length === 0 && reply.headers.has("content-type"),
+        "HEAD of an unknown blob failed with its status and headers and no body.",
+        `HEAD of an unknown blob answered ${reply.status} with ${reply.body.length} body bytes.`,
+        "A protocol decision for the HEAD refusal"
+      );
+    });
     const anonymousOutcome = await observeLeg(anonymous, async () => {
       const reply = await anonymous.raw(family, url);
       observeBlobRefusal(
@@ -221,15 +298,7 @@ const blobReadable = defineCase(
       );
     });
     const unknownOutcome = await observeLeg(unknown, async () => {
-      if (typeof blobId !== "string" || !url.includes(encodeURIComponent(blobId))) {
-        throw new MissingFamilyInput("The blob_id in the fetch_url path, to make an unknown one from");
-      }
-      const missingBlob = new URL(url);
-      missingBlob.pathname = missingBlob.pathname.replace(
-        encodeURIComponent(blobId),
-        encodeURIComponent(`${blobId}-unheld`)
-      );
-      const reply = await unknown.raw(family, missingBlob.href, { token: full.token });
+      const reply = await unknown.raw(family, unheldUrl(), { token: full.token });
       observeBlobRefusal(
         unknown,
         reply,
@@ -276,6 +345,10 @@ const blobReadable = defineCase(
         "8.L2360a": joinOutcomes([servedOutcome, projectedOutcome]),
         "8.L2364b": joinOutcomes([projectedOutcome, narrowOutcome, removedOutcome, scopedOutcome]),
         "8.L2428a": joinOutcomes([unknownOutcome, removedOutcome, narrowOutcome, projectedOutcome]),
+        "8.L2367a": typed.outcome(),
+        "8.L2369a": cached.outcome(),
+        "8.L2380a": headSeen.outcome(),
+        "8.L2384b": headUnheldOutcome,
       },
     };
   }

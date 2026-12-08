@@ -36,9 +36,12 @@ export async function resourceFront(peer: Awaited<ReturnType<typeof startResourc
     const upstream = await forwarded.text();
     const edited = edit.reply ? edit.reply(upstream, url, authorization) : upstream;
     const body = edited.replaceAll(origin, `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
-    outgoing.writeHead(forwarded.status, {
-      "content-type": forwarded.headers.get("content-type") ?? "application/json",
-    });
+    // The reply keeps the stand-in's headers (Request-Id, PDPP-Version, Cache-Control) except the hop-by-hop ones and
+    // the length of the body this front may have edited.
+    const kept = [...forwarded.headers].filter(
+      ([name]) => !["content-length", "transfer-encoding", "connection"].includes(name)
+    );
+    outgoing.writeHead(forwarded.status, Object.fromEntries(kept));
     outgoing.end(body);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
