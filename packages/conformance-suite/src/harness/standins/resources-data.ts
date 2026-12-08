@@ -7,6 +7,7 @@ import type { ClientFixtureSource } from "../client-selection.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
 import type { ResourceCast, ResourceStreamFixture } from "../families/resources.ts";
 
+export const INTERNAL_SUBJECT_ID = "subject-of-the-owner";
 export const SOURCE_ID = DEFAULT_SOURCE;
 
 const BLOB_BYTES = Buffer.from("PDPP resource blob\n");

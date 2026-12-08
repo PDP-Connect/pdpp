@@ -22,6 +22,7 @@ import {
   observeBlobDelivery,
   observeLeg,
 } from "./resource-family-kit.ts";
+import { observeSubjectPrivacy } from "./resource-family-subject.ts";
 
 /**
  * Runs a case body and lets a failure it already observed win over an input the body then found missing: a
@@ -347,37 +348,6 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13", "
   return seen.outcome();
 });
 
-/**
-/** Subject identity is private across every client response, including refused and undecodable surfaces. */
-const SUBJECT_MEMBERS = new Set([
-  "subjectid",
-  "subject",
-  "subjectidentifier",
-  "sub",
-  "ownerid",
-  "owner",
-  "ownersubject",
-]);
-const NON_ALPHANUMERIC = /[^a-z0-9]/gu;
-const memberKey = (name: string) => name.toLowerCase().replace(NON_ALPHANUMERIC, "");
-
-function disclosesSubject(value: unknown, inPayload = false): boolean {
-  if (Array.isArray(value)) {
-    return value.some((entry) => disclosesSubject(entry, inPayload));
-  }
-  if (value === null || typeof value !== "object") {
-    return false;
-  }
-  const record = value as Record<string, unknown>;
-  return Object.entries(value).some(([name, member]) => {
-    const rowData = name === "data" && typeof record.id === "string" && typeof record.instance_id === "string";
-    const schemaProperties =
-      name === "schema" && typeof member === "object" && member !== null && Object.hasOwn(member, "properties");
-    const payload = inPayload || rowData || schemaProperties;
-    return (!payload && SUBJECT_MEMBERS.has(memberKey(name))) || disclosesSubject(member, payload);
-  });
-}
-
 const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"], (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Client reads", true);
@@ -385,13 +355,11 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
     const { token } = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
-    const clean = (label: string, response: PdppResponse) =>
-      seen.expect(
-        !disclosesSubject(response.json),
-        `The ${label} named no subject.`,
-        `The ${label} (${response.status}) disclosed a subject identifier.`,
-        response.json === undefined ? [] : [response]
-      );
+    const internalId = input(
+      family.fixture.internalSubjectId || undefined,
+      "The independently configured private subject identifier"
+    );
+    const clean = (label: string, response: PdppResponse) => observeSubjectPrivacy(seen, label, response, internalId);
     const streams = await seen.get(family, "/streams", { token });
     clean("stream listing", streams);
     const list = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });

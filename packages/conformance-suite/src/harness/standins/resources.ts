@@ -27,7 +27,7 @@ import { request as observeRequest } from "../http.ts";
 import { closeLoopback, listenLoopback } from "../loopback.ts";
 import { revisedResourceSource } from "../resource-declaration-fixture.ts";
 import type { ResourceNames } from "./resources-data.ts";
-import { DEFAULT_NAMES, resourceData, SOURCE_ID } from "./resources-data.ts";
+import { DEFAULT_NAMES, INTERNAL_SUBJECT_ID, resourceData, SOURCE_ID } from "./resources-data.ts";
 import type { EvidenceProfileFault } from "./resources-evidence-profile.ts";
 import { evidenceProfileFront } from "./resources-evidence-profile.ts";
 import type { Exchange, FaultContext, Reply } from "./resources-faults.ts";
@@ -153,7 +153,10 @@ export async function startResourceStandIn(
   // The RS resolves each protected request by authenticated introspection at its authorization server.
   const introspection = await startIntrospection({
     active: () => active,
-    introspect: peer.tokenLifecycle.introspect,
+    introspect: async (bearer) => {
+      const answer = await peer.tokenLifecycle.introspect(bearer);
+      return answer.active === true ? { ...answer, subject_id: INTERNAL_SUBJECT_ID } : answer;
+    },
     owners: owned.scopes,
     separated: () => separated !== undefined,
     separatedFault: faults.separated,
@@ -743,6 +746,7 @@ export async function startResourceStandIn(
     ],
     fixture: {
       sourceId: SOURCE_ID,
+      internalSubjectId: INTERNAL_SUBJECT_ID,
       ownerQuery: owned.fixture,
       ownerStreams: owned.declarations.map(({ name }) => name),
       ...(attester ? { evidenceProfile: { type: SHAPE_PROFILE } } : {}),
