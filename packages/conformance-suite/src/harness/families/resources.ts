@@ -326,7 +326,10 @@ export interface ResourceIntrospectionFacet {
   }>;
   /** Capture the issuer's RFC 8414 metadata to bind token and revocation exchanges. */
   issuerMetadata?: () => Promise<PdppResponse>;
-  /** A bearer for the primary owner scope authorized for record detail and denied record listing. */
+  /**
+   * A bearer for the primary owner scope authorized for record detail and denied record listing.
+   * A fixture may call this operation "record-detail"; Core does not prescribe that label.
+   */
   readonly ownerDetailOnlyToken?: string;
 
   /** Declare false when this deployment omits owner self-export through client query endpoints. */

@@ -93,8 +93,8 @@ describe("RS-32 field denial order: an observed inversion wins over a missing co
   });
 });
 
-describe("RS-32 staged-schema case: an observed wrong denial wins over a failed staging readback", () => {
-  const staged = FIELD_REFUSAL_CASES.find(({ caseId }) => caseId.startsWith("RS-32/staged-current-schema"));
+describe("RS-32a staged-schema case: an observed wrong denial wins over a failed staging readback", () => {
+  const staged = FIELD_REFUSAL_CASES.find(({ caseId }) => caseId.startsWith("RS-32a/staged-current-schema"));
   async function runStaged(
     readback: (present: boolean) => readonly string[] | null,
     denialMessage: string,

@@ -175,7 +175,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
     },
   },
   {
-    caseId: "RS-32/staged-current-schema-does-not-affect-denial",
+    caseId: "RS-32a/staged-current-schema-does-not-affect-denial",
     requirementId: "RS-32",
     assertion:
       "The same Core request and grant produce the same field denial before and after changing only a denied field's declaration.",

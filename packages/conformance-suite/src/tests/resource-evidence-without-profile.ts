@@ -11,7 +11,7 @@ import { requirementRecord } from "../requirements/records/index.ts";
 import { dataOf, grantOf, instanceQuery, Observation, object } from "./resource-family-kit.ts";
 
 export function evidenceConditionAbsent(
-  recordId: "4.7-8a" | "4.7-8b" | "RS-28b",
+  recordId: "4.7-8a" | "4.7-8b" | "4.7-29a" | "RS-28b",
   observation: string,
   evidence: readonly [AssertionEvidence, ...AssertionEvidence[]]
 ): AssertionOutcome {
@@ -29,7 +29,14 @@ export function evidenceConditionAbsent(
 const absent = (row: Readonly<Record<string, unknown>>) =>
   !Object.hasOwn(row, "evidence") || (Array.isArray(row.evidence) && row.evidence.length === 0);
 
-export async function withoutEvidenceProfile(family: ResourcesFamily) {
+function sampledRead(seen: Observation, caseId: string, assertion: string): AssertionOutcome {
+  const outcome = seen.sampledOutcome(caseId, assertion);
+  return outcome.outcome === "pass" && !outcome.testedOn
+    ? { outcome: "not-verified", missingInput: "A captured exchange for the named evidence sample" }
+    : outcome;
+}
+
+export async function withoutEvidenceProfile(family: ResourcesFamily, caseId: string) {
   const { streams, instances, records } = family.fixture.cast;
   const declared = "The deployed evidence profile's producer, fixture and named independent verifier";
   if (family.fixture.evidenceProfile) {
@@ -77,14 +84,21 @@ export async function withoutEvidenceProfile(family: ResourcesFamily) {
       "4.7-28.2b": delivery,
       "4.7-28.3": delivery,
       "4.7-28.4": delivery,
-      "4.7-29a": delivery,
+      "4.7-29a": conditional(
+        "4.7-29a",
+        "Core 4.7 line 466 conditions this duty on an item the server cannot check. No evidence item was delivered or presented for checking in this read."
+      ),
       "RS-28a": delivery,
       "RS-28b": conditional(
         "RS-28b",
         "Core 4.7 line 457 applies to a per-record evidence delivery decision. No evidence was delivered."
       ),
-      "RS-28c": delivery,
-      "RS-28d": await tombstoneWithoutEvidence(family, { base, stream, instanceId, token }),
+      "RS-28c": sampledRead(
+        seen,
+        `${caseId}@RS-28c`,
+        "Ordinary client record read without an evidence item; item shape, references and verification were not exercised."
+      ),
+      "RS-28d": await tombstoneWithoutEvidence(family, `${caseId}@RS-28d`, { base, stream, instanceId, token }),
       "RS-28e": await ownerWithoutEvidence(family, base, records.shared, instanceId),
     },
   };
@@ -128,6 +142,7 @@ async function ownerWithoutEvidence(
 
 async function tombstoneWithoutEvidence(
   family: ResourcesFamily,
+  caseId: string,
   { base, stream, instanceId, token }: { base: string; stream: string; instanceId: string; token: string }
 ): Promise<AssertionOutcome> {
   const write = family.controls?.write;
@@ -167,7 +182,11 @@ async function tombstoneWithoutEvidence(
       "The deleted record carried an evidence member or was also returned as a live record.",
       [before, after]
     );
-    return seen.outcome();
+    return sampledRead(
+      seen,
+      caseId,
+      "Deletion followed by a resumed sync returning a tombstone; evidence-only change eligibility was not exercised."
+    );
   } catch (error) {
     if (
       !(

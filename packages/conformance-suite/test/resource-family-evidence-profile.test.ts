@@ -135,7 +135,7 @@ test("a resource server without an evidence type receives Core-conditioned outco
     records
   );
   for (const row of rows) {
-    const conditional = ["4.7-8a", "4.7-8b", "RS-28b"].includes(row.record.id);
+    const conditional = ["4.7-8a", "4.7-8b", "4.7-29a", "RS-28b"].includes(row.record.id);
     assert.equal(row.outcome, conditional ? "not-applicable" : "pass", row.record.id);
     assert.equal(row.basis, "cases", row.record.id);
     assert.match(JSON.stringify(row), CORE_EVIDENCE_CITATION, row.record.id);

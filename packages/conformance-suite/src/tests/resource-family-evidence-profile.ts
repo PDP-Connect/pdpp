@@ -462,10 +462,12 @@ function syncEvidence(session: Session) {
   });
 }
 
+const PROFILE_EVIDENCE_SLUG = "pinned-profile-evidence-production-and-verification";
+
 export const PROFILE_EVIDENCE_CASE = {
-  ...defineCase("pinned-profile-evidence-production-and-verification", IDS, async (family) => {
+  ...defineCase(PROFILE_EVIDENCE_SLUG, IDS, async (family) => {
     if (!family.openEvidenceProfile) {
-      return withoutEvidenceProfile(family);
+      return withoutEvidenceProfile(family, `${IDS[0]}/${PROFILE_EVIDENCE_SLUG}`);
     }
     const session = await prepared(await family.openEvidenceProfile(), family);
     const { probe, sibling } = session.records;
