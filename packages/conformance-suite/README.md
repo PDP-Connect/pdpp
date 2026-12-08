@@ -488,3 +488,12 @@ The CLI calls a client-only module's default factory for each accessor case. Mix
 
 To assess `vana-com/uu-api` as a **PDPP client** from a fresh clone, follow the
 [UU API launcher and handoff guide](docs/targets/uu-api.md#run-from-a-fresh-clone).
+
+The separated token authority cases sample Core detail reads. The
+enforce-only check removes the requested stream from the captured AS
+answer. The lookup count covers the normal and stream-restricted reads.
+Token-kind and instance-binding results cover the sampled detail operation,
+and the bearer refusal control uses the Basic scheme. The lifetime case
+tests first use of delayed answers across the 60-second and expiry bounds.
+These results do not cover every resource operation, transport encoding,
+or cache interleaving.

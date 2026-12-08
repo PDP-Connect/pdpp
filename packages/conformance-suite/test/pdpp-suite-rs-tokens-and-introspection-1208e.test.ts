@@ -128,6 +128,9 @@ test("a target without separated controls names the missing input and a known co
       assert.notEqual(result.cause, "suite");
     }
     const decisions = await runSeparated({ ...absent, resourceTopology: "co-located" });
+    for (const result of decisions.filter(({ outcome }) => outcome === "not-verified")) {
+      assert.ok(result.missingInput.includes("local-equivalent"), result.missingInput);
+    }
     const inapplicable = decisions.filter(({ outcome }) => outcome === "not-applicable");
     assert.deepEqual(
       inapplicable.map(({ caseId }) => caseId.split("@").at(-1)),
@@ -146,6 +149,64 @@ test("a target without separated controls names the missing input and a known co
   }
 });
 
+function resultFor(results: readonly AssertionResult[], id: string) {
+  const result = results.find(
+    ({ caseId }) => caseId.endsWith(`@${id}`) || (!caseId.includes("@") && caseId.startsWith(`${id}/`))
+  );
+  assert.ok(result, id);
+  return result;
+}
+
+test("a separated declaration and an opened seam preserve the co-located exclusion even with missing input", async () => {
+  const fixture = await startResourceStandIn();
+  try {
+    const authority = SEPARATED_RESOURCE_CASES.filter(({ requirements }) =>
+      requirements.some(({ id }) => id === "RS-3b")
+    );
+    const { openSeparatedResources: _open, ...absent } = fixture;
+    const declared = await runSeparated({ ...absent, resourceTopology: "separated" }, authority);
+    assert.equal(resultFor(declared, "RS-3b").outcome, "not-applicable");
+    assert.equal(resultFor(declared, "RS-3a").outcome, "not-verified");
+
+    const opened = await runSeparated({ ...fixture, resourceTopology: "co-located" }, authority);
+    assert.equal(resultFor(opened, "RS-3b").outcome, "not-applicable");
+    assert.equal(resultFor(opened, "RS-3a").outcome, "pass");
+
+    const failedIssue = await runSeparated(
+      {
+        ...fixture,
+        grant: () => Promise.reject(new Error("Fixture cannot issue")),
+      },
+      authority
+    );
+    assert.equal(resultFor(failedIssue, "RS-3b").outcome, "not-applicable");
+    assert.equal(resultFor(failedIssue, "RS-3a").outcome, "not-verified");
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("client-only separated captures preserve client verdicts and name the absent owner operation", async () => {
+  const fixture = await startResourceStandIn();
+  try {
+    const open = fixture.openSeparatedResources;
+    assert.ok(open);
+    const decisions = await runSeparated({
+      ...fixture,
+      openSeparatedResources: async () => ({ ...(await open()), ownerSelfExport: false }),
+    });
+    assert.equal(resultFor(decisions, "RS-3a").outcome, "pass");
+    assert.equal(resultFor(decisions, "RS-24b").outcome, "pass");
+    for (const id of ["8.L1958a", "RS-4", "8.L2028b", "RS-24a", "RS-24c"]) {
+      const result = resultFor(decisions, id);
+      assert.equal(result.outcome, "not-verified", id);
+      assert.ok(result.missingInput.includes("self-export"), result.missingInput);
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
 const faults: readonly {
   fault: SeparatedResourceFault;
   fails: readonly string[];
@@ -153,6 +214,7 @@ const faults: readonly {
 }[] = [
   { fault: "authenticate-protected-token", fails: ["RS-3a", "S10-token-security-1"], sibling: "S10-token-security-2" },
   { fault: "enforce-issued-grant", fails: ["RS-3a", "S10-token-security-1"], sibling: "S10-token-security-2" },
+  { fault: "omit-lookup", fails: ["RS-3a", "S10-token-security-1"], sibling: "S10-token-security-2" },
   { fault: "lookup-again", fails: ["RS-3a", "S10-token-security-2"], sibling: "S10-token-security-1" },
   { fault: "derive-kind-locally", fails: ["8.L1958a", "RS-4"], sibling: "8.L2028b" },
   { fault: "accept-unknown-kind", fails: ["RS-4"], sibling: "8.L1958a" },

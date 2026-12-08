@@ -840,6 +840,8 @@ export async function startResourceStandIn(
         delayNext: introspection.delayNext,
         unstoredInstance: introspection.unstoredInstance,
         clientTokenFormat: "self-contained-jwt",
+        ownerSelfExport: true,
+        unsupportedVersions: { grantSchema: "9000.1.0", httpContract: "9000.1.0" },
         revoke: ({ grantId }) => {
           peer.endGrant(grantId, "keep");
           return Promise.resolve();

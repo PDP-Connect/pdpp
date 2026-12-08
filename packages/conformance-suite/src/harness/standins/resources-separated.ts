@@ -24,6 +24,7 @@ export type SeparatedResourceFault =
   | "ignore-grant-version"
   | "ignore-http-version"
   | "accept-unknown-kind"
+  | "omit-lookup"
   | "lookup-again"
   | "trust-jwt-after-revocation"
   | "use-expired-answer"

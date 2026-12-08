@@ -266,7 +266,7 @@ function applyChange(answer: Json, { change, stream }: Change, now: number, unst
         : answer;
     }
     case "grant-major":
-      return withGrant(answer, (grant) => ({ ...grant, version: "9000.1.0" }));
+      return withGrant(answer, (grant) => ({ ...grant, version: stream ?? "9000.1.0" }));
     case "declaration-revision":
       return withGrant(answer, (grant) => ({ ...grant, source_declaration: { version: "9000.1.0" } }));
     case "floor-not-array":
@@ -770,8 +770,11 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     if (hit) {
       return separatedAdmission(exchange, token, hit);
     }
-    const { answer, at, receivedAt } = await call(token, inbound);
     const fault = options.separatedFault;
+    if (fault === "omit-lookup") {
+      return { refused: unauthorized("No token context was resolved.") };
+    }
+    const { answer, at, receivedAt } = await call(token, inbound);
     if (fault === "lookup-again") {
       await call(token, inbound);
     }
