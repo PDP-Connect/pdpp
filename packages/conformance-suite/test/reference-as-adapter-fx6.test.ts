@@ -423,6 +423,37 @@ test("missing resolved grant evidence is not echoed as the requested grant", asy
   );
 });
 
+test("the grant carries the observed approval exchange for the client-claims verdict", async () => {
+  const rawGrant = { grant_id: "fixture-grant", streams: [{ name: "items", fields: ["id"] }] };
+  await withFetch(
+    ({ url }) => {
+      if (url.endsWith("/oauth/register")) {
+        return Response.json({ client_id: "fixture-client" }, { status: 201 });
+      }
+      if (url.endsWith("/oauth/par")) {
+        return Response.json({ request_uri: "urn:request" }, { status: 201 });
+      }
+      if (url.endsWith("/consent/review")) {
+        return Response.json({ approval_review_revision: "fixture-review" });
+      }
+      if (url.endsWith("/consent/approve")) {
+        return Response.json({ token: "fixture-token", grant_id: rawGrant.grant_id, grant: rawGrant }, { status: 201 });
+      }
+      return Response.json({}, { status: 404 });
+    },
+    async () => {
+      const adapter = new ReferenceAsAdapter(config);
+      await adapter.setup();
+      const issued = await adapter.issueGrant({ ...request(), clientClaims: { commitments: ["Fixture commitment"] } });
+      assert.deepEqual(issued?.rawGrant, rawGrant);
+      assert.deepEqual(issued?.rawGrantExchange, {
+        request: { method: "POST", url: "https://as.example/consent/approve", headerNames: ["content-type", "accept"] },
+        status: 201,
+      });
+    }
+  );
+});
+
 test("every requested stream carries the time range and adapter requests do not follow redirects", async () => {
   const bodies: Record<string, unknown>[] = [];
   const calls = await withFetch(

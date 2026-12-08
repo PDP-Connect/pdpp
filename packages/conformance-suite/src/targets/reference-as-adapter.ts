@@ -100,7 +100,10 @@ async function step(name: string, send: () => Promise<Response>): Promise<Respon
 }
 
 async function stepJson<T>(name: string, send: () => Promise<Response>): Promise<T> {
-  const response = await step(name, send);
+  return decodeStepJson(name, await step(name, send));
+}
+
+async function decodeStepJson<T>(name: string, response: Response): Promise<T> {
   try {
     return (await response.json()) as T;
   } catch (error) {
@@ -839,16 +842,18 @@ export class ReferenceAsAdapter implements TargetAdapter {
     // again: Section 9 item 15 binds the decision to the reviewed artifact, and
     // the AS rejects an approval that tries to restate it (including a repeated
     // subject_id, which the review step already fixed).
-    const approval = await stepJson<{
-      token?: string;
-      grant_id?: string;
-      grant?: { streams?: { name?: string; fields?: string[]; time_constraint?: unknown }[] };
-    }>("consent approval", () =>
-      postJson(`${this.config.asUrl}/consent/approve`, {
+    const approvalUrl = `${this.config.asUrl}/consent/approve`;
+    const approvalResponse = await step("consent approval", () =>
+      postJson(approvalUrl, {
         request_uri: requestUri,
         ...(revision ? { approval_review_revision: revision } : {}),
       })
     );
+    const approval = await decodeStepJson<{
+      token?: string;
+      grant_id?: string;
+      grant?: { streams?: { name?: string; fields?: string[]; time_constraint?: unknown }[] };
+    }>("consent approval", approvalResponse);
     if (!(approval.token && approval.grant_id)) {
       throw new PreconditionFailed("consent approval returned no token/grant_id");
     }
@@ -885,6 +890,10 @@ export class ReferenceAsAdapter implements TargetAdapter {
       streams: returnedGrantStreams(approval.grant, approval.grant_id) ?? [],
       // Passed through only when the approval response carried a grant body.
       rawGrant: approval.grant,
+      rawGrantExchange: {
+        request: { method: "POST", url: approvalUrl, headerNames: ["content-type", "accept"] },
+        status: approvalResponse.status,
+      },
       ...(isPlainRequest(wanted) ? await this.tokenEndpointObservation(wanted) : {}),
     };
   }
