@@ -756,9 +756,67 @@ const codeReplay = defineCase(
   ["AS-19a", "AS-19b", "S10-token-security-11", "S10-token-security-12-mn"]
 );
 
+/** S10-token-security-13: a successful refresh rotates the credential, and the family ends when the old one is reused. */
+function rotationOutcome(rotates: boolean | undefined, familyEnds: boolean | undefined): AssertionOutcome {
+  if (rotates === undefined) {
+    return unresolved("Continuous refresh rotation", "A decoded refresh response with a successor refresh credential");
+  }
+  if (!rotates) {
+    return observed(
+      "Continuous refresh rotation",
+      false,
+      "",
+      "The successful refresh reused its prior refresh credential."
+    );
+  }
+  if (familyEnds === undefined) {
+    return unresolved("Refresh family membership", "Decoded reuse decision for the superseded refresh token");
+  }
+  return decided(
+    "Continuous refresh rotation and family membership",
+    familyEnds,
+    "The successful refresh issued a different refresh credential, and reuse of the superseded one ended its family.",
+    "The successor refresh credential was not family-linked: reuse of the superseded one left the family usable.",
+    "Decoded refresh successor and superseded replay decisions"
+  );
+}
+
+/**
+ * Presents the successor before the superseded credential is replayed. `live` is undefined when the reply is no
+ * decision; `refresh` is the credential the family holds after the probe, the successor itself when the probe failed.
+ */
+async function probeSuccessor(as: OAuth, successorRefresh: string) {
+  const probe = await as.refresh(successorRefresh).catch(() => undefined);
+  const body = object(probe?.json);
+  const live =
+    probe && !isNonDecision(probe.status)
+      ? probe.status === 200 && !!text(body.access_token) && !!text(body.refresh_token)
+      : undefined;
+  return {
+    live,
+    access: live ? [text(body.access_token) as string] : [],
+    refresh: live ? (text(body.refresh_token) as string) : successorRefresh,
+  };
+}
+
+/** A refresh-issued access token has a finite lifetime that ends no later than the grant, which has no end when unset. */
+function lifetimeWithinGrant(grant: Readonly<Record<string, unknown>>, rotated: Readonly<Record<string, unknown>>) {
+  const declaredEnd = text(grant.expires_at);
+  const grantEnd = declaredEnd === undefined ? Number.POSITIVE_INFINITY : epoch(declaredEnd);
+  const lifetimeSeconds = rotated.expires_in;
+  return {
+    known: !Number.isNaN(grantEnd),
+    within:
+      typeof lifetimeSeconds === "number" &&
+      finitePositive(lifetimeSeconds) &&
+      Date.now() + lifetimeSeconds * 1000 <= grantEnd,
+  };
+}
+
 const refreshEligibility = defineCase(
   "AS-20",
   "token-family-no-single-use-refresh-token",
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The ordered refresh steps (rotate, probe the successor, replay, read the family) must stay in one visible sequence; each early return names the input it could not decode.
   async (family) => {
     const { capture } = family;
     const as = await oauth(family);
@@ -783,9 +841,28 @@ const refreshEligibility = defineCase(
       "Family-linked access token status",
       "Decoded inactive decisions for both family-linked access tokens"
     );
+    // Set once the successful refresh's credentials are decoded: did it rotate, and is the successor usable first?
+    let rotates: boolean | undefined;
+    let familyEnds: boolean | undefined;
+    let linkedShortLived = unresolved(
+      "Refresh-issued access token expiration and family linkage",
+      "A finite expires_in no later than the grant expiration, and family-linked access tokens inactive after reuse"
+    );
+    let supersede = unresolved(
+      "Superseded refresh token refused and successor active",
+      "A decoded successor refresh and a decoded invalid_grant reply to the superseded token"
+    );
     const finish = (asOutcome: AssertionOutcome) => ({
       byRecord: {
         "AS-20": capture.attach(asOutcome, "case", PASS_ROUTES["AS-20"]),
+        "S10-token-security-6": capture.attach(linkedShortLived, "case", [
+          "POST token endpoint (refresh)",
+          "Token introspection",
+        ]),
+        "S10-token-security-13": capture.attach(rotationOutcome(rotates, familyEnds), "case", [
+          "POST token endpoint (refresh)",
+        ]),
+        "S10-token-security-15": capture.attach(supersede, "case", ["POST token endpoint (refresh)"]),
         "S10-token-security-10": capture.attach(
           decided(
             "Successful token responses",
@@ -847,6 +924,11 @@ const refreshEligibility = defineCase(
     if (!successorRefresh) {
       return finish(unresolved("Continuous refresh rotation", "A replacement refresh token for the continuous grant"));
     }
+    rotates = successorRefresh !== originalRefresh;
+    const lifetime = lifetimeWithinGrant(continuous.grant, object(rotated.json));
+    if (!lifetime.known) {
+      return finish(unresolved("Continuous grant expiration", "A decoded grant expires_at"));
+    }
     if (successorRefresh === originalRefresh) {
       return finish(
         observed(
@@ -857,6 +939,8 @@ const refreshEligibility = defineCase(
         )
       );
     }
+    // The successor must be active while the superseded credential is still presented, so it is probed first.
+    const successor = await probeSuccessor(as, successorRefresh);
     const replay = await as.refresh(originalRefresh).catch(() => undefined);
     const replayBody = object(replay?.json);
     if (!replay) {
@@ -871,9 +955,34 @@ const refreshEligibility = defineCase(
       return finish(unresolved("Superseded refresh replay", "A decoded issuance or OAuth error in the replay reply"));
     }
     const replayRefused = replay.status === 400 && replayBody.error === "invalid_grant";
-    const accessTokens = [continuous.token, text(object(rotated.json).access_token) as string];
-    const { successorRefused, accessInactive } = await familyAfterReplay(family, as, successorRefresh, accessTokens);
+    const accessTokens = [continuous.token, text(object(rotated.json).access_token) as string, ...successor.access];
+    const { successorRefused, accessInactive } = await familyAfterReplay(family, as, successor.refresh, accessTokens);
     const reuseDecision = allDecided([replayRefused, successorRefused, accessInactive]);
+    familyEnds = reuseDecision;
+    linkedShortLived = decided(
+      "Refresh-issued access token expiration and family linkage",
+      accessInactive && lifetime.within,
+      "The refresh-issued access token ended with a finite lifetime no later than the grant, and the family's access tokens were inactive after reuse.",
+      lifetime.within
+        ? "A family-linked access token stayed active after the superseded refresh token was replayed."
+        : "The refresh-issued access token had no finite lifetime ending no later than the grant.",
+      "Token-response expires_in against the grant expiration, and decoded inactive decisions for the family's access tokens"
+    );
+    supersede =
+      successor.live === undefined
+        ? unresolved(
+            "Superseded refresh token refused and successor active",
+            "A decoded successor refresh reply before the superseded token is replayed"
+          )
+        : decided(
+            "Superseded refresh token refused and successor active",
+            successor.live && replayRefused,
+            "The successor refresh credential was active before the superseded one was replayed, and the superseded one was then refused.",
+            successor.live
+              ? "The superseded refresh credential was not refused after its successor was issued."
+              : "The successor refresh credential was refused before the superseded one was replayed.",
+            "Decoded successor refresh and superseded replay decisions"
+          );
     reuse = decided(
       "Superseded refresh replay and successor refresh",
       reuseDecision,
@@ -892,7 +1001,19 @@ const refreshEligibility = defineCase(
     );
     return finish(replayOutcome(replayRefused, accessInactive, reuseDecision));
   },
-  ["S10-token-security-10", "S10-token-security-16", "S10-token-security-17", "S10-token-security-18"],
+  [
+    "S10-token-security-6",
+    "S10-token-security-10",
+    "S10-token-security-13",
+    "S10-token-security-14",
+    "S10-token-security-15",
+    "S10-token-security-16",
+    "S10-token-security-17",
+    "S10-token-security-18",
+    "S10-token-security-20",
+    "S10-token-security-21a",
+    "S10-token-security-21b",
+  ],
   "per-record"
 );
 

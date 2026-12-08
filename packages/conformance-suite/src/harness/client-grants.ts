@@ -243,12 +243,13 @@ export function createFixtureGrants(
     return token;
   }
 
-  function accessResult(state: GrantState, family?: Family) {
+  /** `presented` returns the refresh credential the caller sent instead of minting a successor. */
+  function accessResult(state: GrantState, family?: Family, presented?: string) {
     const now = clock();
     const accessToken = mintToken("access");
     const { grant, readUntil } = state;
     const tokenDeadline =
-      grant.access_mode === "continuous" && faultEnabled("AS-35")
+      (grant.access_mode === "continuous" && faultEnabled("AS-35")) || (family && faultEnabled("S10-token-security-6"))
         ? Number.POSITIVE_INFINITY
         : now + accessSeconds * 1000;
     const expires = Math.min(tokenDeadline, expiryOf(grant.expires_at), readUntil);
@@ -257,7 +258,7 @@ export function createFixtureGrants(
       access_token: accessToken,
       token_type: "Bearer",
       ...(Number.isFinite(expires) ? { expires_in: Math.floor((expires - now) / 1000) } : {}),
-      ...(family ? { refresh_token: putRefresh(family) } : {}),
+      ...(family ? { refresh_token: presented ?? putRefresh(family) } : {}),
       ...(state.grant.access_mode === "single_use" && faultEnabled("AS-20")
         ? { refresh_token: mintToken("refresh") }
         : {}),
@@ -311,7 +312,16 @@ export function createFixtureGrants(
     if (!faultEnabled("AS-44c") && readState(family.state, clock()).read_state !== "active") {
       return;
     }
-    const { authorization_details, ...tokens } = accessResult(family.state, family);
+    // S10-token-security-13 hands back the presented credential: nothing rotates, so the family keeps the same credential.
+    const { authorization_details, ...tokens } = accessResult(
+      family.state,
+      family,
+      faultEnabled("S10-token-security-13") ? token : undefined
+    );
+    // S10-token-security-15 keeps the presented credential current, so the successor it returned is not active.
+    if (faultEnabled("S10-token-security-15")) {
+      family.current = key;
+    }
     return faultEnabled("AS-32") ? tokens : { ...tokens, authorization_details };
   }
 

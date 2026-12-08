@@ -40,7 +40,11 @@ async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) 
   }
 }
 
-const cites = (testCase: FamilyCase<"tokens">, fault: string) => testCase.requirements.some(({ id }) => id === fault);
+// A case is cited by a fault when it names the fault or a record the fault is named to fail.
+const cites = (testCase: FamilyCase<"tokens">, fault: string) =>
+  testCase.requirements.some(
+    ({ id }) => id === fault || (FAULT_FAILS[fault as TokenLifecycleFault]?.includes(id) ?? false)
+  );
 
 test("each token and lifecycle case passes clean and contributes to a complete scoped assessment", async () => {
   const planned = new Set(plan.map(({ requirement }) => requirement.id));
@@ -57,8 +61,8 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   for (const result of clean) {
     assert.equal(result.outcome, unverifiedInCleanRun(result.caseId) ? "not-verified" : "pass", JSON.stringify(result));
   }
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 21);
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 5);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 24);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 9);
   for (const result of clean) {
     if (result.outcome === "pass") {
       assert.ok(
@@ -80,6 +84,10 @@ const UNVERIFIED_PREFIXES = ["AS-9/", "AS-10/", "AS-39/"] as const;
 const UNJUDGED_BY_DESIGN = [
   "S10-token-security-12/token-family-code-replay-refused@AS-19a",
   "S10-token-security-12/token-family-code-replay-refused@S10-token-security-11",
+  "AS-20/token-family-no-single-use-refresh-token@S10-token-security-14",
+  "AS-20/token-family-no-single-use-refresh-token@S10-token-security-20",
+  "AS-20/token-family-no-single-use-refresh-token@S10-token-security-21a",
+  "AS-20/token-family-no-single-use-refresh-token@S10-token-security-21b",
 ];
 const unverifiedInCleanRun = (caseId: string) =>
   [...UNVERIFIED_PREFIXES].some((prefix) => caseId.startsWith(prefix)) || UNJUDGED_BY_DESIGN.includes(caseId);
@@ -89,8 +97,25 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "AS-20": ["AS-20", "S10-token-security-18"],
   "S10-token-security-12": ["AS-19b", "S10-token-security-12", "S10-token-security-12-mn"],
   "S10-token-security-10": ["S10-token-security-10"],
-  "S10-token-security-16": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
-  "S10-token-security-17": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
+  "S10-token-security-6": ["S10-token-security-6"],
+  // The AS-35 fault gives a refresh-issued access token no expiry, so the refresh-token record S10-token-security-6 fails too.
+  "AS-35": ["S10-token-security-6"],
+  "S10-token-security-13": ["AS-20", "S10-token-security-13"],
+  "S10-token-security-15": ["S10-token-security-15"],
+  "S10-token-security-16": [
+    "AS-20",
+    "S10-token-security-6",
+    "S10-token-security-13",
+    "S10-token-security-16",
+    "S10-token-security-17",
+  ],
+  "S10-token-security-17": [
+    "AS-20",
+    "S10-token-security-6",
+    "S10-token-security-13",
+    "S10-token-security-16",
+    "S10-token-security-17",
+  ],
 };
 
 for (const fault of TOKEN_LIFECYCLE_FAULTS) {
@@ -122,7 +147,7 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
         JSON.stringify(result)
       );
     }
-    assert.equal(report.exitCode, ["AS-10", "AS-35"].includes(fault) ? 2 : 1);
+    assert.equal(report.exitCode, fault === "AS-10" ? 2 : 1);
   });
 }
 

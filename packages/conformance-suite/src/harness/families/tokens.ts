@@ -225,8 +225,11 @@ export type TokenLifecycleFault =
   | "AS-44c"
   | "AS-44i"
   | "RS-19"
+  | "S10-token-security-6"
   | "S10-token-security-10"
   | "S10-token-security-12"
+  | "S10-token-security-13"
+  | "S10-token-security-15"
   | "S10-token-security-16"
   | "S10-token-security-17";
 export type TokenLifecycleStandIn = StandInFamily<TokenLifecycleFamily, TokenLifecycleControls, TokenLifecycleFault>;
@@ -245,8 +248,11 @@ export const TOKEN_LIFECYCLE_FAULTS = [
   "AS-44c",
   "AS-44i",
   "RS-19",
+  "S10-token-security-6",
   "S10-token-security-10",
   "S10-token-security-12",
+  "S10-token-security-13",
+  "S10-token-security-15",
   "S10-token-security-16",
   "S10-token-security-17",
 ] as const satisfies readonly TokenLifecycleFault[];

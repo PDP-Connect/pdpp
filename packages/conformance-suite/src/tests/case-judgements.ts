@@ -210,8 +210,18 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,
   "AS-8/token-family-immediate-introspection-revocation": ALL,
-  // AS-20/token-family-no-single-use-refresh-token is per-record: its case returns byRecord and declares
-  // that in token-family.ts, so it has no entry here (an entry would force every-record).
+  // AS-20/token-family-no-single-use-refresh-token is per-record (listed in PER_RECORD_CASES): its case decides each
+  // record separately and lists here only the records no exchange in the stand-in can show.
+  "AS-20/token-family-no-single-use-refresh-token": {
+    "S10-token-security-14":
+      "serialized refresh and family revocation needs a revocation that races a refresh; the suite sends one exchange at a time, so no interleaving is observed",
+    "S10-token-security-20":
+      "the upgrade rule concerns a bearer issued before an upgrade; the stand-in is a fresh instance with no pre-upgrade state, so no upgrade is observed",
+    "S10-token-security-21a":
+      "the upgrade rule concerns a live refresh family left from before an upgrade; the stand-in has no pre-upgrade family, so no upgrade is observed",
+    "S10-token-security-21b":
+      "the same upgrade state as S10-token-security-21a, reached only when the covered bearer is presented for renewal; no pre-upgrade family exists to present",
+  },
   "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed": ALL,
   "S10-token-security-12/token-family-code-replay-refused": {
     "AS-19a":
@@ -234,6 +244,8 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "RS-23e/blob-fetch-requires-instance-id",
   // One blob exchange decides the readable-reference rule as separate refusals, not as one verdict.
   "RS-18a/blob-served-only-through-a-readable-reference",
+  // One refresh exchange decides rotation, family linkage, successor activity and the refresh-issued lifetime as separate observations.
+  "AS-20/token-family-no-single-use-refresh-token",
 ]);
 
 /** The case with its judgement declared. A single-record case needs none. */
