@@ -402,6 +402,7 @@ const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
     "RS ordinary read",
   ],
   "RS-19": ["RS ordinary read"],
+  "7-1714-0": ["POST lifecycle endpoint"],
   "7-1717-0": ["POST token endpoint (authorization code)", "RS ordinary read"],
 };
 
@@ -2085,6 +2086,89 @@ const endedTokenCannotWrite = defineCase(
   "per-record"
 );
 
+const currentWriteAuthentication = defineCase(
+  "7-1714-0",
+  "lifecycle-write-needs-current-authentication",
+  async (family) => {
+    const as = await oauth(family);
+    const target = await issue(family, as);
+    const control = await issue(family, as);
+    const source = "Lifecycle disposition write with and without current client authentication";
+    const isPublic = family.client.authentication === "public";
+    if (isPublic) {
+      const end = input(family.controls?.endGrant, "Owner ending control for the public client token");
+      await end(target.id, "keep");
+    }
+    const queryCredential = isPublic
+      ? input(target.refresh, "Token with query authority for the ended grant")
+      : undefined;
+    const before = lifecycleObservation(await as.lifecycle(target.id, queryCredential), target.id);
+    if (
+      !(
+        before.decoded &&
+        before.bound &&
+        before.answer &&
+        before.answer.held_data === "permitted" &&
+        before.answer.erasure === undefined
+      )
+    ) {
+      return unresolved(source, "A bound before-write query showing the target's data was permitted with no erasure");
+    }
+    if (isPublic && before.answer.read_state !== "revoked") {
+      return unresolved(source, "A captured revoked grant before the public client's write");
+    }
+    const write = isPublic
+      ? await as.lifecycle(target.id, target.token, { pdpp_disposition: "delete" })
+      : await as.lifecycleForm(
+          [
+            ["grant_id", target.id],
+            ["pdpp_disposition", "delete"],
+          ],
+          {
+            Authorization: `Basic ${Buffer.from(`${encodeURIComponent(family.client.id)}:synthetic-wrong-fixture-secret`).toString("base64")}`,
+          }
+        );
+    const refusal = isPublic
+      ? lifecycleWriteOutcome(lifecycleObservation(write, target.id))
+      : replyDecision(write, write.status === 401 && object(write.json).error === "invalid_client");
+    if (refusal === "fail") {
+      return observed(
+        source,
+        false,
+        "",
+        "The disposition write was accepted or not refused for lack of current authentication."
+      );
+    }
+    const after = lifecycleObservation(await as.lifecycle(target.id, queryCredential), target.id);
+    if (
+      after.decoded &&
+      after.bound &&
+      (after.answer?.held_data !== before.answer.held_data || after.answer?.erasure !== undefined)
+    ) {
+      return observed(source, false, "", "The unauthenticated write changed held data despite its reply.");
+    }
+    const accepted = lifecycleObservation(
+      await as.lifecycle(control.id, isPublic ? control.token : undefined, { pdpp_disposition: "delete" }),
+      control.id
+    );
+    if (
+      refusal !== "pass" ||
+      !(after.decoded && after.bound && after.answer?.held_data === "permitted") ||
+      !(accepted.decoded && accepted.bound && instructionIdOf(accepted))
+    ) {
+      return unresolved(source, "Decoded refusal, unchanged target and a positive authenticated disposition control");
+    }
+    return observed(
+      source,
+      true,
+      isPublic
+        ? "A revoked public access token could not write; a current token wrote on its own grant."
+        : "A confidential request with wrong client authentication could not write; registered client authentication could.",
+      ""
+    );
+  }
+);
+
 /** Request-level failures use the RFC 6749 Section 5.2 error response; a disabled token is refused as invalid_token. */
 const requestErrors = defineCase(
   "7-1739-0",
@@ -2987,6 +3071,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   bindingsKept,
   inactiveBearer,
   endedTokenCannotWrite,
+  currentWriteAuthentication,
   requestErrors,
   recoveryOpenAfterDisable,
   recoveryTokenScope,

@@ -199,7 +199,8 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
  * Each names one record; the stand-in change is a real violation of that record's own duty.
  */
 const OVERLAPS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
-  "7-1714-3": ["AS-39"], // A retired token that writes is also a retired public query that changed disposition.
+  // The fault violates both the retired-query protection and the direct current-authentication requirement.
+  "7-1714-3": ["AS-39", "7-1714-0"],
   // A later attempt that moves the first ending also moves the ending that a recorded disposition and a retry must preserve.
   "7-1731-0": ["P4-8", "S10-revocation-12a", "S10-revocation-12b"],
   "AS-47": ["7-1808-0"], // The same unauthorized recovery refresh token violates the exact Core response.
@@ -233,6 +234,7 @@ export function expectedFailingCaseIds(fault: string, cases: readonly FamilyCase
  * query they ask (AS-39), or never records the ending or instruction they start from. The prefix names the case or record.
  */
 const LEFT_OPEN: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
+  "7-1748-6": ["7-1714-0/"], // A stale write echo hides the positive authenticated disposition control.
   "AS-25": ["AS-25/token-family-retired-refresh-disposition-after-interruption@S10-revocation-12b"],
   "AS-39": ["S10-revocation-4/", "S10-revocation-5/", "P4-5/"],
   "P5-2": ["AS-25/"],
