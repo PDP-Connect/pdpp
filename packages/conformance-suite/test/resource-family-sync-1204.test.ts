@@ -160,6 +160,27 @@ const withoutOwner = ({ ownerToken: _owner, ...rest }: ResourcesFamily): Resourc
 const clientSync = (peer: ResourcesFamily, exchange: Exchange) =>
   bearer(exchange) !== peer.ownerToken && sinceOf(exchange) !== null && sinceOf(exchange) !== "beginning";
 
+test("a deleted record in a resumed delta must be a tombstone", async () => {
+  await behind(
+    (peer) => ({
+      edit: (exchange, answer) =>
+        clientSync(peer, exchange)
+          ? json(answer, {
+              ...parsed(answer),
+              data: rowsOf(parsed(answer)).map((row) =>
+                row.deleted === true ? { ...row, deleted: false, data: { title: "deleted" } } : row
+              ),
+            })
+          : answer,
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-7b"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2226a"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2251a"))?.outcome, "pass");
+    }
+  );
+});
+
 test("the terminal-page check requires a nonempty checkpoint", async () => {
   await behind(
     {

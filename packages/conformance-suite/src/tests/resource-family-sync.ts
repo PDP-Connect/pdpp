@@ -103,7 +103,14 @@ const delta: FamilyCase<"resources"> = {
       unchanged.adopt(seen, second);
       arrived.adopt(seen, second);
       vanished.adopt(seen, second);
+      const recordsInDelta = dataOf(second);
       const ids = idsOf(second);
+      const matching = (id: string) =>
+        recordsInDelta.filter((row) => row.id === id && row.instance_id === instances.first);
+      const liveWithTitle = (id: string, title: string) => {
+        const [row] = matching(id);
+        return matching(id).length === 1 && row?.deleted !== true && object(row?.data).title === title;
+      };
       const decodedSession =
         second.status === 200 &&
         Array.isArray(object(second.json).data) &&
@@ -117,19 +124,19 @@ const delta: FamilyCase<"resources"> = {
         return unresolvedDelta(seen.outcome());
       }
       seen.expect(
-        ids.includes(`${instances.first}/${records.shared}`),
-        "A record whose projection changed was returned.",
-        "A record whose projection changed was not returned.",
+        liveWithTitle(records.shared, "Alpha again") && recordsInDelta.length === 3,
+        "The resumed session contained the expected three changes and the updated title.",
+        "The resumed session returned the wrong change set or omitted the updated title.",
         [second]
       );
       arrived.expect(
-        ids.includes(`${instances.first}/${records.added}`),
+        liveWithTitle(records.added, "Seventh"),
         "A newly visible record was returned.",
         "A newly visible record was not returned.",
         [second]
       );
       vanished.expect(
-        ids.includes(`${instances.first}/${records.deletable}`),
+        matching(records.deletable).length === 1 && matching(records.deletable)[0]?.deleted === true,
         "The deleted record appeared as a tombstone.",
         "The deleted record did not appear.",
         [second]

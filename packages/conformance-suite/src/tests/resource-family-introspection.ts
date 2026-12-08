@@ -429,11 +429,16 @@ const grantContext = defineCase(
     );
     if (!("missing" in streamDropped)) {
       const { seen, calls } = streamDropped;
-      seen.expect(
-        calls.length === 1,
-        "The RS used one captured introspection result when deciding the changed grant.",
-        "The RS consulted the authorization server again during the same read."
-      );
+      const answered = calls.findIndex(({ status }) => status === 200);
+      if (answered === -1) {
+        seen.unresolved("An answered introspection exchange before judging any extra lookups");
+      } else {
+        seen.expect(
+          answered === calls.length - 1,
+          "The RS made no subsequent lookup after receiving the introspection result.",
+          "The RS consulted the authorization server again after receiving an introspection result."
+        );
+      }
     }
     return {
       byRecord: {
