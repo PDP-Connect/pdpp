@@ -307,3 +307,27 @@ test("a genuinely selected second contract cannot replay a Core 0.1 cursor or ch
     }
   );
 });
+
+test("an advertised query base outside the configured origin needs an approved probe destination", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/metadata-names-issuer-and-query-base"));
+  assert.ok(probe);
+  await behind(
+    {
+      edit: ({ url }, answer) =>
+        url.pathname === "/.well-known/oauth-protected-resource"
+          ? json(answer, { ...parsed(answer), pdpp_core_query_base: "https://query.example.invalid/core" })
+          : answer,
+    },
+    async (family) => {
+      const resources = {
+        ...family,
+        grant: () => assert.fail("The harness must not prepare a bearer for an unconfigured query origin"),
+      };
+      const results = await runFamilyAssertions(probe, { families: { resources } });
+      const base = results.find(({ caseId }) => caseId.endsWith("@8.L2044a"));
+      assert.equal(base?.outcome, "not-verified", JSON.stringify(base));
+      assert.ok(base.missingInput?.includes("origin"));
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-16a"))?.outcome, "not-verified");
+    }
+  );
+});

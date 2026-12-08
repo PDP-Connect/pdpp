@@ -402,6 +402,35 @@ test("a malformed version refusal cannot carry a protected record under an exten
   );
 });
 
+for (const member of ["data", "extension", "message"] as const) {
+  test(`a malformed version refusal cannot disclose a protected fixture title in ${member}`, async () => {
+    await behind(
+      (peer) => ({
+        edit: ({ headers }, answer) => {
+          if (headers["pdpp-version"] !== '"0.1"' || answer.status !== 400) {
+            return answer;
+          }
+          const body = parseAnswer(answer);
+          const title = peer.fixture.cast.titles.sharedFirst;
+          return json(answer, {
+            ...body,
+            ...(member === "data" && { data: [{ title }] }),
+            ...(member === "extension" && { extension: { title } }),
+            ...(member === "message" && {
+              error: { ...(body.error as object), message: `Refused while reading ${title}` },
+            }),
+          });
+        },
+      }),
+      async (family) => {
+        const results = await runFamilyAssertions(byId("RS-11a"), { families: { resources: family } });
+        assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2484c"))?.outcome, "fail");
+        assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2442e"))?.outcome, "pass");
+      }
+    );
+  });
+}
+
 test("RS-2b rejects a record member granted only to the other client token", async () => {
   await behind(
     {

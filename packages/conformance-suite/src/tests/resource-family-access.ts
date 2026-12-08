@@ -38,6 +38,7 @@ import {
   rows,
 } from "./resource-family-kit.ts";
 
+const TRAILING_SLASH = /\/$/u;
 const CONTROL_CHARACTER = /\p{Cc}/u;
 const BEARER_WORD = /\bBearer\b/iu;
 async function observeBlobFetch(
@@ -670,25 +671,35 @@ const unknownParameters = defineCase(
   }
 );
 
-function containsRecordEnvelope(value: unknown): boolean {
+function containsProtectedRecordData(value: unknown, fixtureTitles: readonly string[]): boolean {
   const remaining = [value];
   while (remaining.length > 0) {
     const candidate = remaining.pop();
-    const record = object(candidate);
-    if (record.object === "record" && typeof record.id === "string") {
+    if (typeof candidate === "string" && fixtureTitles.some((title) => title && candidate.includes(title))) {
       return true;
     }
-    for (const member of Array.isArray(candidate) ? candidate : Object.values(record)) {
-      if (typeof member === "object" && member !== null) {
-        remaining.push(member);
-      }
+    const record = object(candidate);
+    if (
+      typeof record.id === "string" &&
+      (record.object === "record" || typeof record.instance_id === "string" || typeof record.stream === "string")
+    ) {
+      return true;
     }
+    remaining.push(...(Array.isArray(candidate) ? candidate : Object.values(record)));
   }
   return false;
 }
 
-const refusalWithoutRecord = (reply: PdppResponse) =>
-  reply.status >= 400 && reply.status < 500 && !containsRecordEnvelope(reply.json);
+function refusalWithoutRecord(reply: PdppResponse, fixtureTitles: readonly string[]): boolean {
+  const body = object(reply.json);
+  const carriesData = Object.hasOwn(body, "data") && !(Array.isArray(body.data) && body.data.length === 0);
+  return (
+    reply.status >= 400 &&
+    reply.status < 500 &&
+    !carriesData &&
+    !containsProtectedRecordData(reply.json ?? reply.text, fixtureTitles)
+  );
+}
 
 async function observeCrossContractTokens(
   family: ResourcesFamily,
@@ -769,7 +780,8 @@ const versioning = defineCase(
   ],
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Arrange and capture each independent version duty before combining its result.
   async (family) => {
-    const { instances, streams: names } = family.fixture.cast;
+    const { instances, streams: names, titles } = family.fixture.cast;
+    const fixtureTitles = Object.values(titles);
     const { token } = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
@@ -873,9 +885,9 @@ const versioning = defineCase(
       aliasDisclosure.adopt(aliasCode, response);
       aliasDisclosure.expectResponse(
         response,
-        refusalWithoutRecord(response),
-        `${alias} was refused without a record envelope.`,
-        `${alias} was not refused or carried a record envelope.`,
+        refusalWithoutRecord(response, fixtureTitles),
+        `${alias} was refused without protected record data.`,
+        `${alias} was not refused or carried protected record data.`,
         "A resource response to the rejected version request"
       );
     }
@@ -901,9 +913,9 @@ const versioning = defineCase(
       malformedDisclosure.adopt(malformedSeen, response);
       malformedDisclosure.expectResponse(
         response,
-        refusalWithoutRecord(response),
-        `${JSON.stringify(malformed)} was refused without a record envelope.`,
-        `${JSON.stringify(malformed)} was not refused or carried a record envelope.`,
+        refusalWithoutRecord(response, fixtureTitles),
+        `${JSON.stringify(malformed)} was refused without protected record data.`,
+        `${JSON.stringify(malformed)} was not refused or carried protected record data.`,
         "A resource response to the rejected version request"
       );
     }
@@ -1238,16 +1250,22 @@ const protectedMetadata = defineCase(
   }
 );
 
-function metadataQueryBase(value: unknown, resource: string): string | undefined {
+function metadataQueryBase(value: unknown, resource: string): URL | undefined {
   if (typeof value !== "string") {
     return undefined;
   }
   const rootRelative = value.startsWith("/") && !value.startsWith("//");
   const base = rootRelative ? URL.parse(value, resource) : URL.parse(value);
-  if (!base || base.origin !== new URL(resource).origin || base.search || base.hash || base.username || base.password) {
+  if (
+    !(base && ["http:", "https:"].includes(base.protocol)) ||
+    base.search ||
+    base.hash ||
+    base.username ||
+    base.password
+  ) {
     return undefined;
   }
-  return base.href.endsWith("/") ? base.href.slice(0, -1) : base.href;
+  return base;
 }
 
 function observeIssuerInventory(family: ResourcesFamily, source: Observation, metadata: PdppResponse) {
@@ -1296,10 +1314,13 @@ const metadataMembers = defineCase(
     let listing: Awaited<ReturnType<Observation["get"]>> | undefined;
     let listingInput: string | undefined;
     // Only the base record needs a grant and a listing. Keep a missing control local to that record.
-    if (decoded && queryBase !== undefined) {
+    const sameOrigin = queryBase?.origin === new URL(family.resource).origin;
+    if (decoded && queryBase && sameOrigin) {
       try {
         const grant = await grantOf(family, [{ name: names.primary, fields: ["id"], instanceIds: [instances.first] }]);
-        listing = await baseSeen.get({ ...family, queryBase }, "/streams", { token: grant.token });
+        listing = await baseSeen.get({ ...family, queryBase: queryBase.href.replace(TRAILING_SLASH, "") }, "/streams", {
+          token: grant.token,
+        });
       } catch (error) {
         if (!(error instanceof PreconditionFailed || error instanceof MissingFamilyInput)) {
           throw error;
@@ -1335,8 +1356,8 @@ const metadataMembers = defineCase(
     baseSeen.adopt(seen, metadata);
     baseSeen.expect(
       queryBase !== undefined,
-      "Metadata supplied a Core query base at the resource origin.",
-      "Metadata did not supply a usable Core query base at the resource origin.",
+      "Metadata supplied a well-formed Core query base.",
+      "Metadata omitted the Core query base or supplied a malformed value.",
       [metadata]
     );
     if (listing) {
@@ -1347,8 +1368,10 @@ const metadataMembers = defineCase(
         "The advertised query base does not serve the stream list at its Section 8 path.",
         "A Core stream list at the advertised query base"
       );
-    } else if (listingInput !== undefined) {
-      baseSeen.unresolved(listingInput);
+    } else if (queryBase) {
+      baseSeen.unresolved(
+        listingInput ?? "A target configuration approving the advertised query base origin for a fixture bearer"
+      );
     }
     const attachesFreshness =
       listing !== undefined &&
