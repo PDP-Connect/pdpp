@@ -254,34 +254,132 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-45"], "post-ending-disclosure", async (family) => {
-    const client = await oauth(family);
-    const expected = [
-      "keep-use-for-purpose",
-      "deletion-any-time",
-      "learns-on-answer",
-      "attempt-not-answer",
-      "not-running-does-not-check",
-      "erasure-scope",
-    ];
-    const limited = await reviewFrom(family, await client.direct([selection({ retention: RETENTION })]));
-    const unlimited = await reviewFrom(family, await client.direct([selection()]));
-    const limitedRows = limited.shown?.disclosureStatements ?? [];
-    const unlimitedRows = unlimited.shown?.disclosureStatements ?? [];
-    return observed(
-      "Final owner review for ordinary access",
-      [limitedRows, unlimitedRows].every((rows) =>
-        expected.every((facet) => rows.some((row) => row.facet === facet && row.text.trim()))
-      ) &&
-        limitedRows.some(
-          (row) => row.facet === "retention-limit-bounds" && row.text.includes("P30D") && row.text.includes("delete")
-        ) &&
-        unlimitedRows.some((row) => row.facet === "no-retention-limit" && row.text.includes("decline")) &&
-        unlimitedRows.some((row) => row.facet === "outage-keeps-indefinitely"),
-      "Limited and unlimited final review disclose surviving use, retention and when a client learns of erasure.",
-      "A required post-ending disclosure was absent or inconsistent with the terms."
-    );
-  }),
+  {
+    ...defineAuthorizationCase(
+      [
+        "AS-45",
+        "6.R1286-1",
+        "6.R1288-1",
+        "6.R1290-1",
+        "6.R1291-1",
+        "6.R1292-1",
+        "6.R1293-1",
+        "6.R1294-1",
+        "6.R1295-1",
+        "6.R1297-1",
+        "6.R1298-1",
+      ],
+      "post-ending-disclosure",
+      async (family) => {
+        const client = await oauth(family);
+        const expected = [
+          "keep-use-for-purpose",
+          "deletion-any-time",
+          "learns-on-answer",
+          "attempt-not-answer",
+          "not-running-does-not-check",
+          "erasure-scope",
+        ];
+        const limited = await reviewFrom(family, await client.direct([selection({ retention: RETENTION })]));
+        const unlimited = await reviewFrom(family, await client.direct([selection()]));
+        const limitedRows = limited.shown?.disclosureStatements ?? [];
+        const unlimitedRows = unlimited.shown?.disclosureStatements ?? [];
+        const present = (rows: typeof limitedRows, facet: string) =>
+          rows.some((row) => row.facet === facet && row.text.trim() !== "");
+        // Each record's verdict is observed on the final review; the evidence names the facets shown, never their text.
+        const shown = `Final review facets shown: limited [${limitedRows.map((row) => row.facet ?? "none").join(", ")}]; unlimited [${unlimitedRows.map((row) => row.facet ?? "none").join(", ")}].`;
+        const verdictFor = (matches: boolean, success: string, failure: string) =>
+          observed("Final owner review for ordinary access", matches, `${success} ${shown}`, `${failure} ${shown}`);
+        const bothVariants = (check: (rows: typeof limitedRows) => boolean) =>
+          check(limitedRows) && check(unlimitedRows);
+        return {
+          byRecord: {
+            "AS-45": observed(
+              "Final owner review for ordinary access",
+              [limitedRows, unlimitedRows].every((rows) =>
+                expected.every((facet) => rows.some((row) => row.facet === facet && row.text.trim()))
+              ) &&
+                limitedRows.some(
+                  (row) =>
+                    row.facet === "retention-limit-bounds" && row.text.includes("P30D") && row.text.includes("delete")
+                ) &&
+                unlimitedRows.some((row) => row.facet === "no-retention-limit" && row.text.includes("decline")) &&
+                unlimitedRows.some((row) => row.facet === "outage-keeps-indefinitely"),
+              "Limited and unlimited final review disclose surviving use, retention and when a client learns of erasure.",
+              "A required post-ending disclosure was absent or inconsistent with the terms."
+            ),
+            // Core 6.R1286-1: the final review shows what happens to held data after the grant ends, in both variants.
+            "6.R1286-1": verdictFor(
+              bothVariants((rows) => expected.some((facet) => present(rows, facet))),
+              "Both final reviews show held-data statements after the grant ends.",
+              "A final review showed no held-data statement after the grant ends."
+            ),
+            // Core 6.R1288-1: without a processing permission the client may keep using the data for the approved purpose.
+            "6.R1288-1": verdictFor(
+              bothVariants((rows) =>
+                rows.some(
+                  (row) =>
+                    row.facet === "keep-use-for-purpose" &&
+                    row.text.includes("approved purpose") &&
+                    row.text.includes("deletion")
+                )
+              ),
+              "Both final reviews state the surviving use for the approved purpose, unless deletion is asked.",
+              "A final review omitted or misstated the surviving use for the approved purpose."
+            ),
+            // Core 6.R1290-1: a stated retention limit, or no stated limit with keeping until a deletion request.
+            "6.R1290-1": verdictFor(
+              limitedRows.some(
+                (row) =>
+                  row.facet === "retention-limit-bounds" && row.text.includes("P30D") && row.text.includes("delete")
+              ) && present(unlimitedRows, "no-retention-limit"),
+              "The limited review states the retention limit; the unlimited review states that there is none.",
+              "A final review omitted the retention limit or the statement that none is stated."
+            ),
+            "6.R1291-1": verdictFor(
+              bothVariants((rows) => present(rows, "deletion-any-time")),
+              "Both final reviews state that deletion can be asked for at any time.",
+              "A final review omitted the any-time deletion statement."
+            ),
+            "6.R1292-1": verdictFor(
+              bothVariants((rows) => present(rows, "learns-on-answer")),
+              "Both final reviews state that the client learns of deletion only on its next answer.",
+              "A final review omitted when the client learns of a deletion request."
+            ),
+            "6.R1293-1": verdictFor(
+              bothVariants((rows) => present(rows, "attempt-not-answer")),
+              "Both final reviews state that an attempt is not an answer.",
+              "A final review omitted that an attempt is not an answer."
+            ),
+            "6.R1294-1": verdictFor(
+              bothVariants((rows) => present(rows, "not-running-does-not-check")),
+              "Both final reviews state that a client that is not running does not check.",
+              "A final review omitted that a client that is not running does not check."
+            ),
+            // Core 6.R1295-1: with no retention limit, a permanent outage leaves the client free to keep the data.
+            "6.R1295-1": verdictFor(
+              present(unlimitedRows, "outage-keeps-indefinitely"),
+              "The unlimited review states that a permanent outage leaves the data kept indefinitely.",
+              "The unlimited review omitted the permanent-outage statement."
+            ),
+            "6.R1297-1": verdictFor(
+              bothVariants((rows) => present(rows, "erasure-scope")),
+              "Both final reviews state that deletion covers derivatives and processor and backup copies.",
+              "A final review omitted what deletion covers."
+            ),
+            // Core 6.R1298-1: the owner can decline a grant that states no retention limit, and a stated limit bounds keeping.
+            "6.R1298-1": verdictFor(
+              limitedRows.some((row) => row.facet === "retention-limit-bounds" && row.text.includes("P30D")) &&
+                unlimitedRows.some((row) => row.facet === "no-retention-limit" && row.text.includes("decline")),
+              "The limited review states its limit; the unlimited review lets the owner decline the grant.",
+              "A final review did not let the owner decline a grant with no limit, or did not state the limit."
+            ),
+          },
+        };
+      }
+    ),
+    verdict: "per-record" as const,
+  },
 
   defineAuthorizationCase(["5.10-8"], "inert-client-review-text", async (family) => {
     const client = await oauth(family);
