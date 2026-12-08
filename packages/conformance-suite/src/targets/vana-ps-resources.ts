@@ -467,6 +467,7 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
     grant,
     protectedUrl: `${base}/v1/streams`,
     queryBase: `${base}/v1`,
+    requireCoreVersion: true,
     resource: base,
   };
   return { prepare, family };
