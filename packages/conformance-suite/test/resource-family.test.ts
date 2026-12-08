@@ -201,9 +201,11 @@ async function through(
     // Links the stand-in wrote (a blob's fetch_url) point back through this front.
     const edited = edit.reply ? edit.reply(upstream) : upstream;
     const body = edited.replaceAll(origin, `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
-    outgoing.writeHead(forwarded.status, {
-      "content-type": forwarded.headers.get("content-type") ?? "application/json",
-    });
+    // The reply keeps the stand-in's headers (Request-Id, PDPP-Version) but not the length of the body edited here.
+    const kept = [...forwarded.headers].filter(
+      ([name]) => !["content-length", "transfer-encoding", "connection"].includes(name)
+    );
+    outgoing.writeHead(forwarded.status, Object.fromEntries(kept));
     outgoing.end(body);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -284,7 +286,7 @@ test("a server that refuses the optional instance_id on a record read is judged 
     };
     for (const id of ["RS-6", "RS-22c"]) {
       // biome-ignore lint/performance/noAwaitInLoops: one case at a time
-      const result = await runFamilyCase(byId(id), { families: { resources: single } });
+      const result = await collapsedFamilyCase(byId(id), { families: { resources: single } });
       assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
     }
   } finally {

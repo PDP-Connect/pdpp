@@ -204,6 +204,13 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly resource: string;
 }
 
+/**
+ * Values only the error-table probes send (Core 8.L2418a, 8.L2429a, 8.L2422a). A stand-in fault matches these, so it
+ * changes that one refusal and leaves every other case's request as the stand-in served it.
+ */
+export const UNHELD_RECORD_PROBE_ID = "pdpp-unheld-probe";
+export const UNISSUED_TOKEN_PROBE = "pdpp-not-issued-token";
+
 export type ResourceFault =
   | "RS-1"
   | "RS-2a"
@@ -212,6 +219,22 @@ export type ResourceFault =
   | "RS-9a"
   | "RS-10"
   | "RS-11a"
+  | "8.L2384a"
+  | "8.L2414a"
+  | "8.L2418a"
+  | "8.L2422a"
+  | "8.L2429a"
+  | "8.L2434b"
+  | "8.L2500a"
+  | "8.L2482a"
+  | "8.L2482c"
+  | "8.L2482e"
+  | "8.L2498c"
+  | "8.L2417a"
+  | "8.L2417b"
+  | "8.L2417c"
+  | "8.L2442e"
+  | "8.L2484c"
   | "RS-14"
   | "RS-15a"
   | "RS-16a"
@@ -250,6 +273,22 @@ export const RESOURCE_FAULTS = [
   "RS-9a",
   "RS-10",
   "RS-11a",
+  "8.L2384a",
+  "8.L2414a",
+  "8.L2418a",
+  "8.L2422a",
+  "8.L2429a",
+  "8.L2434b",
+  "8.L2500a",
+  "8.L2482a",
+  "8.L2482c",
+  "8.L2482e",
+  "8.L2498c",
+  "8.L2417a",
+  "8.L2417b",
+  "8.L2417c",
+  "8.L2442e",
+  "8.L2484c",
   "RS-14",
   "RS-15a",
   "RS-16a",

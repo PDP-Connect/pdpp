@@ -6,6 +6,7 @@
 
 import type { ClientFixtureRecord } from "../client-resources.ts";
 import type { ResourceFault, ResourceStreamFixture } from "../families/resources.ts";
+import { UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../families/resources.ts";
 import { compareRecordSortValues } from "../record-order.ts";
 import type { ResourceNames } from "./resources-data.ts";
 
@@ -85,6 +86,10 @@ const BLOB_PATH = /^\/v1\/blobs\//u;
 const MESSAGE_PREFIX = /^.*:\s*/u;
 const TRAILING_DOT = /\.$/u;
 const COMMA_SEPARATOR = /,\s*/u;
+/** The unsupported identifiers that are not aliases of 0.1 (Core 8.L2482e). */
+const ALIASES = new Set(["0.1.0", "v0.1", "2026-04-06"]);
+/** The malformed PDPP-Version values (Core 8.L2442e). */
+const MALFORMED = new Set(['"0.1"', "", "0.1, 0.1"]);
 const READABLE_CURSOR = /^after-.+-(?<token>[0-9a-f-]{36})$/u;
 const isRecordsList = (path: string) => RECORDS_LIST.test(path);
 const isRecordsRead = (path: string) => RECORDS_READ.test(path);
@@ -101,6 +106,12 @@ function without(query: URLSearchParams, drop: (name: string) => boolean): URLSe
   }
   return next;
 }
+
+/** An alias of 0.1 that the stand-in answers as 0.1 (Core 8.L2482e, 8.L2498c and 8.L2417c). */
+const servesAliasAs01: Fault = ({ exchange, forward, reply }) =>
+  ALIASES.has(exchange.headers["pdpp-version"] ?? "") && isRecordsList(exchange.path) && reply.status === 400
+    ? forward({ headers: { ...exchange.headers, "pdpp-version": "0.1" } })
+    : undefined;
 
 export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   // The delete route answers 404 inside the stand-in itself.
@@ -163,6 +174,96 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     exchange.headers["pdpp-version"] === "0.1.0"
       ? forward({ headers: { ...exchange.headers, "pdpp-version": "0.1" } })
       : undefined,
+
+  // The error table: each fault changes the one refusal its record judges and leaves the others as served.
+  "8.L2384a": ({ exchange, reply }) => {
+    if (reply.status !== 404 || !exchange.path.endsWith(`/records/${UNHELD_RECORD_PROBE_ID}`)) {
+      return;
+    }
+    return { ...reply, body: Buffer.from("Not found") };
+  },
+  "8.L2414a": ({ exchange, forward }) =>
+    isRecordsList(exchange.path) && exchange.query.get("limit") === "0"
+      ? forward({ query: without(exchange.query, (name) => name === "limit") })
+      : undefined,
+  "8.L2418a": ({ reply, token }) =>
+    token === UNISSUED_TOKEN_PROBE && reply.status === 401 ? { ...reply, status: 403 } : undefined,
+  "8.L2422a": ({ exchange, names, reply }) => {
+    const { error } = parsed(reply);
+    return exchange.path.endsWith(`/streams/${names.streams.related}`) &&
+      reply.status === 403 &&
+      typeof error === "object" &&
+      (error as { code?: unknown }).code === "grant_stream_not_allowed"
+      ? withJson(reply, { error: { ...(error as object), code: "insufficient_scope" } })
+      : undefined;
+  },
+  "8.L2429a": ({ exchange, reply }) => {
+    const { error } = parsed(reply);
+    return reply.status === 404 &&
+      exchange.path.endsWith(`/records/${UNHELD_RECORD_PROBE_ID}`) &&
+      typeof error === "object"
+      ? withJson(reply, { error: { ...(error as object), code: "record_missing" } })
+      : undefined;
+  },
+  "8.L2434b": ({ token, reply }) => {
+    const { error } = parsed(reply);
+    return token === UNISSUED_TOKEN_PROBE && reply.status === 401 && typeof error === "object"
+      ? withJson(reply, { error: { ...(error as object), code: "invalid_token" } })
+      : undefined;
+  },
+  "8.L2500a": ({ reply }) => ({
+    ...reply,
+    headers: Object.fromEntries(Object.entries(reply.headers).filter(([name]) => name !== "request-id")),
+  }),
+
+  // Version selection: each fault changes the one class its record judges.
+  "8.L2482a": ({ exchange, reply }) =>
+    exchange.headers["pdpp-version"] === undefined && isRecordsList(exchange.path) && reply.status === 200
+      ? {
+          ...reply,
+          headers: Object.fromEntries(Object.entries(reply.headers).filter(([name]) => name !== "pdpp-version")),
+        }
+      : undefined,
+  "8.L2482c": ({ exchange, reply }) =>
+    exchange.headers["pdpp-version"] === "0.1" && isRecordsList(exchange.path) && reply.status === 200
+      ? jsonReply(400, {
+          error: {
+            type: "invalid_request_error",
+            code: "invalid_request",
+            message: "invalid_request",
+            param: "PDPP-Version",
+          },
+        })
+      : undefined,
+  // An alias served as 0.1: the three records that say an alias gets no fallback to 0.1.
+  "8.L2482e": servesAliasAs01,
+  "8.L2498c": servesAliasAs01,
+  "8.L2417c": servesAliasAs01,
+  "8.L2417a": ({ exchange, reply }) => {
+    const { error } = parsed(reply);
+    return ALIASES.has(exchange.headers["pdpp-version"] ?? "") && reply.status === 400 && typeof error === "object"
+      ? withJson(reply, { error: { ...(error as object), code: "invalid_request" } })
+      : undefined;
+  },
+  "8.L2417b": ({ exchange, reply }) => {
+    const { error } = parsed(reply);
+    return ALIASES.has(exchange.headers["pdpp-version"] ?? "") && reply.status === 400 && typeof error === "object"
+      ? withJson(reply, { error: { ...(error as object), param: undefined } })
+      : undefined;
+  },
+  "8.L2442e": ({ exchange, forward }) =>
+    MALFORMED.has(exchange.headers["pdpp-version"] ?? "") && isRecordsList(exchange.path)
+      ? forward({ headers: { ...exchange.headers, "pdpp-version": "0.1" } })
+      : undefined,
+  // A refused alias or malformed version carries the records it refused.
+  "8.L2484c": async ({ exchange, forward, reply }) => {
+    const version = exchange.headers["pdpp-version"] ?? "";
+    if (!(reply.status === 400 && isRecordsList(exchange.path) && (ALIASES.has(version) || MALFORMED.has(version)))) {
+      return;
+    }
+    const served = parsed(await forward({ headers: { ...exchange.headers, "pdpp-version": "0.1" } }));
+    return withJson(reply, { ...parsed(reply), data: served.data });
+  },
 
   // Client stream metadata discloses current declaration facts.
   "RS-15a": ({ exchange, reply }) => {

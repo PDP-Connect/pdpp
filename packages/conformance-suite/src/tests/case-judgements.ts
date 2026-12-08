@@ -224,6 +224,10 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "RS-23a/instance-handles-on-records-and-reads",
   // One request-shape exchange: unknown parameters decide the parameter rules; the view probe fails 8.L2222a when a view is accepted.
   "RS-10/unknown-parameters-and-shapes-rejected",
+  // The error table sweep: each refusal is its own probe, and each cited error record is decided by the probes it names.
+  "RS-6/structured-errors",
+  // The PDPP-Version exchanges: absent, exact, alias and malformed values are separate observations.
+  "RS-11a/version-selection-and-rejection",
   // One blob exchange decides the instance selector (8.15-1, 8.15-2) as separate observations.
   "RS-23e/blob-fetch-requires-instance-id",
   // One blob exchange decides the readable-reference rule as separate refusals, not as one verdict.

@@ -4,8 +4,10 @@
 // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
 
 import type { ResourcesFamily } from "../harness/families/resources.ts";
+import { UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../harness/families/resources.ts";
 import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import {
   dataOf,
   decodedListReply,
@@ -309,71 +311,118 @@ const predicate = defineCase(
   }
 );
 
-const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
-  const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Errors from client reads", true);
-  const { token } = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
-  ]);
-  const probes = [
-    {
-      label: "missing token",
-      path: "/streams",
-      options: {},
-      status: 401,
-      type: "authentication_error",
-      code: "authentication_error",
-    },
-    {
-      label: "stream outside the grant",
-      path: `/streams/${names.unrelated}`,
-      options: { token },
-      status: 403,
-      type: "permission_error",
-      code: "grant_stream_not_allowed",
-    },
-    {
-      label: "unknown record",
-      path: `/streams/${names.primary}/records/${records.absent}`,
-      options: { token, query: instanceQuery(family, instances.first) },
-      status: 404,
-      type: "not_found_error",
-      code: "not_found",
-    },
-    {
-      label: "malformed limit",
-      path: `/streams/${names.primary}/records`,
-      options: { token, query: { limit: "0" } },
-      status: 400,
-      type: "invalid_request_error",
-      code: "invalid_request",
-    },
-    {
-      label: "unknown cursor",
-      path: `/streams/${names.primary}/records`,
-      options: { token, query: { cursor: "not-issued" } },
-      status: 400,
-      type: "invalid_request_error",
-      code: "invalid_cursor",
-    },
-  ];
-  for (const probe of probes) {
-    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-    const response = await seen.get(family, probe.path, probe.options);
-    const error = errorOf(response);
-    seen.expect(
-      response.status === probe.status &&
-        error.type === probe.type &&
-        error.code === probe.code &&
-        typeof error.message === "string" &&
-        typeof error.request_id === "string",
-      `The ${probe.label} error carried type, code, message and request_id.`,
-      `The ${probe.label} response had status ${response.status} but did not match the expected error envelope.`,
-      typeof error.code === "string" && typeof error.type === "string" ? [response] : []
-    );
+// The error table sweep: one refusal per code. Each probe is its own observation so a record it decides fails only
+// when that refusal is wrong; the request-id header is checked on the same reply as its own observation.
+const errors = defineCase(
+  "structured-errors",
+  ["RS-6", "8.L2384a", "8.L2414a", "8.L2418a", "8.L2422a", "8.L2429a", "8.L2434b", "8.L2500a"],
+  async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    const { token } = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
+    const probes = [
+      {
+        label: "missing token",
+        path: "/streams",
+        options: {},
+        status: 401,
+        type: "authentication_error",
+        code: "authentication_error",
+      },
+      {
+        label: "invalid token",
+        path: "/streams",
+        options: { token: UNISSUED_TOKEN_PROBE },
+        status: 401,
+        type: "authentication_error",
+        code: "authentication_error",
+      },
+      {
+        label: "stream outside the grant",
+        path: `/streams/${names.related}`,
+        options: { token },
+        status: 403,
+        type: "permission_error",
+        code: "grant_stream_not_allowed",
+      },
+      {
+        label: "unknown record",
+        path: `/streams/${names.primary}/records/${UNHELD_RECORD_PROBE_ID}`,
+        options: { token, query: instanceQuery(family, instances.first) },
+        status: 404,
+        type: "not_found_error",
+        code: "not_found",
+      },
+      {
+        label: "malformed limit",
+        path: `/streams/${names.primary}/records`,
+        options: { token, query: { limit: "0" } },
+        status: 400,
+        type: "invalid_request_error",
+        code: "invalid_request",
+      },
+      {
+        label: "unknown cursor",
+        path: `/streams/${names.primary}/records`,
+        options: { token, query: { cursor: "not-issued" } },
+        status: 400,
+        type: "invalid_request_error",
+        code: "invalid_cursor",
+      },
+    ];
+    const structured = new Map<string, AssertionOutcome>();
+    const requestIds: AssertionOutcome[] = [];
+    for (const probe of probes) {
+      const seen = new Observation(`Error from the ${probe.label} read`, true);
+      // biome-ignore lint/performance/noAwaitInLoops: each probe is one exchange, made in the table's order.
+      const response = await seen.get(family, probe.path, probe.options);
+      const error = errorOf(response);
+      seen.expect(
+        response.status === probe.status &&
+          error.type === probe.type &&
+          error.code === probe.code &&
+          typeof error.message === "string" &&
+          typeof error.request_id === "string",
+        `The ${probe.label} error carried type, code, message and request_id.`,
+        `The ${probe.label} response had status ${response.status} but did not match the expected error envelope.`,
+        typeof error.code === "string" && typeof error.type === "string" ? [response] : []
+      );
+      structured.set(probe.label, seen.outcome());
+      const header = new Observation(`Request-Id header on the ${probe.label} reply`, true);
+      header.adopt(seen, response);
+      header.expectResponse(
+        response,
+        response.headers.has("request-id"),
+        `The ${probe.label} reply carried a Request-Id header.`,
+        `The ${probe.label} reply carried no Request-Id header.`,
+        "A protocol decision for the error resource-server reply"
+      );
+      requestIds.push(header.outcome());
+    }
+    const outcomeOf = (label: string): AssertionOutcome => {
+      const outcome = structured.get(label);
+      if (outcome === undefined) {
+        throw new Error(`The ${label} probe was not made.`);
+      }
+      return outcome;
+    };
+    const auth = joinOutcomes([outcomeOf("missing token"), outcomeOf("invalid token")]);
+    const every = joinOutcomes([...structured.values()]);
+    return {
+      byRecord: {
+        "RS-6": every,
+        "8.L2384a": every,
+        "8.L2414a": outcomeOf("malformed limit"),
+        "8.L2418a": auth,
+        "8.L2434b": auth,
+        "8.L2422a": outcomeOf("stream outside the grant"),
+        "8.L2429a": outcomeOf("unknown record"),
+        "8.L2500a": joinOutcomes(requestIds),
+      },
+    };
   }
-  return seen.outcome();
-});
+);
 
 const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a", "RS-9a-lookup-order"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
@@ -445,73 +494,172 @@ const unknownParameters = defineCase(
   }
 );
 
-const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], async (family) => {
-  const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("PDPP-Version on client reads", true);
-  const { token } = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
-  ]);
-  const read = (headers: Record<string, string>) =>
-    seen.get(family, `/streams/${names.primary}/records`, { token, headers, query: { limit: "1" } });
-  const absent = await read({});
-  seen.expectResponse(
-    absent,
-    absent.status === 200 && absent.headers.get("pdpp-version") === "0.1",
-    "An absent header selected 0.1.",
-    `An absent PDPP-Version returned ${absent.status} without the expected version.`,
-    "A protocol decision for the absent resource-server reply"
-  );
-  const exact = await read({ "PDPP-Version": "0.1" });
-  seen.expectResponse(
-    exact,
-    exact.status === 200 && exact.headers.get("pdpp-version") === "0.1",
-    "An explicit 0.1 was selected.",
-    `An explicit 0.1 returned ${exact.status}.`,
-    "A protocol decision for the exact resource-server reply"
-  );
-  for (const alias of ["0.1.0", "v0.1", "2026-04-06"]) {
-    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-    const response = await read({ "PDPP-Version": alias });
-    const error = errorOf(response);
-    seen.expectResponse(
-      response,
-      response.status === 400 &&
-        error.code === "unsupported_version" &&
-        error.param === "PDPP-Version" &&
-        !response.headers.has("pdpp-version"),
-      `${alias} was rejected as unsupported without a selected contract.`,
-      `${alias} returned ${response.status}; it is not an alias of 0.1.`,
-      "A protocol decision for the response resource-server reply"
+// PDPP-Version selection. One scripted exchange per refusal class: the absent header, the exact identifier,
+// the unsupported aliases, the malformed values, and the refused reply's disclosure. Each class is its own
+// observation, so a record it decides fails only when that class is wrong.
+const versioning = defineCase(
+  "version-selection-and-rejection",
+  [
+    "RS-11a",
+    "8.L2482a",
+    "8.L2482c",
+    "8.L2482e",
+    "8.L2417a",
+    "8.L2417b",
+    "8.L2417c",
+    "8.L2442e",
+    "8.L2498c",
+    "8.L2484c",
+  ],
+  async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    const { token } = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
+    const path = `/streams/${names.primary}/records`;
+    const absentSeen = new Observation("PDPP-Version absent on a client read", true);
+    const absent = await absentSeen.get(family, path, { token, query: { limit: "1" } });
+    absentSeen.expectResponse(
+      absent,
+      absent.status === 200 && absent.headers.get("pdpp-version") === "0.1",
+      "An absent header selected 0.1.",
+      `An absent PDPP-Version returned ${absent.status} without the expected version.`,
+      "A protocol decision for the absent resource-server reply"
     );
-  }
-  for (const malformed of ['"0.1"', "", "0.1, 0.1"]) {
-    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-    const response = await read({ "PDPP-Version": malformed });
-    const error = errorOf(response);
-    seen.expectResponse(
-      response,
-      response.status === 400 && error.code === "invalid_request" && error.param === "PDPP-Version",
-      `${JSON.stringify(malformed)} was rejected as invalid_request.`,
-      `${JSON.stringify(malformed)} returned ${response.status}, not 400 invalid_request.`,
-      "A protocol decision for the response resource-server reply"
+
+    const exactSeen = new Observation("PDPP-Version 0.1 on a client read", true);
+    const exact = await exactSeen.get(family, path, {
+      token,
+      headers: { "PDPP-Version": "0.1" },
+      query: { limit: "1" },
+    });
+    exactSeen.expectResponse(
+      exact,
+      exact.status === 200 && exact.headers.get("pdpp-version") === "0.1",
+      "An explicit 0.1 was selected.",
+      `An explicit 0.1 returned ${exact.status}.`,
+      "A protocol decision for the exact resource-server reply"
     );
+
+    // An alias is refused by the reply's code, its param, and the absence of a selected contract. Each is its own
+    // observation over the same reply, and the disclosure check reads the reply's body only.
+    const aliasCode = new Observation("PDPP-Version aliases refused as unsupported_version", true);
+    const aliasParam = new Observation("PDPP-Version aliases refused with param PDPP-Version", true);
+    const aliasFallback = new Observation("PDPP-Version aliases served without a selected contract", true);
+    const aliasDisclosure = new Observation("Refused PDPP-Version reply carries no record data", true);
+    for (const alias of ["0.1.0", "v0.1", "2026-04-06"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each alias is one exchange, made in the probe order.
+      const response = await aliasCode.get(family, path, {
+        token,
+        headers: { "PDPP-Version": alias },
+        query: { limit: "1" },
+      });
+      const error = errorOf(response);
+      aliasCode.expectResponse(
+        response,
+        response.status === 400 && error.code === "unsupported_version",
+        `${alias} was refused as unsupported_version.`,
+        `${alias} returned ${response.status} with code ${String(error.code)}, not unsupported_version.`,
+        "A protocol decision for the refused resource-server reply"
+      );
+      aliasParam.adopt(aliasCode, response);
+      aliasParam.expectResponse(
+        response,
+        error.param === "PDPP-Version",
+        `${alias} refusal named PDPP-Version as the param.`,
+        `${alias} refusal named ${String(error.param)} as the param, not PDPP-Version.`,
+        "A protocol decision for the refused resource-server reply"
+      );
+      aliasFallback.adopt(aliasCode, response);
+      aliasFallback.expectResponse(
+        response,
+        response.status === 400 && !response.headers.has("pdpp-version"),
+        `${alias} selected no contract.`,
+        `${alias} was answered with a selected contract (${response.headers.get("pdpp-version") ?? "none"}).`,
+        "A protocol decision for the refused resource-server reply"
+      );
+      aliasDisclosure.adopt(aliasCode, response);
+      aliasDisclosure.expect(
+        !Object.hasOwn(object(response.json), "data"),
+        `${alias} refusal carried no record data.`,
+        `${alias} reply carried record data alongside its refusal.`,
+        [response]
+      );
+    }
+
+    const malformedSeen = new Observation("Malformed PDPP-Version on client reads", true);
+    const malformedDisclosure = new Observation("Refused malformed PDPP-Version reply carries no record data", true);
+    for (const malformed of ['"0.1"', "", "0.1, 0.1"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each malformed value is one exchange, made in the probe order.
+      const response = await malformedSeen.get(family, path, {
+        token,
+        headers: { "PDPP-Version": malformed },
+        query: { limit: "1" },
+      });
+      const error = errorOf(response);
+      malformedSeen.expectResponse(
+        response,
+        response.status === 400 && error.code === "invalid_request" && error.param === "PDPP-Version",
+        `${JSON.stringify(malformed)} was rejected as invalid_request.`,
+        `${JSON.stringify(malformed)} returned ${response.status}, not 400 invalid_request.`,
+        "A protocol decision for the response resource-server reply"
+      );
+      malformedDisclosure.adopt(malformedSeen, response);
+      malformedDisclosure.expect(
+        !Object.hasOwn(object(response.json), "data"),
+        `${JSON.stringify(malformed)} refusal carried no record data.`,
+        `${JSON.stringify(malformed)} reply carried record data alongside its refusal.`,
+        [response]
+      );
+    }
+
+    const main = new Observation("PDPP-Version on refused and metadata reads", true);
+    const refused = await main.get(family, `/streams/${names.unrelated}`, {
+      token,
+      headers: { "PDPP-Version": "0.1" },
+    });
+    main.expectResponse(
+      refused,
+      refused.status === 403 && refused.headers.get("pdpp-version") === "0.1",
+      "An error response reported the selected contract.",
+      "An error response omitted the selected PDPP-Version.",
+      "A protocol decision for the refused resource-server reply"
+    );
+    const metadata = await main.raw(family, protectedResourceMetadataUrl(family.resource));
+    main.expect(
+      object(metadata.json).pdpp_provider_connect_version === "0.1",
+      "Protected resource metadata publishes 0.1 as the default contract.",
+      'Protected resource metadata did not publish pdpp_provider_connect_version "0.1".'
+    );
+
+    const absentOutcome = absentSeen.outcome();
+    const exactOutcome = exactSeen.outcome();
+    const aliasOutcomes = joinOutcomes([aliasCode.outcome(), aliasParam.outcome(), aliasFallback.outcome()]);
+    const disclosure = joinOutcomes([aliasDisclosure.outcome(), malformedDisclosure.outcome()]);
+    const malformedOutcome = malformedSeen.outcome();
+    return {
+      byRecord: {
+        "RS-11a": joinOutcomes([
+          absentOutcome,
+          exactOutcome,
+          aliasOutcomes,
+          malformedOutcome,
+          disclosure,
+          main.outcome(),
+        ]),
+        "8.L2482a": absentOutcome,
+        "8.L2482c": joinOutcomes([exactOutcome, aliasCode.outcome()]),
+        "8.L2482e": aliasFallback.outcome(),
+        "8.L2417a": aliasCode.outcome(),
+        "8.L2417b": aliasParam.outcome(),
+        "8.L2417c": aliasFallback.outcome(),
+        "8.L2442e": malformedOutcome,
+        "8.L2498c": aliasFallback.outcome(),
+        "8.L2484c": disclosure,
+      },
+    };
   }
-  const refused = await seen.get(family, `/streams/${names.unrelated}`, { token, headers: { "PDPP-Version": "0.1" } });
-  seen.expectResponse(
-    refused,
-    refused.status === 403 && refused.headers.get("pdpp-version") === "0.1",
-    "An error response reported the selected contract.",
-    "An error response omitted the selected PDPP-Version.",
-    "A protocol decision for the refused resource-server reply"
-  );
-  const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
-  seen.expect(
-    object(metadata.json).pdpp_provider_connect_version === "0.1",
-    "Protected resource metadata publishes 0.1 as the default contract.",
-    'Protected resource metadata did not publish pdpp_provider_connect_version "0.1".'
-  );
-  return seen.outcome();
-});
+);
 
 const clientMetadata = defineCase(
   "client-stream-metadata-is-a-grant-projection",
