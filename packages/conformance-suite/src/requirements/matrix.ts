@@ -6533,11 +6533,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     role: ["authorization-server"],
     text: "The AS MUST describe these as duties of conforming clients, not proof of remote deletion.",
     specAnchor: "#erasure",
-    applicability: "always",
-    observable: "review-only",
-    caseIds: [],
-    gapNote:
-      "The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe.",
+    applicability: "the condition the clause states holds",
+    observable: "client-capture",
+    caseIds: ["7.18-29/token-family-owner-erasure-confirmation"],
   },
   {
     clauseId: "7.18-30",

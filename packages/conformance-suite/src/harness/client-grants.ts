@@ -715,6 +715,20 @@ export function createFixtureGrants(
       interruptRevocation = interrupt;
     },
     ownsGrant: (id: string) => grants.has(id),
+    ownerErasureConfirmation(id: string) {
+      if (!grants.get(id)?.erasure) {
+        return null;
+      }
+      // This is the synthetic confirmation's displayed copy, not a projection of the
+      // lifecycle record. Capture fixed shape only; never send the rendered text.
+      const duty = "Conforming clients must stop use and delete covered data within the applicable limits.";
+      const unproven = "The recorded request is not proof of remote deletion.";
+      const rendered = [duty, faultEnabled("7.18-29") ? "The recorded request proves remote deletion." : unproven];
+      return {
+        clientDutiesShown: rendered.includes(duty),
+        remoteDeletionUnproven: rendered.includes(unproven),
+      };
+    },
     endGrant(id: string, disposition: Disposition) {
       const state = grants.get(id);
       if (!state) {

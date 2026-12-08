@@ -7,7 +7,7 @@
 // so that it can add the owner DELETE the peer lacks, and so that each
 // requirement's fault changes one observed behavior and nothing else.
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { createServer } from "node:http";
 import { startClientFixture } from "../client-adapter.ts";
@@ -51,7 +51,15 @@ async function readBody(request: IncomingMessage): Promise<Buffer | undefined> {
 }
 
 /** A fresh, in-process peer for the resources family. */
-export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES): Promise<ResourceStandIn> {
+const SHAPE_PROFILE = "urn:example:pdpp-conformance:evidence-shape-v1";
+type EvidenceFixture = "clean" | "marks-verified" | "marks-unverified";
+
+export async function startResourceStandIn(
+  names: ResourceNames = DEFAULT_NAMES,
+  evidenceFixture?: EvidenceFixture
+): Promise<ResourceStandIn> {
+  // Positive control for item shape, not an independently validated profile.
+  const attester = evidenceFixture === undefined ? undefined : generateKeyPairSync("ed25519");
   const seeded = resourceData(names);
   let records: ClientFixtureRecord[] = seeded.initialRecords();
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
@@ -302,6 +310,30 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
         grantedRange: (candidate, stream) => issued.get(candidate)?.find(({ name }) => name === stream)?.timeRange,
       };
       reply = (active ? await FAULTS[active](context) : undefined) ?? upstream;
+      if (attester && !owner && exchange.method === "GET" && RECORD_PATH.test(exchange.path) && reply.status === 200) {
+        const body = object(parseJson(reply.body));
+        const title = object(body.data).title;
+        if (body.stream === names.streams.primary && body.id === names.records.shared && typeof title === "string") {
+          const publicKey = attester.publicKey.export({ type: "spki", format: "der" });
+          const assertion = {
+            type: SHAPE_PROFILE,
+            attester: { role: "resource_server", id: createHash("sha256").update(publicKey).digest("hex") },
+            covers: ["/title"],
+          };
+          const proof = sign(
+            null,
+            Buffer.from(JSON.stringify([assertion, body.stream, body.id, body.instance_id, title])),
+            attester.privateKey
+          ).toString("base64url");
+          const item = {
+            ...assertion,
+            proof: { signature: proof },
+            ...(evidenceFixture === "marks-verified" ? { verified: true } : {}),
+            ...(evidenceFixture === "marks-unverified" ? { unverified: true } : {}),
+          };
+          reply = jsonReply(reply.status, { ...body, evidence: [item] }, reply.headers);
+        }
+      }
     }
     response.setHeader("Connection", "close");
     response.writeHead(reply.status, reply.headers);
@@ -351,6 +383,7 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
     ],
     fixture: {
       sourceId: SOURCE_ID,
+      ...(attester ? { evidenceProfile: { type: SHAPE_PROFILE } } : {}),
       cast: seeded.cast,
       streams: seeded.streamFixtures,
       blobs: [

@@ -312,15 +312,36 @@ export function renderReview(
   );
   // Core 6.R1034-2: the fault renders the client-supplied logo in the consent UI without verification or proxying.
   const logo = fault === "6.R1034-2" && typeof display?.logo_uri === "string" ? display.logo_uri : undefined;
-  return { shown, renderedHtml: renderReviewHtml(shown, links, !resolvedName, fault, logo) };
+  const requested = params.get("ui_locales") ?? "";
+  const preference = fault === "6.5-4" ? requested : `${options.language ?? ""} ${requested}`;
+  // Use the same priority list as publisher-label lookup, against the UI languages.
+  const language = declarationLabel(preference, "en").language as keyof typeof accessModeCopy;
+  const accessMode = fault === "6.R1057-1" ? null : shown.accessMode;
+  const copy = accessMode === null ? null : accessModeCopy[language][accessMode];
+  return {
+    shown,
+    renderedHtml: renderReviewHtml(shown, links, !resolvedName, fault, logo, copy, language),
+    displayedAccessMode: { language: copy === null ? null : language.toLowerCase(), mode: accessMode },
+  };
 }
+
+const accessModeCopy = {
+  en: { single_use: "Access is granted for one use.", continuous: "Access continues until you revoke it." },
+  es: { single_use: "El acceso se concede para un solo uso.", continuous: "El acceso continúa hasta que lo revoques." },
+  FR: {
+    single_use: "L’accès est accordé pour une seule utilisation.",
+    continuous: "L’accès continue jusqu’à sa révocation.",
+  },
+} as const;
 
 function renderReviewHtml(
   shown: AuthorizationReviewTerms,
   links: Readonly<Record<string, string>>,
   missingName: boolean,
-  fault?: AuthorizationFault,
-  logo?: string
+  fault: AuthorizationFault | undefined,
+  logo: string | undefined,
+  accessModeText: string | null,
+  accessModeLanguage: string
 ): string {
   const literal = fault === "5.10-8" ? (value: string) => escapeHtml(escapeHtml(value)) : escapeHtml;
   // Core 6.5-5: each display value and each client-authored value is isolated in its own direction; the fault drops it.
@@ -344,6 +365,11 @@ function renderReviewHtml(
     ...(fault === "S11-data-minimization-2"
       ? []
       : [`<pre data-kind="access">${escapeHtml(JSON.stringify(shown.streams))}</pre>`]),
+    ...(accessModeText === null
+      ? []
+      : [
+          `<p data-kind="access-mode" lang="${accessModeLanguage.toLowerCase()}"${dir}>${escapeHtml(accessModeText)}</p>`,
+        ]),
     "<p>Envelope identifiers are included in every disclosed record.</p>",
     ...(shown.clientClaims ?? []).map((claim) => `<p data-kind="claim"${dir}>${attribution}${literal(claim)}</p>`),
     // Core 5.R879-1: the consent time field is rendered with its declared meaning; the fault drops the rendered text.

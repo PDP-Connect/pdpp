@@ -184,6 +184,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
       readonly contentType: string;
     }[];
     readonly cast: ResourceCast;
+    /** Positive detail-read control that independently declares its evidence type. */
+    readonly evidenceProfile?: { readonly type: string };
     readonly sourceId: string;
     /**
      * The instances this store really holds, when it holds fewer than the cast names (a server with one

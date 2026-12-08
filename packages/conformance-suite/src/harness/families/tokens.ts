@@ -15,7 +15,8 @@ export type TokenRoute =
   | "POST lifecycle endpoint"
   | "RS ordinary read"
   | "Token introspection"
-  | "Owner approval callback";
+  | "Owner approval callback"
+  | "Owner erasure confirmation";
 
 interface Capture {
   readonly decoded: boolean;
@@ -70,6 +71,16 @@ export class TokenFamilyCapture {
       observation:
         `Redirect endpoint matched=${matchesRedirect}; ` +
         `state matched=${hasExpectedState}; code=${present(hasCode)}.`,
+    });
+  }
+
+  ownerErasureConfirmation(capture: OwnerErasureConfirmation): void {
+    this.exchanges.push({
+      route: "Owner erasure confirmation",
+      decoded: true,
+      observation:
+        `Conforming-client duties shown=${capture.clientDutiesShown}; ` +
+        `remote deletion described as unproven=${capture.remoteDeletionUnproven}.`,
     });
   }
 
@@ -189,6 +200,12 @@ export interface TokenOwnerChoice {
   readonly expiresAt?: string;
 }
 
+/** Boolean projection of the displayed confirmation; not a client report or a database assertion. */
+export interface OwnerErasureConfirmation {
+  readonly clientDutiesShown: boolean;
+  readonly remoteDeletionUnproven: boolean;
+}
+
 export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenLifecycleControls> {
   /**
    * The owner's approval of a pending authorization request. It receives the authorization URL
@@ -207,6 +224,8 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   /** RFC 7662 result or the actual co-located equivalent used by the RS. */
   introspect: (token: string) => Promise<unknown>;
   readonly metadataUrl: string;
+  /** Capture the owner's displayed confirmation for the selected synthetic grant after an owner delete. */
+  readonly observeOwnerErasureConfirmation?: (grantId: string) => Promise<OwnerErasureConfirmation | null>;
   /** A synthetic selection the adapter can arrange through normal OAuth. */
   readonly ordinaryDetail: Readonly<Record<string, unknown>>;
   /** Ordinary read with the token under the selected 0.1 contract. */
@@ -226,6 +245,7 @@ export type TokenLifecycleFault =
   | "AS-47"
   | "AS-44c"
   | "AS-44i"
+  | "7.18-29"
   | "RS-19"
   | "S10-token-security-6"
   | "S10-token-security-7"
@@ -270,6 +290,7 @@ export const TOKEN_LIFECYCLE_FAULTS = [
   "AS-47",
   "AS-44c",
   "AS-44i",
+  "7.18-29",
   "RS-19",
   "S10-token-security-6",
   "S10-token-security-7",

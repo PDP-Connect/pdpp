@@ -220,6 +220,8 @@ const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> = {
 // grant to inspect, so that record is not verified (its target did not issue it) rather than passed; AS-6a itself fails.
 const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
   "AS-6a": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  // Without ui_locales_supported the AS-authored prose has no locale fallback to show, so the language half is unobservable.
+  "6.5-2": ["6.R1057-1/authorization-family-server-access-mode-prose-and-language"],
 };
 
 for (const pushedRequests of [true, false]) {

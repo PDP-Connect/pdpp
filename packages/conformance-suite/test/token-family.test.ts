@@ -76,7 +76,7 @@ test("each token and lifecycle case passes clean and contributes to a complete s
     assert.equal(result.outcome, expected, JSON.stringify(result));
   }
   assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 3);
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 50);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 51);
   assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 15);
   for (const result of clean) {
     if (result.outcome === "pass") {

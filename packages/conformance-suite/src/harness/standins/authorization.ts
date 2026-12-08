@@ -939,7 +939,7 @@ export function createAuthorizationStandIn(
               ),
             }
           : {}),
-        ...(rendered ? { renderedHtml: rendered.renderedHtml } : {}),
+        ...(rendered ? { renderedHtml: rendered.renderedHtml, displayedAccessMode: rendered.displayedAccessMode } : {}),
         ...(!rendered && authorized
           ? {
               eligibilityExplanation: "The selected data is unavailable under this owner's connection.",
