@@ -644,23 +644,38 @@ function freshnessPageCase(
 }
 
 function comparePageMembership({ instances, populated, empty }: FreshnessPageCoverage): CaseVerdict {
-  let observed = 0;
-  for (const [label, capture] of [
-    ["populated", populated],
-    ["empty", empty],
-  ] as const) {
+  const captured = [populated, empty].flatMap((capture) => {
     const page = object(capture.response.body);
-    if (!(page && Object.hasOwn(page, "freshness"))) {
-      continue;
+    return page && Object.hasOwn(page, "freshness") ? [{ capture, freshness: page.freshness }] : [];
+  });
+  const decide = (check: (freshness: unknown) => boolean, message: string) => {
+    const bad = captured.find(({ freshness }) => !check(freshness));
+    if (bad) {
+      return fail(message, readEvidence(bad.capture));
     }
-    if (!matchesFreshnessMembership(page.freshness, instances)) {
-      return fail(`The ${label} page did not list exactly the frozen grant's instance handles without stream.`);
-    }
-    observed += 1;
-  }
-  return observed === 2
-    ? pass([...readEvidence(populated), ...readEvidence(empty)])
-    : unverified("Both captured record pages must attach optional freshness.");
+    return captured.length === 2
+      ? pass([...readEvidence(populated), ...readEvidence(empty)])
+      : unverified("Both captured record pages must attach optional freshness.");
+  };
+  const membership = decide(
+    (freshness) =>
+      Array.isArray(freshness) &&
+      matchesFreshnessMembership(
+        freshness.map((entry) => ({ instance_id: object(entry)?.instance_id })),
+        instances
+      ),
+    "The populated or empty page did not list exactly the frozen grant's instance handles."
+  );
+  const aggregate = decide(
+    (freshness) => matchesFreshnessMembership(freshness, instances),
+    "The populated or empty page did not list exactly the frozen grant's instance handles without stream."
+  );
+  const recorded = [populated, empty].every((read) => readEvidence(read).length > 0);
+  const record =
+    membership.outcome === "pass" && !recorded
+      ? unverified("Recorded requests for the populated and empty pages.")
+      : membership;
+  return { ...aggregate, byRecord: { "RS-25a": record } };
 }
 
 function comparePageFreshness({
@@ -957,12 +972,22 @@ export const OPERATOR_HTTP_CASES = [
         );
       }
       const { response } = otherContractContinuation;
-      return response.status === 400 &&
+      const verdict =
+        response.status === 400 &&
         object(object(response.body)?.error)?.code === "invalid_cursor" &&
         isDeepStrictEqual(headerLines(response, PDPP_VERSION_HEADER), [other]) &&
         !recordEnvelope(otherContractContinuation)
-        ? pass([...readEvidence(original), ...readEvidence(otherContractContinuation)])
-        : fail("The second selected contract did not reject the cursor with a confirmed 400 invalid_cursor.");
+          ? pass([...readEvidence(original), ...readEvidence(otherContractContinuation)])
+          : fail(
+              "The second selected contract did not reject the cursor with a confirmed 400 invalid_cursor.",
+              readEvidence(otherContractContinuation)
+            );
+      const captured = [original, otherContractContinuation].every((read) => readEvidence(read).length > 0);
+      const record =
+        verdict.outcome === "pass" && !captured
+          ? unverified("Captured continuation requests at both selected contracts.")
+          : verdict;
+      return { ...verdict, byRecord: { "8.L2247b": record } };
     }
   ),
   operatorCase(
@@ -1287,9 +1312,16 @@ export const OPERATOR_HTTP_CASES = [
           "The initial and fresh sync captures did not demonstrate the same scope and an observable intervening freshness change."
         );
       }
-      return next && isDeepStrictEqual(old.freshness, next.freshness)
-        ? pass([...readEvidence(first), ...readEvidence(continuation)])
-        : fail("The same sync continuation changed or omitted the first page's freshness snapshot.");
+      const evidence = [...readEvidence(first), ...readEvidence(continuation), ...readEvidence(newSession)];
+      const verdict =
+        next && isDeepStrictEqual(old.freshness, next.freshness)
+          ? pass(evidence)
+          : fail("The same sync continuation changed or omitted the first page's freshness snapshot.", evidence);
+      const record =
+        verdict.outcome === "pass" && evidence.length !== 3
+          ? unverified("Recorded requests for the opening page, its continuation, and the new session.")
+          : verdict;
+      return { ...verdict, byRecord: { "RS-25d": record } };
     }
   ),
   operatorCase(

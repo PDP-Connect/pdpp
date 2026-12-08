@@ -15,6 +15,7 @@ import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { OPERATOR_HTTP_CASES } from "../src/tests/operator-http.ts";
+import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 
 const ROWS = [{ id: "row", instance_id: "instance-a", data: { title: "Permitted" } }];
 const LIST = { object: "list", data: ROWS, has_more: false };
@@ -102,6 +103,7 @@ function fixture(): OperatorHttpFixture {
   const pinned = observed(LIST, "0.1");
   const page = { ...LIST, has_more: true, next_cursor: "ordinary-page" };
   const continuation = { cursor: "ordinary-page" };
+  const continuationRequest = { ...LIST_REQUEST, url: `${LIST_REQUEST.url}?${new URLSearchParams(continuation)}` };
   return {
     incompatibleList: {
       core: pinned,
@@ -122,9 +124,10 @@ function fixture(): OperatorHttpFixture {
     },
     cursor: {
       first: observed(page, "0.1"),
-      original: { ...pinned, query: continuation },
+      original: { ...pinned, request: continuationRequest, query: continuation },
       otherContractControl: observed(LIST, "fixture-v2"),
       otherContractContinuation: {
+        request: continuationRequest,
         requestedVersion: "fixture-v2",
         query: continuation,
         response: {
@@ -380,6 +383,52 @@ for (const [slug, breakFixture] of Object.entries(FAULTS)) {
     assert.equal(unavailable.outcome, "not-verified", unavailable.detail ?? "");
   });
 }
+
+it("contract and freshness records follow only their own captured legs", async () => {
+  const clean = fixture();
+  const continuation = caseFor("continuation-is-bound-to-the-selected-contract");
+  const membership = caseFor(FRESHNESS_PAGE_MEMBERSHIP_CASE);
+  const run = (testCase: typeof continuation, data: OperatorHttpFixture) =>
+    runCase(testCase, makeContext(adapterWith(data), []));
+  const breakContract = FAULTS["continuation-is-bound-to-the-selected-contract"];
+  assert.ok(breakContract);
+  const invalidContract = breakContract(clean);
+  assert.equal(outcomeForRecord(await run(continuation, invalidContract), "8.L2247b")?.outcome, "fail");
+  assert.equal(outcomeForRecord(await run(membership, invalidContract), "RS-25a")?.outcome, "pass");
+  const { cursor } = clean;
+  assert.ok(cursor);
+  const { request: _capture, ...missingRequest } = cursor.otherContractContinuation;
+  const incomplete = await run(continuation, {
+    ...clean,
+    cursor: { ...cursor, otherContractContinuation: missingRequest },
+  });
+  assert.equal(incomplete.outcome, "pass");
+  assert.equal(outcomeForRecord(incomplete, "8.L2247b")?.outcome, "not-verified");
+  const pages = clean.freshnessPageCoverage;
+  assert.ok(pages);
+  const emptyBody = { ...EMPTY_SYNC_PAGE, freshness: [COLLECTED] };
+  const invalidMembership = {
+    ...clean,
+    freshnessPageCoverage: {
+      ...pages,
+      empty: { ...pages.empty, response: { ...pages.empty.response, body: emptyBody } },
+    },
+  };
+  assert.equal(outcomeForRecord(await run(membership, invalidMembership), "RS-25a")?.outcome, "fail");
+  assert.equal(outcomeForRecord(await run(continuation, invalidMembership), "8.L2247b")?.outcome, "pass");
+});
+
+it("a continuation using newer freshness fails the snapshot while page membership still passes", async () => {
+  const clean = fixture();
+  const slug = "freshness-snapshot-survives-collection-between-sync-pages";
+  const change = FAULTS[slug];
+  assert.ok(change);
+  const run = (name: string, data: OperatorHttpFixture) => runCase(caseFor(name), makeContext(adapterWith(data), []));
+  const moved = change(clean);
+  assert.equal(outcomeForRecord(await run(slug, clean), "RS-25d")?.outcome, "pass");
+  assert.equal(outcomeForRecord(await run(slug, moved), "RS-25d")?.outcome, "fail");
+  assert.equal(outcomeForRecord(await run(FRESHNESS_PAGE_MEMBERSHIP_CASE, moved), "RS-25a")?.outcome, "pass");
+});
 
 // Exercise clause attribution through the same matrix and report used by a conformance run.
 it("RS-25 attributes freshness timing and frozen instance membership independently", async (t) => {

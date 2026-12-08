@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 import type { Handler, Reply } from "./fixtures/query-surface-loopback.ts";
 import { drive, EXPIRED, TERMINAL } from "./fixtures/query-surface-loopback.ts";
 
@@ -20,10 +21,15 @@ describe("RS-7 expired cursor: the live control is a decoded resume page", () =>
     },
   });
   const server =
-    (expired: { value: boolean }, live: Reply, opening: Reply = { status: 200, body: TERMINAL }): Handler =>
+    (
+      expired: { value: boolean },
+      live: Reply,
+      opening: Reply = { status: 200, body: TERMINAL },
+      refusal: Reply = { status: 410, body: EXPIRED }
+    ): Handler =>
     (url) => {
       if (url.searchParams.get("changes_since") === "tok") {
-        return expired.value ? { status: 410, body: EXPIRED } : live;
+        return expired.value ? refusal : live;
       }
       return opening;
     };
@@ -39,6 +45,21 @@ describe("RS-7 expired cursor: the live control is a decoded resume page", () =>
     });
     assert.equal(result.outcome, "pass");
   });
+  it("decides the expired-token record only from the expired leg", async () => {
+    const live = { status: 200, body: TERMINAL };
+    assert.equal(outcomeForRecord(await run(live), "8.L2226c")?.outcome, "pass");
+    assert.equal(outcomeForRecord(await run({ status: 200, body: {} }), "8.L2226c")?.outcome, "not-verified");
+
+    const expired = { value: false };
+    const wrongCode = { status: 410, body: { error: { code: "invalid_cursor" } } };
+    const faulty = await drive(caseId, server(expired, live, undefined, wrongCode), { adapter: hooks(expired) });
+    assert.equal(outcomeForRecord(faulty, "8.L2226c")?.outcome, "fail");
+    assert.equal(
+      faulty.evidence?.slice(0, 2).every(({ response }) => response.status === 200),
+      true
+    );
+  });
+
   it("fails when the live control is a 200 with a malformed body, though the expired cursor is a 410", async () => {
     assert.equal((await run({ status: 200, body: {} })).outcome, "fail");
   });

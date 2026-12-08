@@ -12,6 +12,87 @@
 import type { FamilyAdapters } from "../harness/family.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 
+/** Legacy cases that make an isolated observation for a Core record. The aggregate verdict never substitutes for it. */
+export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly string[]; sample?: string }>> = {
+  "4.2-1a": {
+    caseIds: [
+      "4.2-1/append-only-retry-preserves-record-and-history",
+      "4.2-2/conflicting-append-only-write-reports-producer-conflict",
+    ],
+  },
+  "4.2-1b": {
+    caseIds: [
+      "4.2-1/append-only-retry-preserves-record-and-history",
+      "4.2-2/conflicting-append-only-write-reports-producer-conflict",
+    ],
+  },
+  "8.L2424a": {
+    caseIds: ["RS-19/expired-grant-refused"],
+    sample: "Authentication error for a record list with an expired-grant bearer.",
+  },
+  "8.L2425a": {
+    caseIds: ["RS-19/revoked-grant-refused"],
+    sample: "Authentication error for a record list after grant revocation.",
+  },
+  "5.8-4-rs": {
+    caseIds: ["RS-14/owner-view-uri-is-opaque"],
+    sample: "Published view and two unknown identifiers on an owner records read.",
+  },
+  "8.L2054b": { caseIds: ["RS-16/metadata-issuer-list-matches-deployment-topology"] },
+  "8.L2247b": { caseIds: ["RS-11/continuation-is-bound-to-the-selected-contract"] },
+  "8.L2370a": { caseIds: ["RS-1/blob-range-support-is-advertised"] },
+  "8.L2374a": { caseIds: ["RS-1/get-blob-bytes"], sample: "A 302 on an authorized blob fetch." },
+  "RS-18c": {
+    caseIds: [
+      "RS-18/loopback-signed-url-expires-by-cache-deadline",
+      "RS-18/loopback-signed-url-expires-by-introspection-deadline",
+    ],
+    sample: "Cached and uncached authorization deadlines for a signed blob URL.",
+  },
+  "RS-18d": {
+    caseIds: [
+      "RS-18/loopback-signed-url-expires-by-token-deadline",
+      "RS-18/loopback-signed-url-expires-by-grant-deadline",
+    ],
+    sample: "Token and grant expiration as the binding signed-URL deadlines.",
+  },
+  "RS-26b": {
+    caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
+    sample: "A numeric amount that cannot be disclosed independently of its withheld unit.",
+  },
+  "RS-25d": {
+    caseIds: ["RS-25/freshness-snapshot-survives-collection-between-sync-pages"],
+    sample: "A sync continuation after collection, with a separately opened session that shows the new freshness.",
+  },
+  "RS-25a": {
+    caseIds: ["RS-25/freshness-page-membership-matches-frozen-grant"],
+    sample: "One populated and one empty client record page under the same frozen grant.",
+  },
+  "RS-19-expired": { caseIds: ["RS-19/expired-grant-refused"], sample: "Record list with an expired-grant bearer." },
+  "RS-19-revoked": {
+    caseIds: ["RS-19/revoked-grant-refused"],
+    sample: "Record list with a previously working bearer after grant revocation.",
+  },
+  "RS-23c": {
+    caseIds: ["RS-23/redacted-reference-redelivered-after-target-deletion"],
+    sample: "Sync from a checkpoint that served a redacted referring record, after restoration of the target.",
+  },
+  "7-1739-3": {
+    caseIds: ["AS-44/D4-history-loss-pends-owner-action-and-fails-closed"],
+    sample: "A lifecycle query for a live grant during terminal-history loss.",
+  },
+  "P2-1": { caseIds: ["AS-26/P2-package-sibling-remains-readable"] },
+  "P2-2": { caseIds: ["AS-26/P2-package-sibling-remains-readable"] },
+  "D2-1": { caseIds: ["AS-39/D2-expired-token-and-indistinguishable-grant-errors"] },
+  "D2-2": { caseIds: ["AS-39/D2-expired-token-and-indistinguishable-grant-errors"] },
+  "D2-3": { caseIds: ["AS-39/D2-expired-token-and-indistinguishable-grant-errors"] },
+  "D3-4": { caseIds: ["AS-47/D3-recovery-only-queries-and-writes-covered-grants"] },
+  "D5-1": { caseIds: ["AS-43/D5-deletion-date-only-after-authenticated-receipt"] },
+  "O6-1": { caseIds: ["RS-2/O6-fresh-owner-grant-uses-own-recipient"] },
+  "O6-2": { caseIds: ["RS-2/O6-fresh-owner-grant-uses-own-recipient"] },
+  "8.L2226c": { caseIds: ["RS-7/expired-sync-cursor-reported-as-gone"] },
+};
+
 /** The verdict judges every cited record. */
 const ALL = {} as const;
 

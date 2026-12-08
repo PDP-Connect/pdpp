@@ -35,7 +35,7 @@ export async function drive(
   caseId: string,
   handler: Handler,
   options: { adapter?: Partial<TargetAdapter>; streams?: readonly SeededStream[] } = {}
-): Promise<{ outcome: string; detail?: string }> {
+) {
   const found = [...QUERY_SURFACE_CASES, ...SYNC_VISIBILITY_CASES].find((entry) => entry.caseId === caseId);
   assert.ok(found, caseId);
   const server = createServer((request, response) => {

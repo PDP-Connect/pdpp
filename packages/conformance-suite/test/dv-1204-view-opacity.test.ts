@@ -14,6 +14,7 @@ import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { VIEW_URI_RESOURCE_SERVER_CASES } from "../src/tests/view-uri-opacity.ts";
+import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 
 const STREAM = { name: "items", fields: ["id", "title"] } as unknown as SeededStream;
 
@@ -75,7 +76,11 @@ describe("RS-14 opacity needs a structured unknown-view refusal and a working co
     );
   });
   it("a structured 400 with a working same-session control passes", async () => {
-    assert.equal((await runAgainst(() => ({ status: 400, body: structured }))).outcome, "pass");
+    const result = await runAgainst(() => ({ status: 400, body: structured }));
+    assert.equal(result.outcome, "pass");
+    const record = outcomeForRecord(result, "5.8-4-rs");
+    assert.equal(record?.outcome, "pass");
+    assert.ok(record?.outcome === "pass" && record.testedOn?.length);
   });
   it("a 404 not_found with a working control passes", async () => {
     assert.equal(
@@ -99,6 +104,9 @@ describe("RS-14 opacity needs a structured unknown-view refusal and a working co
     assert.equal((await runAgainst(() => ({ status: 404 }))).outcome, "not-verified");
   });
   it("a 2xx bypass stays a fail", async () => {
-    assert.equal((await runAgainst(() => ({ status: 200, body: { data: [] } }))).outcome, "fail");
+    const result = await runAgainst(() => ({ status: 200, body: { data: [] } }));
+    assert.equal(result.outcome, "fail");
+    assert.equal(outcomeForRecord(result, "5.8-4-rs")?.outcome, "fail");
+    assert.equal(result.evidence?.[0]?.response.status, 200);
   });
 });

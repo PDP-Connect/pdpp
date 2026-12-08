@@ -13,6 +13,7 @@ import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { GRANT_LIFECYCLE_CASES, REVOCATION_TIMING } from "../src/tests/grant-lifecycle.ts";
+import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 
 interface Served {
   readonly headers?: Record<string, string>;
@@ -152,6 +153,23 @@ describe("RS-19 positive controls are decoded record lists", () => {
   it("the conforming server passes", async () => {
     assert.equal((await run(REVOKED_CASE, conforming)).outcome, "pass");
     assert.equal((await run(EXPIRED_CASE, conforming)).outcome, "pass");
+  });
+
+  it("attributes wrong expired and revoked codes to their own records", async () => {
+    const expiryRecords = ["RS-19-expired", "8.L2424a"];
+    const revocationRecords = ["RS-19-revoked", "8.L2425a"];
+    const check = (result: Awaited<ReturnType<typeof run>>, ids: readonly string[], expected: string) => {
+      for (const id of ids) {
+        assert.equal(outcomeForRecord(result, id)?.outcome, expected, id);
+      }
+    };
+    const wrongExpired: Policy = (read) => (read.role === "expired" ? REVOKED : conforming(read));
+    check(await run(EXPIRED_CASE, wrongExpired), expiryRecords, "fail");
+    check(await run(REVOKED_CASE, wrongExpired), revocationRecords, "pass");
+    const wrongRevoked: Policy = (read) =>
+      read.role === "subject" && read.sinceRevokeMs !== undefined ? EXPIRED : conforming(read);
+    check(await run(REVOKED_CASE, wrongRevoked), revocationRecords, "fail");
+    check(await run(EXPIRED_CASE, wrongRevoked), expiryRecords, "pass");
   });
 
   it("a blank 200 before the revocation is not a working read", async () => {

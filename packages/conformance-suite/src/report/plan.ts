@@ -17,6 +17,7 @@ import type { NotTestedRecord } from "../requirements/not-tested.ts";
 import { NOT_TESTED_DIRECTLY, statesRequirement } from "../requirements/not-tested.ts";
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
+import { LEGACY_RECORD_CASES } from "../tests/case-judgements.ts";
 import { registeredFamilyCases } from "../tests/family-registry.ts";
 import { caseRole } from "./requirements.ts";
 import type {
@@ -27,6 +28,7 @@ import type {
   AssessmentSubject,
   AssessmentSuite,
   CaseResult,
+  CaseVerdictForRecord,
   ImplementationStatementMismatch,
   SignedStatement,
 } from "./result.ts";
@@ -122,7 +124,7 @@ const isCoreRole = (role: ClauseRole) => CORE_ROLES.some((core) => core === role
 const LEGACY_ROLES: readonly ClauseRole[] = ["client", "authorization-server", "resource-server"];
 
 /**
- * The legacy cases the clause matrix links to this record, as plan items keyed
+ * The legacy cases with an isolated judgement or a clause-matrix link to this record, as plan items keyed
  * by the record id (`<legacy caseId>@<record id>`), so one legacy case linked
  * from several records is one assertion per record and never a repeated case
  * id. Only a client, authorization-server or resource-server record with no
@@ -133,6 +135,20 @@ const LEGACY_ROLES: readonly ClauseRole[] = ["client", "authorization-server", "
 function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[] {
   if (!LEGACY_ROLES.includes(record.role) || record.evidenceMethod === "signed-statement") {
     return [];
+  }
+  const explicit = LEGACY_RECORD_CASES[record.id];
+  if (explicit) {
+    return explicit.caseIds
+      .filter((caseId) => caseRole(caseId) === record.role)
+      .map((caseId) => ({
+        caseId: `${caseId}@${record.id}`,
+        requirement: record,
+        legacy: {
+          caseId,
+          perRecord: true,
+          ...(explicit.sample && { partial: { scope: "sample", reason: explicit.sample } }),
+        },
+      }));
   }
   const clause = clauseById(record.id);
   if (!clause || clause.caseIds.length === 0 || !clause.role.includes(record.role)) {
@@ -160,7 +176,7 @@ function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[
 
 /**
  * A record no family case asserts: the reason its duty is not tested directly, else the legacy cases its clause-matrix
- * row links, else optional for a MAY record, else a suite gap.
+ * row links or that judge the record separately, else optional for a MAY record, else a suite gap.
  */
 function uncoveredEntry(record: RequirementRecord, reasons: ReadonlyMap<string, string>): PlannedRecord {
   const reason = reasons.get(record.id);
@@ -352,7 +368,7 @@ function withoutExchange(item: AssertionPlanItem, legacyCaseId: string): Asserti
 const passOf = (
   item: AssertionPlanItem,
   evidence: readonly [AssertionEvidence, ...AssertionEvidence[]],
-  result: CaseResult
+  result: Pick<CaseResult, "assertion" | "caseId" | "evidence" | "testedExample">
 ): AssertionResult => {
   const example = item.legacy?.partial?.scope === "sample" ? recordedExample(result) : undefined;
   return {
@@ -364,7 +380,7 @@ const passOf = (
 };
 
 /** The suite-owned text that crosses from a legacy result: its assertion and the HTTP statuses it captured. */
-function capturedEvidence(legacyCaseId: string, result: CaseResult) {
+function capturedEvidence(legacyCaseId: string, result: Pick<CaseResult, "assertion" | "evidence">) {
   const statuses = [
     ...new Set(
       (result.evidence ?? [])
@@ -380,6 +396,35 @@ function capturedEvidence(legacyCaseId: string, result: CaseResult) {
     })),
   ] as const;
   return { statuses, evidence };
+}
+
+function legacyRecordVerdict(
+  item: AssertionPlanItem,
+  legacy: NonNullable<AssertionPlanItem["legacy"]>,
+  aggregate: CaseResult | undefined
+): CaseVerdictForRecord & Pick<CaseResult, "caseId" | "assertion" | "testedExample"> {
+  if (!aggregate) {
+    return {
+      caseId: legacy.caseId,
+      assertion: item.requirement.text,
+      outcome: "not-verified",
+      cause: "suite",
+      detail: `Same-run legacy case result for ${legacy.caseId} deciding ${item.requirement.id}`,
+    };
+  }
+  if (!legacy.perRecord) {
+    return aggregate;
+  }
+  const verdict = aggregate.byRecord?.[item.requirement.id] ?? {
+    outcome: "not-verified",
+    cause: aggregate.cause ?? "target",
+    detail: `A completed observation of ${item.requirement.id} from ${legacy.caseId}`,
+  };
+  return {
+    caseId: legacy.caseId,
+    assertion: legacy.partial?.reason ?? item.requirement.text,
+    ...verdict,
+  };
 }
 
 /**
@@ -403,19 +448,10 @@ export function legacyAssertionResults(
     if (legacy.otherRole) {
       return [legacyOutcome(item, { caseId: item.caseId, outcome: "not-verified", missingInput: legacy.caseId })];
     }
-    const result = byCaseId.get(legacy.caseId);
-    if (!result) {
-      return [
-        {
-          caseId: item.caseId,
-          outcome: "not-verified",
-          cause: "suite",
-          missingInput: `Same-run legacy case result for ${legacy.caseId} deciding ${item.requirement.id}`,
-        },
-      ];
-    }
+    const aggregate = byCaseId.get(legacy.caseId);
+    const result = legacyRecordVerdict(item, legacy, aggregate);
     const { statuses, evidence } = capturedEvidence(legacy.caseId, result);
-    const provenance = observationProvenance(result.observation);
+    const provenance = observationProvenance(aggregate?.observation);
     switch (result.outcome) {
       case "pass":
         return [

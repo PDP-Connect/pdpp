@@ -22,7 +22,7 @@
 
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 
 /**
@@ -138,6 +138,10 @@ function inactiveTokenViolation(response: PdppResponse, cause: "grant_expired" |
   return undefined;
 }
 
+function revokedGrantOutcome(verdict: CaseVerdict): CaseVerdict {
+  return { ...verdict, byRecord: { "8.L2425a": verdict, "RS-19-revoked": verdict } };
+}
+
 export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-19/revoked-grant-refused",
@@ -184,7 +188,7 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
         const after = polled.refused;
         const violation = inactiveTokenViolation(after, "grant_revoked");
         if (violation) {
-          return fail(violation, [before.evidence, after.evidence]);
+          return revokedGrantOutcome(fail(violation, [before.evidence, after.evidence]));
         }
         const independent = await adapter.issueGrant({
           streams: [{ name: stream.name, fields: [...stream.fields] }],
@@ -202,13 +206,15 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
             evidence,
           };
         }
-        return pass(evidence);
+        return revokedGrantOutcome(pass(evidence));
       }
       const last = polled.stillServed;
 
-      return fail(
-        `Revoked grant still served records ${REVOCATION_TIMING.ceilingMs}ms after revocation. Section 8 (Revocation) bounds propagation to the resource server at 60 seconds; Section 8 caps positive introspection caching at min(token_exp, 60s).`,
-        [before.evidence, last.evidence]
+      return revokedGrantOutcome(
+        fail(
+          `Revoked grant still served records ${REVOCATION_TIMING.ceilingMs}ms after revocation. Section 8 (Revocation) bounds propagation to the resource server at 60 seconds; Section 8 caps positive introspection caching at min(token_exp, 60s).`,
+          [before.evidence, last.evidence]
+        )
       );
     },
   },
@@ -243,7 +249,8 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
       const response = await requestCore(adapter.baseUrl, recordsPath, { token });
       const evidence = [control.evidence, response.evidence];
       const violation = inactiveTokenViolation(response, "grant_expired");
-      return violation ? fail(violation, evidence) : pass(evidence);
+      const verdict = violation ? fail(violation, evidence) : pass(evidence);
+      return { ...verdict, byRecord: { "8.L2424a": verdict, "RS-19-expired": verdict } };
     },
   },
 

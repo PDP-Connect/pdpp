@@ -184,6 +184,7 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
       );
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep the controls next to the redacted and restored observations they establish.
 async function checkReferenceChange(context: CaseContext, fixture: ResourceReferenceFixture, checkHistory = false) {
   const { adapter, path } = context;
   const { referring, target, allowed, sync } = fixture;
@@ -277,15 +278,42 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
   const replay = await list({ changes_since: later.checkpoint, limit: "2" });
   evidence.push(restored.evidence, replay.evidence);
   const replayed = terminal(replay);
-  if (!(targetIdentity(restored) && replayed && isDeepStrictEqual(replayed.data.find(identity)?.data, original))) {
+  if (!targetIdentity(restored)) {
+    return fail("The restored reference target could not be read back.", evidence);
+  }
+  if (!checkHistory) {
+    return referenceReplayVerdict(
+      replay,
+      Boolean(replayed && isDeepStrictEqual(replayed.data.find(identity)?.data, original)),
+      [resumedPage.evidence, restored.evidence, replay.evidence]
+    );
+  }
+  if (!(replayed && isDeepStrictEqual(replayed.data.find(identity)?.data, original))) {
     return fail(
       "The next session did not redeliver the resolved row that its previous page served with a redaction.",
       evidence
     );
   }
-  return checkHistory
-    ? await checkDependencyHistory(sync.removeDependencyHistory, list, later.checkpoint, replayed.checkpoint, evidence)
-    : pass(evidence);
+  return await checkDependencyHistory(
+    sync.removeDependencyHistory,
+    list,
+    later.checkpoint,
+    replayed.checkpoint,
+    evidence
+  );
+}
+
+function referenceReplayVerdict(replay: PdppResponse, redelivered: boolean, evidence: readonly Evidence[]) {
+  const verdict = redelivered
+    ? pass(evidence)
+    : fail(
+        "The next session did not redeliver the resolved row that its previous page served with a redaction.",
+        evidence
+      );
+  const record = isNonDecision(replay.status)
+    ? unverified("A decided sync response from the checkpoint that served the redaction.", [replay.evidence])
+    : verdict;
+  return { ...verdict, byRecord: { "RS-23c": record } };
 }
 
 async function checkDependencyHistory(

@@ -4,13 +4,13 @@
 import { isDeepStrictEqual } from "node:util";
 import { frozenWindowMatches, hasFrozenSingleInstance } from "../harness/grant-readback.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { errorBody, requestCore } from "../harness/http.ts";
+import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import type {
   FixtureRecordWrite,
   FixtureSemantics,
   RecordOperatorFixture,
 } from "../harness/record-operator-fixture.ts";
-import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
+import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
@@ -121,23 +121,59 @@ async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict
   const after = await read.detail("original");
   const delta = await read.sync(baseline.checkpoint);
   evidence.push(after.evidence, delta.evidence);
-  if (variant === "conflict" ? result !== "conflict" : !["accepted", "duplicate"].includes(result)) {
-    return fail(`The producer observed ${result} for the ${variant} submission.`, evidence);
-  }
   const closed = terminal(delta);
-  if (!(matchesStored(after, fixture, original) && closed) || closed.records.length !== 0) {
-    return fail("The duplicate changed stored data or emitted_at, or produced a sync event.", evidence);
+  const retained = matchesStored(after, fixture, original);
+  const storedEvidence = [before.evidence, after.evidence];
+  const storedDecision = retained
+    ? pass(storedEvidence)
+    : fail("The duplicate changed stored data or emitted_at.", storedEvidence);
+  const stored = isNonDecision(after.status)
+    ? unverified("A decided readback of the original record after the duplicate.", storedEvidence)
+    : storedDecision;
+  const historyVerdict = await duplicateHistoryVerdict(history, priorHistory, opened, delta);
+  const byRecord = { "4.2-1a": stored, "4.2-1b": historyVerdict };
+  const expected = variant === "retry" ? ["accepted", "duplicate"] : ["conflict"];
+  if (!expected.includes(result)) {
+    return { ...fail(`The producer observed ${result} for the ${variant} submission.`, evidence), byRecord };
   }
-  if (priorHistory && history) {
-    const current = await arrange("read durable counts after the duplicate", () => history("original"));
-    if (!current) {
-      return unverified("The fixture could not read its post-write durable version and history counts.");
-    }
-    if (!isDeepStrictEqual(current, priorHistory)) {
-      return fail("The duplicate created a durable version or change event.", evidence);
-    }
+  if (!(retained && closed) || closed.records.length !== 0) {
+    return {
+      ...fail("The duplicate changed stored data or emitted_at, or produced a sync event.", evidence),
+      byRecord,
+    };
   }
-  return pass(evidence);
+  const verdict = priorHistory ? historyVerdict : pass(evidence);
+  return { ...verdict, evidence, byRecord };
+}
+
+type HistoryReader = NonNullable<RecordOperatorFixture["history"]>;
+
+async function duplicateHistoryVerdict(
+  history: HistoryReader | undefined,
+  prior: Awaited<ReturnType<HistoryReader>>,
+  opened: PdppResponse,
+  delta: PdppResponse
+): Promise<CaseVerdict> {
+  const evidence = [opened.evidence, delta.evidence];
+  if (terminal(delta)?.records.length) {
+    return fail("The duplicate produced a sync event.", evidence);
+  }
+  const missing = unverified("The fixture did not read independent durable version and history counts.");
+  if (!(history && prior)) {
+    return missing;
+  }
+  let current: Awaited<ReturnType<HistoryReader>>;
+  try {
+    current = await arrange("read durable counts after the duplicate", () => history("original"));
+  } catch {
+    return missing;
+  }
+  if (!current) {
+    return missing;
+  }
+  return isDeepStrictEqual(current, prior)
+    ? pass(evidence)
+    : fail("The duplicate created a durable version or change event.", evidence);
 }
 
 async function checkKeys(context: CaseContext) {

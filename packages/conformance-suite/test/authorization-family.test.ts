@@ -690,8 +690,8 @@ test("AS-27f fails a grant whose date field carries the date-time type", async (
 test("AS-51c is Not verified without a control that declares a stream with no required field, naming it", async () => {
   const stand = createAuthorizationStandIn();
   const { declareEmptyRequiredFloor: _omitted, ...controls } = stand.controls;
-  const result = await runFamilyCase(EMPTY_FLOOR, { families: { authorization: { ...stand, controls } } });
-  assert.equal(result.outcome, "not-verified");
+  const [result] = await runFamilyAssertions(EMPTY_FLOOR, { families: { authorization: { ...stand, controls } } });
+  assert.equal(result?.outcome, "not-verified");
   assert.match(JSON.stringify(result), REQUIRES_NO_FIELD);
 });
 
@@ -713,7 +713,9 @@ test("AS-51c fails when introspection leaves out the empty required_fields array
       return result;
     },
   };
-  assert.equal((await runFamilyCase(EMPTY_FLOOR, { families: { authorization } })).outcome, "fail");
+  const [multipleSurfaces, issuedFloor] = await runFamilyAssertions(EMPTY_FLOOR, { families: { authorization } });
+  assert.equal(multipleSurfaces?.outcome, "fail");
+  assert.equal(issuedFloor?.outcome, "pass");
 });
 
 test("AS-51c fails when the issued grant and review give a nonempty floor for a stream that requires none", async () => {
@@ -731,7 +733,11 @@ test("AS-51c fails when the issued grant and review give a nonempty floor for a 
       return body ? new Response(JSON.stringify(body), { status: 200, headers: response.headers }) : response;
     },
   };
-  assert.equal((await runFamilyCase(EMPTY_FLOOR, { families: { authorization } })).outcome, "fail");
+  const [multipleSurfaces, issuedFloor] = await runFamilyAssertions(EMPTY_FLOOR, { families: { authorization } });
+  assert.equal(multipleSurfaces?.outcome, "fail");
+  assert.equal(issuedFloor?.outcome, "fail");
+  const clean = await runFamilyAssertions(EMPTY_FLOOR, { families: { authorization: createAuthorizationStandIn() } });
+  assert.equal(clean.find(({ caseId }) => caseId.endsWith("@7-1400-6"))?.outcome, "pass");
 });
 
 test("AS-51d fails when a refresh after a declaration revision recomputes the floor from the new revision", async () => {

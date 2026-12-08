@@ -193,12 +193,15 @@ function redirectHeaderFailure(evidence: Evidence, headers: Headers): CaseVerdic
 }
 
 function verifyBlobRedirect(evidence: Evidence, headers: Headers): CaseVerdict {
-  return (
+  const verdict =
     redirectHeaderFailure(evidence, headers) ??
     unverified(
       "The blob-fetch endpoint redirected to a signed URL (valid Location and Cache-Control: no-store). Byte fidelity and signed-URL expiry are not checked: the suite does not follow the redirect."
-    )
-  );
+    );
+  const noStore = cacheControlDirectives(headers.get("cache-control")).has("no-store")
+    ? pass([evidence])
+    : fail("The blob redirect did not carry Cache-Control: no-store.", [evidence]);
+  return { ...verdict, byRecord: { "8.L2374a": noStore } };
 }
 
 /**
@@ -587,12 +590,13 @@ async function checkRangeAdvertisement({ adapter, path }: CaseContext): Promise<
     .toLowerCase()
     .split(",")
     .map((value) => value.trim());
-  return advertised.includes("bytes")
+  const verdict = advertised.includes("bytes")
     ? pass(evidence)
     : fail(
         `The blob honoured a Range request but its direct response carries Accept-Ranges "${full.headers.get("accept-ranges") ?? ""}".`,
         evidence
       );
+  return { ...verdict, byRecord: { "8.L2370a": verdict } };
 }
 
 /** Owner-token stream metadata, the shape RS-14 and RS-15 both read. */

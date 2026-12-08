@@ -1798,44 +1798,69 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-51c"], "empty-required-floor-is-explicit", async (family) => {
-    const declare = input(
-      family.controls?.declareEmptyRequiredFloor,
-      "Source declaration control for a stream whose schema requires no field"
-    );
-    const introspect = input(family.introspect, "Authenticated RS grant observation");
-    const { stream: name, field } = await declare();
-    const issued = await issue(family, selection({ streams: [{ name, fields: [field] }] }));
-    const token = input(text(issued.body.access_token), "Access token for the empty-floor grant");
-    const rs = grantFrom(record(await introspect(token)));
-    const rowOf = (surface: { readonly streams: readonly object[] } | null | undefined) =>
-      surface?.streams.find((row) => record(row).name === name);
-    const explicitlyEmpty = (row: unknown) => {
-      const floor = record(row).required_fields;
-      return Array.isArray(floor) && floor.length === 0;
-    };
-    const grantRow = (grant: Detail) =>
-      Array.isArray(grant.streams) ? grant.streams.find((row) => record(row).name === name) : undefined;
-    const surfaces = [
-      rowOf(issued.review.shown),
-      rowOf(issued.review.artifact),
-      rowOf(await issued.review.retained()),
-      grantRow(issued.grant),
-      grantRow(rs),
-    ];
-    // A row that states a wrong floor fails the record whatever else is missing; only a clean set is gated.
-    const present = surfaces.filter((row) => row !== undefined);
-    const matches = present.every(explicitlyEmpty);
-    if (matches) {
-      input(present.length === surfaces.length, "Review, grant and introspection rows for the empty-floor stream");
-    }
-    return observed(
-      "Reviewed, retained, client-visible and RS-visible required fields of a stream that requires none",
-      matches,
-      "Every surface carries required_fields as an explicit empty array.",
-      "A review, grant or introspection result left out required_fields or gave a different set for a stream that requires no field."
-    );
-  }),
+  {
+    ...defineAuthorizationCase(["AS-51c", "7-1400-6"], "empty-required-floor-is-explicit", async (family) => {
+      const declare = input(
+        family.controls?.declareEmptyRequiredFloor,
+        "Source declaration control for a stream whose schema requires no field"
+      );
+      const introspect = input(family.introspect, "Authenticated RS grant observation");
+      const { stream: name, field } = await declare();
+      const issued = await issue(family, selection({ streams: [{ name, fields: [field] }] }));
+      const token = input(text(issued.body.access_token), "Access token for the empty-floor grant");
+      const rs = grantFrom(record(await introspect(token)));
+      const rowOf = (surface: { readonly streams: readonly object[] } | null | undefined) =>
+        surface?.streams.find((row) => record(row).name === name);
+      const explicitlyEmpty = (row: unknown) => {
+        const floor = record(row).required_fields;
+        return Array.isArray(floor) && floor.length === 0;
+      };
+      const grantRow = (grant: Detail) =>
+        Array.isArray(grant.streams) ? grant.streams.find((row) => record(row).name === name) : undefined;
+      const issuedRow = grantRow(issued.grant);
+      const surfaces = [
+        rowOf(issued.review.shown),
+        rowOf(issued.review.artifact),
+        rowOf(await issued.review.retained()),
+        issuedRow,
+        grantRow(rs),
+      ];
+      // A row that states a wrong floor fails the record whatever else is missing; only a clean set is gated.
+      const present = surfaces.filter((row) => row !== undefined);
+      const matches = present.every(explicitlyEmpty);
+      const all = observed(
+        "Reviewed, retained, client-visible and RS-visible required fields of a stream that requires none",
+        matches,
+        "Every surface carries required_fields as an explicit empty array.",
+        "A review, grant or introspection result left out required_fields or gave a different set for a stream that requires no field."
+      );
+      const grantFloor =
+        issuedRow === undefined
+          ? {
+              outcome: "not-verified" as const,
+              missingInput: "The issued grant row for the stream whose floor is empty.",
+            }
+          : observed(
+              "Issued empty-floor grant",
+              explicitlyEmpty(issuedRow),
+              "The issued grant represents the empty floor as [].",
+              "The issued grant does not represent the empty floor as []."
+            );
+      return {
+        byRecord: {
+          "AS-51c":
+            matches && present.length !== surfaces.length
+              ? {
+                  outcome: "not-verified",
+                  missingInput: "Review, grant and introspection rows for the empty-floor stream",
+                }
+              : all,
+          "7-1400-6": grantFloor,
+        },
+      };
+    }),
+    verdict: "per-record" as const,
+  },
 
   defineAuthorizationCase(["AS-51d"], "frozen-floor-survives-declaration-revision", async (family) => {
     const publish = input(family.controls?.publishNextDeclaration, "Install the next synthetic declaration");

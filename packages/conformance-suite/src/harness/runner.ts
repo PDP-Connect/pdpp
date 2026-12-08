@@ -407,7 +407,10 @@ export interface CaseContext {
  * `not-verified` and `not-applicable` both require a reason: an absence of evidence that
  * does not say why is indistinguishable from a bug in the suite.
  */
-export type CaseVerdict = { readonly observation?: CaseObservation } & (
+export type CaseVerdict = {
+  readonly observation?: CaseObservation;
+  readonly byRecord?: CaseResult["byRecord"];
+} & (
   | { readonly outcome: "pass"; readonly evidence?: readonly Evidence[] }
   | {
       readonly outcome: "advisory";
@@ -716,7 +719,7 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
 
   const durationMs = Date.now() - startedAt;
   const observed = { ...base, ...(verdict.observation && { observation: verdict.observation }) };
-  return { ...observed, ...resultOf(verdict), durationMs };
+  return { ...observed, ...resultOf(verdict), ...(verdict.byRecord && { byRecord: verdict.byRecord }), durationMs };
 }
 
 function resultOf(verdict: CaseVerdict) {

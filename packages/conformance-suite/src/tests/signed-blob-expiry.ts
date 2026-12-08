@@ -179,6 +179,8 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
     if (deadline === undefined) {
       return unverified("The fixture did not independently establish the selected deadline as the earliest bound.");
     }
-    return await checkStorageLifetime(fixture, signed, deadline, evidence);
+    const verdict = await checkStorageLifetime(fixture, signed, deadline, evidence);
+    const record = kind === "cache" || kind === "introspection" ? "RS-18c" : "RS-18d";
+    return { ...verdict, byRecord: { [record]: verdict } };
   },
 }));

@@ -270,9 +270,10 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
         return fail("The published protected resource metadata could not be read as an object.", evidence);
       }
       if (expected === null) {
-        return Object.hasOwn(metadata, "authorization_servers")
+        const verdict = Object.hasOwn(metadata, "authorization_servers")
           ? fail("A resource with non-enumerable issuers published an authorization_servers member.", evidence)
           : pass(evidence);
+        return { ...verdict, byRecord: { "8.L2054b": verdict } };
       }
       const actual = metadata.authorization_servers;
       return Array.isArray(actual) &&

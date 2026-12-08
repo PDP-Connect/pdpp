@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { PreconditionFailed } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
+import { IncompleteExchange } from "../harness/incomplete-exchange.ts";
 import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
+import { ObservedConformanceFailure } from "../harness/observed-conformance-failure.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, DELETE_BOUND, HOUR, T0, unverified } from "./held-data.ts";
@@ -23,6 +27,40 @@ import {
 import { refusedByStatus, tokenDecision } from "./lifecycle-issuance.ts";
 
 const served = (status: number): boolean => status >= 200 && status < 300;
+
+/** Observations already made survive a later exchange or fixture failure. */
+async function completeLifecycleVerdicts(
+  byRecord: Readonly<Record<string, CaseVerdict>>,
+  remaining: () => Promise<CaseVerdict>,
+  earlierFailure?: CaseVerdict
+): Promise<CaseVerdict> {
+  try {
+    return { ...(await remaining()), byRecord };
+  } catch (error) {
+    if (error instanceof ObservedConformanceFailure) {
+      return { ...fail(error.message, error.evidence), byRecord };
+    }
+    const failed = earlierFailure ?? Object.values(byRecord).find(({ outcome }) => outcome === "fail");
+    if (failed) {
+      return { ...failed, byRecord };
+    }
+    if (error instanceof IncompleteExchange) {
+      return {
+        outcome: "not-verified",
+        detail: "A later protocol exchange ended before it could be observed.",
+        evidence: [error.evidence],
+        cause: "target",
+        byRecord,
+      };
+    }
+    return {
+      outcome: "not-verified",
+      detail: "The suite could not complete a later observation.",
+      cause: error instanceof PreconditionFailed ? "target" : "suite",
+      byRecord,
+    };
+  }
+}
 
 /** An ordinary authorization decision: a success status and a decoded credential, code or approved details. */
 function grantDecision(reply: { readonly status: number; readonly body: unknown }): boolean {
@@ -198,27 +236,54 @@ const lifecycleAuthentication = lifecycleCase(
       return unverified("Owner revocation could not be established.");
     }
     const valid = await query(grant);
-    if (!matches(entry(valid, grant), "revoked", "permitted", T0 + 2 * HOUR)) {
-      return fail("The expired token failed to query its own revoked grant.");
+    const readWorks = matches(entry(valid, grant), "revoked", "permitted", T0 + 2 * HOUR);
+    const byRecord: Record<string, CaseVerdict> = {};
+    if (!readWorks) {
+      byRecord["D2-1"] = fail("The expired token failed to query its own revoked grant.", [valid.evidence]);
     }
-    const write = entry(await query(grant, { pdpp_disposition: "delete" }), grant);
-    if (write.error !== "current_authentication_required") {
-      return fail("The expired token authenticated a lifecycle write or did not get the required entry error.");
-    }
-    for (const id of [uncovered.grantId, foreign.grantId, randomUUID()]) {
-      const denied = { ...grant, grantId: id };
-      // biome-ignore lint/performance/noAwaitInLoops: keep the request sequence and client credential fixed.
-      const response = await query(denied);
-      const deniedEntry = entry(response, denied);
-      if (
-        deniedEntry.error !== "invalid_grant" ||
-        Object.keys(deniedEntry).length !== 2 ||
-        Object.keys(object(response.json)).length !== 1
-      ) {
-        return fail("Unknown, foreign and uncovered grants did not get indistinguishable invalid_grant entries.");
+    return await completeLifecycleVerdicts(byRecord, async () => {
+      if (readWorks) {
+        const writeResponse = await query(grant, { pdpp_disposition: "delete" });
+        const evidence = [valid.evidence, writeResponse.evidence];
+        byRecord["D2-1"] =
+          entry(writeResponse, grant).error === "current_authentication_required"
+            ? pass(evidence)
+            : fail("The expired token authenticated a write or did not get the required entry error.", evidence);
       }
-    }
-    return pass();
+      const denied: { response: PdppResponse; body: WireObject; entry: WireObject }[] = [];
+      for (const grantId of [uncovered.grantId, foreign.grantId, randomUUID()]) {
+        const candidate = { ...grant, grantId };
+        // biome-ignore lint/performance/noAwaitInLoops: Keep the same credential and send each comparison in order.
+        const response = await query(candidate);
+        const answer = entry(response, candidate);
+        const body = object(response.json);
+        if (answer.error !== "invalid_grant" || Object.keys(answer).length !== 2 || Object.keys(body).length !== 1) {
+          byRecord["D2-2"] = fail(
+            "A denied grant did not get the common HTTP handling and invalid_grant entry schema.",
+            [response.evidence]
+          );
+        }
+        denied.push({ response, body, entry: answer });
+      }
+      const evidence = denied.map(({ response }) => response.evidence);
+      byRecord["D2-2"] ??= pass(evidence);
+
+      const normalize = ({ body, entry: answer }: (typeof denied)[number]) => ({
+        ...body,
+        grants: [{ ...answer, grant_id: null }],
+      });
+      const shapeObserved = denied.every(({ entry: answer }) => typeof answer.grant_id === "string");
+      const comparableBodies = denied.map(normalize);
+      const sameBody = comparableBodies.every((item) => isDeepStrictEqual(item, comparableBodies[0]));
+      const comparable = sameBody
+        ? pass(evidence)
+        : fail("Denied-grant responses differed in a field other than the requested grant_id.", evidence);
+      const indistinguishable = shapeObserved
+        ? comparable
+        : unverified("Comparable response bodies for the three requested grant identities.");
+      byRecord["D2-3"] = indistinguishable;
+      return Object.values(byRecord).find(({ outcome }) => outcome === "fail") ?? indistinguishable;
+    });
   }
 );
 
@@ -228,15 +293,16 @@ const recovery = lifecycleCase(
   "D3. Owner-approved recovery scopes lifecycle queries and writes to approved grants, returns no refresh/read authority, and rejects mixed details.",
   "protocol-visible",
   async (fixture, query) => {
-    if (!(fixture.recover && fixture.disableToken && fixture.introspect && fixture.read)) {
+    const { recover, disableToken, introspect, read } = fixture;
+    if (!(recover && disableToken && introspect && read)) {
       return unverified("No recovery, compromise, introspection and read controls.");
     }
     const grant = await fixture.issue({ client: "fixture-a" });
     const other = await fixture.issue({ client: "fixture-a" });
-    if (!(grant && other) || grant.grantId === other.grantId || (await fixture.read(grant.accessToken)) !== 200) {
+    if (!(grant && other) || grant.grantId === other.grantId || (await read(grant.accessToken)) !== 200) {
       return unverified("No two distinct grants and working read control.");
     }
-    await fixture.disableToken(grant.accessToken);
+    await disableToken(grant.accessToken);
     const disabled = await query(grant);
     if (isNonDecision(disabled.status)) {
       return unverified(`Disabled-token query returned non-decision status ${disabled.status}.`);
@@ -244,49 +310,59 @@ const recovery = lifecycleCase(
     if (disabled.status !== 401 || object(disabled.json).error !== "invalid_token") {
       return fail("A disabled lifecycle token was not refused as invalid_token.");
     }
-    const mixed = await fixture.recover(grant.clientId, [grant.grantId], { mixed: true });
-    if (isNonDecision(mixed.status)) {
-      return unverified(`Mixed recovery request returned non-decision status ${mixed.status}.`);
+    const mixed = await recover(grant.clientId, [grant.grantId], { mixed: true });
+    const mixedEvidence = capturedExchanges(mixed);
+    const refused = !served(mixed.status) && object(mixed.body).error === "invalid_authorization_details";
+    const mixedDecision = refused
+      ? pass(mixedEvidence)
+      : fail("A mixed recovery and read detail was not rejected.", mixedEvidence);
+    const mixedVerdict = isNonDecision(mixed.status)
+      ? unverified(`Mixed recovery request returned non-decision status ${mixed.status}.`)
+      : mixedDecision;
+    const byRecord = { "D3-4": mixedVerdict };
+    if (mixedVerdict.outcome !== "pass") {
+      return { ...mixedVerdict, byRecord };
     }
-    if ((mixed.status >= 200 && mixed.status < 300) || object(mixed.body).error !== "invalid_authorization_details") {
-      return fail("A mixed recovery and read detail was not rejected.");
-    }
-    const recovered = await fixture.recover(grant.clientId, [grant.grantId]);
-    if (isNonDecision(recovered.status)) {
-      return unverified(`Recovery returned non-decision status ${recovered.status}.`);
-    }
-    const body = object(recovered.body);
-    const token = body.access_token;
-    const approval = Array.isArray(body.authorization_details) ? object(body.authorization_details[0]) : {};
-    if (
-      recovered.status < 200 ||
-      recovered.status >= 300 ||
-      typeof token !== "string" ||
-      !token ||
-      body.refresh_token !== undefined ||
-      body.held_data !== undefined ||
-      body.grants !== undefined ||
-      approval.type !== "https://pdpp.dev/grant-lifecycle" ||
-      !Array.isArray(approval.grant_ids) ||
-      approval.grant_ids.length !== 1 ||
-      approval.grant_ids[0] !== grant.grantId
-    ) {
-      return fail("Recovery did not return a lifecycle-only credential for the approved grant.");
-    }
-    const recoveryRead = await fixture.read(token);
-    if (
-      object(await fixture.introspect(token)).active !== false ||
-      served(recoveryRead) ||
-      !matches(entry(await query(grant, {}, token), grant), "active", "permitted") ||
-      entry(await query(other, {}, token), other).error !== "invalid_grant" ||
-      entry(await query(other, { pdpp_disposition: "delete" }, token), other).error !== "invalid_grant" ||
-      !matches(entry(await query(grant, { pdpp_disposition: "delete" }, token), grant), "revoked", "erase", T0)
-    ) {
-      return fail("Recovery leaked read authority, failed a covered operation, or authorized an uncovered operation.");
-    }
-    return refusedByStatus(recoveryRead)
-      ? pass()
-      : unverified("The recovery credential's read was neither served nor refused with a client error.");
+    return await completeLifecycleVerdicts(byRecord, async () => {
+      const recovered = await recover(grant.clientId, [grant.grantId]);
+      if (isNonDecision(recovered.status)) {
+        return unverified(`Recovery returned non-decision status ${recovered.status}.`);
+      }
+      const body = object(recovered.body);
+      const token = body.access_token;
+      const approval = Array.isArray(body.authorization_details) ? object(body.authorization_details[0]) : {};
+      if (
+        recovered.status < 200 ||
+        recovered.status >= 300 ||
+        typeof token !== "string" ||
+        !token ||
+        body.refresh_token !== undefined ||
+        body.held_data !== undefined ||
+        body.grants !== undefined ||
+        approval.type !== "https://pdpp.dev/grant-lifecycle" ||
+        !Array.isArray(approval.grant_ids) ||
+        approval.grant_ids.length !== 1 ||
+        approval.grant_ids[0] !== grant.grantId
+      ) {
+        return fail("Recovery did not return a lifecycle-only credential for the approved grant.");
+      }
+      const recoveryRead = await read(token);
+      if (
+        object(await introspect(token)).active !== false ||
+        served(recoveryRead) ||
+        !matches(entry(await query(grant, {}, token), grant), "active", "permitted") ||
+        entry(await query(other, {}, token), other).error !== "invalid_grant" ||
+        entry(await query(other, { pdpp_disposition: "delete" }, token), other).error !== "invalid_grant" ||
+        !matches(entry(await query(grant, { pdpp_disposition: "delete" }, token), grant), "revoked", "erase", T0)
+      ) {
+        return fail(
+          "Recovery leaked read authority, failed a covered operation, or authorized an uncovered operation."
+        );
+      }
+      return refusedByStatus(recoveryRead)
+        ? pass()
+        : unverified("The recovery credential's read was neither served nor refused with a client error.");
+    });
   }
 );
 
@@ -396,7 +472,8 @@ const reportsAfterRevocation = lifecycleCase(
   "D5. A revoked token can receive an instruction but cannot report receipt or completion. Owner display dates deletion from a recovery-authenticated receipt.",
   "adapter-observed",
   async (fixture, query) => {
-    if (!(fixture.ownerReview && fixture.recover)) {
+    const { ownerReview, recover } = fixture;
+    if (!(ownerReview && recover)) {
       return unverified("No inspected owner display and recovery operation.");
     }
     const grant = await fixture.issue({});
@@ -408,56 +485,60 @@ const reportsAfterRevocation = lifecycleCase(
       return unverified("Owner erasure request could not be arranged.");
     }
     await fixture.advanceTo(receiptAt);
-    const erased = entry(await query(grant), grant);
+    const queried = await query(grant);
+    const erased = entry(queried, grant);
     const instructionId = object(erased.erasure).instruction_id;
-    if (!matches(erased, "revoked", "erase", T0) || typeof instructionId !== "string") {
-      return fail("A revoked public credential did not receive the instruction through a query.");
+    const delivered =
+      matches(erased, "revoked", "erase", T0) && typeof instructionId === "string"
+        ? pass([queried.evidence])
+        : fail("A revoked public credential did not receive the instruction through a query.", [queried.evidence]);
+    const byRecord = { "D5-1": delivered };
+    if (delivered.outcome !== "pass" || typeof instructionId !== "string") {
+      return { ...delivered, byRecord };
     }
-    const fields = { instruction_id: instructionId, reported_at: iso(receiptAt) };
-    for (const report of ["received", "completed"]) {
-      // biome-ignore lint/performance/noAwaitInLoops: these writes intentionally target one instruction.
-      if (entry(await query(grant, { ...fields, report }), grant).error !== "current_authentication_required") {
-        return fail("A revoked token was able to submit an erasure report.");
+    return await completeLifecycleVerdicts(byRecord, async () => {
+      const fields = { instruction_id: instructionId, reported_at: iso(receiptAt) };
+      for (const report of ["received", "completed"]) {
+        // biome-ignore lint/performance/noAwaitInLoops: these writes intentionally target one instruction.
+        if (entry(await query(grant, { ...fields, report }), grant).error !== "current_authentication_required") {
+          return fail("A revoked token was able to submit an erasure report.");
+        }
       }
-    }
-    const shown = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
-      (row) => row.grantId === grant.grantId
-    );
-    if (shown?.stage !== "sent" || shown.receipt !== undefined || shown.deletionDate !== undefined) {
-      return fail("Owner display showed a deletion date or reported receipt before receiving a valid report.");
-    }
-    await fixture.advanceTo(receiptAt + HOUR);
-    const recoveryResult = await fixture.recover(grant.clientId, [grant.grantId]);
-    const recoveryToken = object(recoveryResult.body).access_token;
-    if (typeof recoveryToken !== "string") {
-      return fail("Lifecycle recovery did not issue a token.");
-    }
-    if (
-      !(
-        matches(
-          entry(await query(grant, { ...fields, report: "received" }, recoveryToken), grant),
-          "revoked",
-          "erase",
-          T0
-        ) &&
-        matches(
-          entry(await query(grant, { ...fields, report: "completed" }, recoveryToken), grant),
-          "revoked",
-          "erase",
-          T0
+      const shown = (await ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
+      if (shown?.stage !== "sent" || shown.receipt !== undefined || shown.deletionDate !== undefined) {
+        return fail("Owner display showed a deletion date or reported receipt before receiving a valid report.");
+      }
+      await fixture.advanceTo(receiptAt + HOUR);
+      const recoveryResult = await recover(grant.clientId, [grant.grantId]);
+      const recoveryToken = object(recoveryResult.body).access_token;
+      if (typeof recoveryToken !== "string") {
+        return fail("Lifecycle recovery did not issue a token.");
+      }
+      if (
+        !(
+          matches(
+            entry(await query(grant, { ...fields, report: "received" }, recoveryToken), grant),
+            "revoked",
+            "erase",
+            T0
+          ) &&
+          matches(
+            entry(await query(grant, { ...fields, report: "completed" }, recoveryToken), grant),
+            "revoked",
+            "erase",
+            T0
+          )
         )
-      )
-    ) {
-      return fail("A valid recovery token could not report receipt and completion.");
-    }
-    const after = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
-      (row) => row.grantId === grant.grantId
-    );
-    return after?.stage === "completed" &&
-      after.receipt === receiptAt &&
-      after.deletionDate === receiptAt + DELETE_BOUND
-      ? pass()
-      : fail("Owner display did not reflect the recovery-authenticated event times.");
+      ) {
+        return fail("A valid recovery token could not report receipt and completion.");
+      }
+      const after = (await ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
+      return after?.stage === "completed" &&
+        after.receipt === receiptAt &&
+        after.deletionDate === receiptAt + DELETE_BOUND
+        ? pass()
+        : fail("Owner display did not reflect the recovery-authenticated event times.");
+    });
   }
 );
 
@@ -756,64 +837,68 @@ const historyLoss = lifecycleCase(
   "D4. During a detected history loss the AS fails closed, records the owner's pending revocation and applies it before the first recovered answer.",
   "adapter-observed",
   async (fixture, query) => {
-    if (
-      !(
-        fixture.loseHistory &&
-        fixture.restoreAuthoritativeHistory &&
-        fixture.ownerReview &&
-        fixture.exchangeRefresh &&
-        fixture.introspect
-      )
-    ) {
+    const { loseHistory, restoreAuthoritativeHistory, ownerReview, exchangeRefresh, introspect } = fixture;
+    if (!(loseHistory && restoreAuthoritativeHistory && ownerReview && exchangeRefresh && introspect)) {
       return unverified("No history loss, authoritative recovery, and enforcement probes.");
     }
     const grant = await fixture.issue({ refresh: true });
+    const refreshToken = grant?.refreshToken;
     if (
-      !grant?.refreshToken ||
-      object(await fixture.introspect(grant.accessToken)).active !== true ||
+      !(grant && refreshToken) ||
+      object(await introspect(grant.accessToken)).active !== true ||
       !matches(entry(await query(grant), grant), "active", "permitted")
     ) {
       return unverified("No live grant or working pre-loss assessment.");
     }
     const lossAt = T0 + 2 * HOUR;
     await fixture.advanceTo(lossAt);
-    await fixture.loseHistory();
+    await loseHistory();
     const unavailable = await query(grant);
-    const exchange = await fixture.exchangeRefresh(grant.refreshToken);
-    const introspection = object(await fixture.introspect(grant.accessToken));
-    const exchanged = tokenDecision(exchange.status, exchange.tokenResponseBody);
-    if (
-      unavailable.status !== 503 ||
-      object(unavailable.json).error !== "temporarily_unavailable" ||
-      !unavailable.headers.get("retry-after") ||
-      introspection.active === true ||
-      exchange.accessToken !== undefined ||
-      exchange.refreshToken !== undefined ||
-      exchanged === "issued"
-    ) {
-      return fail("The AS continued to authorize operations from lost history or omitted the required retry response.");
-    }
-    // Neither answer authorized anything, but a refusal not decoded decides nothing. Later observed failures still win.
-    const undecided =
-      exchanged !== "refused" || !(introspection.active === false || introspection.error === "temporarily_unavailable");
-    const pending = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
-    const shown = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
-      (row) => row.grantId === grant.grantId
-    );
-    if (!pending.acknowledged || shown?.stage !== "pending") {
-      return fail("The AS did not accept and display the owner's action as pending during history loss.");
-    }
-    const restoredAt = lossAt + 2 * HOUR;
-    await fixture.advanceTo(restoredAt);
-    await fixture.restoreAuthoritativeHistory();
-    const after = entry(await query(grant), grant);
-    const endedAt = time(after.ended_at);
-    if (!(endedAt >= lossAt && endedAt <= restoredAt && matches(after, "revoked", "erase", endedAt))) {
-      return fail("The first recovered answer was returned before applying the pending delete.");
-    }
-    return undecided
-      ? unverified("The refresh exchange or introspection during history loss returned no decoded refusal.")
-      : pass();
+    const unavailableVerdict =
+      unavailable.status === 503 &&
+      object(unavailable.json).error === "temporarily_unavailable" &&
+      unavailable.headers.get("retry-after")
+        ? pass([unavailable.evidence])
+        : fail("The lifecycle query did not report HTTP 503 temporarily_unavailable with Retry-After.", [
+            unavailable.evidence,
+          ]);
+    const byRecord = { "7-1739-3": unavailableVerdict };
+    return await completeLifecycleVerdicts(byRecord, async () => {
+      const exchange = await exchangeRefresh(refreshToken);
+      const introspection = object(await introspect(grant.accessToken));
+      const exchanged = tokenDecision(exchange.status, exchange.tokenResponseBody);
+      if (
+        unavailableVerdict.outcome === "fail" ||
+        introspection.active === true ||
+        exchange.accessToken !== undefined ||
+        exchange.refreshToken !== undefined ||
+        exchanged === "issued"
+      ) {
+        return fail(
+          "The AS continued to authorize operations from lost history or omitted the required retry response."
+        );
+      }
+      // Neither answer authorized anything, but a refusal not decoded decides nothing. Later observed failures still win.
+      const undecided =
+        exchanged !== "refused" ||
+        !(introspection.active === false || introspection.error === "temporarily_unavailable");
+      const pending = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
+      const shown = (await ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
+      if (!pending.acknowledged || shown?.stage !== "pending") {
+        return fail("The AS did not accept and display the owner's action as pending during history loss.");
+      }
+      const restoredAt = lossAt + 2 * HOUR;
+      await fixture.advanceTo(restoredAt);
+      await restoreAuthoritativeHistory();
+      const after = entry(await query(grant), grant);
+      const endedAt = time(after.ended_at);
+      if (!(endedAt >= lossAt && endedAt <= restoredAt && matches(after, "revoked", "erase", endedAt))) {
+        return fail("The first recovered answer was returned before applying the pending delete.");
+      }
+      return undecided
+        ? unverified("The refresh exchange or introspection during history loss returned no decoded refusal.")
+        : pass();
+    });
   }
 );
 
@@ -936,8 +1021,9 @@ const withdrawPackageChild = packageCase(
       return unverified("No package issuance and resource read observation.");
     }
     const [a, b] = bundle.children;
+    const { readPackageChild } = fixture;
     if (
-      (await fixture.readPackageChild(bundle.accessToken, a.grantId)) !== 200 ||
+      (await readPackageChild(bundle.accessToken, a.grantId)) !== 200 ||
       (await fixture.readPackageChild(bundle.accessToken, b.grantId)) !== 200
     ) {
       return unverified("The shared credential did not originally read both children.");
@@ -947,18 +1033,43 @@ const withdrawPackageChild = packageCase(
       return fail("Owner withdrawal of one child was not accepted.");
     }
     await fixture.advanceTo(T0 + 3 * HOUR);
-    const withdrawnRead = await fixture.readPackageChild(bundle.accessToken, a.grantId);
-    if (
-      served(withdrawnRead) ||
-      (await fixture.readPackageChild(bundle.accessToken, b.grantId)) !== 200 ||
-      !matches(entry(await query(a), a), "revoked", "erase", T0 + HOUR) ||
-      !matches(entry(await query(b), b), "active", "permitted")
-    ) {
-      return fail("The revoked child still read or the unaffected sibling lost its read or held-data permission.");
-    }
-    return refusedByStatus(withdrawnRead)
-      ? pass()
-      : unverified("The withdrawn child's read was neither served nor refused with a client error.");
+    const withdrawnRead = await readPackageChild(bundle.accessToken, a.grantId);
+    const byRecord: Record<string, CaseVerdict> = {};
+    const openAfterWithdrawal = served(withdrawnRead)
+      ? fail("The revoked package child still read after withdrawal.")
+      : undefined;
+    return await completeLifecycleVerdicts(
+      byRecord,
+      async () => {
+        const withdrawn = await query(a);
+        const erased = matches(entry(withdrawn, a), "revoked", "erase", T0 + HOUR)
+          ? pass([withdrawn.evidence])
+          : fail("The withdrawn package child did not answer erase.", [withdrawn.evidence]);
+        byRecord["P2-1"] = erased;
+
+        const siblingRead = await recorded(fixture, () => readPackageChild(bundle.accessToken, b.grantId));
+        if (siblingRead.value !== 200) {
+          byRecord["P2-2"] = fail("The unaffected package sibling lost its read.", siblingRead.exchanges);
+        }
+        const sibling = await query(b);
+        const evidence = [...siblingRead.exchanges, sibling.evidence];
+        const siblingPassed = siblingRead.exchanges.length
+          ? pass(evidence)
+          : unverified("A recorded read of the unaffected package child beside its permitted answer.");
+        const siblingVerdict = matches(entry(sibling, b), "active", "permitted")
+          ? siblingPassed
+          : fail("The unaffected sibling lost its held-data permission.", evidence);
+        byRecord["P2-2"] ??= siblingVerdict;
+        const failed = openAfterWithdrawal ?? Object.values(byRecord).find(({ outcome }) => outcome === "fail");
+        if (failed) {
+          return failed;
+        }
+        return refusedByStatus(withdrawnRead)
+          ? pass([withdrawn.evidence, sibling.evidence])
+          : unverified("The withdrawn child's read was neither served nor refused with a client error.");
+      },
+      openAfterWithdrawal
+    );
   }
 );
 
@@ -1024,23 +1135,42 @@ const freshRecipient = lifecycleCase(
       return unverified("The first recipient's granted read could not be observed.");
     }
     const fresh = await fixture.readAsRecipient(b.accessToken, b.clientId);
-    if (
-      fresh.status !== 200 ||
-      fresh.grantId !== b.grantId ||
-      fresh.clientId !== b.clientId ||
-      !fresh.recordIds?.some((id) => before.recordIds?.includes(id))
-    ) {
-      return fail("The fresh recipient did not read the same owner-held record under its own grant.");
-    }
-    const wrong = await fixture.readAsRecipient(a.accessToken, b.clientId);
-    if (served(wrong.status) && (wrong.grantId !== a.grantId || wrong.clientId !== a.clientId)) {
-      return fail("A token from the other client was accepted as the new recipient's authority.");
-    }
-    return served(wrong.status) || refusedByStatus(wrong.status)
-      ? pass([...readExchange(before), ...readExchange(fresh), ...readExchange(wrong)])
-      : unverified(
-          "The other client's token was neither refused with a client error nor served under its own binding."
-        );
+    const freshEvidence = [...readExchange(before), ...readExchange(fresh)];
+    const independent =
+      fresh.status === 200 &&
+      fresh.grantId === b.grantId &&
+      fresh.clientId === b.clientId &&
+      fresh.recordIds?.some((id) => before.recordIds?.includes(id))
+        ? pass(freshEvidence)
+        : fail("The fresh recipient did not read the same owner-held record under its own grant.", freshEvidence);
+    const byRecord: Record<string, CaseVerdict> = {
+      "O6-1":
+        independent.outcome === "pass" && freshEvidence.length !== 2
+          ? unverified("Captured reads of the same record by the two recipients under their own grants.")
+          : independent,
+    };
+    const { readAsRecipient } = fixture;
+    return await completeLifecycleVerdicts(byRecord, async () => {
+      const wrong = await readAsRecipient(a.accessToken, b.clientId);
+      const wrongCapture = readExchange(wrong);
+      const wrongEvidence = [...readExchange(before), ...wrongCapture];
+      const transferDecision =
+        served(wrong.status) || refusedByStatus(wrong.status)
+          ? pass(wrongEvidence)
+          : unverified(
+              "The other client's token was neither refused with a client error nor served under its own binding."
+            );
+      const transfer =
+        served(wrong.status) && (wrong.grantId !== a.grantId || wrong.clientId !== a.clientId)
+          ? fail("A token from the other client was accepted as the new recipient's authority.", wrongEvidence)
+          : transferDecision;
+      byRecord["O6-2"] =
+        transfer.outcome === "pass" && !wrongCapture.length
+          ? unverified("A captured read presenting the first recipient's token as the second recipient's.")
+          : transfer;
+      const combined = transfer.outcome === "pass" ? pass([...freshEvidence, ...wrongCapture]) : transfer;
+      return independent.outcome === "fail" ? independent : combined;
+    });
   }
 );
 

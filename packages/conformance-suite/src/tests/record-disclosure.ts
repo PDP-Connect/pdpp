@@ -108,14 +108,23 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
       }
       const refusal = await read(fixture.restricted.accessToken, "amount");
       evidence.push(refusal.evidence);
-      return refusal.status === 403 &&
+      const verdict =
+        refusal.status === 403 &&
         errorBody(refusal)?.code === "disclosure_unavailable" &&
         !Object.hasOwn(object(refusal.json) ?? {}, "data")
-        ? pass(evidence)
-        : fail(
-            "The narrowed grant did not refuse the whole read before stripping or exposing the withheld unit.",
-            evidence
-          );
+          ? pass(evidence)
+          : fail(
+              "The narrowed grant did not refuse the whole read before stripping or exposing the withheld unit.",
+              evidence
+            );
+      return {
+        ...verdict,
+        byRecord: {
+          "RS-26b": isNonDecision(refusal.status)
+            ? unverified("A decided refusal or disclosure for the amount whose unit is withheld.", [refusal.evidence])
+            : verdict,
+        },
+      };
     },
   },
   {

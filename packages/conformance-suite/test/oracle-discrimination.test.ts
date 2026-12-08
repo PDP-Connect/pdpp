@@ -76,6 +76,7 @@ import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts
 import { SIGNED_BLOB_EXPIRY_CASES } from "../src/tests/signed-blob-expiry.ts";
 import { VIEW_URI_RESOURCE_SERVER_CASES } from "../src/tests/view-uri-opacity.ts";
 import { VIEW_CASES } from "../src/tests/views.ts";
+import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 import { TARGET_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
 
 /** Detail-text patterns the blob cases match on, hoisted per useTopLevelRegex. */
@@ -815,6 +816,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
     | "missing-cache-control"
     | "redirect-valid"
     | "redirect-malformed"
+    | "redirect-cacheable"
     | "leaks-out-of-grant-blob"
     | "enforces-out-of-grant-blob"
     | "leaks-unauthenticated"
@@ -912,6 +914,10 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
       if (req.url === `/v1/blobs/${BLOB_ID}?instance_id=${BLOB_INSTANCE_ID}`) {
         if (mode === "redirect-valid") {
           res.writeHead(302, { location: "/signed-url-target", "cache-control": "no-store" }).end();
+          return;
+        }
+        if (mode === "redirect-cacheable") {
+          res.writeHead(302, { location: "/signed-url-target", "cache-control": "max-age=60" }).end();
           return;
         }
         if (mode === "redirect-malformed") {
@@ -1074,6 +1080,15 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
     assert.equal(result.outcome, "fail");
     assert.match(result.detail ?? "", LOCATION_PATTERN);
     assert.equal(redirectTargetHit, false);
+  });
+
+  it("judges redirect no-store independently of the Location header", async () => {
+    const cacheable = await runBlobCase("redirect-cacheable");
+    assert.equal(cacheable.outcome, "fail");
+    assert.equal(outcomeForRecord(cacheable, "8.L2374a")?.outcome, "fail");
+    const missingLocation = await runBlobCase("redirect-malformed");
+    assert.equal(missingLocation.outcome, "fail");
+    assert.equal(outcomeForRecord(missingLocation, "8.L2374a")?.outcome, "pass");
   });
 
   describe("RS-1/blob-ref-mime-type-valid reads the blob_ref a served record carries", () => {
@@ -1995,6 +2010,14 @@ describe("Core record evidence, references and freshness wire controls", () => {
     );
     assert.equal(omitted.outcome, "pass", omitted.detail ?? "");
     assert.equal(partial.outcome, "fail", partial.detail ?? "");
+    assert.equal(outcomeForRecord(omitted, "8.L2054b")?.outcome, "pass");
+    assert.equal(outcomeForRecord(partial, "8.L2054b")?.outcome, "fail");
+    const issuer = "https://fixture.invalid/one-of-many";
+    const enumerable = await runWireFixture(caseId, () => ({ resource, authorization_servers: [issuer] }), {
+      expectedAuthorizationServers: [issuer],
+    });
+    assert.equal(enumerable.outcome, "pass");
+    assert.equal(outcomeForRecord(enumerable, "8.L2054b")?.outcome, "not-verified");
   });
 
   it("judges interval closure only for aligned client freshness timestamps", async () => {
@@ -2457,6 +2480,11 @@ describe("staged field refusal and sync visibility", () => {
         },
         { resourceReferenceFixture: () => Promise.resolve(fixture) }
       );
+      if (!checksHistory) {
+        const replay = mode === "forgot-redaction" ? "fail" : "not-verified";
+        const expected = mode === "clean" ? "pass" : replay;
+        assert.equal(outcomeForRecord(result, "RS-23c")?.outcome, expected, mode);
+      }
       assert.equal(
         result.outcome,
         mode === "clean" || mode === "history-clean" ? "pass" : "fail",
@@ -2603,6 +2631,12 @@ describe("signed fixture URL lifetime", () => {
       );
       const late = await runExpiryCase(kind, "late");
       assert.equal(late.outcome, "fail", late.detail ?? "");
+      const record = kind === "cache" || kind === "introspection" ? "RS-18c" : "RS-18d";
+      assert.equal(outcomeForRecord(good, record)?.outcome, "pass");
+      assert.equal(outcomeForRecord(late, record)?.outcome, "fail");
+      const sibling = record === "RS-18c" ? "token" : "cache";
+      const unchanged = await runExpiryCase(sibling, "correct");
+      assert.equal(outcomeForRecord(unchanged, sibling === "token" ? "RS-18d" : "RS-18c")?.outcome, "pass");
     }
     const down = await runExpiryCase("cache", "late-control-down");
     assert.equal(down.outcome, "fail", down.detail ?? "");
@@ -2816,6 +2850,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
     | "clean"
     | "occupied"
     | "restamp-retry"
+    | "restamp-without-history"
     | "extra-history"
     | "ignore-conflict"
     | "accept-bad-key"
@@ -2863,7 +2898,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
           if (previous.data.label !== data.label && defect !== "ignore-conflict") {
             return Promise.resolve("conflict");
           }
-          if (defect === "restamp-retry") {
+          if (defect === "restamp-retry" || defect === "restamp-without-history") {
             stored.set(key, { ...previous, emitted_at: record.emitted_at });
           }
           if (defect === "extra-history") {
@@ -2912,7 +2947,11 @@ describe("ordinary disposable Section 4 operator cases", () => {
           return;
         }
         const data = [
-          ...[...stored].filter(([id, record]) => earlier?.get(id) !== record).map(([, record]) => row(record)),
+          ...[...stored]
+            .filter(([id, record]) =>
+              defect === "restamp-without-history" ? !earlier?.has(id) : earlier?.get(id) !== record
+            )
+            .map(([, record]) => row(record)),
           ...[...removed].filter((id) => earlier?.has(id) || defect === "emit-transient").map(tombstone),
         ].sort((left, right) => String(right.id).localeCompare(String(left.id)));
         if (defect === "wrong-delta-order") {
@@ -2942,6 +2981,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
     for (const [caseId, semantics, defect] of [
       [retry, "append_only", "clean"],
       [retry, "append_only", "restamp-retry"],
+      [retry, "append_only", "restamp-without-history"],
       [retry, "append_only", "extra-history"],
       [conflict, "append_only", "clean"],
       [conflict, "append_only", "ignore-conflict"],
@@ -2960,6 +3000,13 @@ describe("ordinary disposable Section 4 operator cases", () => {
       // biome-ignore lint/performance/noAwaitInLoops: each variant owns its producer state and loopback reads.
       const result = await writeCase(caseId, semantics, defect);
       assert.equal(result.outcome, defect === "clean" ? "pass" : "fail", `${defect}: ${result.detail ?? ""}`);
+      if (caseId === retry || caseId === conflict) {
+        assert.equal(outcomeForRecord(result, "4.2-1a")?.outcome, defect.startsWith("restamp-") ? "fail" : "pass");
+        assert.equal(
+          outcomeForRecord(result, "4.2-1b")?.outcome,
+          defect === "extra-history" || defect === "restamp-retry" ? "fail" : "pass"
+        );
+      }
     }
     const occupied = await writeCase(replacement, "mutable_state", "occupied");
     assert.equal(occupied.outcome, "not-verified", occupied.detail ?? "");
@@ -3239,7 +3286,13 @@ describe("ordinary disposable Section 4 operator cases", () => {
         },
         { projectionMeaningFixture: () => Promise.resolve(fixture) }
       );
-      assert.equal(result.outcome, fault === "none" ? "pass" : "fail", result.detail ?? "");
+      const expected = fault === "none" ? "pass" : "fail";
+      assert.equal(result.outcome, expected, result.detail ?? "");
+      assert.equal(outcomeForRecord(result, "RS-26b")?.outcome, expected);
+      assert.deepEqual(
+        result.evidence?.slice(0, 2).map(({ response }) => response.status),
+        [200, 200]
+      );
     }
   });
 

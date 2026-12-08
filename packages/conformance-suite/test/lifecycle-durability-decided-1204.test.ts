@@ -6,8 +6,13 @@
 // 5xx, a blank 2xx or an undecodable body decides nothing and leaves the case not verified. A
 // credential or read the server did serve fails the case even when another half is undecided.
 
+import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
 import { it } from "node:test";
+import type { LifecycleExchange } from "../src/harness/lifecycle-deployment.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
+import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 import type { Patch } from "./fixtures/lifecycle-decided.ts";
 import { expectOutcomes, targetWith } from "./fixtures/lifecycle-decided.ts";
 import type { LifecycleDefect } from "./fixtures/lifecycle-deployment.ts";
@@ -286,3 +291,200 @@ it("history loss fails on a served credential even when the other half is undeci
     // An undecided answer must not hide a later observed failure.
     lossRow(refusedRefresh, null, "fail", "forget-pending-delete"),
   ]));
+
+const lifecycleRecord = async (suffix: string, patch: Patch = () => ({})) => {
+  const scenario = durability(suffix);
+  assert.ok(scenario);
+  return await runCase(scenario, makeContext(targetWith(patch), []));
+};
+
+const fixtureRequest = (method: string, route: string) => ({
+  method,
+  url: `https://fixture.invalid/${route}`,
+});
+
+it("fresh recipient approval and transfer binding are independently reported", async () => {
+  for (const [faultedRead, failed, passed] of [
+    [2, "O6-1", "O6-2"],
+    [3, "O6-2", "O6-1"],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each recipient scenario has its own fixtures.
+    const result = await lifecycleRecord(RECIPIENT, (fixture) => {
+      const read = fixture.readAsRecipient;
+      assert.ok(read);
+      let calls = 0;
+      return {
+        async readAsRecipient(token, clientId) {
+          calls += 1;
+          const request = fixtureRequest("GET", "v1/streams/items/records");
+          const observed = await read(token, clientId);
+          if (calls === faultedRead) {
+            return faultedRead === 2 ? { ...observed, request, recordIds: [] } : { ...observed, request, clientId };
+          }
+          return { ...observed, request };
+        },
+      };
+    });
+    assert.equal(outcomeForRecord(result, failed)?.outcome, "fail");
+    assert.equal(outcomeForRecord(result, passed)?.outcome, "pass");
+  }
+});
+
+it("mixed recovery refusal has its own result even if ordinary recovery fails", async () => {
+  const recoveryFault =
+    (mixed: boolean): Patch =>
+    (fixture) => {
+      const { recover } = fixture;
+      assert.ok(recover);
+      return {
+        async recover(clientId, ids, options) {
+          const result = await recover(clientId, ids, options);
+          const request = fixtureRequest("POST", "authorize");
+          if (Boolean(options?.mixed) !== mixed) {
+            return { ...result, request };
+          }
+          return { ...result, request, body: { error: "invalid_request" } };
+        },
+      };
+    };
+  const mixedFault = await lifecycleRecord(RECOVERY, recoveryFault(true));
+  const ordinary = await lifecycleRecord(RECOVERY, recoveryFault(false));
+  assert.equal(outcomeForRecord(mixedFault, "D3-4")?.outcome, "fail");
+  assert.equal(ordinary.outcome, "fail");
+  assert.equal(outcomeForRecord(ordinary, "D3-4")?.outcome, "pass");
+});
+
+interface LifecycleBody {
+  grants?: { grant_id: string; error?: string; held_data?: string; erasure?: unknown }[];
+}
+type EditLifecycle = (response: Response, body: LifecycleBody, form: URLSearchParams) => Response | undefined;
+const jsonReply = (response: Response, body: LifecycleBody) =>
+  Response.json(body, { status: response.status, headers: response.headers });
+
+function editLifecycle(t: TestContext, edit: EditLifecycle) {
+  const { fetch } = globalThis;
+  t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const reply = await fetch(input, init);
+    const form = init?.body;
+    if (!(typeof form === "string" && reply.headers.get("content-type")?.includes("json"))) {
+      return reply;
+    }
+    return edit(reply, (await reply.clone().json()) as LifecycleBody, new URLSearchParams(form)) ?? reply;
+  });
+}
+
+it("D2 distinguishes expired-token authentication, error handling and category leakage", async (t) => {
+  let fault = "write";
+  let denied = 0;
+  editLifecycle(t, (response, body, form) => {
+    const answer = body.grants?.[0];
+    if (fault === "write" && form.has("pdpp_disposition") && answer) {
+      return jsonReply(response, { grants: [{ grant_id: answer.grant_id }] });
+    }
+    if (answer?.error === "invalid_grant") {
+      denied += 1;
+      if (fault === "error") {
+        return jsonReply(response, { grants: [{ ...answer, error: "invalid_request" }] });
+      }
+      if (fault === "field" && denied === 1) {
+        return jsonReply(response, { ...body, classified: true } as LifecycleBody);
+      }
+    }
+    return response;
+  });
+  const scenario = "D2-expired-token-and-indistinguishable-grant-errors";
+  const write = await lifecycleRecord(scenario);
+  assert.equal(outcomeForRecord(write, "D2-1")?.outcome, "fail");
+  assert.equal(outcomeForRecord(write, "D2-2")?.outcome, "pass");
+  assert.equal(outcomeForRecord(write, "D2-3")?.outcome, "pass");
+  fault = "error";
+  const error = await lifecycleRecord(scenario);
+  assert.equal(outcomeForRecord(error, "D2-1")?.outcome, "pass");
+  assert.equal(outcomeForRecord(error, "D2-2")?.outcome, "fail");
+  assert.equal(outcomeForRecord(error, "D2-3")?.outcome, "pass");
+  fault = "field";
+  denied = 0;
+  const discriminator = await lifecycleRecord(scenario);
+  assert.equal(outcomeForRecord(discriminator, "D2-3")?.outcome, "fail");
+  assert.equal(outcomeForRecord(discriminator, "D2-1")?.outcome, "pass");
+});
+
+it("a later exchange failure keeps a previously observed lifecycle record failure", async (t) => {
+  let denied = 0;
+  editLifecycle(t, (reply, body) => {
+    const answer = body.grants?.[0];
+    if (answer?.error !== "invalid_grant") {
+      return reply;
+    }
+    denied += 1;
+    if (denied > 1) {
+      throw new Error("synthetic exchange interruption");
+    }
+    return jsonReply(reply, { grants: [{ ...answer, error: "invalid_request" }] });
+  });
+  const result = await lifecycleRecord("D2-expired-token-and-indistinguishable-grant-errors");
+  assert.equal(result.outcome, "fail");
+  assert.equal(outcomeForRecord(result, "D2-1")?.outcome, "pass");
+  assert.equal(outcomeForRecord(result, "D2-2")?.outcome, "fail");
+  assert.equal(outcomeForRecord(result, "D2-3")?.outcome, "not-verified");
+});
+
+it("D5 instruction delivery and temporary history loss are reported independently", async (t) => {
+  let fault = "instruction";
+  editLifecycle(t, (response, body) => {
+    const answer = body.grants?.[0];
+    if (fault === "instruction" && answer?.held_data === "erase") {
+      return jsonReply(response, { grants: [{ ...answer, erasure: undefined }] });
+    }
+    if (fault === "retry" && response.status === 503) {
+      const headers = new Headers(response.headers);
+      headers.delete("Retry-After");
+      return Response.json(body, { status: 503, headers });
+    }
+    return response;
+  });
+  const reports = "D5-deletion-date-only-after-authenticated-receipt";
+  const history = "D4-history-loss-pends-owner-action-and-fails-closed";
+  assert.equal(outcomeForRecord(await lifecycleRecord(reports), "D5-1")?.outcome, "fail");
+  assert.equal(outcomeForRecord(await lifecycleRecord(history), "7-1739-3")?.outcome, "pass");
+  fault = "retry";
+  assert.equal(outcomeForRecord(await lifecycleRecord(reports), "D5-1")?.outcome, "pass");
+  assert.equal(outcomeForRecord(await lifecycleRecord(history), "7-1739-3")?.outcome, "fail");
+});
+
+it("the withdrawn package child and its unaffected sibling have separate outcomes", async (t) => {
+  let fault = "erase";
+  editLifecycle(t, (response, body) => {
+    const answer = body.grants?.[0];
+    return fault === "erase" && answer?.held_data === "erase"
+      ? jsonReply(response, { grants: [{ ...answer, held_data: "permitted", erasure: undefined }] })
+      : undefined;
+  });
+  const patch: Patch = (fixture) => {
+    const read = fixture.readPackageChild;
+    assert.ok(read);
+    const exchanges: LifecycleExchange[] = [];
+    let count = 0;
+    return {
+      exchanges: () => exchanges,
+      async readPackageChild(token, grant) {
+        count += 1;
+        const actual = await read(token, grant);
+        const status = fault === "sibling" && count === 4 ? 403 : actual;
+        exchanges.push({
+          operation: "readPackageChild",
+          status,
+          request: fixtureRequest("GET", "v1/streams/items/records"),
+        });
+        return status;
+      },
+    };
+  };
+  const erased = await lifecycleRecord(SIBLING, patch);
+  assert.equal(outcomeForRecord(erased, "P2-1")?.outcome, "fail");
+  assert.equal(outcomeForRecord(erased, "P2-2")?.outcome, "pass");
+  fault = "sibling";
+  const withheld = await lifecycleRecord(SIBLING, patch);
+  assert.equal(outcomeForRecord(withheld, "P2-1")?.outcome, "pass");
+  assert.equal(outcomeForRecord(withheld, "P2-2")?.outcome, "fail");
+});

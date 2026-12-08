@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
 });
 
-test("the assessment plan leaves 22 authorization-server, 69 resource-server and no client records without cases", () => {
+test("the assessment plan leaves 13 authorization-server, 49 resource-server and no client records without cases", () => {
   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
@@ -420,12 +420,14 @@ test("the assessment plan leaves 22 authorization-server, 69 resource-server and
   const gaps = (role: (typeof CORE_ROLES)[number]) =>
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
   // The current-authentication lifecycle write has a deciding case.
-  assert.equal(gaps("authorization-server"), 22);
+  // Existing lifecycle and grant-issuance cases now supply nine independent record outcomes.
+  assert.equal(gaps("authorization-server"), 13);
   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
   // Separated token authority and enforceable bindings give thirteen more records a deciding case.
   // One current-default read cannot observe whether a later release changed the default.
   // A correlated limiter denial now decides the rate-limit response and Retry-After records independently.
-  assert.equal(gaps("resource-server"), 69);
+  // Existing read, producer, discovery, blob and freshness cases now supply twenty independent record outcomes.
+  assert.equal(gaps("resource-server"), 49);
   assert.equal(gaps("client"), 0);
 });
 

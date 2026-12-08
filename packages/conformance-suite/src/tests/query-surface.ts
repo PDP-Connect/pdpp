@@ -1193,27 +1193,16 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (isNonDecision(response.status)) {
         return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
-      if (response.status === 200) {
-        return fail(
-          "A cursor the target reported as expired was still served a delta. A client resuming from a cursor the server can no longer honour receives an incomplete change set and has no way to detect the gap.",
-          evidence
-        );
-      }
-      if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
-      }
-      if (response.status !== 410) {
-        return fail(
-          `An expired changes_since cursor was answered with ${response.status} rather than 410. Core Section 4: "If a client's cursor has expired, the resource server MUST return HTTP 410 Gone with error code cursor_expired." Any other status reads as a client error and invites a retry with a corrected token, which cannot exist — the token was never malformed, only old. Only the 410 tells the client to discard its baseline and full re-sync.`,
-          evidence
-        );
-      }
-      const error = errorBody(response);
-      if (error?.code !== "cursor_expired") {
-        return fail(
-          `The expired cursor was answered 410 but classified as "${error?.code ?? "no structured error"}" rather than cursor_expired. Clients branch on the code, not the status alone.`,
-          evidence
-        );
+      const expiration =
+        response.status === 410 && errorBody(response)?.code === "cursor_expired"
+          ? pass(evidence)
+          : fail(
+              `The expired changes_since token returned HTTP ${response.status} and ${errorBody(response)?.code ?? "no structured error"} instead of 410 cursor_expired.`,
+              evidence
+            );
+      const byRecord = { "8.L2226c": expiration };
+      if (expiration.outcome === "fail") {
+        return { ...expiration, byRecord };
       }
 
       // Leave the stream past the position that was just retired.
@@ -1225,7 +1214,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       // after us. Cases share one target by design (runCases), and a case that
       // retires a cursor owes the run this cleanup.
       await adapter.writeRecordField(got.stream.name, seed, writable, `pdpp-conformance-expiry-done-${Date.now()}`);
-      return pass(evidence);
+      return { ...expiration, byRecord };
     },
   },
 

@@ -139,6 +139,7 @@ export interface AssertionPlanItem {
     readonly gapNote?: string;
     readonly otherRole?: string;
     readonly partial?: PartialCoverage;
+    readonly perRecord?: true;
   };
   readonly requirement: RequirementRecord;
 }
@@ -793,6 +794,16 @@ export interface CaseApplicability {
   readonly evidence?: readonly AssertionEvidence[];
 }
 
+/** A private legacy result for a single duty, apart from the case's aggregate verdict. */
+export interface CaseVerdictForRecord {
+  readonly applicability?: CaseApplicability;
+  readonly blockedBy?: string;
+  readonly cause?: NotVerifiedCause;
+  readonly detail?: string;
+  readonly evidence?: readonly Evidence[];
+  readonly outcome: Outcome;
+}
+
 export type CaseResult = CaseScope & {
   /** Present when the case's applicability was decided from a Core condition. */
   readonly applicability?: CaseApplicability;
@@ -812,6 +823,7 @@ export type CaseResult = CaseScope & {
   readonly httpStatuses?: readonly number[];
   readonly durationMs?: number;
   readonly observation?: CaseObservation;
+  readonly byRecord?: Readonly<Record<string, CaseVerdictForRecord>>;
   /** Shareable receipt for a passing case linked to a sampled duty. */
   readonly testedExample?: TestedExample;
 };

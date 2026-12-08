@@ -19,6 +19,7 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
+import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 
 type Mode =
   | "clean"
@@ -181,10 +182,16 @@ describe("blob exclusion and range cases", () => {
   it("requires the Accept-Ranges header when a ranged read returns the stored bytes", async () => {
     const clean = await run(RANGE_CASE, "clean");
     assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    assert.equal(outcomeForRecord(clean, "8.L2370a")?.outcome, "pass");
+    assert.equal((await run(PROJECTION_CASE, "range-without-header")).outcome, "pass");
     for (const mode of ["range-without-header", "range-wrong-bytes"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
       const result = await run(RANGE_CASE, mode);
       assert.equal(result.outcome, "fail", `${mode}: ${result.detail ?? result.outcome}`);
+      assert.equal(
+        outcomeForRecord(result, "8.L2370a")?.outcome,
+        mode === "range-without-header" ? "fail" : "not-verified"
+      );
     }
     assert.equal((await run(RANGE_CASE, "range-ignored")).outcome, "not-verified");
     assert.equal((await run(RANGE_CASE, "clean", false)).outcome, "not-verified");
