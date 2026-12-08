@@ -58,6 +58,10 @@ export const VANA_SERVER_LIMITS: readonly string[] = [
   "No clock, crash or restart control is offered by the server; none is supplied.",
 ];
 
+/** The client entry the family plays, because the deployment's client-facing step is outside it. */
+export const VANA_ENTRY_LIMIT =
+  "The advertised authorization_endpoint serves no client GET: in production Context Gateway takes the client's request and the owner's consent surface opens the server session. The run plays that step: a client authorization request is sent to the server as POST /pdpp/v1/authorize with the owner's token and the client's own parameters, and an accepted session answers 302 to the owner review. Evidence labelled 'OAuth authorization endpoint (GET)' is that step.";
+
 /** What the composed deployment adds when Account supplies the owner steps. */
 export const VANA_ACCOUNT_LIMITS: readonly string[] = [
   "The owner's review, approval and denial go through Vana Account's consent routes (/api/pdpp-consent/:session/review|approve|deny), which authenticate the Account owner and forward to the server.",
@@ -356,7 +360,7 @@ function authorizationFamily(
   const review = ownerReview(config, http);
   return {
     kind: "authorization",
-    limits: [...VANA_SERVER_LIMITS, ...(config.account ? VANA_ACCOUNT_LIMITS : [])],
+    limits: [...VANA_SERVER_LIMITS, VANA_ENTRY_LIMIT, ...(config.account ? VANA_ACCOUNT_LIMITS : [])],
     authorizationEntry: "direct",
     client: { id: config.clientId, redirectUri: config.redirectUri },
     ...(config.otherClientId ? { otherClient: { id: config.otherClientId, redirectUri: config.redirectUri } } : {}),
