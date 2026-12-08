@@ -270,6 +270,18 @@ test("an asserted stop time cannot supply the processing witness", async () => {
   assert.ok(outcomes["AS-43a"].missingInput.includes("actual overlapping processing grant"));
 });
 
+test("an observed empty processing advertisement is enough for the not-applicable processing subcase", async () => {
+  const outcomes = await runWithOwnerFixture("AS-43a", (fixture) => {
+    const history = fixture.ownerHistory;
+    assert.ok(history?.captures);
+    const { processing: _declared, ...captures } = history.captures;
+    return { ...fixture, ownerHistory: { ...history, captures } };
+  });
+  const outcome = outcomes["AS-43a"];
+  assert.equal(outcome?.outcome, "pass");
+  assert.ok(outcome.evidence.some(({ source }) => source === "Core 1144 and 2660"));
+});
+
 test("stored instruction evidence must identify the grant whose history was requested", async () => {
   const outcomes = await runWithOwnerFixture("P7-1", (fixture) => {
     const history = fixture.ownerHistory;

@@ -169,7 +169,11 @@ function withoutProcessing(outcome: ReturnType<typeof observed>, fixture: OwnerH
       ],
     } satisfies ReturnType<typeof observed>;
   }
-  return { outcome: "not-verified", missingInput } as const;
+  // Core 2660 accepts claim or metadata evidence: the issuer's observed empty advertisement is enough,
+  // unless the deployment contradicts it by declaring processing support.
+  return outcome.evidence.includes(absentProcessingArm) && support?.supported !== true
+    ? outcome
+    : ({ outcome: "not-verified", missingInput } as const);
 }
 
 const choices = ownerCase(
