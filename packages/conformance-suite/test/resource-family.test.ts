@@ -151,7 +151,7 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "8.L2336a": ["8.L2345c"],
   // Widening the grant changes both stream and instance scope, and can invalidate a count.
   "RS-2a": ["4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7"],
-  "RS-26a": ["8.L2212a", "8.L2255a"],
+  "RS-26a": ["8.L2212a", "8.L2255a", "RS-2b"],
   "RS-30c": ["8.L2212a"],
   "RS-20c": ["8.L2255a"],
   // A tombstone for an unchanged record also falsifies the exact resumed delta.
@@ -1104,6 +1104,7 @@ test("the readable-reference fault fails each blob record that a served refusal 
     failing.sort((a, b) => a.localeCompare(b)),
     [
       `${BLOB_READABLE}@8.15-4`,
+      `${BLOB_READABLE}@8.L2358a`,
       `${BLOB_READABLE}@8.L2360a`,
       `${BLOB_READABLE}@8.L2364a`,
       `${BLOB_READABLE}@8.L2364b`,

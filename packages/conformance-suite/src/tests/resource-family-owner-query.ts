@@ -482,7 +482,7 @@ function relationship(check: ExpansionCheck): Inspect {
       reply
     );
     const refused = await probe.list(stream, { "expand[]": target });
-    probe.decision(
+    probe.refusal(
       refused,
       refused.status === 400 && errorOf(refused).code === "invalid_expand",
       "a refusal to expand a relation absent from query.expand"
@@ -514,10 +514,9 @@ const invalidExpandError: Inspect = async (probe) => {
     expanded
   );
   const refused = await probe.list(stream, { "expand[]": structural });
-  const error = errorOf(refused);
-  probe.decision(
+  probe.refusal(
     refused,
-    refused.status === 400 && error.code === "invalid_expand" && error.type === "invalid_request_error",
+    matchesResourceError(refused, "invalid_expand"),
     "HTTP 400 invalid_expand with type invalid_request_error for a non-expandable relation"
   );
 };

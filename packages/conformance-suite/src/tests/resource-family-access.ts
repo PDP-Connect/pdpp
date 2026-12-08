@@ -946,7 +946,7 @@ const clientMetadata = defineCase(
       byRecord: {
         "RS-15a": joinOutcomes([projection, frozen]),
         "8.L2110a": projection,
-        "8.L2110b": frozen,
+        "8.L2110b": joinOutcomes([projection, frozen]),
         "8.L2110c": projection,
         "8.L2110d": projection,
         "8.L2110f": projection,
