@@ -339,7 +339,13 @@ test("CL-2 uses the seeded peer revocation exchange, not the app-facing envelope
                     fixture: {
                       ...client.fixture,
                       requestLog: () =>
-                        client.fixture.requestLog().map(({ responseStatus: _status, ...request }) => request),
+                        client.fixture.requestLog().map((request) => {
+                          if (request.responseStatus !== 401) {
+                            return request;
+                          }
+                          const { responseStatus: _status, ...uncompleted } = request;
+                          return uncompleted;
+                        }),
                     },
                   };
                 },
@@ -348,8 +354,8 @@ test("CL-2 uses the seeded peer revocation exchange, not the app-facing envelope
           };
       const result = await runFamilyCase(testCase, target);
       // Core lines 2621 and 2787: prove the 401 stop and access-token use, not the product's app-facing 503.
-      assert.deepEqual(peerStatuses, [401]);
-      assert.equal(uu.seen.length, 1);
+      assert.deepEqual(peerStatuses, [200, 401]);
+      assert.equal(uu.seen.length, 2);
       if (recordCompletion) {
         assert.equal(result.outcome, "pass");
         assert.ok(result.evidence.length > 0);

@@ -823,7 +823,7 @@ async function runCase(
 }
 
 test("through the peer, the authorization-request records read Pass on observed exchanges", async () => {
-  const { adapter, close } = await arrange();
+  const { adapter, close } = await arrange(undefined, undefined, undefined, true);
   try {
     for (const caseId of [
       CASE_IDS.source,
@@ -836,6 +836,17 @@ test("through the peer, the authorization-request records read Pass on observed 
       assert.equal(result.outcome, "pass", `${caseId}: ${JSON.stringify(result)}`);
       assert.ok("evidence" in result && result.evidence.length > 0, caseId);
     }
+  } finally {
+    await close();
+  }
+});
+
+test("a post-submission AS metadata fetch cannot establish how the client used the extension", async () => {
+  const { adapter, close } = await arrange();
+  try {
+    const result = await runCase(adapter.families ?? {}, CASE_IDS.authorizationServerExtension);
+    assert.equal(result.outcome, "not-verified");
+    assert.ok(result.missingInput.includes("before submitting the authorization"));
   } finally {
     await close();
   }

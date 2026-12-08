@@ -213,7 +213,7 @@ async function selection(
     return unverified("A live authorization and a peer receipt for the hosted client's requested selection.");
   }
   const { purpose_code: _purpose, purpose_description: _description, ...ordinary } = givenSelection(client);
-  const streams = [{ name: STREAM, fields: ["id"] }];
+  const streams = [{ name: STREAM, fields: ["id"], necessity: "required" }];
   const request: ClientSelection = {
     fallback: ordinary,
     description: { ...ordinary, purpose_code: PURPOSE, purpose_description: DESCRIPTION },
