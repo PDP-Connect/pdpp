@@ -879,6 +879,13 @@ export interface UrlHostedClientOffer {
   readonly redirectUri: string;
 }
 
+/** Disposable document endpoint on a host the assessed AS is configured to trust. */
+export interface UrlHostedClientDocument {
+  readonly close: () => Promise<void>;
+  readonly setBody: (document: string) => void | Promise<void>;
+  readonly url: string;
+}
+
 /** What an AS did with an offered URL-hosted client identity. */
 export interface UrlHostedClientOutcome {
   /**
@@ -1462,6 +1469,8 @@ export interface TargetAdapter {
    */
   offerUrlHostedClientIdentity?: (offer: UrlHostedClientOffer) => Promise<UrlHostedClientOutcome | null>;
   readonly openProviderAction?: OpenProviderAction;
+  /** Supplies a trusted HTTPS endpoint for a Core-valid identity control. */
+  openUrlHostedClientDocument?: () => Promise<UrlHostedClientDocument | null>;
 
   /** Read independently configured facts and ordinary captures from a disposable HTTP fixture. */
   operatorHttpFixture?: () => Promise<OperatorHttpFixture | null>;

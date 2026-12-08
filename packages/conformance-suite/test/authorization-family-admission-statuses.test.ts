@@ -229,13 +229,13 @@ test("7.4-4 remains not-verified when the owner-election identifier witness is m
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
-test("AS-14 allows a supported registered permission while refusing Core-reserved values", async () => {
+test("AS-14 reports an unregistered advertisement independently from reserved-permission refusal", async () => {
   const stand = createAuthorizationStandIn(undefined, { supportsProcessingPermission: true });
   const results = await runFamilyAssertions(found("AS-14a"), { families: { authorization: stand } });
   const outcomes = Object.fromEntries(results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]));
   assert.deepEqual(outcomes, {
     "AS-14a": "pass",
-    "AS-14b": "pass",
+    "AS-14b": "fail",
     "AS-14c": "pass",
     "6.8-1": "pass",
     "6.8-2": "pass",

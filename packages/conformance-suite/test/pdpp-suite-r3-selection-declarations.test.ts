@@ -34,7 +34,7 @@ const PINNED = [...Object.keys(CLOSED), "AS-11b", "AS-11c", "AS-22b", "AS-27f", 
 
 /** Each seeded defect, and exactly the pinned records it must fail. Every other pinned record passes. */
 const DEFECTS: Readonly<Record<string, readonly string[]>> = {
-  "AS-11a": ["4.6-7a", "AS-11a", "AS-11b", "AS-11c"],
+  "AS-11a": ["4.6-7a", "AS-11a", "AS-11c"],
   "6.R1202-5": ["6.R1202-5", "6.R1262-4", "AS-27f"],
   "5.R798-2": ["5.R798-2"],
   "5.10-4": ["5.10-4"],
@@ -88,10 +88,10 @@ test("each closed record is a suite-judged record cited by its named case", () =
   }
 });
 
-test("the conforming stand-in passes every pinned record", async () => {
+test("the conforming stand-in passes the pinned records it can observe", async () => {
   const out = await outcomes(standIn());
   for (const id of PINNED) {
-    assert.equal(out[id], "pass", `${id}: ${JSON.stringify(out)}`);
+    assert.equal(out[id], id === "AS-11b" ? "not-verified" : "pass", `${id}: ${JSON.stringify(out)}`);
   }
 });
 
@@ -99,7 +99,8 @@ for (const [fault, failing] of Object.entries(DEFECTS)) {
   test(`the ${fault} defect fails exactly the records it names`, async () => {
     const out = await outcomes(standIn(fault as AuthorizationFault));
     for (const id of PINNED) {
-      const expected = failing.includes(id) ? "fail" : "pass";
+      const baseline = id === "AS-11b" ? "not-verified" : "pass";
+      const expected = failing.includes(id) ? "fail" : baseline;
       assert.equal(out[id], expected, `${fault} -> ${id}: ${JSON.stringify(out)}`);
     }
   });

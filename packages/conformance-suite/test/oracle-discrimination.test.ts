@@ -155,7 +155,12 @@ async function runAgainst(
     REVOCATION_TIMING.ceilingMs = 1500;
   }
   try {
-    const result = await runCase(caseById(caseId), makeContext(adapter, streams));
+    // This synthetic declaration explicitly supports field-by-field selection.
+    const declaredStreams =
+      caseId === "AS-2/declared-field-accepted"
+        ? streams.map((stream) => ({ ...stream, expectedExplicitFieldSelection: true }))
+        : streams;
+    const result = await runCase(caseById(caseId), makeContext(adapter, declaredStreams));
     return result.detail === undefined
       ? { outcome: result.outcome }
       : { outcome: result.outcome, detail: result.detail };

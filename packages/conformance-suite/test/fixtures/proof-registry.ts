@@ -423,10 +423,6 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   // insufficient. It deliberately does NOT model a local-policy denial, which
   // clause 6.1-3 expressly permits and which the case reports as `skip`: an
   // oracle that failed on any refusal would call a conforming server broken.
-  {
-    caseId: "AS-50/valid-url-hosted-client-identity-accepted",
-    defect: "reject-unregistered-url-hosted-client",
-  },
   // The mirror. Without this row, "accept unregistered clients" could be
   // satisfied by an AS that validates nothing — which replaces a closed door
   // with an open one rather than fixing the interoperability failure.
@@ -875,6 +871,10 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  * server. `proof` names where the failing run lives.
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
+  {
+    caseId: "AS-50/valid-url-hosted-client-identity-accepted",
+    proof: "review-cs5-client-identity.test.ts: HTTPS identity refused solely for preregistration",
+  },
   {
     caseId: "AS-15/final-approval-artifact-carries-resolved-terms",
     proof: "review-cs5-consent-artifact.test.ts: omitted required floor and bound",

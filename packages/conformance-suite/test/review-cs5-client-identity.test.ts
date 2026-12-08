@@ -81,6 +81,24 @@ describe("URL-hosted client identity: only a validating refusal passes", () => {
     const result = await run(POSITIVE, new Scripted({ accepted: false, status: 400 }, ACCEPT));
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
+  it("a trusted HTTPS identity refused solely for preregistration fails", async () => {
+    const refused: UrlHostedClientOutcome = {
+      accepted: false,
+      status: 400,
+      errorCode: "unregistered_client",
+      documentFetched: true,
+    };
+    const adapter = Object.assign(new Scripted(refused, ACCEPT), {
+      openUrlHostedClientDocument: () =>
+        Promise.resolve({
+          url: "https://metadata.fixture.invalid/self",
+          setBody: () => undefined,
+          close: () => Promise.resolve(),
+        }),
+    });
+    const result = await run(POSITIVE, adapter);
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
   it("a valid document accepted after a fetch passes", async () => {
     const result = await run(POSITIVE, new Scripted(ACCEPT, ACCEPT));
     assert.equal(result.outcome, "pass", result.detail ?? "");
