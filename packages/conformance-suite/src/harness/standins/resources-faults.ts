@@ -31,6 +31,11 @@ export interface FaultContext {
   readonly exchange: Exchange;
   readonly forward: (change: Partial<Exchange>) => Promise<Reply>;
   readonly frontUrl: string;
+  /** The time range a grant froze on a stream, if the grant holds one. */
+  readonly grantedRange: (
+    token: string,
+    stream: string
+  ) => { readonly since?: string; readonly until?: string } | undefined;
   /** Whether the presented grant froze a time range on any stream. */
   readonly hasTimeRange: (token: string) => boolean;
   /** Every page cursor and synchronization token this stand-in has issued. */
@@ -104,6 +109,7 @@ const READABLE_CURSOR = /^after-.+-(?<token>[0-9a-f-]{36})$/u;
 const isRecordsList = (path: string) => RECORDS_LIST.test(path);
 const isRecordsRead = (path: string) => RECORDS_READ.test(path);
 const SINGLE_RECORD = /^\/v1\/streams\/[^/]+\/records\/[^/]+$/u;
+const STREAM_OF = /^\/v1\/streams\/(?<stream>[^/]+)\/records$/u;
 const FILTER = /^filter\[(?<field>[^\]]+)\]/u;
 const DECLARED_FIELDS = new Set(["id", "title", "body", "created_at", "blob_ref", "folder", "name", "label"]);
 
@@ -635,6 +641,126 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
           { "PDPP-Version": "0.1" }
         )
       : undefined,
+
+  // `expand[]` is ignored by a client-token list instead of rejected.
+  "8.L2224a": ({ exchange, forward, reply }) => {
+    // A changes_since session that carries expand[] is RS-21b's refusal, not this parameter's.
+    if (
+      reply.status !== 400 ||
+      !isRecordsList(exchange.path) ||
+      !exchange.query.has("expand[]") ||
+      exchange.query.has("changes_since")
+    ) {
+      return;
+    }
+    return forward({ query: without(exchange.query, (name) => name === "expand[]") });
+  },
+
+  // `expand_limit[...]` is ignored by a client-token list instead of rejected.
+  "8.L2225a": ({ exchange, forward, reply }) => {
+    if (
+      reply.status !== 400 ||
+      !isRecordsList(exchange.path) ||
+      !exchange.query.has("expand_limit[folder]") ||
+      exchange.query.has("changes_since")
+    ) {
+      return;
+    }
+    return forward({ query: without(exchange.query, (name) => name.startsWith("expand_limit[")) });
+  },
+
+  // A dotted name in `fields` is dropped and the rest served, instead of the request being refused as not top-level.
+  "8.L2223c": ({ exchange, forward, reply }) => {
+    const fields = exchange.query.get("fields");
+    if (reply.status !== 400 || !isRecordsList(exchange.path) || fields === null || !fields.includes(".")) {
+      return;
+    }
+    const kept = fields.split(",").filter((name) => !name.includes("."));
+    return forward({
+      query: new URLSearchParams([...without(exchange.query, (name) => name === "fields"), ["fields", kept.join(",")]]),
+    });
+  },
+
+  // The refusal names the granted field too, not only the ungranted ones.
+  "RS-31b": ({ exchange, reply }) => {
+    const { error } = parsed(reply);
+    if (reply.status !== 403 || typeof error !== "object" || error === null) {
+      return;
+    }
+    if (object(error).code !== "field_not_granted") {
+      return;
+    }
+    // The message names the requested fields, granted ones included, so it names more than the ungranted ones.
+    const requested = (exchange.query.get("fields") ?? "").split(",");
+    return withJson(reply, {
+      error: { ...(error as object), message: `Fields outside the grant: ${requested.join(", ")}.` },
+    });
+  },
+
+  // Under a time range, a record outside it is served from a widened grant instead of reported as not found.
+  "RS-22b": async ({ exchange, forward, hasTimeRange, reply, token, widen }) => {
+    if (token === undefined || !isRecordsRead(exchange.path) || reply.status !== 404 || !hasTimeRange(token)) {
+      return;
+    }
+    return forward({ token: await widen(token, "time") });
+  },
+
+  // A time range's upper bound is inclusive: a record stamped exactly at `until` is served too.
+  "7-1402-8": async ({ exchange, forward, grantedRange, reply, token, widen }) => {
+    const stream = STREAM_OF.exec(exchange.path)?.groups?.stream;
+    const range = token === undefined || stream === undefined ? undefined : grantedRange(token, stream);
+    if (
+      reply.status !== 200 ||
+      !isRecordsList(exchange.path) ||
+      exchange.query.has("changes_since") ||
+      range?.until === undefined ||
+      token === undefined
+    ) {
+      return;
+    }
+    const { since, until } = range;
+    const widened = await forward({ token: await widen(token, "time") });
+    const body = parsed(widened);
+    if (widened.status !== 200 || !Array.isArray(body.data)) {
+      return widened;
+    }
+    const inRange = (row: unknown) =>
+      Object.entries(object(object(row).data))
+        .filter(([name]) => name !== "id")
+        .some(([, value]) => typeof value === "string" && (since === undefined || value >= since) && value <= until);
+    return withJson(widened, { ...body, data: body.data.filter(inRange) });
+  },
+
+  // A list without `limit` is answered with 30 records, not the 25 Core sets as the default.
+  "8.L2218a": ({ exchange, forward, reply }) => {
+    if (!isRecordsList(exchange.path) || reply.status !== 200 || exchange.query.has("limit")) {
+      return;
+    }
+    return forward({ query: new URLSearchParams([...exchange.query, ["limit", "30"]]) });
+  },
+
+  // A clamped page is served without its limit_clamped warning, so a client cannot tell it was bounded.
+  "8.L2218b": ({ reply }) => {
+    const body = parsed(reply);
+    if (reply.status !== 200 || body.meta === undefined) {
+      return;
+    }
+    const { meta: _meta, ...rest } = body;
+    return withJson(reply, rest);
+  },
+
+  // A limit above the maximum is refused as invalid instead of served as a bounded page.
+  "8.L2232c": ({ exchange, reply }) => {
+    const limit = Number(exchange.query.get("limit"));
+    if (!(isRecordsList(exchange.path) && limit > 100) || reply.status !== 200) {
+      return;
+    }
+    return jsonReply(
+      400,
+      { error: { type: "invalid_request_error", code: "invalid_request", message: "limit", param: "limit" } },
+      reply.headers
+    );
+  },
 
   // A blob is served to a token whose readable records do not reference it.
   "RS-18a": async ({ exchange, forward, reply, widen }) =>

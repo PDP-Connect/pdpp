@@ -283,7 +283,7 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"
 
 const predicate = defineCase(
   "client-request-predicates-rejected",
-  ["RS-5b", "8.L1967a", "8.L2234a"],
+  ["RS-5b", "8.L1967a", "8.L2234a", "8.L2234b", "8.L2221a"],
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const seen = new Observation("Client record list with request-time predicates", true);
@@ -399,13 +399,25 @@ const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a", "RS
 
 const unknownParameters = defineCase(
   "unknown-parameters-and-shapes-rejected",
-  ["RS-10", "8.L2230b", "8.L2259a", "8.L2334c", "8.L2222a"],
+  ["RS-10", "8.L2230b", "8.L2259a", "8.L2334c", "8.L2222a", "8.L2224a", "8.L2225a"],
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     // The view probe is its own observation: this fixture declares no view, so a 400 for it may come from the unknown
     // view and shows nothing about a valid one. Only an accepted view is a finding for 8.L2222a.
     const parameters = new Observation("Client record list with unsupported parameters", true);
     const viewProbe = new Observation("Client record list with a view parameter", true);
+    // Each client-token expansion parameter is its own observation, so 8.L2224a and 8.L2225a are judged separately.
+    const expandProbe = new Observation("Client record list with expand[]", true);
+    const expandLimitProbe = new Observation("Client record list with expand_limit[]", true);
+    const probeFor = (name: string) => {
+      if (name === "view") {
+        return viewProbe;
+      }
+      if (name === "expand[]") {
+        return expandProbe;
+      }
+      return name.startsWith("expand_limit[") ? expandLimitProbe : parameters;
+    };
     const { token } = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
@@ -416,7 +428,7 @@ const unknownParameters = defineCase(
       { "expand_limit[folder]": "1" },
     ]) {
       const name = Object.keys(query)[0] ?? "";
-      const seen = name === "view" ? viewProbe : parameters;
+      const seen = probeFor(name);
       // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
       const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
       seen.expectDecision(
@@ -434,13 +446,15 @@ const unknownParameters = defineCase(
       );
     }
     const viewOutcome = viewProbe.outcome();
-    const whole = joinOutcomes([parameters.outcome(), viewOutcome]);
+    const whole = joinOutcomes([parameters.outcome(), expandProbe.outcome(), expandLimitProbe.outcome(), viewOutcome]);
     // 8.L2222a is left out of the outcomes when the view is refused (it stays Not verified, with its reason in
     // case-judgements.ts); an accepted view is a failure of it.
     return {
       byRecord: {
         "RS-10": whole,
         "8.L2230b": whole,
+        "8.L2224a": expandProbe.outcome(),
+        "8.L2225a": expandLimitProbe.outcome(),
         ...(viewOutcome.outcome === "fail" ? { "8.L2222a": viewOutcome } : {}),
       },
     };
