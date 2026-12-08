@@ -12,10 +12,12 @@ import type { PdppResponse } from "../http.ts";
 import { request, requestCore } from "../http.ts";
 import type { LifecycleGrantFixture } from "../lifecycle-deployment.ts";
 import type { OwnerEndingScope, OwnerEndingSurface, OwnerLifecycleFixture } from "../owner-lifecycle.ts";
+import type { LifecycleProcessingProfile } from "../processing-lifecycle.ts";
 import { directReadHistory } from "./owner-direct-history.ts";
 import { ownerInstructionJournal } from "./owner-instruction-journal.ts";
 import type { OwnerLifecycleFault } from "./owner-lifecycle-faults.ts";
 import { OWNER_HISTORY_PREFIX } from "./owner-lifecycle-routes.ts";
+import { FIXTURE_PROCESSING_GRANT_TYPE, standInProcessing } from "./processing-lifecycle.ts";
 
 const T0 = Date.UTC(2027, 0, 1);
 const iso = (time: number) => new Date(time).toISOString();
@@ -35,15 +37,20 @@ export async function openStandInOwnerLifecycle(
   const journal = ownerInstructionJournal(path);
   const history = directReadHistory(journal, join(directory, "restored-read-history"), (probe) => probe === fault);
   const ownerToken = randomBytes(24).toString("base64url");
+  const processing = fault?.startsWith("processing-") ? standInProcessing(() => now, fault) : undefined;
+  const registration = processing
+    ? { clientId: "fixture-client", clientSecret: randomBytes(24).toString("base64url") }
+    : undefined;
   let peer: Awaited<ReturnType<typeof startClientFixture>>;
   try {
     await writeFile(path, "", { mode: 0o600 });
-    peer = await open(undefined, undefined, undefined, undefined, {
+    peer = await open(undefined, registration, undefined, undefined, {
       clock: () => now,
       ownerHistory: { journal, fault: () => fault, queryLimitEnabled: () => queryLimit },
       ownerHistoryToken: ownerToken,
       secondLifecycleClient,
       directReadHistory: history,
+      ...(processing && { processing }),
     });
   } catch (error) {
     await rm(directory, { recursive: true, force: true });
@@ -69,6 +76,7 @@ export async function openStandInOwnerLifecycle(
     endpoint: endpoint("ending"),
     kind: "interactive",
     review: (scope) => ownerRequest("ending", queryFor(scope)),
+    reviewDisposition: (scope, choice) => ownerRequest("ending", { ...queryFor(scope), choice }),
     submit: (scope, choices) => ownerRequest("ending", queryFor(scope), choices),
   };
   const programmatic: OwnerEndingSurface = {
@@ -82,15 +90,18 @@ export async function openStandInOwnerLifecycle(
   const readEndpoint = new URL("/v1/streams/fixture_stream/records", peer.url).href;
   const ordinaryRead = ({ accessToken }: LifecycleGrantFixture) =>
     requestCore(peer.url, "/v1/streams/fixture_stream/records", { token: accessToken });
+  const credentialsFor = (clientId: string) =>
+    clientId === secondLifecycleClient.clientId
+      ? {
+          Authorization: `Basic ${Buffer.from(`${clientId}:${secondLifecycleClient.clientSecret}`).toString("base64")}`,
+        }
+      : family.client.headers;
   async function exchange(
     details: Readonly<Record<string, unknown>>,
     clientId: string,
-    expiry?: number
+    expiry?: number,
+    approveProcessing?: true
   ): Promise<PdppResponse | null> {
-    const second = clientId === secondLifecycleClient.clientId;
-    const authentication = second
-      ? `Basic ${Buffer.from(`${clientId}:${secondLifecycleClient.clientSecret}`).toString("base64")}`
-      : undefined;
     const verifier = randomBytes(32).toString("base64url");
     const state = randomBytes(16).toString("base64url");
     const authorize = new URL(FIXTURE_AS_PATHS.authorization, peer.url);
@@ -103,7 +114,10 @@ export async function openStandInOwnerLifecycle(
       state,
       authorization_details: JSON.stringify([details]),
     }).toString();
-    const location = await family.approve?.(authorize.href, expiry === undefined ? {} : { expiresAt: iso(expiry) });
+    const location = await family.approve?.(authorize.href, {
+      ...(expiry === undefined ? {} : { expiresAt: iso(expiry) }),
+      ...(approveProcessing && { approveProcessing }),
+    });
     const callback = location ? URL.parse(location) : null;
     const code = callback?.searchParams.get("code");
     if (!code || callback?.searchParams.get("state") !== state) {
@@ -111,10 +125,7 @@ export async function openStandInOwnerLifecycle(
     }
     return request(peer.url, FIXTURE_AS_PATHS.token, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        ...(authentication && { Authorization: authentication }),
-      },
+      headers: { ...credentialsFor(clientId), "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         grant_type: "authorization_code",
         client_id: clientId,
@@ -125,12 +136,10 @@ export async function openStandInOwnerLifecycle(
     });
   }
 
-  const issue: OwnerLifecycleFixture["issue"] = async ({
-    client = family.client.id,
-    accessMode,
-    expiresAt,
-    retentionDays,
-  }) => {
+  async function issueGrant(
+    { client = family.client.id, accessMode, expiresAt, retentionDays }: Parameters<OwnerLifecycleFixture["issue"]>[0],
+    permission?: string
+  ) {
     if (client !== family.client.id && client !== secondLifecycleClient.clientId) {
       return null;
     }
@@ -138,10 +147,12 @@ export async function openStandInOwnerLifecycle(
       {
         ...FIXTURE_SELECTION,
         ...(accessMode && { access_mode: accessMode }),
+        ...(permission && { processing_permissions: [permission] }),
         ...(retentionDays && { retention: { max_duration: `P${retentionDays}D`, on_expiry: "delete" } }),
       },
       client,
-      expiresAt
+      expiresAt,
+      permission ? true : undefined
     );
     const token = object(response?.json);
     const detail = Array.isArray(token?.authorization_details) ? object(token.authorization_details[0]) : undefined;
@@ -157,15 +168,10 @@ export async function openStandInOwnerLifecycle(
     return {
       grantId: grant.grant_id,
       clientId: client,
-      lifecycleAuthentication: () =>
-        Promise.resolve({
-          fields: { client_id: client },
-          ...(client === secondLifecycleClient.clientId && {
-            headers: {
-              Authorization: `Basic ${Buffer.from(`${client}:${secondLifecycleClient.clientSecret}`).toString("base64")}`,
-            },
-          }),
-        }),
+      lifecycleAuthentication: () => {
+        const headers = credentialsFor(client);
+        return Promise.resolve({ fields: { client_id: client }, ...(headers && { headers }) });
+      },
       accessToken: token.access_token,
       expiresAt: typeof grant.expires_at === "string" ? Date.parse(grant.expires_at) : Number.POSITIVE_INFINITY,
       tokenExpiresAt: now + token.expires_in * 1000,
@@ -174,6 +180,48 @@ export async function openStandInOwnerLifecycle(
 
       issuanceCapture: response,
     };
+  }
+
+  const profile: LifecycleProcessingProfile | undefined = processing && {
+    registration: processing.registration,
+    publicKey: processing.publicKey,
+    verifier: processing.verifier,
+    grant: (expiresAt) =>
+      issueGrant(
+        { accessMode: "single_use", ...(expiresAt === undefined ? {} : { expiresAt }) },
+        processing.permission
+      ),
+    issue: (binding) =>
+      request(peer.url, FIXTURE_AS_PATHS.token, {
+        method: "POST",
+        headers: { ...family.client.headers, "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: FIXTURE_PROCESSING_GRANT_TYPE,
+          permission: binding.permission,
+          grant_id: binding.grantId,
+          acquisition_grant_id: binding.acquisitionGrantId,
+          record_id: binding.recordId,
+        }).toString(),
+      }),
+    decode(reply) {
+      const body = object(reply.json);
+      if (reply.status === 200 && typeof body?.processing_credential === "string") {
+        return { kind: "issued", credential: body.processing_credential };
+      }
+      return reply.status === 400 && body?.error === "invalid_grant" ? { kind: "refused" } : null;
+    },
+    read: async (bearer, binding, context) => {
+      if (context) {
+        const state = object(await family.introspect(bearer));
+        if (state?.active !== false || context.accessToken !== bearer || now < context.tokenExpiresAt) {
+          return null;
+        }
+      }
+      return requestCore(peer.url, `/v1/streams/fixture_stream/records/${encodeURIComponent(binding.recordId)}`, {
+        token: bearer,
+        query: { instance_id: "instance-a" },
+      });
+    },
   };
 
   const recoverWithCapture: NonNullable<OwnerLifecycleFixture["recoverWithCapture"]> = (clientId, ids) =>
@@ -196,7 +244,11 @@ export async function openStandInOwnerLifecycle(
         await rm(directory, { recursive: true, force: true });
       }
     },
-    issue,
+    issue: issueGrant,
+    ...(profile && {
+      openProcessingProfile: async (permission: string) =>
+        profile.registration.permission === permission ? profile : null,
+    }),
     recoverWithCapture,
     async recover(clientId, ids) {
       const reply = await recoverWithCapture(clientId, ids);

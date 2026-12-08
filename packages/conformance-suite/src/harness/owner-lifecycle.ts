@@ -3,6 +3,7 @@
 
 import type { PdppResponse } from "./http.ts";
 import type { LifecycleDisposition, LifecycleFixture, LifecycleGrantFixture } from "./lifecycle-deployment.ts";
+import type { LifecycleProcessingProfile } from "./processing-lifecycle.ts";
 
 export type OwnerEndingScope = { readonly grantId: string } | { readonly clientId: string };
 export type OwnerHistoryView = "ending" | "erasure" | "security" | "decommission";
@@ -74,6 +75,8 @@ export interface OwnerEndingSurface {
   readonly kind: "interactive" | "programmatic";
   /** Read the actual owner review. The target resolves the affected set from the scope. */
   review?: (scope: OwnerEndingScope) => Promise<PdppResponse>;
+  /** Capture the actual confirmation view after the owner selects a disposition. */
+  reviewDisposition?: (scope: OwnerEndingScope, choice: LifecycleDisposition) => Promise<PdppResponse>;
   /**
    * Submit exact per-grant choices, including absence and malformed values during negative tests.
    * The actual owner action exposes { complete, grants: [{ grantId, stage }] } when available.
@@ -182,6 +185,8 @@ export type OwnerLifecycleGrant = LifecycleGrantFixture & {
 export type OwnerLifecycleFixture = Omit<LifecycleFixture, "issue"> & {
   readonly issue: (options: Parameters<LifecycleFixture["issue"]>[0]) => Promise<OwnerLifecycleGrant | null>;
   readonly ownerHistory?: OwnerLifecycleHistory;
+  /** Open the independently registered profile for an advertised permission in this disposable namespace. */
+  readonly openProcessingProfile?: (permission: string) => Promise<LifecycleProcessingProfile | null>;
   readonly now: () => number;
   /** Captured OAuth token exchange after ordinary owner approval of the recovery detail. */
   readonly recoverWithCapture?: (clientId: string, grants: readonly string[]) => Promise<PdppResponse | null>;

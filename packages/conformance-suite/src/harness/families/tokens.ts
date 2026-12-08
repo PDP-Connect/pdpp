@@ -198,6 +198,8 @@ export interface TokenLifecycleControls extends FamilyControls {
 
 /** What the owner decides when approving a token case's authorization request. */
 export interface TokenOwnerChoice {
+  /** The fixture owner affirmatively selects the separate processing detail. */
+  readonly approveProcessing?: true;
   /** The grant expiry the owner sets at review, as an ISO 8601 date-time. */
   readonly expiresAt?: string;
 }

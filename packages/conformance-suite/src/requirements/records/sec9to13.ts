@@ -1146,7 +1146,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2558, condition: "From the effective time" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1650,
+      condition:
+        "An effective erasure instruction covers data also covered by a grant of the same client carrying a processing permission.",
+    },
     text: "From the effective time, issues no further processing authority that permits use of the covered data.",
   },
   {

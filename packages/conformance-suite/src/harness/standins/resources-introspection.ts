@@ -26,6 +26,7 @@ import type {
 } from "../families/resources.ts";
 import { FIELD_ORDER_PROBE_LIMIT } from "../families/resources.ts";
 import { captureBodyShape, captureHeaders } from "../http-evidence-shape.ts";
+import { canonicalJson } from "../lifecycle-wire-trace.ts";
 import { closeLoopback, listenLoopback } from "../loopback.ts";
 import type { ProvenanceClass } from "../resource-provenance.ts";
 import type { Exchange, Reply } from "./resources-faults.ts";
@@ -135,7 +136,10 @@ function decodedBindings(answer: Json): Bindings {
   });
 }
 
-function capturedContext(answer: Json): NonNullable<ResourceIntrospectionCall["context"]> {
+function capturedContext(
+  answer: Json,
+  sampleExtensions: readonly string[]
+): NonNullable<ResourceIntrospectionCall["context"]> {
   const grant = grantOf(answer);
   const declarationVersion = object(grant?.source_declaration).version;
   const { kind: sourceKind, ...source } = object(grant?.source);
@@ -157,6 +161,24 @@ function capturedContext(answer: Json): NonNullable<ResourceIntrospectionCall["c
         .filter((name) => typeof name === "string"),
     }),
     ...(typeof declarationVersion === "string" && { declarationVersion }),
+    ...(typeof grant?.grant_id === "string" && { grantId: grant.grant_id }),
+    ...(typeof grant?.selection_preset === "string" && { selectionPreset: grant.selection_preset }),
+    ...(grant && {
+      coreGrantDigest: createHash("sha256")
+        .update(canonicalJson(withoutMember(grant, "extensions")))
+        .digest("hex"),
+      streamFields: rows(grant.streams).flatMap((stream) => {
+        const { name, fields } = object(stream);
+        return typeof name === "string" && Array.isArray(fields) && fields.every((field) => typeof field === "string")
+          ? [{ name, fields }]
+          : [];
+      }),
+    }),
+    ...(sampleExtensions.length > 0 && {
+      extensions: Object.fromEntries(
+        Object.entries(object(grant?.extensions)).filter(([uri]) => sampleExtensions.includes(uri))
+      ),
+    }),
   };
 }
 
@@ -410,6 +432,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
   const rsSecret = randomBytes(18).toString("base64url");
   const authorization = `Basic ${Buffer.from(`${rsId}:${rsSecret}`).toString("base64")}`;
   const changes = new Map<string, Change>();
+  const extensions = new Map<string, Readonly<Record<string, unknown>>>();
   const stalls = new Map<string, number>();
   const held = new Map<
     string,
@@ -441,9 +464,14 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       };
     }
     const answer = object(await options.introspect(token));
-    return answer.active === true && answer.pdpp_token_kind === "client"
-      ? { ...answer, pdpp_instance_bindings: clientBindings(answer) }
-      : answer;
+    if (answer.active !== true || answer.pdpp_token_kind !== "client") {
+      return answer;
+    }
+    const bound = { ...answer, pdpp_instance_bindings: clientBindings(answer) };
+    const extension = extensions.get(token);
+    return extension
+      ? withGrant(bound, (grant) => ({ ...grant, extensions: { ...object(grant.extensions), ...extension } }))
+      : bound;
   }
 
   async function controlledAnswer(token: string) {
@@ -574,7 +602,10 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       ...(boundary.authenticated === undefined ? {} : { authenticated: boundary.authenticated }),
       ...(boundary.matched === undefined ? {} : { tokenMatched: boundary.matched }),
       ...(json === undefined ? {} : { floorProblems: floorProblems(object(json)) }),
-      ...(separate && { receivedAt, context: capturedContext(object(json)) }),
+      ...(separate && {
+        receivedAt,
+        context: capturedContext(object(json), Object.keys(extensions.get(token) ?? {})),
+      }),
       inbound,
       ...(heldAnswer && { heldAnswer }),
       // The configured endpoint without its query: a token sent in the query is never recorded.
@@ -748,6 +779,12 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
   /** Mutate only the RS interpretation. The AS exchange has already been recorded. */
   function faultyContext(token: string, answer: Json): Json {
     switch (options.separatedFault) {
+      case "interpret-unknown-extension": {
+        const rule = Object.values(object(grantOf(answer)?.extensions)).find(
+          (value) => object(value).deny_core_read === true
+        );
+        return rule ? withStreams(answer, () => []) : answer;
+      }
       case "enforce-issued-grant": {
         const signed = options.verifiedJwt(token, now());
         const issued = signed && grantOf(signed);
@@ -1010,8 +1047,12 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       answer(token, change, stream) {
         changes.set(token, stream === undefined ? { change } : { change, stream });
       },
+      presentUnknownExtension(token, uri, value) {
+        extensions.set(token, { [uri]: structuredClone(value) });
+      },
       restore(token) {
         changes.delete(token);
+        extensions.delete(token);
       },
       advance(seconds) {
         if (!(Number.isFinite(seconds) && seconds > 0)) {

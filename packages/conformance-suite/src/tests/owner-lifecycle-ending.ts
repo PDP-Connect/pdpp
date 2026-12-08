@@ -7,6 +7,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import type { LifecycleDisposition, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { OwnerEndingSurface, OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import {
   answer,
   available,
@@ -32,7 +33,61 @@ import {
   successfulRead,
   unboundCapture,
 } from "./owner-lifecycle-kit.ts";
+import {
+  absentProcessingArm,
+  acquiredRecord,
+  openOwnerProcessing,
+  processingAuthority,
+  processingBinding,
+  processingGrant,
+  processingInventory,
+  successfulAuthority,
+} from "./owner-processing-kit.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
+
+async function ownerProcessingControls(
+  fixture: OwnerHistoryFixture,
+  acquisition?: LifecycleGrantFixture
+): Promise<
+  | {
+      readonly grants: string[];
+      readonly authorities: {
+        readonly expiresAt: number;
+        readonly cessationMs: number;
+        readonly reply: PdppResponse;
+      }[];
+    }
+  | Extract<AssertionOutcome, { outcome: "not-verified" }>
+> {
+  try {
+    const { permissions } = await processingInventory(fixture);
+    const marker = acquisition && permissions.length > 0 ? await acquiredRecord(fixture, acquisition) : undefined;
+    const grants: string[] = [];
+    const authorities: { expiresAt: number; cessationMs: number; reply: PdppResponse }[] = [];
+    for (const permission of permissions) {
+      // biome-ignore lint/performance/noAwaitInLoops: Keep each isolated grant approval and receipt in order.
+      const profile = await openOwnerProcessing(fixture, permission);
+      const grant = await processingGrant(profile);
+      grants.push(grant.grantId);
+      if (acquisition && marker) {
+        const binding = processingBinding(profile, grant, acquisition, marker);
+        const issued = await processingAuthority(profile, binding, fixture);
+        const { claims } = successfulAuthority(issued);
+        authorities.push({
+          expiresAt: claims.expiresAt,
+          cessationMs: profile.registration.cessationMs,
+          reply: issued.reply,
+        });
+      }
+    }
+    return { grants, authorities };
+  } catch (error) {
+    if (!(error instanceof MissingFamilyInput)) {
+      throw error;
+    }
+    return { missingInput: error.message, outcome: "not-verified", cause: "target" } as const;
+  }
+}
 
 const endingSurface = (fixture: OwnerHistoryFixture, kind: "programmatic" | "interactive") =>
   need(
@@ -198,6 +253,8 @@ const choices = ownerCase(
     const earlierRead = await fixture.ownerHistory.read(ended);
     await fixture.ownerEnd([ended.grantId], { [ended.grantId]: "keep" });
     const endedAnswer = await query(ended);
+    const processing = await ownerProcessingControls(fixture);
+    const processingGrants = "grants" in processing ? processing.grants : [];
     const extendedReview = await review({ clientId: active.clientId });
     const c = ownerRow(extendedReview, ended.grantId);
     const liveRow = ownerRow(extendedReview, active.grantId);
@@ -205,7 +262,7 @@ const choices = ownerCase(
     const roleRoster = observed(
       successfulRead(earlierRead) &&
         status(endedAnswer, ended.grantId, "revoked", "permitted") &&
-        list(body(extendedReview).grants).length === 3 &&
+        list(body(extendedReview).grants).length === 3 + processingGrants.length &&
         [liveRow, consumedRow, c].every(hasChoices) &&
         liveRow.effect === "end-grant" &&
         consumedRow.effect === "record-disposition" &&
@@ -215,14 +272,34 @@ const choices = ownerCase(
       [earlierRead, endedAnswer, extendedReview],
       decodedOwner(extendedReview)
     );
-    return {
-      ...coreReview,
-      "AS-41b": withoutProcessing(
-        roleRoster,
+    const missingProcessingInput =
+      "An independently observed issued processing grant for the same client and covered data, and its owner review.";
+    let completeRoster: ReturnType<typeof observed>;
+    if (roleRoster.outcome !== "pass") {
+      completeRoster = roleRoster;
+    } else if ("missingInput" in processing) {
+      completeRoster = processing;
+    } else if (processing.grants.length === 0) {
+      completeRoster = withoutProcessing(
+        { ...roleRoster, evidence: [...roleRoster.evidence, absentProcessingArm] },
         fixture,
-        "An independently observed issued processing grant for the same client and covered data, and its owner review."
-      ),
-    };
+        missingProcessingInput
+      );
+    } else {
+      completeRoster = joinOutcomes([
+        roleRoster,
+        observed(
+          processing.grants.every((grantId) => {
+            const row = ownerRow(extendedReview, grantId);
+            return hasChoices(row) && row.effect === "end-grant";
+          }),
+          "Disconnect distinguishes active grants from grants with held data and includes each issued processing grant",
+          [extendedReview],
+          decodedOwner(extendedReview)
+        ),
+      ]);
+    }
+    return { ...coreReview, "AS-41b": completeRoster };
   }
 );
 
@@ -460,8 +537,9 @@ const immediate = ownerCase("immediate-erasure-ends-active-grant", ["AS-42b"], a
   };
 });
 
-const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["AS-43a"], async (fixture) => {
+const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["AS-43a"], async (fixture, query) => {
   const grant = await issue(fixture);
+  const control = await ownerProcessingControls(fixture, grant);
   const review = need(endingSurface(fixture, "interactive").review, "A captured owner delete disclosure");
   const response = await review({ grantId: grant.grantId });
   const row = ownerRow(response, grant.grantId);
@@ -471,14 +549,52 @@ const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["A
     [response],
     decodedOwner(response)
   );
+  if (notice.outcome !== "pass") {
+    return { "AS-43a": notice };
+  }
+  if ("missingInput" in control) {
+    return { "AS-43a": control };
+  }
+  if (control.authorities.length === 0) {
+    return {
+      "AS-43a": withoutProcessing(
+        { ...notice, evidence: [...notice.evidence, absentProcessingArm] },
+        fixture,
+        "A declared absence of processing support, or an actual overlapping processing grant with its observed cessation and the owner stop-time display."
+      ),
+    };
+  }
+  const recovery = await recover(fixture, grant);
+  const applied = await fixture.ownerErase(grant.grantId, "now");
+  const recorded = await query(grant, {}, recovery);
+  const effectiveAt = Date.parse(String(instruction(recorded, grant.grantId).effective_at));
+  if (!(applied.acknowledged && status(recorded, grant.grantId, "revoked", "erase") && Number.isFinite(effectiveAt))) {
+    return {
+      "AS-43a": {
+        outcome: "not-verified",
+        missingInput: "An observed effective erasure time for the covered acquisition.",
+      },
+    };
+  }
+  const stopUseBy = new Date(
+    Math.max(...control.authorities.map(({ expiresAt, cessationMs }) => Math.min(expiresAt, effectiveAt + cessationMs)))
+  ).toISOString();
+  const result = await fixture.ownerHistory.view("erasure");
   return {
-    "AS-43a": withoutProcessing(
-      notice,
-      fixture,
-      "An actual overlapping processing grant, its observed cessation under the registered profile, and the owner stop-time display."
+    "AS-43a": observed(
+      timeMatches(ownerRow(result, grant.grantId).processingStopsBy, stopUseBy),
+      "The owner sees the covered processing stop time from the configured profile",
+      [response, ...control.authorities.map(({ reply }) => reply), recorded, result],
+      decodedOwner(result)
     ),
   };
 });
+
+function timeMatches(actual: unknown, expected: string) {
+  return (
+    typeof actual === "string" && Number.isFinite(Date.parse(expected)) && Date.parse(actual) === Date.parse(expected)
+  );
+}
 
 const decommission = ownerCase(
   "decommission-distinguishes-disposition-progress",

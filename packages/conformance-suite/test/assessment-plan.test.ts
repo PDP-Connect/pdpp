@@ -423,7 +423,9 @@ test("the assessment plan pins the records without cases by role", () => {
   // Existing lifecycle and grant-issuance cases now supply nine independent record outcomes.
   // A companion resource read under the assessed issuer closes the query-time view refusal.
   // Lifecycle query quota, invalid-token refusals and recovery write lifetime decide three more records.
-  assert.equal(gaps("authorization-server"), 9);
+  // The nullable consent review and classified public-client discovery each have a deciding exchange.
+  // Processing issuance, outage and expiry now have conditional or observed verdicts.
+  assert.equal(gaps("authorization-server"), 3);
   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
   // Separated token authority and enforceable bindings give thirteen more records a deciding case.
   // A correlated limiter denial now decides the rate-limit response and Retry-After records independently.
@@ -433,7 +435,9 @@ test("the assessment plan pins the records without cases by role", () => {
   // Topology, profile, contract-change, provenance, collection and provider-action cases decide fourteen more records.
   // Independent record reads, sync horizons, cursors and blob scopes decide eleven additional records.
   // Authenticated scope, correlated read decisions and Core 0.1 applicability decide fifteen more.
-  assert.equal(gaps("resource-server"), 3);
+  // Preset revision and an unknown extension now have separate protected-read witnesses.
+  // Protected reads can now exercise both kinds of processing-only context.
+  assert.equal(gaps("resource-server"), 0);
   assert.equal(gaps("client"), 0);
 });
 

@@ -13,6 +13,8 @@ import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 import { TOKEN_LIFECYCLE_EVIDENCE_GAPS } from "../src/tests/token-family.ts";
 
 const OBSERVED = [
+  "AS-37b",
+  "AS-42f",
   "AS-44c",
   "AS-44i",
   "7.23-34",
@@ -29,7 +31,7 @@ const OBSERVED = [
   "7.23-36b",
 ];
 /** Records the stand-ins cannot express: each is listed Not verified with its named input. */
-const UNOBSERVED = ["AS-37b", "AS-42f", "7.23-36", "7.23-37"];
+const UNOBSERVED = ["7.23-36", "7.23-37"];
 
 const cited = new Map<string, string[]>();
 for (const testCase of registeredFamilyCaseList()) {

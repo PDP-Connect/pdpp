@@ -474,6 +474,13 @@ export function createAuthorizationStandIn(
     [hostedClients.policyDenied.id, { client_id: hostedClients.policyDenied.id, redirect_uris: [client.redirectUri] }],
   ]);
   const clients = [client, otherClient];
+  const registrations = [
+    { id: client.id, kind: "pre-registered-public", name: "Fixture app", authMethod: "none" },
+    { id: "dynamic-fixture-app", kind: "dynamic", name: "Dynamically registered app", authMethod: "none" },
+    { id: "owner-scoped-fixture-app", kind: "owner-scoped", name: "Owner-scoped app", authMethod: "none" },
+    { id: "private-fixture-app", kind: "private", name: "Private app", authMethod: "client_secret_basic" },
+  ] as const;
+  const privateValues = ["fixture-private-registration-state"];
 
   function checkIdentity(params: URLSearchParams): "invalid_client" | "access_denied" | undefined {
     const id = params.get("client_id") ?? "";
@@ -727,6 +734,14 @@ export function createAuthorizationStandIn(
   function metadata() {
     return {
       issuer: ORIGIN,
+      pdpp_registration_modes_supported: ["pre_registered_public"],
+      pdpp_pre_registered_public_clients: registrations
+        .filter(({ kind }) => kind === "pre-registered-public" || (fault === "6.R1041-1" && kind === "dynamic"))
+        .map(({ id, name, authMethod }) => ({
+          client_id: id,
+          client_name: name,
+          token_endpoint_auth_method: authMethod,
+        })),
       ...(offersPushedRequests() ? { pushed_authorization_request_endpoint: ORIGIN + P.par } : {}),
       authorization_endpoint: ORIGIN + P.authorization,
       token_endpoint: ORIGIN + P.token,
@@ -826,6 +841,9 @@ export function createAuthorizationStandIn(
       return renderedText === incomplete ? false : null;
     },
     metadataUrl: ORIGIN + P.metadata,
+    async publicRegistrationInventory() {
+      return structuredClone({ clients: registrations, privateValues });
+    },
     ...(options.deploymentPurpose !== null && {
       deployment: { purpose: options.deploymentPurpose ?? "production", source: "stand-in deployment declaration" },
     }),
@@ -932,6 +950,14 @@ export function createAuthorizationStandIn(
       const identity = clientId === client.id ? registeredIdentity : undefined;
       const rendered =
         terms && renderReview(params, clientId, terms, detail, choice, fault, identity, declarationLabel);
+      const nullableTime = terms?.streams.some(({ name, time_constraint }) =>
+        declaration.streams.some(
+          (stream) =>
+            stream.name === name && stream.consentTimeNullable && time_constraint?.field === stream.consentTime?.field
+        )
+      );
+      const nullableNotice =
+        nullableTime && fault !== "5.6-13" ? "<p>Records without a value for this date are excluded.</p>" : "";
       const shown = rendered ? { ...rendered.shown, subjectId, ...(grantors ? { grantors } : {}) } : null;
       const artifact = shown
         ? structuredClone({
@@ -974,7 +1000,9 @@ export function createAuthorizationStandIn(
               ),
             }
           : {}),
-        ...(rendered ? { renderedHtml: rendered.renderedHtml, displayedAccessMode: rendered.displayedAccessMode } : {}),
+        ...(rendered
+          ? { renderedHtml: rendered.renderedHtml + nullableNotice, displayedAccessMode: rendered.displayedAccessMode }
+          : {}),
         ...(!rendered && authorized
           ? {
               eligibilityExplanation: "The selected data is unavailable under this owner's connection.",
@@ -1168,6 +1196,25 @@ export function createAuthorizationStandIn(
           ),
         };
         return { version, addedField };
+      },
+      async declareNullableConsentTime() {
+        currentDeclaration = {
+          ...currentDeclaration,
+          streams: currentDeclaration.streams.map((stream) =>
+            stream.name === SEEDS.period.stream && stream.consentTime
+              ? { ...stream, consentTimeNullable: true }
+              : stream
+          ),
+        };
+        const declaredStream = currentDeclaration.streams.find(({ name }) => name === SEEDS.period.stream);
+        const consent = declaredStream?.consentTime;
+        return declaredStream?.consentTimeNullable && consent
+          ? {
+              stream: declaredStream.name,
+              field: consent.field,
+              schema: { type: ["string", "null"], format: consent.type },
+            }
+          : null;
       },
       async declareEmptyRequiredFloor() {
         const stream = { ...EMPTY_FLOOR_STREAM, instanceIds: ["instance-a"], requiredFields: [] };

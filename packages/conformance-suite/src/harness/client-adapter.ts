@@ -1067,7 +1067,8 @@ async function startFixture(
           authorize.grants,
           options.ownerHistoryToken,
           (probe) => ownerHistory.fault() === probe,
-          options.directReadHistory
+          options.directReadHistory,
+          options.processing?.stopBy
         )
       : undefined;
   const resources = createFixtureResources(
@@ -1272,7 +1273,11 @@ async function startFixture(
       return;
     }
     const active = presented ? authorize.grants.readAccess(presented, direct?.history) : {};
-    if (!(legacyToken || active.grant)) {
+    const granted =
+      active.grant ??
+      (presented &&
+        options.processing?.faultyReadGrant(presented, authorize.grants.owner, authorize.issuedAuthorizations));
+    if (!(legacyToken || granted)) {
       const version = request.headers["pdpp-version"];
       if (version === undefined || version === "0.1") {
         response.setHeader("PDPP-Version", "0.1");
@@ -1290,12 +1295,12 @@ async function startFixture(
       return;
     }
     if ((path.kind !== "records" && path.kind !== "record") || !(legacyToken || scriptedReads)) {
-      if (active.grant) {
+      if (granted) {
         const version = response.getHeader("PDPP-Version");
         resources.serve(
           url,
           path,
-          active.grant,
+          granted,
           response,
           !alternate?.shareContinuations && typeof version === "string" ? version : "0.1"
         );
@@ -1433,13 +1438,10 @@ async function startFixture(
       ownerLifecycleFault = probe;
     },
     approve: (authorizationUrl, choice) =>
-      authorizationFor(new URL(authorizationUrl)).decideAs(
-        choice?.expiresAt === undefined ? {} : { expiresAt: choice.expiresAt },
-        async () => {
-          const response = await fetch(authorizationUrl, { redirect: "manual" });
-          return response.status === 302 ? response.headers.get("location") : null;
-        }
-      ),
+      authorizationFor(new URL(authorizationUrl)).decideAs(choice ?? {}, async () => {
+        const response = await fetch(authorizationUrl, { redirect: "manual" });
+        return response.status === 302 ? response.headers.get("location") : null;
+      }),
     introspect: (token) => Promise.resolve(structuredClone(authorize.grants.introspect(token))),
     observeOwnerErasureConfirmation: (grantId) => Promise.resolve(authorize.grants.ownerErasureConfirmation(grantId)),
     read: (token) =>

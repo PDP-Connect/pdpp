@@ -182,7 +182,8 @@ export async function startResourceStandIn(
     () => (declaration ? [declaration] : seeded.sources),
     () => records,
     seeded.blob,
-    failureKind && failureKind !== "rate-limit" ? failureProbe.observer : undefined
+    failureKind && failureKind !== "rate-limit" ? failureProbe.observer : undefined,
+    faults.separated
   );
   const syncHistory = fixtureSyncHistory(faults.readFault === "checkpoint-equality-follows-store-revision");
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
@@ -244,8 +245,20 @@ export async function startResourceStandIn(
     throw error;
   });
 
+  const streamDetails = (streams: readonly ResourceStreamSelection[]) =>
+    streams.map((stream) => ({
+      name: stream.name,
+      fields: stream.fields,
+      instance_ids: stream.instanceIds,
+      ...(stream.resources ? { resources: stream.resources } : {}),
+      ...(stream.timeRange ? { time_range: stream.timeRange } : {}),
+    }));
+
   // Ordinary OAuth against the peer's authorization server: PAR, approval, code exchange.
-  async function pushAuthorization(streams: readonly ResourceStreamSelection[], permission?: string) {
+  async function pushAuthorization(
+    selection: readonly ResourceStreamSelection[] | { readonly preset: string },
+    permission?: string
+  ) {
     const { client, metadataUrl } = peer.tokenLifecycle;
     const metadata = object(await (await fetch(metadataUrl)).json());
     const post = (endpoint: unknown, fields: Record<string, string>) =>
@@ -256,17 +269,12 @@ export async function startResourceStandIn(
       });
     const verifier = randomBytes(32).toString("base64url");
     const state = randomBytes(8).toString("base64url");
+    const { streams: _defaultStreams, ...ordinary } = peer.tokenLifecycle.ordinaryDetail;
     const detail = {
-      ...peer.tokenLifecycle.ordinaryDetail,
+      ...ordinary,
       source: { id: sourceId },
       ...(permission && { processing_permissions: [permission] }),
-      streams: streams.map((stream) => ({
-        name: stream.name,
-        fields: stream.fields,
-        instance_ids: stream.instanceIds,
-        ...(stream.resources ? { resources: stream.resources } : {}),
-        ...(stream.timeRange ? { time_range: stream.timeRange } : {}),
-      })),
+      ...("preset" in selection ? { selection_preset: selection.preset } : { streams: streamDetails(selection) }),
     };
     const pushed = await post(metadata.pushed_authorization_request_endpoint, {
       client_id: client.id,
@@ -280,8 +288,10 @@ export async function startResourceStandIn(
     return { client, metadata, post, verifier, pushed };
   }
 
-  async function oauthGrant(streams: readonly ResourceStreamSelection[]): Promise<ResourceGrant> {
-    const { client, metadata, verifier, pushed } = await pushAuthorization(streams);
+  async function oauthGrant(
+    selection: readonly ResourceStreamSelection[] | { readonly preset: string }
+  ): Promise<ResourceGrant> {
+    const { client, metadata, verifier, pushed } = await pushAuthorization(selection);
     const requestUri = object(pushed.json).request_uri;
     const approval = new URL(String(metadata.authorization_endpoint));
     approval.searchParams.set("client_id", client.id);
@@ -319,7 +329,9 @@ export async function startResourceStandIn(
     if (typeof token.refresh_token === "string") {
       refreshByGrant.set(grant.grant_id, token.refresh_token);
     }
-    issued.set(accessToken, streams);
+    if (!("preset" in selection)) {
+      issued.set(accessToken, selection);
+    }
     issuedVersions.set(accessToken, String(object(grant.source_declaration).version));
     return { token: accessToken, grantId: String(grant.grant_id), issuedGrant: grant, issuanceCapture: tokenResponse };
   }
@@ -1265,6 +1277,21 @@ export async function startResourceStandIn(
         clientTokenFormat: "self-contained-jwt",
         ownerSelfExport: true,
         unsupportedVersions: { grantSchema: "9000.1.0", httpContract: "9000.1.0" },
+        grantFromPreset: (preset) => oauthGrant({ preset }),
+        publishPreset: (name, streams) => {
+          if (!declaration) {
+            throw new Error("The disposable source has no declaration.");
+          }
+          const next = {
+            ...declaration,
+            version: randomUUID(),
+            presets: { ...declaration.presets, [name]: streamDetails(streams) },
+          };
+          peer.replaceSource(next);
+          declaration = next;
+          clientReads.reset();
+          return Promise.resolve();
+        },
         revoke: ({ grantId }) => {
           peer.endGrant(grantId, "keep");
           return Promise.resolve();

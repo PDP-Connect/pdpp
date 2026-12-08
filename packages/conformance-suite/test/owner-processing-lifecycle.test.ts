@@ -1,0 +1,137 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { startClientFixture } from "../src/harness/client-adapter.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
+import type { OwnerLifecycleFault } from "../src/harness/standins/owner-lifecycle-faults.ts";
+import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
+import { OWNER_PROCESSING_CASES } from "../src/tests/owner-processing-lifecycle.ts";
+
+const MISSING_REGISTRATION = /registered processing profile|published approval/u;
+const UNQUALIFIED_VERIFIER = /independent verifier/u;
+const scenarios = [...OWNER_PROCESSING_CASES, ...OWNER_ENDING_CASES];
+
+const selected = (caseId: string, record: string) =>
+  caseId === record || caseId.endsWith(`@${record}`) || caseId.startsWith(`${record}/`);
+
+for (const [record, fault, sibling] of [
+  ["7.18-28", "processing-outage-allows-use", "AS-43a"],
+  ["AS-37b", "processing-after-ending", "P6-1"],
+  ["AS-42f", "processing-after-erasure", "AS-37b"],
+  ["P6-1", "processing-outlasts-expiry", "AS-37b"],
+  ["RS-29a", "processing-permission-read", "P6-1"],
+  ["RS-29a", "processing-credential-read", "P6-1"],
+  ["AS-41b", "processing-omit-roster", "7.18-28"],
+  ["AS-43a", "processing-omit-stop-time", "7.18-28"],
+] as const satisfies readonly (readonly [string, OwnerLifecycleFault, string])[]) {
+  test(`${record} detects ${fault} and preserves ${sibling}`, async (t) => {
+    const peer = await startClientFixture();
+    t.after(peer.close);
+    const run = async (id: string) => {
+      const cases = scenarios.filter(({ requirements }) => requirements.some((requirement) => requirement.id === id));
+      assert.ok(cases.length && cases.every((probe) => FAMILY_CASES.tokens?.includes(probe)));
+      const results = await Promise.all(
+        cases.map((probe) => runFamilyAssertions(probe, { families: { tokens: peer.tokenLifecycle } }))
+      );
+      return results.flat().filter(({ caseId }) => selected(caseId, id));
+    };
+    peer.tokenLifecycle.ownerLifecycleFault("processing-clean");
+    const clean = await run(record);
+    assert.ok(clean.length > 0);
+    for (const result of clean) {
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    }
+    peer.tokenLifecycle.ownerLifecycleFault(fault);
+    const failed = await run(record);
+    for (const result of failed) {
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+    for (const result of await run(sibling)) {
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    }
+  });
+}
+
+test("an empty processing advertisement distinguishes conditional, mixed, and unconditional duties", async (t) => {
+  const peer = await startClientFixture();
+  t.after(peer.close);
+  const outcomes = (
+    await Promise.all(
+      OWNER_PROCESSING_CASES.map((probe) => runFamilyAssertions(probe, { families: { tokens: peer.tokenLifecycle } }))
+    )
+  ).flat();
+  for (const result of outcomes) {
+    const [id] = result.caseId.split("/", 1);
+    switch (id) {
+      case "P6-1":
+        assert.equal(result.outcome, "pass", JSON.stringify(result));
+        assert.ok(result.evidence.some(({ source }) => source === "Core 1144 and 2660"));
+        break;
+      case "RS-29a":
+        assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+        assert.match(result.missingInput, MISSING_REGISTRATION);
+        break;
+      default:
+        assert.equal(result.outcome, "not-applicable", JSON.stringify(result));
+        assert.ok([1650, 1652, 2553].includes(result.condition.coreLine));
+    }
+  }
+});
+
+test("an advertised profile needs actual issuance and a qualified independent verifier", async (t) => {
+  const peer = await startClientFixture();
+  t.after(peer.close);
+  const [probe] = OWNER_PROCESSING_CASES;
+  const standIn = peer.tokenLifecycle;
+  const open = standIn.openOwnerLifecycle;
+  assert.ok(probe && open);
+  const { openOwnerLifecycle: _owner, ...discoveryOnly } = standIn;
+  const [absent] = await runFamilyAssertions(probe, { families: { tokens: discoveryOnly } });
+  assert.equal(absent?.outcome, "not-applicable", JSON.stringify(absent));
+
+  standIn.ownerLifecycleFault("processing-clean");
+  const run = (mode: "no-exchange" | "accepts-every-vector" | "forged-calibration") =>
+    runFamilyAssertions(probe, {
+      families: {
+        tokens: {
+          ...standIn,
+          async openOwnerLifecycle() {
+            const fixture = await open();
+            const { openProcessingProfile: openProfile, ...base } = fixture;
+            if (mode === "no-exchange") {
+              return base;
+            }
+            assert.ok(openProfile);
+            return {
+              ...base,
+              async openProcessingProfile(permission) {
+                const profile = await openProfile(permission);
+                assert.ok(profile);
+                if (mode === "forged-calibration") {
+                  return { ...profile, registration: { ...profile.registration } };
+                }
+                return {
+                  ...profile,
+                  verifier: {
+                    ...profile.verifier,
+                    verify: (_token, _key, expected, at) =>
+                      Promise.resolve({ ...expected, issuedAt: at, expiresAt: at + profile.registration.cessationMs }),
+                  },
+                };
+              },
+            };
+          },
+        },
+      },
+    });
+  for (const mode of ["no-exchange", "accepts-every-vector", "forged-calibration"] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each adapter mode owns its disposable owner and issuer.
+    const [result] = await run(mode);
+    assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
+    assert.equal(result.cause, "target");
+    assert.match(result.missingInput, mode === "accepts-every-vector" ? UNQUALIFIED_VERIFIER : MISSING_REGISTRATION);
+  }
+});

@@ -49,4 +49,13 @@ export type OwnerLifecycleFault =
   | "misreport-sent-stage"
   | "accept-pending-write"
   | "ack-failed-write"
-  | "lose-persisted-instruction";
+  | "lose-persisted-instruction"
+  | "processing-clean"
+  | "processing-after-ending"
+  | "processing-after-erasure"
+  | "processing-outlasts-expiry"
+  | "processing-permission-read"
+  | "processing-credential-read"
+  | "processing-outage-allows-use"
+  | "processing-omit-roster"
+  | "processing-omit-stop-time";

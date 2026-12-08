@@ -38,6 +38,7 @@ export interface FixtureGrant {
   readonly expires_at?: string;
   readonly grant_id: string;
   readonly issued_at: string;
+  readonly processing_permissions?: readonly string[];
   readonly purpose_code: string;
   readonly purpose_description?: string;
   readonly retention?: { readonly max_duration: string; readonly on_expiry: "delete" | "anonymize" };
@@ -60,6 +61,7 @@ export interface ClientFixtureSource {
 
 export interface ClientFixtureStream {
   readonly consentTime?: { readonly field: string; readonly type: TimeType };
+  readonly consentTimeNullable?: true;
   readonly cursorField?: string;
   /** The synthetic default stream resolves opaque view IDs to this field set. */
   readonly defaultViewFields?: readonly string[];
@@ -102,6 +104,7 @@ export interface ClientFixtureOwnerChoice {
 }
 
 export interface ClientFixtureApproval {
+  readonly approveProcessing?: true;
   /** Per-stream choice after resolution. null declines the stream. */
   readonly chooseStream?: (detail: Detail, stream: FixtureStreamGrant) => ClientFixtureOwnerChoice | null | undefined;
   /** Deny the entire authorization, including a lifecycle recovery request. */

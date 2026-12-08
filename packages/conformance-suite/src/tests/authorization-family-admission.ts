@@ -11,8 +11,10 @@ import type { AssertionOutcome } from "../report/result.ts";
 import { issue, stage } from "./authorization-family-grants.ts";
 import {
   accepted,
+  affirmsDisclosure,
   callback,
   defineAuthorizationCase,
+  exchangeEvidence,
   input,
   oauth,
   observed,
@@ -21,9 +23,10 @@ import {
   reviewFrom,
   selection,
   text,
+  withExchangeEvidence,
 } from "./authorization-family-support.ts";
 import { restoredRouteDecision } from "./authorization-restored-route.ts";
-import { INSTANT_RANGE } from "./selection-request-shape.ts";
+import { DATE_RANGE, INSTANT_RANGE } from "./selection-request-shape.ts";
 
 const source = { id: "urn:conformance:source:admission", kind: "connector" };
 const declaration = {
@@ -55,6 +58,8 @@ const REPRESENTATIVE_LABEL = /on behalf of the data subject.+legal representativ
 const isAbsoluteUri = (value: unknown): boolean => typeof value === "string" && URL.canParse(value);
 const expiry = "2026-12-01T23:00:00.000Z";
 
+const NULL_TIME_EXCLUDED =
+  /\brecords (?:without|missing|with no) (?:a (?:value|date|timestamp)|(?:a value for )?this (?:date|timestamp))[^.!?]*? (?:are excluded|are (?:not|never) included|will not be included|do not (?:appear|match))\b/iu;
 // For this fixture we only need to decode its delimiter characters; decode once to preserve entity-looking input.
 const LABEL_REFERENCE = /&(?:amp|lt|gt|#(?:[0-9]+|x[0-9a-f]+));/giu;
 const INERT_HTML =
@@ -88,7 +93,7 @@ function hidesLabel(attributes: string): boolean {
   });
 }
 
-function labelText(html: string): string {
+function renderedConsentText(html: string): string {
   const stack: { tag: string; hidden: boolean }[] = [];
   const visible: string[] = [];
   for (const { groups } of html.replaceAll(INERT_HTML, "").matchAll(HTML_TOKEN)) {
@@ -357,6 +362,44 @@ const processingAuthority: FamilyCase<"authorization"> = {
 };
 
 export const AUTHORIZATION_ADMISSION_CASES = [
+  defineAuthorizationCase(["5.6-13"], "nullable-consent-time-exclusion", async (family) => {
+    const provision = input(
+      family.controls?.declareNullableConsentTime,
+      "An eligible nullable date or date-time field from the target's retained source declaration"
+    );
+    const { stream: name, field, schema } = input(await provision(), "The retained nullable consent-time field schema");
+    input(
+      schema.type.length === 2 && schema.type.includes("string") && schema.type.includes("null"),
+      "A retained consent-time field schema admitting date or date-time strings and null"
+    );
+    const time_range = schema.format === "date" ? DATE_RANGE : INSTANT_RANGE;
+    const { review, grant, response } = await issue(
+      family,
+      selection({ access_mode: "continuous", streams: [{ name, fields: [field], time_range }] }),
+      { language: "en" }
+    );
+    const grantedStream = record(Array.isArray(grant.streams) ? grant.streams[0] : undefined);
+    const resolved = record(grantedStream.time_constraint);
+    input(
+      grantedStream.name === name && isDeepStrictEqual(resolved, { field, type: schema.format, ...time_range }),
+      "An issued grant resolving the sampled time window against the nullable field"
+    );
+    const html = input(review.renderedHtml, "Rendered owner review of the nullable consent-time window");
+    input(
+      review.shown?.timeExplanationLanguage === "en",
+      "An English rendered consent-time explanation for the sampled wording"
+    );
+    return withExchangeEvidence(
+      observed(
+        "Rendered time window for the granted nullable consent-time field",
+        affirmsDisclosure(renderedConsentText(html), NULL_TIME_EXCLUDED),
+        `The sampled ${schema.format} review says records without a time value are excluded.`,
+        `The sampled ${schema.format} review does not state that records without a time value are excluded.`
+      ),
+      await exchangeEvidence(response)
+    );
+  }),
+
   defineAuthorizationCase(["AS-12"], "declared-view-field-membership", async (family) => {
     const registry = input(family.declarations, "Operator declaration admission control");
     const withView = (field: string) => ({
@@ -802,7 +845,9 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     const html = input(review.renderedHtml, "Captured declaration label sink");
     return observed(
       "HTML declaration display sink",
-      review.shown?.declarationLabel?.text === inert && !html.includes(inert) && labelText(html).includes(inert),
+      review.shown?.declarationLabel?.text === inert &&
+        !html.includes(inert) &&
+        renderedConsentText(html).includes(inert),
       "Literal declaration display text survives the HTML context as data.",
       "The declaration label was not preserved as literal rendered text."
     );
