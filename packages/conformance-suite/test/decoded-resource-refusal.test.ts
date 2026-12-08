@@ -6,16 +6,13 @@ import { test } from "node:test";
 import { decodedListReply, decodedRecordReply, resourceDecision } from "../src/tests/resource-family-kit.ts";
 
 test("resource classifier distinguishes decoded acceptance from a bare reply", () => {
-  const records = [
-    { status: 200, json: { id: "test-record", data: { title: "Fixture" } } },
-    { status: 201, json: { data: { id: "test-record" } } },
-  ];
-  for (const reply of records) {
-    const actual = resourceDecision(reply, () => false, "record evidence", decodedRecordReply(reply, "test-record"));
-    assert.deepEqual(actual, { decision: "decoded", matches: false });
-  }
+  const record = { status: 200, json: { object: "record", id: "test-record", data: { title: "Fixture" } } };
+  assert.deepEqual(
+    resourceDecision(record, () => false, "record evidence", decodedRecordReply(record, "test-record")),
+    { decision: "decoded", matches: false }
+  );
 
-  const list = { status: 201, json: { data: [{ id: "test-record" }] } };
+  const list = { status: 200, json: { object: "list", has_more: false, data: [{ id: "test-record" }] } };
   assert.deepEqual(
     resourceDecision(list, () => false, "list evidence", decodedListReply(list)),
     {
@@ -65,4 +62,9 @@ test("resource refusal needs a known compatible Core code and type before compar
     { decision: "decoded", matches: false }
   );
   assert.equal(comparisons, 1);
+});
+
+test("a generic success payload is not a positive control for a Core read", () => {
+  assert.equal(decodedListReply({ status: 200, json: { data: [{ id: "known" }] } }), false);
+  assert.equal(decodedRecordReply({ status: 201, json: { data: { id: "known" } } }, "known"), false);
 });

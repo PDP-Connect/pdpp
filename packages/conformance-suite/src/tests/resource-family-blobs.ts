@@ -3,7 +3,10 @@
 //
 // Sub-area 4: blobs, owner self-export and subject privacy.
 
+import { isDeepStrictEqual, MIMEType } from "node:util";
+import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -22,6 +25,7 @@ import {
   observeBlobDelivery,
   observeLeg,
 } from "./resource-family-kit.ts";
+import { observeSubjectPrivacy } from "./resource-family-subject.ts";
 
 /**
  * Runs a case body and lets a failure it already observed win over an input the body then found missing: a
@@ -56,13 +60,55 @@ function observeBlobRefusal(
   );
 }
 
-/** An IANA media type: a type and a subtype, with optional parameters (RFC 6838, RFC 9110 8.3.1). */
-const MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(?:\s*;.*)?$/iu;
+// Known registered types served by the simple binary and text fixtures.
+const REGISTERED_FIXTURE_MEDIA = new Set(["text/plain", "application/octet-stream"]);
+function mediaType(value: string | null): string | undefined {
+  try {
+    return new MIMEType(value ?? "").essence;
+  } catch {
+    return undefined;
+  }
+}
+
+const REFUSAL_EXCHANGE_HEADERS = new Set(["date", "request-id", "content-length"]);
+function comparableBlobRefusal(response: PdppResponse) {
+  const { error, ...body } = object(response.json);
+  const { request_id: _id, ...classification } = object(error);
+  const headers = Object.fromEntries([...response.headers].filter(([name]) => !REFUSAL_EXCHANGE_HEADERS.has(name)));
+  return { status: response.status, headers, body: { ...body, error: classification } };
+}
+
 const cacheDirectives = (value: string | null | undefined) =>
   (value ?? "")
     .split(",")
     .map((part) => part.trim().toLowerCase())
     .filter((part) => part.length > 0);
+
+function compareBlobRefusals(
+  unknown: Observation,
+  reference: PdppResponse | undefined,
+  refusals: readonly (readonly [Observation, PdppResponse])[]
+): AssertionOutcome {
+  const same = new Observation("Withheld and unknown blob refusals", true);
+  if (reference === undefined || (reference.status !== 302 && isNonDecision(reference.status))) {
+    same.unresolved("a response to the independently absent blob used as the comparison");
+  } else {
+    same.adopt(unknown, reference);
+    const expected = comparableBlobRefusal(reference);
+    for (const [seen, reply] of refusals) {
+      if (matchesResourceError(reply, "blob_not_found")) {
+        same.adopt(seen, reply);
+        same.expect(
+          isDeepStrictEqual(comparableBlobRefusal(reply), expected),
+          "The withheld blob refusal matched the unknown blob refusal.",
+          "The withheld blob refusal was distinguishable from the unknown blob refusal.",
+          [reference, reply]
+        );
+      }
+    }
+  }
+  return same.outcome();
+}
 
 const blobReadable = defineCase(
   "blob-served-only-through-a-readable-reference",
@@ -142,13 +188,20 @@ const blobReadable = defineCase(
     // HEAD of an unknown blob (8.L2384b) are exchanges of their own.
     const typed = new Observation("Content-Type of the blob fetch", true);
     typed.adopt(served, fetched);
-    typed.expectResponse(
-      fetched,
-      fetched.status === 200 && MEDIA_TYPE.test(fetched.headers.get("content-type") ?? ""),
-      "The blob fetch carried an IANA media type in Content-Type.",
-      `The blob fetch carried Content-Type ${JSON.stringify(fetched.headers.get("content-type") ?? null)}, not a media type.`,
-      "A protocol decision for the blob fetch reply"
-    );
+    const essence = mediaType(fetched.headers.get("content-type"));
+    if (fetched.status === 302) {
+      typed.unresolved("a direct blob representation carrying Content-Type");
+    } else if (fetched.status === 200 && essence !== undefined && !REGISTERED_FIXTURE_MEDIA.has(essence)) {
+      typed.unresolved("independent IANA registration evidence for the returned blob media type");
+    } else {
+      typed.expectResponse(
+        fetched,
+        fetched.status === 200 && essence !== undefined,
+        "The direct blob reply used a known registered IANA media type.",
+        "The direct blob reply had no valid media type.",
+        "a direct response to the blob fetch"
+      );
+    }
     const cached = new Observation("Cache-Control of the blob fetch", true);
     cached.adopt(served, fetched);
     const directives = cacheDirectives(fetched.headers.get("cache-control"));
@@ -157,7 +210,7 @@ const blobReadable = defineCase(
       fetched.status === 200 && directives.includes("private") && directives.includes("no-store"),
       "The blob fetch carried Cache-Control: private, no-store.",
       `The blob fetch carried Cache-Control ${JSON.stringify(fetched.headers.get("cache-control") ?? null)}, not private, no-store.`,
-      "A protocol decision for the blob fetch reply"
+      "A direct blob representation carrying Cache-Control"
     );
     const headSeen = new Observation("HEAD of the blob with the token", true);
     const head = await headSeen.raw(family, url, { token: full.token, method: "HEAD" });
@@ -197,6 +250,8 @@ const blobReadable = defineCase(
         "A protocol decision for the HEAD refusal"
       );
     });
+    const knownBlobRefusals: [Observation, PdppResponse][] = [];
+    let unknownBlobRefusal: PdppResponse | undefined;
     const anonymousOutcome = await observeLeg(anonymous, async () => {
       const reply = await anonymous.raw(family, url);
       observeBlobRefusal(
@@ -212,6 +267,7 @@ const blobReadable = defineCase(
         { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
       ]);
       const reply = await projected.raw(family, url, { token: hidden.token });
+      knownBlobRefusals.push([projected, reply]);
       observeBlobRefusal(
         projected,
         reply,
@@ -230,6 +286,7 @@ const blobReadable = defineCase(
         },
       ]);
       const reply = await narrow.raw(family, url, { token: limited.token });
+      knownBlobRefusals.push([narrow, reply]);
       observeBlobRefusal(
         narrow,
         reply,
@@ -244,6 +301,7 @@ const blobReadable = defineCase(
         { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.second] },
       ]);
       const reply = await scoped.raw(family, url, { token: other.token });
+      knownBlobRefusals.push([scoped, reply]);
       observeBlobRefusal(
         scoped,
         reply,
@@ -254,6 +312,7 @@ const blobReadable = defineCase(
     });
     const unknownOutcome = await observeLeg(unknown, async () => {
       const reply = await unknown.raw(family, unheldUrl(), { token: full.token });
+      unknownBlobRefusal = reply;
       observeBlobRefusal(
         unknown,
         reply,
@@ -265,6 +324,7 @@ const blobReadable = defineCase(
     const removedOutcome = await observeLeg(removed, async () => {
       await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.blobbed });
       const reply = await removed.raw(family, url, { token: full.token });
+      knownBlobRefusals.push([removed, reply]);
       observeBlobRefusal(
         removed,
         reply,
@@ -273,6 +333,7 @@ const blobReadable = defineCase(
         `After the referencing record was removed the blob got ${reply.status}.`
       );
     });
+    const same = compareBlobRefusals(unknown, unknownBlobRefusal, knownBlobRefusals);
     const whole = joinOutcomes([
       served.outcome(),
       anonymousOutcome,
@@ -302,7 +363,7 @@ const blobReadable = defineCase(
         "8.L2358a": joinOutcomes([servedOutcome, scopedOutcome]),
         // The projection decides whether the blob_ref field is served; the same token without it is refused.
         "8.L2360a": joinOutcomes([servedOutcome, projectedOutcome]),
-        "8.L2364b": joinOutcomes([projectedOutcome, narrowOutcome, removedOutcome, scopedOutcome]),
+        "8.L2364b": joinOutcomes([projectedOutcome, narrowOutcome, removedOutcome, scopedOutcome, same]),
         "8.L2428a": joinOutcomes([unknownOutcome, removedOutcome, narrowOutcome, projectedOutcome, scopedOutcome]),
         "8.L2367a": typed.outcome(),
         "8.L2369a": cached.outcome(),
@@ -318,65 +379,83 @@ export function hasOwnerRecordList(status: number, body: unknown): boolean {
   return status === 200 && list.object === "list" && Array.isArray(list.data);
 }
 
+async function ownerExportList(
+  seen: Observation,
+  family: ResourcesFamily,
+  path: string,
+  token: string,
+  keys: readonly string[]
+): Promise<ReadonlyMap<string, Record<string, unknown>> | null> {
+  const witnessReplies: PdppResponse[] = [];
+  const found = new Map<string, Record<string, unknown>>();
+  let cursor: string | undefined;
+  for (let index = 0; index < 25; index += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: the next owner page needs the preceding cursor.
+    const page = await seen.get(family, path, { token, query: { limit: "100", ...(cursor && { cursor }) } });
+    if (!hasOwnerRecordList(page.status, page.json)) {
+      seen.expectResponse(
+        page,
+        false,
+        "",
+        "The owner could not list the authorized records.",
+        "a response to the owner list"
+      );
+      return null;
+    }
+    witnessReplies.push(page);
+    for (const row of dataOf(page)) {
+      if (typeof row.id === "string" && typeof row.instance_id === "string" && keys.includes(row.id)) {
+        found.set(row.id, row);
+      }
+    }
+    if (found.size === keys.length || object(page.json).has_more !== true) {
+      seen.expect(
+        found.size === keys.length,
+        "The owner listed each authorized fixture record without a client grant.",
+        "The owner reply did not list each fixture record authorized for this bearer.",
+        witnessReplies
+      );
+      return found;
+    }
+    const next = object(page.json).next_cursor;
+    if (typeof next !== "string" || next.length === 0 || next === cursor) {
+      break;
+    }
+    cursor = next;
+  }
+  seen.unresolved("A usable owner list continuation that reaches the authorized export witnesses");
+  return null;
+}
+
 const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13", "8.L2030b"], async (family) => {
-  const { instances, records, streams: names } = family.fixture.cast;
+  const { streams: names } = family.fixture.cast;
   const seen = new Observation("Owner self-export", true);
   const owner = input(family.ownerToken, "Owner token for the store");
-  const stored = family.fixture.storedInstances ?? [instances.first, instances.second];
-  const list = await seen.get(family, `/streams/${names.primary}/records`, { token: owner, query: { limit: "100" } });
-  // An owner token carries the owner's own instance handles, which are not the handles a client grant names
-  // (Core 1184: a handle is scoped to issuer, subject and client). The records are found by their keys.
-  const keys = dataOf(list).map((row) => String(row.id));
-  seen.expectResponse(
-    list,
-    hasOwnerRecordList(list.status, list.json) && keys.includes(records.shared),
-    "The owner listed its records without a client grant.",
-    "The owner reply was not a successful list envelope containing the expected record.",
-    "A protocol decision for the list resource-server reply"
+  const known = family.fixture.ownerExportRecords?.[names.primary];
+  const witnesses = input(
+    known?.length ? known : undefined,
+    "Independently arranged records authorized for the tested owner bearer"
   );
-  // Core 2592 asks for the owner's own data. The owner's data in a second instance can be observed only
-  // when the store holds one; a store with a single instance has nothing more to list.
-  if (stored.includes(instances.second)) {
-    seen.expect(
-      keys.includes(records.secondOnly),
-      "The owner's list also reached the records of the second instance.",
-      "The owner's list omitted the records of the second instance.",
-      [list]
+  const path = `/streams/${names.primary}/records`;
+  const listed = await ownerExportList(seen, family, path, owner, witnesses);
+  const [first] = witnesses;
+  const detail = first === undefined ? undefined : listed?.get(first);
+  if (!seen.failed && typeof detail?.id === "string" && typeof detail.instance_id === "string") {
+    const reply = await seen.get(family, `${path}/${encodeURIComponent(detail.id)}`, {
+      token: owner,
+      query: { instance_id: detail.instance_id },
+    });
+    const row = object(reply.json);
+    seen.expectResponse(
+      reply,
+      reply.status === 200 && row.object === "record" && row.id === detail.id && row.instance_id === detail.instance_id,
+      "The owner read the same record by key and owner instance handle.",
+      "The owner detail reply did not return the selected fixture record.",
+      "a response to the owner detail read"
     );
   }
-  return seen.outcome();
+  return seen.sampledOutcome("RS-13", "Owner list and single-record read of independently arranged authorized records");
 });
-
-/**
-/** Subject identity is private across every client response, including refused and undecodable surfaces. */
-const SUBJECT_MEMBERS = new Set([
-  "subjectid",
-  "subject",
-  "subjectidentifier",
-  "sub",
-  "ownerid",
-  "owner",
-  "ownersubject",
-]);
-const NON_ALPHANUMERIC = /[^a-z0-9]/gu;
-const memberKey = (name: string) => name.toLowerCase().replace(NON_ALPHANUMERIC, "");
-
-function disclosesSubject(value: unknown, inPayload = false): boolean {
-  if (Array.isArray(value)) {
-    return value.some((entry) => disclosesSubject(entry, inPayload));
-  }
-  if (value === null || typeof value !== "object") {
-    return false;
-  }
-  const record = value as Record<string, unknown>;
-  return Object.entries(value).some(([name, member]) => {
-    const rowData = name === "data" && typeof record.id === "string" && typeof record.instance_id === "string";
-    const schemaProperties =
-      name === "schema" && typeof member === "object" && member !== null && Object.hasOwn(member, "properties");
-    const payload = inPayload || rowData || schemaProperties;
-    return (!payload && SUBJECT_MEMBERS.has(memberKey(name))) || disclosesSubject(member, payload);
-  });
-}
 
 const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"], (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
@@ -385,13 +464,11 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
     const { token } = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
-    const clean = (label: string, response: PdppResponse) =>
-      seen.expect(
-        !disclosesSubject(response.json),
-        `The ${label} named no subject.`,
-        `The ${label} (${response.status}) disclosed a subject identifier.`,
-        response.json === undefined ? [] : [response]
-      );
+    const internalId = input(
+      family.fixture.internalSubjectId || undefined,
+      "The independently configured private subject identifier"
+    );
+    const clean = (label: string, response: PdppResponse) => observeSubjectPrivacy(seen, label, response, internalId);
     const streams = await seen.get(family, "/streams", { token });
     clean("stream listing", streams);
     const list = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });

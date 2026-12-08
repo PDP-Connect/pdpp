@@ -135,7 +135,8 @@ test("RS-12b keeps a recorded disclosure when the record list is not served", as
   const result = await judge("RS-12b", {
     request: (url) =>
       LIST_PATH.test(url.pathname) ? Response.json({ error: "unavailable" }, { status: 503 }) : undefined,
-    reply: (body, url) => (url.pathname.endsWith("/streams") ? withMember(body, { subject_id: "s" }) : body),
+    reply: (body, url) =>
+      url.pathname.endsWith("/streams") ? withMember(body, { subject_id: "subject-of-the-owner" }) : body,
   });
   assert.equal(result.outcome, "fail", JSON.stringify(result));
 });

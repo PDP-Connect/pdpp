@@ -17,6 +17,7 @@ import {
 } from "../families/resources.ts";
 import { compareCodePoints, compareRecordSortValues } from "../record-order.ts";
 import type { ResourceNames } from "./resources-data.ts";
+import { INTERNAL_SUBJECT_ID } from "./resources-data.ts";
 import { FRESHNESS_FAULTS } from "./resources-freshness.ts";
 import { INTROSPECTION_FAULTS } from "./resources-introspection.ts";
 
@@ -1061,7 +1062,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "RS-12b": ({ exchange, owner, reply }) => {
     const body = parsed(reply);
     return !owner && reply.status === 200 && (exchange.path === "/v1/streams" || isRecordsList(exchange.path))
-      ? withJson(reply, { ...body, subject_id: "subject-of-the-owner" })
+      ? withJson(reply, { ...body, subject_id: INTERNAL_SUBJECT_ID })
       : undefined;
   },
 
@@ -1069,7 +1070,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "8.3-2b": ({ exchange, owner, reply }) => {
     const single = SINGLE_RECORD.test(exchange.path);
     return !owner && single && (reply.status === 200 || reply.status === 404)
-      ? withJson(reply, { ...parsed(reply), subject_id: "subject-of-the-owner" })
+      ? withJson(reply, { ...parsed(reply), subject_id: INTERNAL_SUBJECT_ID })
       : undefined;
   },
 

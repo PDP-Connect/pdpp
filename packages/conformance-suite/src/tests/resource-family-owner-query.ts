@@ -192,10 +192,22 @@ function invalidFilters(requireCode: boolean): Inspect {
   };
 }
 
+function isolatedOwnerScopes({ insideIdentity, outside }: OwnerProbe["fixture"]["scope"]) {
+  const inside = input(insideIdentity, "Independently seeded identity of the in-scope owner record");
+  const axes = ["subject", "source", "connection"] as const;
+  for (const axis of axes) {
+    const partner = outside.find(({ boundary }) => boundary === axis)?.identity;
+    input(
+      partner && axes.every((dimension) => (partner[dimension] !== inside[dimension]) === (dimension === axis)),
+      `A seeded owner witness that differs only in ${axis}`
+    );
+  }
+  return outside;
+}
+
 const ownerScope: Inspect = async (probe) => {
-  const { stream, inside, outside } = probe.fixture.scope;
-  const boundaries = [...new Set(outside.map(({ boundary }) => boundary))];
-  input(boundaries.length === 3, "Independent subject, source, and connection controls");
+  const { stream, inside } = probe.fixture.scope;
+  const outside = isolatedOwnerScopes(probe.fixture.scope);
   const local = await probe.list(stream);
   const controls = await Promise.all(
     outside.map(async ({ token, id, boundary }) => ({ id, boundary, response: await probe.list(stream, {}, token) }))
@@ -256,33 +268,34 @@ const declaredRange: Inspect = async (probe) => {
   const declared = await probe.list(probe.primary, { "filter[created_at][gte]": lower });
   const undeclared = await probe.list(probe.primary, { "filter[title][gte]": "Bravo" });
   const unlistedOperator = await probe.list(probe.primary, { "filter[created_at][lte]": lower });
+  probe.control(rows(ranges.created_at).includes("gte"), "a declared inclusive lower range", reply);
   probe.control(
-    rows(ranges.created_at).includes("gte") &&
-      !rows(ranges.created_at).includes("lte") &&
-      !rows(ranges.title).includes("gte"),
-    "a range operator declared for exactly the positive field",
-    reply
-  );
-  probe.control(
-    ownerList(baseline) && Boolean(rowWith(baseline, records.shared)) && Boolean(rowWith(baseline, records.blobbed)),
+    ownerList(baseline) &&
+      [records.shared, records.blobbed, records.deletable, records.secondOnly].every((id) => rowWith(baseline, id)),
     "rows on both sides of the declared range",
     baseline
   );
-  probe.control(
+  probe.expectResponse(
+    declared,
     ownerList(declared) && hasExactlyIds(declared, [records.blobbed, records.deletable, records.secondOnly]),
-    "the declared range with its inclusive boundary",
-    declared
+    "The declared range returned exactly the expected records at and above its bound.",
+    "The declared range did not return exactly the expected records at and above its bound.",
+    "a response to the declared owner range"
   );
-  probe.decision(
-    undeclared,
-    undeclared.status === 400 && errorOf(undeclared).code === "invalid_request",
-    "a refused range on an undeclared scalar field"
-  );
-  probe.decision(
-    unlistedOperator,
-    unlistedOperator.status === 400 && errorOf(unlistedOperator).code === "invalid_request",
-    "a refused range operator absent from the field's declaration"
-  );
+  if (!rows(ranges.title).includes("gte")) {
+    probe.refusal(
+      undeclared,
+      matchesResourceError(undeclared, "invalid_request"),
+      "a refused range on an undeclared scalar field"
+    );
+  }
+  if (!rows(ranges.created_at).includes("lte")) {
+    probe.refusal(
+      unlistedOperator,
+      matchesResourceError(unlistedOperator, "invalid_request"),
+      "a refused range operator absent from the field's declaration"
+    );
+  }
 };
 
 // Core 1499–1515, 2241 and 2601. Use independent frozen expectations and separate valid and invalid bounds.
@@ -336,8 +349,20 @@ const typedRange: Inspect = async (probe) => {
       "a populated typed stream with included and excluded rows",
       baseline
     );
-    probe.control(ownerList(lower) && ownerList(upper), "independently accepted lower and upper bounds", lower);
-    probe.control(ownerList(upper), "the upper bound alone", upper);
+    probe.expectResponse(
+      lower,
+      ownerList(lower),
+      "The lower bound was accepted.",
+      "The declared lower bound was refused.",
+      "a reply to the declared lower bound"
+    );
+    probe.expectResponse(
+      upper,
+      ownerList(upper),
+      "The upper bound was accepted.",
+      "The declared upper bound was refused.",
+      "a reply to the declared upper bound"
+    );
     comparisons.push({ combined, expected });
   }
   input(formats.size === 2, "Both a date and a date-time range declaration");
@@ -348,11 +373,17 @@ const typedRange: Inspect = async (probe) => {
     // biome-ignore lint/performance/noAwaitInLoops: confirm a valid bound for this format before testing invalid bounds.
     const clean = await probe.list(stream, { [`filter[${field}][gte]`]: range.since });
     const baseline = await probe.list(stream);
-    probe.control(ownerList(clean) && Boolean(rowWith(clean, valid)), "a valid bound for the declared format", clean);
     probe.control(
       ownerList(baseline) && sample.invalid.every(({ id }) => Boolean(rowWith(baseline, id))),
       "invalid or null stored values before filtering",
       baseline
+    );
+    probe.expectResponse(
+      clean,
+      ownerList(clean) && Boolean(rowWith(clean, valid)) && sample.invalid.every(({ id }) => !rowWith(clean, id)),
+      "The typed range included the valid row and excluded the invalid stored values.",
+      "The typed range refused the valid bound or returned the wrong rows for the invalid stored values.",
+      "a reply to the valid typed range over valid and invalid stored values"
     );
     invalid.push(
       ...(await Promise.all(values.map((value) => probe.list(stream, { [`filter[${field}][gte]`]: value }))))
@@ -386,8 +417,7 @@ function relationship(check: ExpansionCheck): Inspect {
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the expansion checks share the declared positive join and branch by Core duty.
   return async (probe) => {
     const { fixture } = probe;
-    const { stream, parent, many, one, structuralOnly, undeclared, sameInstance, otherInstance, outsideScope } =
-      fixture.expansion;
+    const { stream, parent, many, one, structuralOnly, undeclared, sameInstance, otherInstance } = fixture.expansion;
     const { reply, document } = await probe.metadata(stream);
     const relationships = rows(document.relationships).map(object);
     const expansions = rows(object(document.query).expand).map(object);
@@ -426,24 +456,22 @@ function relationship(check: ExpansionCheck): Inspect {
           "an expansion confined to the parent record's instance"
         );
       } else {
-        const witnesses = fixture.scope.outside.filter(({ boundary }) => boundary !== "connection");
-        input(
-          witnesses.length === outsideScope.length && witnesses.length > 0,
-          "Independently scoped owners of the out-of-scope expansion witnesses"
-        );
-        for (const [index, { token }] of witnesses.entries()) {
-          // biome-ignore lint/performance/noAwaitInLoops: each witness is read with a separate owner credential.
+        const witnesses = isolatedOwnerScopes(fixture.scope);
+        const ids: string[] = [];
+        for (const { token, boundary, expansionId } of witnesses) {
+          const id = input(expansionId, `A related record seeded in the independently scoped ${boundary} context`);
+          // biome-ignore lint/performance/noAwaitInLoops: each witness is read with its own owner credential.
           const visible = await probe.list(relatedStream, {}, token);
-          const id = outsideScope[index] ?? "";
           probe.control(
             ownerList(visible) && Boolean(rowWith(visible, id)),
-            "a related row visible in its own scope",
+            `a related row with its own ${boundary} scope`,
             visible
           );
+          ids.push(id);
         }
         probe.decision(
           expanded,
-          outsideScope.every((id) => !joined.includes(id)),
+          ids.every((id) => !joined.includes(id)),
           "an expansion that preserves owner scope"
         );
       }
@@ -522,15 +550,16 @@ const invalidExpandError: Inspect = async (probe) => {
 };
 
 const currentSort: Inspect = async (probe) => {
-  const { stream, field, ascending, descending } = probe.fixture.order;
+  const { stream, field, ascending, descending, keyOnly } = probe.fixture.order;
   const { reply, document } = await probe.metadata(stream);
   probe.control(document.cursor_field === field, "the published current cursor field", reply);
-  for (const [order, expected] of [
-    ["asc", ascending],
-    ["desc", descending],
-  ] as const) {
+  for (const [query, expected] of [
+    [{ order: "asc" }, ascending],
+    [{ order: "desc" }, descending],
+    [{}, descending],
+  ] as const satisfies readonly (readonly [Query, readonly string[]])[]) {
     // biome-ignore lint/performance/noAwaitInLoops: traverse each order from its own initial page.
-    const baseline = await probe.list(stream, { order });
+    const baseline = await probe.list(stream, query);
     probe.control(
       ownerList(baseline) && same([...idsOf(baseline)].sort(compareCodePoints), [...expected].sort(compareCodePoints)),
       "the owner sort witnesses across instances",
@@ -541,7 +570,7 @@ const currentSort: Inspect = async (probe) => {
     let cursor: string | undefined;
     for (const _expectedRecord of expected) {
       // biome-ignore lint/performance/noAwaitInLoops: each request depends on the previous page cursor.
-      const page = await probe.list(stream, { order, limit: "1", ...(cursor && { cursor }) });
+      const page = await probe.list(stream, { ...query, limit: "1", ...(cursor && { cursor }) });
       if (!ownerList(page)) {
         probe.decision(page, false, "a usable owner continuation under the same sort");
         return;
@@ -563,6 +592,16 @@ const currentSort: Inspect = async (probe) => {
       "The owner traversed the current cursor field order, using instance and key for ties.",
       "The owner pages diverged from the current cursor field and its tie-breakers.",
       [baseline, ...pages]
+    );
+  }
+  if (keyOnly) {
+    const { reply: metadataReply, document: keyOnlyMetadata } = await probe.metadata(keyOnly.stream);
+    probe.control(!("cursor_field" in keyOnlyMetadata), "a stream with no owner cursor field", metadataReply);
+    const listed = await probe.list(keyOnly.stream);
+    probe.refusal(
+      listed,
+      ownerList(listed) && same(idsOf(listed), keyOnly.descending),
+      "default key order without a current cursor field"
     );
   }
 };

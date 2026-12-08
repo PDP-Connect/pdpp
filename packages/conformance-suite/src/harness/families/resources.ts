@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { Evidence } from "../../report/result.ts";
 import type { EvidenceProfileFixture } from "../evidence-profile-fixture.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { PdppResponse } from "../http.ts";
@@ -215,6 +216,8 @@ export type IntrospectionAnswerChange =
   /** Each stream's `required_fields` names a field the stream does not grant. */
   | "floor-not-granted"
   | "floor-absent"
+  | "floor-non-string"
+  | "floor-duplicate"
   | "exp-absent"
   /** `exp` five seconds after the answer, on the resource server's clock. */
   | "exp-soon";
@@ -245,6 +248,8 @@ export interface ResourceIntrospectionCall {
   };
   /** Whole seconds from the call to the answer's `exp`, when it has one. */
   readonly expiresIn?: number;
+  /** Local, shape-only observations of the AS's received required_fields arrays. */
+  readonly floorProblems?: readonly { readonly stream: string; readonly kind: "non-string" | "duplicate" }[];
   /** The protected request this call served. */
   readonly inbound: number;
   /** `pdpp_token_kind`, compared exactly: anything other than "client" or "owner" is "other". */
@@ -291,6 +296,13 @@ export interface ResourceIntrospectionFacet {
 }
 
 /** Witnesses in a disposable owner-query store. Each scoped bearer is supplied by the adapter. */
+/** Independent storage identity for a disposable owner-scope witness, never included in evidence. */
+export interface OwnerScopeWitness {
+  readonly connection: string;
+  readonly source: string;
+  readonly subject: string;
+}
+
 export interface OwnerQueryFixture {
   readonly changeView?: (fields: readonly string[]) => Promise<void>;
   readonly expansion: {
@@ -309,14 +321,19 @@ export interface OwnerQueryFixture {
     readonly field: string;
     readonly ascending: readonly string[];
     readonly descending: readonly string[];
+    readonly keyOnly?: { readonly stream: string; readonly descending: readonly string[] };
   };
   readonly scope: {
     readonly stream: string;
     readonly inside: string;
+    readonly insideIdentity?: OwnerScopeWitness;
     readonly outside: readonly {
       readonly boundary: "subject" | "source" | "connection";
       readonly id: string;
       readonly token: string;
+      readonly identity?: OwnerScopeWitness;
+      /** Related record with exactly this scope in the owner expansion fixture. */
+      readonly expansionId?: string;
     }[];
   };
   readonly view: string;
@@ -351,6 +368,8 @@ export interface ResourceTimeRevision {
 }
 
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
+  /** Independently configured issuer inventory, or an explicit dynamic issuer policy. */
+  readonly authorizationServerInventory?: readonly string[] | "not-enumerable";
   /** What the store holds, as the adapter declares it. */
   readonly fixture: {
     readonly blobs: readonly {
@@ -365,8 +384,14 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     readonly cast: ResourceCast;
     /** Positive detail-read control that independently declares its evidence type. */
     readonly evidenceProfile?: { readonly type: string };
+    /** Synthetic private subject identifier independently configured at the introspection issuer. */
+    readonly internalSubjectId?: string;
     readonly sourceId: string;
     readonly ownerQuery?: OwnerQueryFixture;
+    /** Independently seeded record keys that the owner bearer may export from each stream. */
+    readonly ownerExportRecords?: Readonly<Record<string, readonly string[]>>;
+    /** Complete, independently arranged owner-authorized instance handles for each sampled stream. */
+    readonly ownerAuthorizedInstances?: Readonly<Record<string, readonly string[]>>;
     /** Complete set of stream names in the owner bearer’s fixture store, when arranged independently. */
     readonly ownerStreams?: readonly string[];
     /**
@@ -388,6 +413,12 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     readonly producerReportedConflict: boolean;
     readonly ownerBefore: boolean | null;
     readonly ownerAfter: boolean | null;
+    /** Redacted exchanges from the producer write and the independent owner surface. */
+    readonly exchanges?: {
+      readonly producer?: Evidence;
+      readonly ownerBefore?: Evidence;
+      readonly ownerAfter?: Evidence;
+    };
   } | null>;
   /**
    * Provision the pinned synthetic profile through a deployed evidence producer,

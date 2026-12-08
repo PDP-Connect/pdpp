@@ -3,9 +3,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { behind, json, parsed, rowsOf } from "./fixtures/resource-front.ts";
 
 test("the self-export recommendation is judged by the existing owner-only reads", async () => {
   const probe = RESOURCE_CASES.find(({ caseId }) => caseId === "RS-13/owner-reads-records-without-a-grant");
@@ -36,4 +38,54 @@ test("record reads preserve independently seeded case and Unicode spellings", as
   } finally {
     await resource.close();
   }
+});
+
+test("self-export does not assume a stored second instance is authorized for this owner", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId === "RS-13/owner-reads-records-without-a-grant");
+  assert.ok(probe);
+  await behind(
+    (peer) => ({
+      edit: ({ url }, answer) => {
+        const { records, streams } = peer.fixture.cast;
+        if (!url.pathname.endsWith(`/streams/${streams.primary}/records`) || answer.status !== 200) {
+          return answer;
+        }
+        const body = parsed(answer);
+        return json(answer, { ...body, data: rowsOf(body).filter(({ id }) => id !== records.secondOnly) });
+      },
+    }),
+    async (family) => {
+      const { records, streams } = family.fixture.cast;
+      const scoped: ResourcesFamily = {
+        ...family,
+        fixture: {
+          ...family.fixture,
+          ownerExportRecords: { [streams.primary]: [records.shared] },
+        },
+      };
+      const [result] = await runFamilyAssertions(probe, { families: { resources: scoped } });
+      assert.equal(result?.outcome, "pass");
+      assert.ok(result.testedOn?.length);
+    }
+  );
+});
+
+test("the owner export may need a continuation to reach its authorized record witnesses", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId === "RS-13/owner-reads-records-without-a-grant");
+  assert.ok(probe);
+  await behind(
+    (peer) => ({
+      forward: (exchange) => {
+        const url = new URL(exchange.url);
+        if (exchange.headers.authorization === `Bearer ${peer.ownerToken}` && url.pathname.endsWith("/records")) {
+          url.searchParams.set("limit", "1");
+        }
+        return { ...exchange, url };
+      },
+    }),
+    async (family) => {
+      const [result] = await runFamilyAssertions(probe, { families: { resources: family } });
+      assert.equal(result?.outcome, "pass");
+    }
+  );
 });

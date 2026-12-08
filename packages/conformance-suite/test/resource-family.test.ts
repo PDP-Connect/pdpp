@@ -96,9 +96,6 @@ test("the cases take every identity from the family's fixture", async () => {
 
 const RS6_MISSING = [
   ["RS-22c/absent-or-invalid-time-excluded-everywhere", "decoded refusal or served record for invalid time"],
-  ["8.L2223c/fields-are-top-level-names-only", "decoded invalid_request or a decoded list response"],
-  ["RS-21a/tokens-bind-to-their-query-context", "decoded token reused under another order reply"],
-  ["RS-21b/session-order-expansion-and-opaque-tokens", "decoded expansion refusal or returned session"],
   ["8.L2416a/owner-current-field-error", "A decoded owner-current refusal"],
   ["8.L2334a/single-read-returns-the-chosen-key", "decoded deciding resource exchange"],
   // A bare 404 cannot establish that a successful delete removed the selected record.
@@ -121,7 +118,7 @@ const SYNC_INSERT_MISSING = [
  */
 const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = {
   [FAMILY_AUDIT_PROOFS.tokenKindMetadata.defect]: [FAMILY_AUDIT_PROOFS.tokenKindMetadata.record],
-  [FAMILY_AUDIT_PROOFS.freshness.defect]: [FAMILY_AUDIT_PROOFS.freshness.record],
+  [FAMILY_AUDIT_PROOFS.freshness.defect]: [FAMILY_AUDIT_PROOFS.freshness.record, "RS-15a"],
   [FAMILY_AUDIT_PROOFS.ownerDelete.defect]: [FAMILY_AUDIT_PROOFS.ownerDelete.record],
   [FAMILY_AUDIT_PROOFS.ownerDelete.singleInstanceDefect]: [FAMILY_AUDIT_PROOFS.ownerDelete.record],
   [FAMILY_AUDIT_PROOFS.syncOrder.defect]: [FAMILY_AUDIT_PROOFS.syncOrder.record],
@@ -129,7 +126,20 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   [FAMILY_AUDIT_PROOFS.pinnedHorizon.nextSessionDefect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
   "8.3-2b": ["RS-12b"],
   // These probes require a particular Core refusal, so stripping its type breaks that probe too.
-  "RS-6": ["RS-1", "RS-5b", "RS-10", "RS-18a", "RS-23a", "RS-23e", "RS-31a", "RS-32a", "8.L2416b"],
+  "RS-6": [
+    "RS-1",
+    "RS-5b",
+    "RS-10",
+    "RS-18a",
+    "RS-21a",
+    "RS-21b",
+    "RS-23a",
+    "RS-23e",
+    "RS-31a",
+    "RS-32a",
+    "8.L2223c",
+    "8.L2416b",
+  ],
   "RS-31a": ["RS-32a", "8.L2416b"],
   "RS-32a": ["8.L2416b"],
   // The composite stand-in fault also permits expansion under Core 2600.
@@ -140,8 +150,9 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "8.L2251a": ["8.L2255b", "8.L2255a"],
   // The metadata route serves a stream outside the grant, so the refusals RS-6 and RS-11a read from that route fail too.
   "8.L2107a": ["RS-6", "RS-11a"],
-  // The owner read is refused while the metadata declares self-export, so the declared flag no longer tells the truth.
-  "RS-13": ["8.L2046a"],
+  // The composite discovery record also checks identifier and default contract values.
+  "8.L2038a": ["RS-16a"],
+  "8.L2047a": ["RS-16a"],
   // The field-order probe also requires the RS to stop honoring a previously cached grant.
   "8.L1957b": ["4.7-14b"],
   "8.1-4": ["4.7-14b"],
@@ -150,23 +161,41 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "RS-1": ["8.L2345c"],
   "8.L2336a": ["8.L2345c"],
   // Widening the grant changes both stream and instance scope, and can invalidate a count.
-  "RS-2a": ["4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7"],
-  "RS-26a": ["8.L2212a", "8.L2255a", "RS-2b"],
+  "RS-2a": ["RS-30c", "4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7"],
+  "RS-26a": ["RS-30c", "8.L2212a", "8.L2255a", "RS-2b"],
   "RS-30c": ["8.L2212a"],
   "RS-20c": ["8.L2255a"],
   // A tombstone for an unchanged record also falsifies the exact resumed delta.
   "RS-20a": ["8.L2255a", "RS-7b"],
-  "RS-18a": ["8.L2359a"],
+  // The blob authorization fault widens time as well as resource scope.
+  "RS-18a": ["8.L2359a", "RS-22c"],
+  "7-1402-8": ["RS-22c"],
+  // Stream metadata is also a client freshness surface.
+  "8.10-1": ["RS-15a"],
+  "8.L2179a": ["RS-15a"],
+  "8.L2179c": ["RS-15a"],
+  "8.L2185a": ["RS-15a"],
+  // The protected resource metadata probes check declared granularity.
+  "8.10-5": ["RS-16a"],
+  "8.L2048a": ["RS-16a"],
+  "RS-16b": ["RS-16a/metadata-names-issuer-and-query-base"],
 };
+
+function casesDecidingFault(fault: ResourceFault): readonly string[] {
+  const also = ALSO_FAILS[fault] ?? [];
+  return RESOURCE_CASES.filter(
+    ({ caseId, requirements }) =>
+      also.includes(caseId) ||
+      requirements.some(({ id }) => (id === fault && fault !== "8.L2197a") || also.includes(id))
+  ).map(({ caseId }) => caseId);
+}
 
 for (const fault of LEGACY_RESOURCE_FAULTS) {
   test(`the ${fault} fault fails only its own cases when the store uses other names`, async () => {
     const results = await Promise.all(RESOURCE_CASES.map((testCase) => run(testCase, fault, RENAMED)));
     assert.deepEqual(
       results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId),
-      RESOURCE_CASES.filter(({ requirements }) =>
-        requirements.some(({ id }) => (id === fault && fault !== "8.L2197a") || ALSO_FAILS[fault]?.includes(id))
-      ).map(({ caseId }) => caseId),
+      casesDecidingFault(fault),
       JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
     );
   });
@@ -185,10 +214,14 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
     ["8.L2052a/metadata-publishes-consent-resource-name", "Decoded RFC 9728 metadata identifying the tested resource"],
   ],
   "8.L2380a": [["8.L2368a/direct-blob-replies-name-known-byte-length", "decoded deciding resource exchange"]],
+  "RS-14": [["RS-20d/owner-tombstones-say-why", "A current owner query declaring a range over created_at"]],
   "RS-13": [
+    ["8.L2045a/metadata-token-kinds-and-self-export-match-reads", "An owner bearer independently authorized"],
     ["8.L2071a/stream-list-counts-match-token-scope", "complete owner record list"],
     ["8.L2416a/owner-current-field-error", "A successful owner-current read"],
     ["8.L2345c/owner-delete-obeys-instance-selector", "A record in the single-instance owner stream"],
+    ["RS-23a/instance-handles-on-records-and-reads", "An independent owner read with the shared key"],
+    ["RS-20d/owner-tombstones-say-why", "The owner instance handle of a stored record for the range probe"],
   ],
   "RS-31a": [
     ["4.7-14a/explicit-fields-syntax-before-stream", "a live granted-stream control"],
@@ -203,9 +236,7 @@ for (const fault of LEGACY_RESOURCE_FAULTS) {
     const failing = results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId);
     assert.deepEqual(
       failing,
-      RESOURCE_CASES.filter(({ requirements }) =>
-        requirements.some(({ id }) => (id === fault && fault !== "8.L2197a") || ALSO_FAILS[fault]?.includes(id))
-      ).map(({ caseId }) => caseId),
+      casesDecidingFault(fault),
       JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
     );
     const unverified = results.flatMap((result) =>
@@ -488,7 +519,7 @@ test("RS-10 accepts an HTTP 400 for an unknown parameter or unsupported view wit
   }
 });
 
-test("a store that holds one instance does not Fail RS-13 for want of a second", async () => {
+test("RS-13 verifies only the records arranged for this owner bearer", async () => {
   const peer = await startResourceStandIn();
   try {
     const { cast } = peer.fixture;
@@ -498,15 +529,14 @@ test("a store that holds one instance does not Fail RS-13 for want of a second",
       // biome-ignore lint/performance/noAwaitInLoops: removals run in order
       await write({ kind: "remove", stream: cast.streams.primary, instanceId: cast.instances.second, id });
     }
-    const single = { ...peer, fixture: { ...peer.fixture, storedInstances: [cast.instances.first] } };
+    const single = {
+      ...peer,
+      fixture: { ...peer.fixture, ownerExportRecords: { [cast.streams.primary]: [cast.records.blobbed] } },
+    };
     const result = await runFamilyCase(byId("RS-13"), { families: { resources: single } });
     assert.equal(result.outcome, "pass", JSON.stringify(result));
-    const claimsTwo = {
-      ...peer,
-      fixture: { ...peer.fixture, storedInstances: [cast.instances.first, cast.instances.second] },
-    };
-    const missing = await runFamilyCase(byId("RS-13"), { families: { resources: claimsTwo } });
-    assert.equal(missing.outcome, "fail", "a store that holds two instances must still list both");
+    const missing = await runFamilyCase(byId("RS-13"), { families: { resources: peer } });
+    assert.equal(missing.outcome, "fail", "an independently authorized record must be listed");
   } finally {
     await peer.close();
   }
@@ -600,7 +630,7 @@ test("a missing-instance blob response without a structured error cannot verify 
   }
 });
 
-test("an unstructured session expansion 400 cannot establish refusal", async () => {
+test("an unstructured session expansion 400 fails the required refusal body", async () => {
   const peer = await startResourceStandIn();
   const front = await through(peer, {
     request: (url) =>
@@ -610,7 +640,7 @@ test("an unstructured session expansion 400 cannot establish refusal", async () 
   });
   try {
     const outcome = await collapsedFamilyCase(byId("RS-21b"), { families: { resources: front.family } });
-    assert.equal(outcome.outcome, "not-verified", JSON.stringify(outcome));
+    assert.equal(outcome.outcome, "fail", JSON.stringify(outcome));
   } finally {
     await front.close();
     await peer.close();
@@ -664,7 +694,7 @@ test("an opaque continuation token that holds the digits 2026 by chance is not a
   });
 });
 
-test("a continuation token that carries a stored timestamp still fails RS-21b, raw or encoded", async () => {
+test("a continuation token that carries a stored timestamp fails opacity, raw or encoded", async () => {
   for (const token of [
     "pos-2026-01-10T00:00:00Z",
     Buffer.from("2026-02-10T00:00:00Z").toString("base64url"),
@@ -672,8 +702,9 @@ test("a continuation token that carries a stored timestamp still fails RS-21b, r
   ]) {
     // biome-ignore lint/performance/noAwaitInLoops: one front at a time
     await withTokens(token, async (family) => {
-      const result = await collapsedFamilyCase(byId("RS-21b"), { families: { resources: family } });
-      assert.equal(result.outcome, "fail", `${token}: ${JSON.stringify(result)}`);
+      const results = await runFamilyAssertions(byId("RS-21b"), { families: { resources: family } });
+      const result = results.find(({ caseId }) => caseId.endsWith("@4.4-1"));
+      assert.equal(result?.outcome, "fail", `${token}: ${JSON.stringify(result)}`);
     });
   }
 });
@@ -704,10 +735,18 @@ test("a relative blob fetch_url is resolved against the response that carried it
   }
 });
 
-test("RS-13 finds the owner's records by key, because an owner's instance handles are not a client's", async () => {
+test("RS-13 lists owner records and reuses their owner-scoped handles in the detail read", async () => {
   const peer = await startResourceStandIn();
   const front = await through(peer, {
-    reply: (body) => body.replace(/"instance_id":"[^"]+"/gu, '"instance_id":"owner-handle"'),
+    url: (url) => {
+      const request = new URL(url);
+      const ownerHandle = request.searchParams.get("instance_id");
+      if (ownerHandle?.startsWith("owner-")) {
+        request.searchParams.set("instance_id", ownerHandle.slice("owner-".length));
+      }
+      return request;
+    },
+    reply: (body) => body.replace(/"instance_id":"(?<handle>[^"]+)"/gu, '"instance_id":"owner-$<handle>"'),
   });
   try {
     const result = await runFamilyCase(byId("RS-13"), { families: { resources: front.family } });
@@ -1028,12 +1067,12 @@ const rejectsEveryContinuation = (url: URL) =>
       )
     : undefined;
 
-test("RS-21a fails a server that refuses every cursor, because refusing a mismatch shows nothing without a continuation that works", async () => {
+test("RS-21a needs a working continuation to judge context mismatch", async () => {
   const peer = await startResourceStandIn();
   const front = await through(peer, { request: (url) => rejectsEveryContinuation(url) });
   try {
-    const result = await runFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
-    assert.equal(result.outcome, "fail", JSON.stringify(result));
+    const result = await collapsedFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
   } finally {
     await front.close();
     await peer.close();
@@ -1053,7 +1092,7 @@ for (const dimension of ["fields"]) {
       },
     });
     try {
-      const result = await runFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
+      const result = await collapsedFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
       assert.equal(result.outcome, "fail", JSON.stringify(result));
     } finally {
       await front.close();

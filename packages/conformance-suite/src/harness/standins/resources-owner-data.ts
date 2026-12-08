@@ -70,6 +70,7 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
   const parentStream = `${primary}-parents`;
   const childStream = `${primary}-children`;
   const orderStream = `${primary}-order`;
+  const keyOrderStream = `${primary}-key-order`;
   const local = (record: ClientFixtureRecord): OwnerRow => ({ ...record, subject: OWNER });
   const binding = (rs_instance: string, source_id = SOURCE_ID, instance_id = rs_instance) => ({
     source_id,
@@ -133,6 +134,7 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
     },
     makeStream(childStream, { parent: string, single_parent: string }),
     { ...makeStream(orderStream, { current: dateTime, previous: dateTime }), cursor_field: "current" },
+    makeStream(keyOrderStream, { label: string }),
   ] satisfies OwnerStream[];
 
   const row = (
@@ -149,6 +151,7 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
   const otherInstanceChild = "child-other-instance";
   const otherOwnerChild = "child-other-owner";
   const otherSourceChild = "child-other-source";
+  const otherConnectionChild = "child-other-connection";
 
   const high = "2026-06-02T00:00:00Z";
   const tied = "2026-06-01T00:00:00Z";
@@ -163,10 +166,16 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
     row(childStream, second, otherInstanceChild, { parent }),
     row(childStream, first, otherOwnerChild, { parent }, OTHER_OWNER),
     row(childStream, first, otherSourceChild, { parent }, OWNER, OTHER_SOURCE),
+    row(childStream, EXTRA_CONNECTION, otherConnectionChild, { parent }),
     row(orderStream, first, "a-high", { current: high, previous: tied }),
     row(orderStream, first, "b-tie", { current: tied, previous: high }),
     row(orderStream, first, "d-tie", { current: tied, previous: high }),
     row(orderStream, second, "c-tie", { current: tied, previous: high }),
+    row(orderStream, first, "e-null", { current: null }),
+    row(orderStream, first, "f-absent", {}),
+    row(orderStream, first, "g-invalid", { current: "2026-02-30T00:00:00Z" }),
+    row(keyOrderStream, first, "key-z", { label: "first" }),
+    row(keyOrderStream, second, "key-a", { label: "second" }),
   ];
   const fixture: OwnerQueryFixture = {
     view: view.id,
@@ -177,10 +186,29 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
     scope: {
       stream: scopeStream,
       inside: "inside",
+      insideIdentity: { subject: OWNER, source: SOURCE_ID, connection: first },
       outside: [
-        { boundary: "subject", id: "outside-subject", token: otherSubject[0] },
-        { boundary: "source", id: "outside-source", token: source[0] },
-        { boundary: "connection", id: "outside-connection", token: connection[0] },
+        {
+          boundary: "subject",
+          id: "outside-subject",
+          token: otherSubject[0],
+          identity: { subject: OTHER_OWNER, source: SOURCE_ID, connection: first },
+          expansionId: otherOwnerChild,
+        },
+        {
+          boundary: "source",
+          id: "outside-source",
+          token: source[0],
+          identity: { subject: OWNER, source: OTHER_SOURCE, connection: first },
+          expansionId: otherSourceChild,
+        },
+        {
+          boundary: "connection",
+          id: "outside-connection",
+          token: connection[0],
+          identity: { subject: OWNER, source: SOURCE_ID, connection: EXTRA_CONNECTION },
+          expansionId: otherConnectionChild,
+        },
       ],
     },
     expansion: {
@@ -192,13 +220,30 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
       undeclared: "undeclared",
       sameInstance: [firstChild, secondChild],
       otherInstance: otherInstanceChild,
-      outsideScope: [otherOwnerChild, otherSourceChild],
+      outsideScope: [otherOwnerChild, otherSourceChild, otherConnectionChild],
     },
     order: {
       stream: orderStream,
       field: "current",
-      ascending: [`${first}/b-tie`, `${first}/d-tie`, `${second}/c-tie`, `${first}/a-high`],
-      descending: [`${first}/a-high`, `${second}/c-tie`, `${first}/d-tie`, `${first}/b-tie`],
+      ascending: [
+        `${first}/b-tie`,
+        `${first}/d-tie`,
+        `${second}/c-tie`,
+        `${first}/a-high`,
+        `${first}/e-null`,
+        `${first}/f-absent`,
+        `${first}/g-invalid`,
+      ],
+      descending: [
+        `${first}/a-high`,
+        `${second}/c-tie`,
+        `${first}/d-tie`,
+        `${first}/b-tie`,
+        `${first}/g-invalid`,
+        `${first}/f-absent`,
+        `${first}/e-null`,
+      ],
+      keyOnly: { stream: keyOrderStream, descending: [`${second}/key-a`, `${first}/key-z`] },
     },
   };
   return { fixture, scopes, seeded, local, declarations };

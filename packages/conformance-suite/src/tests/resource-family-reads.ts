@@ -10,6 +10,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { isConsentTimeValue } from "../source/consent-time.ts";
 import {
   dataOf,
   decodedListReply,
@@ -62,6 +63,74 @@ const timeByType = defineCase("time-bounds-follow-the-frozen-type", ["RS-22a", "
   return seen.outcome();
 });
 
+function observeBlobWithInvalidTime(family: ResourcesFamily, seen: Observation) {
+  return observeLeg(seen, async () => {
+    const { instances, records, streams } = family.fixture.cast;
+    const write = input(
+      family.controls?.write,
+      "A store control that can change the referencing record's consent time"
+    );
+    const fixture = family.fixture.streams.find(({ name }) => name === streams.primary);
+    const time = input(fixture?.consentTime, "A declared consent-time field on the blob's fixture stream");
+    const selection = {
+      name: streams.primary,
+      instanceIds: [instances.first],
+      fields: [...new Set([...(fixture?.requiredFields ?? []), "id", time.field, "blob_ref"])],
+    };
+    const open = await grantOf(family, [selection]);
+    const path = `/streams/${streams.primary}/records/${encodeURIComponent(records.blobbed)}`;
+    const read = (token: string) => seen.get(family, path, { token, query: instanceQuery(family, instances.first) });
+    const original = await read(open.token);
+    const value = object(object(original.json).data)[time.field];
+    const validTime = input(
+      decodedRecordReply(original, records.blobbed) && isConsentTimeValue(value, time.type) ? value : undefined,
+      "An independently read blob reference with a valid consent time"
+    );
+    const constrained = await grantOf(family, [{ ...selection, timeRange: { since: validTime } }]);
+    const held = await read(constrained.token);
+    const url = input(fetchUrlOf(held), "A blob fetch URL initially available under the same frozen time grant");
+    input(new URL(url).origin === new URL(family.queryBase).origin, "A blob fetch URL on the resource endpoint");
+    const before = await seen.raw(family, url, { token: constrained.token });
+    input(before.status === 200 || before.status === 302, "An initially available blob under the frozen time grant");
+    const patchTime = (fieldValue: string) =>
+      write({
+        kind: "patch",
+        stream: streams.primary,
+        instanceId: instances.first,
+        id: records.blobbed,
+        data: { [time.field]: fieldValue },
+      });
+    const invalid = "fixture-invalid-consent-time";
+    await patchTime(invalid);
+    try {
+      const stored = await read(open.token);
+      input(
+        decodedRecordReply(stored, records.blobbed) &&
+          object(object(stored.json).data)[time.field] === invalid &&
+          object(object(object(stored.json).data).blob_ref).blob_id ===
+            object(object(object(original.json).data).blob_ref).blob_id,
+        "An unrestricted read confirming the existing blob reference and its invalid stored consent time"
+      );
+      const refused = await seen.raw(family, url, { token: constrained.token });
+      if (refused.status === 302) {
+        seen.expect(false, "", "The invalid-time blob fetch returned a redirect instead of excluding the reference.", [
+          refused,
+        ]);
+      } else {
+        seen.expectResponse(
+          refused,
+          refused.status === 404,
+          "The frozen time grant could no longer fetch the blob.",
+          "The blob fetch did not exclude its only reference after its stored consent time became invalid.",
+          "A response to the same blob fetch after the consent time changed"
+        );
+      }
+    } finally {
+      await patchTime(validTime);
+    }
+  });
+}
+
 const invalidExcluded = defineCase(
   "absent-or-invalid-time-excluded-everywhere",
   ["RS-22c", "RS-22a", "RS-22b"],
@@ -106,6 +175,16 @@ const invalidExcluded = defineCase(
         `A valid record returned ${valid.status}${valid.status === 200 ? " without the record in its envelope" : ""}.`,
         "A protocol decision for the valid resource-server reply"
       );
+      const list = await seen.get(family, `/streams/${entry.stream}/records`, { token, query: { limit: "100" } });
+      seen.expectResponse(
+        list,
+        list.status === 200 &&
+          ids(list).includes(entry.valid) &&
+          entry.invalid.every(({ id }) => !ids(list).includes(id)),
+        "An ordinary list included the valid witness and excluded records with invalid time.",
+        "The time-constrained list lost its valid witness or disclosed a record with invalid time.",
+        "A protocol reply for the time-constrained ordinary list"
+      );
       if (entry.synced) {
         const sync = await seen.get(family, `/streams/${entry.stream}/records`, {
           token,
@@ -120,9 +199,97 @@ const invalidExcluded = defineCase(
         );
       }
     }
-    return seen.outcome();
+    const reads = seen.sampledOutcome(
+      "RS-22c/absent-or-invalid-time-excluded-everywhere",
+      "Ordinary lists, record details and the arranged initial syncs under a frozen time constraint"
+    );
+    const blob = new Observation("A blob reference with time outside the frozen grant", true);
+    await observeBlobWithInvalidTime(family, blob);
+    return joinOutcomes([
+      reads,
+      blob.sampledOutcome(
+        "RS-22c/absent-or-invalid-time-excluded-everywhere",
+        "Blob fetch under the same frozen time grant before and after its referencing record acquires an invalid time"
+      ),
+    ]);
   }
 );
+
+async function observeOwnerInstancePages(family: ResourcesFamily) {
+  const { records, streams, titles } = family.fixture.cast;
+  const observed = new Observation("Owner record identity across page cursors", true);
+  const membership = new Observation("Authorized owner instance handles on continuation pages", true);
+  const identity = await observeLeg(observed, async () => {
+    const token = input(family.ownerToken, "An owner bearer for the instance identity probe");
+    const authorized = family.fixture.ownerAuthorizedInstances?.[streams.primary];
+    const handles = input(
+      authorized && authorized.length > 1 ? authorized : undefined,
+      "Two independently authorized owner instance handles for the shared record"
+    );
+    const path = `/streams/${streams.primary}/records`;
+    const baseline = await observed.get(family, path, { token, query: { limit: "100" } });
+    const shared = dataOf(baseline).filter(({ id }) => id === records.shared);
+    const earlier = shared.map(({ instance_id, data }) => [instance_id, object(data).title]);
+    input(
+      decodedListReply(baseline) &&
+        earlier.length === 2 &&
+        sameSet(
+          shared.map(({ instance_id }) => String(instance_id)),
+          handles
+        ) &&
+        sameSet(
+          shared.map(({ data }) => String(object(data).title)),
+          [titles.sharedFirst, titles.sharedSecond]
+        ),
+      "An independent owner read with the shared key in two authorized instances"
+    );
+    let cursor: string | undefined;
+    const pages: PdppResponse[] = [];
+    for (let index = 0; index < 25; index += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: each page needs the preceding owner continuation.
+      const page = await observed.get(family, path, { token, query: { limit: "1", ...(cursor && { cursor }) } });
+      if (!decodedListReply(page)) {
+        observed.unresolved("A usable owner continuation that reaches the two same-key witnesses");
+        return;
+      }
+      pages.push(page);
+      membership.adopt(observed, page);
+      const nextCursor = object(page.json).next_cursor;
+      if (object(page.json).has_more === false) {
+        const listed = pages.flatMap(dataOf);
+        const paired = listed
+          .filter(({ id }) => id === records.shared)
+          .map(({ instance_id, data }) => JSON.stringify([instance_id, object(data).title]));
+        membership.expect(
+          listed.every(({ instance_id }) => typeof instance_id === "string" && handles.includes(instance_id)),
+          "Owner pagination used authorized owner handles.",
+          "Owner pagination carried a handle outside the independent owner inventory.",
+          pages
+        );
+        observed.expect(
+          sameSet(
+            paired,
+            earlier.map((pair) => JSON.stringify(pair))
+          ),
+          "Owner pagination preserved each same-key record's original instance identity.",
+          "Owner pagination changed or lost the original instance identity of a same-key record.",
+          [baseline, ...pages]
+        );
+        return;
+      }
+      if (typeof nextCursor !== "string" || !nextCursor || nextCursor === cursor) {
+        break;
+      }
+      cursor = nextCursor;
+    }
+    observed.unresolved("A complete owner pagination sequence for the two same-key witnesses");
+  });
+  const handleOutcome = membership.outcome();
+  return {
+    handles: identity.outcome === "not-verified" && handleOutcome.outcome === "not-verified" ? identity : handleOutcome,
+    identity,
+  };
+}
 
 const instanceHandles = defineCase(
   "instance-handles-on-records-and-reads",
@@ -208,10 +375,23 @@ const instanceHandles = defineCase(
       "The uncovered instance did not produce the required not_found refusal."
     );
 
+    const ownerPages = await observeOwnerInstancePages(family);
     return {
       byRecord: {
-        "RS-23a": joinOutcomes([handles.outcome(), syncRows.outcome(), tombstone.outcome(), selected.outcome()]),
-        "RS-23d": joinOutcomes([pairing.outcome(), syncRows.outcome(), tombstone.outcome(), selected.outcome()]),
+        "RS-23a": joinOutcomes([
+          handles.outcome(),
+          syncRows.outcome(),
+          tombstone.outcome(),
+          selected.outcome(),
+          ownerPages.handles,
+        ]),
+        "RS-23d": joinOutcomes([
+          pairing.outcome(),
+          syncRows.outcome(),
+          tombstone.outcome(),
+          selected.outcome(),
+          ownerPages.identity,
+        ]),
         "8.L2336a": selected.outcome(),
         "8.L2336d": required.outcome(),
         "8.13-6": uncovered.outcome(),
@@ -332,10 +512,24 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "8
       "The blob response without instance_id did not satisfy the required refusal."
     );
   });
+  const uncovered = new Observation("Blob fetch with an uncovered instance selector", true);
+  const uncoveredOutcome = await observeLeg(uncovered, async () => {
+    input(controlPassed, "A working blob URL before substituting an uncovered instance");
+    const wrongUrl = new URL(fetchUrl);
+    wrongUrl.searchParams.set("instance_id", instances.absent);
+    const reply = await uncovered.raw(family, wrongUrl.href, { token });
+    expectBlobRefusal(
+      uncovered,
+      reply,
+      matchesResourceError(reply, "blob_not_found"),
+      "An uncovered instance could not fetch the blob.",
+      "The blob request with an uncovered instance did not return 404 blob_not_found."
+    );
+  });
   return {
     byRecord: {
-      "RS-23e": joinOutcomes([located.outcome(), selectedOutcome, bareOutcome]),
-      "8.15-1": joinOutcomes([selectedOutcome, bareOutcome]),
+      "RS-23e": joinOutcomes([located.outcome(), selectedOutcome, bareOutcome, uncoveredOutcome]),
+      "8.15-1": joinOutcomes([selectedOutcome, bareOutcome, uncoveredOutcome]),
       "8.15-2": bareOutcome,
     },
   };
@@ -352,7 +546,7 @@ const noNulls = defineCase("withheld-members-are-absent", ["RS-26a", "4.3-3", "4
     list,
     list.status === 200 &&
       dataOf(list).length > 0 &&
-      dataOf(list).every((row) => sameSet(keys(row.data), ["id", "title"])),
+      dataOf(list).every((row) => keys(row.data).every((field) => field === "id" || field === "title")),
     "Disclosed data held only granted members, with nothing standing in for withheld ones.",
     "A record carried members beyond the grant.",
     "A protocol decision for the list resource-server reply"
@@ -369,6 +563,12 @@ const requiredFloor = defineCase(
     const { token } = await grantOf(family, [
       { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.first] },
     ]);
+    const path = `/streams/${names.primary}/records`;
+    const baseline = await seen.get(family, path, { token, query: { limit: "100" } });
+    const originalById = new Map(dataOf(baseline).map((row) => [row.id, object(row.data)]));
+    if (!decodedListReply(baseline) || originalById.size === 0) {
+      return seen.unobservable("A client list showing the stored members before sparse projection");
+    }
     const list = await seen.get(family, `/streams/${names.primary}/records`, {
       token,
       query: { fields: "title", limit: "100" },
@@ -377,14 +577,25 @@ const requiredFloor = defineCase(
       list,
       list.status === 200 &&
         dataOf(list).length > 0 &&
-        dataOf(list).every(
-          (row) => typeof object(row.data).id === "string" && typeof object(row.data).title === "string"
-        ),
-      "A sparse request kept the grant's required id with the requested title.",
-      "A sparse request dropped the grant's required id or the requested title.",
+        dataOf(list).every((row) => {
+          const original = originalById.get(row.id);
+          const data = object(row.data);
+          return (
+            original !== undefined &&
+            isDeepStrictEqual(
+              data,
+              Object.fromEntries(Object.entries(original).filter(([name]) => name === "id" || name === "title"))
+            )
+          );
+        }),
+      "A sparse request kept the grant's required and requested stored fields.",
+      "A sparse request changed the stored projection or returned an unrequested member.",
       "A protocol decision for the list resource-server reply"
     );
-    return seen.outcome();
+    return seen.sampledOutcome(
+      "RS-30c/required-fields-survive-narrowing",
+      "Record data in a sparse client list compared with the stored fields visible before narrowing"
+    );
   }
 );
 
@@ -414,8 +625,18 @@ const mixedFields: FamilyCase<"resources"> = {
       param.adopt(refusal, response);
       message.adopt(refusal, response);
       const error = errorOf(response);
-      const fieldTokens = String(error.message ?? "").match(/[A-Za-z_][A-Za-z0-9_]*/gu) ?? [];
-      const named = [...new Set(fieldTokens.filter((field) => ["title", "body", "created_at"].includes(field)))];
+      const text = typeof error.message === "string" ? error.message : "";
+      const fieldTokens: readonly string[] = text.match(/[A-Za-z_][A-Za-z0-9_]*/gu) ?? [];
+      const requested = ["title", "body", "created_at"];
+      const declared = family.fixture.streams.find(({ name }) => name === names.primary)?.fields ?? [];
+      const extraNames = declared.filter(
+        (field) =>
+          !requested.includes(field) &&
+          (field.includes("_")
+            ? fieldTokens.includes(field)
+            : ['"', "'", "`"].some((quote) => text.includes(`${quote}${field}${quote}`)))
+      );
+      const named = [...new Set(fieldTokens.filter((field) => requested.includes(field)).concat(extraNames))];
       refusal.expectResponse(
         response,
         matchesResourceError(response, "field_not_granted") && noReturnedRecords(response),
@@ -441,8 +662,14 @@ const mixedFields: FamilyCase<"resources"> = {
           "8.L2223a": refusal.outcome(),
           "4.7-16": refusal.outcome(),
           "4.7-17a": param.outcome(),
-          "4.7-17b": message.outcome(),
-          "RS-31b": message.outcome(),
+          "4.7-17b": message.sampledOutcome(
+            "RS-31a",
+            "An error names the requested ungranted fields without naming another recognizable declared field"
+          ),
+          "RS-31b": message.sampledOutcome(
+            "RS-31a",
+            "An error names the requested ungranted fields without naming another recognizable declared field"
+          ),
         },
       };
     }
@@ -544,6 +771,17 @@ const defaultOrder: FamilyCase<"resources"> = {
         "order=asc reversed the key order.",
         "Ascending order did not follow the expected key order.",
         "A protocol decision for the ascending resource-server reply"
+      );
+      const descending = await direction.get(family, `/streams/${names.primary}/records`, {
+        token: byKey.token,
+        query: { limit: "100", order: "desc" },
+      });
+      direction.expectResponse(
+        descending,
+        descending.status === 200 && order(descending) === keyDesc,
+        "Explicit order=desc used the same key order as the default.",
+        "Explicit order=desc did not follow descending record-key order.",
+        "A protocol response to explicit order=desc"
       );
       const withField = await dated.get(family, `/streams/${names.primary}/records`, {
         token: byDate.token,
@@ -664,15 +902,12 @@ const topLevelFields = defineCase("fields-are-top-level-names-only", ["8.L2223c"
     token,
     query: { fields: "id,title.x" },
   });
-  seen.expectDecision(
-    resourceDecision(
-      response,
-      () => response.status === 400 && errorOf(response).code === "invalid_request",
-      "decoded invalid_request or a decoded list response",
-      decodedListReply(response)
-    ),
+  seen.expectResponse(
+    response,
+    matchesResourceError(response, "invalid_request"),
     "A dotted name in fields was refused as invalid_request.",
-    `A dotted name in fields returned ${response.status}; fields names top-level fields only.`
+    `A dotted name in fields returned HTTP ${response.status} without the required 400 invalid_request.`,
+    "A resource response to the dotted field request"
   );
   return seen.outcome();
 });

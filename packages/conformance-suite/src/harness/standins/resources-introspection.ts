@@ -150,6 +150,21 @@ function capturedContext(answer: Json): NonNullable<ResourceIntrospectionCall["c
   };
 }
 
+type FloorProblem = NonNullable<ResourceIntrospectionCall["floorProblems"]>[number];
+
+function floorProblems(answer: Json): readonly FloorProblem[] {
+  return rows(grantOf(answer)?.streams).flatMap<FloorProblem>((entry) => {
+    const { name, required_fields: fields } = object(entry);
+    if (typeof name !== "string" || !Array.isArray(fields)) {
+      return [];
+    }
+    if (fields.some((field) => typeof field !== "string")) {
+      return [{ stream: name, kind: "non-string" as const }];
+    }
+    return new Set(fields).size < fields.length ? [{ stream: name, kind: "duplicate" as const }] : [];
+  });
+}
+
 function responseShape(
   json: unknown,
   text: string,
@@ -262,6 +277,17 @@ function applyChange(answer: Json, { change, stream }: Change, now: number, unst
       );
     case "floor-absent":
       return withStreams(answer, (streams) => streams.map((entry) => withoutMember(entry, "required_fields")));
+    case "floor-non-string":
+    case "floor-duplicate":
+      return withStreams(answer, (streams) =>
+        streams.map((entry) => {
+          if (stream !== undefined && stream !== entry.name) {
+            return entry;
+          }
+          const fields = rows(entry.required_fields);
+          return { ...entry, required_fields: [...fields, change === "floor-duplicate" ? (fields[0] ?? "id") : 1] };
+        })
+      );
     case "exp-absent":
       return withoutMember(answer, "exp");
     case "exp-soon":
@@ -400,7 +426,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     if (boundary) {
       boundary.authenticated = request.headers.authorization === authorization;
       boundary.matched = token === boundary.token;
-      if (!boundary.authenticated) {
+      if (!boundary.authenticated && options.separated()) {
         send(response, 401, { error: "invalid_client" });
         return;
       }
@@ -454,14 +480,12 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
   }> {
     const { method, headers, target, body } = lookupRequest(token);
     const separate = options.separated();
-    const exchangeId = separate ? randomBytes(8).toString("hex") : "";
+    const exchangeId = randomBytes(8).toString("hex");
     const boundary: { token: string; authenticated?: boolean; matched?: boolean } = { token };
-    if (separate) {
-      boundaries.set(exchangeId, boundary);
-      headers["x-pdpp-fixture-exchange"] = exchangeId;
-      if (options.separatedFault === "authenticate-protected-token") {
-        headers.authorization = `Bearer ${token}`;
-      }
+    boundaries.set(exchangeId, boundary);
+    headers["x-pdpp-fixture-exchange"] = exchangeId;
+    if (separate && options.separatedFault === "authenticate-protected-token") {
+      headers.authorization = `Bearer ${token}`;
     }
     const at = now();
     const { response, text } = await (async () => {
@@ -483,12 +507,10 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     const media = captured["content-type"];
     calls.push({
       at,
-      ...(separate && {
-        authenticated: boundary.authenticated === true,
-        tokenMatched: boundary.matched === true,
-        receivedAt,
-        context: capturedContext(object(json)),
-      }),
+      ...(boundary.authenticated === undefined ? {} : { authenticated: boundary.authenticated }),
+      ...(boundary.matched === undefined ? {} : { tokenMatched: boundary.matched }),
+      ...(json === undefined ? {} : { floorProblems: floorProblems(object(json)) }),
+      ...(separate && { receivedAt, context: capturedContext(object(json)) }),
       inbound,
       // The configured endpoint without its query: a token sent in the query is never recorded.
       request: { method, url: endpoint, headerNames: Object.keys(headers) },

@@ -54,7 +54,7 @@ function hasTypedAttestation(claim: JsonObject): boolean {
 }
 
 /** Core can check the envelope and disclosed pointers independently of a profile's proof format. */
-function evidenceFault(record: JsonObject): string | undefined {
+export function evidenceFault(record: JsonObject): string | undefined {
   const items = record.evidence;
   if (!Array.isArray(items)) {
     return "evidence is not an array";

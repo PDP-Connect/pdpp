@@ -209,20 +209,25 @@ export function input<T>(value: T | undefined | null | false, name: string): T {
   return value;
 }
 
-const successfulReply = (reply: Pick<PdppResponse, "status">) => reply.status >= 200 && reply.status < 300;
+export function decodedStreamListReply(reply: Pick<PdppResponse, "status" | "json">): boolean {
+  const { object: kind, data } = object(reply.json);
+  return reply.status === 200 && kind === "list" && Array.isArray(data);
+}
 
-export const decodedListReply = (reply: Pick<PdppResponse, "status" | "json">) =>
-  successfulReply(reply) && Array.isArray(object(reply.json).data);
+export function decodedListReply(reply: Pick<PdppResponse, "status" | "json">): boolean {
+  const { object: kind, data, has_more: hasMore } = object(reply.json);
+  return reply.status === 200 && kind === "list" && Array.isArray(data) && typeof hasMore === "boolean";
+}
 
 export function decodedRecordReply(reply: Pick<PdppResponse, "status" | "json">, id: string): boolean {
-  const envelope = object(reply.json);
-  const { data } = envelope;
+  const { object: kind, id: actual, data } = object(reply.json);
   return (
-    successfulReply(reply) &&
+    reply.status === 200 &&
+    kind === "record" &&
+    actual === id &&
     typeof data === "object" &&
     data !== null &&
-    !Array.isArray(data) &&
-    (envelope.id === id || object(data).id === id)
+    !Array.isArray(data)
   );
 }
 
@@ -424,6 +429,7 @@ export function joinOutcomes(parts: readonly AssertionOutcome[]): AssertionOutco
   return {
     outcome: "pass",
     evidence: nonEmptyEvidence(parts.flatMap((part) => (part.outcome === "pass" ? part.evidence : []))),
+    ...sampledPass(parts.flatMap((part) => (part.outcome === "pass" ? (part.testedOn ?? []) : []))),
   };
 }
 

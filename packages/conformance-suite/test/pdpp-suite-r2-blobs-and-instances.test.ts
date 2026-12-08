@@ -139,7 +139,7 @@ test("RS-23d fails when the two instances' rows swap handles, and RS-23a still p
         return answer;
       }
       const rows = rowsOf(parsed(answer)).map((row) => ({ ...row }));
-      const twin = rows.findIndex((row, index) => rows.some((other, j) => j > index && other.id === row.id));
+      const twin = rows.findIndex((row, index) => rows.some((candidate, j) => j > index && candidate.id === row.id));
       if (twin < 0) {
         return answer;
       }
@@ -178,7 +178,7 @@ test("8.L2428a fails when an unknown blob_id is refused with a code other than b
         : answer,
   });
   assert.equal(outcomes.get("8.L2428a"), "fail");
-  assert.equal(outcomes.get("8.L2364b"), "pass");
+  assert.equal(outcomes.get("8.L2364b"), "fail");
   assert.equal(outcomes.get("8.L2358a"), "pass");
   assert.equal(outcomes.get("8.L2360a"), "pass");
 });

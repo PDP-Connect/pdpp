@@ -37,7 +37,6 @@ const JUDGED = [
   "8.L2195a",
   "8.10-5",
   "8.10-6",
-  "8.L2195d",
   "8.L2195e",
   "8.L2048a",
   "RS-16b",
@@ -47,7 +46,7 @@ const JUDGED = [
 ] as const;
 
 /** Records the cases cite and leave Not verified, each with a reason in CASE_JUDGEMENTS. */
-const UNJUDGED = ["8.L2184a", "8.10-8", "8.L2195f"] as const;
+const UNJUDGED = ["8.L2184a", "8.10-8", "8.L2195f", "8.L2195d"] as const;
 
 /** A fault whose value another record judges too, so that record fails beside it. */
 const ALSO_FAILS: Readonly<Partial<Record<string, readonly string[]>>> = {
@@ -56,7 +55,7 @@ const ALSO_FAILS: Readonly<Partial<Record<string, readonly string[]>>> = {
   "8.L2185a": ["8.L2193a"],
   "8.10-6": ["8.L2195d"],
   "8.L2195a": ["8.L2195e", "8.L2048a"],
-  "8.L2195e": ["8.L2048a"],
+  "8.L2195e": ["8.L2195a", "8.L2048a"],
   "8.10-5": ["8.L2048a"],
 };
 
@@ -94,6 +93,65 @@ test("a sync page without optional freshness leaves its snapshot unverified", as
   const optional = await outcomes("8.L2197a");
   assert.equal(optional["8.L2197a"], "not-verified");
   assert.equal(optional["8.L2197b"], "not-verified");
+});
+
+test("client stream metadata follows the declared UTC freshness boundary", async () => {
+  const [, granularity] = freshnessCases();
+  assert.ok(granularity);
+  await behind(
+    (peer) => ({
+      edit: (exchange, answer) => {
+        const body = parsed(answer);
+        return exchange.url.pathname.endsWith(`/streams/${peer.fixture.cast.streams.primary}`) &&
+          bearer(exchange) !== peer.ownerToken &&
+          Array.isArray(body.freshness)
+          ? json(answer, {
+              ...body,
+              freshness: body.freshness.map((entry: object) => ({
+                ...entry,
+                last_success_at: "2026-01-01T01:00:00+01:00",
+              })),
+            })
+          : answer;
+      },
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(granularity, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2195a"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.10-6"))?.outcome, "pass");
+    }
+  );
+});
+
+test("owner freshness cannot replace a second authorized handle with an invented handle", async () => {
+  const [instanceCase] = freshnessCases();
+  assert.ok(instanceCase);
+  await behind(
+    (peer) => ({
+      edit: (exchange, answer) => {
+        const body = parsed(answer);
+        return bearer(exchange) === peer.ownerToken && Array.isArray(body.freshness)
+          ? json(answer, {
+              ...body,
+              freshness: [
+                ...body.freshness,
+                { instance_id: peer.fixture.cast.instances.absent, last_success_at: null },
+              ],
+            })
+          : answer;
+      },
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(instanceCase, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2183a"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.10-10"))?.outcome, "pass");
+    }
+  );
+});
+
+test("an elapsed timestamp alone cannot verify most-recent authorized collection", async () => {
+  const seen = await outcomes();
+  assert.equal(seen["8.L2195d"], "not-verified");
 });
 
 test("unchanged authorized freshness remains valid when an extension property changes", async () => {

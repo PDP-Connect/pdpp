@@ -18,6 +18,61 @@ import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { INTROSPECTION_CASES } from "../src/tests/resource-family-introspection.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
 
+test("an issuer-authenticated form POST can return inactive without failing request form", async () => {
+  const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.L1957a"));
+  assert.ok(testCase);
+  const peer = await startResourceStandIn();
+  try {
+    assert.ok(peer.introspection);
+    const facet = peer.introspection;
+    const { grant } = peer;
+    const family: ResourcesFamily = {
+      ...peer,
+      grant: async (selection) => {
+        const issued = await grant(selection);
+        await facet.answer(issued.token, "inactive");
+        return issued;
+      },
+      introspection: {
+        ...facet,
+        calls: () =>
+          facet.calls().map((call) => ({
+            ...call,
+            requestMedia: "application/x-www-form-urlencoded; charset=UTF-8",
+            request: { ...call.request, headerNames: ["content-type"] },
+          })),
+      },
+    };
+    const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.3-1"))?.outcome, "pass");
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L1957a"))?.outcome, "pass");
+  } finally {
+    await peer.close();
+  }
+});
+
+test("header presence alone cannot verify issuer authentication", async () => {
+  const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.L1957a"));
+  assert.ok(testCase);
+  const peer = await startResourceStandIn();
+  try {
+    assert.ok(peer.introspection);
+    const facet = peer.introspection;
+    const family: ResourcesFamily = {
+      ...peer,
+      introspection: {
+        ...facet,
+        calls: () => facet.calls().map(({ authenticated: _auth, ...call }) => call),
+      },
+    };
+    const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.3-1"))?.outcome, "not-verified");
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2006c"))?.outcome, "pass");
+  } finally {
+    await peer.close();
+  }
+});
+
 test("an inactive-token read fails if the resource server returns a bare success", async () => {
   const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.1-4"));
   assert.ok(testCase);
@@ -86,8 +141,8 @@ const ALSO_FAILS: Readonly<Partial<Record<string, readonly string[]>>> = {
   "8.L2016e": ["8.L1961a"],
   // 8.3-14 judges the exact refusal of the two malformed-floor reads.
   "8.L2006c": ["8.L2006b"],
-  "8.L1957b": ["RS-3c", "S10-token-security-4"],
-  "8.L2018a": ["RS-3c", "S10-token-security-4"],
+  "8.L1957b": ["8.L2018a", "RS-3c", "S10-token-security-4"],
+  "8.L2018a": ["8.L1957b", "RS-3c", "S10-token-security-4"],
   "8.3-12": ["8.3-14", "8.L2426a", "RS-30a", "RS-30b"],
   "8.3-13": ["8.3-14", "8.L2426a", "RS-30a", "RS-30b"],
   "8.3-14": ["8.3-15", "8.L2426a", "RS-30a", "RS-30b"],
@@ -191,4 +246,82 @@ test("the assessment plan no longer leaves a judged introspection record as a ga
       );
     }
   }
+});
+
+test("duplicate required fields on an unused stream invalidate the entire grant", async () => {
+  const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.3-12"));
+  assert.ok(testCase);
+  let duplicate = false;
+  await behind(
+    {
+      edit: (_exchange, answer) => {
+        if (!duplicate || answer.status !== 403) {
+          return answer;
+        }
+        duplicate = false;
+        return json({ ...answer, status: 200 }, { object: "list", has_more: false, data: [] });
+      },
+    },
+    async (family) => {
+      const facet = family.introspection;
+      assert.ok(facet);
+      const instrumented: ResourcesFamily = {
+        ...family,
+        introspection: {
+          ...facet,
+          async answer(token, change, stream) {
+            await facet.answer(token, change, stream);
+            duplicate = String(change) === "floor-duplicate" && stream === family.fixture.cast.streams.related;
+          },
+        },
+      };
+      const results = await runFamilyAssertions(testCase, { families: { resources: instrumented } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.3-12"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.3-13"))?.outcome, "pass");
+    }
+  );
+});
+
+test("an inactive-token 401 needs the invalid_token Bearer challenge", async () => {
+  const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.1-4"));
+  assert.ok(testCase);
+  await behind(
+    {
+      edit: (_exchange, answer) => {
+        if (answer.status !== 401) {
+          return answer;
+        }
+        const { "www-authenticate": _challenge, ...headers } = answer.headers;
+        return { ...answer, headers };
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.1-4"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L1959a"))?.outcome, "pass");
+    }
+  );
+});
+
+test("a cache replay without a deciding resource response cannot pass the cache bounds", async () => {
+  const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.L1957b"));
+  assert.ok(testCase);
+  const seen = new Set<string>();
+  await behind(
+    {
+      edit: ({ headers }, answer) => {
+        const bearer = headers.authorization ?? "";
+        if (seen.has(bearer)) {
+          return { ...answer, status: 500, body: "{}" };
+        }
+        seen.add(bearer);
+        return answer;
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L1957b"))?.outcome, "not-verified");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2018a"))?.outcome, "not-verified");
+    }
+  );
 });

@@ -22,6 +22,7 @@ import {
   dataOf,
   decodedListReply,
   decodedRecordReply,
+  decodedStreamListReply,
   defineCase,
   errorOf,
   grantOf,
@@ -648,7 +649,13 @@ const unknownParameters = defineCase(
       );
     }
     const viewOutcome = viewProbe.outcome();
-    const whole = joinOutcomes([parameters.outcome(), expandProbe.outcome(), expandLimitProbe.outcome(), viewOutcome]);
+    const caseId = "RS-10/unknown-parameters-and-shapes-rejected";
+    const whole = joinOutcomes([
+      parameters.sampledOutcome(caseId, "A client list with an unknown query parameter"),
+      expandProbe.sampledOutcome(caseId, "A client list requesting expand[]"),
+      expandLimitProbe.sampledOutcome(caseId, "A client list specifying expand_limit[relation]"),
+      viewProbe.sampledOutcome(caseId, "A client list naming a view"),
+    ]);
     // 8.L2222a is left out of the outcomes when the view is refused (it stays Not verified, with its reason in
     // case-judgements.ts); an accepted view is a failure of it.
     return {
@@ -683,10 +690,57 @@ function containsRecordEnvelope(value: unknown): boolean {
 const refusalWithoutRecord = (reply: PdppResponse) =>
   reply.status >= 400 && reply.status < 500 && !containsRecordEnvelope(reply.json);
 
+async function observeCrossContractTokens(
+  family: ResourcesFamily,
+  path: string,
+  token: string,
+  firstPage: PdppResponse,
+  alternate: string | undefined
+): Promise<AssertionOutcome> {
+  if (alternate === undefined) {
+    return {
+      outcome: "not-verified",
+      missingInput: "Observation of 8.17-18: a second supported HTTP contract on the same resource",
+    };
+  }
+  const seen = new Observation("Core 0.1 continuation values replayed under another supported contract", true);
+  const session = await seen.get(family, path, {
+    token,
+    observeVersion: true,
+    headers: { "PDPP-Version": "0.1" },
+    query: { changes_since: "beginning", limit: "100" },
+  });
+  const probes = [
+    ["cursor", decodedListReply(firstPage) ? object(firstPage.json).next_cursor : undefined, "1"],
+    ["changes_since", decodedListReply(session) ? object(session.json).next_changes_since : undefined, "100"],
+  ] as const;
+  for (const [parameter, value, limit] of probes) {
+    if (typeof value !== "string" || value.length === 0) {
+      seen.unresolved(`A Core 0.1 ${parameter} received under this grant`);
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: Evidence order follows the two replay legs.
+    const reply = await seen.get(family, path, {
+      token,
+      observeVersion: true,
+      headers: { "PDPP-Version": alternate },
+      query: { [parameter]: value, limit },
+    });
+    seen.expectResponse(
+      reply,
+      matchesResourceError(reply, "invalid_cursor") && reply.headers.get("pdpp-version") === alternate,
+      `The other HTTP contract refused the Core 0.1 ${parameter} as invalid_cursor.`,
+      `Reusing the Core 0.1 ${parameter} did not return invalid_cursor under the other contract.`,
+      `A deciding reply to the cross-contract ${parameter} request`
+    );
+  }
+  return seen.outcome();
+}
+
 // PDPP-Version selection. One scripted exchange per refusal class: the absent header, the exact identifier,
 // the unsupported aliases, the malformed values, and the refused reply's disclosure. Each class is its own
 // observation, so a record it decides fails only when that class is wrong.
-function selectedAlternate(response: PdppResponse, alias: string): boolean {
+function servedExactAlternate(response: PdppResponse, alias: string): boolean {
   const body = object(response.json);
   return (
     response.headers.get("pdpp-version") === alias &&
@@ -711,7 +765,9 @@ const versioning = defineCase(
     "8.L2442e",
     "8.L2498c",
     "8.L2484c",
+    "8.17-18",
   ],
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Arrange and capture each independent version duty before combining its result.
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const { token } = await grantOf(family, [
@@ -750,6 +806,7 @@ const versioning = defineCase(
     const aliasParam = new Observation("PDPP-Version aliases refused with param PDPP-Version", true);
     const aliasFallback = new Observation("PDPP-Version aliases served without a selected contract", true);
     const aliasDisclosure = new Observation("Refused PDPP-Version reply carries no record data", true);
+    let selectedAlternate: string | undefined;
     for (const alias of ["0.1.0", "v0.1", "2026-04-06"]) {
       // biome-ignore lint/performance/noAwaitInLoops: each alias is one exchange, made in the probe order.
       const response = await aliasCode.get(family, path, {
@@ -767,7 +824,7 @@ const versioning = defineCase(
       }
       const error = errorOf(response);
       const selected = response.headers.get("pdpp-version");
-      const exactAlternate = selectedAlternate(response, alias);
+      const exactAlternate = servedExactAlternate(response, alias);
       alternate.adopt(aliasCode, response);
       alternate.expectResponse(
         response,
@@ -785,6 +842,9 @@ const versioning = defineCase(
         "A protocol decision for the alternate HTTP contract identifier"
       );
       if (exactAlternate) {
+        if (decodedListReply(response)) {
+          selectedAlternate ??= alias;
+        }
         continue;
       }
       aliasCode.expectResponse(
@@ -871,6 +931,8 @@ const versioning = defineCase(
       "The protected resource metadata document"
     );
 
+    const binding = await observeCrossContractTokens(family, path, token, exact, selectedAlternate);
+    const caseId = "RS-11a/version-selection-and-rejection";
     const absentOutcome = absentSeen.outcome();
     const exactOutcome = exactSeen.outcome();
     const aliasOutcomes = joinOutcomes([aliasCode.outcome(), aliasParam.outcome(), aliasFallback.outcome()]);
@@ -887,17 +949,19 @@ const versioning = defineCase(
           disclosure,
           main.outcome(),
           metadataVersion.outcome(),
+          ...(selectedAlternate === undefined ? [] : [binding]),
         ]),
         "8.L2047a": metadataVersion.outcome(),
         "8.L2482a": absentOutcome,
         "8.L2482c": joinOutcomes([exactOutcome, alternate.outcome()]),
         "8.L2482e": identity.outcome(),
-        "8.L2417a": aliasCode.outcome(),
+        "8.L2417a": aliasCode.sampledOutcome(caseId, "Refusals of unsupported HTTP contract identifiers"),
         "8.L2417b": aliasParam.outcome(),
         "8.L2417c": aliasFallback.outcome(),
-        "8.L2442e": malformedOutcome,
+        "8.L2442e": malformedSeen.sampledOutcome(caseId, "A quoted, empty, and comma-separated HTTP version value"),
         "8.L2498c": identity.outcome(),
         "8.L2484c": disclosure,
+        "8.17-18": binding,
       },
     };
   }
@@ -910,6 +974,7 @@ const clientMetadata = defineCase(
     const { instances, streams: names } = family.fixture.cast;
     const seen = new Observation("Stream metadata read with a client token", true);
     const facts = new Observation("Client stream metadata held against the grant's frozen sort field", true);
+    const freshness = new Observation("Freshness in client stream metadata", true);
     const sorted = await grantOf(family, [
       { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
     ]);
@@ -938,6 +1003,21 @@ const clientMetadata = defineCase(
         `The client stream metadata ${label} was an unexpected decoded projection (HTTP ${response.status}); it must carry only granted fields and frozen facts.`,
         "A protocol decision for the response resource-server reply"
       );
+      freshness.adopt(seen, response);
+      const entries = rows(body.freshness).map(object);
+      const scoped =
+        body.freshness === undefined ||
+        (Array.isArray(body.freshness) &&
+          entries.length === 1 &&
+          entries.every(({ instance_id: id }) => id === instances.first) &&
+          entries.every((entry) => !Object.hasOwn(entry, "last_failure_at")));
+      freshness.expectResponse(
+        response,
+        response.status === 200 && scoped,
+        "The client metadata omitted freshness or kept it within its authorized instance.",
+        "The freshness in client metadata did not match the granted instance or carried a failure timestamp.",
+        "A client metadata reply for the freshness observation"
+      );
       const issued = object(grant.issuedGrant);
       const grantedStream = rows(issued.streams)
         .map(object)
@@ -961,12 +1041,12 @@ const clientMetadata = defineCase(
     const frozen = facts.outcome();
     return {
       byRecord: {
-        "RS-15a": joinOutcomes([projection, frozen]),
+        "RS-15a": joinOutcomes([projection, frozen, freshness.outcome()]),
         "8.L2110a": projection,
         "8.L2110b": joinOutcomes([projection, frozen]),
         "8.L2110c": projection,
         "8.L2110d": projection,
-        "8.L2110f": projection,
+        "8.L2110f": joinOutcomes([projection, freshness.outcome()]),
       },
     };
   }
@@ -981,8 +1061,8 @@ const ownerMetadata = defineCase(
     const seen = new Observation("Stream metadata read with the owner token", true);
     const owner = input(family.ownerToken, "Owner token for the store");
     const declared = input(
-      family.fixture.streams.find(({ name }) => name === names.primary)?.fields,
-      "The declared fields of the primary stream"
+      family.fixture.streams.find(({ name }) => name === names.primary),
+      "The independently arranged declaration of the primary stream"
     );
     const response = await seen.get(family, `/streams/${names.primary}`, { token: owner });
     const body = object(response.json);
@@ -990,7 +1070,9 @@ const ownerMetadata = defineCase(
       response,
       response.status === 200 &&
         body.object === "stream_metadata" &&
-        sameSet(keys(object(body.schema).properties), declared) &&
+        body.name === declared.name &&
+        sameSet(keys(object(body.schema).properties), declared.fields) &&
+        sameSet(rows(object(body.schema).required).map(String), declared.requiredFields) &&
         typeof body.query === "object" &&
         body.query !== null &&
         Array.isArray(body.views) &&
@@ -1039,6 +1121,28 @@ export function protectedResourceMetadataUrl(resourceId: string): string {
   return new URL(`/.well-known/oauth-protected-resource${path}${resource.search}`, resource.origin).href;
 }
 
+function hasCoreMetadataValues(document: Readonly<Record<string, unknown>>, resource: string): boolean {
+  const {
+    pdpp_core_query_base: base,
+    pdpp_token_kinds_supported: kinds,
+    pdpp_freshness_granularity_seconds: granularity,
+  } = document;
+  const url = typeof base === "string" && base.trim() ? URL.parse(base, resource) : null;
+  return (
+    document.resource === resource &&
+    url !== null &&
+    ["http:", "https:"].includes(url.protocol) &&
+    Array.isArray(kinds) &&
+    kinds.length > 0 &&
+    kinds.every((kind) => typeof kind === "string" && kind.trim().length > 0) &&
+    new Set(kinds).size === kinds.length &&
+    typeof document.pdpp_self_export_supported === "boolean" &&
+    document.pdpp_provider_connect_version === "0.1" &&
+    (granularity === undefined ||
+      (typeof granularity === "number" && Number.isInteger(granularity) && granularity >= 3600))
+  );
+}
+
 function expectCoreChallenge(
   observation: Observation,
   response: PdppResponse,
@@ -1076,19 +1180,11 @@ const protectedMetadata = defineCase(
     const metadataBody = object(metadata.json);
     const challenged = await unauthenticated.raw(family, family.protectedUrl, { headers: { "PDPP-Version": "0.1" } });
     const challengeText = challenged.headers.get("www-authenticate") ?? "";
-    const required = [
-      "pdpp_core_query_base",
-      "pdpp_token_kinds_supported",
-      "pdpp_self_export_supported",
-      "pdpp_provider_connect_version",
-    ];
     document.expectResponse(
       metadata,
-      metadata.status === 200 &&
-        metadataBody.resource === family.resource &&
-        required.every((key) => Object.hasOwn(metadataBody, key)),
-      "Metadata carried resource and the four required members.",
-      "Metadata omitted resource or a required pdpp_ member.",
+      metadata.status === 200 && hasCoreMetadataValues(metadataBody, family.resource),
+      "Metadata carried the resource identifier and valid values for the Core members.",
+      "Metadata omitted a required Core member or supplied an invalid value.",
       "A protocol decision for the metadata resource-server reply"
     );
     identity.adopt(document, metadata);
@@ -1131,7 +1227,7 @@ const protectedMetadata = defineCase(
     const challengeOutcome = joinOutcomes([scheme.outcome(), pointer.outcome()]);
     return {
       byRecord: {
-        "RS-16a": joinOutcomes([document.outcome(), challengeOutcome]),
+        "RS-16a": joinOutcomes([document.outcome(), challengeOutcome, rejected.outcome()]),
         "RS-16c": challengeOutcome,
         "8.L2036a": scheme.outcome(),
         "8.L2036b": rejected.outcome(),
@@ -1152,6 +1248,34 @@ function metadataQueryBase(value: unknown, resource: string): string | undefined
     return undefined;
   }
   return base.href.endsWith("/") ? base.href.slice(0, -1) : base.href;
+}
+
+function observeIssuerInventory(family: ResourcesFamily, source: Observation, metadata: PdppResponse) {
+  const issuer = new Observation("Authorization servers named in RFC 9728 metadata", true);
+  issuer.adopt(source, metadata);
+  const inventory = family.authorizationServerInventory;
+  const advertisedIssuers = object(metadata.json).authorization_servers;
+  const namesIssuers =
+    Array.isArray(advertisedIssuers) &&
+    advertisedIssuers.length > 0 &&
+    advertisedIssuers.every((entry) => {
+      const issuerUrl = typeof entry === "string" ? URL.parse(entry) : null;
+      return issuerUrl !== null && ["http:", "https:"].includes(issuerUrl.protocol) && !issuerUrl.hash;
+    }) &&
+    new Set(advertisedIssuers).size === advertisedIssuers.length;
+  if (inventory === undefined && advertisedIssuers === undefined) {
+    issuer.unresolved("Independent evidence that the resource's authorization server set is enumerable or dynamic");
+  } else {
+    issuer.expect(
+      inventory === "not-enumerable"
+        ? advertisedIssuers === undefined
+        : namesIssuers && (inventory === undefined || sameSet(advertisedIssuers, inventory)),
+      "Issuer discovery followed the observed issuer inventory.",
+      "Issuer discovery did not match the configured enumeration or omitted a required issuer.",
+      [metadata]
+    );
+  }
+  return issuer;
 }
 
 const metadataMembers = defineCase(
@@ -1185,8 +1309,13 @@ const metadataMembers = defineCase(
     }
 
     if (!decoded) {
-      const decision = resourceDecision(metadata, () => false, "decoded protected-resource metadata");
-      seen.expectDecision(decision, "Decoded metadata.", "A decoded refusal rejected the metadata request.");
+      seen.expectResponse(
+        metadata,
+        false,
+        "",
+        "Protected-resource discovery returned a response without a metadata document.",
+        "A protected-resource metadata reply"
+      );
       return {
         byRecord: {
           "RS-16a": seen.outcome(),
@@ -1202,15 +1331,7 @@ const metadataMembers = defineCase(
       };
     }
 
-    const issuer = new Observation("Authorization servers named in RFC 9728 metadata", true);
-    issuer.adopt(seen, metadata);
-    issuer.expect(
-      rows(document.authorization_servers).length > 0 &&
-        rows(document.authorization_servers).every((entry) => typeof entry === "string"),
-      "Metadata named the authorization servers.",
-      "Metadata omitted authorization_servers although the issuer set is enumerable.",
-      [metadata]
-    );
+    const issuerOutcome = observeIssuerInventory(family, seen, metadata).outcome();
     baseSeen.adopt(seen, metadata);
     baseSeen.expect(
       queryBase !== undefined,
@@ -1229,16 +1350,17 @@ const metadataMembers = defineCase(
     } else if (listingInput !== undefined) {
       baseSeen.unresolved(listingInput);
     }
+    const attachesFreshness =
+      listing !== undefined &&
+      dataOf(listing).some((row) => row.name === names.primary && Object.hasOwn(row, "freshness"));
     seen.expect(
-      Array.isArray(document.pdpp_token_kinds_supported) &&
-        typeof document.pdpp_self_export_supported === "boolean" &&
-        typeof document.pdpp_provider_connect_version === "string",
-      "The other required metadata members have their documented types.",
-      "Another required pdpp_ member was missing or had the wrong type.",
+      hasCoreMetadataValues(document, family.resource) &&
+        (!attachesFreshness || document.pdpp_freshness_granularity_seconds !== undefined),
+      "The required metadata values matched Core and any observed freshness had a declared granularity.",
+      "A required metadata value was invalid, or observed freshness had no declared granularity.",
       [metadata]
     );
     const baseOutcome = baseSeen.outcome();
-    const issuerOutcome = issuer.outcome();
     return {
       byRecord: {
         "RS-16a": joinOutcomes([seen.outcome(), baseOutcome, issuerOutcome]),
@@ -1325,8 +1447,15 @@ const metadataTruth = defineCase(
       typeof metadata.json === "object" &&
       !Array.isArray(metadata.json);
     if (!decoded) {
-      kinds.unresolved("decoded protected-resource metadata");
-      selfExport.unresolved("decoded protected-resource metadata");
+      for (const observer of [kinds, selfExport]) {
+        observer.expectResponse(
+          metadata,
+          false,
+          "",
+          "Protected-resource discovery returned no metadata document.",
+          "A protected-resource metadata reply"
+        );
+      }
       return { byRecord: { "8.L2045a": kinds.outcome(), "8.L2046a": selfExport.outcome() } };
     }
     const document = object(metadata.json);
@@ -1334,7 +1463,8 @@ const metadataTruth = defineCase(
     kinds.expect(
       Array.isArray(document.pdpp_token_kinds_supported) &&
         listed.length > 0 &&
-        listed.every((kind) => typeof kind === "string"),
+        listed.every((kind) => typeof kind === "string" && kind.trim().length > 0) &&
+        new Set(listed).size === listed.length,
       "pdpp_token_kinds_supported is a non-empty list of kind names.",
       "pdpp_token_kinds_supported is not a non-empty list of kind names.",
       [metadata]
@@ -1380,15 +1510,10 @@ const metadataTruth = defineCase(
         [metadata, owner]
       );
     } else if (isAuthorizationRefusal(owner)) {
-      selfExport.expect(
-        flag === false,
-        `The owner-token read was refused (HTTP ${owner.status}), and self-export is not declared.`,
-        `The owner-token read was refused (HTTP ${owner.status}), but pdpp_self_export_supported is true.`,
-        [metadata, owner]
-      );
+      selfExport.unresolved("An owner bearer independently authorized for this stream and read operation");
       // Self-export is optional, so use the owner-scoped stream listing as a separate witness.
       const ownerListing = await kinds.get(family, "/streams", { token: ownerToken });
-      if (decodedListReply(ownerListing)) {
+      if (decodedStreamListReply(ownerListing)) {
         expectAdvertisedKind(kinds, listed, "owner", ownerListing);
       } else {
         kinds.unresolved("A recognized owner token on an owner-scoped route");
@@ -1414,7 +1539,7 @@ async function compareStreamCounts(
   });
   const streamItems = dataOf(listing);
   const names = streamItems.map((row) => row.name).filter((name) => typeof name === "string");
-  const listDecoded = decodedListReply(listing);
+  const listDecoded = decodedStreamListReply(listing);
   seen.expectDecision(
     resourceDecision(
       listing,
