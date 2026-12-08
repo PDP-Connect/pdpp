@@ -235,6 +235,8 @@ export interface AssessmentCounts {
   readonly otherParty: number;
   readonly outOfScope: number;
   readonly pass: number;
+  /** Scoped passes among required records, which qualify the subject verdict. */
+  readonly requiredScopedPass: number;
   readonly scopedPass: number;
 }
 
@@ -528,6 +530,7 @@ export function countRecords(
     outOfScope: outOfScope.length,
     pass: count("pass") - scopedPass,
     scopedPass,
+    requiredScopedPass: records.filter((entry) => isRequiredLevel(entry.record.level) && isScopedPass(entry)).length,
     fail: count("fail"),
     notApplicable: count("not-applicable"),
     notTested: count("not-tested"),

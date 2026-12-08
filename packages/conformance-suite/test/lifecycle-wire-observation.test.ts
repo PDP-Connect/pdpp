@@ -1528,3 +1528,21 @@ it("fails each case when the operator's own records show the departure the case 
     assert.equal(results[caseId]?.outcome, "fail", `${caseId}: ${results[caseId]?.detail}`);
   }
 });
+
+it("rejects a synthetic trace that claims a live source", async () => {
+  const trace = {
+    ...fixtureTrace(),
+    provenance: { captureId: "fixture", origin: "synthetic-fixture" as const, source: "live" as const },
+  };
+  const result = evaluateWire(trace, EXPECTED, "dpop-binding");
+  assert.ok(result.problems.some((problem) => problem.includes("synthetic fixture cannot have a live source")));
+  await withMetadata(async (metadataUrl, origin) => {
+    const scenario = LIFECYCLE_WIRE_OBSERVATION_CASES.find(({ caseId }) =>
+      caseId.startsWith("CL-21/observed-client-names")
+    );
+    assert.ok(scenario);
+    const target = targetFor(() => trace, metadataUrl, origin);
+    const observed = await runCase(scenario, makeContext(target, []));
+    assert.equal(observed.observation?.wireTraceSource, "seeded");
+  });
+});

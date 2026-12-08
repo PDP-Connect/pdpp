@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
 import { renderAssessmentText } from "../src/report/assessment-text.ts";
+import { assessmentView } from "../src/report/assessment-view.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionEvidence, AssertionResult } from "../src/report/result.ts";
 import type { RequirementRecord } from "../src/requirements/catalog.ts";
@@ -480,4 +481,15 @@ test("a mismatched UU statement explains its affected rows and preserves a direc
   );
   const failed = assessPlan({ subject, plan, results: [fail(result.caseId)] });
   assert.equal(failed.records.find((entry) => entry.record.id === "CL-25b")?.outcome, "fail");
+});
+
+test("an all-scoped required verdict names the subject and the remaining duty", () => {
+  const report = assess("CL-25b", UU_API_DECLARATIONS, [pass("case-CL-25b")]);
+  const view = assessmentView(report);
+  assert.equal(report.exitCode, 0);
+  assert.equal(view.requiredScopedPass, 1);
+  assert.equal(JSON.parse(JSON.stringify(report)).counts.requiredScopedPass, 1);
+  assert.ok(
+    view.verdict.includes("1 of those passes cover only hosted service's part, and the app owns the rest of each duty")
+  );
 });
