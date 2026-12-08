@@ -227,6 +227,10 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "the same upgrade state as S10-token-security-21a, reached only when the covered bearer is presented for renewal; no pre-upgrade family exists to present",
   },
   "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed": ALL,
+  "AS-10/token-family-first-single-use-window": {
+    "7.L1483-1":
+      "the Core duty says the first single_use token's expiration SHOULD be short but gives no numeric bound, so the suite has no threshold to judge the observed lifetime against; the lifetime is measured by this case and the duty is left to the owner's review",
+  },
   "S10-token-security-12/token-family-code-replay-refused": {
     "AS-19a":
       "atomic consumption is decided only under two simultaneous redemptions of one code; this case redeems the code once and then again in sequence, and the stand-in's single synchronous step cannot show the difference, so the atomic part is not observed (the sequential refusal is judged by AS-19b and S10-token-security-12)",
@@ -250,6 +254,8 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "RS-18a/blob-served-only-through-a-readable-reference",
   // One refresh exchange decides rotation, family linkage, successor activity and the refresh-issued lifetime as separate observations.
   "AS-20/token-family-no-single-use-refresh-token",
+  // One single-use exchange decides the first token's window (AS-10) and its positive introspection's exp (8.L2000a) as separate observations.
+  "AS-10/token-family-first-single-use-window",
   // One expiry exchange decides the continuous token's finite expiration and the agreement of expires_in with exp as separate observations.
   "AS-35/token-family-continuous-token-finite-expiration",
 ]);

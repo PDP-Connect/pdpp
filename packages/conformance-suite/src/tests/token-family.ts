@@ -539,8 +539,12 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
   );
 });
 
+/** The single-use window decision. `expiry` receives the 8.L2000a observation from the positive introspection. */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep the ordered clock, token and replay observations together so their precedence stays visible.
-const singleUseWindow = defineCase("AS-10", "token-family-first-single-use-window", async (family) => {
+async function singleUseWindowDecision(
+  family: CapturingTokenFamily,
+  expiry: { exp?: AssertionOutcome }
+): Promise<AssertionOutcome> {
   const advance = input(family.controls?.advanceTo, "Controlled clock for the single-use read window");
   input(family.approve, "Owner approval control that sets a grant expiry");
   const expiresAt = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
@@ -552,6 +556,12 @@ const singleUseWindow = defineCase("AS-10", "token-family-first-single-use-windo
   if (status.active !== true) {
     return unresolved("Initial single-use token introspection", "A decoded active status with the token expiry");
   }
+  expiry.exp = observed(
+    "Positive introspection response for the first single-use token",
+    typeof status.body.exp === "number" && Number.isSafeInteger(status.body.exp),
+    "The positive response for the single-use token carried its expiration.",
+    "The positive response for the single-use token omitted exp."
+  );
   const opened = epoch(granted.grant.issued_at);
   const grantExpiry = epoch(granted.grant.expires_at);
   input(Number.isFinite(grantExpiry), "Issued single-use grant expiry");
@@ -637,8 +647,33 @@ const singleUseWindow = defineCase("AS-10", "token-family-first-single-use-windo
     "Single-use grant consumption",
     "An issuance decision independently bound to the consumed grant, plus atomic first-token consumption and refresh-family behavior"
   );
-});
+}
 
+const singleUseWindow = defineCase(
+  "AS-10",
+  "token-family-first-single-use-window",
+  async (family) => {
+    const expiry: { exp?: AssertionOutcome } = {};
+    const decision = await singleUseWindowDecision(family, expiry);
+    const { capture } = family;
+    return {
+      byRecord: {
+        "AS-10": capture.attach(decision, "case", PASS_ROUTES["AS-10"]),
+        "8.L2000a": capture.attach(
+          expiry.exp ??
+            unresolved(
+              "Positive introspection response for the first single-use token",
+              "A decoded positive introspection response"
+            ),
+          "case",
+          ["Token introspection"]
+        ),
+      },
+    };
+  },
+  ["8.L2000a", "7.L1483-1"],
+  "per-record"
+);
 const NO_STORE_REPLY = /\bno-store\b/iu;
 
 const noStoreReply = (headers: Headers) =>
