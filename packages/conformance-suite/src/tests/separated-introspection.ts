@@ -6,7 +6,7 @@ import { unavailableHook } from "../harness/adapter.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { capturedExchanges } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, topologyGate, unverified } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type {
   FrozenReadEvidence,
   IntrospectedIssuance,
@@ -18,6 +18,9 @@ import type {
 } from "../harness/separated-introspection.ts";
 import { INTROSPECTION_TIME_VECTORS } from "../harness/separated-introspection.ts";
 import type { CaseScope } from "../report/result.ts";
+import { topologyDecision } from "../requirements/applicability.ts";
+import type { CoreCondition } from "../requirements/catalog.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import { normalizeGrant } from "./authorization-server.ts";
 import { object, rows } from "./record-wire.ts";
 
@@ -25,11 +28,42 @@ type Json = Record<string, unknown>;
 const DATA_ACCESS = "https://pdpp.dev/data-access";
 const MISSING_FIXTURE = "Requires actual ordinary AS/RS captures from separatedIntrospectionFixture.";
 
+/**
+ * The separated-deployment gate, citing the Core condition the record it decides states. A co-located target with
+ * topology evidence is Not applicable under that condition; a record whose own condition differs from `cite` is not
+ * excused by it.
+ */
+function separatedGate(adapter: Parameters<typeof topologyDecision>[1], cite?: CoreCondition): CaseVerdict | undefined {
+  const decision = topologyDecision("separated-deployment", adapter, cite);
+  switch (decision.outcome) {
+    case "applies":
+      return;
+    case "not-applicable":
+      return {
+        outcome: "not-applicable",
+        detail: `Core line ${decision.condition.coreLine}: ${decision.condition.condition}. Not applicable on this evidence.`,
+        applicability: { condition: decision.condition, evidence: decision.evidence },
+      };
+    default:
+      return { outcome: "not-verified", detail: `Missing input: ${decision.missingInput}`, cause: "target" };
+  }
+}
+
+/** The Core condition 8.3-10 states for the separated RS: a co-located deployment's evidence shows it false. */
+const separatedFloorCondition = (): CoreCondition => {
+  const { trigger } = requirementRecord("8.3-10");
+  if (trigger.kind !== "core-condition") {
+    throw new Error("8.3-10 has no Core condition.");
+  }
+  return { coreLine: trigger.coreLine, condition: trigger.condition };
+};
+
 function separatedCase(
   scope: CaseScope,
   slug: string,
   assertion: string,
-  check: (fixture: SeparatedIntrospectionFixture) => CaseVerdict
+  check: (fixture: SeparatedIntrospectionFixture) => CaseVerdict,
+  cite?: CoreCondition
 ): ConformanceCase {
   const id = scope.requirementId ?? scope.clauseId;
   return {
@@ -38,7 +72,7 @@ function separatedCase(
     assertion,
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
-      const gate = topologyGate(adapter, "separated-deployment");
+      const gate = separatedGate(adapter, cite);
       if (gate) {
         return gate;
       }
@@ -333,14 +367,21 @@ function capturedRead(
   scope: CaseScope,
   slug: string,
   assertion: string,
-  check: (evidence: FrozenReadEvidence, stream: Json) => CaseVerdict
+  check: (evidence: FrozenReadEvidence, stream: Json) => CaseVerdict,
+  cite?: CoreCondition
 ): ConformanceCase {
-  return separatedCase(scope, slug, assertion, ({ frozenRead }) => {
-    const stream = frozenRead && controlRow(frozenRead);
-    return frozenRead && stream
-      ? check(frozenRead, stream)
-      : unverified("Requires a successful bounded synthetic read control with authenticated AS context.");
-  });
+  return separatedCase(
+    scope,
+    slug,
+    assertion,
+    ({ frozenRead }) => {
+      const stream = frozenRead && controlRow(frozenRead);
+      return frozenRead && stream
+        ? check(frozenRead, stream)
+        : unverified("Requires a successful bounded synthetic read control with authenticated AS context.");
+    },
+    cite
+  );
 }
 
 function frozenProjection(evidence: FrozenReadEvidence, stream: Json): CaseVerdict {
@@ -652,7 +693,8 @@ export const SEPARATED_INTROSPECTION_CASES = [
     { requirementId: "RS-30" },
     "separated-sparse-read-follows-frozen-introspected-floor",
     "Sparse list reads still follow the original required-field floor after an independently observed current declaration change.",
-    frozenProjection
+    frozenProjection,
+    separatedFloorCondition()
   ),
   capturedRead(
     { requirementId: "RS-30" },

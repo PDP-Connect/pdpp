@@ -147,7 +147,8 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "8.L1998a": ["8.L1998a", "AS-9"],
   "8.L2001a": ["8.L2001a", "AS-9", "AS-32"],
   "8.L2028a": ["8.L2028a", "AS-9", "AS-32"],
-  "AS-18b": ["AS-18b"],
+  // Core 2014 repeats Core 2534: the one client-channel observation judges both records.
+  "AS-18b": ["AS-18b", "8.3-18"],
   // Introspection that reports a revoked self-contained token active breaks every case that revokes and then introspects.
   "S10-token-security-3": [
     "AS-8",

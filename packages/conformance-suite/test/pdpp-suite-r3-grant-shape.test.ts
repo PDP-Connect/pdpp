@@ -78,7 +78,7 @@ test("the plan counts each closed record as decided by a case, not as a suite ga
 });
 
 test("each closed record passes on the conforming stand-in, or is not applicable on the grant it issued", async () => {
-  const expected: Record<string, "pass" | "not-applicable"> = {
+  const expected: Record<string, "pass" | "not-applicable" | "not-verified"> = {
     "7-1375-5": "pass",
     "7-1376-4": "pass",
     "7-1383-5": "pass",
@@ -86,7 +86,8 @@ test("each closed record passes on the conforming stand-in, or is not applicable
     "7-1389-5": "not-applicable",
     "7-1391-6": "not-applicable",
     "7-1403-4": "pass",
-    "7-1403-5": "pass",
+    // Core 1403 says resources appear only with exactly one handle; the fixture never requests several, so a pass would be vacuous.
+    "7-1403-5": "not-verified",
   };
   const outcomes = await Promise.all(
     CLOSED.map(({ record, case: caseId }) => outcomeOf(caseId, record, createAuthorizationStandIn()))
@@ -199,6 +200,8 @@ const GRANT_FAULTS: readonly {
 for (const fault of GRANT_FAULTS) {
   test(`${fault.fails} fails for ${fault.label}, and ${fault.neighbour} still passes`, async () => {
     assert.equal(await outcomeOf(fault.caseId, fault.fails, grantRewrite(fault.change)), "fail");
-    assert.equal(await outcomeOf(fault.neighbourCase, fault.neighbour, grantRewrite(fault.change)), "pass");
+    // 7-1403-5's only-when clause is never triggered by the fixture, so unfaulted it is Not verified, not a pass.
+    const untouched = fault.neighbour === "7-1403-5" ? "not-verified" : "pass";
+    assert.equal(await outcomeOf(fault.neighbourCase, fault.neighbour, grantRewrite(fault.change)), untouched);
   });
 }

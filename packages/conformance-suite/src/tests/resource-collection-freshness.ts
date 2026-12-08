@@ -175,18 +175,21 @@ const intervals = defineCase("client-freshness-opens-only-at-the-declared-bounda
   const { family, timeline, close } = await openTimeline(target);
   try {
     const { streams, instances } = family.fixture.cast;
-    const { token } = await grantOf(family, [
+    const grant = await grantOf(family, [
       { name: streams.primary, instanceIds: [instances.first], fields: ["id", "title"] },
     ]);
+    const { token } = grant;
+    // A client's freshness entry names the handle its grant serves (Core 1429), which a pairwise server gives apart.
+    const handle = servedHandle(grant, instances.first);
     const seen = new Observation("Client freshness around the end of a controlled collection interval", true);
     const { reply: metadata, value } = await granularity(seen, family);
     const options = { stream: streams.primary, token };
     const baseline = await readAt(seen, family, timeline, timeline.now(), options);
-    if (!(baseline && entryOn(baseline, instances.first))) {
+    if (!(baseline && entryOn(baseline, handle))) {
       return seen.unobservable("A client record page that attaches freshness in the controlled collection fixture");
     }
     // Without a null baseline the later null would not show the interval rule: an earlier success could exist.
-    if (entryOn(baseline, instances.first)?.last_success_at !== null) {
+    if (entryOn(baseline, handle)?.last_success_at !== null) {
       return seen.unobservable(
         "A controlled collection fixture with no earlier success: client freshness of the instance is null before the timed operations"
       );
@@ -216,8 +219,8 @@ const intervals = defineCase("client-freshness-opens-only-at-the-declared-bounda
     }
     const open = await readAt(seen, family, timeline, start + bucket - 1, options);
     const closed = await readAt(seen, family, timeline, start + bucket, options);
-    const before = entryOn(open, instances.first);
-    const after = entryOn(closed, instances.first);
+    const before = entryOn(open, handle);
+    const after = entryOn(closed, handle);
     if (!(open && before && closed && after)) {
       return seen.unobservable("Client freshness for the same instance just before and at the interval boundary");
     }

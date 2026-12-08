@@ -74,33 +74,40 @@ export async function withoutEvidenceProfile(family: ResourcesFamily, caseId: st
     "",
     [reply]
   );
+  const sampled = (id: string) =>
+    sampledRead(
+      seen,
+      `${caseId}@${id}`,
+      "Ordinary client record read without an evidence item; item shape, references and verification were not exercised."
+    );
+  // The ordinary read observed one record's delivery. A condition counts as absent for what that read showed, and the
+  // evidence says so: it does not claim the deployment has no composed binding, unchecked item or ingest path.
   const delivery = seen.outcome();
-  const conditional = (id: Parameters<typeof evidenceConditionAbsent>[0], why: string) =>
-    delivery.outcome === "pass" ? evidenceConditionAbsent(id, why, delivery.evidence) : delivery;
-  const composed = "Core 4.7 line 443 conditions the mapping duty on a composed binding. No evidence was delivered.";
+  const read = `The ordinary client read of record ${records.shared} delivered no evidence item`;
+  const conditional = (id: Parameters<typeof evidenceConditionAbsent>[0], showed: string) =>
+    delivery.outcome === "pass"
+      ? evidenceConditionAbsent(
+          id,
+          `${read}, so ${showed} Other records, owner reads and any evidence ingest path were not observed.`,
+          delivery.evidence
+        )
+      : delivery;
+  const composedBinding = "no composed binding or mapping item was observed in it.";
+  const uncheckedItem = "no item the server cannot check was passed through in it.";
+  const perRecordDecision = "no per-record delivery decision was observed in it.";
   return {
     byRecord: {
-      "4.7-8a": conditional("4.7-8a", composed),
-      "4.7-8b": conditional("4.7-8b", composed),
-      "4.7-28.1": delivery,
-      "4.7-28.2a": delivery,
-      "4.7-28.2b": delivery,
-      "4.7-28.3": delivery,
-      "4.7-28.4": delivery,
-      "4.7-29a": conditional(
-        "4.7-29a",
-        "Core 4.7 line 466 conditions this duty on an item the server cannot check. No evidence item was delivered or presented for checking in this read."
-      ),
-      "RS-28a": delivery,
-      "RS-28b": conditional(
-        "RS-28b",
-        "Core 4.7 line 457 applies to a per-record evidence delivery decision. No evidence was delivered."
-      ),
-      "RS-28c": sampledRead(
-        seen,
-        `${caseId}@RS-28c`,
-        "Ordinary client record read without an evidence item; item shape, references and verification were not exercised."
-      ),
+      "4.7-8a": conditional("4.7-8a", composedBinding),
+      "4.7-8b": conditional("4.7-8b", composedBinding),
+      "4.7-28.1": sampled("4.7-28.1"),
+      "4.7-28.2a": sampled("4.7-28.2a"),
+      "4.7-28.2b": sampled("4.7-28.2b"),
+      "4.7-28.3": sampled("4.7-28.3"),
+      "4.7-28.4": sampled("4.7-28.4"),
+      "4.7-29a": conditional("4.7-29a", uncheckedItem),
+      "RS-28a": sampled("RS-28a"),
+      "RS-28b": conditional("RS-28b", perRecordDecision),
+      "RS-28c": sampled("RS-28c"),
       "RS-28d": await tombstoneWithoutEvidence(family, `${caseId}@RS-28d`, { base, stream, instanceId, handle, token }),
       "RS-28e": await ownerWithoutEvidence(family, base, records.shared, instanceId),
     },
