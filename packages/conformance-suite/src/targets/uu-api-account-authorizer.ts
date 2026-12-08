@@ -190,37 +190,28 @@ async function startAccountCase(
 
   const appConnections = new Map<string, UuGrantConnection & { readonly issuer: string }>();
 
-  /** Record only grants independently observed at the issuer during this successful UU exchange. */
-  async function authorizeWithFixture(
-    { fixture: grantFixture, issuer }: UuIssuerContext,
-    selections: readonly ClientSelection[]
-  ) {
+  /** Pair the returned connection with the single grant independently observed during this approval. */
+  async function authorizeWithFixture({ fixture: grantFixture, issuer }: UuIssuerContext, selection: ClientSelection) {
     if (!account) {
       throw new PreconditionFailed(NO_AUTHORIZE);
     }
     return await atIssuer(issuer, async () => {
       const first = grantFixture.issuedAuthorizations().length;
-      const result = await account.authorizeMany(selections);
+      const result = await account.authorize(selection);
       const issued = grantFixture.issuedAuthorizations().slice(first);
-      if (result.ok && result.connectionId) {
-        for (const { grant } of issued) {
-          appConnections.set(grant.grant_id, { connectionId: result.connectionId, grantId: grant.grant_id, issuer });
-        }
+      if (!(result.ok && result.connectionId) || issued.length !== 1 || !issued[0]) {
+        return { approved: undefined, result };
       }
-      return { issued, result };
+      const approved = { connectionId: result.connectionId, grantId: issued[0].grant.grant_id };
+      appConnections.set(approved.grantId, { ...approved, issuer });
+      return { approved, result };
     });
   }
 
   const authorizeGrant = async (
     grantContext: UuIssuerContext,
     selection: ClientSelection
-  ): Promise<UuGrantConnection | undefined> => {
-    const { issued, result } = await authorizeWithFixture(grantContext, [selection]);
-    if (!(result.ok && result.connectionId) || issued.length !== 1 || !issued[0]) {
-      return;
-    }
-    return { connectionId: result.connectionId, grantId: issued[0].grant.grant_id };
-  };
+  ): Promise<UuGrantConnection | undefined> => (await authorizeWithFixture(grantContext, selection)).approved;
 
   const reapproveNarrower = async (
     readThrough: (grant: UuGrantConnection, stream: string) => Promise<ClientActionResult>
@@ -299,14 +290,16 @@ async function startAccountCase(
       throw new PreconditionFailed("Two fixture sources in UU's test catalog.");
     }
     const [first, second] = authorizationResultSources;
-    const { result } = await authorizeWithFixture(context, [
-      first.selection,
-      { ...second.selection, streams: [{ fields: ["id"], name: "second_stream" }] },
-    ]);
-    return result;
+    // The callback names one connection for the session, without confirming that it holds each issued grant.
+    return await atIssuer(context.issuer, () =>
+      account.authorizeMany([
+        first.selection,
+        { ...second.selection, streams: [{ fields: ["id"], name: "second_stream" }] },
+      ])
+    );
   };
   const authorize = async (selection: ClientSelection): Promise<ClientActionResult> => {
-    const { result } = await authorizeWithFixture(context, [selection]);
+    const { result } = await authorizeWithFixture(context, selection);
     return result;
   };
   async function registerSeparateApp(other: {

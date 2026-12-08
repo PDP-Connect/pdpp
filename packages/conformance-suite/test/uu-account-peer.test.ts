@@ -1137,6 +1137,10 @@ test("one UU session approves both sources and redeems a distinct credential for
       ids
     );
     assert.equal(new Set(issued?.map(({ accessToken }) => accessToken)).size, 2);
+    const first = issued?.[0];
+    assert.ok(first?.grant && client.requestLifecycleRecovery);
+    // The callback names one connection without proving which of the issued grants UU stored on it.
+    await assert.rejects(client.requestLifecycleRecovery(first.grant.grant_id), PreconditionFailed);
   } finally {
     await client.fixture.close();
     await close();
