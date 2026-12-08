@@ -159,7 +159,18 @@ export function createUuApiAdapter(
     issueGrant: () =>
       Promise.reject(missing("Role: UU API is a client; grant issuance is an AS duty out of scope here.")),
     lifecycleWireTrace: () => {
-      lifecycleCapture ??= captureLifecycle();
+      lifecycleCapture ??= captureLifecycle().then(
+        (trace) => {
+          if (trace === null) {
+            lifecycleCapture = undefined;
+          }
+          return trace;
+        },
+        (error: unknown) => {
+          lifecycleCapture = undefined;
+          throw error;
+        }
+      );
       return lifecycleCapture;
     },
     ownerToken: () => Promise.reject(missing("Role: UU API is a client; owner tokens are out of scope here.")),

@@ -517,6 +517,99 @@ test("a valid handoff completes UU API's authorization and the stand-in redeems 
   }
 });
 
+test("an overlapping Account exchange cannot change the issuer of an in-flight approval", async (t) => {
+  const { family, close } = await arrange(undefined, undefined, FIXTURE_CATALOG);
+  t.after(close);
+  const client = await family.openClient();
+  t.after(() => client.fixture.close());
+  assert.ok(client.readerFixture && client.openRecordReader);
+  const { options, registration } = await client.readerFixture();
+  const issuer = await startClientFixture(undefined, registration, undefined, undefined, options);
+  t.after(() => issuer.close());
+
+  const inFlight = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const original = globalThis.fetch;
+  let pause = true;
+  t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (pause && String(input).endsWith("/app/api/v1/connect/sessions")) {
+      pause = false;
+      inFlight.resolve();
+      await resume.promise;
+    }
+    return await original(input, init);
+  });
+
+  const first = client.openRecordReader({ fixtureUrl: issuer.url });
+  await inFlight.promise;
+  const [overlap] = await Promise.allSettled([client.authorize(selectionOf(client))]);
+  resume.resolve();
+  await (await first).close();
+  assert.equal(redemptions(issuer.requestLog()), 1);
+  assert.equal(redemptions(client.fixture.requestLog()), 0);
+  assert.deepEqual(overlap, {
+    reason: new Error("A UU Account exchange is already in progress for this case."),
+    status: "rejected",
+  });
+  assert.equal((await client.authorize(selectionOf(client))).ok, true);
+  assert.equal(redemptions(client.fixture.requestLog()), 1);
+});
+
+test("only one open case owns the Account peer and closing it twice preserves the next case", async (t) => {
+  const { family, close } = await arrange();
+  t.after(close);
+  const first = await family.openClient();
+  t.after(() => first.fixture.close());
+  await assert.rejects(
+    family.openClient().then(async (client) => {
+      await client.fixture.close();
+    }),
+    { message: "A UU Account case is already open on this peer." }
+  );
+
+  await first.fixture.close();
+  const next = await family.openClient();
+  t.after(() => next.fixture.close());
+  await first.fixture.close();
+  assert.equal((await next.authorize(selectionOf(next))).ok, true);
+});
+
+test("an approved pass-through grant can recover through its own connection without an earlier read", async (t) => {
+  const { family, close } = await arrange();
+  t.after(close);
+  const client = await family.openClient();
+  t.after(() => client.fixture.close());
+  assert.ok(client.heldDataPassThrough?.approveGrant && client.requestLifecycleRecovery);
+  const grant = await client.heldDataPassThrough.approveGrant();
+  const original = globalThis.fetch;
+  const recoveryRequests: { url: string; method?: string; grant: unknown }[] = [];
+  t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/lifecycle-recovery")) {
+      recoveryRequests.push({
+        ...(init?.method && { method: init.method }),
+        grant: JSON.parse(String(init?.body)),
+        url: url.pathname,
+      });
+      return Promise.resolve(Response.json({}, { status: 202 }));
+    }
+    return original(input, init);
+  });
+
+  assert.deepEqual(await client.requestLifecycleRecovery(grant.grantId), {
+    errorCode: undefined,
+    ok: true,
+    status: 202,
+  });
+  assert.deepEqual(recoveryRequests, [
+    {
+      grant: { grant_id: grant.grantId },
+      method: "POST",
+      url: "/app/api/v1/connections/conn_1/lifecycle-recovery",
+    },
+  ]);
+});
+
 test("the stand-in registers the OAuth client UU API pushed, not the one the suite assumed", async () => {
   // A UU API whose pinned client id is its own, not the suite's `fixture-client`.
   const { family, close } = await arrange(new Set(), { clientId: "client-pinned-by-this-uu" });
@@ -1044,6 +1137,10 @@ test("one UU session approves both sources and redeems a distinct credential for
       ids
     );
     assert.equal(new Set(issued?.map(({ accessToken }) => accessToken)).size, 2);
+    const first = issued?.[0];
+    assert.ok(first?.grant && client.requestLifecycleRecovery);
+    // The callback names one connection without proving which of the issued grants UU stored on it.
+    await assert.rejects(client.requestLifecycleRecovery(first.grant.grant_id), PreconditionFailed);
   } finally {
     await client.fixture.close();
     await close();
