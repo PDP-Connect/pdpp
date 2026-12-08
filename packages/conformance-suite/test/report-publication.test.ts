@@ -518,7 +518,10 @@ describe("the AS and RS baseline migrates the same way", () => {
 
   it("keeps every pinned case with its tally and an incomplete verdict", () => {
     assert.equal(migrated.rows.length, Object.keys(baseline.cases).length);
-    assert.ok(migrated.rows.length >= 422, "the pinned results still cover at least the 422 cases of the first baseline");
+    assert.ok(
+      migrated.rows.length >= 422,
+      "the pinned results still cover at least the 422 cases of the first baseline"
+    );
     assert.deepEqual(
       migrated.rows.map(({ caseId }) => caseId).sort(byCodeUnit),
       Object.keys(baseline.cases).sort(byCodeUnit)
