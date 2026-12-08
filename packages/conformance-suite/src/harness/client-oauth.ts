@@ -50,6 +50,7 @@ export interface ClientFixtureAuthorizationOptions {
   readonly clock?: () => number;
   /** Optional fixture control for deliberately colliding issuer-local grant identifiers. */
   readonly grantId?: () => string;
+  readonly mintAccessToken?: Parameters<typeof createFixtureGrants>[5];
   readonly onTokenIssued?: (issuance: FixtureTokenIssuance) => void;
   readonly ownerHistory?: Parameters<typeof createFixtureGrants>[4];
   /** Offer RFC 9126 pushed requests (default true). Core makes PAR a SHOULD, so `false` models a server without it. */
@@ -149,7 +150,8 @@ export function createFixtureAuthorization(
     client,
     options.accessTokenSeconds,
     issuerFixture?.mintToken,
-    options.ownerHistory
+    options.ownerHistory,
+    options.mintAccessToken
   );
   const pushed = new Map<string, { params: URLSearchParams; expiresAt: number }>();
   const codes = new Map<string, PendingCode>();

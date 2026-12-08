@@ -7,12 +7,13 @@
 // so that it can add owner operations and so that each
 // requirement's fault changes one observed behavior and nothing else.
 
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { createServer } from "node:http";
 import { startClientFixture } from "../client-adapter.ts";
 import { FIXTURE_AS_PATHS } from "../client-oauth.ts";
 import type { ClientFixtureRecord } from "../client-resources.ts";
+import { rejectBearer, resourceError, selectResourceVersion } from "../client-resources.ts";
 import type { EvidenceProfileFixture } from "../evidence-profile-fixture.ts";
 import type {
   ResourceFault,
@@ -35,9 +36,12 @@ import { freshnessFront } from "./resources-freshness.ts";
 import { startIntrospection } from "./resources-introspection.ts";
 import { ownerReads } from "./resources-owner.ts";
 import { ownerData } from "./resources-owner-data.ts";
+import type { SeparatedResourceFault } from "./resources-separated.ts";
+import { separatedClientReads, separatedIssuer } from "./resources-separated.ts";
 
 const QUERY_BASE = "/v1";
 const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
+const BASIC = /^Basic (?<token>[^\s]+)$/iu;
 const HOP_HEADERS = new Set(["connection", "content-length", "transfer-encoding", "date", "keep-alive"]);
 const PRODUCER_PATH = /^\/v1\/ingest\/(?<stream>[^/]+)$/u;
 const RECORD_PATH = /^\/v1\/streams\/(?<stream>[^/]+)\/records\/(?<id>[^/]+)$/u;
@@ -98,6 +102,7 @@ export async function startResourceStandIn(
     readonly revision?: RevisionFault;
     readonly ownerFilter?: OwnerFilterFault;
     readonly evidenceProfile?: EvidenceProfileFault;
+    readonly separated?: SeparatedResourceFault;
   } = {}
 ): Promise<ResourceStandIn> {
   // Positive control for item shape, not an independently validated profile.
@@ -108,10 +113,20 @@ export async function startResourceStandIn(
   let [declaration] = seeded.sources;
   const issuedVersions = new Map<string, string>();
   let records: ClientFixtureRecord[] = seeded.initialRecords();
+  let separated: ReturnType<typeof separatedIssuer> | undefined;
+  let issuerClock = Date.now;
+  const clientReads = separatedClientReads(
+    QUERY_BASE,
+    () => (declaration ? [declaration] : seeded.sources),
+    () => records,
+    seeded.blob
+  );
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
     sources: seeded.sources,
     records,
     blobs: [seeded.blob],
+    clock: () => issuerClock(),
+    mintAccessToken: (grant, expires) => separated?.issue(grant, expires) ?? randomUUID(),
   });
   const ownerToken = randomBytes(24).toString("base64url");
   const owned = ownerData(names, seeded.streamFixtures, ownerToken);
@@ -124,6 +139,7 @@ export async function startResourceStandIn(
   );
   const replaceRecords = () => {
     peer.replaceRecords(records);
+    clientReads.reset();
     owners.replace([...records.map(owned.local), ...owned.seeded]);
   };
   const issued = new Map<string, readonly ResourceStreamSelection[]>();
@@ -139,6 +155,9 @@ export async function startResourceStandIn(
     active: () => active,
     introspect: peer.tokenLifecycle.introspect,
     owners: owned.scopes,
+    separated: () => separated !== undefined,
+    separatedFault: faults.separated,
+    verifiedJwt: (token, now) => separated?.verify(token, now),
     stored: [...new Set(seeded.streamFixtures.flatMap(({ instanceIds }) => instanceIds))],
   }).catch(async (error: unknown) => {
     await Promise.allSettled([peer.close()]);
@@ -354,6 +373,41 @@ export async function startResourceStandIn(
           : jsonReply(401, { error: "owner_authentication_required" });
       response.writeHead(reply.status, reply.headers);
       response.end(reply.body);
+      return;
+    }
+    if (separated && exchange.path.startsWith(`${QUERY_BASE}/`)) {
+      const fault = faults.separated;
+      const other = BASIC.exec(request.headers.authorization ?? "")?.groups?.token;
+      const token =
+        presented ??
+        (other &&
+        ((fault === "accept-owner-basic" && other === ownerToken) ||
+          (fault === "accept-client-basic" && other !== ownerToken))
+          ? other
+          : undefined);
+      response.setHeader("Request-Id", randomBytes(8).toString("hex"));
+      if (!token) {
+        response.setHeader("PDPP-Version", "0.1");
+        rejectBearer(request.headers.authorization, frontUrl, response);
+        return;
+      }
+      const inbound = introspection.inbound();
+      const version = fault === "ignore-http-version" ? undefined : exchange.headers["pdpp-version"];
+      if (!selectResourceVersion(version, response)) {
+        introspection.served(inbound, exchange.path, response.statusCode);
+        return;
+      }
+      const admitted = await introspection.admit(exchange, token, inbound);
+      const reply = admitted.refused ?? (admitted.owner && owners.read(exchange, admitted.owner, frontUrl));
+      if (reply) {
+        response.writeHead(reply.status, reply.headers);
+        response.end(reply.body);
+      } else if (admitted.client) {
+        clientReads.serve(url, exchange.method, version, admitted.client.grant, admitted.client.bindings, response);
+      } else {
+        resourceError(response, 404, "not_found");
+      }
+      introspection.served(inbound, exchange.path, response.statusCode);
       return;
     }
     // Existing deletes use the main owner's local decision. Reads use the AS's resolved scope.
@@ -711,6 +765,7 @@ export async function startResourceStandIn(
       const next = revisedResourceSource(declaration, names.streams.primary, revision);
       peer.replaceSource(next);
       declaration = next;
+      clientReads.reset();
       return Promise.resolve();
     },
     openEvidenceProfile,
@@ -718,6 +773,23 @@ export async function startResourceStandIn(
     controls: { ...peer.tokenLifecycle.controls, write },
     grant: oauthGrant,
     introspection: introspection.facet,
+    openSeparatedResources: () => {
+      if (!separated) {
+        separated = separatedIssuer();
+        issuerClock = () => introspection.now() * 1000;
+        introspection.clearCache();
+      }
+      return Promise.resolve({
+        ...introspection.facet,
+        delayNext: introspection.delayNext,
+        unstoredInstance: introspection.unstoredInstance,
+        clientTokenFormat: "self-contained-jwt",
+        revoke: ({ grantId }) => {
+          peer.endGrant(grantId, "keep");
+          return Promise.resolve();
+        },
+      });
+    },
     close: async () => {
       await closeLoopback(server);
       await introspection.close();

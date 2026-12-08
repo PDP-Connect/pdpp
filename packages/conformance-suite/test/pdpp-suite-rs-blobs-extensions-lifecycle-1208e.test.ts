@@ -87,9 +87,7 @@ test("an owner-binding change without a matching captured answer cannot decide t
       introspection: {
         ...facet,
         answer(token, change, selector) {
-          if (token !== family.ownerToken) {
-            facet.answer(token, change, selector);
-          }
+          return token === family.ownerToken ? undefined : facet.answer(token, change, selector);
         },
       },
     };

@@ -167,6 +167,20 @@ the separated introspection captures. The introspection cache cases need
 `lifecycleDeployment` with `introspectionProbe.cached` and `read`, a controllable
 clock and a token whose `exp` is earlier than 60 seconds.
 
+For separated token and binding cases, provide `resources.openSeparatedResources()`.
+Point the ordinary resource endpoints at a disposable AS and provide fresh owner
+and client bearers for ordinary self-export and client reads of independently
+seeded records at two storage instances.
+Reserve a third storage identity without provisioning it for the unstored-binding case.
+Capture every AS lookup alongside the protected reply, including whether the AS
+authenticated the RS and whether the lookup matched the presented bearer.
+Provide decoded grant and binding facts for fixture comparisons and keep these
+values out of reports. The cases change only the issuer's replies and verify the
+effects through ordinary resource HTTP reads. A controllable clock and a way to
+delay the issuer's next reply let the suite compare the RS's actual send and
+receipt times against both lifetime bounds. For self-contained JWTs, supply real
+JWT issuance and an AS revocation control for an issued grant.
+
 Use `envelopeConsentFixture` for three independent owner transactions with
 rendered pre-approval observations and client-facing issuance results. Use
 `projectionMeaningFixture` for a disposable record whose amount needs its unit
