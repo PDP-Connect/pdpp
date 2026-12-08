@@ -12,9 +12,9 @@ import { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "../src/
 import type { AssertionResult, CaseResult, SignedStatement } from "../src/report/result.ts";
 import { CORE_ROLES } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
-import { UU_AUDITED_REVISION, uuApiDeclarations } from "../src/targets/uu-api-declarations.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import { FIXTURE_AUDITED_REVISION, hostedClientFixtureDeclarations } from "./fixtures/hosted-client-target.ts";
 
 const SUITE_CASE = /suite case/iu;
 const ARTIFACT = /artifact/iu;
@@ -496,7 +496,7 @@ test("the hosted retention verdict names the sampled delivery gate and the app's
   const caseId = "CL-23/invalid-retention-duration-is-already-due";
   const testCase = registeredFamilyCaseList().find((candidate) => candidate.caseId === caseId);
   assert.ok(testCase);
-  const declarations = uuApiDeclarations(UU_AUDITED_REVISION);
+  const declarations = hostedClientFixtureDeclarations(FIXTURE_AUDITED_REVISION);
   assert.ok(declarations);
   const fixture = { families: { heldData: createPassThroughStandIn() }, declarations };
   const plan = buildAssessmentPlan({ roles: ["client"], declarations });

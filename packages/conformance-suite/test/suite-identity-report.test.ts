@@ -9,7 +9,7 @@ import { buildReport } from "../src/report/result.ts";
 import { digest, shareableReport } from "../src/report/shareable.ts";
 import { assessFamilies, runSuite, SUITE } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
-import { UU_AUDITED_REVISION, uuApiDeclarations } from "../src/targets/uu-api-declarations.ts";
+import { FIXTURE_AUDITED_REVISION, hostedClientFixtureDeclarations } from "./fixtures/hosted-client-target.ts";
 
 const FULL_COMMIT = /^[0-9a-f]{40}$/u;
 const UNKNOWN_REVISION = /revision/iu;
@@ -48,17 +48,17 @@ test("assessment publication hashes identities and keeps the limits readable", a
   assert.ok(renderAssessmentMarkdown(published).includes(LIMIT));
 });
 
-test("the internal assessment header names the assessed UU revision", async () => {
+test("the internal assessment header names the assessed revision", async () => {
   const assessment = await assessFamilies(
     {
       targetId: "service",
-      targetVersion: UU_AUDITED_REVISION,
-      declarations: uuApiDeclarations(UU_AUDITED_REVISION),
+      targetVersion: FIXTURE_AUDITED_REVISION,
+      declarations: hostedClientFixtureDeclarations(FIXTURE_AUDITED_REVISION),
     },
     ["client"]
   );
   const header = renderAssessmentMarkdown(assessment).split("\n").slice(0, 10);
-  assert.ok(header.some((line) => line.includes(`Subject revision: ${UU_AUDITED_REVISION}`)));
+  assert.ok(header.some((line) => line.includes(`Subject revision: ${FIXTURE_AUDITED_REVISION}`)));
 });
 
 const UNCOMMITTED = /uncommitted|dirty/iu;

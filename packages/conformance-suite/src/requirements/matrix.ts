@@ -4081,7 +4081,7 @@ const SECTION_6: readonly ClauseEntry[] = [
           "Preserving a requested projection does not establish that the selected data is necessary for the purpose.",
       },
     },
-    caseIds: ["UU/selection-preserves-explicit-projection"],
+    caseIds: ["hosted-client/selection-preserves-explicit-projection"],
     gapNote:
       "Observes one service forwarding an explicit narrow projection. The app must establish its data needs separately.",
   },

@@ -53,7 +53,7 @@ const ZERO_NOT_VERIFIED = /\(0 Not verified\)/u;
 const ORIGINAL_REASON_UNAVAILABLE = /original case reason unavailable/iu;
 const CORE_CONDITION = /Core condition/u;
 const SCOPED_CLAIM = /scoped claim/u;
-const HEADER_INCOMPLETE = /^Assessment incomplete\. UU API c421ab74 /u;
+const HEADER_INCOMPLETE = /^Assessment incomplete\. Example service 1a2b3c4d /u;
 const HEADER_CHECKS_PASSED = /8 of 135 checks passed/u;
 const HEADER_NOT_COMPLETE = /does not establish complete conformance/u;
 const DROPPED = /dropped/u;
@@ -303,10 +303,10 @@ describe("the rendered report names every unverified duty and why", () => {
 // ---- Migration of a legacy assessment --------------------------------------------------------
 
 const LEAK = "PDPPTEST-LEGACY-PRIVATE";
-const UU_SUBJECT = { id: "UU API", version: "c421ab74", limits: ["synthetic data", "local peer"] };
+const LEGACY_SUBJECT = { id: "Example service", version: "1a2b3c4d", limits: ["synthetic data", "local peer"] };
 
-/** A legacy shareable report shaped like the published UU API run: 135 client cases, 8 pass, 126 skip, 1 unsupported. */
-function legacyUu() {
+/** A legacy shareable report shaped like a published hosted client run: 135 client cases, 8 pass, 126 skip, 1 unsupported. */
+function legacyHosted() {
   const outcomes = [
     ...Array.from({ length: 8 }, () => "pass"),
     ...Array.from({ length: 126 }, () => "skip"),
@@ -331,7 +331,7 @@ function legacyUu() {
     disclosure: "shareable",
     reportVersion: "2",
     target: {
-      id: `sha256:${hex("uu")}`,
+      id: `sha256:${hex("service")}`,
       version: `sha256:${hex("build")}`,
       baseUrl: `sha256:${hex("url")}`,
       roles: ["client"],
@@ -340,12 +340,12 @@ function legacyUu() {
     clauseCases: [],
   };
 }
-const caseIdsOf = (legacy: ReturnType<typeof legacyUu>) =>
+const caseIdsOf = (legacy: ReturnType<typeof legacyHosted>) =>
   legacy.requirements.flatMap(({ cases }) => cases.map(({ caseId }) => caseId));
 
-describe("a legacy UU assessment migrates without losing a case or reading as a pass", () => {
-  const legacy = legacyUu();
-  const migrated = importLegacyAssessment(legacy, UU_SUBJECT);
+describe("a legacy hosted client assessment migrates without losing a case or reading as a pass", () => {
+  const legacy = legacyHosted();
+  const migrated = importLegacyAssessment(legacy, LEGACY_SUBJECT);
 
   it("keeps every case, its legacy outcome and the legacy tallies", () => {
     assert.deepEqual(
@@ -410,9 +410,9 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
   });
 
   it("labels the subject of every row and of the whole assessment", () => {
-    assert.ok(migrated.rows.every(({ subject }) => subject === "UU API"));
-    assert.equal(migrated.subject.id, "UU API");
-    assert.equal(migrated.subject.version, "c421ab74");
+    assert.ok(migrated.rows.every(({ subject }) => subject === "Example service"));
+    assert.equal(migrated.subject.id, "Example service");
+    assert.equal(migrated.subject.version, "1a2b3c4d");
     assert.equal(migrated.deploymentScope, "test-deployment");
     assert.match(migrated.header, HEADER_INCOMPLETE);
     assert.match(migrated.header, HEADER_CHECKS_PASSED);
@@ -423,11 +423,11 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
     assert.equal(migrated.exitCode, 2);
     const allPass = importLegacyAssessment(
       { cases: Object.fromEntries(caseIdsOf(legacy).map((id) => [id, "pass"])) },
-      UU_SUBJECT
+      LEGACY_SUBJECT
     );
     assert.equal(allPass.counts.notVerified, 0);
     assert.equal(allPass.exitCode, 2, "migrated results carry no evidence references, so none is complete");
-    const failed = importLegacyAssessment({ cases: { "CL-1/a": "fail", "CL-1/b": "pass" } }, UU_SUBJECT);
+    const failed = importLegacyAssessment({ cases: { "CL-1/a": "fail", "CL-1/b": "pass" } }, LEGACY_SUBJECT);
     assert.equal(failed.exitCode, 1);
   });
 
@@ -438,11 +438,11 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
       assert.ok(!output.includes("https://"));
     }
     assert.throws(
-      () => importLegacyAssessment({ cases: { [`CL-1/${LEAK} ../x`]: "pass" } }, UU_SUBJECT),
+      () => importLegacyAssessment({ cases: { [`CL-1/${LEAK} ../x`]: "pass" } }, LEGACY_SUBJECT),
       LegacyImportError
     );
     assert.throws(
-      () => importLegacyAssessment({ cases: { "CL-1/a\u001b[31m": "pass" } }, UU_SUBJECT),
+      () => importLegacyAssessment({ cases: { "CL-1/a\u001b[31m": "pass" } }, LEGACY_SUBJECT),
       LegacyImportError
     );
   });
@@ -451,7 +451,7 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
     const hidden = {
       requirements: [{ outcome: "fail", cases: [{ caseId: "CL-1/fixture", outcome: "pass" }], missingCaseIds: [] }],
     };
-    assert.throws(() => importLegacyAssessment(hidden, UU_SUBJECT), LegacyImportError);
+    assert.throws(() => importLegacyAssessment(hidden, LEGACY_SUBJECT), LegacyImportError);
   });
 
   it("rejects a dropped assertion, a repeated one and an outcome it does not know", () => {
@@ -460,16 +460,16 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
     const [first] = legacy.requirements[0]?.cases ?? [];
     assert.ok(first);
     const repeated = { ...legacy, clauseCases: [{ ...first, outcome: "fail" }] };
-    assert.throws(() => importLegacyAssessment(repeated, UU_SUBJECT), MORE_THAN_ONCE);
-    assert.throws(() => importLegacyAssessment({ cases: { "CL-1/a": "green" } }, UU_SUBJECT), LegacyImportError);
-    assert.throws(() => importLegacyAssessment({ nothing: true }, UU_SUBJECT), LegacyImportError);
-    assert.throws(() => importLegacyAssessment({ cases: {} }, UU_SUBJECT), NO_CASES);
+    assert.throws(() => importLegacyAssessment(repeated, LEGACY_SUBJECT), MORE_THAN_ONCE);
+    assert.throws(() => importLegacyAssessment({ cases: { "CL-1/a": "green" } }, LEGACY_SUBJECT), LegacyImportError);
+    assert.throws(() => importLegacyAssessment({ nothing: true }, LEGACY_SUBJECT), LegacyImportError);
+    assert.throws(() => importLegacyAssessment({ cases: {} }, LEGACY_SUBJECT), NO_CASES);
   });
 
   it("publishes a case label only when this suite registers it, and keeps the source label private", () => {
     const opaque = "tok-9f3a7c21b8d04e56a1c2";
     const known = ALL_CASES[0]?.caseId ?? "";
-    const result = importLegacyAssessment({ cases: { [`CL-1/${opaque}`]: "pass", [known]: "fail" } }, UU_SUBJECT);
+    const result = importLegacyAssessment({ cases: { [`CL-1/${opaque}`]: "pass", [known]: "fail" } }, LEGACY_SUBJECT);
     for (const output of [JSON.stringify(result), renderMigratedText(result), renderMigratedMarkdown(result)]) {
       assert.ok(!output.includes(opaque));
     }
@@ -487,12 +487,12 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
   it("refuses subject metadata that is not a plain public label", () => {
     const cases = { cases: { "CL-1/a": "pass" } };
     const bad = [
-      { ...UU_SUBJECT, id: `sha256:${hex("uu")}` },
-      { ...UU_SUBJECT, id: "https://target.invalid/uu" },
-      { ...UU_SUBJECT, version: hex("build") },
-      { ...UU_SUBJECT, limits: ["x".repeat(200)] },
-      { ...UU_SUBJECT, limits: [`tok ${hex("limit")}`] },
-      { ...UU_SUBJECT, limits: "synthetic data" },
+      { ...LEGACY_SUBJECT, id: `sha256:${hex("service")}` },
+      { ...LEGACY_SUBJECT, id: "https://target.invalid/service" },
+      { ...LEGACY_SUBJECT, version: hex("build") },
+      { ...LEGACY_SUBJECT, limits: ["x".repeat(200)] },
+      { ...LEGACY_SUBJECT, limits: [`tok ${hex("limit")}`] },
+      { ...LEGACY_SUBJECT, limits: "synthetic data" },
     ];
     for (const subject of bad) {
       assert.throws(() => importLegacyAssessment(cases, subject as never), LegacyImportError);
@@ -502,7 +502,7 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
   it("lists a registered case that did not run, and a case the suite no longer has", () => {
     const withMissing = importLegacyAssessment(
       { requirements: [{ cases: [], missingCaseIds: ["CL-1/never-ran"] }], clauseCases: [] },
-      UU_SUBJECT
+      LEGACY_SUBJECT
     );
     assert.equal(withMissing.rows[0]?.legacyOutcome, "not-tested");
     assert.match(withMissing.rows[0]?.reason ?? "", DID_NOT_RUN);
@@ -545,7 +545,7 @@ describe("the AS and RS baseline migrates the same way", () => {
     const as = Object.keys(baseline.cases).find((id) => id.startsWith("AS"));
     const rs = Object.keys(baseline.cases).find((id) => id.startsWith("RS"));
     assert.ok(as && rs);
-    const result = importLegacyAssessment({ cases: { [as]: "pass", [rs]: "skip" } }, UU_SUBJECT);
+    const result = importLegacyAssessment({ cases: { [as]: "pass", [rs]: "skip" } }, LEGACY_SUBJECT);
     assert.deepEqual(
       result.rows.map(({ caseId, outcome }) => [caseId, outcome]),
       [
@@ -576,8 +576,8 @@ describe("the command line migrates a legacy assessment and exits incomplete", (
     const subject = join(dir, "subject.json");
     const json = join(dir, "out.json");
     const md = join(dir, "out.md");
-    writeFileSync(input, JSON.stringify(legacyUu()));
-    writeFileSync(subject, JSON.stringify(UU_SUBJECT));
+    writeFileSync(input, JSON.stringify(legacyHosted()));
+    writeFileSync(subject, JSON.stringify(LEGACY_SUBJECT));
     const failure = await run(
       process.execPath,
       [

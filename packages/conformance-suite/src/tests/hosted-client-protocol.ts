@@ -318,28 +318,38 @@ function protocolCase(
   };
 }
 
-const disconnectId = "UU/disconnect-requires-an-explicit-choice";
+const disconnectId = "hosted-client/disconnect-requires-an-explicit-choice";
 const disconnectRequirements = [requirementRecord("7-1569-2")] as const;
 
 export const HOSTED_CLIENT_PROTOCOL_CASES: readonly FamilyCase<"heldData">[] = [
   ...HOSTED_CLIENT_STOP_USE_CASES,
-  protocolCase("UU/list-forwards-sync-tokens", ["4.4-13", "CL-3b"], (client) => pagination(client, "tokens")),
-  protocolCase("UU/list-preserves-continuation-context", ["8.L2247c"], (client) => pagination(client, "continue")),
-  protocolCase("UU/list-restarts-without-old-cursor", ["8.L2247d"], (client) => pagination(client, "restart")),
-  protocolCase("UU/detail-forwards-paired-identity", ["4.6-11", "CL-10a"], (client) => pairedIdentity(client)),
-  protocolCase("UU/selection-defaults-to-an-appendix-a-purpose", ["6.L1090-2"], (client) =>
+  protocolCase("hosted-client/list-forwards-sync-tokens", ["4.4-13", "CL-3b"], (client) =>
+    pagination(client, "tokens")
+  ),
+  protocolCase("hosted-client/list-preserves-continuation-context", ["8.L2247c"], (client) =>
+    pagination(client, "continue")
+  ),
+  protocolCase("hosted-client/list-restarts-without-old-cursor", ["8.L2247d"], (client) =>
+    pagination(client, "restart")
+  ),
+  protocolCase("hosted-client/detail-forwards-paired-identity", ["4.6-11", "CL-10a"], (client) =>
+    pairedIdentity(client)
+  ),
+  protocolCase("hosted-client/selection-defaults-to-an-appendix-a-purpose", ["6.L1090-2"], (client) =>
     selection(client, "fallback")
   ),
-  protocolCase("UU/selection-preserves-purpose-description", ["6.L1091-1"], (client) =>
+  protocolCase("hosted-client/selection-preserves-purpose-description", ["6.L1091-1"], (client) =>
     selection(client, "description")
   ),
   protocolCase(
-    "UU/selection-preserves-explicit-projection",
+    "hosted-client/selection-preserves-explicit-projection",
     ["6.11-21", "S11-data-minimization-1"],
     (client) => selection(client, "projection"),
     "The peer received the explicit narrow field projection supplied by the app."
   ),
-  protocolCase("UU/selection-relays-retention-terms", ["7-1542-0"], (client) => selection(client, "retention")),
+  protocolCase("hosted-client/selection-relays-retention-terms", ["7-1542-0"], (client) =>
+    selection(client, "retention")
+  ),
   {
     caseId: disconnectId,
     family: "heldData",

@@ -147,7 +147,7 @@ async function observe(client: ClientUnderTest, timing: Timing, setPeerTime: (ti
       : {
           outcome: "fail" as const,
           detail:
-            "The held upstream record was not withheld or a later read was not refused after UU learned of erasure.",
+            "The held upstream record was not withheld or a later read was not refused after the service learned of erasure.",
           evidence,
         };
   } finally {
@@ -168,7 +168,7 @@ function stopUseCase(
     requirements,
     verdict: "every-record",
     async run(family) {
-      // The peer issues before the earliest simulated effective time. UU and the app use real UTC throughout.
+      // The peer issues before the earliest simulated effective time. The service and the app use real UTC throughout.
       let peerTime = timing === "timely" ? Date.now() : Date.now() - STOP_USE_MS - 60_000;
       const client = await family.openClient({ caseId, requirementId: first, peerClock: () => peerTime });
       return finishHeldDataScenario(
@@ -183,8 +183,8 @@ function stopUseCase(
 }
 
 export const HOSTED_CLIENT_STOP_USE_CASES: readonly FamilyCase<"heldData">[] = [
-  stopUseCase("UU/withholds-in-flight-read-on-erasure", "timely", ["7-1633-0", "7.18-6", "CL-22a", "C2-1"]),
-  stopUseCase("UU/withholds-in-flight-read-past-deadline", "deadline", ["C2-4"]),
-  stopUseCase("UU/withholds-in-flight-read-on-late-erasure", "late", ["7.18-7", "C2-5", "CL-22a"]),
-  stopUseCase("UU/withholds-in-flight-read-after-as-outage", "outage", ["C2-6", "CL-22a"]),
+  stopUseCase("hosted-client/withholds-in-flight-read-on-erasure", "timely", ["7-1633-0", "7.18-6", "CL-22a", "C2-1"]),
+  stopUseCase("hosted-client/withholds-in-flight-read-past-deadline", "deadline", ["C2-4"]),
+  stopUseCase("hosted-client/withholds-in-flight-read-on-late-erasure", "late", ["7.18-7", "C2-5", "CL-22a"]),
+  stopUseCase("hosted-client/withholds-in-flight-read-after-as-outage", "outage", ["C2-6", "CL-22a"]),
 ];

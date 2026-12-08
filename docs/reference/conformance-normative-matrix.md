@@ -1408,7 +1408,7 @@ Submits selection requests using the RFC 9396 `authorization_details` envelope.
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `5.10-1` | 934 | MUST | client-capture | `CL-1/authorization-request-names-only-the-accepted-source` | client · sample. Other client entry points repeat the same no-new-source duty.<br>Checks the authorization requests one fixture client sends for the source it was given: source members, detail members and request parameters. Other client entry points and client-chosen source identifiers are unobserved. | [declaration-authority-selection](#declaration-authority-selection) |
-| `6.11-21` | 1210 | SHOULD | client-capture | `UU/selection-preserves-explicit-projection` | client · distinct. Preserving a requested projection does not establish that the selected data is necessary for the purpose.<br>Observes one service forwarding an explicit narrow projection. The app must establish its data needs separately. | — |
+| `6.11-21` | 1210 | SHOULD | client-capture | `hosted-client/selection-preserves-explicit-projection` | client · distinct. Preserving a requested projection does not establish that the selected data is necessary for the purpose.<br>Observes one service forwarding an explicit narrow projection. The app must establish its data needs separately. | — |
 
 ### CL-2 (client, MUST)
 

@@ -496,8 +496,8 @@ To bind a real application, replace the example's action invocation with the app
 
 The CLI calls a client-only module's default factory for each accessor case. Mixed-role adapters can expose `createClientTarget`. Programmatic callers can also pass it to `runSuite` to supply a fresh client target with the same ID and revision. Missing isolation leaves accessor cases incomplete.
 
-To assess `vana-com/uu-api` as a **PDPP client** from a fresh clone, follow the
-[UU API launcher and handoff guide](docs/targets/uu-api.md#run-from-a-fresh-clone).
+An implementation can keep its target module, launcher and conformance statement in its own repository
+and run a pinned revision of this suite against it: see [targets kept outside this repository](docs/targets/README.md).
 
 The separated token authority cases sample Core detail reads. The
 enforce-only check removes the requested stream from the captured AS
