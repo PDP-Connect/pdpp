@@ -42,7 +42,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // AS-3a, AS-16a and AS-31a state each cited record's own outcome in their case (verdict "per-record"),
   // so the grant-shape records they decide need no entry here.
   "AS-57a/authorization-family-matched-private-selection-variants": ALL,
-  "AS-11a/authorization-family-canonical-resource-keys": ALL,
   "AS-13a/authorization-family-resolved-views-and-frozen-sort": ALL,
   "AS-15a/authorization-family-exact-review-and-stale-approval": ALL,
   "AS-24a/authorization-family-independent-grant-identities": ALL,
@@ -220,6 +219,14 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
  * its outcomes and stays Not verified, so no unjudged reason is needed for it.
  */
 const PER_RECORD_CASES: ReadonlySet<string> = new Set([
+  // Canonical and literal resource keys: AS-11a to AS-11c share one refusal verdict; 4.6-7a is decided by the issued keys alone.
+  "AS-11a/authorization-family-canonical-resource-keys",
+  // Closed enums and languages (AS-22a, AS-22b) and the embedded stream schema meta-validation (5.R798-2) are separate probes.
+  "AS-22a/authorization-family-closed-declaration-enums-and-languages",
+  // Declaration retrieval: the audit's per-hop decisions decide each Core 5.R942 and 5.R944 duty as its own observation.
+  "AS-48a/authorization-family-retrieval-policy-audit",
+  // Equivocation under an accepted key (5.10-4) and no ordering from declaration_version (5.10-4-mn) are separate observations.
+  "5.10-4/authorization-family-declaration-equivocation",
   // One instance exchange decides the handle rules, the instance selector and the not-covered refusal as separate observations.
   "RS-23a/instance-handles-on-records-and-reads",
   // One request-shape exchange: unknown parameters decide the parameter rules; the view probe fails 8.L2222a when a view is accepted.
