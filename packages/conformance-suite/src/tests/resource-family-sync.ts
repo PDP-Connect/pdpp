@@ -270,41 +270,66 @@ const terminalOnly: FamilyCase<"resources"> = {
   verdict: "per-record",
 };
 
-const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c", "RS-20a"], async (family) => {
-  const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Tombstones in a changes_since session", true);
-  const write = input(family.controls?.write, "A control that changes the store's records");
-  const { token } = await grantOf(family, [primaryGrant(family)]);
-  const first = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { changes_since: "beginning", limit: "100" },
-  });
-  const resume = next(first);
-  if (first.status !== 200 || typeof resume !== "string" || resume.length === 0) {
-    seen.unresolved("A successful opening client sync page with a terminal checkpoint before deletion");
-    return seen.outcome();
-  }
-  await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
-  const second = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { changes_since: resume, limit: "100" },
-  });
-  const gone = dataOf(second).filter((row) => row.deleted === true);
-  seen.expectResponse(
-    second,
-    second.status === 200 &&
-      gone.length === 1 &&
-      gone[0]?.id === records.deletable &&
-      gone[0].instance_id === instances.first &&
-      gone[0].stream === names.primary &&
-      gone[0].object === "record" &&
-      clientTombstoneShape(gone[0]) === CLIENT_TOMBSTONE,
-    "Exactly the deleted record produced a client tombstone with the required members and record identity.",
-    "The resumed session did not carry exactly one correctly shaped client tombstone for the deleted fixture record.",
-    "A resource response to the resumed client sync"
-  );
-  return seen.outcome();
-});
+// One deletion between two sessions. RS-20a is the set of tombstones (exactly one, for the deleted record); RS-20c is
+// the shape of the client tombstone. A tombstone with extra members is a shape defect only.
+const tombstones = {
+  ...defineCase("tombstones-for-removed-records-only", ["RS-20c", "RS-20a"], async (family) => {
+    const { instances, records, streams: names } = family.fixture.cast;
+    const count = new Observation("Tombstones in a changes_since session", true);
+    const shape = new Observation("Client tombstone shape in a changes_since session", true);
+    const write = input(family.controls?.write, "A control that changes the store's records");
+    const { token } = await grantOf(family, [primaryGrant(family)]);
+    const first = await count.get(family, `/streams/${names.primary}/records`, {
+      token,
+      query: { changes_since: "beginning", limit: "100" },
+    });
+    const resume = next(first);
+    if (first.status !== 200 || typeof resume !== "string" || resume.length === 0) {
+      count.unresolved("A successful opening client sync page with a terminal checkpoint before deletion");
+      const opening = count.outcome();
+      return { byRecord: { "RS-20a": opening, "RS-20c": opening } };
+    }
+    await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
+    const second = await count.get(family, `/streams/${names.primary}/records`, {
+      token,
+      query: { changes_since: resume, limit: "100" },
+    });
+    shape.adopt(count, second);
+    const gone = dataOf(second).filter((row) => row.deleted === true);
+    const [tombstone] = gone;
+    // The grant names one instance, so a tombstone without an instance_id still identifies the deleted record;
+    // the missing member is RS-20c's to judge.
+    const identifies = (row: Record<string, unknown>) =>
+      row.id === records.deletable &&
+      (row.instance_id === undefined || row.instance_id === instances.first) &&
+      (row.stream === undefined || row.stream === names.primary);
+    count.expectResponse(
+      second,
+      second.status === 200 && gone.length === 1 && tombstone !== undefined && identifies(tombstone),
+      "Exactly the deleted record produced a tombstone.",
+      `The resumed session carried ${gone.length} tombstones where exactly one, for the deleted fixture record, was due.`,
+      "A resource response to the resumed client sync"
+    );
+    if (second.status !== 200 || gone.length === 0) {
+      shape.unresolved("A client tombstone in a successful resumed session");
+    } else {
+      shape.expect(
+        gone.every(
+          (row) =>
+            clientTombstoneShape(row) === CLIENT_TOMBSTONE &&
+            row.object === "record" &&
+            row.instance_id === instances.first &&
+            row.stream === names.primary
+        ),
+        "The client tombstone carried exactly the required members with the record's identity.",
+        "The client tombstone did not carry exactly deleted, id, instance_id, object and stream with the record's identity.",
+        [second]
+      );
+    }
+    return { byRecord: { "RS-20a": count.outcome(), "RS-20c": shape.outcome() } };
+  }),
+  verdict: "per-record" as const,
+};
 
 function ownerLeftQuery(family: ResourcesFamily, owner: string): Promise<AssertionOutcome> {
   const { instances, records, streams } = family.fixture.cast;

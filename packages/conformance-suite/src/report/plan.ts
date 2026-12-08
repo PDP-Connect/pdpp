@@ -481,7 +481,7 @@ export function legacyAssertionResults(
             caseId: item.caseId,
             outcome: "fail",
             ...provenance,
-            detail: `The observed behavior failed this assertion: ${result.assertion}`,
+            detail: `The observed behavior failed this check. ${result.assertion}`,
             evidence,
           },
         ];

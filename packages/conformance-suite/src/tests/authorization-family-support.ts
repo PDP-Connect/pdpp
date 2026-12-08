@@ -384,12 +384,84 @@ export async function publicRefusal(response: Response): Promise<boolean> {
   );
 }
 
+/** What each valid control and each invalid request decided, across every entry point it was sent to. */
+export interface RefusalDecisions {
+  readonly controlsAccepted: readonly boolean[];
+  /** An invalid request any entry point accepted. */
+  readonly probesAccepted: readonly boolean[];
+  /** An invalid request every entry point refused as public invalidity. */
+  readonly probesRefused: readonly boolean[];
+}
+
+export async function decideRefusals(
+  controls: readonly Response[],
+  probes: readonly (readonly Response[])[]
+): Promise<RefusalDecisions> {
+  return {
+    controlsAccepted: await Promise.all(controls.map(accepted)),
+    probesAccepted: await Promise.all(
+      probes.map(async (responses) => (await Promise.all(responses.map((r) => accepted(r.clone())))).some(Boolean))
+    ),
+    probesRefused: await Promise.all(
+      probes.map(async (responses) => (await Promise.all(responses.map(publicRefusal))).every(Boolean))
+    ),
+  };
+}
+
+const numbered = (indexes: readonly number[]) => indexes.map((index) => index + 1).join(", ");
+
+/**
+ * The verdict of one refusal duty over the invalid requests at `indexes`. An accepted invalid request contradicts
+ * the duty whatever the controls did. A refused valid control means a refusal cannot be attributed to the invalid
+ * request, so the duty stays Not verified until the target accepts a valid control; only a record whose own duty is
+ * to accept the controls (`acceptance`) fails on it. With the controls accepted, a refusal of the wrong kind fails.
+ */
+export function refusalOutcome(
+  decisions: RefusalDecisions,
+  indexes: readonly number[],
+  source: string,
+  acceptance = false
+): AssertionOutcome {
+  const acceptedProbes = indexes.filter((index) => decisions.probesAccepted[index]);
+  if (acceptedProbes.length > 0) {
+    return observed(
+      source,
+      false,
+      "",
+      `The AS accepted invalid request ${numbered(acceptedProbes)} (of ${decisions.probesAccepted.length}) instead of refusing it.`
+    );
+  }
+  const refusedControls = decisions.controlsAccepted.flatMap((ok, index) => (ok ? [] : [index]));
+  if (refusedControls.length > 0) {
+    return acceptance
+      ? observed(
+          source,
+          false,
+          "",
+          `The AS refused valid control ${numbered(refusedControls)} (of ${decisions.controlsAccepted.length}).`
+        )
+      : {
+          outcome: "not-verified",
+          missingInput: `A valid control the target accepts: the target refused valid control ${numbered(refusedControls)} (of ${decisions.controlsAccepted.length}), so a refusal of the invalid requests cannot be attributed to what makes them invalid`,
+          cause: "target",
+        };
+  }
+  const misclassified = indexes.filter((index) => !decisions.probesRefused[index]);
+  return observed(
+    source,
+    misclassified.length === 0,
+    "The valid controls were accepted and the selected invalid requests were refused as invalid_authorization_details.",
+    `Invalid request ${numbered(misclassified)} (of ${decisions.probesRefused.length}) was not refused as invalid_authorization_details, though the valid controls were accepted.`
+  );
+}
+
 export function shapeCase(
   ids: readonly [AuthorizationFault, ...string[]],
   slug: string,
   controls: readonly (readonly unknown[])[],
   invalid: readonly (readonly unknown[])[],
   bindings?: Readonly<Record<string, readonly number[] | string>>,
+  /** The record whose duty is to accept the valid controls: a refused control fails it, and it judges entry availability. */
   entryRequirement?: string
 ) {
   const testCase = defineAuthorizationCase(ids, slug, async (family) => {
@@ -406,35 +478,26 @@ export function shapeCase(
     const sendEach = (value: readonly unknown[]) => Promise.all(entriesSupported.map((send) => send(value)));
     const controlResponses = (await Promise.all(controls.map(sendEach))).flat();
     const invalidResponses = await Promise.all(invalid.map(sendEach));
-    const positive = await Promise.all(controlResponses.map(accepted));
-    const negative = await Promise.all(
-      invalidResponses.map(async (responses) => (await Promise.all(responses.map(publicRefusal))).every(Boolean))
-    );
-    const verdict = observed(
-      "OAuth authorization requests",
-      positive.every(Boolean) && negative.every(Boolean),
-      `Accepted ${positive.length} valid selections and classified ${negative.length} invalid selections.`,
-      `Unexpected authorization decisions. Valid accepted: ${positive.join(", ")}. Invalid classified: ${negative.join(", ")}.`
-    );
+    const decisions = await decideRefusals(controlResponses, invalidResponses);
     if (!bindings) {
-      return withExchangeEvidence(verdict, await exchangeEvidence(...controlResponses, ...invalidResponses.flat()));
+      return withExchangeEvidence(
+        refusalOutcome(
+          decisions,
+          invalid.map((_, index) => index),
+          "OAuth authorization requests"
+        ),
+        await exchangeEvidence(...controlResponses, ...invalidResponses.flat())
+      );
     }
     const entries = await Promise.all(
       Object.entries(bindings).map(async ([id, binding]): Promise<[string, AssertionOutcome]> => {
         if (typeof binding === "string") {
           return [id, { outcome: "not-verified", missingInput: binding, cause: "suite" }];
         }
-        const ok = positive.every(Boolean) && binding.every((index) => negative[index]);
-        const boundVerdict = observed(
-          "Matched authorization request decisions",
-          ok,
-          "The valid controls were accepted and the selected invalid requests were refused.",
-          "A valid control was refused or a selected invalid request was not classified as public invalidity."
-        );
         return [
           id,
           withExchangeEvidence(
-            boundVerdict,
+            refusalOutcome(decisions, binding, "Matched authorization request decisions", id === entryRequirement),
             await exchangeEvidence(...controlResponses, ...binding.flatMap((index) => invalidResponses[index] ?? [])),
             id === entryRequirement
           ),

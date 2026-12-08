@@ -106,22 +106,30 @@ function judgeProvenance(
   } else if (variant.observation?.trace === "known") {
     // The RS's own record says it took the known-only path, which contradicts Core 2596 whatever the reply was.
     seen.expect(false, "", "The unknown source kind took the known-only provenance path.", [base.reply, variant.reply]);
+  } else if (variant.observation?.trace === "unknown") {
+    // Core 2596 requires no refusal: the RS's own decision record for this read decides, whether it served or refused.
+    seen.expect(
+      true,
+      "The resource server's decision record shows it applied the unknown provenance class to the unrecognized-kind read.",
+      "",
+      [base.reply, variant.reply]
+    );
   } else if (
     decodedRecordReply(base.reply, id) &&
     object(object(base.reply.json).data).title === title &&
     matchesResourceError(variant.reply, "grant_invalid")
   ) {
-    // Only the wire decides a pass: the known kind was served and the unrecognized kind was refused, so the RS did
-    // not serve it as a known provenance class. A provenance label that the target supplies decides nothing here.
+    // Without a decision record the wire decides only a refusal: the known kind was served and the unrecognized
+    // kind was refused, so the RS did not serve it as a known provenance class.
     seen.expect(true, "The unknown source kind was refused and not served as a known provenance class.", "", [
       base.reply,
       variant.reply,
     ]);
   } else {
-    // Core 2596 requires no refusal. A served read of the unrecognized kind looks the same on the wire whether the
-    // RS treated the class as unknown or as known, so only the RS's own decision record can say which.
+    // A served read of the unrecognized kind looks the same on the wire whether the RS treated the class as unknown
+    // or as known, so only the RS's own decision record can say which.
     seen.unresolved(
-      "A named resource-server decision artefact carrying the provenance class the RS applied to the unrecognized-kind read, or a grant_invalid refusal of that read after a successful known-kind read"
+      "The resource server's decision record of the provenance class it applied to the unrecognized-kind read, or a grant_invalid refusal of that read after a successful known-kind read"
     );
   }
 }

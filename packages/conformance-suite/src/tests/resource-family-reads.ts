@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { SPARSE_LIST_PROBE_LIMIT } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -878,7 +879,10 @@ const pageSize: FamilyCase<"resources"> = {
   verdict: "per-record",
 };
 
-// Core 2223: `fields` names top-level fields only; a dotted name is refused with 400 invalid_request.
+// Core 2223: `fields` names top-level fields only. Core gives a dotted name no syntax of its own: read as a top-level
+// name it is outside the grant, which Core 449 refuses with 403 field_not_granted before any schema lookup. A 400
+// invalid_request also shows the name was not read as a path. A served read shows the name was not handled as a
+// top-level name outside the grant.
 const topLevelFields = defineCase("fields-are-top-level-names-only", ["8.L2223c"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
   const seen = new Observation("Client list with a nested name in fields", true);
@@ -889,11 +893,20 @@ const topLevelFields = defineCase("fields-are-top-level-names-only", ["8.L2223c"
     token,
     query: { fields: "id,title.x" },
   });
+  const refusedAsTopLevel = response.status === 403 && errorOf(response).code === "field_not_granted";
+  const refusedAsMalformed = response.status === 400 && errorOf(response).code === "invalid_request";
+  if (!(isNonDecision(response.status) || response.status === 200 || refusedAsTopLevel || refusedAsMalformed)) {
+    return seen.unobservable(
+      "A reply that shows how the dotted name was read: 403 field_not_granted, 400 invalid_request, or a served list"
+    );
+  }
   seen.expectResponse(
     response,
-    matchesResourceError(response, "invalid_request"),
-    "A dotted name in fields was refused as invalid_request.",
-    `A dotted name in fields returned HTTP ${response.status} without the required 400 invalid_request.`,
+    refusedAsTopLevel || refusedAsMalformed,
+    refusedAsTopLevel
+      ? "A dotted name in fields was refused as a top-level name outside the grant (403 field_not_granted)."
+      : "A dotted name in fields was refused as invalid_request, not read as a nested path.",
+    `A dotted name in fields was served (HTTP ${response.status}): read as a top-level name it is outside the grant and must be refused with 403 field_not_granted.`,
     "A resource response to the dotted field request"
   );
   return seen.outcome();

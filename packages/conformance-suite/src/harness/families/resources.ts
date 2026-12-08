@@ -850,6 +850,7 @@ export type ResourceFault =
   | "S12-extensions-1"
   | "RS-17"
   | "serves-unknown-kind-labelled-unknown"
+  | "serves-unknown-kind-without-decision-record"
   | "RS-25e"
   | "8.L2197b"
   | "8.L2232c"
@@ -1015,6 +1016,7 @@ export const RESOURCE_FAULTS = [
   "S12-extensions-1",
   "RS-17",
   "serves-unknown-kind-labelled-unknown",
+  "serves-unknown-kind-without-decision-record",
   "RS-25e",
   "8.L2197b",
   "8.L2232c",

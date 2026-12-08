@@ -29,8 +29,12 @@ import {
 } from "./fixtures/resource-front.ts";
 
 // Owner-query faults are tested per record across the full registered family in pdpp-suite-owner-query.test.ts.
-// A fault that leaves the wire undecided turns no case red; review-p1-1208q.test.ts proves it Not verified.
-const UNDECIDED_FAULTS: readonly ResourceFault[] = ["serves-unknown-kind-labelled-unknown"];
+// Two conformant variants serve an unrecognized source kind instead of refusing it, so they turn no case red;
+// review-p1-1208q.test.ts proves the labelled one passes RS-17 and the unlabelled one leaves it Not verified.
+const UNDECIDED_FAULTS: readonly ResourceFault[] = [
+  "serves-unknown-kind-labelled-unknown",
+  "serves-unknown-kind-without-decision-record",
+];
 const LEGACY_RESOURCE_FAULTS = RESOURCE_FAULTS.filter(
   (fault) => !((OWNER_QUERY_FAULTS as readonly ResourceFault[]).includes(fault) || UNDECIDED_FAULTS.includes(fault))
 );
@@ -212,9 +216,10 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
     "RS-23e",
     "RS-31a",
     "RS-32a",
-    "8.L2223c",
     "8.L2416b",
   ],
+  // Ignoring `view` skips the syntax check that Core 2223 and 2414 put before the stream decision.
+  "RS-10": ["4.7-14a"],
   "RS-31a": ["RS-32a", "8.L2416b"],
   "RS-32a": ["8.L2416b"],
   // The composite stand-in fault also permits expansion under Core 2600.
@@ -234,7 +239,6 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "8.L1957b": ["4.7-14b"],
   "8.1-4": ["4.7-14b"],
   "8.L2006c": ["8.L2006b"],
-  "8.L2223c": ["4.7-14a"],
   "RS-13": ["8.L2071a"],
   "RS-1": ["8.L2345c"],
   "8.L2336a": ["8.L2345c"],
@@ -300,6 +304,8 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
     ["RS-23a/instance-handles-on-records-and-reads", "An independent owner read with the shared key"],
     ["RS-20d/owner-tombstones-say-why", "The owner instance handle of a stored record for the range probe"],
   ],
+  // Null-filled withheld members make the owner `fields=title` control look unprojected.
+  "RS-26a": [["8.L2416a/owner-current-field-error", "omits a field the unprojected read carries"]],
   "RS-31a": [
     ["4.7-14a/explicit-fields-syntax-before-stream", "a live granted-stream control"],
     ["4.7-14b/active-grant-before-field-comparison", "a live granted-stream control"],
@@ -351,6 +357,12 @@ const byId = (id: string) => {
   return found;
 };
 
+const failingRecords = (results: readonly { caseId: string; outcome: string }[]) =>
+  results
+    .filter(({ outcome }) => outcome === "fail")
+    .map(({ caseId }) => caseId.slice(caseId.lastIndexOf("@") + 1))
+    .sort();
+
 test("a different refusal on the outside-stream read leaves the metadata version verdict intact", async () => {
   await behind(
     (peer) => ({
@@ -379,8 +391,8 @@ test("RS-2a rejects one resource returned twice in place of the two granted reso
       },
     },
     async (family) => {
-      const result = await runFamilyCase(byId("RS-2a"), { families: { resources: family } });
-      assert.equal(result.outcome, "fail");
+      const results = await runFamilyAssertions(byId("RS-2a"), { families: { resources: family } });
+      assert.deepEqual(failingRecords(results), ["8.L1962a", "RS-2a"]);
     }
   );
 });
@@ -454,8 +466,8 @@ test("a successful reply for a grant-excluded record fails even without a record
           : answer,
     }),
     async (family) => {
-      const result = await runFamilyCase(byId("RS-2a"), { families: { resources: family } });
-      assert.equal(result.outcome, "fail", JSON.stringify(result));
+      const results = await runFamilyAssertions(byId("RS-2a"), { families: { resources: family } });
+      assert.deepEqual(failingRecords(results), ["8.L1962a", "RS-2a"], JSON.stringify(results));
     }
   );
 });
@@ -1313,8 +1325,8 @@ test("a grant-excluded record needs a structured not_found error", async () => {
           : answer,
     }),
     async (family) => {
-      const result = await runFamilyCase(byId("RS-2a"), { families: { resources: family } });
-      assert.equal(result.outcome, "fail", JSON.stringify(result));
+      const results = await runFamilyAssertions(byId("RS-2a"), { families: { resources: family } });
+      assert.deepEqual(failingRecords(results), ["8.L1962a", "RS-2a"], JSON.stringify(results));
     }
   );
 });

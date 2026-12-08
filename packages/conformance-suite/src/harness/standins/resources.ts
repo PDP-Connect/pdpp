@@ -1133,7 +1133,13 @@ export async function startResourceStandIn(
         { name: names.streams.unrelated, field: "label", semantics: "future-stream-semantics" },
       ];
       const deployment = await startResourceStandIn(names, undefined, { provenance: { policy, streams } });
-      deployment.fault(active === "RS-17" || active === "serves-unknown-kind-labelled-unknown" ? active : undefined);
+      deployment.fault(
+        active === "RS-17" ||
+          active === "serves-unknown-kind-labelled-unknown" ||
+          active === "serves-unknown-kind-without-decision-record"
+          ? active
+          : undefined
+      );
       return {
         family: deployment,
         policy,

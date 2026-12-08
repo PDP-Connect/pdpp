@@ -592,9 +592,12 @@ for (const testCase of SELECTION_REQUEST_SHAPE_CASES) {
     adapter.selectionFixture = async () => fixture("accept-invalid");
     const faulty = await runCase(testCase, makeContext(adapter, []));
     assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+    // A target that refuses every request shows no refusal the invalid variant caused: each cited record is a
+    // refusal duty, so the case names the valid control it needs instead of failing it.
     adapter.selectionFixture = async () => ({ ...fixture(), submit: async () => ({ outcome: INVALID }) });
     const blanket = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(blanket.outcome, "fail", blanket.detail ?? "");
+    assert.equal(blanket.outcome, "not-verified", blanket.detail ?? "");
+    assert.equal(blanket.cause, "target");
   });
 }
 

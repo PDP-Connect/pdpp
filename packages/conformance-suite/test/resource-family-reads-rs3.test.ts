@@ -386,7 +386,9 @@ test("the blob selector must not be ignored when it names an uncovered instance"
   assert.equal(outcome, "fail");
 });
 
-test("a dotted field refusal must use the type assigned to invalid_request", async () => {
+// 8.L2223c judges only whether the dotted name was read as a top-level name: a 400 invalid_request refusal shows it
+// was not read as a path whatever its type member says, so the type defect is not filed under 8.L2223c.
+test("a dotted field refused as invalid_request with the wrong type is not filed under 8.L2223c", async () => {
   const outcome = await verdict("8.L2223c", {
     edit: (exchange, response) => {
       if (exchange.url.searchParams.get("fields") !== "id,title.x" || response.status !== 400) {
@@ -396,7 +398,7 @@ test("a dotted field refusal must use the type assigned to invalid_request", asy
       return json(response, { ...body, error: { ...(body.error as object), type: "permission_error" } });
     },
   });
-  assert.equal(outcome, "fail");
+  assert.equal(outcome, "pass");
 });
 
 test("a blob refusal must not identify a known blob by changing the message", async () => {

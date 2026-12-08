@@ -672,7 +672,8 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       fault !== "4.7-14a" &&
       exchange.method === "GET" &&
       RECORDS_PATH.test(exchange.path) &&
-      invalidSparseFields(exchange.query.get("fields"))
+      (invalidSparseFields(exchange.query.get("fields")) ||
+        (exchange.query.has("fields") && exchange.query.has("view")))
     ) {
       return refusal(400, "invalid_request_error", "invalid_request", "Invalid sparse fieldset.", {}, "fields");
     }
@@ -902,14 +903,18 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       return { refused: unauthorized("The access token has no usable authorization context.") };
     }
     const provenance = classifyProvenance(object(grant.source).kind);
-    // Seeded fault: the RS serves the unrecognized kind but records an honest "unknown" label for it.
-    if (provenance === "unknown" && options.active() !== "serves-unknown-kind-labelled-unknown") {
+    // Two conformant variants serve the unrecognized kind instead of refusing it (Core 2596 requires no refusal): one
+    // records its "unknown" decision for the read, the other keeps no decision record.
+    const serves =
+      options.active() === "serves-unknown-kind-labelled-unknown" ||
+      options.active() === "serves-unknown-kind-without-decision-record";
+    if (provenance === "unknown" && !serves) {
       return { provenance, refused: grantInvalid("This provider policy does not accept an unknown provenance class.") };
     }
     // The fixture issuer builds the grant. The controls change only the known members
     // that the admission checks decode above.
     return {
-      ...(provenance && { provenance }),
+      ...(provenance && options.active() !== "serves-unknown-kind-without-decision-record" && { provenance }),
       client: {
         grant: grant as unknown as FixtureGrant,
         bindings: boundClientInstances(answer),

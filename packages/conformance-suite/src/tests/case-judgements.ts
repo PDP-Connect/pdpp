@@ -3,11 +3,14 @@
 //
 // Which cited records a multi-record family case's one verdict judges.
 //
-// A case that cites several records gives one verdict. The runner states that verdict for a
-// record only when the case declares it judges the record, so a pass never covers a record the
-// case did not observe and a failure is never filed under a record it did not violate. Each entry
-// below was settled by reading what the case observes against the cited Core sentence. A record
-// listed with a reason stays Not verified in this case; another case, or a new one, must observe it.
+// A case that cites several records either returns one outcome per record (verdict "per-record"), or
+// gives one verdict that the runner states for each record the case declares it judges. An `ALL` entry
+// declares that one verdict judges every cited record. Use one only for a case whose records state one
+// duty over one observation. A case whose records state different duties (a refusal and an acceptance,
+// a count and a shape) returns per-record outcomes instead, so that a failure is filed only under the
+// record whose duty the observation contradicts. Each entry below was settled by reading what the case
+// observes against the cited Core sentence. A record listed with a reason stays Not verified in this case;
+// another case, or a new one, must observe it.
 
 import type { FamilyAdapters } from "../harness/family.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -108,9 +111,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "needs the private-capability fixture of AS-2c and an authenticated owner review of its request, where an optional unapproved stream is omitted, or a required-stream or minimum failure ends in access_denied identical to an ordinary refusal, with no private diagnostic reaching the client; the case never reaches that review",
   },
   "6.6-6/authorization-family-closed-detail-members": ALL,
-  "AS-5a/authorization-family-one-selection-form": ALL,
-  "AS-14a/authorization-family-closed-processing-permissions": ALL,
-  "AS-27b/authorization-family-typed-time-bounds": ALL,
   "AS-11a/authorization-family-canonical-resource-keys": {
     "AS-11b":
       "needs an otherwise valid resources request naming two independently observed eligible instances on one stream",
@@ -163,8 +163,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "AS-46d":
       "needs an ended synthetic grant that still holds data, an owner erasure control for it, and the lifecycle report that follows; the family has no owner path to request erasure for an ended grant",
   },
-  "AS-51a/authorization-family-required-fields-in-review-and-results": ALL,
-  "AS-53a/authorization-family-omission-and-required-ineligibility": ALL,
   "AS-21a/authorization-family-invalid-persisted-state-fails-closed": {
     "7-1477-1":
       "a MUST NOT about rebuilding missing facts from current configuration: the stand-in's configuration does not change between the persisted load and the read, so no exchange shows a rebuild from a changed configuration",
@@ -253,7 +251,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "CL-30/O2-independent-tool-call-blocked": ALL,
   "CL-30/O5-independent-reuse-is-not-processor-use": ALL,
   // Resource cases.
-  "RS-2a/grant-constraints-bound-every-read": ALL,
   "RS-6/structured-errors": ALL,
   "RS-2b/each-disclosure-under-one-grant": {
     "RS-2a":
@@ -268,7 +265,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "RS-30c/required-fields-survive-narrowing": ALL,
   "RS-32a/existing-and-invented-names-refused-alike": ALL,
   // Record reads and sync: each case is one scripted exchange whose single verdict judges every cited record.
-  "RS-20c/tombstones-for-removed-records-only": ALL,
   "RS-21a/tokens-bind-to-their-query-context": ALL,
   "RS-21b/session-order-expansion-and-opaque-tokens": {
     "RS-21a": "the case never replays a cursor or token against another grant or query context",
