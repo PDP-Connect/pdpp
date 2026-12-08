@@ -46,7 +46,7 @@ async function run(caseId: string, wrap: (client: ClientUnderTest) => ClientUnde
 
 const unchanged = (client: ClientUnderTest) => client;
 
-/** A client that answers its own caller in its own envelope and offers only the list read, as UU API does. */
+/** A client that answers its own caller in its own envelope and offers only the list read, as a hosted client service can. */
 function envelopeOnly(client: ClientUnderTest): ClientUnderTest {
   const { coreOperations: _offered, ...rest } = client;
   const envelope = async (action: () => Promise<ClientActionResult>): Promise<ClientActionResult> => {

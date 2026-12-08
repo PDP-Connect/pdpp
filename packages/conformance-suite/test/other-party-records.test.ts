@@ -19,10 +19,14 @@ import type { TargetDeclarations } from "../src/requirements/declared-outcomes.t
 import { declarationFor, inapplicabilityProblem } from "../src/requirements/declared-outcomes.ts";
 import { HOLDER_DUTY_GROUPS, hostedClientServiceProblem } from "../src/requirements/other-party.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
-import { UU_AUDITED_REVISION, uuApiDeclarations } from "../src/targets/uu-api-declarations.ts";
+import {
+  FIXTURE_AUDITED_REVISION,
+  FIXTURE_DATA_HOLDER,
+  hostedClientFixtureDeclarations,
+} from "./fixtures/hosted-client-target.ts";
 
-const UU_API_DECLARATIONS = uuApiDeclarations(UU_AUDITED_REVISION);
-assert.ok(UU_API_DECLARATIONS);
+const SERVICE_DECLARATIONS = hostedClientFixtureDeclarations(FIXTURE_AUDITED_REVISION);
+assert.ok(SERVICE_DECLARATIONS);
 
 const OTHER_PARTY_ROW = /OTHER PARTY · 4\.4-8 · Core line \d+/u;
 const NOT_VERIFIED_ROW = /NOT VERIFIED · 4\.4-8/u;
@@ -179,15 +183,15 @@ test("every holder duty names a Core client record once and cites real Core line
   assert.equal(seen.size, 144);
 });
 
-test("UU's declarations are valid: each inapplicable condition is its record's own, and nothing is both", () => {
-  const inapplicable = UU_API_DECLARATIONS.inapplicable ?? [];
+test("a hosted client statement's declarations are valid: each inapplicable condition is its record's own, and nothing is both", () => {
+  const inapplicable = SERVICE_DECLARATIONS.inapplicable ?? [];
   assert.equal(inapplicable.length, 16);
   for (const declared of inapplicable) {
     assert.equal(inapplicabilityProblem(record(declared.recordId), declared), undefined, declared.recordId);
   }
   const holder = new Set(HOLDER_DUTY_GROUPS.flatMap(({ recordIds }) => recordIds));
   assert.ok(inapplicable.every(({ recordId }) => !holder.has(recordId)));
-  assert.equal(UU_API_DECLARATIONS.hostedClientService?.holdsRecordPayload, false);
+  assert.equal(SERVICE_DECLARATIONS.hostedClientService?.holdsRecordPayload, false);
 });
 
 test("a declared Not applicable needs the record's own condition and evidence, and never removes an unconditional duty", () => {
@@ -243,7 +247,7 @@ test("a required statement is a slot with its text; an observed failure under it
   assert.equal(assess("CL-8a", declarations, [fail("case-CL-8a")]).records[0]?.outcome, "fail");
 });
 
-test("UU allocates the same duty consistently across Core body and checklist records", () => {
+test("a hosted client statement allocates the same duty consistently across Core body and checklist records", () => {
   // A Core line can carry several different duties. Match the subclause governed by each
   // lead-in and the matching checklist sentence, then include the scenario restatements.
   const twins = [
@@ -329,17 +333,17 @@ test("UU allocates the same duty consistently across Core body and checklist rec
     const allocations = pair.map(([line, id]): "app" | "shared" => {
       const found = record(id);
       assert.equal(found.coreLine, line, id);
-      const declaration = declarationFor(found, UU_API_DECLARATIONS);
+      const declaration = declarationFor(found, SERVICE_DECLARATIONS);
       assert.equal(declaration?.kind, "other-party", id);
-      return UU_API_DECLARATIONS.hostedClientDuties?.[id]?.service ? "shared" : "app";
+      return SERVICE_DECLARATIONS.hostedClientDuties?.[id]?.service ? "shared" : "app";
     });
     assert.equal(new Set(allocations).size, 1, pair.map(([, id]) => id).join(", "));
   }
 });
 
-test("UU's shared allocations cite the source of the assessed behavior", () => {
-  const facts = UU_API_DECLARATIONS.implementationStatement?.facts;
-  for (const [id, duty] of Object.entries(UU_API_DECLARATIONS.hostedClientDuties ?? {})) {
+test("a hosted client statement's shared allocations cite the source of the assessed behavior", () => {
+  const facts = SERVICE_DECLARATIONS.implementationStatement?.facts;
+  for (const [id, duty] of Object.entries(SERVICE_DECLARATIONS.hostedClientDuties ?? {})) {
     if (duty.service) {
       assert.ok(duty.declarationSource, id);
     }
@@ -354,22 +358,22 @@ test("UU's shared allocations cite the source of the assessed behavior", () => {
     "CL-22a": "inFlightReadCessation",
     "7-1569-2": "erasureAndDisconnect",
   })) {
-    const declaration = declarationFor(record(id), UU_API_DECLARATIONS);
+    const declaration = declarationFor(record(id), SERVICE_DECLARATIONS);
     assert.equal(declaration?.kind, "other-party", id);
     assert.ok(facts?.[factId]?.[0].source, factId);
     assert.equal(declaration.duty.declarationSource, facts[factId][0].source, id);
   }
 });
 
-test("UU's plan marks 132 records other party and 16 declared not applicable, leaving no duty of its own unnamed", () => {
-  const plan = buildAssessmentPlan({ roles: ["client"], declarations: UU_API_DECLARATIONS });
+test("a hosted client plan marks 132 records other party and 16 declared not applicable, leaving no duty of its own unnamed", () => {
+  const plan = buildAssessmentPlan({ roles: ["client"], declarations: SERVICE_DECLARATIONS });
   const report = assessPlan({ subject, plan, results: [] });
   assert.equal(report.counts.otherParty, 132);
   assert.equal(report.counts.notApplicable, 16);
   assert.equal(report.counts.pass, 0);
   assert.equal(report.counts.inScope, 278);
   const { implementationStatement } = report;
-  assert.equal(implementationStatement?.revision, UU_AUDITED_REVISION);
+  assert.equal(implementationStatement?.revision, FIXTURE_AUDITED_REVISION);
   assert.ok(implementationStatement?.facts.blobReads && implementationStatement.facts.refresh);
   assert.ok(
     Object.values(implementationStatement.facts).every((sources) =>
@@ -379,8 +383,8 @@ test("UU's plan marks 132 records other party and 16 declared not applicable, le
   assert.ok(renderAssessmentText(report).includes("Implementation conformance statement v1"));
 });
 
-test("UU judges handoff and relaying a choice while the app owns its copies and disconnect flow", () => {
-  const plan = buildAssessmentPlan({ roles: ["client"], declarations: UU_API_DECLARATIONS });
+test("the service judges handoff and relaying a choice while the app owns its copies and disconnect flow", () => {
+  const plan = buildAssessmentPlan({ roles: ["client"], declarations: SERVICE_DECLARATIONS });
   const appFlow = ["7.16-1", "7.16-2", "CL-25a"];
   const allPassing = assessPlan({
     subject,
@@ -411,7 +415,7 @@ test("UU judges handoff and relaying a choice while the app owns its copies and 
     assert.ok(row?.otherParty?.basis.includes("dashboard serves developers"), id);
   }
   const disconnect = assessedById.get("7-1569-2");
-  const apiId = "UU/disconnect-requires-an-explicit-choice";
+  const apiId = "hosted-client/disconnect-requires-an-explicit-choice";
   const wireId = "CL-21/observed-client-revocation-conveys-the-owner-choice@7-1569-2";
   assert.equal(disconnect?.outcome, "pass");
   assert.deepEqual(disconnect?.caseIds, [apiId, wireId]);
@@ -432,38 +436,38 @@ test("app-allocated disconnect observations retain the app duty when the case pa
       outcome: "pass",
       evidence: [{ source: "case assertion", observation: "The observed service behavior." }],
     };
-    const report = assess(id, UU_API_DECLARATIONS, [result]);
+    const report = assess(id, SERVICE_DECLARATIONS, [result]);
     const [row] = report.records;
     assert.equal(row?.outcome, "pass", id);
     assert.equal(row?.assessedPart, "The observed service behavior.", id);
-    assert.equal(row?.otherParty?.dataHolder, "the app that uses UU API", id);
-    const failed = assess(id, UU_API_DECLARATIONS, [fail(result.caseId)]);
+    assert.equal(row?.otherParty?.dataHolder, FIXTURE_DATA_HOLDER, id);
+    const failed = assess(id, SERVICE_DECLARATIONS, [fail(result.caseId)]);
     assert.equal(failed.records[0]?.outcome, "fail");
     assert.equal(failed.counts.fail, 1);
   }
 });
 
 test("a scoped success has its own JSON count and names the remaining duty in the main Markdown list", () => {
-  const report = assess("CL-25b", UU_API_DECLARATIONS, [pass("case-CL-25b")]);
+  const report = assess("CL-25b", SERVICE_DECLARATIONS, [pass("case-CL-25b")]);
   assert.equal(report.counts.pass, 0);
   assert.equal(report.counts.scopedPass, 1);
   const markdown = renderAssessmentMarkdown(report);
   assert.ok(markdown.includes("client: pass 0, scoped pass 1"));
-  const row = markdown.split("\n").find((line) => line.startsWith("PASS (UU part) · CL-25b"));
+  const row = markdown.split("\n").find((line) => line.startsWith("PASS (service part) · CL-25b"));
   assert.ok(row);
-  assert.ok(row.includes("the app that uses UU API"));
+  assert.ok(row.includes(FIXTURE_DATA_HOLDER));
   assert.ok(row.includes(report.records[0]?.otherParty?.basis ?? "missing duty"));
-  assert.ok(markdown.includes("PASS (UU part) means"));
+  assert.ok(markdown.includes("PASS (service part) means"));
 });
 
-test("a mismatched UU statement explains its affected rows and preserves a directly observed failure", () => {
+test("a mismatched hosted client statement explains its affected rows and preserves a directly observed failure", () => {
   const revision = "a".repeat(40);
-  const declarations = uuApiDeclarations(revision);
+  const declarations = hostedClientFixtureDeclarations(revision);
   const plan = buildAssessmentPlan({ roles: ["client"], declarations });
   const result = plan.cases.find(({ requirement }) => requirement.id === "CL-25b");
   assert.ok(result);
   const report = assessPlan({ subject, plan, results: [pass(result.caseId)] });
-  const reason = `Implementation statement reviewed for ${UU_AUDITED_REVISION}, not for ${revision}`;
+  const reason = `Implementation statement reviewed for ${FIXTURE_AUDITED_REVISION}, not for ${revision}`;
   for (const id of ["4.4-8", "7.21-7", "CL-21c", "CL-25b"]) {
     const row = report.records.find((entry) => entry.record.id === id);
     assert.equal(row?.outcome, "not-verified", id);
@@ -484,7 +488,7 @@ test("a mismatched UU statement explains its affected rows and preserves a direc
 });
 
 test("an all-scoped required verdict names the subject and the remaining duty", () => {
-  const report = assess("CL-25b", UU_API_DECLARATIONS, [pass("case-CL-25b")]);
+  const report = assess("CL-25b", SERVICE_DECLARATIONS, [pass("case-CL-25b")]);
   const view = assessmentView(report);
   assert.equal(report.exitCode, 0);
   assert.equal(view.requiredScopedPass, 1);

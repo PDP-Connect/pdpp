@@ -269,7 +269,7 @@ export async function observeHostedProvenanceTransit(client: ClientUnderTest) {
         `The peer completed a read under a controlled source kind. The app-facing kind matched: ${observedKind === kind}. Record forwarded unchanged: ${delivered}.`
       );
       if (kind === UNKNOWN_KIND && observedKind !== undefined && observedKind !== kind) {
-        return fail("UU normalized or replaced the issued unknown source kind.", evidence && [evidence]);
+        return fail("The client normalized or replaced the issued unknown source kind.", evidence && [evidence]);
       }
       if (kind === UNKNOWN_KIND && !delivered) {
         return unverified("The unknown kind did not transit, so this run could not establish a policy-free read path.");

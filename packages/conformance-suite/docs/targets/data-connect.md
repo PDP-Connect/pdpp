@@ -20,7 +20,7 @@ scope for this target:
 cases and holds no families. When `--target <config>.json` names a `reference-as` configuration, the CLI
 wraps it with `withDataConnectFamilies` (`src/targets/data-connect-target.ts`): `setup()` also starts the
 families built by `src/targets/data-connect-families.ts` from the same config, and `teardown()` stops
-them. This is the pattern of the Vana and UU API targets. There is no second adapter.
+them. This is the pattern of the Vana target. There is no second adapter.
 
 ## Routes and owner hooks the product has
 

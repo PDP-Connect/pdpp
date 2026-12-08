@@ -382,7 +382,7 @@ function caseRecord(
       cause: "target",
       accountModel,
       missingInputs: [
-        "Owner ruling on where the pre-request data-access check belongs when UU sends the request through Vana Account",
+        "Owner ruling on where the pre-request data-access check belongs when the client sends the request through an account service",
         ...unresolved.map(({ missingInput }) => missingInput),
       ],
     };

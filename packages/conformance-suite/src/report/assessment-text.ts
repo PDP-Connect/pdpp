@@ -19,7 +19,7 @@ function findingLabel(item: Finding): string {
     return "PASS (case only)";
   }
   if (item.outcome === "pass" && item.remainingDuty) {
-    return "PASS (UU part)";
+    return "PASS (service part)";
   }
   return item.outcome.toUpperCase();
 }
@@ -35,7 +35,7 @@ export function findingLines(item: Finding): string[] {
   ];
   lines.push(`  Core: ${item.coreText}`);
   if (item.wireTraceSource) {
-    lines.push(`  Evidence: ${item.wireTraceSource} wire trace (source: UU API and suite peer captures)`);
+    lines.push(`  Evidence: ${item.wireTraceSource} wire trace (source: target and suite peer captures)`);
   }
   if ("detail" in item) {
     lines.push(`  Detail: ${item.detail}`);
@@ -177,7 +177,7 @@ function sharedDutyLines(duties: View["sharedDuties"]): string[] {
     "",
     "Shared client duties",
     ...duties.flatMap((duty) => [
-      `${duty.requirementId} · Core line ${duty.coreLine} · ${duty.outcome === "pass" ? "PASS (UU part)" : duty.outcome}`,
+      `${duty.requirementId} · Core line ${duty.coreLine} · ${duty.outcome === "pass" ? "PASS (service part)" : duty.outcome}`,
       `  Assessed here: ${duty.assessedPart}`,
       `  Duty of ${duty.dataHolder}: ${duty.basis} (Core ${duty.coreLines.join(", ")})`,
       `  Deployment evidence: ${duty.declaration}`,
@@ -195,9 +195,11 @@ function headerLines(view: View): string[] {
     ...suiteLines(view.suite),
     `Core: ${view.spec.document} ${view.spec.version} (${view.spec.revision})`,
     `Verdict: ${view.verdict}`,
-    `Record passes: ${view.scope.pass} whole, ${view.scope.scopedPass} scoped (UU part)`,
+    `Record passes: ${view.scope.pass} whole, ${view.scope.scopedPass} scoped (service part)`,
     ...(view.scope.scopedPass > 0
-      ? ["PASS (UU part) means the case observed UU's part of a shared duty. The row names the app's remaining duty."]
+      ? [
+          "PASS (service part) means the case observed the service's part of a shared duty. The row names the app's remaining duty.",
+        ]
       : []),
     `${SAMPLED_PASS_NOTE} The Tested on list names the examples for each sampled pass.`,
     `${TESTING_LIMIT} (${TESTING_STANDARD}, ${TESTING_STANDARD_URL})`,
