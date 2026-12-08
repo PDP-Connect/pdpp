@@ -13,6 +13,7 @@ import { PreconditionFailed } from "../harness/adapter.ts";
 import type {
   ClientActionResult,
   ClientCoreOperations,
+  ClientSelection,
   PeerOutcomeMapping,
   SyncRecord,
 } from "../harness/client-adapter.ts";
@@ -603,13 +604,56 @@ export function createUuApiAdapter(
         readStreamMetadata: (stream) => routeOperation(`streams/${encodeURIComponent(stream)}`),
         unoffered: { readBlobSize: NO_BLOB_SIZE },
       };
-      const heldDataPassThrough: HeldDataPassThrough = {
+      /** Open a real UU connection, then associate it with the grant the AS independently issued. */
+      const authorizeGrant = async (selection: ClientSelection): Promise<SeededGrant | undefined> => {
+        if (!account) {
+          throw missing(NO_AUTHORIZE);
+        }
+        const first = realFixture.issuedAuthorizations().length;
+        const result = await account.authorize(selection);
+        const issued = realFixture.issuedAuthorizations().slice(first);
+        if (!(result.ok && result.connectionId) || issued.length !== 1 || !issued[0]) {
+          return;
+        }
+        return { connectionId: result.connectionId, grantId: issued[0].grant.grant_id };
+      };
+
+      const reapproveNarrower = async () => {
+        if (!(entry && account && testSource)) {
+          throw missing(NO_READER);
+        }
+        const keptStream = FIXTURE_STREAM;
+        const removedStream = "other_stream";
+        const kept = { name: keptStream, fields: ["id"] };
+        const before = await authorizeGrant({
+          ...entry.selection,
+          streams: [
+            { ...kept, fields: ["id", "title"] },
+            { name: removedStream, fields: ["id"] },
+          ],
+        });
+        const beforeRead = before && (await readThrough(before, removedStream));
+        const first = realFixture.issuedAuthorizations().length;
+        const replacement = await authorizeGrant({ ...entry.selection, streams: [kept] });
+        const replacementGrant = realFixture.issuedAuthorizations().at(first)?.grant;
+        return {
+          beforeGrantId: before?.grantId,
+          beforeRead,
+          removedAfter: before && (await readThrough(before, removedStream)),
+          replacementFields: replacementGrant?.streams.find(({ name }) => name === keptStream)?.fields,
+          replacementGrantId: replacement?.grantId,
+          replacementRead: replacement && (await readThrough(replacement, keptStream)),
+        };
+      };
+      const heldDataPassThrough = {
         adapterId: "vana-uu-api",
         grant: async () => asPassThroughGrant(await seeded()),
-        openGrant: async (options) => asPassThroughGrant(await seedAnother(options?.retentionMaxDuration)),
+        openGrant: async (options?: { readonly retentionMaxDuration?: unknown }) =>
+          asPassThroughGrant(await seedAnother(options?.retentionMaxDuration)),
+        ...(entry && testSource ? { reapproveNarrower } : {}),
         source: PASS_THROUGH_SOURCE,
         stream: FIXTURE_STREAM,
-      };
+      } satisfies HeldDataPassThrough & { readonly reapproveNarrower?: typeof reapproveNarrower };
       /** One read through the connection an isolated reader's authorization opened, or the refusal that authorization met. */
       const readIsolated = async (authorized: AuthorizedResult, stream: string): Promise<ClientRecordOutput> => {
         if (!(authorized.ok && authorized.connectionId)) {

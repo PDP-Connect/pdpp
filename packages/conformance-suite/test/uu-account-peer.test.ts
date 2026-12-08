@@ -158,7 +158,9 @@ async function standInUu(
   }
 ) {
   /** The access token UU API redeemed, and the resource server it redeemed it against: what its record route reads with. */
-  let held: { readonly base: string; readonly token: string } | undefined;
+  let held:
+    | { readonly base: string; readonly token: string; readonly streams?: readonly string[] | undefined }
+    | undefined;
   const sessions = new Map<string, Session>();
   /** The `source.kind` this UU API shows its application for the grant it accepted. */
   let shownKind: string | undefined;
@@ -259,6 +261,11 @@ async function standInUu(
     }
     const recordsRoute = RECORDS_ROUTE.exec(url.pathname);
     if (recordsRoute && held) {
+      const stream = recordsRoute.groups?.stream ?? "";
+      if (held.streams && !held.streams.includes(stream)) {
+        json(response, 403, { error: "not_in_scope" });
+        return;
+      }
       // The record route forwards one page from the resource server with the token it redeemed, as UU API's does.
       const rs = await fetch(`${held.base}/streams/${recordsRoute.groups?.stream}/records`, {
         headers: { Authorization: `Bearer ${held.token}`, "PDPP-Version": "0.1" },
@@ -341,12 +348,16 @@ async function standInUu(
     });
     // UU API's checkGrantWithinRequest: the grant must be for the source it requested.
     const issued = (await token.json().catch(() => ({}))) as {
-      authorization_details?: { grant?: { source?: { id?: string; kind?: string } } }[];
+      authorization_details?: { grant?: { source?: { id?: string; kind?: string }; streams?: { name: string }[] } }[];
     };
     const granted = issued.authorization_details?.[0]?.grant?.source?.id === catalog.uri;
     const tokenBody = issued as { access_token?: string };
     if (token.ok && tokenBody.access_token) {
-      held = { base: `${resource}/v1`, token: tokenBody.access_token };
+      held = {
+        base: `${resource}/v1`,
+        streams: issued.authorization_details?.[0]?.grant?.streams?.map(({ name }) => name),
+        token: tokenBody.access_token,
+      };
     }
     const kind = issued.authorization_details?.[0]?.grant?.source?.kind;
     // UU API stores `grant.source.kind` as the artifact states it; the defect reads an unfamiliar kind as `connector`.
@@ -751,6 +762,34 @@ test("an isolated reader takes its grant through UU API's own flow and reads thr
     assert.equal(verdict.outcome, "pass", JSON.stringify(verdict).slice(0, 700));
     // The fixture the case started saw UU API redeem a code at its token endpoint: the controlled response went through UU API's flow.
     assert.ok(peerExchangeCount(client) >= 0);
+  } finally {
+    await client.fixture.close();
+    await close();
+  }
+});
+
+test("narrower reapproval uses the callback handle and drops access to the removed stream", async () => {
+  const { family, close } = await arrange(undefined, undefined, FIXTURE_CATALOG);
+  const client = await family.openClient();
+  try {
+    const driver = client.heldDataPassThrough as {
+      reapproveNarrower?: () => Promise<{
+        beforeGrantId?: string;
+        beforeRead?: { ok: boolean };
+        removedAfter?: { ok: boolean };
+        replacementFields?: readonly string[];
+        replacementGrantId?: string;
+        replacementRead?: { ok: boolean };
+      }>;
+    };
+    assert.ok(driver.reapproveNarrower);
+    const observed = await driver.reapproveNarrower();
+    assert.ok(observed.beforeGrantId && observed.replacementGrantId);
+    assert.notEqual(observed.replacementGrantId, observed.beforeGrantId);
+    assert.equal(observed.beforeRead?.ok, true);
+    assert.equal(observed.replacementRead?.ok, true);
+    assert.equal(observed.removedAfter?.ok, false);
+    assert.deepEqual(observed.replacementFields, ["id"]);
   } finally {
     await client.fixture.close();
     await close();
