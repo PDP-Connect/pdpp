@@ -49,9 +49,9 @@ describe("URL-hosted client identity: only a validating refusal passes", () => {
     [
       "a fetched 4xx refusal",
       { accepted: false, status: 400, documentFetched: true, errorCode: "invalid_client" },
-      "pass",
+      "not-verified",
     ],
-    ["a refusal without a fetch", { accepted: false, status: 400, documentFetched: false }, "fail"],
+    ["a refusal without a fetch", { accepted: false, status: 400, documentFetched: false }, "not-verified"],
     ["a rate limit after fetch", { accepted: false, status: 429, documentFetched: true }, "not-verified"],
     ["an unavailable response without fetch", { accepted: false, status: 503, documentFetched: false }, "not-verified"],
   ];
@@ -77,8 +77,19 @@ describe("URL-hosted client identity: only a validating refusal passes", () => {
     const result = await run(POSITIVE, new Scripted({ accepted: true, status: 200, documentFetched: false }, ACCEPT));
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
-  it("a valid document accepted after a fetch passes", async () => {
+  it("a document fetched over HTTP does not verify the HTTPS duty", async () => {
     const result = await run(POSITIVE, new Scripted(ACCEPT, ACCEPT));
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
+});
+
+it("loopback HTTP refusal leaves the valid HTTPS identity duty unverified", async () => {
+  const result = await run(POSITIVE, new Scripted({ accepted: false, status: 400, documentFetched: false }, ACCEPT));
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.ok(result.detail?.includes("HTTPS"));
+});
+
+it("the negative control still catches acceptance of a fetched document asserting a different identity", async () => {
+  const result = await run(NEGATIVE, new Scripted(ACCEPT, ACCEPT));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
 });

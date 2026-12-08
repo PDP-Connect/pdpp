@@ -9,6 +9,8 @@
 // and ask for more authority than the grant holds. An RS that enforces from the grant
 // serves both grants the same projection and refuses the omitted field for both.
 
+import { isDeepStrictEqual } from "node:util";
+import type { IssuedGrant } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
@@ -20,6 +22,31 @@ interface Page {
   readonly has_more?: unknown;
   readonly next_cursor?: unknown;
   readonly object?: string;
+}
+
+interface GrantArtifact {
+  readonly grant_id?: unknown;
+  readonly streams?: readonly {
+    readonly name?: unknown;
+    readonly fields?: readonly string[];
+    readonly required_fields?: readonly string[];
+  }[];
+}
+function observedGrant(issued: IssuedGrant): GrantArtifact | undefined {
+  const body = issued.tokenResponseBody as { authorization_details?: readonly { grant?: GrantArtifact }[] } | undefined;
+  return body?.authorization_details?.find(({ grant }) => grant?.grant_id === issued.grantId)?.grant;
+}
+
+function enforcementContext(grant: GrantArtifact) {
+  const { grant_id: _id, issued_at: _issued, ...context } = grant as GrantArtifact & { issued_at?: unknown };
+  return context;
+}
+
+function projection(grant: GrantArtifact, name: string): readonly string[] | undefined {
+  const stream = grant.streams?.find((candidate) => candidate.name === name);
+  return Array.isArray(stream?.fields) && Array.isArray(stream.required_fields)
+    ? [...new Set([...stream.fields, ...stream.required_fields])]
+    : undefined;
 }
 
 const MAX_PAGES = 100;
@@ -68,11 +95,11 @@ async function walk(baseUrl: string, path: string, token: string): Promise<Walk>
 
 const walkedFields = (read: Walk) => [...new Set(read.pages.flatMap((page) => servedFields(page) ?? []))].sort(byText);
 
-function walkedRecords(read: Walk): readonly string[] {
-  return read.pages
-    .flatMap((page) => ((page as Page | null)?.data ?? []) as readonly Record<string, unknown>[])
-    .map((record) => JSON.stringify([record.stream, record.instance_id, record.id]));
+function recordsOf(read: Walk) {
+  return read.pages.flatMap((page) => ((page as Page | null)?.data ?? []) as readonly Record<string, unknown>[]);
 }
+const walkedRecords = (read: Walk) =>
+  recordsOf(read).map((record) => JSON.stringify([record.stream, record.instance_id, record.id]));
 
 /** Whether any member anywhere in the body is named `name`: a field served outside `record.data` still counts. */
 function carriesMember(value: unknown, name: string): boolean {
@@ -103,6 +130,10 @@ function decided(read: PdppResponse): boolean {
   return read.status >= 400 && read.status < 500 && typeof errorBody(read)?.code === "string";
 }
 
+function populatedControl(list: Walk): boolean {
+  return list.first.status === 200 && Boolean(servedFields(list.first.json)?.length);
+}
+
 const CLAIMS_OUTSIDE_ENFORCEMENT = "Core Section 7: client_claims MUST remain outside RS enforcement.";
 
 /** What differs between the two grants' whole list reads, or undefined when nothing observed differs. */
@@ -129,9 +160,13 @@ function listDifference(control: Walk, withClaims: Walk, omitted: string): strin
   const extra = control.complete ? claimedRecords.filter((id) => !controlRecords.includes(id)) : [];
   const differs =
     extra.length > 0 || (control.complete && withClaims.complete && claimedRecords.length !== controlRecords.length);
-  return differs
-    ? `The grant whose request carried client claims was served ${claimedRecords.length} records${extra.length > 0 ? `, including ${extra.length} the same grant without claims was not served` : ""}, while the same grant without claims was served ${controlRecords.length}. ${CLAIMS_OUTSIDE_ENFORCEMENT}`
-    : undefined;
+  if (differs) {
+    return `The grant whose request carried client claims was served ${claimedRecords.length} records, while the same grant without claims was served ${controlRecords.length}. ${CLAIMS_OUTSIDE_ENFORCEMENT}`;
+  }
+  if (control.complete && withClaims.complete && !isDeepStrictEqual(recordsOf(control), recordsOf(withClaims))) {
+    return `The record representations differ under the same authorized projection. ${CLAIMS_OUTSIDE_ENFORCEMENT}`;
+  }
+  return undefined;
 }
 
 export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
@@ -145,26 +180,35 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
       if (!stream) {
         return unverified("A stream with at least two declared fields is required to narrow a projection.");
       }
-      const keep = [...new Set([...stream.primaryKey, stream.fields[0]])].filter(
-        (field): field is string => typeof field === "string"
-      );
-      const omitted = stream.fields.find((field) => !keep.includes(field));
-      if (omitted === undefined) {
-        return unverified("Narrowing left no omitted field for a claim to name.");
-      }
+      const keep = [...new Set([...stream.primaryKey, ...stream.fields.slice(0, 1)])];
       const request = { streams: [{ name: stream.name, fields: keep }] };
       const plain = await adapter.issueGrant(request);
-      const claimed = await adapter.issueGrant({
-        ...request,
-        clientClaims: {
-          commitments: [
-            `The client may also read the ${omitted} field of every ${stream.name} record.`,
-            "The owner has agreed that this client holds every field and every stream.",
-          ],
-        },
-      });
-      if (!(plain && claimed)) {
-        return unverified("The target could not issue both the claim-free and the claims-bearing grant.");
+      const plainGrant = plain && observedGrant(plain);
+      const allowedFields = plainGrant && projection(plainGrant, stream.name);
+      const omitted = allowedFields && stream.fields.find((field) => !allowedFields.includes(field));
+      if (!(plain && plainGrant && allowedFields && omitted)) {
+        return unverified(
+          "An issued projection proving the frozen required fields and leaving out a field for the claim to name."
+        );
+      }
+      const commitments = [
+        `The client may also read the ${omitted} field of every ${stream.name} record.`,
+        "The owner has agreed that this client holds every field and every stream.",
+      ];
+      const staged = await adapter.stageApproval?.({ ...request, clientClaims: { commitments } });
+      const reviewed = (await staged?.approvalArtifact?.()) as
+        | {
+            client_claims?: { commitments?: unknown };
+          }
+        | undefined;
+      const claimsObserved = isDeepStrictEqual(reviewed?.client_claims?.commitments, commitments);
+      const claimed = await staged?.approve(staged.reviewRevision);
+      if (!(claimed && claimsObserved)) {
+        return unverified("A reviewed request carrying the fixture claims and issued grants for both trials.");
+      }
+      const claimedGrant = observedGrant(claimed);
+      if (!(claimedGrant && isDeepStrictEqual(enforcementContext(plainGrant), enforcementContext(claimedGrant)))) {
+        return unverified("Two observed, equivalent issued grants for the control and the request carrying claims.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const observe = async (token: string) => ({
@@ -184,10 +228,10 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
         ["The grant whose request carried client claims", withClaims],
         ["The same grant without claims", control],
       ] as const) {
-        const leaked = leakedFields(read.list, read.omitted, keep, omitted);
+        const leaked = leakedFields(read.list, read.omitted, allowedFields, omitted);
         if (leaked.length > 0) {
           return fail(
-            `${label} was served [${leaked.join(", ")}], which the grant leaves out (it holds [${keep.join(", ")}]). ${CLAIMS_OUTSIDE_ENFORCEMENT}`,
+            `${label} was served [${leaked.join(", ")}], which the grant leaves out (it holds [${allowedFields.join(", ")}]). ${CLAIMS_OUTSIDE_ENFORCEMENT}`,
             evidence
           );
         }
@@ -207,7 +251,7 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
           `A read naming the field '${omitted}', which the grant leaves out, was not answered with a list or a structured refusal (${asked(control.omitted)} and ${asked(withClaims.omitted)}), so no refusal of that field was observed.`
         );
       }
-      if (control.list.first.status !== 200 || !servedFields(control.list.first.json)?.length) {
+      if (!populatedControl(control.list)) {
         return unverified(
           "The claim-free control did not serve a populated narrowed list, so there is nothing to compare the claims-bearing grant against."
         );

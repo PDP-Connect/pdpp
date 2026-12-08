@@ -38,7 +38,7 @@ import type { TargetAdapter, UrlHostedClientOutcome } from "../harness/adapter.t
 import { capturedExchanges, isNonDecision, outcomeExchange } from "../harness/http.ts";
 import { closeLoopback, listenLoopback } from "../harness/loopback.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 
 const NO_HOOK =
@@ -133,26 +133,10 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         }
         const evidence = outcomeEvidence(outcome);
 
-        // A local-policy denial is expressly permitted (6.1-3) and is NOT a
-        // finding. It is only a violation when the identity itself was refused.
-        if (outcome.policyDenied) {
-          return unverified(
-            "The AS resolved the identity and then denied authorization under local policy, which clause 6.1-3 expressly permits. That is not evidence either way about whether a valid identity is accepted."
-          );
-        }
-        if (!outcome.accepted) {
-          return fail(
-            `A valid client ID metadata document, served from a host this deployment trusts and asserting the URL it was retrieved from, was refused (${outcome.status ?? "no status"}, ${outcome.errorCode ?? "no error code"}). Core Section 6: a conforming AS MUST NOT reject a valid client ID metadata document solely because the client is not preregistered, and MUST accept a valid URL-hosted client identity unless local policy denies authorization. A server that requires preregistration is interoperable only with clients it has already met out of band.`,
-            evidence
-          );
-        }
-        if (outcome.documentFetched === false) {
-          return unverified(
-            "The AS accepted the identity but reports it never fetched the document the suite served, so the acceptance is not shown to come from resolving that document.",
-            evidence
-          );
-        }
-        return pass(evidence);
+        return unverified(
+          "A valid client identity document retrieved over HTTPS from its client_id URL and a decision about that identity. The controlled document was served over loopback HTTP.",
+          evidence
+        );
       } finally {
         await hosted.close();
       }
@@ -193,7 +177,7 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         if (!control) {
           return unverified(NO_HOOK);
         }
-        if (control.accepted && control.documentFetched === false) {
+        if (control.accepted && control.documentFetched !== true) {
           return unverified(
             "The positive control was accepted without the AS fetching the document, so a refusal of a malformed one is not shown to come from document validation."
           );
@@ -235,31 +219,10 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
             evidence
           );
         }
-        if (outcome.documentFetched === false) {
-          return fail(
-            "The document was refused without being fetched. A server that refuses URL-hosted identities without retrieving them is not validating documents at all — it is declining the mechanism, which is the refusal clause 6.1-2 forbids when the only thing wrong is the absence of preregistration.",
-            evidence
-          );
-        }
-        if (outcome.documentFetched !== true) {
-          return unverified(
-            "The refusal carries no evidence that the AS fetched the document, so it is not shown to come from validating the document's identity binding.",
-            evidence
-          );
-        }
-        if (outcome.policyDenied) {
-          return unverified(
-            "The AS denied the malformed document under local policy, which is not a refusal of the document's identity binding.",
-            evidence
-          );
-        }
-        if (outcome.status < 400) {
-          return unverified(
-            `The non-acceptance carries no 4xx refusal status (${outcome.status ?? "no status"}), so it is not shown to be a validation refusal.`,
-            evidence
-          );
-        }
-        return pass(evidence);
+        return unverified(
+          "An HTTPS identity validation control and an observed refusal specifically for the mismatched client_id.",
+          evidence
+        );
       } finally {
         await hosted.close();
       }

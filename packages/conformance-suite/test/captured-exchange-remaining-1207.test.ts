@@ -89,8 +89,6 @@ const CASES = [
   "AS-15/approval-requires-the-issued-revision",
   "AS-16/provider-native-source-id-mismatch-refused",
   "AS-16/key-field-not-declared-in-schema-refused",
-  "AS-50/valid-url-hosted-client-identity-accepted",
-  "AS-50/malformed-url-hosted-client-identity-refused",
   "AS-15/final-approval-artifact-carries-resolved-terms",
   "AS-15/rendered-client-claims-bound-with-attribution",
   "AS-3/client-claims-stay-outside-the-resolved-grant",
