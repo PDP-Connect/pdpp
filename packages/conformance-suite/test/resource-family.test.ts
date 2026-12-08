@@ -365,7 +365,7 @@ test("RS-2a rejects one resource returned twice in place of the two granted reso
       },
     },
     async (family) => {
-      const result = await runFamilyCase(byId("RS-2a"), { families: { resources: family } });
+      const result = await collapsedFamilyCase(byId("RS-2a"), { families: { resources: family } });
       assert.equal(result.outcome, "fail");
     }
   );
@@ -440,7 +440,7 @@ test("a successful reply for a grant-excluded record fails even without a record
           : answer,
     }),
     async (family) => {
-      const result = await runFamilyCase(byId("RS-2a"), { families: { resources: family } });
+      const result = await collapsedFamilyCase(byId("RS-2a"), { families: { resources: family } });
       assert.equal(result.outcome, "fail", JSON.stringify(result));
     }
   );
@@ -1292,7 +1292,7 @@ test("a grant-excluded record needs a structured not_found error", async () => {
           : answer,
     }),
     async (family) => {
-      const result = await runFamilyCase(byId("RS-2a"), { families: { resources: family } });
+      const result = await collapsedFamilyCase(byId("RS-2a"), { families: { resources: family } });
       assert.equal(result.outcome, "fail", JSON.stringify(result));
     }
   );
