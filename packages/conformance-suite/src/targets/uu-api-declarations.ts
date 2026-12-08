@@ -14,7 +14,7 @@ import { UU_APP_DUTIES } from "../requirements/other-party.ts";
 
 type Evidence = readonly [AssertionEvidence, ...AssertionEvidence[]];
 
-export const UU_AUDITED_REVISION = "d75f4acb201e50802a01685aa7240504b81c1149";
+export const UU_AUDITED_REVISION = "f234ed08d446cbffa6e083521c2e1b6bdb163ea6";
 
 const fact = (source: string, observation: string): Evidence => [{ source, observation }];
 
@@ -39,11 +39,11 @@ const NO_PROCESSING = fact(
   "UU refuses processing permissions in requests. Core 0.1.0 registers no permission profile, so this configuration has no usable processing authority."
 );
 const UU_PROVENANCE_POLICY = fact(
-  "src/server/pdpp/wire-client.ts:419; src/server/pdpp/consent.ts:713,884; src/server/pdpp/access.ts:531; src/server/connect/reads.ts:222",
+  "src/server/pdpp/wire-client.ts:419; src/server/pdpp/consent.ts:713,884; src/server/pdpp/access.ts:575; src/server/connect/reads.ts:224",
   "UU parses source.kind as a string, stores and exposes it unchanged, and makes read decisions from grant state rather than source kind. The app owns its provenance policy."
 );
 const CUSTODY = fact(
-  "src/server/connect/reads.ts:196,211,222,255,262,281; src/app/app/api/v1/connections/[id]/blobs/[blobId]/route.ts:26; src/server/db/schema.ts:287,418",
+  "src/server/connect/reads.ts:197,212,224,257,265,284; src/app/app/api/v1/connections/[id]/blobs/[blobId]/route.ts:26; src/server/db/schema.ts:287,418",
   "The source serves payloads through UU to the requesting app. UU holds payloads and bytes in memory for the response and persists no record payloads or derivatives. The app owns any retained copies and derivatives."
 );
 
@@ -53,7 +53,7 @@ const STATEMENT: ImplementationStatement = {
   revision: UU_AUDITED_REVISION,
   facts: {
     build: fact(
-      "package.json:2",
+      "package.json:2,3",
       "The UU API package version is 0.1.0. This source review identifies the assessed Git revision."
     ),
     clientAuthentication: PUBLIC_CLIENT,
@@ -64,11 +64,11 @@ const STATEMENT: ImplementationStatement = {
     provenancePolicy: UU_PROVENANCE_POLICY,
     custody: CUSTODY,
     refresh: fact(
-      "src/server/pdpp/access.ts:531,543; src/server/pdpp/wire-client.ts:627",
+      "src/server/pdpp/access.ts:396,428,575,587; src/server/pdpp/wire-client.ts:627",
       "UU consumes and rotates refresh tokens on its read-triggered credential path."
     ),
     blobReads: fact(
-      "src/server/connect/reads.ts:272; src/app/app/api/v1/connections/[id]/blobs/[blobId]/route.ts:26",
+      "src/server/connect/reads.ts:275; src/app/app/api/v1/connections/[id]/blobs/[blobId]/route.ts:26",
       "UU fetches blob bytes and returns them to the requesting app."
     ),
     grantState: fact(
@@ -76,7 +76,7 @@ const STATEMENT: ImplementationStatement = {
       "UU persists grant artifacts and terms, issuer and endpoints, encrypted credentials and grant and erasure state, including first receipt and reported disposition."
     ),
     operationalLogs: fact(
-      "src/server/connect/reads.ts:189,211,221,238; src/server/db/schema.ts:410; src/server/connect/read-telemetry.ts:13,238; src/server/analytics.ts:19; src/server/connect/connections.ts:81",
+      "src/server/connect/reads.ts:190,212,223,240; src/server/db/schema.ts:410; src/server/connect/read-telemetry.ts:13,238; src/server/analytics.ts:19; src/server/connect/connections.ts:81",
       "UU stores read counts and billing metadata in its database and emits read telemetry without record fields. Analytics goes to its configured sink and operational errors go to server logs. The app keeps its processing, disclosure and erasure records."
     ),
     selectionAndApproval: fact(
@@ -84,15 +84,15 @@ const STATEMENT: ImplementationStatement = {
       "The app asks to connect and selects sources, scope and terms. UU validates and constructs the request, sends it to Account, redeems the owner-approved handoff and persists replacement grants."
     ),
     deliveryAndSync: fact(
-      "src/server/connect/reads.ts:181,204,222,245,272; src/server/pdpp/access.ts:264,286,531",
+      "src/server/connect/reads.ts:182,205,224,247,275; src/server/pdpp/access.ts:299,321,575",
       "The app initiates reads, selects sync checkpoints or restarts and decides how to use delivered data. UU addresses records and blobs, forwards the read context and pagination inputs, and gates delivery on grant state."
     ),
     inFlightReadCessation: fact(
-      "src/server/connect/reads.ts:204,222,255,262,281; src/server/pdpp/access.ts:531",
-      "UU waits for the upstream read and holds its payload in memory before handing it to the app. The specified cessation point is immediately before that handoff. UU has no read queue. The in-flight read observations determine whether UU withholds data after learning of erasure."
+      "src/server/connect/reads.ts:205,222,224,257,264,265,284,292; src/server/pdpp/access.ts:88,575",
+      "UU waits for the upstream read and holds its payload in memory before handing it to the app. The specified cessation point is immediately before that handoff, where UU re-reads the grant and refuses delivery once erasure, revocation or expiry is recorded. UU has no read queue. The in-flight read observations determine whether UU withholds data after learning of erasure."
     ),
     reconciliation: fact(
-      "src/server/connect/connections.ts:74; src/server/pdpp/access.ts:489,531; src/server/pdpp/lifecycle.ts:354,949",
+      "src/server/connect/connections.ts:74; src/server/pdpp/access.ts:533,575; src/server/pdpp/lifecycle.ts:354,949",
       "UU queries lifecycle inline in response to requests or qualifying read and refresh failures. The data-holding app schedules reconciliation and retries, and resumes due attempts after suspension or power-off."
     ),
     erasureAndDisconnect: fact(
