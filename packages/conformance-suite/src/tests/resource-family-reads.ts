@@ -137,6 +137,70 @@ const invalidExcluded = defineCase(
   }
 );
 
+function observeOwnerInstancePages(family: ResourcesFamily) {
+  const { records, streams, titles } = family.fixture.cast;
+  const observed = new Observation("Owner record identity across page cursors", true);
+  return observeLeg(observed, async () => {
+    const token = input(family.ownerToken, "An owner bearer for the instance identity probe");
+    const authorized = family.fixture.ownerAuthorizedInstances?.[streams.primary];
+    const handles = input(
+      authorized && authorized.length > 1 ? authorized : undefined,
+      "Two independently authorized owner instance handles for the shared record"
+    );
+    const path = `/streams/${streams.primary}/records`;
+    const baseline = await observed.get(family, path, { token, query: { limit: "100" } });
+    const shared = dataOf(baseline).filter(({ id }) => id === records.shared);
+    const earlier = shared.map(({ instance_id, data }) => [instance_id, object(data).title]);
+    input(
+      decodedListReply(baseline) &&
+        earlier.length === 2 &&
+        sameSet(
+          shared.map(({ instance_id }) => String(instance_id)),
+          handles
+        ) &&
+        sameSet(
+          shared.map(({ data }) => String(object(data).title)),
+          [titles.sharedFirst, titles.sharedSecond]
+        ),
+      "An independent owner read with the shared key in two authorized instances"
+    );
+    let cursor: string | undefined;
+    const pages: PdppResponse[] = [];
+    for (let index = 0; index < 25; index += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: each page needs the preceding owner continuation.
+      const page = await observed.get(family, path, { token, query: { limit: "1", ...(cursor && { cursor }) } });
+      if (!decodedListReply(page)) {
+        observed.unresolved("A usable owner continuation that reaches the two same-key witnesses");
+        return;
+      }
+      pages.push(page);
+      const nextCursor = object(page.json).next_cursor;
+      if (object(page.json).has_more === false) {
+        const listed = pages.flatMap(dataOf);
+        const paired = listed
+          .filter(({ id }) => id === records.shared)
+          .map(({ instance_id, data }) => JSON.stringify([instance_id, object(data).title]));
+        observed.expect(
+          listed.every(({ instance_id }) => typeof instance_id === "string" && handles.includes(instance_id)) &&
+            sameSet(
+              paired,
+              earlier.map((pair) => JSON.stringify(pair))
+            ),
+          "Owner pagination preserved the distinct owner handles and both same-key records.",
+          "Owner pagination changed or lost a record's owner handle or same-key identity.",
+          [baseline, ...pages]
+        );
+        return;
+      }
+      if (typeof nextCursor !== "string" || !nextCursor || nextCursor === cursor) {
+        break;
+      }
+      cursor = nextCursor;
+    }
+    observed.unresolved("A complete owner pagination sequence for the two same-key witnesses");
+  });
+}
+
 const instanceHandles = defineCase(
   "instance-handles-on-records-and-reads",
   ["RS-23a", "RS-23d", "8.L2336a", "8.L2336d", "8.13-6"],
@@ -221,10 +285,23 @@ const instanceHandles = defineCase(
       "The uncovered instance did not produce the required not_found refusal."
     );
 
+    const ownerPages = await observeOwnerInstancePages(family);
     return {
       byRecord: {
-        "RS-23a": joinOutcomes([handles.outcome(), syncRows.outcome(), tombstone.outcome(), selected.outcome()]),
-        "RS-23d": joinOutcomes([pairing.outcome(), syncRows.outcome(), tombstone.outcome(), selected.outcome()]),
+        "RS-23a": joinOutcomes([
+          handles.outcome(),
+          syncRows.outcome(),
+          tombstone.outcome(),
+          selected.outcome(),
+          ownerPages,
+        ]),
+        "RS-23d": joinOutcomes([
+          pairing.outcome(),
+          syncRows.outcome(),
+          tombstone.outcome(),
+          selected.outcome(),
+          ownerPages,
+        ]),
         "8.L2336a": selected.outcome(),
         "8.L2336d": required.outcome(),
         "8.13-6": uncovered.outcome(),

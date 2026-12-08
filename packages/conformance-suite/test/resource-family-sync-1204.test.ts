@@ -378,3 +378,55 @@ test("a changed cursor context requires the error type paired with invalid_curso
     }
   );
 });
+
+test("an owner departure from a range must produce a left_query tombstone with no deletion times", async () => {
+  await behind(
+    (peer) => ({
+      edit: (exchange, answer) => {
+        if (
+          bearer(exchange) !== peer.ownerToken ||
+          !exchange.url.searchParams.has("filter[created_at][gte]") ||
+          !sinceOf(exchange) ||
+          beginsSync(exchange)
+        ) {
+          return answer;
+        }
+        const body = parsed(answer);
+        return json(answer, {
+          ...body,
+          data: rowsOf(body).map((row) =>
+            row.deleted === true ? { ...row, deleted_at: "2026-01-01T00:00:00Z" } : row
+          ),
+        });
+      },
+    }),
+    async (family) => {
+      const result = await perRecord(family);
+      assert.equal(result["RS-20d"], "fail");
+      assert.equal(result["RS-20c"], "pass");
+    }
+  );
+});
+
+test("a cursor from the primary stream must be refused on another stream of the same grant", async () => {
+  let attempted = 0;
+  await behind(
+    (peer) => ({
+      forward: (exchange) => {
+        const url = new URL(exchange.url);
+        const { primary, related } = peer.fixture.cast.streams;
+        if (url.pathname.endsWith(`/streams/${related}/records`) && url.searchParams.has("cursor")) {
+          attempted += 1;
+          url.pathname = url.pathname.replace(`/streams/${related}/records`, `/streams/${primary}/records`);
+        }
+        return { ...exchange, url };
+      },
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-21a"), { families: { resources: family } });
+      assert.equal(attempted, 1);
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2247e"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2253a"))?.outcome, "pass");
+    }
+  );
+});

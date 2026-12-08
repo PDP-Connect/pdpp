@@ -16,11 +16,13 @@ import {
   grantOf,
   idsOf,
   input,
+  joinOutcomes,
   matchesResourceError,
   Observation,
   object,
   observeLeg,
   resourceDecision,
+  rows,
   worst,
 } from "./resource-family-kit.ts";
 
@@ -299,6 +301,91 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c", 
   return seen.outcome();
 });
 
+function ownerLeftQuery(family: ResourcesFamily, owner: string): Promise<AssertionOutcome> {
+  const { instances, records, streams } = family.fixture.cast;
+  const seen = new Observation("Owner tombstone after a record leaves its original query", true);
+  const write = input(
+    family.controls?.write,
+    "A control that can change a stored field under an unchanged owner query"
+  );
+  const path = `/streams/${streams.primary}/records`;
+  return observeLeg(seen, async () => {
+    const metadata = await seen.get(family, `/streams/${streams.primary}`, { token: owner });
+    const range = object(object(object(metadata.json).query).range_filters).created_at;
+    input(
+      metadata.status === 200 && rows(range).includes("gte"),
+      "A current owner query declaring a range over created_at"
+    );
+    const baseline = await seen.get(family, path, { token: owner, query: { limit: "100" } });
+    const record = dataOf(baseline).find((row) => row.id === records.blobbed);
+    const original = object(record?.data).created_at;
+    const ownerHandle = input(
+      isSessionList(baseline) && typeof record?.instance_id === "string" && record.instance_id,
+      "The owner instance handle of a stored record for the range probe"
+    );
+    input(
+      isConsentTimeValue(original, "date-time") && Number.isFinite(Date.parse(original)),
+      "The record's observed original range value"
+    );
+    const at = String(original);
+    const query = { "filter[created_at][gte]": at, limit: "100" };
+    const start = await seen.get(family, path, { token: owner, query: { ...query, changes_since: "beginning" } });
+    const checkpoint = next(start);
+    input(
+      isSessionList(start) &&
+        dataOf(start).some(({ id, instance_id }) => id === records.blobbed && instance_id === ownerHandle) &&
+        typeof checkpoint === "string" &&
+        checkpoint.length > 0,
+      "A terminal owner checkpoint with the known record inside its original range"
+    );
+    const patch = (createdAt: string) =>
+      write({
+        kind: "patch",
+        stream: streams.primary,
+        instanceId: instances.first,
+        id: records.blobbed,
+        data: { created_at: createdAt },
+      });
+    const earlier = new Date(Date.parse(at) - 86_400_000).toISOString();
+    await patch(earlier);
+    try {
+      const detail = await seen.get(family, `${path}/${encodeURIComponent(records.blobbed)}`, {
+        token: owner,
+        query: { instance_id: ownerHandle },
+      });
+      input(
+        detail.status === 200 && object(object(detail.json).data).created_at === earlier,
+        "An independent unfiltered read showing the record still exists outside the original range"
+      );
+      const nextSession = await seen.get(family, path, {
+        token: owner,
+        query: { ...query, changes_since: String(checkpoint) },
+      });
+      const gone = dataOf(nextSession).filter(
+        ({ id, instance_id }) => id === records.blobbed && instance_id === ownerHandle
+      );
+      seen.expectResponse(
+        nextSession,
+        isSessionList(nextSession) &&
+          gone.length === 1 &&
+          gone.every(
+            (row) =>
+              row.object === "record" &&
+              row.stream === streams.primary &&
+              row.deleted === true &&
+              row.removal === "left_query" &&
+              !("data" in row || "deleted_at" in row || "emitted_at" in row)
+          ),
+        "The owner session returned a left_query tombstone without deletion times.",
+        "A record that left the unchanged owner range did not produce the required left_query tombstone.",
+        "a resumed owner response under the unchanged range"
+      );
+    } finally {
+      await patch(at);
+    }
+  });
+}
+
 const ownerTombstones: FamilyCase<"resources"> = {
   ...defineCase("owner-tombstones-say-why", ["RS-20d", "RS-20c"], async (family) => {
     const { instances, records, streams: names } = family.fixture.cast;
@@ -379,7 +466,10 @@ const ownerTombstones: FamilyCase<"resources"> = {
       clients.unresolved("A successful opening client sync page with a terminal checkpoint before deletion");
     }
     const ownerOutcome: AssertionOutcome = owner
-      ? owned.sampledOutcome("RS-20d", "Owner tombstone after deletion of a record visible at the previous horizon")
+      ? joinOutcomes([
+          owned.sampledOutcome("RS-20d", "Owner tombstone after deletion of a record visible at the previous horizon"),
+          await ownerLeftQuery(family, owner),
+        ])
       : { outcome: "not-verified", missingInput: "Owner token for the store" };
     return { byRecord: { "RS-20d": ownerOutcome, "RS-20c": clients.outcome() } };
   }),
@@ -412,7 +502,18 @@ const binding: FamilyCase<"resources"> = {
       const page = new Observation("Reusing a page cursor", true);
       const sync = new Observation("Reusing an incremental sync checkpoint", true);
       const selection = { ...primaryGrant(family), fields: ["id", "title", "created_at"] };
-      const { token } = await grantOf(family, [selection]);
+      const { related } = family.fixture.cast.streams;
+      const stream = family.fixture.streams.find(({ name }) => name === related);
+      const relatedPath = `/streams/${related}/records`;
+      const secondStream = stream?.instanceIds.includes(family.fixture.cast.instances.first)
+        ? {
+            name: related,
+            fields: [...new Set([...stream.requiredFields, "id"])],
+            instanceIds: [family.fixture.cast.instances.first],
+          }
+        : undefined;
+      const selections = secondStream ? [selection, secondStream] : [selection];
+      const { token } = await grantOf(family, selections);
       await observeLeg(page, async () => {
         const query = { limit: "2" };
         const first = await page.get(family, path, { token, query });
@@ -433,7 +534,18 @@ const binding: FamilyCase<"resources"> = {
         await mismatch("under another order", { token, query: { ...query, cursor, order: "asc" } });
         await mismatch("with other fields", { token, query: { ...query, cursor, fields: "id" } });
         await mismatch("as a changes_since token", { token, query: { ...query, changes_since: cursor } });
-        const other = await grantOf(family, [selection]);
+        if (secondStream) {
+          const relatedPage = await page.get(family, relatedPath, { token, query });
+          if (isSessionList(relatedPage)) {
+            await rejectReuse(page, family, relatedPath, "on another stream of the same grant", {
+              token,
+              query: { ...query, cursor },
+            });
+          } else {
+            page.unresolved("A working records list on the other stream of the same grant");
+          }
+        }
+        const other = await grantOf(family, selections);
         await mismatch("under another grant", { token: other.token, query: { ...query, cursor } });
         const owner = family.ownerToken;
         const ownerFirst = owner ? await page.get(family, path, { token: owner, query }) : undefined;
@@ -468,16 +580,30 @@ const binding: FamilyCase<"resources"> = {
           rejectReuse(sync, family, path, what, request);
         await mismatch("with other fields", { token, query: { ...query, changes_since: resume, fields: "id" } });
         await mismatch("as a page cursor", { token, query: { ...query, cursor: resume } });
-        const other = await grantOf(family, [selection]);
+        if (secondStream) {
+          const relatedSession = await sync.get(family, relatedPath, {
+            token,
+            query: { ...query, changes_since: "beginning" },
+          });
+          if (isSessionList(relatedSession)) {
+            await rejectReuse(sync, family, relatedPath, "on another stream of the same grant", {
+              token,
+              query: { ...query, changes_since: resume },
+            });
+          } else {
+            sync.unresolved("A working sync session on the other stream of the same grant");
+          }
+        }
+        const other = await grantOf(family, selections);
         await mismatch("under another grant", { token: other.token, query: { ...query, changes_since: resume } });
       });
       const pageOutcome = page.sampledOutcome(
         "RS-21a",
-        "Page cursor reuse with changed order, fields, token space, and grant"
+        "Page cursor reuse with changed order, fields, token space, stream, and grant"
       );
       const syncOutcome = sync.sampledOutcome(
         "RS-21a",
-        "Sync checkpoint reuse with changed fields, token space, and grant"
+        "Sync checkpoint reuse with changed fields, token space, stream, and grant"
       );
       return {
         byRecord: {

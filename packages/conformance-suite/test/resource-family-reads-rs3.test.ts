@@ -446,3 +446,32 @@ test("structured references to additional declared fields fail the exact error m
     }
   );
 });
+
+test("owner pagination must preserve identity when two instances hold the same key", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ headers, url }, answer) => {
+        if (
+          headers.authorization !== `Bearer ${peer.ownerToken}` ||
+          answer.status !== 200 ||
+          !url.searchParams.has("cursor")
+        ) {
+          return answer;
+        }
+        const body = parsed(answer);
+        const { cast } = peer.fixture;
+        return json(answer, {
+          ...body,
+          data: rowsOf(body).map((row) =>
+            row.id === cast.records.shared ? { ...row, instance_id: cast.instances.absent } : row
+          ),
+        });
+      },
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-23a"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-23d"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2336a"))?.outcome, "pass");
+    }
+  );
+});
