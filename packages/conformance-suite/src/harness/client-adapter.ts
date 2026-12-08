@@ -360,7 +360,12 @@ export interface ClientDisconnectCapture {
   /** Consequences independently decoded from what the flow actually displayed before any choice. */
   readonly heldDataConsequences?: { readonly keep?: "retained"; readonly delete?: "deleted" } | null;
   /** Outcome of trying each branch in a separate fresh, equivalent flow; absent is unobserved. */
-  readonly submittedChoices?: { readonly keep?: boolean; readonly delete?: boolean };
+  readonly submittedChoices?: {
+    readonly keep?: boolean;
+    readonly delete?: boolean;
+    /** Result of independently trying to proceed without either disposition selected. */
+    readonly none?: "blocked" | "defaulted";
+  };
 }
 
 /** The Core resource-server operations beyond the ordinary list-records read that a client can offer. */

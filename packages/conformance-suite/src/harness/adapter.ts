@@ -1755,17 +1755,7 @@ export interface TargetAdapter {
    * deployment has no such seam, which reports clause 4.2-4 Not verified naming this hook.
    */
   unrecognizedSemanticsFixture?: () => Promise<UnrecognizedSemanticsFixture | null>;
-
-  /**
-   * Hosts this deployment will fetch a URL-hosted client identity document
-   * from, as the ADAPTER's own statement of its configured allowlist.
-   *
-   * A refusal is only attributable to these clauses when the host was trusted
-   * in the first place. Empty or absent means the deployment performs no
-   * outbound client-document fetch at all, which reports the cases Not verified
-   * rather than `fail`: declining to implement an optional discovery path is
-   * not rejecting a valid identity.
-   */
+  /** Configured hosts for the loopback document probe. */
   readonly urlHostedClientHosts?: readonly string[];
 
   /**

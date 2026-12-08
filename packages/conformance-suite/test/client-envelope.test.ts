@@ -55,7 +55,7 @@ test("CL-2, CL-7 and CL-32 never Fail a client that wraps errors in its own enve
   }
   const outcome = (caseId: string) => results.find((result) => result.caseId === caseId)?.outcome;
   assert.equal(outcome("CL-2/grant-revocation-stops-further-requests"), "pass");
-  assert.equal(outcome("CL-7/status-incompatible-code-does-not-override-status"), "pass");
+  assert.equal(outcome("CL-7/status-incompatible-code-does-not-override-status"), "not-verified");
   assert.equal(outcome("CL-32/pins-http-version-on-record-read"), "not-verified");
   assert.equal(outcome("CL-32/pins-http-version-through-sync-pagination"), "pass");
   assert.equal(outcome("CL-32/refuses-data-from-unconfirmed-http-version"), "pass");
@@ -65,12 +65,13 @@ test("a duty about what the client surfaces reads Not verified and names that in
   const surfaced = cases.filter(({ caseId }) =>
     [
       "CL-7/unknown-error-code-keeps-http-status-authoritative",
+      "CL-7/status-incompatible-code-does-not-override-status",
       "CL-7/unknown-error-identifiers-do-not-break-parser",
       "CL-32/rejects-unconfirmed-http-version-on-record-read",
       "CL-32/confirms-only-the-exact-http-version-identifier",
     ].includes(caseId)
   );
-  assert.equal(surfaced.length, 4);
+  assert.equal(surfaced.length, 5);
   for (const result of await Promise.all(surfaced.map((testCase) => run(testCase)))) {
     assert.equal(result.outcome, "not-verified", result.caseId);
     assert.match(JSON.stringify(result), SURFACED, result.caseId);

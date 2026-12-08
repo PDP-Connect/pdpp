@@ -47,7 +47,7 @@ it("RS-2 client-claims case passes when claims change nothing the RS serves", as
   assert.equal(result.outcome, "pass", result.detail ?? "");
 });
 
-it("RS-2 client-claims case fails when claims widen the served projection", async () => {
+it("RS-2 withholds the verdict when the AS issues different grants to the two trials", async () => {
   const result = await outcome("widen");
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });

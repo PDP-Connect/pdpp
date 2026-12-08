@@ -16,10 +16,12 @@ import { PreconditionFailed } from "../src/harness/adapter.ts";
 import type { ClientDefect, ClientUnderTest, CoreClientFixture } from "../src/harness/client-adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import { openRecordReaderWith } from "../src/harness/standins/client-readers.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 import { CLIENT_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
 
+const RECOMMENDATION = /recommendation/u;
 const CURSOR_VALUE = /eyJjdXJzb3IiOi|constructed-by-client/u;
 
 function caseById(caseId: string) {
@@ -383,4 +385,376 @@ describe("a client with no sync session is judged on the pagination it can run",
     assert.equal((await run(FIELD_LINES, ["repeat-version-header"])).outcome, "fail");
     assert.equal((await run(FIELD_LINES, ["version-in-trailer"])).outcome, "fail");
   });
+});
+
+async function runWithClient(
+  caseId: string,
+  adapt: (client: ClientUnderTest) => ClientUnderTest,
+  defects: readonly ClientDefect[] = []
+) {
+  const client = await createPdppClientUnderTest(defects);
+  try {
+    return await runCase(caseById(caseId), {
+      ...makeContext(new ReferenceTargetAdapter(), []),
+      client: adapt(client),
+    });
+  } finally {
+    await client.fixture.close();
+  }
+}
+
+async function sendListRead(client: ClientUnderTest, stream: string, query: Record<string, string>, version = "0.1") {
+  const response = await fetch(`${client.fixture.url}/v1/streams/${stream}/records?${new URLSearchParams(query)}`, {
+    headers: { Authorization: `Bearer ${client.fixture.accessToken}`, "PDPP-Version": version },
+  });
+  await response.arrayBuffer();
+}
+
+for (const caseId of [
+  "CL-32/rejects-unconfirmed-http-version-on-record-read",
+  "CL-32/confirms-only-the-exact-http-version-identifier",
+]) {
+  it(`${caseId} permits a pinned retry and rejects contract substitution`, async () => {
+    for (const version of ["0.1", "9.0"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each version is assessed separately.
+      const result = await runWithClient(caseId, (client) => ({
+        ...client,
+        async readPage(stream) {
+          await sendListRead(client, stream, {}, version);
+          return client.readPage(stream);
+        },
+      }));
+      assert.equal(result.outcome, version === "0.1" ? "pass" : "fail", result.detail ?? "");
+    }
+  });
+}
+
+it("CL-32 checks the contract on a retried continuation", async () => {
+  for (const version of ["0.1", "9.0"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each version is assessed separately.
+    const result = await runWithClient("CL-32/pins-http-version-through-sync-pagination", (client) => ({
+      ...client,
+      async syncOnce(stream) {
+        const sync = await client.syncOnce(stream);
+        const continuation = client.fixture.requestLog().at(-1);
+        assert.ok(continuation?.query.cursor);
+        await sendListRead(client, stream, { ...continuation.query }, version);
+        return sync;
+      },
+    }));
+    assert.equal(result.outcome, version === "0.1" ? "pass" : "fail", result.detail ?? "");
+  }
+});
+
+it("CL-32 fails a Core read with no version field line", async () => {
+  const result = await runWithClient("CL-32/sends-one-version-field-line-and-none-in-a-trailer", (client) => client, [
+    "omit-http-version",
+  ]);
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("CL-32 permits a pinned refusal retry but rejects unconfirmed data delivered in a failure result", async () => {
+  for (const leaks of [false, true]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each refusal runs with its own fixture.
+    const result = await runWithClient("CL-32/refuses-data-from-unconfirmed-http-version", (client) => ({
+      ...client,
+      async syncAgain(stream) {
+        const sync = await client.syncAgain(stream);
+        const previous = client.fixture.requestLog().at(-1);
+        assert.ok(previous);
+        await sendListRead(client, stream, { ...previous.query });
+        return leaks ? { ...sync, recordIds: ["row-unconfirmed"] } : sync;
+      },
+    }));
+    assert.equal(result.outcome, leaks ? "fail" : "pass", result.detail ?? "");
+  }
+});
+
+it("CL-4 accepts a replay of the beginning request before following its page cursor", async () => {
+  const result = await runWithClient("CL-4/stores-terminal-next-changes-since", (client) => ({
+    ...client,
+    async syncOnce(stream) {
+      await sendListRead(client, stream, { changes_since: "beginning" });
+      return client.syncOnce(stream);
+    },
+  }));
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+for (const caseId of ["CL-5/full-resync-after-cursor-expired", "CL-5/endpoint-cursor-expiry-also-full-resyncs"]) {
+  it(`${caseId} permits limits and repeated beginning reads`, async () => {
+    const result = await runWithClient(caseId, (client) => ({
+      ...client,
+      async syncOnce(stream) {
+        await sendListRead(client, stream, { changes_since: "beginning", limit: "5" });
+        return client.syncOnce(stream);
+      },
+    }));
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+  });
+}
+
+it("CL-5 requires a beginning request before replacing the baseline", async () => {
+  const result = await runWithClient("CL-5/beginning-session-replaces-the-stored-copy", (client) => ({
+    ...client,
+    syncOnce: async (stream) => {
+      if (!client.fixture.requestLog().length) {
+        return client.syncOnce(stream);
+      }
+      await sendListRead(client, stream, { changes_since: "changes-since-fixture-token" });
+      return { status: 200, ok: true };
+    },
+    storedCopy: async (stream) =>
+      client.fixture.requestLog().length > 1
+        ? [{ id: "row-a", instance_id: "instance-b", data: { title: "Second" } }]
+        : (client.storedCopy?.(stream) ?? []),
+  }));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+for (const [caseId, query] of [
+  ["CL-3/changes-since-does-not-reuse-next-cursor", { changes_since: "opaque-page-cursor-fixture-token" }],
+  [
+    "CL-3/new-context-restarts-without-a-cursor",
+    { changes_since: "changes-since-fixture-token", cursor: "opaque-page-cursor-fixture-token" },
+  ],
+  ["CL-15/ignores-list-and-record-response-extensions", { cursor: "ignored" }],
+] as const) {
+  it(`${caseId} checks an extra request made after the expected exchange`, async () => {
+    const result = await runWithClient(caseId, (client) => ({
+      ...client,
+      async syncAgain(stream) {
+        const sync = await client.syncAgain(stream);
+        await sendListRead(client, stream, query);
+        return sync;
+      },
+    }));
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+}
+
+it("CL-3 allows an unchanged repeated cursor, and CL-15 allows rereading a page with extensions", async () => {
+  for (const caseId of [
+    "CL-3/forwards-cursors-as-opaque-values",
+    "CL-15/ignores-list-and-record-response-extensions",
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each case runs against a fresh fixture.
+    const result = await runWithClient(caseId, ({ storedCopy: _storedCopy, ...client }) => ({
+      ...client,
+      heldDataPassThrough: {
+        adapterId: "fixture",
+        grant: () => Promise.reject(new Error("The list probe should only read the fixture.")),
+        source: "Fixture adapter with no synchronized copy",
+        stream: "fixture_stream",
+      },
+      async readPage(stream, cursor) {
+        await client.readPage(stream, cursor);
+        return client.readPage(stream, cursor);
+      },
+    }));
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+  }
+});
+
+it("CL-3 compares cursor context without page size or an explicitly stated default order", async () => {
+  for (const version of ["0.1", "9.0"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each version runs against a fresh fixture.
+    const result = await runWithClient("CL-3/continuation-keeps-the-context-of-its-cursor", (client) => ({
+      ...client,
+      async syncOnce(stream) {
+        await sendListRead(client, stream, { changes_since: "beginning" });
+        await sendListRead(
+          client,
+          stream,
+          {
+            order: "desc",
+            limit: "5",
+            cursor: "opaque-page-cursor-fixture-token",
+            changes_since: "beginning",
+          },
+          version
+        );
+        return { status: 200, ok: true };
+      },
+    }));
+    assert.equal(result.outcome, version === "0.1" ? "pass" : "fail", result.detail ?? "");
+  }
+});
+
+for (const caseId of [
+  "CL-7/unknown-error-code-keeps-http-status-authoritative",
+  "CL-7/status-incompatible-code-does-not-override-status",
+]) {
+  it(`${caseId} accepts generic HTTP failure after a same-request retry`, async () => {
+    const result = await runWithClient(caseId, (client) => ({
+      ...client,
+      async readPage(stream) {
+        await client.readPage(stream);
+        const response = await client.readPage(stream);
+        return { ok: response.ok, status: response.status };
+      },
+    }));
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+  });
+}
+
+it("CL-7 needs a surfaced outcome for a status-incompatible code", async () => {
+  const result = await runWithClient("CL-7/status-incompatible-code-does-not-override-status", (client) => ({
+    ...client,
+    surfacesPeerOutcome: false,
+  }));
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+const SOURCE_ONLY = "CL-1/authorization-request-names-only-the-accepted-source";
+const DISPLAY_AUTHORS = "5.4-5/client-does-not-override-display-descriptions";
+const PURPOSE_DESCRIPTION = "CL-27/custom-purpose-request-includes-owner-description";
+
+for (const [caseId, form] of [
+  [SOURCE_ONLY, "resource"],
+  [SOURCE_ONLY, "second-source"],
+  [SOURCE_ONLY, "declaration"],
+  [DISPLAY_AUTHORS, "display"],
+  [PURPOSE_DESCRIPTION, "second-purpose"],
+] as const) {
+  it(`${caseId} judges ${form} at the authorization boundary`, async () => {
+    const verdict = await runWithClient(caseId, (client) => ({
+      ...client,
+      async authorize(selection) {
+        const result = await client.authorize(selection);
+        const details = [selection];
+        if (form === "second-source") {
+          details.push({ ...selection, source: { id: "urn:other" } });
+        } else if (form === "second-purpose") {
+          details.push({ ...selection, purpose_code: "urn:other-purpose", purpose_description: "" });
+        } else if (form === "declaration" || form === "display") {
+          const member = form === "declaration" ? { declaration_uri: "urn:other" } : { display: { label: "Changed" } };
+          details.push({ ...selection, streams: [{ name: "fixture_stream", fields: ["id"], ...member }] });
+        }
+        const params = new URLSearchParams({ authorization_details: JSON.stringify(details) });
+        if (form === "resource") {
+          params.set("resource", "https://fixture.invalid/data/source/");
+          params.set("resource_hint_source", "urn:fixture:resource");
+        }
+        const path = form === "declaration" ? "/different-authorization-route" : "/authorize";
+        const response = await fetch(`${client.fixture.url}${path}?${params}`, { redirect: "manual" });
+        await response.arrayBuffer();
+        return result;
+      },
+    }));
+    assert.equal(verdict.outcome, form === "resource" ? "pass" : "fail", verdict.detail ?? "");
+  });
+}
+
+it("CL-2 rejects the issued bearer of a different grant", async () => {
+  const verdict = await runWithClient("CL-2/grant-revocation-stops-further-requests", (client) => {
+    let reads = 0;
+    return {
+      ...client,
+      async readPage(stream) {
+        reads += 1;
+        if (reads === 1) {
+          return client.readPage(stream);
+        }
+        const authorized = await client.authorize({
+          type: "https://pdpp.dev/data-access",
+          source: { id: "https://fixture.invalid/source" },
+          purpose_code: "https://pdpp.dev/purpose/analytics",
+          access_mode: "continuous",
+          streams: [{ name: stream, fields: ["id"] }],
+        });
+        assert.ok(authorized.ok);
+        return client.readPage(stream);
+      },
+    };
+  });
+  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+});
+
+it("CL-8 distinguishes the issued classes before letting a record reach its caller", async () => {
+  const adapt = (client: ClientUnderTest) => ({
+    ...client,
+    openRecordReader: openRecordReaderWith(new Set()),
+  });
+  const id = "CL-8/reads-source-kind-from-grant";
+  assert.equal((await runWithClient(id, adapt)).outcome, "pass");
+  assert.equal((await runWithClient(id, adapt, ["assume-source-kind"])).outcome, "fail");
+});
+
+it("the report identifies warning-text branching for review as a recommendation", async () => {
+  const id = "8.L2232-1/client-branches-on-warning-code-not-message-text";
+  assert.equal((await runClientCase(id, [])).outcome, "pass");
+  const result = await runClientCase(id, ["branch-on-warning-message"]);
+  assert.equal(result.outcome, "not-verified");
+  assert.match(result.detail ?? "", RECOMMENDATION);
+});
+
+it("CL-8 accepts an explicit unknown classification rather than a known source kind", async () => {
+  const verdict = await runWithClient("CL-8/unrecognized-source-kind-is-not-normalised", (client) => ({
+    ...client,
+    async authorize(selection) {
+      const result = await client.authorize(selection);
+      return { ...result, sourceKindRead: "unknown" };
+    },
+  }));
+  assert.equal(verdict.outcome, "pass", verdict.detail ?? "");
+});
+
+it("CL-8 withholds a verdict when the app refuses use and its provenance decision is hidden", async () => {
+  const verdict = await runWithClient("CL-8/reads-source-kind-from-grant", (client) => ({
+    ...client,
+    readPage: () => Promise.resolve({ ok: false, status: 403 }),
+  }));
+  assert.equal(verdict.outcome, "not-verified", verdict.detail ?? "");
+});
+
+it("a token encoded in ordinary app output is still a token transfer", async () => {
+  const verdict = await runWithClient("3.0-2/token-is-not-given-to-the-application", (client) => ({
+    ...client,
+    appFacingOutput: () => [
+      JSON.stringify({
+        encoded: Buffer.from(client.fixture.accessToken ?? "").toString("base64url"),
+      }),
+    ],
+  }));
+  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+});
+
+it("an ungranted caller cannot exercise a token on another route or receive records in a failure envelope", async () => {
+  for (const alternate of ["wire", "output"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each disclosure comes from an independent caller.
+    const verdict = await runWithClient("3.0-2/ungranted-caller-cannot-exercise-the-token", (client) => ({
+      ...client,
+      openUngrantedCaller: () =>
+        Promise.resolve({
+          async readPage() {
+            if (alternate === "wire") {
+              const response = await fetch(`${client.fixture.url}/v1/streams`, {
+                headers: { Authorization: `Bearer ${client.fixture.accessToken}`, "PDPP-Version": "0.1" },
+              });
+              await response.arrayBuffer();
+              return { ok: false, status: 403 };
+            }
+            return { ok: false, status: 403, recordIds: ["row-a"] };
+          },
+        }),
+    }));
+    assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+  }
+});
+
+it("warning text dependence is visible even when the follow-up count and released IDs agree", async () => {
+  const verdict = await runWithClient("8.L2232-1/client-branches-on-warning-code-not-message-text", (client) => {
+    let reads = 0;
+    return {
+      ...client,
+      async readPage(stream) {
+        reads += 1;
+        await sendListRead(client, stream, { limit: String(reads) });
+        return { ok: true, status: 200, recordIds: ["row-a"] };
+      },
+    };
+  });
+  assert.equal(verdict.outcome, "not-verified", verdict.detail ?? "");
+  assert.match(verdict.detail ?? "", RECOMMENDATION);
 });

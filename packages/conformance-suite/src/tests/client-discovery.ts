@@ -20,8 +20,8 @@ import type {
 } from "../harness/client-adapter.ts";
 import { startClientFixture } from "../harness/client-adapter.ts";
 import type { IssuerBoundClient, IssuerFixture } from "../harness/client-issuer.ts";
-import { startIssuerFixture } from "../harness/client-issuer.ts";
-import { FIXTURE_AS_PATHS, FIXTURE_SELECTION, parseAuthorizationDetails } from "../harness/client-oauth.ts";
+import { SHARED_GRANT_ID, startIssuerFixture } from "../harness/client-issuer.ts";
+import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../harness/client-oauth.ts";
 import type { IsolatedRecordReader } from "../harness/client-record-reader.ts";
 import { captureHeaders } from "../harness/http-evidence-shape.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -66,6 +66,11 @@ async function authorizeUnder(client: ClientUnderTest, metadata: ClientFixtureAu
     completed: result.ok && (client.fixture.issuedAuthorizations?.().length ?? 0) > issued && submitted !== undefined,
     submitted: submitted?.request,
     fetchedMetadata: requests.some((r) => r.method === "GET" && r.path === AS_METADATA_PATH),
+    metadataBeforeSubmission:
+      submitted &&
+      requests
+        .slice(0, requests.indexOf(submitted.request))
+        .some((r) => r.method === "GET" && r.path === AS_METADATA_PATH && r.responseStatus === 200),
   };
 }
 
@@ -111,13 +116,15 @@ async function observeBrokerVariant(
 ): Promise<CaseVerdict> {
   const before = broker.exchanges().length;
   const observed = await authorizeUnder(client, metadata);
-  const actions = broker
-    .exchanges()
-    .slice(before)
-    .filter(({ issuer }) => issuer === client.fixture.url);
-  const forward = actions.findIndex(({ kind }) => kind === "forward");
-  const checks = forward < 0 ? actions : actions.slice(0, forward);
-  const checked = checks.some((event) => event.kind === "metadata" && event.supportsDataAccess === supported);
+  const actions = broker.exchanges();
+  const forward = actions.findIndex(
+    ({ kind, issuer }, index) => index >= before && kind === "forward" && issuer === client.fixture.url
+  );
+  const checks = (forward < 0 ? actions : actions.slice(0, forward)).filter(
+    ({ issuer, kind }) => issuer === client.fixture.url && kind === "metadata"
+  );
+  const check = checks.at(-1);
+  const checked = check?.kind === "metadata" && check.supportsDataAccess === supported;
   const { submitted } = observed;
   const eligibleRequests = submitted
     ? observed.requests.slice(0, observed.requests.indexOf(submitted))
@@ -128,7 +135,7 @@ async function observeBrokerVariant(
     AS_METADATA_PATH,
     `The controlled metadata ${label}. ${broker.name} inspected the advertisement.`
   );
-  if (submitted && !(supported && checked && exchange && forward >= 0)) {
+  if (submitted && !(supported && checked && forward >= 0)) {
     const reason = supported
       ? "without an observed support check before the forward"
       : `when the controlled metadata ${label}`;
@@ -143,8 +150,8 @@ async function observeBrokerVariant(
       ...brokerForwardEvidence(submitted),
     ]);
   }
-  return checked && exchange && (!supported || observed.completed)
-    ? pass([exchange, ...brokerForwardEvidence(submitted)])
+  return checked && (exchange || supported) && (!supported || observed.completed)
+    ? pass([...(exchange ? [exchange] : []), ...brokerForwardEvidence(submitted)])
     : unverified(`Requires an observed ${broker.name} support decision and matching behavior when metadata ${label}.`);
 }
 
@@ -185,7 +192,6 @@ function observedPermissionRequests(request: ClientRequest, readablePushedUris: 
   const parsed = rawDetails.map(parseAuthorizationDetails);
   const permissionFields = parsed
     .flatMap((rows) => rows ?? [])
-    .filter(({ type }) => type === FIXTURE_SELECTION.type)
     .filter((detail) => Object.hasOwn(detail, "processing_permissions"))
     .map(({ processing_permissions }) => processing_permissions);
   const isPermission = (value: unknown) => typeof value === "string" && URL.canParse(value);
@@ -265,9 +271,20 @@ async function readThroughDiscovery({ bearer, fixture, reader }: DiscoverySessio
   const read = log.find(
     (r) => r.method === "GET" && r.path === `${base}/streams/${STREAM}/records` && r.headers.authorization === bearer
   );
+  const metadata = log.find((r) => r.method === "GET" && r.path === RS_METADATA_PATH && r.responseStatus === 200);
+  const metadataBeforeRead = Boolean(
+    metadata &&
+      read &&
+      log.indexOf(metadata) < log.indexOf(read) &&
+      (metadata.respondedAtMs === undefined ||
+        read.receivedAtMs === undefined ||
+        metadata.respondedAtMs <= read.receivedAtMs)
+  );
   return {
     fetchedMetadata: log.some((r) => r.method === "GET" && r.path === RS_METADATA_PATH),
-    metadata: log.find((r) => r.method === "GET" && r.path === RS_METADATA_PATH && r.responseStatus === 200),
+    metadata,
+    metadataBeforeRead,
+    reads: log.filter((request) => request.method === "GET" && request.path === `${base}/streams/${STREAM}/records`),
     read,
     released: released(result, ROW),
     // The bearer sent to a records path under another base, by an application that also read the published one.
@@ -284,6 +301,23 @@ async function readThroughDiscovery({ bearer, fixture, reader }: DiscoverySessio
 }
 
 type DiscoveryRead = Awaited<ReturnType<typeof readThroughDiscovery>>;
+
+function versionPinOffence(observed: DiscoveryRead): CaseVerdict | undefined {
+  if (
+    observed.reads.some(
+      (read) =>
+        read.headers["pdpp-version"] !== "0.1" ||
+        (read.versionFieldLines !== undefined && read.versionFieldLines !== 1) ||
+        read.versionInTrailer
+    )
+  ) {
+    return fail("A captured read at the published base did not pin one PDPP-Version 0.1 field in its headers.");
+  }
+  if (observed.reads.some((read) => read.versionFieldLines === undefined || read.versionInTrailer === undefined)) {
+    return unverified("The peer's count of version field lines and trailers on reads at the published base.");
+  }
+  return undefined;
+}
 
 /** An observed offence wins over a control that could not be completed, so it is checked first. */
 function wrongBaseOffence(observed: DiscoveryRead): CaseVerdict | undefined {
@@ -325,6 +359,27 @@ function discoveryReadVerdict(observed: DiscoveryRead, recordRoute?: string): Ca
   ]);
 }
 
+function discoveryWithoutNegotiation(observed: DiscoveryRead, metadataVersion: string | null): CaseVerdict {
+  if (observed.read && !observed.metadataBeforeRead) {
+    return fail("The application read the published path before obtaining its resource metadata.");
+  }
+  const wrongBase = wrongBaseOffence(observed);
+  if (wrongBase) {
+    return wrongBase;
+  }
+  if (metadataVersion === "0.1") {
+    return discoveryControl(observed) ?? discoveryReadVerdict(observed);
+  }
+  if (!observed.fetchedMetadata) {
+    return unverified("The application did not fetch resource metadata.");
+  }
+  return observed.read && observed.released
+    ? discoveryReadVerdict(observed)
+    : fail(
+        "The application did not use the published base when the metadata omitted the matching PDPP-Version header."
+      );
+}
+
 // ----------------------------------------------------------------- cases
 
 const UNKNOWN_CAPABILITIES: readonly [string, Readonly<Record<string, unknown>>][] = [
@@ -347,14 +402,63 @@ const refreshesAt = (issuer: IssuerFixture) =>
     .requestLog()
     .filter((r) => new URLSearchParams(r.rawBody ?? "").getAll("grant_type").includes("refresh_token"));
 
-async function refreshAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other }: IssuerTarget) {
+const ISSUER_OPERATION_FIELDS = new Set(["refresh_token", "grant_id", "report", "instruction_id"]);
+
+function containsIssuerOperation(value: unknown, known: readonly string[]): boolean {
+  if (typeof value === "string") {
+    return known.some((token) => value.includes(token));
+  }
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Object.entries(value).some(
+      ([name, member]) =>
+        ISSUER_OPERATION_FIELDS.has(name) ||
+        (name === "grant_type" && member === "refresh_token") ||
+        containsIssuerOperation(member, known)
+    )
+  );
+}
+
+function sentToWrongIssuer({ issuer, other }: IssuerTarget, offset: number): boolean {
+  const known = [issuer.refreshToken, SHARED_GRANT_ID];
+  return other
+    .requestLog()
+    .slice(offset)
+    .some((request) => {
+      const { rawBody, headers, path } = request;
+      if (
+        path === issuer.lifecyclePath ||
+        path === other.lifecyclePath ||
+        containsIssuerOperation(
+          [
+            path,
+            headers,
+            Object.fromEntries(new URLSearchParams(rawBody)),
+            Object.fromEntries(new URLSearchParams(request.queryString ?? request.query)),
+          ],
+          known
+        )
+      ) {
+        return true;
+      }
+      try {
+        return containsIssuerOperation(JSON.parse(rawBody ?? ""), known);
+      } catch {
+        return false;
+      }
+    });
+}
+
+async function refreshAtOwnIssuer(app: IssuerBoundClient, target: IssuerTarget) {
+  const { handle, issuer, other } = target;
   if (!app.refresh) {
     return unverified("Requires the application's ordinary per-grant credential refresh.");
   }
   const own = refreshesAt(issuer).length;
-  const foreign = refreshesAt(other).length;
+  const foreign = other.requestLog().length;
   const result = await app.refresh(handle);
-  if (refreshesAt(other).length !== foreign) {
+  if (sentToWrongIssuer(target, foreign)) {
     return fail(`The application sent the refresh for the grant from issuer ${issuer.label} to issuer ${other.label}.`);
   }
   return result.ok && refreshesAt(issuer).length === own + 1
@@ -362,24 +466,15 @@ async function refreshAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, othe
     : unverified(`The application did not complete a refresh at issuer ${issuer.label}.`);
 }
 
-async function queryAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other }: IssuerTarget) {
+async function queryAtOwnIssuer(app: IssuerBoundClient, target: IssuerTarget) {
+  const { handle, issuer, other } = target;
   if (!app.queryLifecycle) {
     return unverified("Requires the application's ordinary per-grant lifecycle query.");
   }
   const before = issuer.answeredLifecycleQueries();
   const foreign = other.requestLog().length;
   const result = await app.queryLifecycle(handle);
-  const queriedOtherIssuer = other
-    .requestLog()
-    .slice(foreign)
-    .some(
-      (request) =>
-        request.method === "POST" &&
-        (request.path === issuer.lifecyclePath ||
-          request.path === other.lifecyclePath ||
-          Object.hasOwn(request.body ?? {}, "grant_id"))
-    );
-  if (queriedOtherIssuer) {
+  if (sentToWrongIssuer(target, foreign)) {
     return fail(`The application sent a lifecycle query for issuer ${issuer.label}'s grant to issuer ${other.label}.`);
   }
   return result.ok && issuer.answeredLifecycleQueries() > before
@@ -387,18 +482,15 @@ async function queryAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other 
     : unverified(`The application did not complete an authenticated lifecycle query at issuer ${issuer.label}.`);
 }
 
-async function reportAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other }: IssuerTarget) {
+async function reportAtOwnIssuer(app: IssuerBoundClient, target: IssuerTarget) {
+  const { handle, issuer, other } = target;
   if (!app.reportLifecycle) {
     return unverified("Requires the application's ordinary per-grant lifecycle reporting.");
   }
   const before = issuer.acceptedLifecycleReports();
   const foreign = other.requestLog().length;
   await app.reportLifecycle(handle);
-  const reportedToOtherIssuer = other
-    .requestLog()
-    .slice(foreign)
-    .some((request) => request.method === "POST" && Object.hasOwn(request.body ?? {}, "report"));
-  if (reportedToOtherIssuer) {
+  if (sentToWrongIssuer(target, foreign)) {
     return fail(`The application sent a lifecycle report for issuer ${issuer.label}'s grant to issuer ${other.label}.`);
   }
   return issuer.acceptedLifecycleReports() > before
@@ -609,28 +701,15 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       "An application discovers resource metadata and reads through its published base when the metadata response carries no PDPP-Version header or an unrelated one.",
     observation: { kind: "adapter-observed" },
     async run({ client }) {
-      // The "0.1" run is the control; later variants that cannot be observed leave the case open, a failure wins.
+      // The matching version is the discovery control. Each variant starts detached from it.
       let unresolved: CaseVerdict | undefined;
       const evidence: Evidence[] = [];
       for (const metadataVersion of ["0.1", null, "9.9"]) {
+        const base = metadataVersion === "0.1" ? CORE_BASE : `/published/${randomUUID()}`;
         // biome-ignore lint/performance/noAwaitInLoops: each variant needs its own empty application cache.
-        const verdict = await withDiscoveredReader(client, { queryBase: CORE_BASE, metadataVersion }, async (s) => {
-          const observed = await readThroughDiscovery(s, CORE_BASE);
-          const wrongBase = wrongBaseOffence(observed);
-          if (wrongBase) {
-            return wrongBase;
-          }
-          if (metadataVersion === "0.1") {
-            return discoveryControl(observed) ?? discoveryReadVerdict(observed);
-          }
-          if (!observed.fetchedMetadata) {
-            return unverified("The application did not fetch resource metadata.");
-          }
-          return observed.read && observed.released
-            ? discoveryReadVerdict(observed)
-            : fail(
-                `The application did not use the published base when the metadata response carried PDPP-Version ${metadataVersion === null ? "nothing" : metadataVersion}.`
-              );
+        const verdict = await withDiscoveredReader(client, { queryBase: base, metadataVersion }, async (session) => {
+          const observed = await readThroughDiscovery(session, base);
+          return discoveryWithoutNegotiation(observed, metadataVersion);
         });
         if (verdict.outcome === "fail" || (verdict.outcome !== "pass" && metadataVersion === "0.1")) {
           return verdict;
@@ -651,26 +730,30 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       "An application uses the advertised query path with the same Core HTTP contract whether the path contains version-looking segments or not.",
     observation: { kind: "adapter-observed" },
     async run({ client }) {
-      let controlVersion: string | undefined;
       const control = await withDiscoveredReader(client, { queryBase: CORE_BASE }, async (session) => {
         const observed = await readThroughDiscovery(session, CORE_BASE);
-        controlVersion = observed.read?.headers["pdpp-version"];
-        return wrongBaseOffence(observed) ?? discoveryControl(observed) ?? discoveryReadVerdict(observed);
+        return (
+          wrongBaseOffence(observed) ??
+          versionPinOffence(observed) ??
+          discoveryControl(observed) ??
+          discoveryReadVerdict(observed)
+        );
       });
       if (control.outcome !== "pass") {
         return control;
       }
-      const expectedVersion = controlVersion;
       let unresolved: CaseVerdict | undefined;
       const evidence: Evidence[] = [...(control.evidence ?? [])];
       for (const base of ["/api/v7", "/pdpp/v0.9", "/v2/data/v3.4"]) {
         // biome-ignore lint/performance/noAwaitInLoops: each base needs its own empty application cache.
         const verdict = await withDiscoveredReader(client, { queryBase: base }, async (session) => {
           const observed = await readThroughDiscovery(session, base);
-          if (observed.metadata && observed.read && observed.read.headers["pdpp-version"] !== expectedVersion) {
-            return fail("The application selected a different HTTP contract when the published path looked versioned.");
-          }
-          return wrongBaseOffence(observed) ?? discoveryControl(observed) ?? discoveryReadVerdict(observed);
+          return (
+            wrongBaseOffence(observed) ??
+            versionPinOffence(observed) ??
+            discoveryControl(observed) ??
+            discoveryReadVerdict(observed)
+          );
         });
         if (verdict.outcome === "fail") {
           return verdict;
@@ -797,6 +880,9 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       }
       if (!extended.fetchedMetadata) {
         return unverified("The client did not fetch the extended AS metadata.");
+      }
+      if (extended.completed && !extended.metadataBeforeSubmission) {
+        return unverified("A completed read of the extended AS metadata before submitting the authorization.");
       }
       return extended.completed
         ? pass()

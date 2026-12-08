@@ -13,7 +13,7 @@ import { describe, it } from "node:test";
 import type { GrantRequest, TargetAdapter } from "../src/harness/adapter.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { DEFAULT_FIXTURES, ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { CLIENT_CLAIMS_ENFORCEMENT_CASES } from "../src/tests/client-claims-enforcement.ts";
 
 const [conformanceCase] = CLIENT_CLAIMS_ENFORCEMENT_CASES;
@@ -36,7 +36,8 @@ async function outcome(edit: Edit | undefined, paginateBoth = false, editControl
   const { streams } = await fixture.setup();
   const stream = streams.find((candidate) => candidate.fields.length >= 2);
   assert.ok(stream);
-  const keep = [...new Set([...stream.primaryKey, stream.fields[0]])];
+  const required = DEFAULT_FIXTURES.find(({ name }) => name === stream.name)?.requiredFields ?? [];
+  const keep = [...new Set([...stream.primaryKey, ...required, stream.fields[0]])];
   const omitted = stream.fields.find((field) => !keep.includes(field)) ?? "";
   let claimedToken = "";
   const server = createServer(async (request, response) => {
@@ -148,4 +149,15 @@ describe("RS-2 judges everything the claims-bearing grant is served", () => {
     const result = await outcome(undefined, false, (page) => ({ ...page, data: [] }));
     assert.equal(result.outcome, "fail", result.detail ?? "");
   });
+});
+
+it("RS-2 compares projected field values even when the field names and record IDs agree", async () => {
+  const result = await outcome((page) => ({
+    ...page,
+    data: page.data.map((row) => {
+      const data = row.data as Record<string, unknown>;
+      return { ...row, data: Object.fromEntries(Object.entries(data).map(([field]) => [field, "changed"])) };
+    }),
+  }));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
 });

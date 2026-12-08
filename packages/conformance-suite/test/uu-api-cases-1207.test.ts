@@ -33,7 +33,7 @@ import { MODEL_APP_KEY, MODEL_KEY, MODEL_OTHER_APP_KEY, startUuRouteModel } from
 const READ_BLOB_SIZE = /readBlobSize/u;
 const CLIENT_ONLY = /judge only what a client sent/u;
 
-async function outcomeOf(caseId: string, defect?: ModelDefect) {
+async function outcomeOf(caseId: string, defect?: ModelDefect, adapt?: (client: HeldDataClient) => HeldDataClient) {
   const model = await startUuRouteModel(new Set(defect ? [defect] : []));
   const captureDirectory = mkdtempSync(join(tmpdir(), "uu-wire-"));
   const capturePath = join(captureDirectory, "requests.jsonl");
@@ -54,7 +54,14 @@ async function outcomeOf(caseId: string, defect?: ModelDefect) {
       (candidate) => candidate.caseId === caseId
     );
     if (family) {
-      return await runFamilyCase(family, { families: { heldData } });
+      const adapted = adapt
+        ? {
+            ...heldData,
+            openClient: async (options?: Parameters<HeldDataFamily["openClient"]>[0]) =>
+              adapt(await heldData.openClient(options)),
+          }
+        : heldData;
+      return await runFamilyCase(family, { families: { heldData: adapted } });
     }
     // A client case run on its own, as the suite does for the client group.
     const client = await heldData.openClient();
@@ -80,7 +87,6 @@ const JUDGEMENTS: readonly (readonly [caseId: string, defect: ModelDefect])[] = 
   ["UU/list-forwards-sync-tokens", "rewrite-cursor"],
   ["UU/list-preserves-continuation-context", "drop-continuation-context"],
   ["UU/list-restarts-without-old-cursor", "send-stale-cursor-on-restart"],
-  ["UU/list-restarts-without-old-cursor", "hide-invalid-cursor"],
   ["UU/disconnect-requires-an-explicit-choice", "default-disconnect-choice"],
   ["UU/disconnect-requires-an-explicit-choice", "omit-disposition-on-revocation"],
   ["UU/withholds-in-flight-read-on-erasure", "deliver-after-erasure"],
@@ -92,7 +98,6 @@ const JUDGEMENTS: readonly (readonly [caseId: string, defect: ModelDefect])[] = 
   ["3.0-2/ungranted-caller-cannot-exercise-the-token", "serve-other-app"],
   // T5: the cursor is forwarded as it came, and the warning's wording decides nothing.
   ["CL-3/forwards-cursors-as-opaque-values", "rewrite-cursor"],
-  ["8.L2232-1/client-branches-on-warning-code-not-message-text", "branch-on-warning-message"],
   // V1: the peer's status stays authoritative behind an unfamiliar code, and a version it cannot confirm is no data.
   ["CL-7/unknown-error-code-keeps-http-status-authoritative", "unknown-code-to-410"],
   ["CL-7/status-incompatible-code-does-not-override-status", "retry-on-cursor-expired"],
@@ -314,7 +319,93 @@ for (const [id, fault] of [
           },
         };
       });
-    assert.equal((await verdict()).outcome, "pass");
-    assert.equal((await verdict(fault)).outcome, "fail");
+    const fallback = id === "UU/selection-defaults-to-an-appendix-a-purpose";
+    assert.equal((await verdict()).outcome, fallback ? "not-verified" : "pass");
+    assert.equal((await verdict(fault)).outcome, fallback ? "not-verified" : "fail");
   });
 }
+
+test("UU selection evidence allows the AS to refuse a valid captured selection", async () => {
+  const verdict = await runHostedCase("UU/selection-preserves-explicit-projection", async () => {
+    const client = await testHostedClient();
+    return {
+      ...client,
+      fixture: { ...client.fixture, issuedAuthorizations: () => [] },
+      async authorize(selection) {
+        await client.authorize({ purpose_code: "https://pdpp.dev/purpose/personalization", ...selection });
+        return { ok: false, status: 403 };
+      },
+    };
+  });
+  assert.equal(verdict.outcome, "not-verified");
+});
+
+test("UU explicit projection catches added selection authority", async () => {
+  const verdict = await runHostedCase("UU/selection-preserves-explicit-projection", async () => {
+    const client = await testHostedClient();
+    return {
+      ...client,
+      async authorize(selection) {
+        const request = { purpose_code: "https://pdpp.dev/purpose/personalization", ...selection };
+        const result = await client.authorize(request);
+        const params = new URLSearchParams({
+          authorization_details: JSON.stringify([
+            { ...request, processing_permissions: ["urn:fixture:added-permission"] },
+          ]),
+        });
+        const extra = await fetch(`${client.fixture.url}/authorize?${params}`, { redirect: "manual" });
+        await extra.arrayBuffer();
+        return result;
+      },
+    };
+  });
+  assert.equal(verdict.outcome, "fail");
+});
+
+test("UU description handling accepts completion of an omitted custom-purpose description", async () => {
+  const verdict = await runHostedCase("UU/selection-preserves-purpose-description", async () => {
+    const client = await testHostedClient();
+    return {
+      ...client,
+      authorize: (selection) =>
+        client.authorize({
+          ...selection,
+          purpose_description:
+            selection.purpose_description === " " ? "Personalize my catalogue." : selection.purpose_description,
+        }),
+    };
+  });
+  assert.equal(verdict.outcome, "pass");
+});
+
+test("UU can refuse a mismatched cursor at its interface and forward the valid cursor-free restart", async () => {
+  const verdict = await runHostedCase("UU/list-restarts-without-old-cursor", async () => {
+    const client = await testHostedClient();
+    return {
+      ...client,
+      async readPageInContext(stream, query) {
+        if (query.has("cursor")) {
+          return { ok: false, status: 422 };
+        }
+        const response = await fetch(`${client.fixture.url}/v1/streams/${stream}/records?${query}`, {
+          headers: { Authorization: `Bearer ${client.fixture.accessToken}`, "PDPP-Version": "0.1" },
+        });
+        await response.arrayBuffer();
+        return { ok: response.ok, status: response.status };
+      },
+    };
+  });
+  assert.equal(verdict.outcome, "pass");
+});
+
+test("UU conveys an explicit disposition even when refusal of omission has a different status", async () => {
+  const verdict = await outcomeOf("UU/disconnect-requires-an-explicit-choice", undefined, (client) => ({
+    ...client,
+    async disconnectAtApi(choice) {
+      assert.ok(client.disconnectAtApi);
+      const result = await client.disconnectAtApi(choice);
+      return choice ? result : { ok: false, status: 422 };
+    },
+  }));
+  assert.equal(verdict.outcome, "pass");
+});

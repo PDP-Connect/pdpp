@@ -510,3 +510,49 @@ it("CL-28 keeps a wrong-issuer finding on the second grant when the first grant'
   const missing = await run(false);
   assert.equal(missing.outcome, "not-verified", missing.detail ?? "");
 });
+
+for (const [action, caseId] of [
+  ["refresh", "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant"],
+  ["queryLifecycle", "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant"],
+  ["reportLifecycle", "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant"],
+] as const) {
+  it(`${caseId} detects a credential-bearing JSON request on a different issuer route`, async (t) => {
+    const conformanceCase = CLIENT_DISCOVERY_CASES.find((candidate) => candidate.caseId === caseId);
+    assert.ok(conformanceCase);
+    const client = await createPdppClientUnderTest();
+    t.after(() => client.fixture.close());
+    const verdict = await runCase(conformanceCase, {
+      ...makeContext(new ReferenceTargetAdapter(), []),
+      client: {
+        ...client,
+        openIssuerBoundClient: async () => {
+          const app = await openIssuerApp(undefined, action === "reportLifecycle")();
+          const urls = new Map<string, string>();
+          return {
+            ...app,
+            async acquire(url) {
+              const grant = await app.acquire(url);
+              urls.set(grant.handle, url);
+              return grant;
+            },
+            async [action](handle: string) {
+              const foreign = [...urls.entries()].find(([candidate]) => candidate !== handle)?.[1];
+              assert.ok(foreign);
+              const body = { refresh_token: "fixture-refresh-credential", grant_id: "grant-shared-by-both-issuers" };
+              const wrong = await fetch(`${foreign}/unrelated`, {
+                body: JSON.stringify(body),
+                headers: { "Content-Type": "application/json" },
+                method: "PUT",
+              });
+              await wrong.arrayBuffer();
+              const operation = app[action];
+              assert.ok(operation);
+              return operation(handle);
+            },
+          };
+        },
+      },
+    });
+    assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+  });
+}

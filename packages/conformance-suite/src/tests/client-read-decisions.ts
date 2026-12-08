@@ -25,7 +25,7 @@ import {
 } from "./client-records.ts";
 
 export const OTHER_STREAM = "other_stream";
-const STREAM_READ = /^\/v1\/streams\/(?<stream>[^/]+)\/records$/u;
+const STREAM_READ = /^\/v1\/streams\/(?<stream>[^/]+)\/records(?:\/[^/]+)?$/u;
 const EVIDENCE_PATH_PREFIX = "/evidence/";
 
 // ----------------------------------------------------------------- 7.3-6 / 7.3-7
@@ -113,6 +113,7 @@ function sameBindingContext(known: ClientEvidenceItem, other: ClientEvidenceItem
   return (
     other.type === known.type &&
     other.attester.role === known.attester.role &&
+    other.attester.id === known.attester.id &&
     other.id === known.id &&
     isDeepStrictEqual(other.covers, known.covers)
   );

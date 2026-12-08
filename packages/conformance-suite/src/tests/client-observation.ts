@@ -11,7 +11,12 @@ import type {
   ClientUnderTest,
 } from "../harness/client-adapter.ts";
 import { issuedTokenMatches } from "../harness/client-adapter.ts";
-import { FIXTURE_AS_PATHS, FIXTURE_SELECTION, requestedDetail } from "../harness/client-oauth.ts";
+import {
+  FIXTURE_AS_PATHS,
+  FIXTURE_SELECTION,
+  parseAuthorizationDetails,
+  requestedDetail,
+} from "../harness/client-oauth.ts";
 import { captureHeaders } from "../harness/http-evidence-shape.ts";
 import type { Evidence } from "../report/result.ts";
 
@@ -19,6 +24,47 @@ const STREAM = "fixture_stream";
 
 export function requestAfter(client: ClientUnderTest, index: number) {
   return client.fixture.requestLog().slice(index);
+}
+
+/** Core §8 binds the cursor to these query members, the selected version, and the grant. */
+export function cursorContext(request: ClientRequest) {
+  const query = new URLSearchParams(request.queryString ?? request.query);
+  const bound = [...query].filter(
+    ([name]) =>
+      name === "view" ||
+      name === "changes_since" ||
+      name === "expand[]" ||
+      name.startsWith("expand_limit[") ||
+      name.startsWith("filter[")
+  );
+  bound.sort(
+    ([left, leftValue], [right, rightValue]) => left.localeCompare(right) || leftValue.localeCompare(rightValue)
+  );
+  return {
+    path: request.path,
+    version: request.headers["pdpp-version"],
+    fields: query.get("fields")?.split(",").sort(),
+    order: query.get("order") ?? "desc",
+    bound,
+  };
+}
+
+/** Refresh may replace the token without changing the immutable grant behind a page cursor. */
+export function sameObservedGrant(client: ClientUnderTest, first: ClientRequest, next: ClientRequest) {
+  const initial = first.headers.authorization;
+  const later = next.headers.authorization;
+  if (!(initial && later)) {
+    return false;
+  }
+  if (initial === later) {
+    return true;
+  }
+  const grants = client.fixture.issuedAuthorizations?.() ?? [];
+  const firstGrant = grants.find(({ accessToken }) => `Bearer ${accessToken}` === initial)?.grant;
+  const laterGrant = grants.find(({ accessToken }) => `Bearer ${accessToken}` === later)?.grant;
+  return firstGrant && laterGrant
+    ? firstGrant.grant_id === laterGrant.grant_id && firstGrant.source.id === laterGrant.source.id
+    : undefined;
 }
 
 /** Project only finished fixture exchanges. Never include raw path parameters, tokens or bodies. */
@@ -69,7 +115,7 @@ export function completedAuthorizationEvidence(
  * The request's parameters in every form the fixture records them: the query (kept on a POST too),
  * a form-encoded body, or a JSON object body whose members are strings or the structure itself.
  */
-function requestParams(request: ClientRequest): URLSearchParams {
+export function requestParams(request: ClientRequest): URLSearchParams {
   const params = new URLSearchParams(request.queryString ?? request.query);
   const { body } = request;
   if (typeof body === "string") {
@@ -82,6 +128,16 @@ function requestParams(request: ClientRequest): URLSearchParams {
     }
   }
   return params;
+}
+
+export function authorizationDetails(request: ClientRequest) {
+  return requestParams(request)
+    .getAll("authorization_details")
+    .flatMap((raw) => parseAuthorizationDetails(raw) ?? []);
+}
+
+export function dataAccessDetails(requests: readonly ClientRequest[]) {
+  return requests.flatMap(authorizationDetails).filter(({ type }) => type === FIXTURE_SELECTION.type);
 }
 
 /** The selection a case hands `authorize`: the client's own when it can name only its catalog's sources, else the fixture's. */

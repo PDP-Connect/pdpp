@@ -4,14 +4,14 @@
 // Client duties of Core Section 9 (lines 2616-2653) as held-data family cases.
 
 import { isDeepStrictEqual } from "node:util";
-import type { SyncRecord } from "../harness/client-adapter.ts";
+import type { ClientRequest, SyncRecord } from "../harness/client-adapter.ts";
 import type { HeldDataFamily } from "../harness/families/held-data.ts";
 import type { ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { unverified } from "../harness/runner.ts";
 import type { AssertionEvidence } from "../report/result.ts";
 import { CLIENT_CASES } from "./client.ts";
 import { CLIENT_DISCONNECT_FAMILY_CASES, CLIENT_DISCONNECT_OFFER_CASE } from "./client-disconnect.ts";
-import { requestAfter } from "./client-observation.ts";
+import { cursorContext, requestAfter, sameObservedGrant } from "./client-observation.ts";
 import { finishHeldDataScenario } from "./held-data.ts";
 import { legacyFamilyCase, PEER_LOG } from "./held-data-family-legacy.ts";
 import type { HeldDataLabel } from "./held-data-family-records.ts";
@@ -135,7 +135,7 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
 ];
 
 const copyData = (rows: readonly SyncRecord[], id: string) => {
-  const row = rows.find((candidate) => candidate.id === id);
+  const row = rows.find((candidate) => candidate.id === id && candidate.instance_id === "instance-a");
   return row && "data" in row ? row.data : undefined;
 };
 
@@ -149,14 +149,10 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
     return finishHeldDataScenario(
       () => client.fixture.close(),
       async () => {
-        const reads: readonly Record<string, unknown>[] = [
-          { title: "First", note: "Old" },
-          { title: "Second", note: null },
-          { title: "Third" },
-        ];
-        const copies: (Record<string, unknown> | undefined)[] = [];
+        const reads = [{ title: "First", note: "Old" }, { title: "Second", note: null }, { title: "Third" }] as const;
         const exchanges: AssertionEvidence[] = [];
-        let unread = false;
+        const projectedFields = Object.keys(reads[0]);
+        let baseline: ClientRequest | undefined;
         for (const data of reads) {
           client.fixture.configure({
             kind: "page",
@@ -165,44 +161,59 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
           const start = client.fixture.requestLog().length;
           // biome-ignore lint/performance/noAwaitInLoops: each read must complete before the next page is configured.
           const read = await client.ordinaryRead(STREAM);
-          if (!read.ok) {
-            unread = true;
-            break;
-          }
-          const pages = requestAfter(client, start).filter(
-            ({ method, path }) => method === "GET" && path.endsWith(`/streams/${STREAM}/records`)
+          const request = requestAfter(client, start).find(
+            ({ method, path, responseStatus }) =>
+              method === "GET" && path.endsWith(`/streams/${STREAM}/records`) && responseStatus === 200
           );
-          const status = pages[0]?.responseStatus;
-          if (pages.length === 1 && status === 200 && status === read.status) {
-            exchanges.push({
-              source: "Captured peer exchange",
-              observation: `Ordinary read ${copies.length + 1}: GET /(query-base)/streams/(stream)/records returned HTTP ${status}.`,
-            });
+          if (!(read.ok && request)) {
+            return {
+              outcome: "not-verified",
+              missingInput: "A completed ordinary read for each projected record variant.",
+            };
           }
-          copies.push(copyData(await client.ordinaryCopy(STREAM), "row-a"));
-        }
-        // An observed mismatch fails even if a later read could not be answered.
-        const replaced = copies.every((copy, index) => isDeepStrictEqual(copy, reads[index]));
-        const observation = replaced
-          ? `The stored copy matched the configured record after ${copies.length} ordinary read(s).`
-          : "At least one stored copy differed from its configured record after an ordinary read.";
-        const readback = { source: PEER_LOG, observation };
-        if (replaced && unread) {
-          return { outcome: "not-verified", missingInput: "An ordinary record read the fixture answered" };
-        }
-        if (replaced && exchanges.length !== copies.length) {
-          return {
-            outcome: "not-verified",
-            missingInput: "One completed, matching peer page exchange for each successful ordinary read",
+          baseline ??= request;
+          if (
+            !isDeepStrictEqual(cursorContext(baseline), cursorContext(request)) ||
+            sameObservedGrant(client, baseline, request) !== true
+          ) {
+            return {
+              outcome: "not-verified",
+              missingInput: "Ordinary reads under the same grant and field projection.",
+            };
+          }
+          const copy = copyData(await client.ordinaryCopy(STREAM), "row-a");
+          if (!copy) {
+            return { outcome: "not-verified", missingInput: "A stored ordinary-read copy of the sampled record." };
+          }
+          const projection = Object.fromEntries(
+            Object.entries(copy).filter(([field]) => projectedFields.includes(field))
+          );
+          const replaced = isDeepStrictEqual(projection, data);
+          const readback = {
+            source: PEER_LOG,
+            observation: replaced
+              ? "The stored copy matched the fields in the sampled projection."
+              : "The readback for the sampled projection differed from the response.",
           };
-        }
-        return replaced
-          ? { outcome: "pass", evidence: [readback, ...exchanges] }
-          : {
+          if (!replaced) {
+            return {
               outcome: "fail",
-              detail: `An ordinary read must replace the copy: an omitted field is removed and a present null is stored. ${observation}`,
+              detail: "The stored copy did not replace the sampled projection, including an absent or null field.",
               evidence: [readback, ...exchanges],
             };
+          }
+          exchanges.push(readback, {
+            source: "Captured peer exchange",
+            observation: "The ordinary records request returned HTTP 200 in the observed grant and query context.",
+          });
+        }
+        return {
+          outcome: "pass",
+          evidence: [
+            { source: PEER_LOG, observation: "All three ordinary reads replaced the sampled projection." },
+            ...exchanges,
+          ],
+        };
       }
     );
   },

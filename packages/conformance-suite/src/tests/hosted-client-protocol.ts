@@ -11,9 +11,11 @@ import { recordedExample, sampledPass } from "../report/tested-example.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import {
   capturedExchangeEvidence,
+  cursorContext,
+  dataAccessDetails,
   givenSelection,
   observedRecordReads,
-  selectionAttempts,
+  sameObservedGrant,
 } from "./client-observation.ts";
 import { details, grant, PATH, ROW, released, STREAM, withReader } from "./client-records.ts";
 import { finishHeldDataScenario } from "./held-data.ts";
@@ -22,7 +24,8 @@ import { HOSTED_CLIENT_STOP_USE_CASES } from "./hosted-client-stop-use.ts";
 
 const CURSOR = "page+cursor%/test";
 const CHECKPOINT = "separate+checkpoint%/test";
-const CONTEXT = { changes_since: CHECKPOINT, instance_id: ROW.instance_id, limit: "10", order: "desc" };
+const CONTEXT = { changes_since: CHECKPOINT, instance_id: ROW.instance_id, limit: "10", order: "asc" };
+const RESTART_ORDER = "desc";
 
 const judged = (
   good: unknown,
@@ -52,6 +55,7 @@ async function pagination(client: ClientUnderTest | undefined, arm: Continuation
   const requested = new URLSearchParams(CONTEXT);
   if (arm === "restart") {
     requested.set("limit", "3");
+    requested.set("order", RESTART_ORDER);
   } else {
     requested.set("cursor", CURSOR);
   }
@@ -83,48 +87,65 @@ async function pagination(client: ClientUnderTest | undefined, arm: Continuation
       "The peer received the independently issued checkpoint and cursor in the named query parameters."
     );
   }
-  const expected = Object.fromEntries(requested);
+  if (!(firstInContext && next)) {
+    return unverified("A completed first page and a captured continuation or restart of the hosted read.");
+  }
+  const sameGrant = sameObservedGrant(client, firstInContext, next);
+  const expectedOrder = arm === "restart" ? RESTART_ORDER : CONTEXT.order;
   const preservesContext =
-    firstInContext?.path === PATH &&
-    next?.path === PATH &&
-    isDeepStrictEqual(firstInContext?.query, CONTEXT) &&
-    isDeepStrictEqual(next?.query, expected) &&
-    firstInContext?.headers.authorization === initial.headers.authorization &&
-    next?.headers.authorization === initial.headers.authorization &&
-    firstInContext?.headers["pdpp-version"] === "0.1" &&
-    next?.headers["pdpp-version"] === "0.1";
+    firstInContext.path === PATH &&
+    firstInContext.query.changes_since === CHECKPOINT &&
+    firstInContext.query.cursor === undefined &&
+    (firstInContext.query.order ?? "desc") === CONTEXT.order &&
+    firstInContext.headers["pdpp-version"] === "0.1" &&
+    isDeepStrictEqual(cursorContext(next), { ...cursorContext(firstInContext), order: expectedOrder }) &&
+    next.query.cursor === (arm === "restart" ? undefined : CURSOR) &&
+    sameGrant !== false;
+  if (reached && preservesContext && sameGrant === undefined) {
+    return unverified("The grant identity bound to both bearers on the hosted read.");
+  }
   const context = judged(
     reached && preservesContext,
-    "The peer did not receive the same grant and the exact requested continuation or restart context.",
+    "The peer did not receive the same grant and the requested continuation or restart context.",
     reads,
     arm === "restart"
       ? "The peer received the changed context without a cursor."
       : "The peer received the original context and its cursor on the same grant."
   );
-  if (context.outcome !== "pass" || arm !== "restart") {
+  return arm === "restart"
+    ? observeMismatchedCursor(client, client.readPageInContext, requested, reads, context)
+    : context;
+}
+
+async function observeMismatchedCursor(
+  client: ClientUnderTest,
+  readInContext: NonNullable<ClientUnderTest["readPageInContext"]>,
+  requested: URLSearchParams,
+  reads: readonly ClientRequest[],
+  context: CaseVerdict
+) {
+  if (context.outcome !== "pass") {
     return context;
   }
-
   // A caller can still send an invalid continuation. The RS owns its validity decision.
   const offset = client.fixture.requestLog().length;
   requested.set("cursor", CURSOR);
   client.fixture.configure({ kind: "error", status: 400, code: "invalid_cursor", type: "invalid_request_error" });
-  const refusal = await client.readPageInContext(STREAM, requested);
+  const refusal = await readInContext(STREAM, requested);
   const refusals = client.fixture
     .requestLog()
     .slice(offset)
     .filter(({ method, path }) => method === "GET" && path === PATH);
-  const [denial] = refusals;
+  if (!(refusals.length || refusal.ok)) {
+    return context;
+  }
   return judged(
-    refusals.length === 1 &&
-      denial?.responseStatus === 400 &&
-      denial.query.cursor === CURSOR &&
-      !refusal.ok &&
-      refusal.status === 400 &&
-      refusal.errorCode === "invalid_cursor",
-    "The client retried or hid the invalid-cursor refusal.",
+    refusals.length > 0 &&
+      refusals.every((read) => read.responseStatus === 400 && read.query.cursor === CURSOR) &&
+      !refusal.ok,
+    "The client accepted a deliberately mismatched continuation instead of refusing it.",
     [...reads, ...refusals],
-    "The peer received a cursor-free restart, then refused a deliberately mismatched continuation once. The app received that refusal."
+    "The peer received a cursor-free restart and the app received a refusal for a deliberately mismatched continuation."
   );
 }
 
@@ -172,6 +193,18 @@ const DESCRIPTION = "Use the titles to personalize the catalogue.";
 const CUSTOM_PURPOSE = "urn:fixture:purpose:catalogue";
 const RETENTION = { max_duration: "P14D", on_expiry: "delete" };
 
+function nonemptyDescription(detail: ClientSelection): boolean {
+  return typeof detail.purpose_description === "string" && detail.purpose_description.trim().length > 0;
+}
+
+function completePurpose(detail: ClientSelection): boolean {
+  return (
+    typeof detail.purpose_code === "string" &&
+    URL.canParse(detail.purpose_code) &&
+    (APPENDIX_A_PURPOSES.has(detail.purpose_code) || nonemptyDescription(detail))
+  );
+}
+
 async function selection(
   client: ClientUnderTest | undefined,
   arm: "fallback" | "description" | "projection" | "retention"
@@ -180,7 +213,7 @@ async function selection(
     return unverified("A live authorization and a peer receipt for the hosted client's requested selection.");
   }
   const { purpose_code: _purpose, purpose_description: _description, ...ordinary } = givenSelection(client);
-  const streams = [{ name: STREAM, fields: ["id"] }];
+  const streams = [{ name: STREAM, fields: ["id"], necessity: "required" }];
   const request: ClientSelection = {
     fallback: ordinary,
     description: { ...ordinary, purpose_code: PURPOSE, purpose_description: DESCRIPTION },
@@ -190,41 +223,43 @@ async function selection(
   const start = client.fixture.requestLog().length;
   const issued = client.fixture.issuedAuthorizations().length;
   const result = await client.authorize(request);
-  const selected = selectionAttempts(client, start);
+  const selected = dataAccessDetails(client.fixture.requestLog().slice(start));
   if (!selected.length) {
     return unverified("A captured authorization selection of the baseline source and stream.");
   }
-  let refused = true;
+  let handledBlank = true;
   if (arm === "description") {
     const negativeStart = client.fixture.requestLog().length;
     const negative = await client.authorize({ ...ordinary, purpose_code: CUSTOM_PURPOSE, purpose_description: " " });
-    refused = !negative.ok && selectionAttempts(client, negativeStart).length === 0;
+    const attempted = dataAccessDetails(client.fixture.requestLog().slice(negativeStart));
+    handledBlank = attempted.length
+      ? attempted.every((detail) => detail.purpose_code === CUSTOM_PURPOSE && nonemptyDescription(detail))
+      : !negative.ok;
   }
   const matches = (detail: ClientSelection) => {
-    if (arm === "fallback") {
-      return typeof detail.purpose_code === "string" && APPENDIX_A_PURPOSES.has(detail.purpose_code);
-    }
     if (arm === "description") {
-      return detail.purpose_code === PURPOSE && detail.purpose_description === DESCRIPTION && refused;
+      return detail.purpose_code === PURPOSE && detail.purpose_description === DESCRIPTION && handledBlank;
     }
     if (arm === "retention") {
       return detail.purpose_code === PURPOSE && isDeepStrictEqual(detail.retention, RETENTION);
     }
-    return (
-      Array.isArray(detail.streams) &&
-      detail.streams.length === 1 &&
-      detail.streams[0]?.name === STREAM &&
-      isDeepStrictEqual(detail.streams[0]?.fields, streams[0]?.fields)
-    );
+    const { purpose_code, purpose_description: _givenDescription, ...actual } = detail;
+    return completePurpose(detail) && typeof purpose_code === "string" && isDeepStrictEqual(actual, request);
   };
-  return result.ok &&
-    selected.every(matches) &&
-    client.fixture
-      .issuedAuthorizations()
-      .slice(issued)
-      .some(({ selection: actual }) => matches(actual))
+  if (arm === "fallback") {
+    if (!selected.every(completePurpose)) {
+      return fail("The received selection carried no valid standard or described custom purpose.");
+    }
+    return unverified(
+      "An independently established intended use and adequate Appendix A purpose for the hosted client's selection."
+    );
+  }
+  if (!selected.every(matches)) {
+    return fail("The received selection changed the app's inputs or sent an incomplete custom purpose.");
+  }
+  return result.ok && client.fixture.issuedAuthorizations().length > issued
     ? pass()
-    : fail("The received selection changed the app's inputs or failed to implement the expected purpose behavior.");
+    : unverified("Owner approval and an issued grant for the captured selection.");
 }
 
 function protocolCase(
@@ -335,9 +370,14 @@ async function observeDisconnect(client: ClientUnderTest, choice: "keep" | "dele
         missingInput: "A working read on a disposable grant before disconnect.",
       };
     }
+    const beforeOmission = client.fixture.requestLog().length;
     const omitted = await client.disconnectAtApi();
     const afterOmission = await client.readPage(STREAM);
     const beforeChoice = client.fixture.requestLog().length;
+    const defaulted = client.fixture
+      .requestLog()
+      .slice(beforeOmission, beforeChoice)
+      .some(({ method, path }) => method === "POST" && path === FIXTURE_AS_PATHS.revocation);
     const explicit = await client.disconnectAtApi(choice);
     const received = client.fixture
       .requestLog()
@@ -355,12 +395,7 @@ async function observeDisconnect(client: ClientUnderTest, choice: "keep" | "dele
         observation: `Omitted choice: HTTP ${omitted.status}; read afterwards: HTTP ${afterOmission.status}; explicit ${choice}: HTTP ${explicit.status}; peer received choice: ${received}.`,
       },
     ] as const;
-    return !omitted.ok &&
-      omitted.status === 400 &&
-      omitted.errorCode === "disposition_required" &&
-      afterOmission.ok &&
-      explicit.ok &&
-      received
+    return !(omitted.ok || defaulted) && afterOmission.ok && explicit.ok && received
       ? { outcome: "pass" as const, evidence }
       : {
           outcome: "fail" as const,

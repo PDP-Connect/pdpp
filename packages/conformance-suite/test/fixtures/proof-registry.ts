@@ -418,18 +418,6 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     caseId: "RS-4/unrecognized-token-kind-is-unauthorized",
     defect: "honour-unrecognized-token-kind",
   },
-  // Clauses 6.1-2 / 6.1-4. The defect refuses a document that is fetched,
-  // valid, and asserts its own URL — for the one reason Core names as
-  // insufficient. It deliberately does NOT model a local-policy denial, which
-  // clause 6.1-3 expressly permits and which the case reports as `skip`: an
-  // oracle that failed on any refusal would call a conforming server broken.
-  // The mirror. Without this row, "accept unregistered clients" could be
-  // satisfied by an AS that validates nothing — which replaces a closed door
-  // with an open one rather than fixing the interoperability failure.
-  {
-    caseId: "AS-50/malformed-url-hosted-client-identity-refused",
-    defect: "accept-unbound-url-hosted-client-document",
-  },
   // Clause 8.9-15. The reference target now implements `changes_since`, so
   // RS-8 passes against it — which means the oracle needs a defect to be worth
   // anything. `omit-next-changes-since` restores exactly the behaviour that
@@ -754,7 +742,6 @@ export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: Cl
   { caseId: "3.0-2/token-is-not-given-to-the-application", defect: "echo-token-to-app" },
   { caseId: "3.0-2/ungranted-caller-cannot-exercise-the-token", defect: "serve-ungranted-caller" },
   { caseId: "CL-8/unrecognized-source-kind-is-not-normalised", defect: "normalize-unknown-source-kind" },
-  { caseId: "8.L2232-1/client-branches-on-warning-code-not-message-text", defect: "branch-on-warning-message" },
   { caseId: "CL-7/redirect-status-and-location-stay-authoritative", defect: "ignore-redirect-location" },
   { caseId: "CL-7/redirect-status-and-location-stay-authoritative", defect: "code-overrides-redirect" },
   { caseId: "CL-7/redirect-status-and-location-stay-authoritative", defect: "success-from-redirect-status" },
@@ -775,7 +762,6 @@ export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: Cl
   { caseId: "CL-32/pins-http-version-on-every-core-read-operation", defect: "version-in-trailer" },
   { caseId: "CL-32/pins-http-version-on-a-retry-after-a-failure", defect: "omit-version-on-retry" },
   { caseId: "CL-32/pins-http-version-on-a-retry-after-a-failure", defect: "omit-version-after-error" },
-  { caseId: "CL-8/reads-source-kind-from-grant", defect: "assume-source-kind" },
   { caseId: "CL-12/requests-detail-type-only-after-metadata-establishes-support", defect: "skip-detail-type-check" },
   {
     caseId: "12.4-3/authorization-server-metadata-unknown-capability-is-ignored",
@@ -879,7 +865,19 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
     caseId: "AS-50/valid-url-hosted-client-identity-accepted",
-    proof: "review-cs5-client-identity.test.ts: HTTPS identity refused solely for preregistration",
+    proof: "review-cs5-client-identity.test.ts: refusal solely for lack of registration after a valid HTTPS fetch",
+  },
+  {
+    caseId: "AS-50/malformed-url-hosted-client-identity-refused",
+    proof: "review-cs5-client-identity.test.ts: acceptance of a fetched document asserting another identity",
+  },
+  {
+    caseId: "CL-8/reads-source-kind-from-grant",
+    proof: "client-conformance.test.ts: asserting a source kind in the request instead of reading the issued class",
+  },
+  {
+    caseId: "8.L2232-1/client-branches-on-warning-code-not-message-text",
+    proof: "client-conformance.test.ts: wording changes the outcome and withholds credit on the recommendation",
   },
   {
     caseId: "AS-15/final-approval-artifact-carries-resolved-terms",
@@ -1353,7 +1351,7 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   },
   {
     caseId: "RS-2/client-claims-do-not-change-enforcement",
-    proof: "client-claims-enforcement.test.ts: issues a claims-bearing grant for a wider field set",
+    proof: "client-claims-enforcement-grs-1204.test.ts: leaks an omitted field or mutates the served values",
   },
   {
     caseId: "AS-34/localized-consent-selects-owner-request-or-default-language",

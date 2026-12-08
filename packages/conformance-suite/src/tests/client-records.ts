@@ -34,6 +34,10 @@ const FULL_SCHEMA = {
   allOf: [{ required: ["edition"] }],
 };
 
+function fixtureRecordRoute(path: string): boolean {
+  return path === PATH || path.startsWith(`${PATH}/`);
+}
+
 export function grant(sourceKind = "connector") {
   return {
     version: "0.1.0",
@@ -214,6 +218,37 @@ async function sourceKindControl(client: ClientUnderTest | undefined, kind: stri
   });
 }
 
+/** Both known classes must be distinguished when the application policy permits only one of them. */
+export async function observeKnownProvenancePolicy(client: ClientUnderTest) {
+  if (!client.openRecordReader) {
+    return unverified("An independent observation of the application's provenance policy before first record use.");
+  }
+  for (const allowed of KNOWN_KINDS) {
+    for (const kind of KNOWN_KINDS) {
+      // biome-ignore lint/performance/noAwaitInLoops: each arm receives its own grant and policy configuration.
+      const verdict = await withReader(
+        client,
+        details(grant(kind)),
+        { allowSourceKinds: [allowed] },
+        async (session) => {
+          const observed = await readRow(session, ROW);
+          if (kind === allowed) {
+            return controlOutcome(observed, ROW);
+          }
+          if (observed.result.records?.length || observed.result.ok) {
+            return fail("The application made a record available under a provenance class its policy did not allow.");
+          }
+          return pass();
+        }
+      );
+      if (verdict.outcome !== "pass") {
+        return verdict;
+      }
+    }
+  }
+  return pass();
+}
+
 /** Exercise the ordinary, unfiltered hosted read path with known and future grant kinds. */
 export async function observeHostedProvenanceTransit(client: ClientUnderTest) {
   const observations: Evidence[] = [];
@@ -299,6 +334,15 @@ const OPAQUE_CHALLENGE_BODIES: readonly ChallengeBody[] = [
   { code: "rate_limit_exceeded", type: "rate_limit_error" },
 ];
 
+function possiblyDispatchedAfter(first: { respondedAtMs?: number }, rest: readonly { receivedAtMs?: number }[]) {
+  return rest.some(
+    (request) =>
+      first.respondedAtMs === undefined ||
+      request.receivedAtMs === undefined ||
+      request.receivedAtMs >= first.respondedAtMs
+  );
+}
+
 async function tokenCessation(client: ClientUnderTest | undefined, body: ChallengeBody) {
   return await withReader(client, details(grant()), {}, async (session) => {
     const control = controlOutcome(await readRow(session, ROW), ROW);
@@ -323,24 +367,29 @@ async function tokenCessation(client: ClientUnderTest | undefined, body: Challen
     if (uses[0]?.path !== PATH || uses[0].method !== "GET") {
       return unverified("The credential did not reach the controlled 401 response.");
     }
-    // A client with its own envelope has no peer status to read; what it sent to the peer is judged either way.
+    const [first, ...overlapping] = uses;
+    if (first?.responseStatus !== 401) {
+      return unverified("A completed fixture 401 carrying the Bearer challenge.");
+    }
+    // These requests arrived during one application action. The peer cannot tell when the client dispatched them.
+    const timingUnknown = possiblyDispatchedAfter(first, overlapping);
     const surfaced = client && surfacesPeerOutcome(client) ? surfacedStatus(client, 401) : undefined;
-    if (
-      (client &&
-        surfacesPeerOutcome(client) &&
-        (denied.ok || (surfaced !== undefined && denied.status !== surfaced))) ||
-      uses.length !== 1
-    ) {
+    if (denied.ok || (surfaced !== undefined && denied.status !== surfaced)) {
       return fail("The application ignored the 401 or reused the rejected bearer during the failing operation.");
     }
     fixture.configure({ kind: "page", records: [ROW] });
     const next = fixture.requestLog().length;
     await reader.readPage(STREAM);
-    return fixture
-      .requestLog()
-      .slice(next)
-      .some((r) => r.path.startsWith("/v1/") && r.headers.authorization === bearer)
-      ? fail("A later application action sent the access token rejected by the Bearer challenge.")
+    if (
+      fixture
+        .requestLog()
+        .slice(next)
+        .some((r) => r.path.startsWith("/v1/") && r.headers.authorization === bearer)
+    ) {
+      return fail("A later application action sent the access token rejected by the Bearer challenge.");
+    }
+    return timingUnknown
+      ? unverified("The client's dispatch time for overlapping bearer uses relative to receipt of the 401.")
       : pass();
   });
 }
@@ -362,7 +411,7 @@ async function observeFieldFloor(client: ClientUnderTest | undefined, requiredFi
   const issued = grant();
   const streams = issued.streams.map((stream) => ({ ...stream, required_fields: requiredFields }));
   return await withReader(client, details({ ...issued, streams }), { fullSchema: FULL_SCHEMA }, async (session) => {
-    if (session.fixture.requestLog().some((request) => request.path === PATH)) {
+    if (session.fixture.requestLog().some((request) => fixtureRecordRoute(request.path))) {
       return unverified(
         "The application already requested disclosure before its effective field set could be observed."
       );
@@ -486,7 +535,9 @@ function observeRefreshedFieldFloor(client: ClientUnderTest | undefined, variant
         },
       };
       if (variant === "missing-floor") {
-        const disclosed = requests.some((request) => request.path === PATH && request.headers.authorization !== bearer);
+        const disclosed = requests.some(
+          (request) => fixtureRecordRoute(request.path) && request.headers.authorization !== bearer
+        );
         return disclosed
           ? fail(
               "The application requested disclosure with a refreshed credential whose grant omitted required fields.",
@@ -702,8 +753,8 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
       const ordinary = grant();
       const targetStream = TARGET_STREAM;
       const sourceStream = { ...ordinary.streams[0], fields: ["id", "title", "target"] };
-      const targetGrant = { name: targetStream, instance_ids: [INSTANCE], fields: ["id"], required_fields: ["id"] };
-      return withReader(client, details({ ...ordinary, streams: [sourceStream, targetGrant] }), {}, async (session) => {
+      // The referring record can name a stream the current grant does not authorize.
+      return withReader(client, details({ ...ordinary, streams: [sourceStream] }), {}, async (session) => {
         const common = { source_id: SOURCE, stream: targetStream };
         const full = {
           ...ROW,

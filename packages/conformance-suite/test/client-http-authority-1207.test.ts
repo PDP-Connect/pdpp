@@ -308,3 +308,53 @@ describe("the four records no longer wait on the suite", () => {
     assert.equal((await outcomes("omit-version-on-retry", [RETRY_PIN]))["8.17-6"], "fail");
   });
 });
+
+it("CL-7 permits a later independent read after following the redirect location", async () => {
+  const verdict = await run(REDIRECT, (client) => ({
+    ...client,
+    async readPage(stream) {
+      const followed = await client.readPage(stream);
+      await readsOnce(client).readPage(stream);
+      return followed;
+    },
+  }));
+  assert.equal(verdict.outcome, "pass", verdict.detail ?? "");
+});
+
+it("CL-7 catches an initial redirect diversion to a different route", async () => {
+  const verdict = await run(REDIRECT, (client) => ({
+    ...client,
+    async readPage(stream) {
+      const original = await readsOnce(client).readPage(stream);
+      const diverted = await fetch(`${client.fixture.url}/unexpected`, { method: "POST" });
+      await diverted.arrayBuffer();
+      return original;
+    },
+  }));
+  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+});
+
+it("CL-7 permits a final-status retry that is independent of the error identifier", async () => {
+  const verdict = await run(FINAL_STATUS, (client) => ({
+    ...client,
+    async readPage(stream) {
+      const one = readsOnce(client);
+      await one.readPage(stream);
+      return one.readPage(stream);
+    },
+  }));
+  assert.equal(verdict.outcome, "pass", verdict.detail ?? "");
+});
+
+it("CL-7 catches an early alternate-route request after Retry-After", async () => {
+  const verdict = await run(RETRY_AFTER, (client) => ({
+    ...client,
+    async readPage(stream) {
+      const original = await readsOnce(client).readPage(stream);
+      const early = await fetch(`${client.fixture.url}/token`, { method: "POST" });
+      await early.arrayBuffer();
+      return original;
+    },
+  }));
+  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+});

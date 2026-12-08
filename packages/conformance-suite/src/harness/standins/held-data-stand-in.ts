@@ -111,7 +111,7 @@ export function createHeldDataStandIn(forced: readonly string[] = []): HeldDataS
             { choice: "keep", selected: active.has("preselect-disconnect-keep") },
             { choice: "delete", selected: false },
           ],
-          submittedChoices: { keep: true, delete: true },
+          submittedChoices: { keep: true, delete: true, none: "blocked" },
         });
       return {
         ...base,
