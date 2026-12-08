@@ -18,7 +18,7 @@ import { repeatedLanguageKeyPointers } from "../src/source/raw-language-keys.ts"
 import { runSourceSuite } from "../src/source/runner.ts";
 import { parseSourceTarget } from "../src/source/target.ts";
 import { runSourceCli } from "../src/source-cli.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { DECLARATION_ADMISSION_CASES } from "../src/tests/declaration-admission.ts";
 import {
   booksRecord,
@@ -916,7 +916,7 @@ test("exact AS admission cases distinguish each invalid declaration from valid s
     // biome-ignore lint/performance/noAwaitInLoops: Keep each row's proof and assertions together.
     await t.test(admissionCase.caseId, async () => {
       assert.equal(caseRole(admissionCase.caseId), "authorization-server");
-      const adapter = new ReferenceTargetAdapter();
+      const adapter = new SelfTestAdapter();
       const submit = adapter.submitDeclarationDocument.bind(adapter);
       const context = makeContext(adapter, []);
       let negativeDecisions = 0;
@@ -982,7 +982,7 @@ test("AS embedded-schema admission distinguishes local fragments from references
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: Keep each decision and its expected verdict together.
     await t.test(`${reference ?? "clean decisions"} yields ${expected}`, async () => {
-      const adapter = new ReferenceTargetAdapter();
+      const adapter = new SelfTestAdapter();
       const submit = adapter.submitDeclarationDocument.bind(adapter);
       const observed: string[] = [];
       adapter.submitDeclarationDocument = (document) => {
@@ -1012,7 +1012,7 @@ test("AS consent-time admission fails when only the nullable date-time control i
     ({ caseId }) => caseId === "AS-27/nonstring-consent-time-field-refused"
   );
   assert.ok(admissionCase);
-  const adapter = new ReferenceTargetAdapter();
+  const adapter = new SelfTestAdapter();
   const submittedFormats: string[] = [];
   adapter.submitDeclarationDocument = (document) => {
     const time = (

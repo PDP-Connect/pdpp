@@ -18,7 +18,7 @@ import type {
 import type { CapturedRequest } from "../src/harness/http-evidence-shape.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 
 const SECRET = "tok_live_SECRET_VALUE";
 const LABELS = ["declaration:", "offer:", "artifact", "resolved grant"];
@@ -29,18 +29,18 @@ const sent = (path: string, headerNames: readonly string[] = ["content-type"]): 
 });
 
 /** The reference stand-in, with the request each of these hooks would have sent over HTTP. */
-class SendingAdapter extends ReferenceTargetAdapter {
+class SendingAdapter extends SelfTestAdapter {
   override async submitDeclarationDocument(document: Readonly<Record<string, unknown>>) {
     const outcome = await super.submitDeclarationDocument(document);
     return outcome && ({ ...outcome, request: sent("/par", ["authorization", "content-type"]) } as DeclarationOutcome);
   }
 
-  override async submitDeclaration(declaration: Parameters<ReferenceTargetAdapter["submitDeclaration"]>[0]) {
+  override async submitDeclaration(declaration: Parameters<SelfTestAdapter["submitDeclaration"]>[0]) {
     return { ...(await super.submitDeclaration(declaration)), request: sent("/par") };
   }
 
   override async offerUrlHostedClientIdentity(
-    offer: Parameters<ReferenceTargetAdapter["offerUrlHostedClientIdentity"]>[0]
+    offer: Parameters<SelfTestAdapter["offerUrlHostedClientIdentity"]>[0]
   ) {
     const outcome: UrlHostedClientOutcome = await super.offerUrlHostedClientIdentity(offer);
     return { ...outcome, request: sent("/par") };
@@ -69,7 +69,7 @@ class SendingAdapter extends ReferenceTargetAdapter {
   }
 }
 
-async function run(caseId: string, adapter: ReferenceTargetAdapter) {
+async function run(caseId: string, adapter: SelfTestAdapter) {
   const found = ALL_CASES.find((candidate) => candidate.caseId === caseId);
   assert.ok(found, caseId);
   const { streams } = await adapter.setup();
@@ -95,13 +95,13 @@ const CASES = [
 
 for (const caseId of CASES) {
   test(`${caseId} passes bare when no request was sent, and cites the request that was`, async () => {
-    const bare = await run(caseId, new ReferenceTargetAdapter());
+    const bare = await run(caseId, new SelfTestAdapter());
     assert.equal(bare.outcome, "pass");
     assert.deepEqual(bare.evidence ?? [], [], "an in-process decision cites no request");
 
     const sending: TargetAdapter = new SendingAdapter();
     sending.reviewExchange = () => ({ request: sent("/par"), status: 200 });
-    const cited = await run(caseId, sending as ReferenceTargetAdapter);
+    const cited = await run(caseId, sending as SelfTestAdapter);
     assert.equal(cited.outcome, "pass");
     assert.ok(cited.evidence?.length, "the sent request is cited");
     for (const exchange of cited.evidence ?? []) {
@@ -122,7 +122,7 @@ const STREAM = { name: "notes", fields: ["id", "title", "note"] };
 const GRANT = { grant_id: "fixture-grant", streams: [STREAM] };
 
 function wildcardAdapter(recorded: boolean): TargetAdapter {
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.reviewedStreams = () => Promise.resolve([STREAM]);
   if (recorded) {
     adapter.reviewExchange = () => ({
@@ -197,12 +197,12 @@ for (const [caseId, method] of [
 
 test("the incomplete reference approval artifact fails with its recorded exchange", async () => {
   const caseId = "AS-15/final-approval-artifact-carries-resolved-terms";
-  const bare = await run(caseId, new ReferenceTargetAdapter());
+  const bare = await run(caseId, new SelfTestAdapter());
   assert.equal(bare.outcome, "fail");
   assert.deepEqual(bare.evidence ?? [], []);
   const adapter: TargetAdapter = new SendingAdapter();
   adapter.reviewExchange = () => ({ request: sent("/par"), status: 200 });
-  const cited = await run(caseId, adapter as ReferenceTargetAdapter);
+  const cited = await run(caseId, adapter as SelfTestAdapter);
   assert.equal(cited.outcome, "fail");
   assert.ok(cited.evidence?.some(({ request }) => request.method === "POST"));
 });
@@ -212,7 +212,7 @@ for (const caseId of [
   "AS-50/malformed-url-hosted-client-identity-refused",
 ]) {
   test(`${caseId} cites the observed HTTP exchange while requiring an HTTPS fixture`, async () => {
-    const bare = await run(caseId, new ReferenceTargetAdapter());
+    const bare = await run(caseId, new SelfTestAdapter());
     assert.equal(bare.outcome, "not-verified");
     assert.deepEqual(bare.evidence ?? [], []);
     const cited = await run(caseId, new SendingAdapter());

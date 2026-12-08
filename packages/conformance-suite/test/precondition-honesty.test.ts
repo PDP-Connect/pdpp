@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { after, before, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { GrantRequest, SeededStream } from "../src/harness/adapter.ts";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
 import { CoreContractUnavailable } from "../src/harness/http.ts";
@@ -31,10 +31,7 @@ import {
 } from "../src/harness/runner.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
-import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
-import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
-import { GRANT_LIFECYCLE_CASES } from "../src/tests/grant-lifecycle.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "../src/tests/query-surface.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 
@@ -50,157 +47,6 @@ const STREAM: SeededStream = {
   semantics: "mutable_state",
   recordCount: 1,
 };
-
-const json = (res: import("node:http").ServerResponse, status: number, body: unknown) => {
-  res.writeHead(status, { "content-type": "application/json" });
-  res.end(JSON.stringify(body));
-};
-
-/** AS and RS in one stub. Revocation is always refused with 401; tokens never go inactive. */
-async function startStub(): Promise<{ server: Server; url: string }> {
-  const server = createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://stub");
-    req.resume();
-    req.on("end", () => {
-      if (url.pathname === "/.well-known/oauth-authorization-server") {
-        const origin = `http://${req.headers.host}`;
-        return json(res, 200, { issuer: origin, introspection_endpoint: `${origin}/oauth/introspect` });
-      }
-      if (url.pathname === "/oauth/introspect") {
-        return json(res, 200, { active: true, pdpp_token_kind: "client", grant_id: "grant_1" });
-      }
-      if (url.pathname.startsWith("/grants/") && url.pathname.endsWith("/revoke")) {
-        return json(res, 401, { error: "revoke-denied-by-stub" });
-      }
-      if (url.pathname === "/oauth/register") {
-        return json(res, 201, { client_id: "client_stub" });
-      }
-      if (url.pathname === "/oauth/device_authorization") {
-        return json(res, 200, { device_code: "dev", user_code: "USER" });
-      }
-      if (url.pathname === "/device/approve") {
-        return json(res, 200, {});
-      }
-      if (url.pathname === "/oauth/token") {
-        return json(res, 200, { access_token: "owner_token" });
-      }
-      if (url.pathname === "/oauth/par") {
-        return json(res, 201, { request_uri: "urn:stub:par" });
-      }
-      if (url.pathname === "/consent/review") {
-        return json(res, 200, {
-          approval_review: {
-            version: "reference.approval-review.v1",
-            client: { client_id: "client_stub" },
-            subject: { id: "owner_stub" },
-            resolved_streams: [{ name: STREAM.name }],
-          },
-          approval_review_revision: "rev1",
-        });
-      }
-      if (url.pathname === "/consent/approve") {
-        return json(res, 200, {
-          token: "client_token",
-          grant_id: "grant_1",
-          // Deliberately no time_constraint: the AS "forgot" the requested window.
-          grant: { streams: [{ name: STREAM.name, fields: [...STREAM.fields] }] },
-        });
-      }
-      if (url.pathname.startsWith("/v1/streams/")) {
-        res.setHeader("PDPP-Version", "0.1");
-        return json(res, 200, {
-          object: "list",
-          // Two distinct times, so the window case has a bound with a record on each side.
-          data: [
-            { id: "r1", data: { updated_at: "2026-01-01T00:00:00Z" } },
-            { id: "r0", data: { updated_at: "2025-01-01T00:00:00Z" } },
-          ],
-          has_more: false,
-        });
-      }
-      return json(res, 404, { error: "not_found" });
-    });
-  });
-  const { port } = await listenLoopback(server);
-  return { server, url: `http://127.0.0.1:${port}` };
-}
-
-function stubAdapter(url: string): ReferenceAsAdapter {
-  return new ReferenceAsAdapter({
-    asUrl: url,
-    rsUrl: url,
-    capabilities: {
-      separatedDeployment: true,
-      ownerTokens: true,
-      selfExport: true,
-      incrementalSync: false,
-      views: false,
-      singleUseGrants: false,
-      refreshTokens: false,
-      blobs: false,
-    },
-    dcrInitialAccessToken: "dcr",
-    roles: ["authorization-server", "resource-server"],
-    source: { kind: "connector", id: "https://example.test/connectors/stub" },
-    streams: [STREAM],
-    subjectId: "subject_stub",
-    targetId: "stub",
-    targetVersion: "0",
-  });
-}
-
-describe("harness steps that cannot arrange a precondition report skip", () => {
-  let stub: { server: Server; url: string };
-  before(async () => {
-    stub = await startStub();
-  });
-  after(async () => {
-    if (stub) {
-      await closeLoopback(stub.server);
-    }
-  });
-
-  const cases = [
-    ...AUTHORIZATION_SERVER_CASES.filter((c) => c.caseId === "AS-8/revoked-token-introspects-inactive"),
-    ...GRANT_LIFECYCLE_CASES.filter((c) => c.caseId === "RS-19/revoked-grant-refused"),
-  ];
-
-  it("finds the AS introspection and RS revocation cases", () => {
-    assert.equal(cases.length, 2);
-  });
-
-  function itSkipsWhenRevokeAnswers401(caseId: string): void {
-    it(`${caseId} skips when revoke answers 401`, async () => {
-      const conformanceCase = cases.find((c) => c.caseId === caseId);
-      assert.ok(conformanceCase);
-      const adapter = stubAdapter(stub.url);
-      await adapter.setup();
-      const result = await runCase(conformanceCase, makeContext(adapter, [STREAM]));
-      assert.equal(result.outcome, "not-verified", `got ${result.outcome}: ${"detail" in result ? result.detail : ""}`);
-      // Report the status without reflecting the target-controlled body.
-      assert.equal(result.detail, "Precondition not arranged: revoke grant grant_1 was refused: HTTP 401");
-    });
-  }
-
-  for (const caseId of ["AS-8/revoked-token-introspects-inactive", "RS-19/revoked-grant-refused"]) {
-    itSkipsWhenRevokeAnswers401(caseId);
-  }
-
-  it("RS-2/time-constraint-enforced skips when the AS resolves the grant without the requested window", async () => {
-    const conformanceCase = QUERY_SURFACE_CASES.find((c) => c.caseId === "RS-2/time-constraint-enforced");
-    assert.ok(conformanceCase);
-    const adapter = stubAdapter(stub.url);
-    await adapter.setup();
-    // The stub serves one record whatever the grant says, so a case that issued
-    // an unconstrained grant and went on would report "overbroad access".
-    const result = await runCase(conformanceCase, makeContext(adapter, [STREAM]));
-    assert.equal(result.outcome, "not-verified", `got ${result.outcome}: ${result.detail ?? ""}`);
-    assert.equal(
-      result.detail,
-      "Precondition not arranged: Consent approval resolved the grant without the requested time_constraint field, type and bounds."
-    );
-  });
-});
 
 const windowCases = ["RS-2/time-constraint-enforced", "RS-20/time-window-tombstones-only-for-visible-records"];
 
@@ -246,7 +92,7 @@ for (const caseId of windowCases) {
   ];
   for (const { label, scope, expected, noIntrospection } of variants) {
     it(`${caseId} with ${label}`, async () => {
-      const adapter = new ReferenceTargetAdapter();
+      const adapter = new SelfTestAdapter();
       const { streams } = await adapter.setup();
       try {
         if (noIntrospection) {
@@ -279,7 +125,7 @@ for (const caseId of windowCases) {
 }
 
 it("skips a throwing appliesWhen and runs the next case", async () => {
-  const context = makeContext(stubAdapter("http://example.test"), [STREAM]);
+  const context = makeContext(new SelfTestAdapter(), [STREAM]);
   const broken = {
     caseId: "AS-8/throwing-applicability",
     requirementId: "AS-8",
@@ -347,7 +193,7 @@ async function startWrongVersionProxy(upstream: string): Promise<{ server: Serve
 
 describe("a wrong HTTP version fails the version assertion and blocks what depends on it", () => {
   it("fails RS-11's version assertion and links the dependent read as unverified", async () => {
-    const inner = new ReferenceTargetAdapter();
+    const inner = new SelfTestAdapter();
     const { streams } = await inner.setup();
     const proxy = await startWrongVersionProxy(inner.baseUrl);
     try {
@@ -377,10 +223,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
   });
 
   it("a thrown error reads as skip with the suite as cause", async () => {
-    const result = await runCase(
-      throwing(new Error("boom")),
-      makeContext(stubAdapter("http://example.test"), [STREAM])
-    );
+    const result = await runCase(throwing(new Error("boom")), makeContext(new SelfTestAdapter(), [STREAM]));
     assert.equal(result.outcome, "not-verified");
     assert.equal(result.cause, "suite");
     assert.match(result.detail ?? "", HARNESS_ERROR);
@@ -389,7 +232,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
   it("an unarranged precondition names the target as the one to act", async () => {
     const result = await runCase(
       throwing(new PreconditionFailed("fixture missing")),
-      makeContext(stubAdapter("http://example.test"), [STREAM])
+      makeContext(new SelfTestAdapter(), [STREAM])
     );
     assert.equal(result.outcome, "not-verified");
     assert.equal(result.cause, "target");
@@ -398,7 +241,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
   it("preserves the suite-authored missing input in a precondition result", async () => {
     const result = await runCase(
       throwing(new PreconditionFailed("A refresh token for the selected grant")),
-      makeContext(stubAdapter("http://example.test"), [STREAM])
+      makeContext(new SelfTestAdapter(), [STREAM])
     );
     assert.equal(result.outcome, "not-verified");
     assert.equal(result.detail, "Precondition not arranged: A refresh token for the selected grant");
@@ -407,7 +250,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
   it("preserves a suite-authored family input when a case throws it directly", async () => {
     const result = await runCase(
       throwing(new MissingFamilyInput("A family read after expiry")),
-      makeContext(stubAdapter("http://example.test"), [STREAM])
+      makeContext(new SelfTestAdapter(), [STREAM])
     );
     assert.equal(result.outcome, "not-verified");
     assert.equal(result.detail, "A family read after expiry");
@@ -417,7 +260,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
     const credential = "fake-secret-value";
     const result = await runCase(
       throwing(new PreconditionFailed(`A client_secret: "${credential}" for the selected grant`)),
-      makeContext(stubAdapter("http://example.test"), [STREAM])
+      makeContext(new SelfTestAdapter(), [STREAM])
     );
     assert.equal(result.outcome, "not-verified");
     assert.equal(result.detail, 'Precondition not arranged: A client_secret: "[redacted]" for the selected grant');
@@ -426,7 +269,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
 
   it("an explicit failure the case returns is kept as a failure", async () => {
     const failing = { ...throwing(new Error("unused")), run: () => Promise.resolve(fail("The target refused.")) };
-    const result = await runCase(failing, makeContext(stubAdapter("http://example.test"), [STREAM]));
+    const result = await runCase(failing, makeContext(new SelfTestAdapter(), [STREAM]));
     assert.equal(result.outcome, "fail");
     assert.equal(result.cause, undefined);
   });

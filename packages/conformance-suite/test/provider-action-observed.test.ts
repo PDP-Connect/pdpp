@@ -14,7 +14,7 @@ import type {
   StampResult,
 } from "../src/harness/provider-action.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { PROVIDER_ACTION_CASES } from "../src/tests/provider-action.ts";
 
 const ROW = { title: "Notebook", privateNote: "Unpublished manuscript" };
@@ -49,7 +49,7 @@ const append = (operationId: string): StampEvent => ({ kind: "append", operation
 const run = (caseId: string, open: OpenProviderAction) => {
   const testCase = PROVIDER_ACTION_CASES.find((entry) => entry.caseId === caseId);
   assert.ok(testCase, caseId);
-  return runCase(testCase, makeContext(Object.assign(new ReferenceTargetAdapter(), { openProviderAction: open }), []));
+  return runCase(testCase, makeContext(Object.assign(new SelfTestAdapter(), { openProviderAction: open }), []));
 };
 
 const ORDER = "RS-27/disclosure-failure-order";

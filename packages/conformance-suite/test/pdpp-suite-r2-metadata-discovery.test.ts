@@ -10,7 +10,7 @@ import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 
@@ -92,7 +92,7 @@ test("public-client discovery judges only the issuer's own metadata and requires
   );
   assert.ok(testCase);
   const issuer = "https://authority.invalid/tenant";
-  const adapter = Object.defineProperty(new ReferenceTargetAdapter(), "authorizationServerUrl", { value: issuer });
+  const adapter = Object.defineProperty(new SelfTestAdapter(), "authorizationServerUrl", { value: issuer });
   const originalFetch = globalThis.fetch;
   let pathMetadata: object | undefined;
   const modes = { pdpp_registration_modes_supported: ["pre_registered_public"] };
@@ -132,7 +132,7 @@ test("public-client discovery cannot attribute metadata without an issuer even a
     caseId.endsWith("/pre-registered-public-clients-carry-no-private-state")
   );
   assert.ok(probe);
-  const adapter = Object.defineProperty(new ReferenceTargetAdapter(), "authorizationServerUrl", {
+  const adapter = Object.defineProperty(new SelfTestAdapter(), "authorizationServerUrl", {
     value: "https://authority.invalid",
   });
   t.mock.method(globalThis, "fetch", () =>

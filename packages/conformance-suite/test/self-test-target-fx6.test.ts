@@ -3,10 +3,10 @@
 
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { DEFAULT_FIXTURES } from "../src/targets/reference-adapter.ts";
-import { CLIENT_ID, ReferenceServer } from "../src/targets/reference-server.ts";
+import { DEFAULT_FIXTURES } from "../src/targets/self-test-adapter.ts";
+import { CLIENT_ID, SelfTestServer } from "../src/targets/self-test-server.ts";
 
-const server = new ReferenceServer(DEFAULT_FIXTURES);
+const server = new SelfTestServer(DEFAULT_FIXTURES);
 after(() => server.stop());
 
 test("reference server preserves prior changed fields and rejects identity writes", () => {
@@ -23,7 +23,7 @@ test("reference server preserves prior changed fields and rejects identity write
 });
 
 test("sync keeps an in-projection change after a later out-of-projection write", async () => {
-  const isolated = new ReferenceServer(DEFAULT_FIXTURES);
+  const isolated = new SelfTestServer(DEFAULT_FIXTURES);
   await isolated.start();
   try {
     const url = `${isolated.baseUrl}/v1/streams/conversations/records`;
@@ -50,7 +50,7 @@ test("sync keeps an in-projection change after a later out-of-projection write",
 });
 
 test("a sync page uses the session snapshot after a later edit", async () => {
-  const isolated = new ReferenceServer([
+  const isolated = new SelfTestServer([
     {
       name: "items",
       fields: ["id", "value"],
@@ -85,7 +85,7 @@ test("a sync page uses the session snapshot after a later edit", async () => {
 });
 
 test("a sync page uses the session snapshot after a later delete", async () => {
-  const isolated = new ReferenceServer([
+  const isolated = new SelfTestServer([
     {
       name: "items",
       fields: ["id", "value"],
@@ -120,7 +120,7 @@ test("a sync page uses the session snapshot after a later delete", async () => {
 });
 
 test("compound record keys stay canonical across seed, write, and sync paths", async () => {
-  const isolated = new ReferenceServer([
+  const isolated = new SelfTestServer([
     {
       name: "items",
       fields: ["tenant", "id", "value"],
@@ -165,7 +165,7 @@ test("compound record keys stay canonical across seed, write, and sync paths", a
 });
 
 test("compound-key records in different instances can be written independently", () => {
-  const isolated = new ReferenceServer([
+  const isolated = new SelfTestServer([
     {
       name: "items",
       fields: ["tenant", "id", "value"],
@@ -181,11 +181,11 @@ test("compound-key records in different instances can be written independently",
 });
 
 test("reference writes provisioned records and keeps duplicate-key tombstones per instance", () => {
-  const isolated = new ReferenceServer(DEFAULT_FIXTURES);
+  const isolated = new SelfTestServer(DEFAULT_FIXTURES);
   const multi = isolated.provisionMultiInstanceStream("fx6_multi");
   assert.equal(isolated.writeField(multi.stream, "a_000", "label", "changed"), true);
 
-  const duplicateKeys = new ReferenceServer([
+  const duplicateKeys = new SelfTestServer([
     {
       name: "duplicates",
       fields: ["id", "value"],

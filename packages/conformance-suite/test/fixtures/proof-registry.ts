@@ -8,7 +8,7 @@
 // scraping source text.
 
 import type { ClientDefect } from "../../src/harness/client-adapter.ts";
-import type { Defect } from "../../src/targets/reference-server.ts";
+import type { Defect } from "../../src/targets/self-test-server.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../../src/tests/authorization-review-privacy.ts";
 import { CONSENT_IDENTITY_CASES } from "../../src/tests/consent-identity-evidence.ts";
 import { CONSENT_LANGUAGE_CASES } from "../../src/tests/consent-language-evidence.ts";
@@ -430,7 +430,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     caseId: "RS-4/unrecognized-token-kind-is-unauthorized",
     defect: "honour-unrecognized-token-kind",
   },
-  // Clause 8.9-15. The reference target now implements `changes_since`, so
+  // Clause 8.9-15. The self-test target now implements `changes_since`, so
   // RS-8 passes against it — which means the oracle needs a defect to be worth
   // anything. `omit-next-changes-since` restores exactly the behaviour that
   // made RS-8 fail before this batch, so the case is proven to catch the very
@@ -504,7 +504,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     defect: "accept-undeclared-key-field-reference",
   },
   // Separate from the row above even though both are "a field the schema does
-  // not declare": the reference target checks them in separate branches
+  // not declare": the self-test target checks them in separate branches
   // precisely because a server can implement one and miss the other, and a
   // single defect disabling both would leave whichever oracle runs second
   // unproven.
@@ -529,7 +529,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     caseId: "AS-32/token-response-element-count",
     defect: "omit-token-response-authorization-details",
   },
-  // ---- Regression cases for known reference-implementation divergences ----
+  // ---- Regression cases for divergences an earlier assessed implementation showed ----
   //
   // Each defect reproduces the divergent behaviour exactly as the reference
   // implementation showed it; see the README "Regression cases" table.
@@ -901,11 +901,11 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   },
   {
     caseId: "AS-32/token-response-agrees-with-authenticated-rs",
-    proof: "reference-as-adapter-fx6.test.ts: authenticated introspection changes a valid grant's required-field sets",
+    proof: "token-result-parity.test.ts: authenticated introspection changes a valid grant's required-field sets",
   },
   {
     caseId: "AS-32/token-response-required-fields-agree-with-authenticated-rs",
-    proof: "reference-as-adapter-fx6.test.ts: authenticated introspection changes a valid grant's required-field sets",
+    proof: "token-result-parity.test.ts: authenticated introspection changes a valid grant's required-field sets",
   },
   {
     caseId: "RS-11/unsupported-version-is-not-echoed",

@@ -10,8 +10,8 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { clauseById, isPartialFor } from "../src/requirements/matrix.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
-import type { Defect } from "../src/targets/reference-server.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+import type { Defect } from "../src/targets/self-test-server.ts";
 import { DECLARATION_ADMISSION_CASES } from "../src/tests/declaration-admission.ts";
 
 interface ClosedClause {
@@ -31,7 +31,7 @@ const CLOSED_CLAUSES: readonly ClosedClause[] = [
 async function runDeclarationCase(caseId: string, defects: readonly Defect[]) {
   const testCase = DECLARATION_ADMISSION_CASES.find((candidate) => candidate.caseId === caseId);
   assert.ok(testCase, `No declaration admission case ${caseId}`);
-  const adapter = new ReferenceTargetAdapter(undefined, new Set(defects));
+  const adapter = new SelfTestAdapter(undefined, new Set(defects));
   const { streams } = await adapter.setup();
   try {
     return await runCase(testCase, makeContext(adapter, streams));

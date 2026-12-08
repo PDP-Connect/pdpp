@@ -35,7 +35,7 @@ import type { ApplicabilityDeclarations, ApplicabilityTarget } from "../src/requ
 import { parseApplicabilityDeclarations, topologyDecision } from "../src/requirements/applicability.ts";
 import { REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { ALL_CASES, runSuite } from "../src/suite.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 
 const BAD_DECLARATION = /topology|Applicability|evidence/iu;
 const ROLE_MANIFEST = /role manifest or verified metadata/iu;
@@ -73,13 +73,13 @@ describe("co-located topology does not exempt always-applicable AS requirements"
     // The assertion is `not unsupported`, not a specific outcome.
     //
     // These previously asserted "not-verified", which was the honest report while the
-    // reference target exposed no introspection mechanism at all. It now
+    // self-test target exposed no introspection mechanism at all. It now
     // implements the local equivalent Core Section 8 permits, so they pass —
     // and pinning "not-verified" would have made a target improvement look like a
     // regression. What must never happen is `unsupported`: that claims the
     // requirement does not apply to a co-located deployment, which is the false
     // exemption this file exists to prevent.
-    const report = await runSuite(new ReferenceTargetAdapter());
+    const report = await runSuite(new SelfTestAdapter());
     for (const id of ["AS-3", "AS-9"]) {
       const result = report.requirements.find((r) => r.requirement.id === id);
       assert.ok(result, `Requirement ${id} must appear in the report.`);
@@ -93,10 +93,10 @@ describe("co-located topology does not exempt always-applicable AS requirements"
   });
 
   it("never reports AS-8 as unsupported against a co-located target", async () => {
-    const report = await runSuite(new ReferenceTargetAdapter());
+    const report = await runSuite(new SelfTestAdapter());
     const result = report.requirements.find((r) => r.requirement.id === "AS-8");
     assert.ok(result, "Requirement AS-8 must appear in the report.");
-    // As above: the outcome may now be `pass`, because the reference target
+    // As above: the outcome may now be `pass`, because the self-test target
     // implements Core Section 8's local introspection equivalent. The invariant
     // is that AS-8's revocation-reflection obligation is never reported as
     // inapplicable to a co-located AS — it binds every authorization server.
@@ -109,7 +109,7 @@ describe("co-located topology does not exempt always-applicable AS requirements"
   });
 
   it("counts AS-3, AS-8, and AS-9 in the applicable denominator for a co-located target", async () => {
-    const report = await runSuite(new ReferenceTargetAdapter());
+    const report = await runSuite(new SelfTestAdapter());
     for (const id of ["AS-3", "AS-8", "AS-9"]) {
       const result = report.requirements.find((r) => r.requirement.id === id);
       assert.notEqual(
@@ -140,9 +140,9 @@ describe("co-located topology does not exempt always-applicable AS requirements"
       assert.equal(conformanceCase.appliesWhen, undefined, "A bare flag must not gate the case.");
     }
 
-    const report = await runSuite(new ReferenceTargetAdapter());
+    const report = await runSuite(new SelfTestAdapter());
     const result = report.requirements.find((r) => r.requirement.id === "AS-18");
-    // The reference target declares no separation and supplies no manifest: the duty stays unverified.
+    // The self-test target declares no separation and supplies no manifest: the duty stays unverified.
     assert.equal(result?.caseOutcome, "not-verified");
     assert.ok(result.outcome === "not-verified");
   });
@@ -298,12 +298,12 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
   it("the runner reports AS-18 Not verified without a manifest and Not applicable with one", async () => {
     const as18 = ALL_CASES.find((c) => c.caseId === "AS-18/introspection-requires-authentication");
     assert.ok(as18);
-    const bare = new ReferenceTargetAdapter();
+    const bare = new SelfTestAdapter();
     const unverified = await runCase(as18, makeContext(bare, []));
     assert.equal(unverified.outcome, "not-verified");
     assert.match(unverified.detail ?? "", ROLE_MANIFEST);
 
-    class Documented extends ReferenceTargetAdapter {
+    class Documented extends SelfTestAdapter {
       readonly applicability = { topology: { state: "co-located", evidence: [MANIFEST] } } as const;
     }
     const inapplicable = await runCase(as18, makeContext(new Documented(), []));

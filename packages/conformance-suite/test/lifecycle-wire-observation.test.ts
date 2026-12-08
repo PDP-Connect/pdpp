@@ -26,7 +26,7 @@ import type {
 import { claimsDigest, evaluateWire, findCredentialMaterial } from "../src/harness/lifecycle-wire-trace.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 
@@ -1290,7 +1290,7 @@ it("observes the stand-in's original recovery construction independently of peer
     // biome-ignore lint/performance/noAwaitInLoops: every recovery starts with a newly issued grant in a separate peer.
     const client = await createPdppClientUnderTest(fault ? [fault] : []);
     t.after(() => client.fixture.close());
-    const verdict = await runCase(testCase, { ...makeContext(new ReferenceTargetAdapter(), []), client });
+    const verdict = await runCase(testCase, { ...makeContext(new SelfTestAdapter(), []), client });
     assert.equal(verdict.outcome, fault ? "fail" : "pass", verdict.detail ?? fault ?? "");
   }
 });

@@ -4,7 +4,7 @@
 // An adapter for the Vana Personal Server's composed PDPP AS + RS.
 //
 // A second real target with a DIFFERENT authorization shape, which is the point:
-// the reference implementation stages a selection request with RFC 9126 PAR and
+// another assessed product stages a selection request with RFC 9126 PAR and
 // approves it at a consent endpoint, while this server opens an authorization
 // session, reviews it by digest, approves it, and returns a redirect carrying an
 // OAuth authorization code that the client exchanges with PKCE.

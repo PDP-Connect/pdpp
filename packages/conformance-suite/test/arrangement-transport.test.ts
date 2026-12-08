@@ -19,7 +19,7 @@ import type { ConformanceCase } from "../src/harness/runner.ts";
 import { arrange, makeContext, pass, runCase } from "../src/harness/runner.ts";
 import type { HttpTargetConfig, PreprovisionedGrant } from "../src/targets/http-target.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { CONSENT_ARTIFACT_CASES } from "../src/tests/consent-artifact.ts";
 import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
@@ -236,9 +236,9 @@ describe("transport errors while arranging a case", () => {
   });
 
   it("a throwing method on a returned staged object reads skip (consent artifact approval)", async () => {
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     const { streams } = await adapter.setup();
-    const staging = Object.create(adapter) as ReferenceTargetAdapter;
+    const staging = Object.create(adapter) as SelfTestAdapter;
     staging.stageApproval = async (request) => {
       const staged = await adapter.stageApproval(request);
       if (!staged) {
@@ -258,9 +258,9 @@ describe("transport errors while arranging a case", () => {
   });
 
   it("a throwing foreignSubjectRecordIds hook reads skip, not fail", async () => {
-    const adapter = new ReferenceTargetAdapter(undefined, new Set(["ignore-subject-scope"]));
+    const adapter = new SelfTestAdapter(undefined, new Set(["ignore-subject-scope"]));
     const { streams } = await adapter.setup();
-    const throwing = Object.create(adapter) as ReferenceTargetAdapter;
+    const throwing = Object.create(adapter) as SelfTestAdapter;
     throwing.foreignSubjectRecordIds = () => Promise.reject(transportError());
     try {
       const rs12 = (await import("../src/tests/resource-server.ts")).RESOURCE_SERVER_CASES.find(

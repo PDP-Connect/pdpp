@@ -36,7 +36,7 @@ import type { ClauseRole } from "../src/requirements/catalog.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { ALL_CASES, runSuite, SUITE } from "../src/suite.ts";
 import { SUITE_SHA256 } from "../src/suite-identity.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 
 /** Same order as a bare `.sort()` (UTF-16 code units), spelled out for the lint rule. */
 const byCodeUnit = (a: string, b: string) => {
@@ -134,7 +134,7 @@ describe("the run's subject pins reach the report path", () => {
   });
 
   it("carries an adapter's subject and production release from setup into the report", async () => {
-    const adapter = Object.assign(new ReferenceTargetAdapter(), { subject: SUBJECT, production: PRODUCTION });
+    const adapter = Object.assign(new SelfTestAdapter(), { subject: SUBJECT, production: PRODUCTION });
     const report = await runSuite(adapter, []);
     assert.deepEqual(report.target.subject, SUBJECT);
     assert.deepEqual(report.target.production, PRODUCTION);
@@ -512,9 +512,9 @@ describe("a legacy hosted client assessment migrates without losing a case or re
 
 describe("the AS and RS baseline migrates the same way", () => {
   const baseline = JSON.parse(
-    readFileSync(join(import.meta.dirname, "..", "targets", "reference-implementation.expected.json"), "utf8")
+    readFileSync(join(import.meta.dirname, "fixtures", "legacy-as-rs-baseline.json"), "utf8")
   );
-  const migrated = importLegacyAssessment(baseline, { id: "reference", version: "baseline", limits: [] });
+  const migrated = importLegacyAssessment(baseline, { id: "legacy-baseline", version: "baseline", limits: [] });
 
   it("keeps all 422 cases with their tallies and an incomplete verdict", () => {
     assert.equal(migrated.rows.length, 422);
@@ -523,7 +523,7 @@ describe("the AS and RS baseline migrates the same way", () => {
       Object.keys(baseline.cases).sort(byCodeUnit)
     );
     assert.doesNotThrow(() => assertNoDrops(Object.keys(baseline.cases), migrated));
-    assert.ok(migrated.rows.every(({ subject }) => subject === "reference"));
+    assert.ok(migrated.rows.every(({ subject }) => subject === "legacy-baseline"));
     assert.deepEqual(migrated.legacyTallies, {
       pass: 16,
       fail: 10,

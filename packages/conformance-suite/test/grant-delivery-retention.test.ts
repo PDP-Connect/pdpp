@@ -9,11 +9,11 @@ import type { HeldDataDeployment } from "../src/harness/held-data-deployment.ts"
 import type { LifecycleDeployment } from "../src/harness/lifecycle-deployment.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
+import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { GRANT_DELIVERY_CASES } from "../src/tests/grant-delivery.ts";
 import { RETENTION_FORMAT_CASES } from "../src/tests/retention-format.ts";
 import { createHeldDataDeployment } from "./fixtures/held-data-deployment.ts";
-import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
+import { WireOAuthTarget } from "./fixtures/wire-oauth-target.ts";
 
 const TYPE = "https://pdpp.dev/data-access";
 const FIXTURE_STREAM: SeededStream = {
@@ -73,7 +73,7 @@ type Defect =
   | "introspection-caller-401"
   | "introspection-404-generic-error";
 
-/** Normal reference adapter over a loopback OAuth server. The target's responses
+/** A neutral wire adapter over a loopback OAuth server. The target's responses
  * can change independently of the adapter that carries them to each oracle.
  */
 async function wireTarget(defect?: Defect) {
@@ -90,21 +90,7 @@ async function wireTarget(defect?: Defect) {
         json(201, { client_id: "registered-client" });
         return;
       case "/oauth/authorize":
-        response.writeHead(302, { location: "/consent?request_uri=urn:fixture:consent" });
-        response.end();
-        return;
-      case "/consent/review":
-        json(200, {
-          approval_review: {
-            version: "reference.approval-review.v1",
-            client: { client_id: "client" },
-            subject: { id: "subject" },
-            resolved_streams: [{ name: FIXTURE_STREAM.name }],
-          },
-          approval_review_revision: "fixture-revision",
-        });
-        return;
-      case "/consent/approve":
+        // The fixture owner is pre-approved: the server answers the authorization request with a code.
         response.writeHead(302, { location: "/callback?code=fixture-code" });
         response.end();
         return;
@@ -227,18 +213,13 @@ async function runAgainstWire(
 ) {
   const target = await wireTarget(defect);
   try {
-    const adapter = new ReferenceAsAdapter({
-      asUrl: target.url,
-      rsUrl: target.url,
+    const adapter = new WireOAuthTarget({
+      baseUrl: target.url,
       capabilities: CAPABILITIES,
-      dcrInitialAccessToken: "fixture-dcr",
       introspectionCredentials: { clientId: "rs", clientSecret: "fixture-secret" },
       roles: ["authorization-server"],
       source: { kind: "connector", id: "https://fixture.invalid/source-label" },
       streams: [FIXTURE_STREAM],
-      subjectId: "synthetic-owner",
-      targetId: "fixture",
-      targetVersion: "1",
     });
     const { streams } = await adapter.setup();
     return await runCase(testCase, makeContext(adapter, streams));

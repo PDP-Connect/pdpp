@@ -1,4 +1,4 @@
-// Guards the one documented command that assesses the bundled reference target from a clean clone.
+// Guards the one documented command that assesses the bundled self-test target from a clean clone.
 // The command must install the workspace dependencies before it runs the suite, run the suite from
 // its package directory against the bundled target, and write all five report files. Its exit code
 // must be the suite's. The tests stub `pnpm` and `node` on PATH, so nothing touches the network.
@@ -12,14 +12,13 @@ import { fileURLToPath } from "node:url";
 
 const packageDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = join(packageDir, "..", "..");
-const script = join(packageDir, "scripts", "assess-bundled-reference.sh");
-const launcherScript = join(packageDir, "scripts", "reference-target.sh");
+const script = join(packageDir, "scripts", "assess-self-test.sh");
 const readme = join(packageDir, "README.md");
 const REPORT_FILES = ["report.json", "report.md", "requirements.json", "assessment.json", "assessment.md"];
 const REPORT_FLAGS = ["--json", "--markdown", "--requirements-json", "--assessment-json", "--assessment-markdown"];
-const DOCUMENTED = "bash packages/conformance-suite/scripts/assess-bundled-reference.sh --out";
+const DOCUMENTED = "bash packages/conformance-suite/scripts/assess-self-test.sh --out";
 const INSTALL_CALL = /^pnpm install --frozen-lockfile \| cwd=.*$/u;
-const SUITE_CALL = /^node --import tsx src\/cli\.ts --target reference /u;
+const SUITE_CALL = /^node --import tsx src\/cli\.ts --target self-test /u;
 
 interface Stubs {
   bin: string;
@@ -69,7 +68,7 @@ function readCalls(log: string): string[] {
 }
 
 test("the README documents the one command, and the script it names exists", () => {
-  assert.ok(existsSync(script), "the bundled-reference assessment script must exist");
+  assert.ok(existsSync(script), "the self-test assessment script must exist");
   const text = readFileSync(readme, "utf8");
   assert.ok(text.includes(DOCUMENTED), `README must document: ${DOCUMENTED} <dir>`);
 });
@@ -136,59 +135,6 @@ test("the output directory must be outside the checkout, so a run cannot dirty i
     assert.equal(result.status, 64, result.stderr);
     assert.equal(existsSync(stubs.log), false, "nothing may run when the output directory is inside the checkout");
     assert.equal(existsSync(join(repoRoot, "reference-out")), false, "no directory may be created inside the checkout");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-// The DataConnect launcher runs the same suite inside a no-network sandbox, so this checkout's
-// workspace must be installed by its install step, before the pinned DataConnect install.
-function runLauncherInstall(root: string, pnpmExit: number) {
-  const stubs = stubDir(root, 0, false, pnpmExit);
-  const result = spawnSync(
-    "bash",
-    [
-      "-c",
-      `launcher="$1"; state="$2"; calls="$3"
-source "$launcher"
-STATE_ROOT="$state"
-require_checkout() { :; }; check_pin() { :; }
-install_locked() { echo "pinned-install" >> "$calls"; }
-cmd_install`,
-      "launcher",
-      launcherScript,
-      join(root, "state"),
-      stubs.log,
-    ],
-    { encoding: "utf8", env: { PATH: `${stubs.bin}:/usr/bin:/bin`, HOME: root } }
-  );
-  return { result, stubs };
-}
-
-test("the DataConnect launcher installs this workspace before its pinned install and sandboxed suite run", () => {
-  const root = mkdtempSync(join(tmpdir(), "fresh-clone-one-command-"));
-  try {
-    const { result, stubs } = runLauncherInstall(root, 0);
-    const calls = readCalls(stubs.log);
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(calls.length, 2, calls.join("\n"));
-    assert.match(calls[0] ?? "", INSTALL_CALL, "the workspace install must come first");
-    assert.ok(
-      calls[0]?.endsWith(`cwd=${repoRoot}`),
-      `the workspace install must run at the checkout root: ${calls[0]}`
-    );
-    assert.equal(calls[1], "pinned-install");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("the DataConnect launcher stops before any install when the workspace install fails", () => {
-  const root = mkdtempSync(join(tmpdir(), "fresh-clone-one-command-"));
-  try {
-    const { result, stubs } = runLauncherInstall(root, 1);
-    assert.notEqual(result.status, 0);
-    assert.equal(readCalls(stubs.log).length, 1, "no DataConnect install may run after the workspace install fails");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

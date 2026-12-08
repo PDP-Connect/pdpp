@@ -14,7 +14,7 @@ import type {
   TimeReadEvidence,
 } from "../src/harness/separated-introspection.ts";
 import { INTROSPECTION_TIME_VECTORS } from "../src/harness/separated-introspection.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
 
 const SOURCE = "https://fixture.invalid/items";
@@ -365,7 +365,7 @@ function recordRequests<T>(value: T, key = ""): T {
 }
 
 function adapterWith(captures: SeparatedIntrospectionFixture): TargetAdapter {
-  const target = new ReferenceTargetAdapter();
+  const target = new SelfTestAdapter();
   return Object.assign(target, {
     capabilities: { ...target.capabilities, separatedDeployment: true },
     separatedIntrospectionFixture: () => Promise.resolve(recordRequests(captures)),

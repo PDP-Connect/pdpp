@@ -8,7 +8,7 @@ import { inspectReportClassification } from "../src/report/classification.ts";
 import { buildReport } from "../src/report/result.ts";
 import { digest, shareableReport } from "../src/report/shareable.ts";
 import { assessFamilies, runSuite, SUITE } from "../src/suite.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { FIXTURE_AUDITED_REVISION, hostedClientFixtureDeclarations } from "./fixtures/hosted-client-target.ts";
 
 const FULL_COMMIT = /^[0-9a-f]{40}$/u;
@@ -17,7 +17,7 @@ const target = { id: "t", version: "1", baseUrl: "https://t.invalid", roles: ["c
 const run = { startedAt: "2026-12-01T00:00:00Z", finishedAt: "2026-12-01T00:00:01Z", timestampsFixed: true };
 
 test("the legacy run path names the suite revision that produced the report", async () => {
-  const report = await runSuite(new ReferenceTargetAdapter(), []);
+  const report = await runSuite(new SelfTestAdapter(), []);
   assert.match(report.suite.revision ?? "", FULL_COMMIT);
   assert.equal(typeof report.suite.dirty, "boolean");
 });

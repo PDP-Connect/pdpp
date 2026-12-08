@@ -11,7 +11,7 @@ import type { ClientEvidenceItem, OpenRecordReader } from "../src/harness/client
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { openResultReaderWith } from "../src/harness/standins/client-readers.ts";
 import { STAND_IN_RESULT_SOURCES } from "../src/harness/standins/held-data-stand-in.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_AUTHORIZATION_RESULT_CASES } from "../src/tests/client-authorization-results.ts";
 import { CLIENT_READ_DECISION_CASES } from "../src/tests/client-read-decisions.ts";
 import { CLIENT_RECORD_CASES } from "../src/tests/client-records.ts";
@@ -197,7 +197,7 @@ for (const { caseId, defects } of CLIENT_RECORD_PROOFS) {
     const c = CASES.find((candidate) => candidate.caseId === caseId);
     assert.ok(c);
     const client = await createPdppClientUnderTest();
-    const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+    const context = { ...makeContext(new SelfTestAdapter(), []), client };
     try {
       const missing = await runCase(c, context);
       assert.equal(missing.outcome, "not-verified", missing.detail ?? "");
@@ -222,7 +222,7 @@ it("4.7-12 runs for an application with no evidence profile, and still fails one
   );
   assert.ok(c);
   const client = await createPdppClientUnderTest();
-  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  const context = { ...makeContext(new SelfTestAdapter(), []), client };
   try {
     const run = (reader: OpenRecordReader) =>
       runCase(c, { ...context, client: { ...client, openRecordReader: reader } });
@@ -245,7 +245,7 @@ it("4.7-10 needs a recognized-type invalid proof before it certifies a reader th
   const c = CASES.find((candidate) => candidate.caseId === "4.7-10/delivered-evidence-is-not-verification");
   assert.ok(c);
   const client = await createPdppClientUnderTest();
-  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  const context = { ...makeContext(new SelfTestAdapter(), []), client };
   try {
     const run = (defect: string | undefined, omitUnbound: boolean) =>
       runCase(c, { ...context, client: { ...client, openRecordReader: openReader(defect, omitUnbound) } });
@@ -269,7 +269,7 @@ for (const { caseId, defects, allowed, incomplete } of CLIENT_AUTHORIZATION_RESU
     assert.ok(testCase);
     const client = await createPdppClientUnderTest();
     t.after(() => client.fixture.close());
-    const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+    const context = { ...makeContext(new SelfTestAdapter(), []), client };
     const run = (behavior?: string) => {
       const active = new Set(behavior ? [behavior] : []);
       const openRecordReader = openResultReaderWith(active);
@@ -307,7 +307,7 @@ for (const testCase of CLIENT_AUTHORIZATION_RESULT_CASES.filter(({ caseId }) => 
   it(`${testCase.caseId} uses separate Core credentials and refuses an extra grant`, async (t) => {
     const client = await createPdppClientUnderTest();
     t.after(() => client.fixture.close());
-    const context = makeContext(new ReferenceTargetAdapter(), []);
+    const context = makeContext(new SelfTestAdapter(), []);
     const observe = (defect?: string) =>
       runCase(testCase, {
         ...context,
@@ -335,7 +335,7 @@ const caseNamed = (caseId: string) => {
 it("4.7-9 requires a recognized-type unbound vector, while an observed unknown-type failure still wins", async () => {
   const c = caseNamed("4.7-9/unverifiable-binding-supplies-no-provenance");
   const client = await createPdppClientUnderTest();
-  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  const context = { ...makeContext(new SelfTestAdapter(), []), client };
   try {
     const run = (defect: string | undefined, omitUnbound: boolean) =>
       runCase(c, { ...context, client: { ...client, openRecordReader: openReader(defect, omitUnbound) } });
@@ -355,7 +355,7 @@ it("4.7-9 requires a recognized-type unbound vector, while an observed unknown-t
 it("4.7-10 keeps an observed failure on the unknown-type control when no recognized-type vector exists", async () => {
   const c = caseNamed("4.7-10/delivered-evidence-is-not-verification");
   const client = await createPdppClientUnderTest();
-  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  const context = { ...makeContext(new SelfTestAdapter(), []), client };
   try {
     const result = await runCase(c, {
       ...context,
@@ -389,7 +389,7 @@ for (const [caseId, firstVariantRead] of [
 ] as const) {
   it(`${caseId} is not certified by variant reads that deliver no record`, async () => {
     const client = await createPdppClientUnderTest();
-    const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+    const context = { ...makeContext(new SelfTestAdapter(), []), client };
     try {
       const result = await runCase(caseNamed(caseId), {
         ...context,
@@ -410,7 +410,7 @@ for (const caseId of [
     const client = await createPdppClientUnderTest();
     t.after(() => client.fixture.close());
     const result = await runCase(caseNamed(caseId), {
-      ...makeContext(new ReferenceTargetAdapter(), []),
+      ...makeContext(new SelfTestAdapter(), []),
       client: {
         ...client,
         openRecordReader: async (options) => {
@@ -439,7 +439,7 @@ for (const caseId of [
     const client = await createPdppClientUnderTest();
     t.after(() => client.fixture.close());
     const result = await runCase(caseNamed(caseId), {
-      ...makeContext(new ReferenceTargetAdapter(), []),
+      ...makeContext(new SelfTestAdapter(), []),
       client: {
         ...client,
         openRecordReader: async (options) => {
@@ -466,7 +466,7 @@ it("CL-33 notices a detail read before observing the field floor", async (t) => 
   const client = await createPdppClientUnderTest();
   t.after(() => client.fixture.close());
   const result = await runCase(caseNamed("CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure"), {
-    ...makeContext(new ReferenceTargetAdapter(), []),
+    ...makeContext(new SelfTestAdapter(), []),
     client: {
       ...client,
       openRecordReader: async (options) => {
@@ -483,7 +483,7 @@ it("CL-9 allows another in-flight read before the failure and stops the next app
   const client = await createPdppClientUnderTest();
   t.after(() => client.fixture.close());
   const result = await runCase(caseNamed("CL-9/later-read-stops-using-invalid-token"), {
-    ...makeContext(new ReferenceTargetAdapter(), []),
+    ...makeContext(new SelfTestAdapter(), []),
     client: {
       ...client,
       openRecordReader: async (options) => {

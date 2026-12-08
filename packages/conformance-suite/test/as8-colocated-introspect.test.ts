@@ -26,7 +26,7 @@ import type { PdppResponse } from "../src/harness/http.ts";
 import { request } from "../src/harness/http.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { DEFAULT_FIXTURES, ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { DEFAULT_FIXTURES, SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 
 /** Detail-text patterns the cases below match on, hoisted per useTopLevelRegex. */
@@ -134,18 +134,18 @@ class RevocableIntrospectServer {
 }
 
 /**
- * Wraps `ReferenceTargetAdapter` (co-located, no RFC 8414 metadata) with a
+ * Wraps `SelfTestAdapter` (co-located, no RFC 8414 metadata) with a
  * `coLocatedIntrospect` hook backed by a `RevocableIntrospectServer`, and
  * routes `revokeGrant` to the stub so the case observes the stub's own
- * active/inactive transition rather than the reference target's.
+ * active/inactive transition rather than the self-test target's.
  */
 class StubbedAdapter implements TargetAdapter {
-  private readonly inner: ReferenceTargetAdapter;
+  private readonly inner: SelfTestAdapter;
   private readonly issuedTokens = new Map<string, string>();
   readonly stub: RevocableIntrospectServer;
 
   constructor(deviate?: Deviate) {
-    this.inner = new ReferenceTargetAdapter(DEFAULT_FIXTURES);
+    this.inner = new SelfTestAdapter(DEFAULT_FIXTURES);
     this.stub = new RevocableIntrospectServer(deviate);
   }
 
@@ -240,11 +240,11 @@ describe("AS-8 co-located introspection fallback (coLocatedIntrospect)", () => {
   });
 
   it("still reports skip (missing evidence) when the adapter supplies no coLocatedIntrospect hook", async () => {
-    // The reference adapter now IMPLEMENTS coLocatedIntrospect, so the hook is
+    // The self-test adapter now IMPLEMENTS coLocatedIntrospect, so the hook is
     // removed here to model a target that has none. Deleting it keeps this
     // guard about the fallback's behaviour, which is what it protects: "no
     // hook" must remain skip (missing evidence), never pass or unsupported.
-    const adapter = new ReferenceTargetAdapter(DEFAULT_FIXTURES);
+    const adapter = new SelfTestAdapter(DEFAULT_FIXTURES);
     (adapter as { coLocatedIntrospect?: unknown }).coLocatedIntrospect = undefined;
     const { streams } = await adapter.setup();
     try {

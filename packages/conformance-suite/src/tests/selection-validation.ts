@@ -18,7 +18,7 @@ const SELECTION_ERROR = "invalid_authorization_details";
 /**
  * True only when the outcome is a decoded pushed-authorization-request success
  * (RFC 9126: HTTP 201 and a JSON body carrying a non-empty `request_uri`; the
- * in-process reference target names its review handle `session_id`). A bare
+ * in-process self-test target names its review handle `session_id`). A bare
  * 2xx, an empty body or a redirect is not evidence the ordinary selection reached
  * review, so it cannot serve as a positive control.
  */

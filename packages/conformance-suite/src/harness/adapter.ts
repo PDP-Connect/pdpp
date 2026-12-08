@@ -9,7 +9,7 @@
 // reference server, no in-process handle, no privileged back door. That is what
 // makes a result portable: the same suite run against a different vendor's
 // resource server exercises the same code path, and a target that passes cannot
-// have passed by virtue of being the reference implementation.
+// have passed by virtue of being the suite's own fixture.
 //
 // The adapter's job is the two things a black-box HTTP client genuinely cannot
 // do for itself: obtain credentials (the spec deliberately leaves owner-token
@@ -1173,7 +1173,7 @@ export type ConsumedGrantIssuance =
 
 /**
  * What a target must provide to be testable. Implemented once per target; the
- * in-repo reference target under `src/targets/` is one implementation and
+ * in-repo self-test target under `src/targets/` is one implementation and
  * carries no privileges the contract does not give every other.
  */
 export interface TargetAdapter {

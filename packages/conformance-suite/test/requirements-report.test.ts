@@ -26,7 +26,7 @@ import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { clauseFragments, makeSpecLocator, normalizeSpecText } from "../src/requirements/spec-scan.ts";
 import { ALL_CASES, runAssessedSuite, SUITE } from "../src/suite.ts";
 import { SUITE_SHA256 } from "../src/suite-identity.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 
 const SYNTHETIC_FAILURE = /synthetic failure/u;
 const MISSING_CITATION = /not found in the spec/u;
@@ -66,7 +66,7 @@ test("a sampled duty passes on its recorded cases and an observed failure still 
   const cases = ALL_CASES.filter(({ caseId }) => clause.caseIds.includes(caseId));
   assert.equal(cases.length, 2);
 
-  const clean = await runAssessedSuite(new ReferenceTargetAdapter(), cases, {}, true);
+  const clean = await runAssessedSuite(new SelfTestAdapter(), cases, {}, true);
   assert.ok(clean.assessment);
   // The formatter requires a clean revision for publication. Provide that identity for this test fixture.
   const report = shareableReport({
@@ -107,14 +107,14 @@ test("a sampled duty passes on its recorded cases and an observed failure still 
     }
   }
 
-  const withoutSecond = await runAssessedSuite(new ReferenceTargetAdapter(), cases.slice(0, 1), {}, true);
+  const withoutSecond = await runAssessedSuite(new SelfTestAdapter(), cases.slice(0, 1), {}, true);
   assert.equal(
     withoutSecond.assessment?.records.find(({ record: entry }) => entry.id === clause.clauseId)?.outcome,
     "not-verified"
   );
 
   const faulted = await runAssessedSuite(
-    new ReferenceTargetAdapter(undefined, new Set(["accept-combined-http-version"])),
+    new SelfTestAdapter(undefined, new Set(["accept-combined-http-version"])),
     cases,
     {},
     true

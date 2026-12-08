@@ -17,7 +17,7 @@ import { describe, it } from "node:test";
 import type { BlobFixture, GrantRequest, IssuedGrant, TargetAdapter } from "../src/harness/adapter.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 
@@ -56,7 +56,7 @@ function reference(blobId: string) {
 }
 
 async function run(caseId: string, mode: Mode, withBytes = true) {
-  const inner = new ReferenceTargetAdapter();
+  const inner = new SelfTestAdapter();
   const { streams } = await inner.setup();
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://fixture.invalid");
@@ -208,7 +208,7 @@ describe("owner filter narrowing case", () => {
   ];
 
   async function runOwner(mode: OwnerMode) {
-    const inner = new ReferenceTargetAdapter();
+    const inner = new SelfTestAdapter();
     const { streams } = await inner.setup();
     const server = createServer((incoming, response) => {
       const url = new URL(incoming.url ?? "/", "http://fixture.invalid");

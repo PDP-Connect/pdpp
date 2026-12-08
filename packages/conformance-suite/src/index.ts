@@ -7,18 +7,31 @@
 // implementer writing an adapter should import one name, not reach into
 // internal file paths that are free to move.
 
+// ---- Authorization and resource server targets kept outside this repository -----------------------
+// A product's AS and RS target module, its launcher and its own tests import these, the same way client
+// targets do (docs/targets/README.md): the adapter contract's members and records, the HTTP capture
+// helpers its adapter reports through, the family fixtures it seeds, and the case lists its tests run.
 export type {
+  BlobFixture,
   ConsumedGrantIssuance,
+  DeclarationOutcome,
   FieldReadEvent,
   FieldRefusalFixture,
   GrantRequest,
   IssuedGrant,
+  MultiInstanceFixture,
   PassiveOperatorEvidence,
+  RefreshableGrant,
   ResourceReferenceFixture,
   SeededStream,
+  SelectionOutcome,
+  SelectionRequest,
   SignedBlobDeadline,
   SignedBlobExpiryFixture,
+  SourceDeclarationStream,
+  SourceDeclarationSubmission,
   SparseProjectionFixture,
+  StagedApproval,
   TargetAdapter,
   TargetCapabilities,
   TargetReviewIdentity,
@@ -28,7 +41,7 @@ export type {
 // imports the suite from a pinned revision through this entry point only (docs/targets/README.md). Each name below
 // is something such a module, or its own tests, uses: the client fixture and its stand-in peers, the held-data
 // family contract, wire-trace evidence, declarations, and the case lists its tests run.
-export { PreconditionFailed } from "./harness/adapter.ts";
+export { describeRefusedStep, PreconditionFailed, redactCredentials } from "./harness/adapter.ts";
 export type {
   AuthorizationBrokerExchange,
   ClientActionResult,
@@ -57,8 +70,8 @@ export type {
   IsolatedRecordReader,
   OpenRecordReader,
 } from "./harness/client-record-reader.ts";
-export type { ClientFixtureSource } from "./harness/client-selection.ts";
-export { DEFAULT_SOURCES } from "./harness/client-selection.ts";
+export type { ClientFixtureSource, ClientFixtureStream } from "./harness/client-selection.ts";
+export { DATA_ACCESS, DEFAULT_SOURCES } from "./harness/client-selection.ts";
 export type {
   DetailExpansionTranscript,
   RecordedDetailExpansionExchange,
@@ -82,6 +95,9 @@ export type {
   AuthorizationControls,
   AuthorizationFamily,
   AuthorizationFault,
+  AuthorizationOwnerChoice,
+  AuthorizationReview,
+  AuthorizationReviewTerms,
   AuthorizationStandIn,
 } from "./harness/families/authorization.ts";
 export { AUTHORIZATION_FAULTS, AUTHORIZATION_MEMORY_LIMIT } from "./harness/families/authorization.ts";
@@ -93,6 +109,7 @@ export type {
   ResourceGrant,
   ResourceStreamSelection,
   ResourcesFamily,
+  ResourceTimeRevision,
   ResourceWrite,
 } from "./harness/families/resources.ts";
 export { RESOURCE_FAULTS } from "./harness/families/resources.ts";
@@ -107,9 +124,11 @@ export type {
   TokenLifecycleFamily,
   TokenLifecycleFault,
   TokenLifecycleStandIn,
+  TokenOwnerChoice,
 } from "./harness/families/tokens.ts";
 export type { ConformanceFamily, FamilyAdapters, FamilyControls, StandInFamily } from "./harness/family.ts";
 export type { GrantIntegrityEvidence } from "./harness/grant-integrity-audit.ts";
+export { frozenWindowMatches, returnedGrantStreams } from "./harness/grant-readback.ts";
 export type {
   DisclosureCapture,
   DisclosureReadState,
@@ -127,6 +146,10 @@ export type {
   PassThroughErasureRecord,
   PassThroughGrant,
 } from "./harness/held-data-pass-through.ts";
+export type { PdppResponse } from "./harness/http.ts";
+/** Send one request and keep the captured exchange (`pdppRequest`), or send it bare (`requestCore`). */
+export { request as pdppRequest, requestCore } from "./harness/http.ts";
+export type { CapturedRequest } from "./harness/http-evidence-shape.ts";
 export type { InstructionRecord, InstructionRecordProbe } from "./harness/instruction-record.ts";
 export type {
   LifecycleDeployment,
@@ -192,6 +215,7 @@ export type {
   UnrecognizedSemanticsFixture,
 } from "./harness/record-operator-fixture.ts";
 export type { RepresentativeApprovalTrace, RepresentativeRefusalTrace } from "./harness/representative-approval.ts";
+export { revisedResourceSource } from "./harness/resource-declaration-fixture.ts";
 export type {
   CaseContext,
   CaseVerdict,
@@ -205,12 +229,13 @@ export {
   makeContext,
   notApplicable,
   pass,
+  runCase,
   runFamilyAssertions,
   runFamilyCase,
   unverified,
 } from "./harness/runner.ts";
-export type { SelectionFixture } from "./harness/selection-fixture.ts";
-export { SELECTION_FIXTURE } from "./harness/selection-fixture.ts";
+export type { DisclosureStatement, SelectionFixture } from "./harness/selection-fixture.ts";
+export { DECLARATION_SELECTION_FIXTURE, SELECTION_FIXTURE } from "./harness/selection-fixture.ts";
 export type { SeparatedIntrospectionFixture } from "./harness/separated-introspection.ts";
 export { INTROSPECTION_TIME_VECTORS } from "./harness/separated-introspection.ts";
 export type { SignedTokenStatusEvidence } from "./harness/signed-token-status.ts";
@@ -218,6 +243,8 @@ export { createAuthorizationStandIn } from "./harness/standins/authorization.ts"
 export { openRecordReaderWith } from "./harness/standins/client-readers.ts";
 export { createHeldDataStandIn } from "./harness/standins/held-data-stand-in.ts";
 export { startResourceStandIn } from "./harness/standins/resources.ts";
+/** The resource family's fixture cast and records, as the suite's stand-in seeds them. */
+export { resourceData } from "./harness/standins/resources-data.ts";
 export { cleanSourceDeclaration, createSourceArtifactStandIn } from "./harness/standins/source-artifacts.ts";
 export type { RecordedListExchange, SyncExpansionTranscript } from "./harness/sync-expansion-transcript.ts";
 export type { WithheldRecordCapture } from "./harness/withheld-record-evidence.ts";
@@ -251,7 +278,7 @@ export type {
   RequirementEntry,
   RequirementsReport,
 } from "./report/requirements.ts";
-export { buildRequirementsReport, rollUpClauseResult } from "./report/requirements.ts";
+export { buildRequirementsReport, readSpecText, rollUpClauseResult } from "./report/requirements.ts";
 export type {
   AccountModel,
   AssertionEvidence,
@@ -276,12 +303,13 @@ export type {
   RoleEvidenceReadiness,
   SignedStatement,
 } from "./report/result.ts";
-export { buildAssessmentReport } from "./report/result.ts";
+export { buildAssessmentReport, buildReport } from "./report/result.ts";
 export type { ReviewEvidence, ReviewEvidenceFile, ReviewEvidenceInput } from "./report/review-evidence.ts";
 export type { ProcessingSupportEvidence, Section9ScenarioEvidence } from "./report/section9-scenarios.ts";
 export type { ReviewReceipt, ShareableReport } from "./report/shareable.ts";
 export { shareableReport } from "./report/shareable.ts";
 export type { DeploymentScope, ProductionRelease, SubjectPins } from "./report/subject.ts";
+export { parseApplicabilityDeclarations } from "./requirements/applicability.ts";
 export type {
   CoreCondition,
   EvidenceMethod,
@@ -305,6 +333,7 @@ export type {
 } from "./requirements/declared-outcomes.ts";
 /** Check a target's own statement: whose duty each record is, and whether a declared Not applicable is valid. */
 export { declarationFor, inapplicabilityProblem } from "./requirements/declared-outcomes.ts";
+export { CLAUSE_MATRIX } from "./requirements/matrix.ts";
 export type { HostedClientDuty, HostedClientService } from "./requirements/other-party.ts";
 /** Build a hosted client service's duty allocation: the app's whole duty, or a duty it shares with the service. */
 export { appDuty, HOLDER_DUTY_GROUPS, sharedDuty } from "./requirements/other-party.ts";
@@ -316,8 +345,15 @@ export {
   SOURCE_DECLARATION_STATEMENT_DUTIES,
   SOURCE_SIGNED_STATEMENT_DUTIES,
 } from "./source/family-statements.ts";
-export { ALL_CASES, coveredRequirementIds, runSuite, SUITE } from "./suite.ts";
+export { ALL_CASES, coveredRequirementIds, runAssessedSuite, runSuite, SUITE } from "./suite.ts";
 export { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "./tests/authorization-family.ts";
+/** The authorization-family case helpers a target's own tests drive its family with. */
+export {
+  oauth as authorizationFamilyClient,
+  reviewFrom as authorizationFamilyReview,
+  selection as authorizationFamilySelection,
+} from "./tests/authorization-family-support.ts";
+export { AUTHORIZATION_SERVER_CASES } from "./tests/authorization-server.ts";
 export { CLIENT_CASES } from "./tests/client.ts";
 /** The client fixture's stream names, as a target's test catalog must name them. */
 export { OTHER_STREAM as CLIENT_FIXTURE_OTHER_STREAM } from "./tests/client-read-decisions.ts";
@@ -327,11 +363,17 @@ export {
   STREAM as CLIENT_FIXTURE_STREAM,
   TARGET_STREAM as CLIENT_FIXTURE_TARGET_STREAM,
 } from "./tests/client-records.ts";
+export { hasDecision } from "./tests/declaration-admission.ts";
+export { GRANT_LIFECYCLE_CASES } from "./tests/grant-lifecycle.ts";
 export { HELD_DATA_CASES } from "./tests/held-data.ts";
 export { HELD_DATA_FAMILY_CASES } from "./tests/held-data-family.ts";
 export { HELD_DATA_RETAINED_CASES } from "./tests/held-data-family-held.ts";
 export { HELD_DATA_UNOBSERVED_ITEMS } from "./tests/held-data-family-records.ts";
 export { HOSTED_CLIENT_PROTOCOL_CASES } from "./tests/hosted-client-protocol.ts";
+export { LIFECYCLE_DURABILITY_CASES } from "./tests/lifecycle-durability.ts";
 export { LIFECYCLE_WIRE_OBSERVATION_CASES } from "./tests/lifecycle-wire-observation.ts";
+export { OWNER_ENDING_CASES } from "./tests/owner-lifecycle-ending.ts";
+export { QUERY_SURFACE_CASES } from "./tests/query-surface.ts";
 export { RESOURCE_CASES } from "./tests/resource-family.ts";
+export { SELECTION_RESOLUTION_CASES } from "./tests/selection-resolution.ts";
 export { TOKEN_LIFECYCLE_CASES, TOKEN_LIFECYCLE_EVIDENCE_GAPS } from "./tests/token-family.ts";

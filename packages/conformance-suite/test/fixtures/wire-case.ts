@@ -7,7 +7,7 @@ import type { TargetAdapter } from "../../src/harness/adapter.ts";
 import { closeLoopback, listenLoopback } from "../../src/harness/loopback.ts";
 import type { ConformanceCase } from "../../src/harness/runner.ts";
 import { makeContext, runCase } from "../../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../../src/targets/self-test-adapter.ts";
 
 export type Reply = (status: number, body: unknown, headers?: Record<string, string>) => void;
 
@@ -20,7 +20,7 @@ export async function runWire(
   responseFor: (url: URL, token: string | undefined, reply: Reply) => unknown,
   hooks: Partial<TargetAdapter> = {}
 ) {
-  const inner = new ReferenceTargetAdapter();
+  const inner = new SelfTestAdapter();
   const { streams } = await inner.setup();
   const server = createServer((incoming, response) => {
     const url = new URL(incoming.url ?? "/", "http://fixture.invalid");

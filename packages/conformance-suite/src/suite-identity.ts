@@ -52,13 +52,7 @@ export function collectSuiteFiles(root: string, directories: readonly string[]):
 // Hash the installed checkout itself. A branch name or release number cannot
 // distinguish two fixture revisions, and a Git HEAD can hide working-tree edits.
 function suiteDigest(): string {
-  const namedFiles = [
-    "pnpm-lock.yaml",
-    `${suite}/package.json`,
-    SPEC_SOURCE.path,
-    `${suite}/scripts/reference-target.sh`,
-    `${suite}/targets/reference-implementation.json`,
-  ];
+  const namedFiles = ["pnpm-lock.yaml", `${suite}/package.json`, SPEC_SOURCE.path];
   const paths = [
     ...collectSuiteFiles(repository, namedFiles),
     ...collectSuiteFiles(repository, [

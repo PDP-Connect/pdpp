@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The TargetAdapter for the in-process reference target.
+// The TargetAdapter for the suite's in-process self-test target.
 //
 // This is the worked example a vendor copies to test their own implementation:
 // it implements the adapter contract and nothing else, and it holds no
@@ -40,9 +40,9 @@ import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../harness/standins/lifecycle-deployment.ts";
 import type { Role } from "../requirements/catalog.ts";
 import { checkDeclaration } from "../source/declaration.ts";
-import { ReferenceFamilies } from "./reference-families.ts";
-import type { Defect, StreamFixture } from "./reference-server.ts";
-import { ReferenceServer, SEEDED_INSTANCE } from "./reference-server.ts";
+import { SelfTestFamilies } from "./self-test-families.ts";
+import type { Defect, StreamFixture } from "./self-test-server.ts";
+import { SEEDED_INSTANCE, SelfTestServer } from "./self-test-server.ts";
 
 /**
  * Two streams with overlapping shape: the negative oracles need a second stream
@@ -451,7 +451,7 @@ const APPENDIX_A_PURPOSES = new Set(
   )
 );
 
-export class ReferenceTargetAdapter implements TargetAdapter {
+export class SelfTestAdapter implements TargetAdapter {
   readonly targetId: string;
   readonly targetVersion = "0.1.0";
   readonly answersInProcess = true as const;
@@ -462,12 +462,12 @@ export class ReferenceTargetAdapter implements TargetAdapter {
   readonly urlHostedClientHosts = URL_HOSTED_TRUSTED_HOSTS;
   /** The synthetic in-memory server is built per adapter, so owner deletes cannot reach anything shared. */
   readonly multiInstanceOwnerNamespaceDisposable: boolean = true;
-  private readonly server: ReferenceServer;
+  private readonly server: SelfTestServer;
   /**
-   * The family cases' subjects: the suite's fault-free stand-ins, fresh per case (reference-families.ts).
+   * The family cases' subjects: the suite's fault-free stand-ins, fresh per case (self-test-families.ts).
    * Off unless asked for, so a test that builds this target for its legacy cases does not also run every family case.
    */
-  private readonly familySupply: ReferenceFamilies | null;
+  private readonly familySupply: SelfTestFamilies | null;
   /** With the families: the suite's fault-free synthetic lifecycle deployment, for the grant-lifecycle cases. */
   readonly lifecycleDeployment?: LifecycleDeployment;
   private readonly fixtures: readonly StreamFixture[];
@@ -489,7 +489,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     defects: ReadonlySet<Defect> = new Set(),
     options: { readonly singleUseGrants?: boolean; readonly families?: boolean } = {}
   ) {
-    this.familySupply = options.families ? new ReferenceFamilies() : null;
+    this.familySupply = options.families ? new SelfTestFamilies() : null;
     if (options.families) {
       this.lifecycleDeployment = createLifecycleDeployment();
     }
@@ -515,11 +515,11 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       : fixtures;
     this.fixtures = effective;
     this.defects = defects;
-    this.server = new ReferenceServer(effective, defects);
+    this.server = new SelfTestServer(effective, defects);
     this.targetId =
       defects.size === 0
-        ? "pdpp-reference-target"
-        : `pdpp-reference-target+defects(${[...defects].sort((x, y) => x.localeCompare(y)).join(",")})`;
+        ? "pdpp-self-test"
+        : `pdpp-self-test+defects(${[...defects].sort((x, y) => x.localeCompare(y)).join(",")})`;
   }
 
   get baseUrl(): string {
@@ -652,7 +652,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
    */
   async submitDeclaration(declaration: SourceDeclarationSubmission): Promise<DeclarationOutcome> {
     // Decided in this process: no request goes to an admission surface, so no `request` is returned and
-    // the cases that rest on this answer pass bare. The HTTP adapters (reference-as, Vana) return theirs.
+    // the cases that rest on this answer pass bare. Adapters for deployed servers return theirs.
     const key = `${ACCEPTED_AUTHORITY}\u0000${declaration.source.id}\u0000${declaration.declarationVersion}`;
     const retained = () => {
       const held = this.acceptedDeclarations.get(key);
@@ -1503,7 +1503,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
    * Resolve an offered URL-hosted client identity (clauses 6.1-2, 6.1-4).
    *
    * The configured trusted-host list uses exact hostname matching. This keeps
-   * the reference target's behavior aligned with the clause's stated boundary.
+   * the self-test target's behavior aligned with the clause's stated boundary.
    *
    * The suite serves the document over real HTTP (`documentUrl`), so this
    * performs a genuine outbound fetch rather than being handed a body. That is
@@ -1672,7 +1672,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     if (outcome.kind === "unavailable") {
       return Promise.resolve({ kind: "inconclusive", detail: "The synthetic grant was unavailable for issuance." });
     }
-    // The reference server decides this in its own process: no request was sent, so the verdict cites none.
+    // The self-test server decides this in its own process: no request was sent, so the verdict cites none.
     return Promise.resolve(
       outcome.kind === "issued"
         ? { kind: "issued", grantId, accessToken: outcome.accessToken, inProcess: true }

@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { SeededStream, SelectionOutcome, SelectionRequest, TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
 
 const INVALID: SelectionOutcome = { status: 400, errorCode: "invalid_authorization_details" };
@@ -30,7 +30,7 @@ const incapable: SeededStream = { ...base, name: "incapable" };
 
 function scripted(respond: (request: SelectionRequest, index: number) => SelectionOutcome) {
   const requests: SelectionRequest[] = [];
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   Object.assign(adapter, { selectionCapabilitiesArePublic: true, selectionPresetForControl: "preset" });
   adapter.submitSelection = async (request) => {
     requests.push(request);
