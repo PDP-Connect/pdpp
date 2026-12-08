@@ -10,11 +10,11 @@ import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 
 const caseId = "8.L2071a/stream-list-counts-match-token-scope";
 
-test("stream scope and counts have a sampled case for 8.8-1", () => {
+test("the exact stream-count record has a direct case and the legacy link stays partial", () => {
   const clause = clauseById("8.8-1");
   assert.ok(clause);
   assert.equal(isPartialFor(clause, "resource-server"), true);
-  assert.ok(clause.caseIds.includes(caseId));
+  assert.deepEqual(clause.caseIds, ["RS-1/list-streams-envelope"]);
   const entry = buildAssessmentPlan({ roles: ["resource-server"] }).entries.find(
     ({ record }) => record.id === "8.L2071a"
   );

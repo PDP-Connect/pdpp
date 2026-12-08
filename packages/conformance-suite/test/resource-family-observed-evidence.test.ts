@@ -11,7 +11,7 @@ import { Observation } from "../src/tests/resource-family-kit.ts";
 
 const SHAPE = /^GET \/\(query-base\)\/streams\/\(stream\)\/records\/\(record\) → HTTP 200/u;
 const PRESENCES =
-  /authorization present: true; redirect location present: true; instance selector present: true; cursor present: true/u;
+  /authorization present: true; redirect location present: true; instance selector present: true; explicit fields present: true; cursor present: true/u;
 const CONTINUATION = /next cursor present: true; next sync token present: true/u;
 const SECRET = /private-marker|example\.invalid|server-header/u;
 const STATUS = /HTTP 200/u;
@@ -27,7 +27,7 @@ test("resource transcript projects the received exchange without exporting its v
     evidence: {
       request: {
         method: "GET",
-        url: `https://example.invalid/${secret}/streams/${secret}/records/${secret}?cursor=${secret}&instance_id=${secret}`,
+        url: `https://example.invalid/${secret}/streams/${secret}/records/${secret}?cursor=${secret}&instance_id=${secret}&fields=${secret}`,
         headers: { authorization: secret },
       },
       response: { status: 200, body: secret, headers: { "server-header": secret } },
