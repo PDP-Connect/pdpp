@@ -591,3 +591,113 @@ test("level by report kind: missing signed statements are pending, not failed, a
   assert.ok(!role?.registered.blockers.some(({ reason }) => reason.includes("absent or does not pass")));
   assert.equal(role?.verified.eligible, false);
 });
+
+// A target declaration that shows a record's Core condition false completes the record for Registered, as the
+// report's exit code already does (ISO 9646 capability-statement deselection). It stands only when it cites the
+// record's own Core condition with sourced evidence and no observation of the record contradicts it.
+const CONDITIONAL_RECORD = CORE_RECORDS.find((r) => r.id === "7.21-7");
+assert.ok(CONDITIONAL_RECORD && CONDITIONAL_RECORD.trigger.kind === "core-condition");
+const conditionalCase = { caseId: "conditional", requirement: CONDITIONAL_RECORD };
+const conditionalTrigger = CONDITIONAL_RECORD.trigger;
+const inapplicableDeclaration = (condition = conditionalTrigger.condition, source = "the maker's declaration") => ({
+  inapplicable: [
+    {
+      recordId: CONDITIONAL_RECORD.id,
+      condition: { coreLine: conditionalTrigger.coreLine, condition },
+      evidence: [{ source, observation: "The target never takes the action the condition names." }] as const,
+    },
+  ],
+});
+const declaredPacket = (
+  declaration: ReturnType<typeof inapplicableDeclaration>,
+  conditionalResults: readonly Parameters<typeof assessPlan>[0]["results"][number][]
+) => {
+  const plan = buildAssessmentPlan({
+    roles: ["client"],
+    cases: [required, conditionalCase],
+    records: [required.requirement, CONDITIONAL_RECORD],
+    declarations: declaration,
+  });
+  const report = assessPlan({
+    subject: { id: "app", version: "1", limits: [] },
+    plan,
+    results: [
+      { caseId: "executed", outcome: "pass", evidence: [{ source: "fixture", observation: "exact pass" }] },
+      ...conditionalResults,
+    ],
+    suite: { name: "fixture suite", version: "1", dirty: false, revision: "a".repeat(40) },
+  });
+  return { report, plan };
+};
+const unresolvedConditional = {
+  caseId: "conditional",
+  outcome: "not-verified" as const,
+  missingInput: "An input only the app holds",
+  cause: "target" as const,
+};
+
+test("a declared Not applicable that cites the record's Core condition completes it for Registered", () => {
+  const packet = declaredPacket(inapplicableDeclaration(), [unresolvedConditional]);
+  const row = packet.report.records.find(({ record }) => record.id === CONDITIONAL_RECORD.id);
+  assert.equal(row?.basis, "declared-inapplicable");
+  const decision = fixtureAdmissions(packet.report, intake, { plan: packet.plan });
+  assert.equal(decision.roles[0]?.registered.eligible, true);
+  assert.equal(decision.roles[0]?.verified.eligible, false);
+});
+
+test("a declared Not applicable for another condition, or without a source, does not complete the record", () => {
+  for (const declaration of [inapplicableDeclaration("Another condition."), inapplicableDeclaration(undefined, " ")]) {
+    const packet = declaredPacket(declaration, [unresolvedConditional]);
+    const decision = fixtureAdmissions(packet.report, intake, { plan: packet.plan });
+    assert.equal(decision.roles[0]?.registered.eligible, false);
+    assert.ok(
+      decision.roles[0]?.registered.blockers.some(({ requirementIds }) =>
+        requirementIds.includes(CONDITIONAL_RECORD.id)
+      )
+    );
+  }
+});
+
+test("a declared Not applicable counts only through the maintainer-bound plan", () => {
+  const packet = declaredPacket(inapplicableDeclaration(), [unresolvedConditional]);
+  const undeclared = buildAssessmentPlan({
+    roles: ["client"],
+    cases: [required, conditionalCase],
+    records: [required.requirement, CONDITIONAL_RECORD],
+  });
+  const decision = fixtureAdmissions(packet.report, intake, { plan: undeclared });
+  assert.equal(decision.roles[0]?.registered.eligible, false);
+});
+
+test("a declared Not applicable never overrides an observation of the record", () => {
+  const observedFailure = declaredPacket(inapplicableDeclaration(), [
+    {
+      caseId: "conditional",
+      outcome: "fail",
+      detail: "The duty was broken.",
+      evidence: [{ source: "fixture", observation: "The target took the action." }],
+    },
+  ]);
+  const failed = fixtureAdmissions(observedFailure.report, intake, { plan: observedFailure.plan });
+  assert.equal(failed.roles[0]?.registered.eligible, false);
+  // A record with two cases, one observed and one unresolved, keeps the observation: the declaration does not hide it.
+  const second = { caseId: "second", requirement: CONDITIONAL_RECORD };
+  const plan = buildAssessmentPlan({
+    roles: ["client"],
+    cases: [required, conditionalCase, second],
+    records: [required.requirement, CONDITIONAL_RECORD],
+    declarations: inapplicableDeclaration(),
+  });
+  const report = assessPlan({
+    subject: { id: "app", version: "1", limits: [] },
+    plan,
+    results: [
+      { caseId: "executed", outcome: "pass", evidence: [{ source: "fixture", observation: "exact pass" }] },
+      { caseId: "conditional", outcome: "pass", evidence: [{ source: "fixture", observation: "observed" }] },
+      { ...unresolvedConditional, caseId: "second" },
+    ],
+    suite: { name: "fixture suite", version: "1", dirty: false, revision: "a".repeat(40) },
+  });
+  const mixed = fixtureAdmissions(report, intake, { plan });
+  assert.equal(mixed.roles[0]?.registered.eligible, false);
+});

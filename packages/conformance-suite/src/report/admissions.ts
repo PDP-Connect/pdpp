@@ -5,6 +5,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ClauseRole } from "../requirements/catalog.ts";
 import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
+import { inapplicabilityProblem } from "../requirements/declared-outcomes.ts";
 import type { AttestationContext, AttestedStatement } from "./attestation.ts";
 import { screenAttestations, statementSha256, subjectSha256 } from "./attestation.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
@@ -192,6 +193,36 @@ function observedPart(entry: PlannedRecord, byCase: ReturnType<typeof indexedAss
   return casesPass(entry.record.id, observed.cases, byCase) ? "own" : "missing";
 }
 
+/**
+ * A record whose target declaration shows its Core condition false. It completes the record as the report's exit code
+ * already does, when the declaration cites that record's own Core condition with sourced evidence, the report carries
+ * exactly that declaration, and no case of the record observed a pass or a failure the declaration would contradict.
+ */
+function declaredInapplicable(
+  entry: PlannedRecord,
+  row: AssessmentReport["records"][number],
+  byCase: ReturnType<typeof indexedAssertions>
+): boolean {
+  if (entry.kind !== "declared" || entry.declaration.kind !== "not-applicable") {
+    return false;
+  }
+  const { declaration, record } = entry;
+  const reported = row.declaredInapplicability;
+  const cases = entry.underlying.kind === "cases" ? entry.underlying.cases : [];
+  const contradicted = cases.some(({ caseId }) =>
+    (byCase.get(`${record.id}/${caseId}`) ?? []).some(
+      ({ row: value }) => value.outcome === "pass" || value.outcome === "fail"
+    )
+  );
+  return (
+    row.basis === "declared-inapplicable" &&
+    reported !== undefined &&
+    inapplicabilityProblem(record, { recordId: record.id, ...declaration }) === undefined &&
+    isDeepStrictEqual(reported, { condition: declaration.condition, evidence: declaration.evidence }) &&
+    !contradicted
+  );
+}
+
 /** Where one required record stands for admission. */
 function standing(
   entry: PlannedRecord,
@@ -204,6 +235,9 @@ function standing(
     return row.basis === "other-party" && (entry.kind === "declared" || entry.kind === "scoped")
       ? "other-party"
       : "missing";
+  }
+  if (row.outcome === "not-applicable" && row.basis === "declared-inapplicable") {
+    return declaredInapplicable(entry, row, byCase) ? "own" : "missing";
   }
   if (entry.kind === "statement-slot" && row.basis === "signed-statement") {
     return reviewed.has(id) ? "own" : "pending-statement";
