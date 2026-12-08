@@ -240,6 +240,11 @@ function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined):
     const { processing_permissions: _permissions, ...ordinary } = detail;
     return ordinary;
   }
+  // The O7-1 fault accepts an unsupported release permission and issues the request as an ordinary grant.
+  if (fault === "O7-1" && Array.isArray(asked) && asked.includes(UNSUPPORTED_RELEASE_PERMISSION)) {
+    const { processing_permissions: _permissions, ...ordinary } = detail;
+    return ordinary;
+  }
   if (fault === "6.6-6") {
     return {
       ...Object.fromEntries(
@@ -991,7 +996,8 @@ export function createAuthorizationStandIn(
               ...((fault === "AS-36d" || fault === "6.8-24b") && detail.purpose_code === LEGACY_TRAINING_PURPOSE
                 ? { processing_permissions: ["https://pdpp.dev/processing/ai_training"] }
                 : {}),
-              ...(supportedPermissions.length > 0
+              // The 6.8-24a fault issues the grant without the permissions its request named.
+              ...(supportedPermissions.length > 0 && fault !== "6.8-24a"
                 ? {
                     processing_permissions:
                       fault === "AS-36d"

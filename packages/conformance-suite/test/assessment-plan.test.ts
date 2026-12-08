@@ -336,9 +336,11 @@ test("server legacy links and family cases leave 243 authorization-server and 24
   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
   // pairwise identifiers; record reads, blobs and instances, views and query) took them to 243 and 240. Two groups
   // can close the same record, so the count is not the sum of the groups' own drops: the number below is read from
-  // buildAssessmentPlan after every group is merged.
+  // buildAssessmentPlan after every group is merged. The processing-permission and held-data disclosure groups took the
+  // authorization-server count from 243 to 213: the post-ending disclosure case, the no-implicit-processing case and the
+  // detail-metadata case now judge or name the records they decide.
   const gaps = (role: "authorization-server" | "resource-server") =>
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
-  assert.equal(gaps("authorization-server"), 243);
+  assert.equal(gaps("authorization-server"), 213);
   assert.equal(gaps("resource-server"), 240);
 });

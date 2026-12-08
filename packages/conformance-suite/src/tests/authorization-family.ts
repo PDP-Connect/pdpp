@@ -44,6 +44,8 @@ const resource = { ...plain, resources: ["synthetic-record"] };
 // The same stream as the date-bounded one, but its schema declares no consent_time_field (FIXTURE.optional).
 const timeless = { name: FIXTURE.optional, fields: [FIXTURE.minimum] };
 const processing = "https://pdpp.dev/processing/ai_training";
+// A release permission the AS does not support (Core O7): the request for it must be refused, not granted ordinarily.
+const unsupportedRelease = "https://pdpp.dev/processing/unsupported-release";
 const DATE_BOUND = /^\d{4}-\d{2}-\d{2}$/u;
 const INSTANT_BOUND = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?<fraction>\.\d+)?(?<zone>Z|[+-]\d{2}:\d{2})$/u;
 /** Core 7-1402-7: a bound has the type of its time_constraint, in the form that type names. */
@@ -399,7 +401,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   },
   {
     ...defineAuthorizationCase(
-      ["AS-33", "8.4-1", "7.22-1", "6.9-7", "6.9-7-mn", "7-1692-0", "6.5-2", "O7-2"],
+      ["AS-33", "8.4-1", "7.22-1", "6.9-7", "6.9-7-mn", "7-1692-0", "6.5-2", "O7-2", "O7-1"],
       "detail-metadata",
       async (family) => {
         const metadata = await discovery(family);
@@ -477,11 +479,24 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           "Every processing permission the metadata advertises is accepted in a pushed request, and none is reserved.",
           "The metadata advertises a processing permission that the AS refuses or reserves."
         );
+        // Core O7-1: the refusal of an unsupported release permission is invalid_authorization_details, and it issues
+        // no replacement ordinary grant, so the refused response carries no code, token or grant.
+        const releaseResponse = await client.submit([selection({ processing_permissions: [unsupportedRelease] })]);
+        const releaseObservation = withExchangeEvidence(
+          observed(
+            "OAuth pushed authorization request endpoint (POST)",
+            await publicRefusal(releaseResponse),
+            "The unsupported release permission was refused with invalid_authorization_details and no grant.",
+            "The AS did not refuse the unsupported release permission with invalid_authorization_details, or issued a grant in its place."
+          ),
+          await exchangeEvidence(releaseResponse)
+        );
         return {
           byRecord: {
             "7-1692-0": lifecycleObservation,
             "6.5-2": uiLocalesObservation,
             "O7-2": advertisedObservation,
+            "O7-1": releaseObservation,
             "AS-33": observed(
               "RFC 8414 metadata and pushed requests",
               advertisesDataAccess && advertisesRecovery && recovery && unknown && extra,

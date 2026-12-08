@@ -268,6 +268,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "6.R1295-1",
         "6.R1297-1",
         "6.R1298-1",
+        "6.R1289-1",
+        "6.R1296-1",
+        "6.R1299-1",
       ],
       "post-ending-disclosure",
       async (family) => {
@@ -379,6 +382,16 @@ export const AUTHORIZATION_REVIEW_CASES = [
       }
     ),
     verdict: "per-record" as const,
+    // Processing-variant statements need a registered processing profile and its grant (NV-T named input); 6.R1299-1 needs
+    // an app-offered deletion, which the family never requests. The stand-in renders neither, so each stays Not verified.
+    unjudged: {
+      "6.R1289-1":
+        "NV-T named input: a registered processing profile whose grant the final review renders with the processing statement; the stand-in renders no processing variant of this statement.",
+      "6.R1296-1":
+        "NV-T named input: a registered processing profile whose grant the final review renders with the outage statement; the stand-in renders no processing variant of this statement.",
+      "6.R1299-1":
+        "needs an app-offered deletion in the final review, which the family never requests; without one the statement that choosing deletion binds the app at once has no surface to be judged on.",
+    },
   },
 
   defineAuthorizationCase(["5.10-8"], "inert-client-review-text", async (family) => {
