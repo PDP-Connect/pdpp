@@ -16,6 +16,8 @@ import type { ClientFixtureRecord } from "../client-resources.ts";
 import { rejectBearer, resourceError, selectResourceVersion } from "../client-resources.ts";
 import type { EvidenceProfileFixture } from "../evidence-profile-fixture.ts";
 import type {
+  ResourceFailureKind,
+  ResourceFailureProbe,
   ResourceFault,
   ResourceGrant,
   ResourceStandIn,
@@ -103,8 +105,10 @@ export async function startResourceStandIn(
     readonly ownerFilter?: OwnerFilterFault;
     readonly evidenceProfile?: EvidenceProfileFault;
     readonly separated?: SeparatedResourceFault;
+    readonly failureProbe?: ResourceFailureKind;
+    readonly failureFault?: "8.L2431a" | "8.L2431b";
   } = {}
-): Promise<ResourceStandIn> {
+): Promise<ResourceStandIn & ResourceFailureProbe> {
   // Positive control for item shape, not an independently validated profile.
   const attester = evidenceFixture === undefined ? undefined : generateKeyPairSync("ed25519");
   const profile = evidenceProfileFront(faults.evidenceProfile);
@@ -149,6 +153,8 @@ export async function startResourceStandIn(
   let staleBlob: { key: string; reply: Reply } | undefined;
   let active: ResourceFault | undefined;
   let frontUrl = "";
+  const usedReadQuota = new Set<string>();
+  const limiterDenials = new Set<string>();
   const freshness = freshnessFront();
   // The RS resolves each protected request by authenticated introspection at its authorization server.
   const introspection = await startIntrospection({
@@ -418,6 +424,44 @@ export async function startResourceStandIn(
         ? undefined
         : await introspection.admit(exchange, presented, inbound);
     const owner = admission?.owner !== undefined || (deleting && presented === ownerToken);
+    // The disposable quota admits one authenticated stream listing per grant. This decision runs
+    // before forwarding and its trace is independent of the HTTP error encoding.
+    if (
+      faults.failureProbe === "rate-limit" &&
+      exchange.method === "GET" &&
+      exchange.path === `${QUERY_BASE}/streams` &&
+      presented !== undefined &&
+      issued.has(presented) &&
+      admission &&
+      !admission.refused &&
+      !owner
+    ) {
+      if (usedReadQuota.has(presented)) {
+        const requestId = randomBytes(12).toString("hex");
+        limiterDenials.add(requestId);
+        const wrongError = faults.failureFault === "8.L2431a";
+        const reply = jsonReply(
+          wrongError ? 400 : 429,
+          {
+            error: {
+              type: wrongError ? "invalid_request_error" : "rate_limit_error",
+              code: wrongError ? "invalid_request" : "rate_limit_exceeded",
+              message: "The disposable read quota is exhausted.",
+              request_id: requestId,
+            },
+          },
+          {
+            "PDPP-Version": "0.1",
+            "Request-Id": requestId,
+            ...(faults.failureFault === "8.L2431b" ? {} : { "Retry-After": "1" }),
+          }
+        );
+        response.writeHead(reply.status, reply.headers);
+        response.end(reply.body);
+        return;
+      }
+      usedReadQuota.add(presented);
+    }
     let reply: Reply;
     if (owner && exchange.method === "DELETE" && RECORD_PATH.test(exchange.path)) {
       reply = applyOwnerDelete(exchange);
@@ -758,6 +802,9 @@ export async function startResourceStandIn(
       ],
     },
     ownerToken,
+    openFailureProbe: (kind) => startResourceStandIn(names, undefined, { ...faults, failureProbe: kind }),
+    traceFor: (requestId) =>
+      Promise.resolve(limiterDenials.has(requestId) ? { kind: "rate-limit", denied: true } : null),
     publishTimeRevision: (revision) => {
       if (!declaration) {
         throw new Error("The disposable source has no declaration.");
