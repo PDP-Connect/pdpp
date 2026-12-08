@@ -1562,16 +1562,18 @@ export const AUTHORIZATION_GRANT_CASES = [
     // The month form is the one the commitments case above refuses. These are the other forms Core names, and the edges of a positive whole number of days.
     const invalid: readonly unknown[] = ["P1Y", "P1W", "PT24H", "P1DT1H", "P0D", "P-1D", "P1.5D", "1D", 7];
     const control = await client.submit([selection({ retention: { ...RETENTION, max_duration: "P7D" } })]);
-    const refused = await Promise.all(
-      invalid.map(async (max_duration) =>
-        publicRefusal(await client.submit([selection({ retention: { ...RETENTION, max_duration } })]))
-      )
+    const replies = await Promise.all(
+      invalid.map((max_duration) => client.submit([selection({ retention: { ...RETENTION, max_duration } })]))
     );
-    return observed(
-      "OAuth pushed authorization requests",
-      (await accepted(control)) && refused.every(Boolean),
-      "A positive whole number of days was accepted. Years, weeks, time components, zero, negative, fractional and non-string durations were refused as invalid_authorization_details.",
-      `Unexpected retention decisions. Control accepted: ${control.status}. Invalid refused: ${refused.join(", ")}.`
+    const refused = await Promise.all(replies.map(publicRefusal));
+    return withExchangeEvidence(
+      observed(
+        "OAuth authorization requests",
+        (await accepted(control)) && refused.every(Boolean),
+        "A positive whole number of days was accepted. Years, weeks, time components, zero, negative, fractional and non-string durations were refused as invalid_authorization_details.",
+        `Unexpected retention decisions. Control accepted: ${control.status}. Invalid refused: ${refused.join(", ")}.`
+      ),
+      await exchangeEvidence(control, ...replies)
     );
   }),
 

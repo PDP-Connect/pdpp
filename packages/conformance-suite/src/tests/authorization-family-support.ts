@@ -52,9 +52,11 @@ export function observed(source: string, matches: boolean, success: string, fail
 type OAuthRoute = "authorization" | "pushed authorization request" | "token" | "owner decision";
 export interface CapturedAuthorizationExchange extends AssertionEvidence {
   readonly decisive: boolean;
+  readonly unavailableEntry: boolean;
 }
 
 const exchanges = new WeakMap<Response, Promise<CapturedAuthorizationExchange>>();
+const AUTHORIZATION_ENTRY_CASE = "AS-1/authorization-family-rar-envelope";
 
 function redirectFacts(response: Response, client: AuthorizationFamily["client"]): string[] {
   const location = response.headers.get("location");
@@ -113,11 +115,15 @@ function observeExchange(
   const source = method ? `OAuth ${route} endpoint (${method})` : "Authenticated owner decision response";
   const facts = [`HTTP ${response.status}`, ...redirectFacts(response, client)];
   const body = route === "owner decision" ? Promise.resolve([]) : jsonFacts(response);
+  const unavailableEntry =
+    (route === "authorization" || route === "pushed authorization request") &&
+    (response.status === 404 || response.status === 405);
   exchanges.set(
     response,
     body.then((decoded) => ({
       source,
       observation: [...facts, ...decoded].join("; "),
+      unavailableEntry,
       decisive:
         response.status === 302
           ? (route === "authorization" && facts.includes("non-callback redirect")) ||
@@ -145,6 +151,7 @@ export function exchangeEvidence(
           source: "Authorization exchange",
           observation: "No captured response.",
           decisive: false,
+          unavailableEntry: false,
         }
     )
   );
@@ -152,10 +159,20 @@ export function exchangeEvidence(
 
 export function withExchangeEvidence(
   verdict: AssertionOutcome,
-  evidence: readonly CapturedAuthorizationExchange[]
+  evidence: readonly CapturedAuthorizationExchange[],
+  judgeEntryAvailability = false
 ): AssertionOutcome {
   if (verdict.outcome !== "pass" && verdict.outcome !== "fail") {
     return verdict;
+  }
+  // An unavailable route decides whether the entry point works. It cannot
+  // establish how the server would validate the selection sent to that route.
+  if (!judgeEntryAvailability && evidence.length > 0 && evidence.every(({ unavailableEntry }) => unavailableEntry)) {
+    return {
+      outcome: "not-verified",
+      missingInput: `A selection decision from the OAuth authorization entry point. ${evidence[0]?.observation}`,
+      blockedBy: AUTHORIZATION_ENTRY_CASE,
+    };
   }
   if (verdict.outcome === "pass" && (evidence.length === 0 || !evidence.every(({ decisive }) => decisive))) {
     return {
@@ -362,7 +379,8 @@ export function shapeCase(
   slug: string,
   controls: readonly (readonly unknown[])[],
   invalid: readonly (readonly unknown[])[],
-  bindings?: Readonly<Record<string, readonly number[] | string>>
+  bindings?: Readonly<Record<string, readonly number[] | string>>,
+  entryRequirement?: string
 ) {
   const testCase = defineAuthorizationCase(ids, slug, async (family) => {
     const client = await oauth(family);
@@ -395,7 +413,8 @@ export function shapeCase(
           id,
           withExchangeEvidence(
             boundVerdict,
-            await exchangeEvidence(...controlResponses, ...binding.map((index) => invalidResponses[index]))
+            await exchangeEvidence(...controlResponses, ...binding.map((index) => invalidResponses[index])),
+            id === entryRequirement
           ),
         ];
       })
