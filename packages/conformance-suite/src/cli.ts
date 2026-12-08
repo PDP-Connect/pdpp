@@ -426,7 +426,7 @@ function parseCli() {
       "requirements-json": { type: "string" },
       "assessment-json": { type: "string" },
       "assessment-markdown": { type: "string" },
-      "assessment-public": { type: "boolean", default: false },
+      "assessment-public": { type: "boolean" },
       ...ATTESTATION_OPTIONS,
       "review-evidence": { type: "string" },
       "private-diagnostics": { type: "string" },
@@ -582,7 +582,7 @@ function writeRunOutputs(
     const privateReport = { ...diagnostics, disclosure: "private-diagnostics" };
     writePrivateReport(values["private-diagnostics"], `${JSON.stringify(privateReport, null, 2)}\n`);
   }
-  const assessmentOptions = { public: values["assessment-public"] };
+  const assessmentOptions = { public: values["assessment-public"] === true };
   if (assessment && values["assessment-json"]) {
     const assessmentJson = assessmentOptions.public ? publicAssessmentReport(assessment) : assessment;
     writePrivateReport(
