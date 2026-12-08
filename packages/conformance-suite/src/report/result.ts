@@ -411,16 +411,9 @@ function caseRecord(
   };
 }
 
-function observedScope(caseIds: readonly string[], assessed: ReadonlyMap<string, AssessedAssertion>): string {
-  const evidence = caseIds.flatMap((caseId) => {
-    const result = assessed.get(caseId);
-    return result?.outcome === "pass" ? result.evidence : [];
-  });
-  const observations = evidence.filter(
-    ({ source }) => source !== "Captured peer exchange" && source !== "Captured exchange"
-  );
-  return [...new Set((observations.length ? observations : evidence).map(({ observation }) => observation))].join(" ");
-}
+/** The part a scoped pass names when the declaration describes none: fixed text, never a case's evidence. */
+export const UNDECLARED_SERVICE_PART =
+  "The part of this duty the service holds (the deployment declaration does not describe it further).";
 
 /**
  * A declaration fills in an unobserved outcome or identifies the scope of an observed pass.
@@ -451,7 +444,7 @@ function declaredRecord(
   switch (declaration.kind) {
     case "other-party":
       return observed.outcome === "pass"
-        ? { ...observed, assessedPart: observedScope(observed.caseIds, assessed), otherParty: declaration.duty }
+        ? { ...observed, assessedPart: UNDECLARED_SERVICE_PART, otherParty: declaration.duty }
         : otherPartyRecord(record, declaration.duty, observed.caseIds);
     case "not-applicable":
       return {
