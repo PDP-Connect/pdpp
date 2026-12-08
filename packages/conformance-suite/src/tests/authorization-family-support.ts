@@ -414,6 +414,15 @@ export async function accepted(response: Response): Promise<boolean> {
   return typeof handle === "string" && handle.length > 0 && typeof lifetime === "number" && lifetime > 0;
 }
 
+/**
+ * An answer that decides nothing about a request: the target's rate limit, timeout, outage, or no answer at all. It is
+ * neither an acceptance nor a refusal, so it can neither contradict a refusal duty nor satisfy it.
+ */
+export function nonDecision(response: Response): boolean {
+  const { status } = response;
+  return status === 0 || status === 408 || status === 429 || status >= 500;
+}
+
 export async function publicRefusal(response: Response): Promise<boolean> {
   if (response.status !== 400 || response.headers.has("location")) {
     return false;
@@ -432,6 +441,11 @@ export interface RefusalDecisions {
   readonly probesAccepted: readonly boolean[];
   /** An invalid request every entry point refused as public invalidity. */
   readonly probesRefused: readonly boolean[];
+  /**
+   * An invalid request some entry point answered with no decision (429, 408, 5xx or no status) while every answer that
+   * was a decision refused it as public invalidity.
+   */
+  readonly probesUnanswered: readonly boolean[];
 }
 
 export async function decideRefusals(
@@ -444,7 +458,16 @@ export async function decideRefusals(
       probes.map(async (responses) => (await Promise.all(responses.map((r) => accepted(r.clone())))).some(Boolean))
     ),
     probesRefused: await Promise.all(
-      probes.map(async (responses) => (await Promise.all(responses.map(publicRefusal))).every(Boolean))
+      probes.map(async (responses) =>
+        (await Promise.all(responses.map((r) => publicRefusal(r.clone())))).every(Boolean)
+      )
+    ),
+    probesUnanswered: await Promise.all(
+      probes.map(async (responses) => {
+        const answers = responses.map((response) => response.clone());
+        const decided = answers.filter((answer) => !nonDecision(answer));
+        return decided.length < answers.length && (await Promise.all(decided.map(publicRefusal))).every(Boolean);
+      })
     ),
   };
 }
@@ -487,7 +510,17 @@ export function refusalOutcome(
           cause: "target",
         };
   }
-  const misclassified = indexes.filter((index) => !decisions.probesRefused[index]);
+  const misclassified = indexes.filter(
+    (index) => !(decisions.probesRefused[index] || decisions.probesUnanswered[index])
+  );
+  const unanswered = indexes.filter((index) => decisions.probesUnanswered[index]);
+  if (misclassified.length === 0 && unanswered.length > 0) {
+    return {
+      outcome: "not-verified",
+      missingInput: `A decision from the AS on invalid request ${numbered(unanswered)} (of ${decisions.probesUnanswered.length}): it answered with a rate limit, a timeout, a server error or no status, which neither accepts nor refuses the request`,
+      cause: "target",
+    };
+  }
   return observed(
     source,
     misclassified.length === 0,
