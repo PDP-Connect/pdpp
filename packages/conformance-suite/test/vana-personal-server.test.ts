@@ -120,12 +120,23 @@ test("the token family gets a callback through the server's owner review for tha
     authorization_details: JSON.stringify([tokens.ordinaryDetail]),
   }).toString();
   assert.equal(await tokens.approve(authorization.href), callback);
-  assert.deepEqual(JSON.parse(calls[1]?.body ?? ""), { ...parameters, authorization_details: [tokens.ordinaryDetail] });
-  assert.deepEqual(JSON.parse(calls[3]?.body ?? ""), { review_digest: "server-review" });
-  assert.ok(calls.slice(1).every(({ headers }) => headers.get("authorization") === "Bearer owner-bearer"));
+  const at = (route: string) => calls.filter(({ method, url }) => `${method} ${new URL(url).pathname}` === route);
+  assert.deepEqual(JSON.parse(at("POST /pdpp/v1/authorize")[0]?.body ?? ""), {
+    ...parameters,
+    authorization_details: [tokens.ordinaryDetail],
+  });
+  assert.equal(at("GET /pdpp/v1/authorize/synthetic-session/review").length, 1);
+  assert.deepEqual(JSON.parse(at("POST /pdpp/v1/authorize/synthetic-session/approve")[0]?.body ?? ""), {
+    review_digest: "server-review",
+  });
+  assert.ok(
+    calls
+      .filter(({ url }) => !url.endsWith("/owner/token"))
+      .every(({ headers }) => headers.get("authorization") === "Bearer owner-bearer")
+  );
   assert.equal(tokens.legacyGrantIdForSetup?.({ grant_id: "issued-id" }), "issued-id");
   assert.equal(tokens.legacyGrantIdForSetup?.({ grant_id: 7 }), undefined);
-  assert.equal(calls.length, 4);
+  assert.equal(calls.filter(({ url }) => !url.endsWith("/owner/token")).length, 3);
 });
 
 test("declaration admission posts the operator credential and maps the server's decision", async () => {
@@ -181,7 +192,8 @@ test("controls the server lacks stay named missing inputs rather than guesses", 
   assert.ok(authorization?.declarations);
   await assert.rejects(authorization.declarations.read("s", "r"), MissingFamilyInput);
   await assert.rejects(authorization.declarations.admit({}, "https://other.example"), MissingFamilyInput);
-  assert.equal(authorization.review, undefined);
+  // The owner review is supplied; no eligibility, identity or state control is, because the server has none.
+  assert.equal(typeof authorization.review, "function");
   assert.equal(authorization.controls, undefined);
 });
 
@@ -200,7 +212,8 @@ test("only the families the server can supply are offered", () => {
     Object.keys(vanaFamilies({ ...config, declaration: { streams: [] } })).sort((a, b) => a.localeCompare(b)),
     ["authorization", "resources", "sourceArtifacts", "tokens"]
   );
-  assert.equal(offered.tokens?.controls, undefined);
+  // Owner revocation is the only token control the server has a route for.
+  assert.deepEqual(Object.keys(offered.tokens?.controls ?? {}), ["endGrant"]);
 });
 
 test("every token case reads Not verified with a named input when the server lacks the control", async () => {
@@ -324,7 +337,11 @@ test("the resources family uses its own source even when the target config names
     return Promise.resolve(new Response("{}", { status: 400 }));
   });
   await assert.rejects(prepare(), MissingFamilyInput);
-  assert.deepEqual(sources, ["https://registry.pdpp.dev/connectors/conformance-notes"]);
+  // The authorization cases' selection fixture is seeded first, under its own synthetic source.
+  assert.deepEqual(sources, [
+    "https://pdpp-conformance.invalid/source/selection",
+    "https://registry.pdpp.dev/connectors/conformance-notes",
+  ]);
 });
 
 test("a declaration admission the server did not judge is a missing input, not a refusal", async () => {
