@@ -12193,15 +12193,17 @@ const SECTION_8: readonly ClauseEntry[] = [
     partial: {
       client: {
         scope: "distinct",
-        reason: "An unknown error code with a Retry-After header, and the client's retry timing.",
+        reason: "Retry-After given as an HTTP date remains unobserved.",
       },
     },
     caseIds: [
       "CL-7/unknown-error-code-keeps-http-status-authoritative",
       "CL-7/unknown-error-code-preserves-bearer-challenge",
+      "CL-7/redirect-status-and-location-stay-authoritative",
+      "CL-7/retry-after-stays-authoritative",
     ],
     gapNote:
-      "Observes status fallback and a subsequent read after an invalid_token challenge. Other applicable headers, including retry timing, remain unobserved.",
+      "Observes status, Bearer challenges, redirect Location and Retry-After in seconds. Retry-After in HTTP-date format remains unobserved.",
   },
   {
     clauseId: "8.16-2",
