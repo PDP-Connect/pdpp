@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
-import type { AssertionOutcome } from "../report/result.ts";
+import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { CapturedAuthorizationExchange } from "./authorization-family-support.ts";
 import { hasRegisteredProcessingPermissions } from "./processing-profiles.ts";
@@ -38,43 +38,87 @@ const PROCESSING_PROFILE_INPUTS = {
 
 export const PROCESSING_ABSENCE_RECORDS = Object.keys(PROCESSING_PROFILE_INPUTS);
 
+/**
+ * Core 1144: an absent or empty `pdpp_processing_permissions_supported` means the AS supports no processing
+ * permission. No registration exists to override that (Core 2660 keeps processing subcases Not applicable until a
+ * defining profile is registered and supported), so the advertisement alone shows the capability is unsupported.
+ */
+export function processingAdvertisementAbsent(metadata: Readonly<Record<string, unknown>>): boolean {
+  const advertised = metadata.pdpp_processing_permissions_supported;
+  return (
+    !hasRegisteredProcessingPermissions() &&
+    (advertised === undefined || (Array.isArray(advertised) && advertised.length === 0))
+  );
+}
+
+/**
+ * The one rule that reports a processing subcase Not applicable under Core 2660, citing Core 1144 and the observed
+ * advertisement. An unconditional record has no condition to cite, so it never takes this outcome.
+ */
+export function processingNotApplicable(
+  recordId: string,
+  first: AssertionEvidence,
+  ...rest: readonly AssertionEvidence[]
+): AssertionOutcome | undefined {
+  const { trigger } = requirementRecord(recordId);
+  return trigger.kind === "unconditional"
+    ? undefined
+    : {
+        outcome: "not-applicable",
+        condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+        evidence: [first, ...rest],
+      };
+}
+
+/**
+ * A duty that needs a registered processing profile: Not applicable when the AS's own discovery metadata advertises
+ * no processing permission (Core 1144, 2660), otherwise the target's to supply. `decided` is false when another
+ * observation in the same exchange contradicts the advertisement, which then cannot establish absence.
+ */
+export function processingProfileDuty(
+  recordId: string,
+  discovery: { readonly metadata: Readonly<Record<string, unknown>>; readonly source: string },
+  decided: boolean,
+  profileInput: string
+): AssertionOutcome {
+  const absent = decided && processingAdvertisementAbsent(discovery.metadata);
+  const outcome = absent
+    ? processingNotApplicable(recordId, {
+        source: discovery.source,
+        observation: `pdpp_processing_permissions_supported is absent or empty, so the AS supports no processing permission (Core 1144). Core 2660 reports a processing subcase as not applicable, with metadata evidence, until its defining profile is registered and supported. Metadata shape: ${captureBodyShape(discovery.metadata, true)}`,
+      })
+    : undefined;
+  return outcome ?? { outcome: "not-verified", cause: "target", missingInput: profileInput };
+}
+
 export function processingAbsenceOutcomes(
   metadata: Readonly<Record<string, unknown>>,
   decidedWithoutProcessing: boolean,
   exchanges: readonly CapturedAuthorizationExchange[]
 ): Readonly<Record<string, AssertionOutcome>> {
-  const advertised = metadata.pdpp_processing_permissions_supported;
   const absent =
     decidedWithoutProcessing &&
     exchanges.length > 0 &&
     exchanges.every(({ decisive }) => decisive) &&
-    !hasRegisteredProcessingPermissions() &&
-    (advertised === undefined || (Array.isArray(advertised) && advertised.length === 0));
+    processingAdvertisementAbsent(metadata);
   const shape = captureBodyShape(metadata, true);
   return Object.fromEntries(
     Object.entries(PROCESSING_PROFILE_INPUTS).map(([id, profileInput]): [string, AssertionOutcome] => {
-      const { trigger } = requirementRecord(id);
-      if (!absent || trigger.kind === "unconditional") {
-        return [
-          id,
-          {
-            outcome: "not-verified",
-            missingInput: `A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. ${profileInput}`,
-          },
-        ];
-      }
-      return [
-        id,
-        {
-          outcome: "not-applicable",
-          condition: { coreLine: trigger.coreLine, condition: trigger.condition },
-          evidence: [
+      const notApplicable = absent
+        ? processingNotApplicable(
+            id,
             {
               source: "AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166)",
               observation: `No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: ${shape}`,
             },
-            ...exchanges.map(({ source, observation }) => ({ source, observation })),
-          ],
+            ...exchanges.map(({ source, observation }) => ({ source, observation }))
+          )
+        : undefined;
+      return [
+        id,
+        notApplicable ?? {
+          outcome: "not-verified",
+          missingInput: `A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. ${profileInput}`,
         },
       ];
     })

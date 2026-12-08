@@ -136,3 +136,30 @@ test("recording a revocation disposition keeps one record per duty, each under i
     sound(id);
   }
 });
+
+// Core 2682 states that case C7 is "Not applicable until a processing permission's defining profile is published and
+// supported". The three authorization-server outcomes of that case carry exactly that sentence, so an AS with no
+// supported processing permission reports them Not applicable (Core 2660) instead of unverified.
+for (const id of ["C7-3", "C7-4", "C7-7"]) {
+  test(`${id} applies once a processing permission's defining profile is published and supported`, () => {
+    assert.deepEqual(trigger(id), {
+      kind: "optional-capability",
+      coreLine: 2682,
+      condition: "Not applicable until a processing permission's defining profile is published and supported",
+      capability: "processing permission",
+    });
+    assert.ok(spec.includes(trigger(id).condition), `${id} condition is not literal Core text`);
+    sound(id);
+  });
+}
+
+test("AS-37c applies when the AS supports a processing permission, the lead-in of the Core item that holds it", () => {
+  assert.deepEqual(trigger("AS-37c"), {
+    kind: "optional-capability",
+    coreLine: 2553,
+    condition: "When it supports a processing permission",
+    capability: "it supports a processing permission",
+  });
+  assert.ok(spec.includes(trigger("AS-37c").condition));
+  sound("AS-37c");
+});

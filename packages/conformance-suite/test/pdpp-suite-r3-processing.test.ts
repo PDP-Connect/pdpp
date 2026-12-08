@@ -13,6 +13,8 @@ import { assertionId, runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 
+const ONE_PROBE = /one probe in which the stand-in client offers deletion/u;
+
 /** Each record judged on an exchange, with the seeded fault that breaks exactly its statement. */
 const JUDGED: readonly (readonly [record: string, fault: AuthorizationFault])[] = [
   ["6.R1286-1", "6.R1286-1"],
@@ -29,8 +31,12 @@ const JUDGED: readonly (readonly [record: string, fault: AuthorizationFault])[] 
   ["O7-1", "O7-1"],
 ];
 
-/** Records a registered case cites with a named reason, because the stand-in supplies no processing input for them. */
-const NAMED = ["6.R1299-1", "AS-37c", "AS-37d", "C7-3", "C7-4", "C7-7"];
+/**
+ * Records a registered case cites with a named reason, because the stand-in supplies no input for them. The
+ * processing-authority duties are no longer here: with no processing permission advertised they are Not applicable
+ * (Core 1144, 2660), and with one they are the target's, both decided by the case itself (authorization-family.test.ts).
+ */
+const NAMED = ["6.R1299-1"];
 
 const citing = (record: string, judged: boolean): FamilyCase<"authorization"> | undefined =>
   AUTHORIZATION_CASES.find(
@@ -69,3 +75,10 @@ for (const record of NAMED) {
     assert.ok(reason.length > 40, `${record} reason is too short: ${reason}`);
   });
 }
+
+test("6.R1299-1 is the suite's to observe, naming the probe in which the stand-in client offers deletion", () => {
+  const testCase = citing("6.R1299-1", false);
+  assert.ok(testCase);
+  assert.equal(testCase.targetInputs?.["6.R1299-1"], undefined, "no target input can supply a client the suite owns");
+  assert.match(testCase.unjudged?.["6.R1299-1"] ?? "", ONE_PROBE);
+});

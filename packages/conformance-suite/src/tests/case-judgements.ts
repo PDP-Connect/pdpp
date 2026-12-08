@@ -121,10 +121,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   "AS-52a/authorization-family-owner-independent-entry-points": ALL,
   "6.12-29/authorization-family-equivalent-refusal-transcripts": ALL,
-  "AS-56a/authorization-family-independent-recipient-disclosure": {
-    "AS-56d":
-      "needs a requested processing permission the target supports as a known control, and an unsupported or unknown permission, to show neither yields an ordinary grant or a silent substitution; the stand-in advertises an empty permission set (AS-14a refuses every permission) and the case reads review rows only",
-  },
   // AS-3a, AS-16a and AS-31a state each cited record's own outcome in their case (verdict "per-record"),
   // so the grant-shape records they decide need no entry here.
   "AS-57a/authorization-family-matched-private-selection-variants": ALL,
@@ -336,14 +332,17 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   "S10-token-security-12/token-family-code-replay-refused": ALL,
   "AS-19a/token-family-concurrent-code-redemption": ALL,
-  // Confidential revocation after an interrupted request: the crash atoms need a durable store between retention and effect.
+  // Confidential revocation after an interrupted request. The suite's one interruption control, `crashAfterNextRevocation`,
+  // stops the AS after every effect is applied. These records need a stop between durable retention and the first effect,
+  // or between the family revocation and the disposition write. The suite defines no fault-injection control for either
+  // point and no case asks for one, so no deployed target can supply the observation yet: the suite owes it.
   "AS-25/token-family-retired-refresh-disposition-after-interruption": {
     "S10-revocation-16":
-      "the stand-in keeps grant state in memory and applies a revocation's effects before it drops the reply, so no step between durable retention of the request's grant scope and its first effect exists to observe",
+      "needs an optional fault-injection control (a launcher that stops and restarts its own AS on one durable store) that stops the AS after it durably retains a disposition-bearing revocation and before it applies any effect, and a case that reads the retained scope after the restart. The suite defines neither: `crashAfterNextRevocation` stops the AS only after every effect is applied",
     "S10-revocation-17":
-      "the conveyed disposition and the family revocation are one step in the stand-in, so a crash cannot fall between them; the write order that this record requires is not observable here",
+      "needs the same fault-injection control with a second stop point, after the family revocation and before the disposition is recorded, to show the disposition is recorded before or atomically with it. The suite defines no such point, and `crashAfterNextRevocation` cannot fall between the two",
     "P4-7":
-      "the stand-in cannot crash after it durably retains a request and before it completes the request's effects: it completes the effects and then drops the reply (its memory limit, TOKEN_LIFECYCLE_MEMORY_LIMIT)",
+      "needs the stop between durable retention and the request's effects that S10-revocation-16 describes. The suite's only interruption control stops the AS after the effects, so the variant in which the AS crashes before completing them is never run",
   },
   "8.10-1/freshness-lists-each-authorized-instance-once": {
     "8.L2184a":
