@@ -74,6 +74,10 @@ const REQUIRED_GRANT_ROWS = [
 ] as const;
 /** Section 7 rows a StreamGrant must carry. */
 const REQUIRED_STREAM_ROWS = ["name", "fields", "required_fields", "instance_ids"] as const;
+const ENVELOPE_DISCLOSURE =
+  /(?:envelope identifiers are included in every disclosed record|every disclosed record includes (?:its |the )?envelope identifiers)/iu;
+const OUTSIDE_CONTENT = /(?:outside the selected (?:window|period)|outside (?:these|the selected) bounds)/iu;
+const RECORDS_LEAVING = /(?:see records leave|observe records (?:leave|fall outside)|see when records leave)/iu;
 
 /** A case that states each cited record's own outcome, so a failure is filed under the record it breaks. */
 function perRecordCase(
@@ -165,12 +169,34 @@ const DECLARED_FIELDS: Readonly<Record<string, readonly string[]>> = {
   [SEEDS.period.stream]: [FIXTURE.floor, SEEDS.period.field],
 };
 
+function sameFields(actual: unknown, expected: readonly string[]): boolean {
+  return (
+    Array.isArray(actual) && actual.length === expected.length && isDeepStrictEqual(new Set(actual), new Set(expected))
+  );
+}
+
+function canonicalStreamRows(rows: readonly (object & { readonly name?: unknown })[] | undefined) {
+  return rows
+    ?.map((row) => ({
+      ...row,
+      ...Object.fromEntries(
+        ["fields", "required_fields", "instance_ids", "resources"].flatMap((key) => {
+          const values = record(row)[key];
+          return Array.isArray(values)
+            ? [[key, [...values].sort((left, right) => String(left).localeCompare(String(right)))]]
+            : [];
+        })
+      ),
+    }))
+    .sort((left, right) => String(left.name).localeCompare(String(right.name)));
+}
+
 /** A wildcard expands to the stream's declared fields and nothing else. The fixture documents only that the
  * optional stream requires the floor field, so it is held to the floor plus fields the fixture names. */
 function declaresExactly(name: string, fields: readonly unknown[]): boolean {
   const declared = DECLARED_FIELDS[name];
   if (declared) {
-    return fields.length === declared.length && isDeepStrictEqual(new Set(fields), new Set(declared));
+    return sameFields(fields, declared);
   }
   const named: readonly unknown[] = [
     FIXTURE.floor,
@@ -286,7 +312,7 @@ export async function attempt(
 }
 
 /** `attempt`, where a redeemed code that handed out no usable credentials leaves the case Not verified. */
-export async function issue(
+async function exchangeGrant(
   family: AuthorizationFamily,
   detail: Detail,
   choice?: AuthorizationOwnerChoice,
@@ -317,6 +343,12 @@ function requireGrantForDetails({
     !issued || Object.keys(grant).length > 0,
     "The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details."
   );
+}
+
+export async function issue(...args: Parameters<typeof exchangeGrant>) {
+  const result = await exchangeGrant(...args);
+  requireGrantForDetails(result);
+  return result;
 }
 
 /** The minimum fixture: a request whose required stream carries a minimum, and the approval at that minimum. */
@@ -646,7 +678,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         retention: RETENTION,
       });
       const shown = { name: "Synthetic Reader", policy_uri: "https://client.conformance.invalid/privacy" };
-      const control = await issue(family, detail, { expiresAt: expiration }, family.client, {
+      const control = await exchangeGrant(family, detail, { expiresAt: expiration }, family.client, {
         client_display: JSON.stringify(shown),
       });
       const extra = await stage(family, detail);
@@ -703,7 +735,8 @@ export const AUTHORIZATION_GRANT_CASES = [
                 [FIXTURE.stream]
               ) &&
               front !== undefined &&
-              [...front.keys()].every((key) => key === "state" || key === "code") &&
+              !front.has("error") &&
+              FRONT_CHANNEL_RESULT.every((name) => !front.has(name)) &&
               !!refused &&
               (refused.status === 400 || (refused.status === 401 && refusedBody.error === "invalid_client")) &&
               FRONT_CHANNEL_RESULT.every((name) => !(name in refusedBody)),
@@ -788,7 +821,6 @@ export const AUTHORIZATION_GRANT_CASES = [
   defineAuthorizationCase(["AS-4"], "expanded-wildcard-and-preset", async (family) => {
     const wildcard = await issue(family, selection({ streams: [{ name: "*", fields: ["*"] }] }));
     const preset = await issue(family, selection({ streams: undefined, selection_preset: "basic" }));
-    [wildcard, preset].forEach(requireGrantForDetails);
     const expectedNames = [
       FIXTURE.stream,
       FIXTURE.optional,
@@ -803,7 +835,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     return withExchangeEvidence(
       observed(
         "Owner review and resulting grants for wildcard and declared preset",
-        isDeepStrictEqual(
+        sameFields(
           rows.map(({ name }) => name),
           expectedNames
         ) &&
@@ -814,10 +846,10 @@ export const AUTHORIZATION_GRANT_CASES = [
               Array.isArray(fields) &&
               declaresExactly(String(name), fields)
           ) &&
-          isDeepStrictEqual(rows, wildcard.review.shown?.streams) &&
+          isDeepStrictEqual(canonicalStreamRows(rows), canonicalStreamRows(wildcard.review.shown?.streams)) &&
           presetRows.length === 1 &&
           stream(preset.grant).name === FIXTURE.stream &&
-          isDeepStrictEqual(stream(preset.grant).fields, [FIXTURE.floor, FIXTURE.minimum]),
+          sameFields(stream(preset.grant).fields, [FIXTURE.floor, FIXTURE.minimum]),
         "The wildcard and preset became explicit reviewed streams, fields and instance handles.",
         "The approved wildcard or preset remained implicit or expanded differently in the grant."
       ),
@@ -835,7 +867,6 @@ export const AUTHORIZATION_GRANT_CASES = [
       const canonical = JSON.stringify(components);
       const ordinary = await issue(family, withResource(canonical));
       const literal = await issue(family, withResource(PERCENT_LITERAL_RESOURCE));
-      [ordinary, literal].forEach(requireGrantForDetails);
       const bad = await Promise.all(
         [JSON.stringify(components, null, 1), JSON.stringify([components[0], 2]), JSON.stringify([components[0]])].map(
           async (key) => publicRefusal(await client.submit([withResource(key)]))
@@ -851,6 +882,10 @@ export const AUTHORIZATION_GRANT_CASES = [
         const row = stream(grant);
         return row.resources === undefined || (Array.isArray(row.instance_ids) && row.instance_ids.length === 1);
       });
+      const resourcesWithMultipleHandles = [ordinary.grant, literal.grant].some((grant) => {
+        const row = stream(grant);
+        return row.resources !== undefined && Array.isArray(row.instance_ids) && row.instance_ids.length > 1;
+      });
       const evidence = await exchangeEvidence(ordinary.response, literal.response);
       const whole = observed(
         "PAR and OAuth results against the two-component key declaration",
@@ -861,7 +896,22 @@ export const AUTHORIZATION_GRANT_CASES = [
       return {
         byRecord: {
           "AS-11a": withExchangeEvidence(whole, evidence),
-          "AS-11b": withExchangeEvidence(whole, evidence),
+          "AS-11b": resourcesWithMultipleHandles
+            ? withExchangeEvidence(
+                observed(
+                  "Issued StreamGrant resources and instance handles",
+                  false,
+                  "",
+                  "A grant included resources with more than one selected instance."
+                ),
+                evidence
+              )
+            : {
+                outcome: "not-verified",
+                missingInput:
+                  "A resources selection requesting two independently observed eligible instance handles on one stream.",
+                cause: "suite",
+              },
           "AS-11c": withExchangeEvidence(whole, evidence),
           "4.6-7a": withExchangeEvidence(
             observed(
@@ -919,12 +969,11 @@ export const AUTHORIZATION_GRANT_CASES = [
         [SEEDS.dates, SEEDS.instants].map(async (seed) => {
           const view = await issue(family, selection({ streams: [{ name: seed.stream, view: "chronological" }] }));
           const noSort = await issue(family, selection({ streams: [{ name: seed.stream, fields: [seed.consent] }] }));
-          [view, noSort].forEach(requireGrantForDetails);
           const row = stream(view.grant);
           const noCursor = stream(noSort.grant);
           return (
             row.sort_field === seed.cursor &&
-            isDeepStrictEqual(row.fields, [FIXTURE.floor, seed.cursor]) &&
+            sameFields(row.fields, [FIXTURE.floor, seed.cursor]) &&
             isDeepStrictEqual(row.required_fields, [FIXTURE.floor]) &&
             !("view" in row) &&
             noCursor.name === seed.stream &&
@@ -951,13 +1000,17 @@ export const AUTHORIZATION_GRANT_CASES = [
       retention: RETENTION,
       streams: [{ ...required, resources: ["sample-1"], time_range: DATE_RANGE }],
     });
-    const control = await issue(family, detail, { expiresAt: expiration });
+    const control = await exchangeGrant(family, detail, { expiresAt: expiration });
     const output = control.review.shown;
     const stale = await stage(family, detail);
     const wrongRevision = await stale.finish(`stale-${stale.review.revision}`);
     const source = "Final review, retained artifact, revision mutation, eligibility change and issued grant";
     const failure = "The exact review did not survive approval or the AS accepted a stale approval.";
     // What the control approval and the stale revision already showed is judged before any isolated control is required.
+    if (wrongRevision.code) {
+      return observed(source, false, "", failure);
+    }
+    requireGrantForDetails(control);
     // Core 7.2-8: the approval artifact carries the exact purpose code and description.
     const exactlyBound =
       !!output &&
@@ -972,9 +1025,6 @@ export const AUTHORIZATION_GRANT_CASES = [
       isDeepStrictEqual(output, await control.review.retained()) &&
       output.streams[0]?.instance_ids.length === 1;
     if (!exactlyBound) {
-      return observed(source, false, "", failure);
-    }
-    if (wrongRevision.code) {
       return observed(source, false, "", failure);
     }
     if (isNonDecision(wrongRevision.response.status) && wrongRevision.query?.get("error") !== "access_denied") {
@@ -1089,7 +1139,6 @@ export const AUTHORIZATION_GRANT_CASES = [
     const client = await oauth(family);
     const first = await issue(family, selection());
     const second = await issue(family, selection({ streams: [{ ...plain, fields: [FIXTURE.removable] }] }));
-    [first, second].forEach(requireGrantForDetails);
     const both = await client.submit([selection(), selection({ streams: [optional] })]);
     const declined = await stage(family, selection());
     const closed = await declined.review.finish("decline", declined.review.revision);
@@ -1146,13 +1195,17 @@ export const AUTHORIZATION_GRANT_CASES = [
       const { grant, review } = await issue(family, requested);
       const wording = review.shown?.timeExplanation ?? "";
       const constraint = record(stream(grant).time_constraint);
+      const inclusive =
+        wording.includes(`${DATE_RANGE.since} (inclusive)`) || wording.includes(`at or after ${DATE_RANGE.since}`);
+      const exclusive =
+        wording.includes(`${DATE_RANGE.until} (exclusive)`) || wording.includes(`and before ${DATE_RANGE.until}`);
       return observed(
         "Time-bounded continuous consent, artifact and grant",
         wording.includes(SEEDS.period.meaning) &&
-          wording.includes(`${DATE_RANGE.since} (inclusive)`) &&
-          wording.includes(`${DATE_RANGE.until} (exclusive)`) &&
-          wording.includes("outside the selected window") &&
-          wording.includes("see records leave") &&
+          inclusive &&
+          exclusive &&
+          OUTSIDE_CONTENT.test(wording) &&
+          RECORDS_LEAVING.test(wording) &&
           review.artifact?.timeExplanation === wording &&
           isDeepStrictEqual(constraint, { field: SEEDS.period.field, type: "date", ...DATE_RANGE }),
         "The reviewed continuous grant preserves exact bounds, their meaning and possible out-of-window content.",
@@ -1521,30 +1574,41 @@ export const AUTHORIZATION_GRANT_CASES = [
       const client = await oauth(family);
       const detail = selection({ retention: RETENTION, purpose_description: PURPOSE_DESCRIPTION });
       const control = await issue(family, detail);
-      requireGrantForDetails(control);
       const invalid = await client.submit([selection({ retention: { ...RETENTION, max_duration: "P1M" } })]);
       const reviews = [control.review.shown, await control.review.retained()];
-      const union = observed(
-        "Owner review, consent evidence, grant and malformed retention request",
-        (await publicRefusal(invalid)) &&
-          control.review.renderedHtml?.includes("Envelope identifiers are included in every disclosed record.") ===
-            true &&
+      const requested = "Owner review, retained terms and issued grant for the current request";
+      const termsPreserved = observed(
+        requested,
+        control.grant.purpose_code === detail.purpose_code &&
+          control.grant.purpose_description === PURPOSE_DESCRIPTION &&
+          isDeepStrictEqual(control.grant.retention, RETENTION) &&
           reviews.every(
             (terms) =>
-              terms?.purposeCode === control.grant.purpose_code &&
+              terms?.purposeCode === detail.purpose_code &&
               terms?.purposeDescription === PURPOSE_DESCRIPTION &&
               isDeepStrictEqual(terms?.retention, RETENTION)
           ),
-        "The current recipient commitments survive review and issuance, and a non-PnD limit is refused.",
-        "Retention grammar or recipient commitments changed between the request, review and grant."
+        "The current request's purpose and retention survive review, issuance and consent evidence.",
+        "Purpose or retention changed between the current request, owner review, grant or retained evidence."
       );
-      const requested = "Owner review and issued grant for the requested purpose and retention";
+      const grammar = observed(
+        "Malformed retention request",
+        await publicRefusal(invalid),
+        "The non-PnD limit was refused.",
+        "The request with a non-PnD limit was not refused as invalid_authorization_details."
+      );
+      const envelope = observed(
+        "Rendered owner review",
+        ENVELOPE_DISCLOSURE.test(control.review.renderedHtml ?? ""),
+        "The review states that every disclosed record includes envelope identifiers.",
+        "The review omits the statement about envelope identifiers."
+      );
       return {
         byRecord: {
-          "AS-31a": union,
-          "AS-31b": union,
-          "AS-31c": union,
-          "7.24-3": union,
+          "AS-31a": termsPreserved,
+          "AS-31b": grammar,
+          "AS-31c": envelope,
+          "7.24-3": grammar,
           // The resolved purpose is shown at final review, and the same purpose is in the grant.
           "6.16-9": observed(
             requested,

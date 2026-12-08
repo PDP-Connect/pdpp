@@ -34,6 +34,13 @@ import { reachedReview } from "./selection-validation.ts";
 /** Trailing slash on an issuer path, stripped before the well-known suffix. */
 const TRAILING_SLASH = /\/$/u;
 
+// Treat quoted values (including escaped quotes and commas) as part of their directive.
+const CACHE_DIRECTIVES = /(?:[^",]|"(?:[^"\\]|\\.)*")+/gu;
+
+function hasCacheDirective(value: string, directive: string): boolean {
+  return (value.match(CACHE_DIRECTIVES) ?? []).some((part) => part.trim().toLowerCase() === directive);
+}
+
 /** The RFC 7662 + PDPP introspection response shape (Core Section 8). */
 interface IntrospectionBody {
   active?: boolean;
@@ -41,6 +48,7 @@ interface IntrospectionBody {
   client_id?: string;
   exp?: number;
   grant_id?: string;
+  pdpp_instance_bindings?: unknown;
   pdpp_token_kind?: string;
   subject_id?: string;
 }
@@ -57,7 +65,7 @@ interface IntrospectionBody {
  */
 async function discoverIntrospectionEndpoint(asBaseUrl: string): Promise<string | null> {
   const metadata = await fetchAsMetadata(asBaseUrl);
-  if (metadata.status !== 200) {
+  if (metadata?.status !== 200) {
     return null;
   }
   const endpoint = (metadata.json as { introspection_endpoint?: unknown } | undefined)?.introspection_endpoint;
@@ -70,35 +78,27 @@ async function discoverIntrospectionEndpoint(asBaseUrl: string): Promise<string 
  * The rule is not "append the well-known path to the base URL". For an issuer
  * carrying a path component, §3 inserts the well-known segment BETWEEN the host
  * and that path — `https://host/.well-known/oauth-authorization-server/tenant`,
- * not `https://host/tenant/.well-known/...`. A suite that only probed the bare
- * host URL could not find the document of any AS mounted under a prefix, and
- * would report it as publishing no metadata at all. That is not a hypothetical:
- * the document the whole time.
- *
- * The bare form is tried too, because it is the §3 answer for an issuer with no
- * path, which is the more common deployment.
+ * not `https://host/tenant/.well-known/...`. The bare path belongs to a different
+ * issuer when this issuer has a path.
  */
-async function fetchAsMetadata(asBaseUrl: string): Promise<PdppResponse> {
+async function fetchAsMetadata(asBaseUrl: string): Promise<PdppResponse | undefined> {
   const { origin, pathname } = new URL(asBaseUrl);
   const issuerPath = pathname.replace(TRAILING_SLASH, "");
-  const wellKnown = FIXTURE_AS_PATHS.metadata;
-
-  // Probed in order, not in parallel: the path-aware form is the RFC 8414
-  // answer for an issuer WITH a path, and a deployment may legitimately serve
-  // a different authority's document at the bare URL. Asking for both at once
-  // would race two different authorization servers' metadata.
-  if (issuerPath) {
-    const pathAware = await request(origin, `${wellKnown}${issuerPath}`);
-    if (pathAware.status === 200) {
-      return pathAware;
-    }
+  const response = await request(origin, `${FIXTURE_AS_PATHS.metadata}${issuerPath}`);
+  const issuer = (response.json as { issuer?: unknown } | undefined)?.issuer;
+  if (response.status === 200 && (issuerPath || issuer !== undefined) && issuer !== asBaseUrl) {
+    return undefined;
   }
-  return await request(origin, wellKnown);
+  return response;
 }
 
 /** Read the actual discovery document shared by the reserved and registration checks. */
 async function observeProcessingAdvertisement(asUrl: string) {
-  const { status, json, evidence } = await fetchAsMetadata(asUrl);
+  const document = await fetchAsMetadata(asUrl);
+  if (!document) {
+    return null;
+  }
+  const { status, json, evidence } = document;
   if (status !== 200 || typeof json !== "object" || json === null || Array.isArray(json)) {
     return null;
   }
@@ -145,6 +145,58 @@ export async function introspectByAnyRoute(
   // not the target's answer about the token: report it as unobservable so the
   // caller records missing evidence rather than a failed target.
   return (await adapter.coLocatedIntrospect?.(accessToken)) ?? null;
+}
+
+function stringValue(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function hasEnforcementBindings(grant: Record<string, unknown>, bindings: unknown): boolean {
+  if (!Array.isArray(bindings)) {
+    return false;
+  }
+  // The grant passed the Section 7 schema check before this comparison.
+  const source = grant.source as { id: string };
+  const streams = grant.streams as { name: string; instance_ids: string[] }[];
+  const expected = streams.flatMap(({ name, instance_ids }) =>
+    instance_ids.map((handle) => JSON.stringify([source.id, name, handle]))
+  );
+  const mapped = new Set<string>();
+  const storedByHandle = new Map<string, string>();
+  for (const binding of bindings) {
+    if (!binding || binding.source_id !== source.id || !stringValue(binding.rs_instance)) {
+      return false;
+    }
+    const { stream, instance_id: handle, rs_instance: stored } = binding;
+    const key = JSON.stringify([source.id, stream, handle]);
+    if (mapped.has(key) || (storedByHandle.has(handle) && storedByHandle.get(handle) !== stored)) {
+      return false;
+    }
+    mapped.add(key);
+    storedByHandle.set(handle, stored);
+  }
+  return mapped.size === expected.length && expected.every((key) => mapped.has(key));
+}
+
+function incompleteClientContext(
+  body: IntrospectionBody,
+  grantId: string,
+  requireBindings: boolean
+): string | undefined {
+  if (!(stringValue(body.subject_id) && stringValue(body.client_id))) {
+    return "Client token context must include non-empty subject_id and client_id fields.";
+  }
+  const grant = dataAccessGrant(body.authorization_details);
+  if (!grant || grantSchemaViolations(grant).length > 0 || grant.grant_id !== grantId || body.grant_id !== grantId) {
+    return "Introspection authorization_details must carry the complete Section 7 grant for the issued grant_id.";
+  }
+  if (
+    (requireBindings || body.pdpp_instance_bindings !== undefined) &&
+    !hasEnforcementBindings(grant, body.pdpp_instance_bindings)
+  ) {
+    return "Introspection pdpp_instance_bindings must cover each authorized stream and instance exactly once.";
+  }
+  return undefined;
 }
 
 /**
@@ -326,17 +378,9 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
           evidenceOf(response)
         );
       }
-      if (typeof body.subject_id !== "string" || typeof body.client_id !== "string") {
-        return fail(
-          "Client token context must include string subject_id and client_id fields (Core Section 8).",
-          evidenceOf(response)
-        );
-      }
-      if (body.grant_id !== grant.grantId) {
-        return fail(
-          `Introspection reported grant_id ${JSON.stringify(body.grant_id)} for a token bound to grant ${grant.grantId}. Section 9 item 9 requires access tokens to be bound to a specific grant.`,
-          evidenceOf(response)
-        );
+      const incomplete = incompleteClientContext(body, grant.grantId, adapter.capabilities.separatedDeployment);
+      if (incomplete) {
+        return fail(incomplete, evidenceOf(response));
       }
       return pass(evidenceOf(response));
     },
@@ -600,8 +644,12 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       const body = response.json as
         | (IntrospectionBody & { error?: string | { code?: string; type?: string } | null })
         | undefined;
-      if (response.status === 200 && body?.active === true) {
-        return fail("Introspection returned a decoded active grant without resource-server authentication.", [
+      if (
+        (response.status === 200 && body?.active === true) ||
+        body?.pdpp_instance_bindings !== undefined ||
+        body?.authorization_details !== undefined
+      ) {
+        return fail("Introspection returned grant or RS-only context without resource-server authentication.", [
           response.evidence,
         ]);
       }
@@ -618,7 +666,11 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         ((response.status === 401 || response.status === 403) && error === "invalid_client") ||
         structuredReferenceRefusal
       ) {
-        return pass(evidenceOf(response));
+        const control = authenticated.json as IntrospectionBody;
+        const incomplete = incompleteClientContext(control, grant.grantId, true);
+        return control.pdpp_token_kind !== "client" || incomplete
+          ? unverified("The authenticated control did not return complete client-grant enforcement context.")
+          : pass(evidenceOf(response));
       }
       return unverified("No decoded introspection authentication result attributable to this endpoint was observed.");
     },
@@ -836,11 +888,11 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       // Case-insensitive on the VALUE too: RFC 9111 directives are
       // case-insensitive, and a server sending `No-Store` is conforming. The
       // suite must not report a spelling preference as a spec violation.
-      const headerEntries = new Map(Object.entries(headers));
+      const headerEntries = new Map(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
       const cacheControl = headerEntries.get("cache-control") ?? "";
       const pragma = headerEntries.get("pragma") ?? "";
-      const noStore = cacheControl.toLowerCase().includes("no-store");
-      const noCache = pragma.toLowerCase().includes("no-cache");
+      const noStore = hasCacheDirective(cacheControl, "no-store");
+      const noCache = hasCacheDirective(pragma, "no-cache");
       // Only record the facts this check asserts. Token endpoint headers may
       // carry credentials, including in unrelated or malformed header values.
       // The response carries credentials, so only the facts this check asserts are kept, as a shape-only
@@ -978,9 +1030,9 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
       const metadata = await fetchAsMetadata(asUrl);
-      if (metadata.status !== 200) {
+      if (metadata?.status !== 200) {
         return unverified(
-          `The RFC 8414 metadata document returned ${metadata.status}, so whether this AS advertises pre_registered_public is unknown.`
+          "A decoded RFC 8414 metadata document bound to the assessed issuer is needed to judge public client registration."
         );
       }
       const body = metadata.json as
@@ -1012,9 +1064,16 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       // leak shapes whoever wrote it thought of.
       const violations: string[] = [];
       for (const [index, entry] of entries.entries()) {
-        if (typeof entry !== "object" || entry === null) {
+        if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
           violations.push(`entry ${index} is not an object`);
           continue;
+        }
+        const fields = entry as Record<string, unknown>;
+        for (const key of ALLOWED_PUBLIC_CLIENT_KEYS) {
+          const value = fields[key];
+          if (typeof value !== "string" || value.trim().length === 0) {
+            violations.push(`entry ${index} has no non-empty ${key}`);
+          }
         }
         const extra = Object.keys(entry).filter((key) => !ALLOWED_PUBLIC_CLIENT_KEYS.has(key));
         if (extra.length > 0) {
@@ -1023,7 +1082,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       }
       if (violations.length > 0) {
         return fail(
-          `The published pre-registered public client entries carry fields outside the three Core defines (${[...ALLOWED_PUBLIC_CLIENT_KEYS].join(", ")}): ${violations.join("; ")}. Core: "These entries are public client metadata, not authority to access data ... the field MUST NOT contain secrets, access tokens, owner-scoped clients, dynamically registered clients, or private registration state." This document is unauthenticated by design, so whatever it carries is readable by anyone.`,
+          `The published pre-registered public client entries do not match the three fields Core defines (${[...ALLOWED_PUBLIC_CLIENT_KEYS].join(", ")}): ${violations.join("; ")}. Core: "These entries are public client metadata, not authority to access data ... the field MUST NOT contain secrets, access tokens, owner-scoped clients, dynamically registered clients, or private registration state." This document is unauthenticated by design, so whatever it carries is readable by anyone.`,
           evidence
         );
       }

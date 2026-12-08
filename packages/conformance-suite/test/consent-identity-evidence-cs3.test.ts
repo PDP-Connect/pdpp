@@ -422,3 +422,41 @@ test("7.4-5: an election change the deployment did not apply is Not verified, no
 test("7.4-5: an applied election change with an unchanged subject passes", async () => {
   assert.equal(await outcome(STABLE, approving(bound, bound)), "pass");
 });
+
+test("AS-52: an unchanged cumulative retrieval audit does not attribute an old retrieval to the new request", async () => {
+  const old = { ...quiet, retrievals: ["https://pdpp-conformance.invalid/declaration"] };
+  assert.equal(
+    await outcome(UNACCEPTED, { submit: submitting(true, false), declarationActivity: async () => old }),
+    "pass"
+  );
+});
+
+test("AS-7: the approved-logo judgment checks every captured logo image", async () => {
+  const secondCopy = render({
+    ...proxied,
+    renderedImages: [...proxied.renderedImages, { fromClientLogo: true, origin: "https://unapproved.invalid" }],
+  });
+  assert.equal(await outcome(LOGO, { logoRender: logos(render(), secondCopy) }), "fail");
+});
+
+test("AS-52 distinguishes registered and unregistered callbacks on the same path by their query", async () => {
+  const registered = `${REGISTERED_CALLBACK}?client=correct`;
+  const trace = redirectTrace({
+    registered: { redirectUri: registered, responses: [{ status: 302, location: `${registered}&code=x` }] },
+    unregistered: {
+      redirectUri: `${REGISTERED_CALLBACK}?client=different`,
+      responses: [
+        { status: 302, location: `${registered}&error=access_denied` },
+        { status: 400, decodedDecision: true },
+      ],
+    },
+  });
+  assert.equal(await outcome(REDIRECT, { redirectValidation: async () => [trace] }), "pass");
+});
+
+test("AS-32 refuses recorded grant material nested inside an error reply", async () => {
+  const trace = delivery({
+    withoutProof: { status: 400, errorCode: "invalid_client", body: { diagnostic: { grant_id: "fixture-grant" } } },
+  });
+  assert.equal(await outcome(DELIVERY, traceOf(trace)), "fail");
+});

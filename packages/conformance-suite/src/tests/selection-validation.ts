@@ -465,10 +465,15 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return unverified("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isRefused(outcome)) {
-        return fail(
-          `A selection request naming a declared top-level field ('${field}') was refused (${outcome.status}, "${outcome.errorCode ?? "no error code"}"). This is the positive control for AS-2 field-selection validation: without it, a target that refuses every field selection would pass the negative cases below by blanket refusal rather than by validating shape.`,
-          evidence
-        );
+        return seeded.expectedExplicitFieldSelection === true
+          ? fail(
+              "The AS refused a valid selection on a stream independently known to support explicit fields.",
+              evidence
+            )
+          : unverified(
+              "Independent evidence the retained declaration supports explicit field selection for the requested stream.",
+              evidence
+            );
       }
       return pass(evidence);
     },

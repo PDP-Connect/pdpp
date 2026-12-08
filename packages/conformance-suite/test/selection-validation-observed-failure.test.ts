@@ -160,3 +160,19 @@ it("a non-decision on a sibling validation leg remains not-verified", async () =
   const result = await run("AS-2/undeclared-field-refused", [plain], adapter);
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
+
+it("withholds a declared-field verdict when support for explicit field selection is unobserved", async () => {
+  const { adapter } = scripted(() => INVALID);
+  const result = await run("AS-2/declared-field-accepted", [plain], adapter);
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("a declared-field refusal fails when explicit field support is independently established", async () => {
+  const { adapter } = scripted(() => INVALID);
+  const result = await run(
+    "AS-2/declared-field-accepted",
+    [{ ...plain, expectedExplicitFieldSelection: true }],
+    adapter
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});

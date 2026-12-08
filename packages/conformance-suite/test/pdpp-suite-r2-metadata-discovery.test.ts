@@ -8,9 +8,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 
 const RECORDS = ["7-1692-0", "6.5-2", "O7-2"] as const;
 
@@ -82,4 +84,45 @@ test("an AS that publishes no ui_locales_supported is Not verified for 6.5-2, no
 test("an AS that publishes no pdpp_grant_lifecycle_endpoint fails 7-1692-0", async () => {
   const outcomes = await outcomesOf(metadataWithout("pdpp_grant_lifecycle_endpoint"));
   assert.equal(outcomes.get("7-1692-0")?.outcome, "fail");
+});
+
+test("public-client discovery judges only the issuer's own metadata and requires complete client entries", async () => {
+  const testCase = AUTHORIZATION_SERVER_CASES.find(({ caseId }) =>
+    caseId.endsWith("/pre-registered-public-clients-carry-no-private-state")
+  );
+  assert.ok(testCase);
+  const issuer = "https://authority.invalid/tenant";
+  const adapter = Object.defineProperty(new ReferenceTargetAdapter(), "authorizationServerUrl", { value: issuer });
+  const originalFetch = globalThis.fetch;
+  let pathMetadata: object | undefined;
+  const modes = { pdpp_registration_modes_supported: ["pre_registered_public"] };
+  const goodEntry = { client_id: "fixture", client_name: "Fixture", token_endpoint_auth_method: "none" };
+  globalThis.fetch = (input, init) => {
+    const url = new URL(new Request(input, init).url);
+    if (url.pathname.endsWith("/tenant")) {
+      return Promise.resolve(pathMetadata ? Response.json(pathMetadata) : new Response(null, { status: 404 }));
+    }
+    return Promise.resolve(Response.json({ ...modes, pdpp_pre_registered_public_clients: [{ private_state: true }] }));
+  };
+  try {
+    const run = () => runCase(testCase, makeContext(adapter, []));
+    const bareFallback = (await run()).outcome;
+    pathMetadata = { ...modes, issuer: "https://authority.invalid", pdpp_pre_registered_public_clients: [goodEntry] };
+    const differentIssuer = (await run()).outcome;
+    pathMetadata = { ...modes, issuer, pdpp_pre_registered_public_clients: [{}] };
+    const incompleteClient = (await run()).outcome;
+    pathMetadata = { ...modes, issuer, pdpp_pre_registered_public_clients: [goodEntry] };
+    const completeClient = (await run()).outcome;
+    assert.deepEqual(
+      { bareFallback, differentIssuer, incompleteClient, completeClient },
+      {
+        bareFallback: "not-verified",
+        differentIssuer: "not-verified",
+        incompleteClient: "fail",
+        completeClient: "pass",
+      }
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

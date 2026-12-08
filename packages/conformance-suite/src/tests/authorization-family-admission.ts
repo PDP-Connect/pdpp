@@ -55,6 +55,20 @@ const REPRESENTATIVE_LABEL = /on behalf of the data subject.+legal representativ
 const isAbsoluteUri = (value: unknown): boolean => typeof value === "string" && URL.canParse(value);
 const expiry = "2026-12-01T23:00:00.000Z";
 
+// For this fixture we only need to decode its delimiter characters; decode once to preserve entity-looking input.
+const LABEL_REFERENCE = /&(?:amp|lt|gt|#(?:[0-9]+|x[0-9a-f]+));/giu;
+const TEXTLESS_HTML =
+  /<!--[\s\S]*?-->|<(?<inertTag>script|style|template)\b[^>]*>[\s\S]*?<\/\k<inertTag>\s*>|<(?:"[^"]*"|'[^']*'|[^'">])*>/giu;
+const FIXTURE_ENTITIES: Readonly<Record<string, string>> = { "&amp;": "&", "&lt;": "<", "&gt;": ">" };
+
+function labelText(html: string): string {
+  return html.replaceAll(TEXTLESS_HTML, "").replaceAll(LABEL_REFERENCE, (entity) => {
+    const name = entity.toLowerCase();
+    const code = name.startsWith("&#x") ? Number.parseInt(name.slice(3, -1), 16) : Number(name.slice(2, -1));
+    return FIXTURE_ENTITIES[name] ?? (code > 0 && code <= 0x10_ff_ff ? String.fromCodePoint(code) : entity);
+  });
+}
+
 /** Shape only: each hop's protocol, the names of credential headers it sent, and whether it connected. */
 function auditShape(name: string, trace: DeclarationFetchTrace): string {
   const hops = trace.attempts.map(
@@ -743,9 +757,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     const html = input(review.renderedHtml, "Captured declaration label sink");
     return observed(
       "HTML declaration display sink",
-      review.shown?.declarationLabel?.text === inert &&
-        !html.includes(inert) &&
-        html.includes("Fiction &amp; &lt;history&gt;"),
+      review.shown?.declarationLabel?.text === inert && !html.includes(inert) && labelText(html).includes(inert),
       "Literal declaration display text survives the HTML context as data.",
       "The declaration label was not preserved as literal rendered text."
     );

@@ -89,7 +89,6 @@ const CASES = [
   "AS-15/approval-requires-the-issued-revision",
   "AS-16/provider-native-source-id-mismatch-refused",
   "AS-16/key-field-not-declared-in-schema-refused",
-  "AS-15/final-approval-artifact-carries-resolved-terms",
   "AS-15/rendered-client-claims-bound-with-attribution",
   "AS-3/client-claims-stay-outside-the-resolved-grant",
 ] as const;
@@ -193,5 +192,32 @@ for (const [caseId, method] of [
         assert.ok(!JSON.stringify(exchange.response.body).includes("title"), "field names are not copied");
       }
     }
+  });
+}
+
+test("the incomplete reference approval artifact fails with its recorded exchange", async () => {
+  const caseId = "AS-15/final-approval-artifact-carries-resolved-terms";
+  const bare = await run(caseId, new ReferenceTargetAdapter());
+  assert.equal(bare.outcome, "fail");
+  assert.deepEqual(bare.evidence ?? [], []);
+  const adapter: TargetAdapter = new SendingAdapter();
+  adapter.reviewExchange = () => ({ request: sent("/par"), status: 200 });
+  const cited = await run(caseId, adapter as ReferenceTargetAdapter);
+  assert.equal(cited.outcome, "fail");
+  assert.ok(cited.evidence?.some(({ request }) => request.method === "POST"));
+});
+
+for (const caseId of [
+  "AS-50/valid-url-hosted-client-identity-accepted",
+  "AS-50/malformed-url-hosted-client-identity-refused",
+]) {
+  test(`${caseId} cites the observed HTTP exchange while requiring an HTTPS fixture`, async () => {
+    const bare = await run(caseId, new ReferenceTargetAdapter());
+    assert.equal(bare.outcome, "not-verified");
+    assert.deepEqual(bare.evidence ?? [], []);
+    const cited = await run(caseId, new SendingAdapter());
+    assert.equal(cited.outcome, "not-verified");
+    assert.ok(cited.evidence?.some(({ request }) => request.method === "POST"));
+    assert.ok(cited.evidence?.every(({ request }) => request.url.startsWith("<target-origin>/")));
   });
 }

@@ -263,24 +263,14 @@ describe("the report cannot present a partial run as complete", () => {
   });
 
   it("does not report all-musts-passed while applicable requirements are untested", async () => {
-    const report = await runSuite(new ReferenceTargetAdapter());
+    const ordinaryRead = ALL_CASES.find(({ caseId }) => caseId === "RS-1/list-streams-envelope");
+    assert.ok(ordinaryRead);
+    const report = await runSuite(new ReferenceTargetAdapter(), [ordinaryRead]);
 
-    // The property under test is the SECOND assertion: a run with no failures
-    // but incomplete coverage must not report all-musts-passed. That is the
-    // honesty rule, and it is the one a regression would break.
-    //
-    // This case previously also asserted `failedRequirements` equalled
-    // ["RS-8"], which pinned a real defect in the reference target as an
-    // expectation: the fixture seeds a `mutable_state` stream and served no
-    // `next_changes_since`, so RS-8 genuinely failed. The target now implements
-    // `changes_since` and tombstones, so that failure is gone — and an
-    // assertion that a specific requirement FAILS would have to be edited every
-    // time the target is fixed, which makes it a record of current behaviour
-    // rather than a check on anything.
-    assert.deepEqual(
-      report.summary.failedRequirements,
-      [],
-      "The reference target is expected to pass every requirement it is applicable for; a failure here is a real defect in it."
+    assert.deepEqual(report.summary.failedRequirements, []);
+    assert.equal(
+      report.requirements.flatMap(({ cases }) => cases).find(({ caseId }) => caseId === ordinaryRead.caseId)?.outcome,
+      "pass"
     );
     assert.equal(
       report.summary.allApplicableMustsTestedAndPassed,

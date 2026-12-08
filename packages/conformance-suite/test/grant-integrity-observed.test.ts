@@ -73,3 +73,9 @@ it("a second element for a different grant leaves the issued grant uncompared", 
   });
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
+
+it("a wildcard grant that repeats a field fails even with exactly the approved membership", async () => {
+  const repeated = { ...complete, streams: [{ ...STREAM, fields: [...STREAM.fields, "id"] }] };
+  const result = await delivery(complete, { authorization_details: [element(repeated)] });
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});

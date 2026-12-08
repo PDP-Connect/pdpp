@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { PrivateSelectionVariant } from "../adapter.ts";
+import type { AuthorizationPrivacyTranscript, PrivateSelectionVariant } from "../adapter.ts";
 import type { ClientFixtureOwnerChoice, FixtureStreamGrant } from "../client-selection.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { GrantorBinding } from "../representative-approval.ts";
@@ -87,6 +87,8 @@ export interface AuthorizationPrivacyFinding {
 export interface AuthorizationFamily extends ConformanceFamily<"authorization", AuthorizationControls> {
   /** Entry point for binding-neutral selection probes. Explicit endpoint probes use the advertised routes. */
   readonly authorizationEntry?: "direct";
+  /** Independently observed owner-independent correlation values on an actual authorization reply. */
+  readonly authorizationPrivacyCorrelation?: (reply: Response) => AuthorizationPrivacyTranscript["responseCorrelation"];
   readonly client: {
     readonly id: string;
     readonly redirectUri: string;

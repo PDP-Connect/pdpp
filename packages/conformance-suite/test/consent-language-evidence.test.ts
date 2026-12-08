@@ -264,9 +264,13 @@ const fixture = (defect?: string): SelectionFixture => ({
 function rendered(value: string, defect?: string): RenderedField {
   const text =
     defect === "decode-alias" ? value.replaceAll("&amp;", "&").replaceAll("&lt;", "<").replaceAll("&gt;", ">") : value;
+  const wrapper = new Map([
+    ["extra-element", "b"],
+    ["active-element", "script"],
+  ]).get(defect ?? "");
   return {
     context: "html-text",
-    elements: defect === "extra-element" && value.includes("<") ? ["span", "b"] : ["span"],
+    elements: wrapper && value.includes("<") ? ["span", wrapper] : ["span"],
     raw: `<span>${value}</span>`,
     value,
     visibleText: text,
@@ -293,12 +297,14 @@ const ID = {
 const TRIALS: readonly (readonly [string, string | undefined, string, RegExp?])[] = [
   [ID.declaration, undefined, "pass"],
   [ID.declaration, "decode-alias", "fail"],
-  [ID.declaration, "extra-element", "fail"],
+  [ID.declaration, "extra-element", "pass"],
+  [ID.declaration, "active-element", "fail"],
   [ID.client, undefined, "pass"],
   [ID.client, "decode-alias", "fail"],
   [ID.recipient, undefined, "pass"],
   [ID.recipient, "omit-recipient", "fail"],
-  [ID.recipient, "recipient-only-in-explanation", "fail"],
+  [ID.recipient, "recipient-only-in-explanation", "pass"],
+  [ID.processor, "recipient-only-in-explanation", "pass"],
   [ID.recipient, "inaccurate", "fail"],
   [ID.recipient, "other-language", "not-verified"],
   [ID.recipient, "extra-unknown-statement", "not-verified", /Wording needs human review/u],

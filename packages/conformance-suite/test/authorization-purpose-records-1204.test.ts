@@ -53,9 +53,9 @@ test("a final review that cannot be read leaves the display unverified but keeps
   assert.equal(unread["AS-6b"], "not-verified", JSON.stringify(unread));
 });
 
-test("an acceptance that is refused fails AS-6a even when the final review cannot be read", async () => {
+test("an unattributed refusal remains unverified when the final review cannot be read", async () => {
   const refused = await records(reviewing(() => null, "AS-6a"));
-  assert.equal(refused["AS-6a"], "fail", JSON.stringify(refused));
+  assert.equal(refused["AS-6a"], "not-verified", JSON.stringify(refused));
 });
 
 test("a refusal observed wrong still fails AS-6b when the final review cannot be read", async () => {
@@ -99,7 +99,7 @@ test("a misrepresented description fails AS-6b without disturbing AS-6a", async 
   assert.equal(altered["AS-6a"], "pass", JSON.stringify(altered));
 });
 
-test("a rejected complete purpose fails AS-6a", async () => {
+test("an unattributed refusal of a complete purpose leaves AS-6a unverified", async () => {
   const standIn = createAuthorizationStandIn();
   const rejecting: AuthorizationFamily = {
     ...standIn,
@@ -115,5 +115,5 @@ test("a rejected complete purpose fails AS-6a", async () => {
     },
   };
   const rejected = await records(rejecting);
-  assert.equal(rejected["AS-6a"], "fail", JSON.stringify(rejected));
+  assert.equal(rejected["AS-6a"], "not-verified", JSON.stringify(rejected));
 });

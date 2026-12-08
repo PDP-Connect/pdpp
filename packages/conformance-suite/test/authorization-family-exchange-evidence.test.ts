@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
@@ -96,4 +97,71 @@ test("a structured approval artifact cannot prove the owner disclosure was absen
       assert.equal(control?.outcome, "pass");
     })
   );
+});
+
+test("invalid-selection verdicts use the advertised pushed endpoint even when ordinary staging uses direct", async () => {
+  const standIn = createAuthorizationStandIn();
+  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-stream-request-shape"));
+  assert.ok(testCase);
+  const negativeMethods: string[] = [];
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    authorizationEntry: "direct",
+    async request(request) {
+      const encoded =
+        request.method === "POST"
+          ? new URLSearchParams(await request.clone().text())
+          : new URL(request.url).searchParams;
+      if (encoded.get("authorization_details")?.includes('"view":"summary"')) {
+        negativeMethods.push(request.method);
+      }
+      return standIn.request(request);
+    },
+  };
+  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  assert.ok(results.some(({ outcome }) => outcome === "pass"));
+  assert.deepEqual(negativeMethods, ["POST"]);
+});
+
+test("the closed-permission case accepts an omitted empty advertisement", async () => {
+  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-closed-processing-permissions"));
+  assert.ok(testCase);
+  const standIn = createAuthorizationStandIn();
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    async request(request) {
+      const response = await standIn.request(request);
+      if (request.url !== standIn.metadataUrl) {
+        return response;
+      }
+      const { pdpp_processing_permissions_supported: _empty, ...metadata } = (await response.json()) as Record<
+        string,
+        unknown
+      >;
+      return Response.json(metadata);
+    },
+  };
+  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-14b"))?.outcome, "pass");
+});
+
+test("the closed-permission case fails an unregistered permission independently from the refusal of invalid requests", async () => {
+  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-closed-processing-permissions"));
+  assert.ok(testCase);
+  const standIn = createAuthorizationStandIn();
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    async request(request) {
+      const response = await standIn.request(request);
+      return request.url === standIn.metadataUrl
+        ? Response.json({
+            ...((await response.json()) as Record<string, unknown>),
+            pdpp_processing_permissions_supported: ["https://fixture.invalid/permission/example"],
+          })
+        : response;
+    },
+  };
+  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-14b"))?.outcome, "fail");
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-14a"))?.outcome, "pass");
 });

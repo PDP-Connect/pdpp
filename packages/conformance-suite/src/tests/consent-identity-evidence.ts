@@ -223,7 +223,9 @@ const UNACCEPTED_SOURCE = "https://pdpp-conformance.invalid/source/named-by-requ
 
 function namedAuthorityOffence(before: DeclarationActivity, after: DeclarationActivity): string | null {
   const { host } = new URL(UNACCEPTED_SOURCE);
-  if (after.retrievals.some((url) => url.includes(host))) {
+  const namedRetrievals = (activity: DeclarationActivity) =>
+    activity.retrievals.filter((url) => URL.parse(url)?.host === host).length;
+  if (namedRetrievals(after) > namedRetrievals(before)) {
     return "The AS retrieved a declaration from the authority the request named.";
   }
   const known = new Set(before.accepted);
@@ -294,11 +296,12 @@ function logoVerdict(unapproved: ConsentLogoRender | undefined, approved: Consen
   if (approved?.renderedImages.some((image) => image.origin === approved.declaredLogoOrigin)) {
     return fail("An approved client's page also rendered the remote logo origin.");
   }
-  const copy = approved?.renderedImages.find((image) => image.fromClientLogo);
-  if (!(approved?.proxiedApproval && copy)) {
+  const copies = approved?.renderedImages.filter((image) => image.fromClientLogo) ?? [];
+  const approvedOrigin = approved?.proxiedApproval?.origin;
+  if (!approvedOrigin || copies.length === 0) {
     return unverified("The approved control did not render a proxied copy, so absence elsewhere is not attributable.");
   }
-  if (copy.origin !== approved.proxiedApproval.origin || copy.origin === approved.declaredLogoOrigin) {
+  if (copies.some(({ origin }) => origin !== approvedOrigin)) {
     return fail("The approved client's logo was not served from its approved local copy.");
   }
   if (!unapproved) {
@@ -340,6 +343,17 @@ function logoCase(): ConformanceCase {
 
 // -------------------------------------------------------------------- 6.12-4
 
+const OAUTH_CALLBACK_PARAMETERS = new Set([
+  "code",
+  "state",
+  "error",
+  "error_description",
+  "error_uri",
+  "iss",
+  "session_state",
+  "response",
+]);
+
 function ownedBy(response: RedirectResponse, callback: string): boolean {
   if (!response.location) {
     return false;
@@ -347,9 +361,15 @@ function ownedBy(response: RedirectResponse, callback: string): boolean {
   try {
     const target = new URL(response.location, "https://consent.invalid/");
     const registered = new URL(callback);
-    return target.origin === registered.origin && target.pathname === registered.pathname;
+    if (target.origin !== registered.origin || target.pathname !== registered.pathname) {
+      return false;
+    }
+    const matched = [...target.searchParams].filter(
+      ([name]) => registered.searchParams.has(name) || !OAUTH_CALLBACK_PARAMETERS.has(name)
+    );
+    return JSON.stringify(matched) === JSON.stringify([...registered.searchParams]);
   } catch {
-    return response.location.startsWith(callback);
+    return false;
   }
 }
 
@@ -452,6 +472,17 @@ function earlierStepCase(): ConformanceCase {
 
 const FRONT_CHANNEL_RESULT = ["authorization_details", "access_token", "refresh_token", "grant", "grant_id"];
 
+function carriesGrantResult(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.some(carriesGrantResult);
+  }
+  const node = object(value);
+  return (
+    !!node &&
+    (FRONT_CHANNEL_RESULT.some((name) => Object.hasOwn(node, name)) || Object.values(node).some(carriesGrantResult))
+  );
+}
+
 function resultDeliveryCase(): ConformanceCase {
   return consentCase(
     { requirementId: "AS-32" },
@@ -468,8 +499,7 @@ function resultDeliveryCase(): ConformanceCase {
       if (FRONT_CHANNEL_RESULT.some((name) => Object.hasOwn(trace.callback, name))) {
         return fail("The front-channel callback carried grant or token material.");
       }
-      const denied = object(trace.withoutProof.body);
-      if (acceptedOutcome(trace.withoutProof) || FRONT_CHANNEL_RESULT.some((name) => denied?.[name] !== undefined)) {
+      if (acceptedOutcome(trace.withoutProof) || carriesGrantResult(trace.withoutProof.body)) {
         return fail("A code redeemed without the client's proof delivered the grant result.");
       }
       const result = object(trace.withProof.body);

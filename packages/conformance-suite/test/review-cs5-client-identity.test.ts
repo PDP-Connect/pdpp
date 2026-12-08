@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { UrlHostedClientOffer, UrlHostedClientOutcome } from "../src/harness/adapter.ts";
+import type { UrlHostedClientDocument, UrlHostedClientOffer, UrlHostedClientOutcome } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { CLIENT_IDENTITY_CASES } from "../src/tests/client-identity.ts";
@@ -19,11 +19,7 @@ const ACCEPT: UrlHostedClientOutcome = { accepted: true, status: 200, documentFe
 
 /** Answers the control as the reference does, and the impostor with `impostor`. */
 class Scripted extends ReferenceTargetAdapter {
-  readonly openUrlHostedClientFixture?: () => Promise<{
-    url: string;
-    setBody: (body: string) => void;
-    close: () => Promise<void>;
-  }>;
+  readonly openUrlHostedClientDocument?: () => Promise<UrlHostedClientDocument>;
   readonly impostor: UrlHostedClientOutcome;
   readonly control: UrlHostedClientOutcome;
   constructor(control: UrlHostedClientOutcome, impostor: UrlHostedClientOutcome, https = false) {
@@ -31,10 +27,10 @@ class Scripted extends ReferenceTargetAdapter {
     this.control = control;
     this.impostor = impostor;
     if (https) {
-      this.openUrlHostedClientFixture = () =>
+      this.openUrlHostedClientDocument = () =>
         Promise.resolve({
           url: "https://fixture.invalid/client-metadata.json",
-          setBody: () => undefined,
+          setBody: () => Promise.resolve(),
           close: () => Promise.resolve(),
         });
     }
@@ -111,4 +107,20 @@ it("a fetched HTTPS identity may not be refused solely for lack of registration"
   const refused = { accepted: false, status: 400, errorCode: "unregistered_client", documentFetched: true };
   assert.equal((await run(POSITIVE, new Scripted(ACCEPT, ACCEPT, true))).outcome, "pass");
   assert.equal((await run(POSITIVE, new Scripted(refused, ACCEPT, true))).outcome, "fail");
+});
+
+it("the reference HTTP probe withholds a pass and still discriminates a fetched identity mismatch", async () => {
+  assert.equal((await run(NEGATIVE, new ReferenceTargetAdapter())).outcome, "not-verified");
+  const mutant = new ReferenceTargetAdapter(undefined, new Set(["accept-unbound-url-hosted-client-document"]));
+  assert.equal((await run(NEGATIVE, mutant)).outcome, "fail");
+});
+
+it("a trusted HTTPS negative control accepts a decoded identity refusal after fetch", async () => {
+  const refused = { accepted: false, status: 401, errorCode: "invalid_client", documentFetched: true };
+  assert.equal((await run(NEGATIVE, new Scripted(ACCEPT, refused, true))).outcome, "pass");
+});
+
+it("a purported acceptance without evidence of fetching the mismatched document is undecided", async () => {
+  const outcome = await run(NEGATIVE, new Scripted(ACCEPT, { accepted: true, status: 200 }, true));
+  assert.equal(outcome.outcome, "not-verified");
 });

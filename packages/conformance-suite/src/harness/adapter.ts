@@ -218,6 +218,8 @@ export interface SeededStream {
   readonly disposableOwnerRecords?: readonly { readonly id: string; readonly instanceId: string }[];
   /** Stored components, in declaration order, for an independently seeded single-record compound-key fixture. */
   readonly expectedCompoundKey?: readonly string[];
+  /** Explicit field selection as established independently from the stream's retained public declaration. */
+  readonly expectedExplicitFieldSelection?: boolean;
   /**
    * The current query/view/relationship capabilities this stream's own
    * retained declaration advertises, independent of any grant.
@@ -623,8 +625,16 @@ export interface AuthorizationPrivacyTranscript {
   readonly headers: Readonly<Record<string, string>>;
   /** The state value sent by the fixture when starting the transaction. */
   readonly requestState?: string;
-  /** Independently recorded values of generated Date and Request-Id, when present in this binding. */
-  readonly responseCorrelation?: { readonly date?: string; readonly requestId?: string };
+  /** Independently recorded correlation values known to carry no protected owner state. */
+  readonly responseCorrelation?: {
+    readonly date?: string;
+    readonly requestId?: string;
+    readonly cookie?: { readonly name: string; readonly value: string };
+    readonly transactionValues?: readonly {
+      readonly path: readonly ["body" | "callback" | "transactionStates", ...(string | number)[]];
+      readonly value: string;
+    }[];
+  };
   readonly status: number;
   /** Ordered observations from any client-visible transaction-state channel. */
   readonly transactionStates: readonly unknown[];
@@ -869,10 +879,10 @@ export interface UrlHostedClientOffer {
   readonly redirectUri: string;
 }
 
-export interface UrlHostedClientFixture {
+/** Disposable document endpoint on a host the assessed AS is configured to trust. */
+export interface UrlHostedClientDocument {
   readonly close: () => Promise<void>;
-  readonly setBody: (body: string) => void;
-  /** HTTPS document URL that the authorization server can reach for this trial. */
+  readonly setBody: (document: string) => void | Promise<void>;
   readonly url: string;
 }
 
@@ -1459,19 +1469,8 @@ export interface TargetAdapter {
    */
   offerUrlHostedClientIdentity?: (offer: UrlHostedClientOffer) => Promise<UrlHostedClientOutcome | null>;
   readonly openProviderAction?: OpenProviderAction;
-
-  /**
-   * Hosts this deployment will fetch a URL-hosted client identity document
-   * from, as the ADAPTER's own statement of its configured allowlist.
-   *
-   * A refusal is only attributable to these clauses when the host was trusted
-   * in the first place. Empty or absent means the deployment performs no
-   * outbound client-document fetch at all, which reports the cases Not verified
-   * rather than `fail`: declining to implement an optional discovery path is
-   * not rejecting a valid identity.
-   */
-  /** Make a trusted, disposable HTTPS document endpoint available to the identity probes. */
-  readonly openUrlHostedClientFixture?: () => Promise<UrlHostedClientFixture | null>;
+  /** Supplies a trusted HTTPS endpoint for a Core-valid identity control. */
+  openUrlHostedClientDocument?: () => Promise<UrlHostedClientDocument | null>;
 
   /** Read independently configured facts and ordinary captures from a disposable HTTP fixture. */
   operatorHttpFixture?: () => Promise<OperatorHttpFixture | null>;
@@ -1756,6 +1755,7 @@ export interface TargetAdapter {
    * deployment has no such seam, which reports clause 4.2-4 Not verified naming this hook.
    */
   unrecognizedSemanticsFixture?: () => Promise<UnrecognizedSemanticsFixture | null>;
+  /** Configured hosts for the loopback document probe. */
   readonly urlHostedClientHosts?: readonly string[];
 
   /**

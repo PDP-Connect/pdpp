@@ -969,7 +969,7 @@ it("interactive authorization privacy compares captured pre-authentication state
   assert.equal(leaked.outcome, "fail", leaked.detail ?? "");
 });
 
-it("private review requires a captured diagnostic and rejects every misplaced or leaked diagnostic", async () => {
+it("private review permits omitted explanations and rejects every misplaced or leaked diagnostic", async () => {
   const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(
     ({ caseId }) => caseId === "AS-52/private-review-finishes-before-client-denial"
   );
@@ -984,10 +984,15 @@ it("private review requires a captured diagnostic and rejects every misplaced or
     adapter.authorizationPrivacyFixture = async () => ({ reviewBoundary: { declined: decline, ineligible } });
     return runCase(testCase, makeContext(adapter, []));
   };
-  assert.equal((await run(declined)).outcome, "not-verified", "requires an observed diagnostic");
+  assert.equal((await run(declined)).outcome, "pass", "the owner explanation is optional");
   const blank = [before, authenticated, { ...explained, text: " " }, completed, denied] as const;
-  assert.equal((await run(blank)).outcome, "not-verified", "a blank diagnostic cannot prove the branch");
+  assert.equal((await run(blank)).outcome, "pass", "a blank explanation does not affect the client comparison");
   assert.equal((await run(good)).outcome, "pass");
+  const changedDenial = {
+    ...denied,
+    transcript: { ...denied.transcript, headers: { ...denied.transcript.headers, "x-result": "different" } },
+  };
+  assert.equal((await run([before, authenticated, completed, changedDenial])).outcome, "fail");
   const later = { ...explained, text: "A second synthetic diagnostic." };
   assert.equal((await run([before, authenticated, explained, completed, later, denied])).outcome, "fail");
   const leaked: AuthorizationReviewEvent = {
@@ -1006,7 +1011,35 @@ it("private review requires a captured diagnostic and rejects every misplaced or
   );
 });
 
-it("ordinary PAR evidence ignores only the issued request URI and catches owner-dependent differences", async () => {
+it("privacy equivalence allows independently identified transaction values while preserving response shape", async () => {
+  const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/private-review-finishes-before-client-denial")
+  );
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const capture = (value: string): AuthorizationReviewEvent => ({
+    kind: "client",
+    transcript: {
+      ...before.transcript,
+      body: { accepted: true, transaction: value },
+      headers: { "set-cookie": `review=${value}; Secure; HttpOnly` },
+      transactionStates: [{ transaction: value, status: "pending" }],
+      responseCorrelation: {
+        transactionValues: [
+          { path: ["body", "transaction"], value },
+          { path: ["transactionStates", 0, "transaction"], value },
+        ],
+        cookie: { name: "review", value },
+      },
+    },
+  });
+  const declined = [capture("fixture-a"), authenticated, completed, denied];
+  const ineligible = [capture("fixture-b"), authenticated, completed, denied];
+  adapter.authorizationPrivacyFixture = async () => ({ reviewBoundary: { declined, ineligible } });
+  assert.equal((await runCase(testCase, makeContext(adapter, []))).outcome, "pass");
+});
+
+it("ordinary PAR evidence withholds a verdict when differing URIs are unexplained", async () => {
   const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) => caseId.includes("/pushed-request-"));
   assert.ok(testCase);
   const capture = (suffix: string) => ({
@@ -1020,7 +1053,7 @@ it("ordinary PAR evidence ignores only the issued request URI and catches owner-
   const adapter: TargetAdapter = new ReferenceTargetAdapter();
   adapter.authorizationPrivacyFixture = async () => ({ pushed: { eligible, ineligible } });
   const clean = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+  assert.equal(clean.outcome, "not-verified", clean.detail ?? "");
 
   adapter.authorizationPrivacyFixture = async () => ({
     pushed: { eligible, ineligible: { ...ineligible, body: { ...ineligible.body, owner_can_approve: false } } },
