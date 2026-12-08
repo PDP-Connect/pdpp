@@ -1,0 +1,328 @@
+diff --git a/packages/conformance-suite/src/harness/client-adapter.ts b/packages/conformance-suite/src/harness/client-adapter.ts
+index b290e1af..aca63a2a 100644
+--- a/packages/conformance-suite/src/harness/client-adapter.ts
++++ b/packages/conformance-suite/src/harness/client-adapter.ts
+@@ -1024,6 +1024,7 @@ async function startFixture(
+   let controlledTime: number | undefined;
+   const clock = () => controlledTime ?? (options.clock ?? Date.now)();
+   const authorize = createFixtureAuthorization(registration, { ...options, clock });
++  const independentClients = new Map<string, ReturnType<typeof createFixtureAuthorization>>();
+   const resources = createFixtureResources(
+     queryBase,
+     options.sources ?? DEFAULT_SOURCES,
+@@ -1155,7 +1156,13 @@ async function startFixture(
+       return;
+     }
+ 
+-    const handled = authorize.handle(
++    // All registrations use the same issuer routes, but each OAuth transaction and its
++    // grants belong to the registered client that submitted it.
++    const clientId = captured.method === "GET"
++      ? url.searchParams.get("client_id")
++      : new URLSearchParams(typeof body === "string" ? body : "").get("client_id");
++    const issuingClient = (clientId && independentClients.get(clientId)) || authorize;
++    const handled = issuingClient.handle(
+       captured.method,
+       url,
+       body,
+@@ -1210,7 +1217,10 @@ async function startFixture(
+       (refreshIssued &&
+         typeof refreshResponse?.access_token === "string" &&
+         presented === refreshResponse.access_token);
+-    const active = presented ? authorize.grants.readAccess(presented) : {};
++    const binding = presented && !authorize.grants.knowsToken(presented)
++      ? [...independentClients.values()].find((client) => client.grants.knowsToken(presented))
++      : undefined;
++    const active = presented ? (binding ?? authorize).grants.readAccess(presented) : {};
+     if (!(legacyToken || active.grant)) {
+       const version = request.headers["pdpp-version"];
+       if (version === undefined || version === "0.1") {
+@@ -1358,15 +1368,26 @@ async function startFixture(
+           }),
+     },
+     ordinaryDetail: structuredClone(FIXTURE_SELECTION),
+-    approve: (authorizationUrl, choice) =>
+-      authorize.decideAs(choice?.expiresAt === undefined ? {} : { expiresAt: choice.expiresAt }, async () => {
++    approve(authorizationUrl, choice) {
++      const id = new URL(authorizationUrl).searchParams.get("client_id") ?? "";
++      const issuer = independentClients.get(id) ?? authorize;
++      return issuer.decideAs(choice?.expiresAt === undefined ? {} : { expiresAt: choice.expiresAt }, async () => {
+         const response = await fetch(authorizationUrl, { redirect: "manual" });
+         return response.status === 302 ? response.headers.get("location") : null;
+-      }),
++      });
++    },
++    registerClient() {
++      const id = `fixture-client-${randomBytes(12).toString("hex")}`;
++      const redirectUri = `${url}/callback`;
++      independentClients.set(id, createFixtureAuthorization({ clientId: id, redirectUri }, { ...options, clock }));
++      return Promise.resolve({ id, redirectUri, authentication: "public" });
++    },
+     introspect: (token) => Promise.resolve(structuredClone(authorize.grants.introspect(token))),
+     observeOwnerErasureConfirmation: (grantId) => Promise.resolve(authorize.grants.ownerErasureConfirmation(grantId)),
+-    read: (token) =>
+-      fetch(`${url}${queryBase}/streams`, { headers: { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" } }),
++    read: (token, stream) =>
++      fetch(`${url}${queryBase}/streams${stream ? `/${encodeURIComponent(stream)}/records` : ""}`, {
++        headers: { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" },
++      }),
+     controls: {
+       advanceTo(time) {
+         if (!Number.isFinite(time) || time < clock()) {
+diff --git a/packages/conformance-suite/src/harness/families/tokens.ts b/packages/conformance-suite/src/harness/families/tokens.ts
+index 55908a91..366b573c 100644
+--- a/packages/conformance-suite/src/harness/families/tokens.ts
++++ b/packages/conformance-suite/src/harness/families/tokens.ts
+@@ -232,8 +232,14 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
+   readonly observeOwnerErasureConfirmation?: (grantId: string) => Promise<OwnerErasureConfirmation | null>;
+   /** A synthetic selection the adapter can arrange through normal OAuth. */
+   readonly ordinaryDetail: Readonly<Record<string, unknown>>;
+-  /** Ordinary read with the token under the selected 0.1 contract. */
+-  read: (token: string) => Promise<Response>;
++  /**
++   * Register a second OAuth client at the same issuer (for example with dynamic client registration).
++   * Both clients must be able to approve and redeem ordinary grants for the same owner-held records.
++   * Package grants and lifecycle disablement require separate real-target support.
++   */
++  readonly registerClient?: () => Promise<TokenLifecycleFamily["client"]>;
++  /** Ordinary Core 0.1 read; with a stream name, read its records instead of the stream catalog. */
++  read: (token: string, stream?: string) => Promise<Response>;
+ }
+ 
+ export type TokenLifecycleFault =
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index b6195d88..1006178e 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -17,7 +17,7 @@ import { OWNER_BINDING_LIST_CASE, SEPARATED_HANDLE_CASE } from "./resource-famil
+ import { OWNER_FILTER_CASE } from "./resource-family-owner-filter.ts";
+ import { OWNER_QUERY_CASES } from "./resource-family-owner-query.ts";
+ import { PRODUCER_CASES } from "./resource-family-producer.ts";
+-import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { INDEPENDENT_CLIENT_LIFECYCLE_CASE, INDEPENDENT_CLIENT_READ_CASE, TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -39,7 +39,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly
+     OWNER_BINDING_LIST_CASE,
+   ],
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+-  tokens: TOKEN_LIFECYCLE_CASES,
++  tokens: [...TOKEN_LIFECYCLE_CASES, INDEPENDENT_CLIENT_READ_CASE, INDEPENDENT_CLIENT_LIFECYCLE_CASE],
+ };
+ 
+ /**
+diff --git a/packages/conformance-suite/src/tests/token-family.ts b/packages/conformance-suite/src/tests/token-family.ts
+index 02717086..e738e019 100644
+--- a/packages/conformance-suite/src/tests/token-family.ts
++++ b/packages/conformance-suite/src/tests/token-family.ts
+@@ -377,6 +377,8 @@ function combines(decisions: readonly ("pass" | "fail" | "not-verified")[]): Ass
+ 
+ // Required reply routes are tied to the duty, not to whichever setup endpoint replied first.
+ const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
++  "O6-1": ["RS ordinary read"],
++  "D2-1": ["POST lifecycle endpoint"],
+   "P4-5": ["POST revocation endpoint", "POST lifecycle endpoint"],
+   "S10-revocation-10": ["POST revocation endpoint"],
+   "S10-revocation-13": ["POST revocation endpoint"],
+@@ -3053,6 +3055,87 @@ const processingStopTime = defineCase("7-1822-0", "token-family-processing-stop-
+   )
+ );
+ 
++/** Separate client registrations must exercise the same owner's record, not independent copies. */
++export const INDEPENDENT_CLIENT_READ_CASE = defineCase("O6-1", "independent-client-reads-same-owner-record", async (family) => {
++  if (!family.registerClient) {
++    throw new MissingFamilyInput("Target exposes no independent OAuth client registration at this issuer");
++  }
++  const first = await issue(family, await oauth(family));
++  const stream = input(text(object(rows(first.grant.streams)[0]).name), "An owner-held stream in the first issued grant");
++  const a = await family.read(first.token, stream);
++  const aBody = object(await family.capture.readBody(a));
++  const record = rows(aBody.data).map(object).find((row) => text(row.id) && text(row.instance_id) && Object.keys(object(row.data)).length);
++  input(a.status === 200 && a.headers.get("PDPP-Version") === "0.1" && record,
++    "A successful ordinary Core read of an owner-held fixture record by the first client");
++
++  const secondClient = await family.registerClient();
++  input(secondClient.id !== family.client.id, "Two distinct registered OAuth client identities");
++  const second = await issue(family, await oauth({ ...family, client: secondClient }));
++  input(first.token !== second.token && first.id !== second.id &&
++    object(first.grant.client).client_id === family.client.id &&
++    object(second.grant.client).client_id === secondClient.id &&
++    isDeepStrictEqual(first.grant.subject, second.grant.subject) &&
++    isDeepStrictEqual(first.grant.source, second.grant.source) &&
++    isDeepStrictEqual(first.grant.streams, second.grant.streams),
++    "Separate OAuth grants with the same owner, source and permitted stream records");
++
++  const b = await family.read(second.token, stream);
++  const body = object(await family.capture.readBody(b));
++  if (b.headers.get("PDPP-Version") !== "0.1" ||
++      (b.status === 200 ? !Array.isArray(body.data) : isNonDecision(b.status) || !text(object(body.error).code))) {
++    return unresolved("Second client's ordinary Core read", "A decoded ordinary Core record page or refusal");
++  }
++  const sameRecord = b.status === 200 && rows(body.data).map(object).some((row) =>
++    row.id === record?.id && row.instance_id === record?.instance_id && isDeepStrictEqual(row.data, record?.data));
++  return observed("Two independently authorized clients' ordinary Core reads", sameRecord,
++    "The second client's fresh grant read the same owner-held record after the first client's read.",
++    "The fresh independent grant did not return the same owner-held record after the first client's successful read.");
++});
++
++/** An expired access token can still ask for a revoked grant, but cannot write. */
++export const INDEPENDENT_CLIENT_LIFECYCLE_CASE = defineCase("D2-1", "expired-public-token-queries-but-cannot-write", async (family) => {
++  if (!family.registerClient) {
++    throw new MissingFamilyInput("Target exposes no independent OAuth client registration at this issuer");
++  }
++  input(family.client.authentication === "public", "A target public client with no separate current client authentication");
++  const end = input(family.controls?.endGrant, "Target owner can revoke the synthetic first client's grant");
++  const advance = input(family.controls?.advanceTo, "Target supports advancing past the original issued access-token expiry");
++
++  const a = await oauth(family);
++  const first = await issue(family, a);
++  const issuedAt = epoch(first.grant.issued_at);
++  const established = tokenObservation(await family.introspect(first.token));
++  const expiry = typeof established.body.exp === "number"
++    ? 1000 * established.body.exp
++    : typeof first.body.expires_in === "number" ? issuedAt + 1000 * first.body.expires_in : NaN;
++  input(established.active === true && Number.isFinite(expiry) && expiry > issuedAt,
++    "An issued, initially active access token with a known expiry");
++  await end(first.id, "keep");
++  await advance(expiry + 1000);
++
++  const bClient = await family.registerClient();
++  input(bClient.id !== family.client.id && bClient.authentication === "public", "An independent, newly registered public client");
++  const b = await oauth({ ...family, client: bClient });
++  const second = await issue(family, b);
++  input(second.id !== first.id && second.token !== first.token &&
++    object(second.grant.client).client_id === bClient.id,
++    "A distinct grant issued to the independent public client");
++  const current = await b.lifecycle(second.id, second.token, { client_id: bClient.id, pdpp_disposition: "delete" });
++  input(lifecycleFieldOutcome(lifecycleObservation(current, second.id), "held_data", "erase", "permitted") === "pass",
++    "A successful independent lifecycle write using a current token on the same issuer");
++
++  const query = lifecycleObservation(await a.lifecycle(first.id, first.token), first.id);
++  const write = lifecycleObservation(await a.lifecycle(first.id, first.token, { pdpp_disposition: "delete" }), first.id);
++  const queryDecision = lifecycleFieldOutcome(query, "read_state", "revoked", "active");
++  if (queryDecision === "not-verified" || (!write.decoded && !write.decodedRefusal)) {
++    return unresolved("Expired-token lifecycle query and write", "Decoded lifecycle decisions after known token expiry");
++  }
++  return observed("Lifecycle query and write using the same expired access token",
++    queryDecision === "pass" && write.bound && write.answer?.error === "current_authentication_required",
++    "The expired access token authenticated its revoked-grant query, but the write required current authentication.",
++    "The expired token did not authenticate the revoked-grant query or was not refused for the write as required.");
++});
++
+ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
+   revocationStatus,
+   binding,
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index 0185489a..b0b702fa 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
+   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+ });
+ 
+-test("the assessment plan leaves 62 authorization-server, 96 resource-server and no client records without cases", () => {
++test("the assessment plan leaves 61 authorization-server, 95 resource-server and no client records without cases", () => {
+   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
+@@ -420,9 +420,11 @@ test("the assessment plan leaves 62 authorization-server, 96 resource-server and
+   const gaps = (role: (typeof CORE_ROLES)[number]) =>
+     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
+   // The current-authentication lifecycle write has a deciding case.
+-  assert.equal(gaps("authorization-server"), 62);
++  // The public client's known expired token decides D2-1 against a current-token control.
++  assert.equal(gaps("authorization-server"), 61);
+   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
+-  assert.equal(gaps("resource-server"), 96);
++  // Two independent OAuth grants reading the same owner record decide O6-1.
++  assert.equal(gaps("resource-server"), 95);
+   assert.equal(gaps("client"), 0);
+ });
+ 
+diff --git a/packages/conformance-suite/test/capability-independent-clients.test.ts b/packages/conformance-suite/test/capability-independent-clients.test.ts
+new file mode 100644
+index 00000000..155b09be
+--- /dev/null
++++ b/packages/conformance-suite/test/capability-independent-clients.test.ts
+@@ -0,0 +1,80 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { startClientFixture } from "../src/harness/client-adapter.ts";
++import type { AssertionResult } from "../src/report/result.ts";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { FAMILY_CASES } from "../src/tests/family-registry.ts";
++
++test("the registered independent-client probe reads one owner record through two OAuth grants", async () => {
++  const probe = FAMILY_CASES.tokens?.find(({ caseId }) => caseId.startsWith("O6-1/"));
++  assert.ok(probe, "O6-1 must have a registered independent-client probe");
++  for (const fault of [false, true]) {
++    const peer = await startClientFixture();
++    try {
++      assert.equal(typeof peer.tokenLifecycle.registerClient, "function");
++      const reads: string[] = [];
++      peer.configureFault((request) => {
++        if (request.method !== "GET" || !request.path.endsWith("/records")) return undefined;
++        reads.push(request.headers.authorization ?? "");
++        if (!fault || reads.length !== 2) return undefined;
++        return {
++          status: 403,
++          headers: { "PDPP-Version": "0.1" },
++          body: { error: { code: "grant_stream_not_allowed", type: "permission_error" } },
++        };
++      });
++      const result: AssertionResult | undefined = (await runFamilyAssertions(probe, { families: { tokens: peer.tokenLifecycle } }))[0];
++      assert.equal(result?.outcome, fault ? "fail" : "pass", JSON.stringify(result));
++      assert.equal(reads.length, 2);
++      assert.ok(reads.every((value) => value.startsWith("Bearer ")));
++      assert.notEqual(reads[0], reads[1]);
++      assert.equal(peer.requestLog().filter(({ method, path, responseStatus }) =>
++        method === "POST" && path === "/token" && responseStatus === 200).length, 2);
++      const readStatuses = peer.requestLog().filter(({ method, path }) =>
++        method === "GET" && path.endsWith("/records")).map(({ responseStatus }) => responseStatus);
++      assert.deepEqual(readStatuses, [200, fault ? 403 : 200]);
++    } finally {
++      await peer.close();
++    }
++  }
++});
++
++test("a target that cannot register a second identity is named, not failed", async () => {
++  const probe = FAMILY_CASES.tokens?.find(({ caseId }) => caseId.startsWith("O6-1/"));
++  assert.ok(probe);
++  const peer = await startClientFixture();
++  try {
++    const { registerClient: omitted, ...target } = peer.tokenLifecycle;
++    assert.equal(typeof omitted, "function");
++    const [result] = await runFamilyAssertions(probe, { families: { tokens: target } });
++    assert.ok(result?.outcome === "not-verified");
++    assert.match(result.missingInput, /no independent OAuth client registration/iu);
++  } finally {
++    await peer.close();
++  }
++});
++
++test("a known expired public token authenticates only the query, independently of resource reads", async () => {
++  const lifecycle = FAMILY_CASES.tokens?.find(({ caseId }) => caseId.startsWith("D2-1/"));
++  const read = FAMILY_CASES.tokens?.find(({ caseId }) => caseId.startsWith("O6-1/"));
++  assert.ok(lifecycle);
++  assert.ok(read);
++  for (const fault of [undefined, "7-1714-3"] as const) {
++    const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
++      clock: () => Date.parse("2026-12-01T00:00:00Z"),
++    });
++    try {
++      peer.tokenLifecycle.fault(fault);
++      const adapter = { families: { tokens: peer.tokenLifecycle } };
++      const result: AssertionResult | undefined = (await runFamilyAssertions(lifecycle, adapter))[0];
++      assert.equal(result?.outcome, fault ? "fail" : "pass", JSON.stringify(result));
++      const sibling: AssertionResult | undefined = (await runFamilyAssertions(read, adapter))[0];
++      assert.equal(sibling?.outcome, "pass", JSON.stringify(sibling));
++    } finally {
++      await peer.close();
++    }
++  }
++});

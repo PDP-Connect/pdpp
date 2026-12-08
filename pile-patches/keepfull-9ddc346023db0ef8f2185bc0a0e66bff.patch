@@ -1,0 +1,276 @@
+diff --git a/packages/conformance-suite/src/harness/families/resources.ts b/packages/conformance-suite/src/harness/families/resources.ts
+index f2f027cf..2e6e0907 100644
+--- a/packages/conformance-suite/src/harness/families/resources.ts
++++ b/packages/conformance-suite/src/harness/families/resources.ts
+@@ -318,7 +318,22 @@ export interface ResourceTimeRevision {
+   readonly version: string;
+ }
+ 
++export type ResourceFailureKind = "rate-limit";
++
++/** A disposable target with a trace keyed by the ordinary read's HTTP Request-Id. */
++export interface ResourceFailureProbe extends ResourcesFamily {
++  readonly close: () => Promise<void>;
++  readonly traceFor: (requestId: string) => Promise<{ readonly kind: ResourceFailureKind; readonly denied: boolean } | null>;
++}
++
+ export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
++  /**
++   * A real target must provide a disposable operator control for the requested failure kind and
++   * a trace correlated with an ordinary read. For rate-limit, isolate one grant with one available
++   * protected read, then reject the next identical read through the actual limiter. The trace must
++   * indicate the limiter's decision independently of the HTTP response encoding.
++   */
++  readonly openFailureProbe?: (kind: ResourceFailureKind) => Promise<ResourceFailureProbe>;
+   /** What the store holds, as the adapter declares it. */
+   readonly fixture: {
+     readonly blobs: readonly {
+diff --git a/packages/conformance-suite/src/harness/standins/resources.ts b/packages/conformance-suite/src/harness/standins/resources.ts
+index 6daca833..3ea9e19c 100644
+--- a/packages/conformance-suite/src/harness/standins/resources.ts
++++ b/packages/conformance-suite/src/harness/standins/resources.ts
+@@ -14,6 +14,8 @@ import { startClientFixture } from "../client-adapter.ts";
+ import { FIXTURE_AS_PATHS } from "../client-oauth.ts";
+ import type { ClientFixtureRecord } from "../client-resources.ts";
+ import type {
++  ResourceFailureKind,
++  ResourceFailureProbe,
+   ResourceFault,
+   ResourceGrant,
+   ResourceStandIn,
+@@ -94,8 +96,10 @@ export async function startResourceStandIn(
+     readonly producer?: ProducerFault;
+     readonly revision?: RevisionFault;
+     readonly ownerFilter?: OwnerFilterFault;
++    readonly failureProbe?: ResourceFailureKind;
++    readonly failureFault?: "8.L2431a" | "8.L2431b";
+   } = {}
+-): Promise<ResourceStandIn> {
++): Promise<ResourceStandIn & ResourceFailureProbe> {
+   // Positive control for item shape, not an independently validated profile.
+   const attester = evidenceFixture === undefined ? undefined : generateKeyPairSync("ed25519");
+   const seeded = resourceData(names);
+@@ -128,6 +132,8 @@ export async function startResourceStandIn(
+   let staleBlob: { key: string; reply: Reply } | undefined;
+   let active: ResourceFault | undefined;
+   let frontUrl = "";
++  const usedReadQuota = new Set<string>();
++  const limiterDenials = new Set<string>();
+   const freshness = freshnessFront();
+   // The RS resolves each protected request by authenticated introspection at its authorization server.
+   const introspection = await startIntrospection({
+@@ -353,6 +359,34 @@ export async function startResourceStandIn(
+         ? undefined
+         : await introspection.admit(exchange, presented, inbound);
+     const owner = admission?.owner !== undefined || (deleting && presented === ownerToken);
++    // The disposable quota admits one authenticated stream listing per grant. This decision runs
++    // before forwarding and its trace is independent of the HTTP error encoding.
++    if (
++      faults.failureProbe === "rate-limit" && exchange.method === "GET" && exchange.path === `${QUERY_BASE}/streams`
++      && presented !== undefined && issued.has(presented) && admission && !admission.refused && !owner
++    ) {
++      if (usedReadQuota.has(presented)) {
++        const requestId = randomBytes(12).toString("hex");
++        limiterDenials.add(requestId);
++        const wrongError = faults.failureFault === "8.L2431a";
++        const reply = jsonReply(wrongError ? 400 : 429, {
++          error: {
++            type: wrongError ? "invalid_request_error" : "rate_limit_error",
++            code: wrongError ? "invalid_request" : "rate_limit_exceeded",
++            message: "The disposable read quota is exhausted.",
++            request_id: requestId,
++          },
++        }, {
++          "PDPP-Version": "0.1",
++          "Request-Id": requestId,
++          ...(faults.failureFault === "8.L2431b" ? {} : { "Retry-After": "1" }),
++        });
++        response.writeHead(reply.status, reply.headers);
++        response.end(reply.body);
++        return;
++      }
++      usedReadQuota.add(presented);
++    }
+     let reply: Reply;
+     if (owner && exchange.method === "DELETE" && RECORD_PATH.test(exchange.path)) {
+       reply = applyOwnerDelete(exchange);
+@@ -622,6 +656,10 @@ export async function startResourceStandIn(
+       ],
+     },
+     ownerToken,
++    openFailureProbe: (kind) => startResourceStandIn(names, undefined, { ...faults, failureProbe: kind }),
++    traceFor: (requestId) => Promise.resolve(
++      limiterDenials.has(requestId) ? { kind: "rate-limit", denied: true } : null
++    ),
+     publishTimeRevision: (revision) => {
+       if (!declaration) {
+         throw new Error("The disposable source has no declaration.");
+diff --git a/packages/conformance-suite/src/tests/resource-family.ts b/packages/conformance-suite/src/tests/resource-family.ts
+index cf05c3b7..59606980 100644
+--- a/packages/conformance-suite/src/tests/resource-family.ts
++++ b/packages/conformance-suite/src/tests/resource-family.ts
+@@ -7,6 +7,7 @@ import { ACCESS_CASES } from "./resource-family-access.ts";
+ import { BLOB_CASES } from "./resource-family-blobs.ts";
+ import { CHANGE_TRACKING_CASES } from "./resource-family-change-tracking.ts";
+ import { DATA_MODEL_CASES } from "./resource-family-data-model.ts";
++import { FAILURE_PROBE_CASES } from "./resource-family-failure-probes.ts";
+ import { FRESHNESS_CASES } from "./resource-family-freshness.ts";
+ import { INTROSPECTION_CASES } from "./resource-family-introspection.ts";
+ import { READ_CASES } from "./resource-family-reads.ts";
+@@ -27,4 +28,5 @@ export const RESOURCE_CASES: readonly FamilyCase<"resources">[] = [
+   ...SUBJECT_CASES,
+   ...FRESHNESS_CASES,
+   ...INTROSPECTION_CASES,
++  ...FAILURE_PROBE_CASES,
+ ].map(judged);
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index 0185489a..4bfcfe2f 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
+   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+ });
+ 
+-test("the assessment plan leaves 62 authorization-server, 96 resource-server and no client records without cases", () => {
++test("the assessment plan leaves 62 authorization-server, 94 resource-server and no client records without cases", () => {
+   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
+@@ -422,7 +422,8 @@ test("the assessment plan leaves 62 authorization-server, 96 resource-server and
+   // The current-authentication lifecycle write has a deciding case.
+   assert.equal(gaps("authorization-server"), 62);
+   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
+-  assert.equal(gaps("resource-server"), 96);
++  // An attributable rate limiter refusal decides 8.L2431a and 8.L2431b independently.
++  assert.equal(gaps("resource-server"), 94);
+   assert.equal(gaps("client"), 0);
+ });
+ 
+diff --git a/packages/conformance-suite/src/tests/resource-family-failure-probes.ts b/packages/conformance-suite/src/tests/resource-family-failure-probes.ts
+new file mode 100644
+index 00000000..28c7661c
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/resource-family-failure-probes.ts
+@@ -0,0 +1,61 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { describeResourceExchange } from "../harness/families/resources.ts";
++import { requestCore } from "../harness/http.ts";
++import { MissingFamilyInput } from "../harness/runner.ts";
++import { defineCase, grantOf, object, Observation } from "./resource-family-kit.ts";
++
++const INPUT = "Target exposes no openFailureProbe rate-limit control: a disposable operator quota and a trace correlated to the protected read are needed.";
++
++function rateCase(record: "8.L2431a" | "8.L2431b", slug: string) {
++  return defineCase(slug, [record], async (family) => {
++    if (!family.openFailureProbe) {
++      throw new MissingFamilyInput(INPUT);
++    }
++    const probe = await family.openFailureProbe("rate-limit").catch((cause: unknown) => {
++      throw new MissingFamilyInput(INPUT, { cause });
++    });
++    try {
++      const { token } = await grantOf(probe, [
++        { name: probe.fixture.cast.streams.primary, fields: ["id", "title"], instanceIds: [probe.fixture.cast.instances.first] },
++      ]);
++      const location = `${probe.queryBase}/streams`;
++      const control = await requestCore(probe.queryBase, location, { token });
++      if (control.status !== 200) {
++        throw new MissingFamilyInput("The target did not admit the first otherwise identical protected read in its disposable quota.");
++      }
++      const refusal = await requestCore(probe.queryBase, location, { token });
++      const requestId = refusal.headers.get("Request-Id");
++      const trace = requestId === null ? null : await probe.traceFor(requestId);
++      if (trace?.kind !== "rate-limit" || !trace.denied) {
++        throw new MissingFamilyInput("The target provided no Request-Id-correlated rate limiter denial for the observed exchange.");
++      }
++      const observed = new Observation("Core protected read with a correlated operator limiter decision", true);
++      observed.cite(describeResourceExchange(control));
++      observed.cite(describeResourceExchange(refusal));
++      const error = object(object(refusal.json).error);
++      if (record === "8.L2431a") {
++        observed.expect(
++          refusal.status === 429 && error.code === "rate_limit_exceeded" && error.type === "rate_limit_error",
++          "The exhausted quota returned HTTP 429 with the Core rate-limit error.",
++          "The exhausted quota did not return HTTP 429 with the Core rate-limit error."
++        );
++      } else {
++        observed.expect(
++          Boolean(refusal.headers.get("Retry-After")?.trim()),
++          "The limiter refusal carried Retry-After.",
++          "The limiter refusal lacked Retry-After."
++        );
++      }
++      return observed.outcome();
++    } finally {
++      await probe.close();
++    }
++  });
++}
++
++export const FAILURE_PROBE_CASES = [
++  rateCase("8.L2431a", "rate-limit-exhaustion-refusal"),
++  rateCase("8.L2431b", "rate-limit-refusal-retry-after"),
++];
+diff --git a/packages/conformance-suite/test/capability-failure-probes.test.ts b/packages/conformance-suite/test/capability-failure-probes.test.ts
+new file mode 100644
+index 00000000..c64c7037
+--- /dev/null
++++ b/packages/conformance-suite/test/capability-failure-probes.test.ts
+@@ -0,0 +1,55 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import type { ResourcesFamily } from "../src/harness/families/resources.ts";
++import { runFamilyCase } from "../src/harness/runner.ts";
++import { startResourceStandIn } from "../src/harness/standins/resources.ts";
++import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
++
++const records = ["8.L2431a", "8.L2431b"] as const;
++
++async function decide(id: (typeof records)[number], family: ResourcesFamily) {
++  const registered = RESOURCE_CASES.find((row) => row.requirements.some((record) => record.id === id));
++  assert.ok(registered, `${id} must have a registered case`);
++  assert.equal(registered.requirements.length, 1, "Each refusal duty is decided independently.");
++  return runFamilyCase(registered, { families: { resources: family } });
++}
++
++for (const id of records) {
++  test(`${id}: an ordinary read after genuine quota exhaustion decides only its own duty`, async () => {
++    const clean = await startResourceStandIn();
++    const broken = await startResourceStandIn(undefined, undefined, { failureFault: id });
++    try {
++      assert.equal(typeof clean.openFailureProbe, "function");
++      const sibling = id === "8.L2431a" ? "8.L2431b" : "8.L2431a";
++      const good = await decide(id, clean);
++      assert.equal(good.outcome, "pass", JSON.stringify(good));
++      const bad = await decide(id, broken);
++      assert.equal(bad.outcome, "fail", JSON.stringify(bad));
++      const other = await decide(sibling, broken);
++      assert.equal(other.outcome, "pass", JSON.stringify(other));
++    } finally {
++      await Promise.all([clean.close(), broken.close()]);
++    }
++  });
++}
++
++test("missing optional operator control is target-caused Not verified, not a suite gap", async () => {
++  const peer = await startResourceStandIn();
++  try {
++    const { openFailureProbe, ...family } = peer;
++    assert.equal(typeof openFailureProbe, "function");
++    for (const id of records) {
++      const result = await decide(id, family);
++      assert.equal(result.outcome, "not-verified");
++      if (result.outcome === "not-verified") {
++        assert.equal(result.cause, "target");
++        assert.match(result.missingInput, /openFailureProbe.*trace/);
++      }
++    }
++  } finally {
++    await peer.close();
++  }
++});

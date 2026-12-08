@@ -1,0 +1,233 @@
+diff --git a/packages/conformance-suite/src/harness/client-adapter.ts b/packages/conformance-suite/src/harness/client-adapter.ts
+index 21fac3ce..15e9d03c 100644
+--- a/packages/conformance-suite/src/harness/client-adapter.ts
++++ b/packages/conformance-suite/src/harness/client-adapter.ts
+@@ -1389,6 +1389,16 @@ async function startFixture(
+       }),
+     introspect: (token) => Promise.resolve(structuredClone(authorize.grants.introspect(token))),
+     observeOwnerErasureConfirmation: (grantId) => Promise.resolve(authorize.grants.ownerErasureConfirmation(grantId)),
++    endReadableGrant(grantId, ending) {
++      if (ending.cause === "revoked") {
++        authorize.grants.endGrant(grantId, "keep");
++      } else if (ending.expiresAt >= clock()) {
++        controlledTime = ending.expiresAt + 1000;
++      } else {
++        return Promise.reject(new Error("The fixture needs a future issued grant deadline."));
++      }
++      return Promise.resolve();
++    },
+     read: (token) =>
+       fetch(`${url}${queryBase}/streams`, { headers: { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" } }),
+     controls: {
+diff --git a/packages/conformance-suite/src/harness/families/tokens.ts b/packages/conformance-suite/src/harness/families/tokens.ts
+index 23d8cffb..967c3ebe 100644
+--- a/packages/conformance-suite/src/harness/families/tokens.ts
++++ b/packages/conformance-suite/src/harness/families/tokens.ts
+@@ -208,6 +208,14 @@ export interface OwnerErasureConfirmation {
+ }
+ 
+ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenLifecycleControls> {
++  /**
++   * End this exact previously readable grant, without answering the later resource request.
++   * A real target must support owner revocation and an owner-set short grant lifetime with
++   * a controlled clock (or waiting for the issued deadline). The suite observes both the
++   * lifecycle assessment and the resource response separately after the transition.
++   */
++  readonly endReadableGrant?: (grantId: string, ending:
++    { readonly cause: "revoked" } | { readonly cause: "expired"; readonly expiresAt: number }) => Promise<void>;
+   /**
+    * The owner's approval of a pending authorization request. It receives the authorization URL
+    * the client would send the owner to and returns the callback URL the AS redirects to after the
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index 57be0b62..af6ddb68 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -23,7 +23,7 @@ import { OWNER_FILTER_CASE } from "./resource-family-owner-filter.ts";
+ import { OWNER_QUERY_CASES } from "./resource-family-owner-query.ts";
+ import { PRODUCER_CASES } from "./resource-family-producer.ts";
+ import { SEPARATED_RESOURCE_CASES } from "./resource-family-separated.ts";
+-import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { TERMINAL_RESOURCE_READ_CASES, TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -49,6 +49,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+   tokens: [
+     ...TOKEN_LIFECYCLE_CASES,
++    ...TERMINAL_RESOURCE_READ_CASES,
+     ...OWNER_ENDING_CASES,
+     ...OWNER_INSTRUCTION_CASES,
+     ...OWNER_REPORT_CASES,
+diff --git a/packages/conformance-suite/src/tests/token-family.ts b/packages/conformance-suite/src/tests/token-family.ts
+index e3876a78..47d73c11 100644
+--- a/packages/conformance-suite/src/tests/token-family.ts
++++ b/packages/conformance-suite/src/tests/token-family.ts
+@@ -402,6 +402,10 @@ const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
+     "RS ordinary read",
+   ],
+   "RS-19": ["RS ordinary read"],
++  "RS-19-expired": ["RS ordinary read"],
++  "RS-19-revoked": ["RS ordinary read"],
++  "8.L2424a": ["RS ordinary read"],
++  "8.L2425a": ["RS ordinary read"],
+   "7-1714-0": ["POST lifecycle endpoint"],
+   "7-1717-0": ["POST token endpoint (authorization code)", "RS ordinary read"],
+ };
+@@ -3060,6 +3064,54 @@ const processingStopTime = defineCase("7-1822-0", "token-family-processing-stop-
+   )
+ );
+ 
++/** A target's lifecycle reply establishes the reason independently from the resource it serves. */
++function terminalRead(id: string, cause: "expired" | "revoked", assertion: "code" | "challenge") {
++  return defineCase(id, `terminal-${cause}-read-${assertion}`, async (family) => {
++    const end = input(family.endReadableGrant, "Target exposes no terminal-grant control (owner revoke and short grant lifetime/clock)");
++    const as = await oauth(family);
++    const wanted = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
++    const grant = await issue(family, as, false,
++      cause === "expired" ? { expiresAt: wanted.toISOString().replace(FRACTION, "Z") } : undefined);
++    const before = await family.read(grant.token);
++    const beforeBody = await family.capture.readBody(before);
++    input(before.status === 200 && before.headers.get("PDPP-Version") === "0.1" && Array.isArray(object(beforeBody).data),
++      "An ordinary Core read successfully authenticated by the exact granted token");
++    if (cause === "expired") {
++      const expiry = epoch(grant.grant.expires_at);
++      input(Number.isFinite(expiry) && expiry > epoch(grant.grant.issued_at), "The owner-set deadline on the issued grant");
++      await end(grant.id, { cause, expiresAt: expiry });
++    } else {
++      await end(grant.id, { cause });
++    }
++    const state = lifecycleObservation(await as.lifecycle(grant.id, grant.token), grant.id);
++    const inactive = tokenObservation(await family.introspect(grant.token));
++    input(state.bound && state.answer?.read_state === cause && inactive.active === false,
++      "Authenticated lifecycle reason for this grant and independent inactive token status");
++    const response = await family.read(grant.token);
++    const body = object(await family.capture.readBody(response));
++    if (isNonDecision(response.status) || response.headers.get("PDPP-Version") !== "0.1") {
++      return unresolved("Read with the ended grant", "An observable Core resource decision after the authenticated terminal event");
++    }
++    const scheme = response.headers.get("WWW-Authenticate") ?? "";
++    const error = object(body.error);
++    const noData = rows(body.data).length === 0;
++    const matched = assertion === "challenge"
++      ? BEARER_CHALLENGE.test(scheme) && bearerInvalidToken(scheme)
++      : error.type === "authentication_error" && (error.code === `grant_${cause}` || error.code === "authentication_error");
++    return observed("Resource read following the independently established terminal event",
++      response.status === 401 && noData && matched,
++      "The Core resource denied the same previously readable token with the required terminal refusal.",
++      "The Core resource did not present the required terminal refusal for the previously readable token.");
++  });
++}
++
++export const TERMINAL_RESOURCE_READ_CASES = [
++  terminalRead("8.L2424a", "expired", "code"),
++  terminalRead("8.L2425a", "revoked", "code"),
++  terminalRead("RS-19-expired", "expired", "challenge"),
++  terminalRead("RS-19-revoked", "revoked", "challenge"),
++] as const;
++
+ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
+   revocationStatus,
+   binding,
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index b408f8e1..f7067111 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
+   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+ });
+ 
+-test("the assessment plan leaves 22 authorization-server, 71 resource-server and no client records without cases", () => {
++test("the assessment plan leaves 22 authorization-server, 67 resource-server and no client records without cases", () => {
+   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
+@@ -424,7 +424,8 @@ test("the assessment plan leaves 22 authorization-server, 71 resource-server and
+   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
+   // Separated token authority and enforceable bindings give thirteen more records a deciding case.
+   // One current-default read cannot observe whether a later release changed the default.
+-  assert.equal(gaps("resource-server"), 71);
++  // Authenticated grant expiry and revocation add four independent resource-refusal assertions.
++  assert.equal(gaps("resource-server"), 67);
+   assert.equal(gaps("client"), 0);
+ });
+ 
+diff --git a/packages/conformance-suite/test/capability-freshness-and-terminal-reads.test.ts b/packages/conformance-suite/test/capability-freshness-and-terminal-reads.test.ts
+new file mode 100644
+index 00000000..169c3b97
+--- /dev/null
++++ b/packages/conformance-suite/test/capability-freshness-and-terminal-reads.test.ts
+@@ -0,0 +1,73 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { startClientFixture } from "../src/harness/client-adapter.ts";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import type { AssertionResult } from "../src/report/result.ts";
++import { FAMILY_CASES } from "../src/tests/family-registry.ts";
++
++const selector = [
++  { cause: "expired", classification: "8.L2424a", challenge: "RS-19-expired" },
++  { cause: "revoked", classification: "8.L2425a", challenge: "RS-19-revoked" },
++] as const;
++
++function probeFor(id: string) {
++  const probe = FAMILY_CASES.tokens?.find(({ caseId }) => caseId.startsWith(id + "/"));
++  assert.ok(probe, id + " must have a registered terminal-read probe");
++  return probe;
++}
++
++for (const { cause, classification, challenge } of selector) {
++  test(`${cause}: real ending, generic refusal, two independent faulty replies`, async () => {
++    for (const fault of [undefined, "generic", "wrong-cause", "missing-challenge"] as const) {
++      for (const id of [classification, challenge]) {
++        const peer = await startClientFixture();
++        try {
++          assert.equal(typeof peer.tokenLifecycle.endReadableGrant, "function");
++          let reads = 0;
++          peer.configureFault((request) => {
++            if (request.method !== "GET" || request.path !== "/v1/streams") return undefined;
++            reads++;
++            if (reads !== 2 || !fault) return undefined;
++            const code = fault === "wrong-cause"
++              ? (cause === "expired" ? "grant_revoked" : "grant_expired")
++              : "authentication_error";
++            return {
++              status: 401,
++              headers: {
++                "PDPP-Version": "0.1",
++                ...(fault !== "missing-challenge" && { "WWW-Authenticate": 'Bearer error="invalid_token"' }),
++              },
++              body: { error: { code, type: "authentication_error" } },
++            };
++          });
++          const result: AssertionResult | undefined =
++            (await runFamilyAssertions(probeFor(id), { families: { tokens: peer.tokenLifecycle } }))[0];
++          const fails = (id === classification && fault === "wrong-cause") ||
++            (id === challenge && fault === "missing-challenge");
++          assert.equal(result?.outcome, fails ? "fail" : "pass", JSON.stringify(result));
++          assert.equal(reads, 2);
++        } finally {
++          await peer.close();
++        }
++      }
++    }
++  });
++}
++
++test("a target without a controlled terminal grant is named, never failed", async () => {
++  const probe = probeFor("8.L2424a");
++  const peer = await startClientFixture();
++  try {
++    const { endReadableGrant: omitted, ...target } = peer.tokenLifecycle;
++    assert.equal(typeof omitted, "function");
++    const result: AssertionResult | undefined =
++      (await runFamilyAssertions(probe, { families: { tokens: target } }))[0];
++    assert.ok(result?.outcome === "not-verified");
++    assert.match(result.missingInput, /no terminal-grant control/iu);
++  } finally {
++    await peer.close();
++  }
++});

@@ -1,0 +1,324 @@
+diff --git a/packages/conformance-suite/src/harness/families/resources.ts b/packages/conformance-suite/src/harness/families/resources.ts
+index ae5d66b5..7b073846 100644
+--- a/packages/conformance-suite/src/harness/families/resources.ts
++++ b/packages/conformance-suite/src/harness/families/resources.ts
+@@ -350,6 +350,21 @@ export interface ResourceTimeRevision {
+   readonly version: string;
+ }
+ 
++export interface ExtensionResource {
++  /** Expected identity from deployment configuration, not from the metadata response. */
++  readonly resource: string;
++  readonly metadataUrl: string;
++  readonly extensionStatusUrl: string;
++  readonly extensionInstalled: boolean;
++  readonly issuerEnumeration: "enumerable" | "not-enumerable";
++}
++
++export interface ExtensionResourcesFixture {
++  readonly resources: readonly ExtensionResource[];
++  /** Identifier of the installed optional capability, obtained independently of discovery. */
++  readonly extension: string;
++}
++
+ export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
+   /** What the store holds, as the adapter declares it. */
+   readonly fixture: {
+@@ -389,6 +404,12 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
+     readonly ownerBefore: boolean | null;
+     readonly ownerAfter: boolean | null;
+   } | null>;
++  /**
++   * Return independently provisioned identities on one multi-resource target, with an installed optional
++   * extension, an extension-free control, ordinary metadata/activation endpoints and declared enumerable
++   * and non-enumerable issuer policies. Omit it if the target cannot supply those observations.
++   */
++  readonly openExtensionResources?: () => Promise<ExtensionResourcesFixture>;
+   /**
+    * Provision the pinned synthetic profile through a deployed evidence producer,
+    * ordinary grants and independent key setup. Omit this operation when the
+@@ -450,6 +471,10 @@ export const FIELD_ORDER_PROBE_LIMIT = "93";
+ export const SPARSE_LIST_PROBE_LIMIT = "94";
+ 
+ export type ResourceFault =
++  | "8.L2038b"
++  | "8.L2054b"
++  | "8.L2056a"
++  | "S12-extensions-2"
+   | "8.L2212a"
+   | "4.7-14a"
+   | "4.7-14b"
+@@ -599,6 +624,10 @@ export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, R
+   close: () => Promise<void>;
+ };
+ export const RESOURCE_FAULTS = [
++  "8.L2038b",
++  "8.L2054b",
++  "8.L2056a",
++  "S12-extensions-2",
+   "8.L2212a",
+   "4.7-14a",
+   "4.7-14b",
+diff --git a/packages/conformance-suite/src/harness/standins/resources.ts b/packages/conformance-suite/src/harness/standins/resources.ts
+index dbaf6fb3..b136825a 100644
+--- a/packages/conformance-suite/src/harness/standins/resources.ts
++++ b/packages/conformance-suite/src/harness/standins/resources.ts
+@@ -347,6 +347,20 @@ export async function startResourceStandIn(
+   }
+ 
+   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: HTTP admission, forwarding and reply-side faults share the same exchange.
++  const extension = "https://profiles.conformance.invalid/optional-counter";
++  let extensionFixtureOpen = false;
++  const extensionResources = () =>
++    ([
++      { name: "indexed", extensionInstalled: true, issuerEnumeration: "enumerable" },
++      { name: "federated", extensionInstalled: true, issuerEnumeration: "not-enumerable" },
++      { name: "base", extensionInstalled: false, issuerEnumeration: "enumerable" },
++    ] as const).map((entry) => ({
++      ...entry,
++      resource: `${frontUrl}/extension-fixture/${entry.name}`,
++      metadataUrl: `${frontUrl}/.well-known/oauth-protected-resource/extension-fixture/${entry.name}`,
++      extensionStatusUrl: `${frontUrl}/extension-fixture/${entry.name}/optional-counter`,
++    }));
++
+   const server = createServer(async (request, response) => {
+     const url = new URL(request.url ?? "/", frontUrl);
+     const exchange: Exchange = {
+@@ -358,6 +372,35 @@ export async function startResourceStandIn(
+       ),
+       body: await readBody(request),
+     };
++    if (extensionFixtureOpen && exchange.method === "GET") {
++      const resources = extensionResources();
++      const metadata = resources.find((entry) => new URL(entry.metadataUrl).pathname === exchange.path);
++      const operation = resources.find((entry) => new URL(entry.extensionStatusUrl).pathname === exchange.path);
++      if (metadata) {
++        const body = {
++          resource: active === "8.L2038b" && metadata.name === "indexed" ? frontUrl : metadata.resource,
++          ...(metadata.issuerEnumeration === "enumerable" || active === "8.L2054b"
++            ? { authorization_servers: [peer.url] }
++            : {}),
++          ...(metadata.extensionInstalled
++            ? active === "S12-extensions-2" ? {} : { capabilities: { [extension]: { status_url: metadata.extensionStatusUrl } } }
++            : active === "8.L2056a" ? { capabilities: {} } : {}),
++          ...(active === "8.L2038b" && metadata.name === "indexed" ? { resources: resources.map((entry) => entry.resource) } : {}),
++        };
++        const reply = jsonReply(200, body);
++        response.writeHead(reply.status, reply.headers);
++        response.end(reply.body);
++        return;
++      }
++      if (operation) {
++        const reply = operation.extensionInstalled
++          ? jsonReply(200, { capability: extension, counter: 0 })
++          : jsonReply(404, { error: "not_found" });
++        response.writeHead(reply.status, reply.headers);
++        response.end(reply.body);
++        return;
++      }
++    }
+     const presented = BEARER.exec(request.headers.authorization ?? "")?.groups?.token;
+     const profileReceipt = profile.receive(exchange, presented);
+     if (profileReceipt) {
+@@ -769,6 +812,10 @@ export async function startResourceStandIn(
+       return Promise.resolve();
+     },
+     openEvidenceProfile,
++    openExtensionResources: () => {
++      extensionFixtureOpen = true;
++      return Promise.resolve({ resources: extensionResources(), extension });
++    },
+     submitRecord,
+     controls: { ...peer.tokenLifecycle.controls, write },
+     grant: oauthGrant,
+diff --git a/packages/conformance-suite/src/tests/resource-family.ts b/packages/conformance-suite/src/tests/resource-family.ts
+index cf05c3b7..83948d52 100644
+--- a/packages/conformance-suite/src/tests/resource-family.ts
++++ b/packages/conformance-suite/src/tests/resource-family.ts
+@@ -7,6 +7,7 @@ import { ACCESS_CASES } from "./resource-family-access.ts";
+ import { BLOB_CASES } from "./resource-family-blobs.ts";
+ import { CHANGE_TRACKING_CASES } from "./resource-family-change-tracking.ts";
+ import { DATA_MODEL_CASES } from "./resource-family-data-model.ts";
++import { EXTENSION_CASES } from "./resource-family-extensions.ts";
+ import { FRESHNESS_CASES } from "./resource-family-freshness.ts";
+ import { INTROSPECTION_CASES } from "./resource-family-introspection.ts";
+ import { READ_CASES } from "./resource-family-reads.ts";
+@@ -26,5 +27,6 @@ export const RESOURCE_CASES: readonly FamilyCase<"resources">[] = [
+   storedRecordKeys,
+   ...SUBJECT_CASES,
+   ...FRESHNESS_CASES,
++  ...EXTENSION_CASES,
+   ...INTROSPECTION_CASES,
+ ].map(judged);
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index b408f8e1..8b33671d 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -424,7 +424,8 @@ test("the assessment plan leaves 22 authorization-server, 71 resource-server and
+   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
+   // Separated token authority and enforceable bindings give thirteen more records a deciding case.
+   // One current-default read cannot observe whether a later release changed the default.
+-  assert.equal(gaps("resource-server"), 71);
++  // The extension capability now supplies four independently judged discovery and omission rows.
++  assert.equal(gaps("resource-server"), 67);
+   assert.equal(gaps("client"), 0);
+ });
+ 
+diff --git a/packages/conformance-suite/src/tests/resource-family-extensions.ts b/packages/conformance-suite/src/tests/resource-family-extensions.ts
+new file mode 100644
+index 00000000..99ecec4d
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/resource-family-extensions.ts
+@@ -0,0 +1,107 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import type { ExtensionResource, ResourcesFamily } from "../harness/families/resources.ts";
++import type { PdppResponse } from "../harness/http.ts";
++import { MissingFamilyInput } from "../harness/runner.ts";
++import { object, defineCase, input, Observation, observeLeg } from "./resource-family-kit.ts";
++
++const MISSING = "The target exposes no openExtensionResources operation: installed optional extension, separate resource metadata identities, extension-free control, and independently declared issuer enumeration policies";
++
++async function fixtureOf(family: ResourcesFamily) {
++  const open = input(family.openExtensionResources, MISSING);
++  const fixture = await open();
++  const { resources } = fixture;
++  if (
++    !fixture.extension ||
++    new Set(resources.map(({ resource }) => resource)).size !== resources.length ||
++    new Set(resources.map(({ metadataUrl }) => metadataUrl)).size !== resources.length ||
++    !resources.some((entry) => entry.extensionInstalled && entry.issuerEnumeration === "enumerable") ||
++    !resources.some((entry) => entry.extensionInstalled && entry.issuerEnumeration === "not-enumerable") ||
++    !resources.some((entry) => !entry.extensionInstalled)
++  ) {
++    throw new MissingFamilyInput(MISSING);
++  }
++  return fixture;
++}
++
++async function metadataFor(family: ResourcesFamily, seen: Observation, entry: ExtensionResource) {
++  const response = await seen.raw(family, entry.metadataUrl);
++  return { response, metadata: object(response.json) };
++}
++
++function successful(response: PdppResponse) {
++  return response.status === 200;
++}
++
++export const EXTENSION_CASES = [
++  defineCase("extension-separate-resource-metadata", ["8.L2038b"], async (family) => {
++    const seen = new Observation("Independent resource discovery");
++    return { byRecord: { "8.L2038b": await observeLeg(seen, async () => {
++      const { resources } = await fixtureOf(family);
++      for (const entry of resources) {
++        const { response, metadata } = await metadataFor(family, seen, entry);
++        seen.expect(
++          successful(response) && metadata.resource === entry.resource,
++          "The independently provisioned identity has its own metadata document.",
++          "Discovery did not produce an individual metadata document for the provisioned identity.",
++          [response]
++        );
++      }
++    }) } };
++  }),
++  defineCase("extension-incomplete-issuer-directory-is-omitted", ["8.L2054b"], async (family) => {
++    const seen = new Observation("Non-enumerable issuer directory");
++    return { byRecord: { "8.L2054b": await observeLeg(seen, async () => {
++      const { resources } = await fixtureOf(family);
++      for (const entry of resources.filter((item) => item.issuerEnumeration === "not-enumerable")) {
++        const { response, metadata } = await metadataFor(family, seen, entry);
++        seen.expect(
++          successful(response) && typeof metadata.resource === "string" && !Object.hasOwn(metadata, "authorization_servers"),
++          "The target omitted the issuer list because the deployment cannot enumerate it.",
++          "The non-enumerable resource published a list, or its metadata was not readable.",
++          [response]
++        );
++      }
++    }) } };
++  }),
++  defineCase("extension-free-metadata-omits-capabilities", ["8.L2056a"], async (family) => {
++    const seen = new Observation("Core-only deployment metadata");
++    return { byRecord: { "8.L2056a": await observeLeg(seen, async () => {
++      const { resources, extension } = await fixtureOf(family);
++      for (const entry of resources.filter((item) => !item.extensionInstalled)) {
++        const status = await seen.raw(family, entry.extensionStatusUrl);
++        if (status.status !== 404 || object(status.json).capability === extension) {
++          throw new MissingFamilyInput("A confirmed extension-free resource identity");
++        }
++        const { response, metadata } = await metadataFor(family, seen, entry);
++        seen.expect(
++          successful(response) && typeof metadata.resource === "string" && !Object.hasOwn(metadata, "capabilities"),
++          "The extension-free identity omitted capabilities.",
++          "The extension-free identity published capabilities, or its metadata was not readable.",
++          [status, response]
++        );
++      }
++    }) } };
++  }),
++  defineCase("extension-installed-capability-is-discoverable", ["S12-extensions-2"], async (family) => {
++    const seen = new Observation("Discovery of the installed optional counter extension");
++    return { byRecord: { "S12-extensions-2": await observeLeg(seen, async () => {
++      const { resources, extension } = await fixtureOf(family);
++      for (const entry of resources.filter((item) => item.extensionInstalled)) {
++        const status = await seen.raw(family, entry.extensionStatusUrl);
++        if (status.status !== 200 || object(status.json).capability !== extension) {
++          throw new MissingFamilyInput("An active optional extension confirmed by its ordinary endpoint");
++        }
++        const { response, metadata } = await metadataFor(family, seen, entry);
++        const advertised = object(object(metadata.capabilities)[extension]);
++        seen.expect(
++          successful(response) && advertised.status_url === entry.extensionStatusUrl,
++          "Metadata discovered the installed optional counter, in both enumerable and non-enumerable deployment examples.",
++          "Ordinary extension operation succeeded, but resource metadata did not advertise it.",
++          [status, response]
++        );
++      }
++    }) } };
++  }),
++];
+diff --git a/packages/conformance-suite/test/capability-extensions.test.ts b/packages/conformance-suite/test/capability-extensions.test.ts
+new file mode 100644
+index 00000000..a5a98200
+--- /dev/null
++++ b/packages/conformance-suite/test/capability-extensions.test.ts
+@@ -0,0 +1,39 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { startResourceStandIn } from "../src/harness/standins/resources.ts";
++import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
++
++const records = ["8.L2038b", "8.L2054b", "8.L2056a", "S12-extensions-2"] as const;
++
++test("extension discovery uses ordinary exchanges and isolates each disclosure fault", async () => {
++  const standIn = await startResourceStandIn();
++  try {
++    assert.ok(standIn.openExtensionResources);
++    assert.equal((await standIn.openExtensionResources()).resources.length, 3);
++    const selected = records.map((id) => {
++      const found = RESOURCE_CASES.find((entry) => entry.caseId.startsWith(id + "/"));
++      assert.ok(found, id + " is registered");
++      return found;
++    });
++    for (const fault of [undefined, ...records]) {
++      standIn.fault(fault);
++      for (const [index, entry] of selected.entries()) {
++        const [verdict] = await runFamilyAssertions(entry, { families: { resources: standIn } });
++        assert.equal(verdict?.outcome, records[index] === fault ? "fail" : "pass", entry.caseId);
++      }
++    }
++    const { openExtensionResources: omitted, ...without } = standIn;
++    assert.ok(omitted);
++    for (const entry of selected) {
++      const [verdict] = await runFamilyAssertions(entry, { families: { resources: without } });
++      assert.equal(verdict?.outcome, "not-verified");
++      assert.match(JSON.stringify(verdict), /openExtensionResources/);
++    }
++  } finally {
++    await standIn.close();
++  }
++});
