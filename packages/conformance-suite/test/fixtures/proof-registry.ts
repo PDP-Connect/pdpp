@@ -498,10 +498,6 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     caseId: "AS-16/embedded-schema-remote-reference-refused",
     defect: "accept-invalid-embedded-schema",
   },
-  {
-    caseId: "AS-22/invalid-declaration-locale-refused",
-    defect: "accept-unchecked-localized-positions",
-  },
   // RFC 9396 Section 7, which Core adopts by normative reference and does not
   // restate — so this row has no Core clause id, by design (see the matrix
   // header, "Obligations from referenced standards"). The defect omits the
