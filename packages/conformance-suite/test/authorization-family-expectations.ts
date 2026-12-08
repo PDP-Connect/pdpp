@@ -8,7 +8,20 @@
 import { PROCESSING_ABSENCE_RECORDS } from "../src/tests/authorization-profile-absence.ts";
 
 // Conditional records the stand-in's issued grant shows absent their Core condition: not applicable on that grant.
-export const NOT_APPLICABLE_ON_STAND_IN = ["7-1389-5", "7-1391-6", ...PROCESSING_ABSENCE_RECORDS] as const;
+// The no-implicit-authority case runs its records against the empty advertisement too: AS-36d and 6.8-24a name no
+// requested permission the AS approves, and the processing-authority duties need a registered profile (Core 1144, 2660).
+export const NOT_APPLICABLE_ON_STAND_IN = [
+  "7-1389-5",
+  "7-1391-6",
+  ...PROCESSING_ABSENCE_RECORDS,
+  "AS-36d",
+  "6.8-24a",
+  "AS-37c",
+  "AS-37d",
+  "C7-3",
+  "C7-4",
+  "C7-7",
+] as const;
 
 export const isNotApplicableOnStandIn = (caseId: string) =>
   NOT_APPLICABLE_ON_STAND_IN.some((record) => caseId.endsWith(`@${record}`));
@@ -87,7 +100,11 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   ],
   "7.15-10": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
   // The AS-14a fault accepts an unsupported permission, which the AS-33 metadata case refuses (Core 6.9).
-  "AS-14a": ["AS-33/authorization-family-detail-metadata"],
+  // AS-56d states the same closed rules as an independent-recipient permission request, which the fault accepts.
+  "AS-14a": [
+    "AS-33/authorization-family-detail-metadata",
+    "AS-56a/authorization-family-independent-recipient-disclosure",
+  ],
   // Core 6.R1091-2: a review that omits the purpose description also loses the purpose text the inert-sink case reads.
   // It also changes the reviewed description: the exact-review case sees the review change between approval and retention, and
   // the commitments case sees a recipient commitment missing from the review.
@@ -124,4 +141,12 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "6.R1210-1": ["AS-5a/authorization-family-one-selection-form"],
   // Core 6.R1034-2 renders the client's logo in consent; the trust case judges that logo as Core 6.R1034-1 does.
   "6.R1034-2": ["6.R1032-1/authorization-family-trust-signal-and-logo-rendering"],
+};
+
+/**
+ * With a supported permission the stand-in has no registered processing profile or issuance trial, so these duties stay
+ * the target's to supply. With none advertised they are Not applicable (Core 1144, 2660).
+ */
+export const NEEDS_REGISTERED_PROFILE: Readonly<Record<string, readonly string[]>> = {
+  "AS-36d/authorization-family-no-implicit-processing-authority": ["AS-37c", "AS-37d", "C7-3", "C7-4", "C7-7"],
 };

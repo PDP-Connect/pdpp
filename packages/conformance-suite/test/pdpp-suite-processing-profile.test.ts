@@ -72,3 +72,25 @@ test("a nonempty inventory leaves processing conditions unverified while the ori
     assert.ok(result.missingInput.length > 40, id);
   }
 });
+
+const AUTHORITY_CASE_ID = "AS-36d/authorization-family-no-implicit-processing-authority";
+const AUTHORITY_IDS = ["AS-36d", "6.8-24a", "AS-37c", "AS-37d", "C7-3", "C7-4", "C7-7"] as const;
+
+test("on an empty advertisement a report reads the processing-authority duties Not applicable, citing Core 1144 and 2660", async () => {
+  const authorityCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === AUTHORITY_CASE_ID);
+  assert.ok(authorityCase);
+  const outcomes = await runFamilyAssertions(authorityCase, {
+    families: { authorization: createAuthorizationStandIn() },
+  });
+  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
+  const report = assessPlan({ subject: { id: "fixture", version: "0", limits: [] }, plan, results: outcomes });
+  for (const id of AUTHORITY_IDS) {
+    const row = report.records.find(({ record }) => record.id === id);
+    assert.equal(row?.outcome, "not-applicable", id);
+    const result = outcomes.find((entry) => entry.caseId === `${AUTHORITY_CASE_ID}@${id}`);
+    assert.ok(result?.outcome === "not-applicable", id);
+    const evidence = JSON.stringify(result.evidence);
+    assert.ok(evidence.includes("Core 1144") && evidence.includes("Core 2660"), id);
+  }
+  assert.equal(report.records.find(({ record }) => record.id === "6.8-24b")?.outcome, "pass");
+});
