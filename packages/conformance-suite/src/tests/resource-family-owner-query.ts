@@ -256,33 +256,34 @@ const declaredRange: Inspect = async (probe) => {
   const declared = await probe.list(probe.primary, { "filter[created_at][gte]": lower });
   const undeclared = await probe.list(probe.primary, { "filter[title][gte]": "Bravo" });
   const unlistedOperator = await probe.list(probe.primary, { "filter[created_at][lte]": lower });
+  probe.control(rows(ranges.created_at).includes("gte"), "a declared inclusive lower range", reply);
   probe.control(
-    rows(ranges.created_at).includes("gte") &&
-      !rows(ranges.created_at).includes("lte") &&
-      !rows(ranges.title).includes("gte"),
-    "a range operator declared for exactly the positive field",
-    reply
-  );
-  probe.control(
-    ownerList(baseline) && Boolean(rowWith(baseline, records.shared)) && Boolean(rowWith(baseline, records.blobbed)),
+    ownerList(baseline) &&
+      [records.shared, records.blobbed, records.deletable, records.secondOnly].every((id) => rowWith(baseline, id)),
     "rows on both sides of the declared range",
     baseline
   );
-  probe.control(
+  probe.expectResponse(
+    declared,
     ownerList(declared) && hasExactlyIds(declared, [records.blobbed, records.deletable, records.secondOnly]),
-    "the declared range with its inclusive boundary",
-    declared
+    "The declared range returned exactly the expected records at and above its bound.",
+    "The declared range did not return exactly the expected records at and above its bound.",
+    "a response to the declared owner range"
   );
-  probe.decision(
-    undeclared,
-    undeclared.status === 400 && errorOf(undeclared).code === "invalid_request",
-    "a refused range on an undeclared scalar field"
-  );
-  probe.decision(
-    unlistedOperator,
-    unlistedOperator.status === 400 && errorOf(unlistedOperator).code === "invalid_request",
-    "a refused range operator absent from the field's declaration"
-  );
+  if (!rows(ranges.title).includes("gte")) {
+    probe.refusal(
+      undeclared,
+      matchesResourceError(undeclared, "invalid_request"),
+      "a refused range on an undeclared scalar field"
+    );
+  }
+  if (!rows(ranges.created_at).includes("lte")) {
+    probe.refusal(
+      unlistedOperator,
+      matchesResourceError(unlistedOperator, "invalid_request"),
+      "a refused range operator absent from the field's declaration"
+    );
+  }
 };
 
 // Core 1499–1515, 2241 and 2601. Use independent frozen expectations and separate valid and invalid bounds.
@@ -336,8 +337,20 @@ const typedRange: Inspect = async (probe) => {
       "a populated typed stream with included and excluded rows",
       baseline
     );
-    probe.control(ownerList(lower) && ownerList(upper), "independently accepted lower and upper bounds", lower);
-    probe.control(ownerList(upper), "the upper bound alone", upper);
+    probe.expectResponse(
+      lower,
+      ownerList(lower),
+      "The lower bound was accepted.",
+      "The declared lower bound was refused.",
+      "a reply to the declared lower bound"
+    );
+    probe.expectResponse(
+      upper,
+      ownerList(upper),
+      "The upper bound was accepted.",
+      "The declared upper bound was refused.",
+      "a reply to the declared upper bound"
+    );
     comparisons.push({ combined, expected });
   }
   input(formats.size === 2, "Both a date and a date-time range declaration");
@@ -348,11 +361,17 @@ const typedRange: Inspect = async (probe) => {
     // biome-ignore lint/performance/noAwaitInLoops: confirm a valid bound for this format before testing invalid bounds.
     const clean = await probe.list(stream, { [`filter[${field}][gte]`]: range.since });
     const baseline = await probe.list(stream);
-    probe.control(ownerList(clean) && Boolean(rowWith(clean, valid)), "a valid bound for the declared format", clean);
     probe.control(
       ownerList(baseline) && sample.invalid.every(({ id }) => Boolean(rowWith(baseline, id))),
       "invalid or null stored values before filtering",
       baseline
+    );
+    probe.expectResponse(
+      clean,
+      ownerList(clean) && Boolean(rowWith(clean, valid)) && sample.invalid.every(({ id }) => !rowWith(clean, id)),
+      "The typed range included the valid row and excluded the invalid stored values.",
+      "The typed range refused the valid bound or returned the wrong rows for the invalid stored values.",
+      "a reply to the valid typed range over valid and invalid stored values"
     );
     invalid.push(
       ...(await Promise.all(values.map((value) => probe.list(stream, { [`filter[${field}][gte]`]: value }))))

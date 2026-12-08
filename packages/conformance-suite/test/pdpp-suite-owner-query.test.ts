@@ -103,6 +103,47 @@ test("owner filter status and structured error are judged independently", async 
   );
 });
 
+test("a declared owner range that serves excluded rows fails its range record", async () => {
+  const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2241a"));
+  assert.ok(testCase);
+  await behind(
+    {
+      forward: (exchange) => {
+        const url = new URL(exchange.url);
+        url.searchParams.delete("filter[created_at][gte]");
+        return { ...exchange, url };
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+      assert.equal(results[0]?.outcome, "fail");
+    }
+  );
+});
+
+test("a typed owner range must exclude invalid stored values even when the bound is valid", async () => {
+  const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2241b"));
+  assert.ok(testCase);
+  await behind(
+    (peer) => ({
+      forward: (exchange) => {
+        const url = new URL(exchange.url);
+        const sample = peer.fixture.cast.time.constrained.find(({ stream }) =>
+          url.pathname.endsWith(`/${stream}/records`)
+        );
+        if (sample && url.searchParams.get(`filter[${sample.field}][gte]`) === sample.range.since) {
+          url.searchParams.delete(`filter[${sample.field}][gte]`);
+        }
+        return { ...exchange, url };
+      },
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2241b"))?.outcome, "fail");
+    }
+  );
+});
+
 test("owner metadata publishes a view that the owner can use to read records", async () => {
   const peer = await startResourceStandIn();
   try {
