@@ -32,6 +32,11 @@ for iface in /sys/class/net/*; do
   # bonding_masters, present in Docker Desktop's VM kernel, are not interfaces.
   [[ -d "$iface" ]] || continue
   [[ "$(basename -- "$iface")" == lo ]] && continue
+  # That kernel also creates fallback tunnel devices (erspan0, gre0, sit0, ...)
+  # in every network namespace. They stay administratively down and carry no
+  # traffic, so only an interface with IFF_UP (flag 0x1) counts as a network.
+  flags=$(< "$iface/flags") || flags=0x1
+  (( flags & 0x1 )) || continue
   echo "Refusing to run: network interface $(basename -- "$iface") exists. Start the container with --network none." >&2
   exit 64
 done
