@@ -262,7 +262,10 @@ export const HELD_DATA_CELL_DEFECTS: Readonly<Record<string, Readonly<Record<str
     "CL-23/C9-unknown-legal-retention": ["keep-invoice-after-obligation"],
   },
   // Records a case also judges, each broken by the defect that breaks the same duty in that case.
-  "7-erasure-1637": { "CL-22/C4-first-receipt-survives-redelivery": ["delete-after-31-days"] },
+  "7-erasure-1637": {
+    "CL-22/C4-first-receipt-survives-redelivery": ["delete-after-31-days"],
+    "CL-22/C6-later-retention-ceiling-does-not-extend-erasure": ["extend-erasure-to-retention-ceiling"],
+  },
   "7-erasure-1638": { "CL-22/C4-retention-earlier-than-erasure": ["ignore-retention-on-erasure"] },
   "7-reconciliation-1603": every(
     ["CL-9/before-use-after-token-expiry", "CL-9/before-use-after-family-loss", "CL-9/before-use-after-grant-revoked"],
