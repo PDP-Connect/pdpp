@@ -52,6 +52,9 @@ async function outcomes(caseId: string, family: AuthorizationFamily): Promise<Re
   return Object.fromEntries(results.map(({ caseId: id, outcome }) => [id.split("@").at(-1) ?? id, outcome]));
 }
 
+/** The one outcome of a case that judges a single record, which its result is keyed by case id alone. */
+const FIELDS_ONLY_INPUT = /selection supports only fields/u;
+const only = (all: Record<string, string>) => Object.values(all)[0];
 const pick = (all: Record<string, string>, ids: readonly string[]) =>
   Object.fromEntries(ids.map((id) => [id, all[id] ?? "absent"]));
 const allOf = (ids: readonly string[], outcome: string) => Object.fromEntries(ids.map((id) => [id, outcome]));
@@ -169,4 +172,37 @@ test("a seeded defect that accepts a purpose without its description fails the d
   // Accepting the descriptionless request leaves the complete purpose, which the same case accepts, passing.
   assert.equal(out["AS-6a"], "pass", JSON.stringify(out));
   assert.equal(out["6.R1090-6"], "pass", JSON.stringify(out));
+});
+
+// Core 5.3-7: a request that uses a parameter the stream's declaration does not support, or a time_range on a stream
+// with no consent_time_field, is refused. Each half has its own valid control.
+test("the clean stand-in passes 5.3-7, and a target without the declaration control is Not verified naming it", async () => {
+  const out = await outcomes("5.3-7", standIn());
+  assert.equal(only(out), "pass", JSON.stringify(out));
+
+  const base = standIn();
+  const { declareFieldsOnlySelection: _control, ...controls } = base.controls ?? {};
+  const [result] = await runFamilyAssertions(caseNamed("5.3-7"), {
+    families: { authorization: { ...base, controls: { ...controls } } },
+  });
+  assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
+  assert.match(JSON.stringify(result), FIELDS_ONLY_INPUT);
+});
+
+test("a seeded defect that accepts an unsupported selection parameter fails 5.3-7 and no sibling record", async () => {
+  const out = await outcomes("5.3-7", standIn("5.3-7"));
+  assert.equal(only(out), "fail", JSON.stringify(out));
+  // The time-bound case reads the same stand-in: its records are unaffected by a defect on `resources`.
+  const siblings = await outcomes("AS-27b", standIn("5.3-7"));
+  assert.deepEqual(pick(siblings, TIME_RECORDS), allOf(TIME_RECORDS, "pass"), JSON.stringify(siblings));
+});
+
+test("a server that accepts a time_range on the stream with no consent field fails 5.3-7", async () => {
+  const out = await outcomes(
+    "5.3-7",
+    acceptingProbes(
+      (details) => details.includes(`"name":"${SELECTION_FIXTURE.optional}"`) && details.includes("time_range")
+    )
+  );
+  assert.equal(only(out), "fail", JSON.stringify(out));
 });

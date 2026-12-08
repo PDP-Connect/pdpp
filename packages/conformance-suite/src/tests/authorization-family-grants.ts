@@ -656,6 +656,79 @@ async function assessNarrowingDisclosure(
 }
 
 export const AUTHORIZATION_GRANT_CASES = [
+  // Core 7.2-16: client_claims and the declaration display text the review bound stay outside the resolved grant. The
+  // exact strings come from the final review and its artifact, and the issued grant and the resource server's own
+  // observation of it are searched for them at any depth.
+  defineAuthorizationCase(["7.2-16"], "claims-and-bound-display-text-stay-outside-the-grant", async (family) => {
+    const introspect = input(family.introspect, "Authenticated RS grant observation");
+    const claim = "A distinctive client-authored commitment.";
+    const issued = await issue(family, selection({ client_claims: { commitments: [claim] } }));
+    const token = input(text(issued.body.access_token), "Access token for the issued grant");
+    const label = issued.review.artifact?.declarationLabel?.text;
+    const boundText = input(label, "A declaration display value bound in the approval artifact of this review");
+    const surfaces = [JSON.stringify(issued.grant), JSON.stringify(record(await introspect(token)))];
+    const leaks = [claim, boundText].filter((value) => surfaces.some((surface) => surface.includes(value)));
+    return observed(
+      "Issued grant, its authenticated RS observation and the reviewed approval artifact",
+      leaks.length === 0,
+      "Neither the client claim nor the bound display text appears in the issued grant or the RS's view of it.",
+      `The issued grant or the RS's view of it carried ${leaks.length === 1 ? "a string" : "strings"} that the review bound as claim or display text outside the grant.`
+    );
+  }),
+  // Core 7.3-4: the result names source provenance, declaration revision, resolved streams, instance handles, fields,
+  // the frozen required-field subsets, resource and time constraints, recipient commitments, access mode, and
+  // processing permissions and grant expiry when present. One grant requests every one; each is compared with what
+  // the request, the retained fixture declaration and the owner's choice establish.
+  defineAuthorizationCase(["7.3-4"], "issued-result-carries-every-listed-term", async (family) => {
+    const permission = input(
+      family.processingPermission,
+      "A supported processing permission that the AS advertises and its owner review can approve, to request one and read it in the issued result"
+    );
+    const key = "synthetic-record";
+    const detail = selection({
+      ...continuous,
+      processing_permissions: [permission],
+      purpose_description: PURPOSE_DESCRIPTION,
+      retention: RETENTION,
+      streams: [{ ...plain, resources: [key], time_range: DATE_RANGE }],
+    });
+    const { grant } = await issue(family, detail, { expiresAt: expiration });
+    const row = stream(grant);
+    const terms: Readonly<Record<string, boolean>> = {
+      "source provenance": record(grant.source).id === record(detail.source).id,
+      "declaration revision": record(grant.source_declaration).version === FIXTURE.revision,
+      "resolved streams": isDeepStrictEqual(
+        Array.isArray(grant.streams) ? grant.streams.map((entry) => record(entry).name) : undefined,
+        [FIXTURE.stream]
+      ),
+      "instance handles": hasUniqueHandles(row),
+      fields: isDeepStrictEqual(new Set(fieldsList(row)), new Set([FIXTURE.floor, FIXTURE.minimum])),
+      "required fields": isDeepStrictEqual(row.required_fields, [FIXTURE.floor]),
+      "resource constraint": isDeepStrictEqual(row.resources, [key]),
+      "time constraint": isDeepStrictEqual(row.time_constraint, {
+        field: FIXTURE.timeField,
+        type: "date",
+        ...DATE_RANGE,
+      }),
+      "recipient commitments":
+        grant.purpose_code === detail.purpose_code &&
+        grant.purpose_description === PURPOSE_DESCRIPTION &&
+        isDeepStrictEqual(grant.retention, RETENTION),
+      "access mode": grant.access_mode === "continuous",
+      "processing permissions": isDeepStrictEqual(grant.processing_permissions, [permission]),
+      "grant expiry": grant.expires_at === expiration,
+    };
+    const missing = Object.entries(terms)
+      .filter(([, present]) => !present)
+      .map(([name]) => name);
+    return observed(
+      "Issued grant for a request that names every term the result must carry",
+      missing.length === 0,
+      "The issued result carried each listed term with the value the request, the declaration and the owner's choice establish.",
+      `The issued result omitted or changed: ${missing.join(", ")}.`
+    );
+  }),
+
   defineAuthorizationCase(["P3-1"], "prefinal-narrowing-disposition-effects", async (family) => {
     const start = input(family.narrowing, "Owner narrowing and disposition surface");
     const introspect = input(family.introspect, "Authenticated RS grant observation");

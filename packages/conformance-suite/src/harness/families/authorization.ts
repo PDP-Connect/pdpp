@@ -63,6 +63,12 @@ export interface AuthorizationControls extends FamilyControls {
    * field a client can select. A target without this control leaves the empty-floor records (AS-51c) Not verified.
    */
   readonly declareEmptyRequiredFloor?: () => Promise<{ readonly stream: string; readonly field: string }>;
+  /**
+   * Make the source's declaration carry one stream whose `selection` member supports only `fields` (resources: false),
+   * and name it with one field a client can select. A target without this control leaves the unsupported-selection-parameter
+   * half of 5.3-7 Not verified.
+   */
+  readonly declareFieldsOnlySelection?: () => Promise<{ readonly stream: string; readonly field: string }>;
   /** Provision an eligible nullable consent-time field and read its schema from the retained declaration. */
   readonly declareNullableConsentTime?: () => Promise<{
     readonly stream: string;
@@ -173,6 +179,7 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
 
 export const AUTHORIZATION_FAULTS = [
   "AS-1",
+  "5.3-7",
   "AS-2a",
   "AS-5a",
   "AS-6a",
@@ -230,6 +237,9 @@ export const AUTHORIZATION_FAULTS = [
   "AS-51d",
   "AS-53a",
   "7.2-13",
+  "7.2-10",
+  "7.2-16",
+  "7.3-4",
   "AS-12",
   "AS-21a",
   "AS-22a",

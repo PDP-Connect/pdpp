@@ -54,9 +54,17 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-5a": ["AS-5a/authorization-family-one-selection-form"],
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
   // The AS-27b fault accepts a publicly invalid time bound, which is the probe AS-27c refuses, so AS-27c also sees it.
-  "AS-27b": ["AS-27c/authorization-family-public-validation-error-only-for-public-invalidity"],
+  // It also stores the time_range on a stream with no consent_time_field, the time half of 5.3-7.
+  "AS-27b": [
+    "AS-27c/authorization-family-public-validation-error-only-for-public-invalidity",
+    "5.3-7/authorization-family-unsupported-selection-parameter",
+  ],
   // Answering the owner-dependent request with the public error is also a client-visible reason for the owner's private state.
   "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
+  // The AS-3a fault puts the reviewed claims into the grant, which the 7.2-16 case searches for.
+  "AS-3a": ["7.2-16/authorization-family-claims-and-bound-display-text-stay-outside-the-grant"],
+  // A grant issued without its expiry is also the incomplete grant the AS-3a case measures.
+  "7.3-4": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
   // The fixture's historical AS-46a switch removes the narrowing disposition disclosure
   // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
   "AS-46a": [
@@ -102,7 +110,13 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
     "AS-16a/authorization-family-retained-declaration-through-issuance",
   ],
   "6.16-11": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
-  "6.16-21": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "6.16-21": [
+    "AS-3a/authorization-family-complete-grant-and-protected-delivery",
+    "7.3-4/authorization-family-issued-result-carries-every-listed-term",
+  ],
+  // The issued result must carry exactly the permissions requested, and the grant expiry the owner chose (Core 7.3-4).
+  "AS-36d": ["7.3-4/authorization-family-issued-result-carries-every-listed-term"],
+  "6.8-24a": ["7.3-4/authorization-family-issued-result-carries-every-listed-term"],
   "7.2-8": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
   "7.2-9": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
   "7.2-12": ["AS-15a/authorization-family-exact-review-and-stale-approval"],

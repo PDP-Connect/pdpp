@@ -445,6 +445,49 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       "6.11-14": [7],
     }
   ),
+  // Core 5.3-7: the AS rejects a grant that requests time_range on a stream without a consent_time_field, and one that
+  // requests a selection parameter the stream's declaration does not support. Each half has its own valid control, so a
+  // server that refuses every time_range or every `resources` cannot pass.
+  {
+    ...defineAuthorizationCase(["5.3-7"], "unsupported-selection-parameter", async (family) => {
+      const declare = input(
+        family.controls?.declareFieldsOnlySelection,
+        "Source declaration control for a stream whose selection supports only fields"
+      );
+      const { stream, field } = await declare();
+      const client = await oauth(family);
+      const fieldsOnly = { name: stream, fields: [field] };
+      const controls = await Promise.all(
+        [timed(DATE_RANGE), [selection({ streams: [timeless] })], [selection({ streams: [fieldsOnly] })]].map(
+          (details) => client.submit(details)
+        )
+      );
+      const probes = await Promise.all(
+        [
+          timed(DATE_RANGE, timeless),
+          [selection({ streams: [{ ...fieldsOnly, resources: ["synthetic-record"] }] })],
+        ].map((details) => client.submit(details))
+      );
+      const [timeRefused, parameterRefused] = await Promise.all(probes.map(publicRefusal));
+      const controlsAccepted = (await Promise.all(controls.map(accepted))).every(Boolean);
+      return {
+        byRecord: {
+          "5.3-7": withExchangeEvidence(
+            observed(
+              "Selection requests that use time_range on a stream with no consent_time_field and resources on a fields-only stream",
+              controlsAccepted && timeRefused === true && parameterRefused === true,
+              "The valid controls were accepted, and both the time_range and the unsupported resources request were refused as invalid.",
+              controlsAccepted
+                ? "The AS accepted a time_range on a stream that declares no consent_time_field, or a resources request on a stream whose declaration supports only fields."
+                : "A valid control was refused, so a refusal of the probes cannot be attributed to the unsupported parameter."
+            ),
+            await exchangeEvidence(...controls, ...probes)
+          ),
+        },
+      };
+    }),
+    verdict: "per-record" as const,
+  },
   {
     ...defineAuthorizationCase(
       ["AS-27f", "AS-27e", "7-1402-4", "7-1402-5", "7-1402-6", "7-1402-7", "6.R1202-5", "6.R1262-4"],

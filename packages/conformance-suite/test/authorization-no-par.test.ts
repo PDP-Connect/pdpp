@@ -32,7 +32,7 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
   // Only the case that issues a permission needs a target that supports one; AS-14a assumes none is advertised.
   const authorization = createAuthorizationStandIn(undefined, {
     pushedRequests: false,
-    supportsProcessingPermission: testCase.requirements[0]?.id === "AS-36d",
+    supportsProcessingPermission: ["AS-36d", "7.3-4"].includes(testCase.requirements[0]?.id ?? ""),
   });
   authorization.fault(fault);
   if (testCase.verdict !== "per-record" && !testCase.unjudged) {

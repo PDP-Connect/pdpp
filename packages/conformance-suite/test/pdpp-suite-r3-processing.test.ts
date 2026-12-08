@@ -41,7 +41,7 @@ const citing = (record: string, judged: boolean): FamilyCase<"authorization"> | 
 /** The stand-in the case needs: the processing-permission case is the only one that issues a supported permission. */
 const standInFor = (testCase: FamilyCase<"authorization">, fault?: AuthorizationFault) => {
   const authorization = createAuthorizationStandIn(undefined, {
-    supportsProcessingPermission: testCase.requirements[0]?.id === "AS-36d",
+    supportsProcessingPermission: ["AS-36d", "7.3-4"].includes(testCase.requirements[0]?.id ?? ""),
   });
   authorization.fault(fault);
   return authorization;

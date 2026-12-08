@@ -73,6 +73,8 @@ export interface ClientFixtureStream {
   readonly requiredFields: readonly string[];
   /** Direct record data fields that carry Core resource_ref values. */
   readonly resourceRefFields?: readonly string[];
+  /** The declaration's `selection.resources` member. Absent means the stream supports resource selection. */
+  readonly resourceSelection?: false;
   readonly views?: Readonly<Record<string, readonly string[]>>;
 }
 

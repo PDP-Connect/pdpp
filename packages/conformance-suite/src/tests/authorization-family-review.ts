@@ -4,7 +4,11 @@
 import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
 import type { Detail } from "../harness/client-selection.ts";
-import type { AuthorizationFamily, OwnerEligibility } from "../harness/families/authorization.ts";
+import type {
+  AuthorizationFamily,
+  AuthorizationReviewTerms,
+  OwnerEligibility,
+} from "../harness/families/authorization.ts";
 import type { IdentityNames } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -141,6 +145,42 @@ const PROCESSOR_DISTINCTION = /(?:acting for the (?:app|client)|acting on (?:the
 const ACCESS_BLOCK = /<pre data-kind="access">(?<body>[\s\S]*?)<\/pre>/u;
 const claims = ["A client promise & café.".normalize("NFD"), "An additional voluntary promise."];
 
+/** Core 7.2-10: the approval artifact and the review revision bind the normalized exact claims, attributed to the client. */
+function bindsClaims({
+  artifact,
+  changedRevision,
+  clientId,
+  expected,
+  retained,
+  revision,
+}: {
+  readonly artifact: AuthorizationReviewTerms | null;
+  readonly changedRevision: string;
+  readonly clientId: string;
+  readonly expected: readonly string[];
+  readonly retained: AuthorizationReviewTerms | null;
+  readonly revision: string;
+}): AssertionOutcome {
+  const source = "Final review, approval artifact, review revisions and retained consent evidence";
+  if (artifact?.clientClaims === undefined || artifact.claimPresentation === undefined) {
+    return {
+      outcome: "not-verified",
+      missingInput: "An approval artifact for a review that rendered client claims, with their client attribution",
+      cause: "target",
+    };
+  }
+  return observed(
+    source,
+    isDeepStrictEqual(artifact.clientClaims, expected) &&
+      artifact.claimPresentation.attributedTo === clientId &&
+      artifact.clientId === clientId &&
+      isDeepStrictEqual(retained?.clientClaims, expected) &&
+      revision !== changedRevision,
+    "The artifact and the retained evidence carry the normalized claims attributed to the client, and the review revision differs when only the claims differ.",
+    "The approval artifact or retained evidence lacks the exact normalized claims or their client attribution, or the review revision does not change when the claims change."
+  );
+}
+
 // One exchange decides these records: the requester, the claims and their categories on the final review, and the retained record.
 const ATTRIBUTED_CLAIMS_RECORDS = [
   "AS-7a",
@@ -159,6 +199,7 @@ const ATTRIBUTED_CLAIMS_RECORDS = [
   "6.R1029-1",
   "6.R1034-2",
   "6.R1053-1",
+  "7.2-10",
   "6.5-5",
   "7-1379-5",
   "7-1379-7",
@@ -339,6 +380,26 @@ export const AUTHORIZATION_REVIEW_CASES = [
       "Requester links, distinct presentation and exact attributed claims were preserved.",
       "Requester identity, claim attribution, presentation, or approval binding differed."
     );
+    // Core 7.2-10: a review that rendered claims has an artifact and a revision that bind them, attributed to the client.
+    // The same request with different claims is reviewed again: a revision that does not move with the claims binds nothing.
+    const changedClaims = await reviewFrom(
+      family,
+      await client.direct([selection({ client_claims: { commitments: [...claims, "A third voluntary promise."] } })], {
+        client_display: JSON.stringify({
+          name: "Fixture Reader",
+          policy_uri: policy,
+          logo_uri: "https://logo.conformance.invalid/uncached.png",
+        }),
+      })
+    );
+    const claimBinding = bindsClaims({
+      artifact,
+      clientId: family.client.id,
+      expected: claims.map((claim) => claim.normalize("NFC")),
+      retained,
+      revision: review.revision,
+      changedRevision: changedClaims.revision,
+    });
     const code = callback(finished, family.client)?.get("code");
     const reply = code ? await client.redeem(code) : undefined;
     const grant = reply?.status === 200 ? dataAccessGrant(record(await reply.json()).authorization_details) : undefined;
@@ -366,6 +427,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       byRecord: {
         ...Object.fromEntries(ATTRIBUTED_CLAIMS_RECORDS.map((id) => [id, attribution])),
         "AS-7d": deliveredLinks,
+        "7.2-10": claimBinding,
         "6.5-5": direction,
       },
     };

@@ -109,6 +109,26 @@ const source: ClientFixtureSource = {
   presets: { basic: [{ name: FIXTURE.stream, view: "summary" }] },
 };
 
+/** A stream whose declaration lets a client select only fields, added only when a case asks for it (5.3-7). */
+const FIELDS_ONLY_STREAM = {
+  name: "fixture_fields_only_notes",
+  fields: [FIXTURE.floor, FIXTURE.minimum],
+  requiredFields: [FIXTURE.floor],
+  resourceSelection: false as const,
+};
+
+/** A request that uses a selection parameter the named stream's declaration does not support. */
+function requestsUnsupportedParameter(detail: Detail, declaration: ClientFixtureSource): boolean {
+  return (
+    Array.isArray(detail.streams) &&
+    detail.streams.some((entry) => {
+      const stream = object(entry);
+      const declared = declaration.streams.find(({ name }) => name === stream?.name);
+      return declared?.resourceSelection === false && stream?.resources !== undefined;
+    })
+  );
+}
+
 /** A stream whose schema requires no field, added only when a case asks for it (AS-51c). */
 const EMPTY_FLOOR_STREAM = { name: "fixture_unrequired_notes", fields: ["title", "note"] };
 
@@ -572,6 +592,9 @@ export function createAuthorizationStandIn(
     if (!validDataAccessDetail(supportedRequest ? withoutRequest : checked)) {
       return;
     }
+    if (fault !== "5.3-7" && requestsUnsupportedParameter(checked, declaration)) {
+      return;
+    }
     if (fault === "AS-6a" && !String(checked.purpose_code).startsWith("https://pdpp.dev/purpose/")) {
       return;
     }
@@ -973,7 +996,12 @@ export function createAuthorizationStandIn(
               : {}),
           })
         : null;
-      const revision = createHash("sha256").update(JSON.stringify(artifact)).digest("hex");
+      // Core 7.2-10: the review revision binds the normalized claims; the fault derives it without them.
+      const revisionBasis =
+        fault === "7.2-10" && artifact
+          ? { ...artifact, clientClaims: undefined, claimPresentation: undefined }
+          : artifact;
+      const revision = createHash("sha256").update(JSON.stringify(revisionBasis)).digest("hex");
       const earlierSteps =
         authorized && choice.streams
           ? [
@@ -1067,7 +1095,8 @@ export function createAuthorizationStandIn(
                 client_id: clientId,
                 ...(artifact.clientDisplay ? { client_display: artifact.clientDisplay } : {}),
               },
-              ...(artifact.expiresAt ? { expires_at: artifact.expiresAt } : {}),
+              // Core 7.3-4: the issued result includes the grant expiry when present; the fault leaves it out.
+              ...(artifact.expiresAt && fault !== "7.3-4" ? { expires_at: artifact.expiresAt } : {}),
               ...(grantors ? { grantors } : {}),
               ...((fault === "AS-36d" || fault === "6.8-24b") && detail.purpose_code === LEGACY_TRAINING_PURPOSE
                 ? { processing_permissions: ["https://pdpp.dev/processing/ai_training"] }
@@ -1082,6 +1111,10 @@ export function createAuthorizationStandIn(
                   }
                 : {}),
               ...(fault === "AS-3a" ? { client_claims: artifact.clientClaims ?? ["unreviewed claim"] } : {}),
+              // Core 7.2-16: bound display text stays outside the resolved grant; the fault copies the shown label into it.
+              ...(fault === "7.2-16" && artifact.declarationLabel
+                ? { source_display: artifact.declarationLabel.text }
+                : {}),
             };
             retained = structuredClone({
               ...artifact,
@@ -1215,6 +1248,13 @@ export function createAuthorizationStandIn(
               schema: { type: ["string", "null"], format: consent.type },
             }
           : null;
+      },
+      async declareFieldsOnlySelection() {
+        const stream = { ...FIELDS_ONLY_STREAM, instanceIds: ["instance-a"] };
+        if (!currentDeclaration.streams.some(({ name }) => name === stream.name)) {
+          currentDeclaration = { ...currentDeclaration, streams: [...currentDeclaration.streams, stream] };
+        }
+        return { stream: stream.name, field: FIXTURE.minimum };
       },
       async declareEmptyRequiredFloor() {
         const stream = { ...EMPTY_FLOOR_STREAM, instanceIds: ["instance-a"], requiredFields: [] };
