@@ -63,6 +63,7 @@ test("a plan gives every in-scope record exactly one outcome and the counts add 
   assert.equal(counts.outOfScope, CORE_RECORDS.length - inScope.length);
   assert.equal(
     counts.pass +
+      counts.scopedPass +
       counts.fail +
       counts.notApplicable +
       counts.notTested +
@@ -467,6 +468,9 @@ test("the hosted retention verdict names the sampled delivery gate and the app's
   const results = await runFamilyAssertions(testCase, fixture);
   const report = assessPlan({ plan, results, subject });
   for (const id of ["CL-6a", "7.24-4"]) {
+    const assertions = plan.cases.filter(({ requirement }) => requirement.id === id);
+    assert.equal(assertions.length, 1, id);
+    assert.equal(assertions[0]?.legacy, undefined, id);
     const row = report.records.find(({ record }) => record.id === id);
     assert.equal(row?.outcome, "pass", id);
     assert.ok(row.testedOn?.[0].exchanges.length, id);

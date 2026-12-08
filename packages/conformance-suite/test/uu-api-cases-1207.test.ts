@@ -16,6 +16,8 @@ import type { HeldDataClient, HeldDataFamily } from "../src/harness/families/hel
 import { evaluateWire } from "../src/harness/lifecycle-wire-trace.ts";
 import { makeContext, runFamilyCase } from "../src/harness/runner.ts";
 import { openRecordReaderWith } from "../src/harness/standins/client-readers.ts";
+import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
+import { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { createUuApiAdapter } from "../src/targets/uu-api-adapter.ts";
 import { SUITE_TEST_CATALOG_SOURCES, TEST_CATALOG_VARIABLE } from "../src/targets/uu-api-test-catalog.ts";
 import type { UuWireCapture } from "../src/targets/uu-api-wire-trace.ts";
@@ -80,6 +82,11 @@ const JUDGEMENTS: readonly (readonly [caseId: string, defect: ModelDefect])[] = 
   ["UU/list-restarts-without-old-cursor", "send-stale-cursor-on-restart"],
   ["UU/list-restarts-without-old-cursor", "hide-invalid-cursor"],
   ["UU/disconnect-requires-an-explicit-choice", "default-disconnect-choice"],
+  ["UU/disconnect-requires-an-explicit-choice", "omit-disposition-on-revocation"],
+  ["UU/withholds-in-flight-read-on-erasure", "deliver-after-erasure"],
+  ["UU/withholds-in-flight-read-past-deadline", "deliver-after-erasure"],
+  ["UU/withholds-in-flight-read-on-late-erasure", "deliver-after-erasure"],
+  ["UU/withholds-in-flight-read-after-as-outage", "deliver-after-erasure"],
   // T1: the token never leaves UU API, and no other application reads through this application's grant.
   ["3.0-2/token-is-not-given-to-the-application", "echo-token"],
   ["3.0-2/ungranted-caller-cannot-exercise-the-token", "serve-other-app"],
@@ -111,6 +118,44 @@ for (const [caseId, defect] of JUDGEMENTS) {
     assert.equal(seeded.outcome, "fail", JSON.stringify(seeded).slice(0, 600));
   });
 }
+
+test("wire evidence labels the seeded setup used by the UU fixture", async () => {
+  const probe = LIFECYCLE_WIRE_OBSERVATION_CASES.find(
+    ({ caseId }) => caseId === "CL-21/observed-client-names-grants-as-lifecycle-requires"
+  );
+  assert.ok(probe);
+  const observed = await outcomeOf(probe.caseId);
+  assert.equal(observed.outcome, "pass");
+  assert.ok("observation" in observed);
+  assert.equal(observed.observation?.wireTraceSource, "seeded");
+  const plan = buildAssessmentPlan({ roles: ["client"], cases: [] });
+  const results = legacyAssertionResults(plan, [
+    {
+      caseId: probe.caseId,
+      requirementId: "CL-21",
+      assertion: probe.assertion,
+      outcome: "pass",
+      observation: observed.observation,
+    },
+  ]);
+  assert.ok(results.some((result) => result.outcome === "pass" && result.wireTraceSource === "seeded"));
+  const report = assessPlan({ subject: { id: "UU", version: "fixture", limits: [] }, plan, results });
+  assert.ok(report.required.some((result) => result.outcome === "not-verified" && result.wireTraceSource === "seeded"));
+  assert.ok(renderAssessmentMarkdown(report).includes("Evidence: seeded wire trace"));
+});
+
+test("the peer capture identifies a live setup independently of whether it observed any sends", () => {
+  const input = {
+    captureId: "peer",
+    clientId: "client",
+    issuer: "http://peer.invalid",
+    requests: [],
+    source: "live" as const,
+  };
+  const trace = wireTraceFromPeerLog(input);
+  assert.deepEqual(trace.egress, []);
+  assert.equal(trace.provenance.source, "live");
+});
 
 test("UU API names the blob size route it does not have, and the version case still judges the routes it does", async () => {
   const result = await outcomeOf("CL-32/pins-http-version-on-every-core-read-operation");

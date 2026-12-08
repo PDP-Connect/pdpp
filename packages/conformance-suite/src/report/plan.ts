@@ -27,9 +27,10 @@ import type {
   AssessmentSubject,
   AssessmentSuite,
   CaseResult,
+  ImplementationStatementMismatch,
   SignedStatement,
 } from "./result.ts";
-import { buildAssessmentReport } from "./result.ts";
+import { buildAssessmentReport, observationProvenance } from "./result.ts";
 import { recordedExample, sampledPass } from "./tested-example.ts";
 
 /** One in-scope record and what will decide it. */
@@ -47,13 +48,14 @@ export type PlannedRecord =
   | { readonly kind: "optional"; readonly record: RequirementRecord }
   /**
    * A record the target's declaration would settle. The cases or slot it would have had stay in `underlying`: an
-   * outcome they observe (Pass, Fail, Not applicable) stands, and the declaration fills only what no case observed.
+   * directly observed outcome stands within its assessed scope. A stale declaration supplies a reason, not a verdict.
    */
   | {
       readonly kind: "declared";
       readonly record: RequirementRecord;
       readonly declaration: PlannedDeclaration;
       readonly underlying: PlannedCaseRecord;
+      readonly statementMismatch?: ImplementationStatementMismatch;
     }
   /** A service's observed part and the app's separate duty under the same Core record. */
   | {
@@ -84,11 +86,23 @@ function entryCases(entry: PlannedRecord): readonly AssertionPlanItem[] {
 }
 
 /** A declaration sits over a record a case, a slot or a missing suite case would decide; never over another outcome. */
-function declaredEntry(entry: PlannedRecord, declarations: TargetDeclarations | undefined): PlannedRecord {
+function declaredEntry(
+  entry: PlannedRecord,
+  declarations: TargetDeclarations | undefined,
+  statementMismatch: ImplementationStatementMismatch | undefined
+): PlannedRecord {
   const declaration = declarations && declarationFor(entry.record, declarations);
   const sits =
     entry.kind === "cases" || entry.kind === "statement-slot" || (entry.kind === "gap" && entry.cause === "suite");
-  return declaration && sits ? { kind: "declared", record: entry.record, declaration, underlying: entry } : entry;
+  return declaration && sits
+    ? {
+        kind: "declared",
+        record: entry.record,
+        declaration,
+        underlying: entry,
+        ...(statementMismatch && { statementMismatch }),
+      }
+    : entry;
 }
 
 export interface AssessmentPlan {
@@ -99,6 +113,7 @@ export interface AssessmentPlan {
   readonly implementationStatement?: ImplementationStatement;
   /** Records of roles the subject does not claim. */
   readonly outOfScope: readonly RequirementRecord[];
+  readonly statementMismatch?: ImplementationStatementMismatch;
 }
 
 const isCoreRole = (role: ClauseRole) => CORE_ROLES.some((core) => core === role);
@@ -177,7 +192,9 @@ function scopedEntry(
   if (!(allocation && app?.kind === "other-party")) {
     return;
   }
-  const found = candidates.filter(({ caseId }) => allocation.caseIds.includes(caseId));
+  const familyIds = new Set(candidates.map(({ caseId }) => caseId));
+  const legacyOnly = legacyPlanItems(record).filter(({ caseId }) => !familyIds.has(caseId));
+  const found = [...candidates, ...legacyOnly].filter(({ caseId }) => allocation.caseIds.includes(caseId));
   const unregistered = allocation.caseIds.filter((id) => !found.some(({ caseId }) => caseId === id));
   const missingInput = unregistered.length
     ? `Registered assertions for ${unregistered.join(", ")}`
@@ -192,6 +209,18 @@ function scopedEntry(
   };
 }
 
+function regularEntry(
+  record: RequirementRecord,
+  candidates: readonly AssertionPlanItem[],
+  reasons: ReadonlyMap<string, string>
+): PlannedRecord {
+  if (record.evidenceMethod === "signed-statement") {
+    return { kind: "statement-slot", record };
+  }
+  const cases = candidates.filter((item) => !item.hostedClientOnly);
+  return cases.length ? { kind: "cases", record, cases } : uncoveredEntry(record, reasons);
+}
+
 /**
  * Plan every Core duty for the claimed roles.
  *
@@ -201,7 +230,7 @@ function scopedEntry(
  * optional. Any other record without a case is Not verified for a suite gap. An external actor's records are assessed only when that actor's artifact is supplied.
  *
  * A target's `declarations` sit over the records they name, never over an observed outcome: the record keeps its cases,
- * and the declaration settles it only if no case observed a Pass, Fail or Not applicable.
+ * and the declaration fills gaps or identifies the scope of a pass.
  */
 export function buildAssessmentPlan({
   roles,
@@ -219,6 +248,12 @@ export function buildAssessmentPlan({
   /** What the target declares about its own outcomes. Absent leaves every record planned as before. */
   readonly declarations?: TargetDeclarations | undefined;
 }): AssessmentPlan {
+  const statement = declarations?.implementationStatement;
+  const assessedRevision = declarations?.subjectRevision;
+  const statementMismatch =
+    statement && assessedRevision !== undefined && statement.revision !== assessedRevision
+      ? { reviewedRevision: statement.revision, assessedRevision }
+      : undefined;
   const claimed = new Set<ClauseRole>(roles);
   const supplied = new Set<ClauseRole>(artifacts);
   const known = new Set(records.map(({ id }) => id));
@@ -251,26 +286,20 @@ export function buildAssessmentPlan({
       });
       continue;
     }
-    const scoped = scopedEntry(record, byRecord.get(record.id) ?? [], declarations);
+    const scoped = !statementMismatch && scopedEntry(record, byRecord.get(record.id) ?? [], declarations);
     if (scoped) {
       entries.push(scoped);
       continue;
     }
-    const found = byRecord.get(record.id)?.filter((item) => !item.hostedClientOnly);
-    if (record.evidenceMethod === "signed-statement") {
-      entries.push(declaredEntry({ kind: "statement-slot", record }, declarations));
-    } else if (found?.length) {
-      entries.push(declaredEntry({ kind: "cases", record, cases: found }, declarations));
-    } else {
-      entries.push(declaredEntry(uncoveredEntry(record, reasons), declarations));
-    }
+    const regular = regularEntry(record, byRecord.get(record.id) ?? [], reasons);
+    entries.push(declaredEntry(regular, declarations, statementMismatch));
   }
   const plannedCases = entries.flatMap(entryCases);
   const byCaseId = new Map(plannedCases.filter((item) => !item.legacy).map((item) => [item.caseId, item]));
   return {
     entries,
     outOfScope,
-    ...(declarations?.implementationStatement && { implementationStatement: declarations.implementationStatement }),
+    ...(statementMismatch ? { statementMismatch } : statement && { implementationStatement: statement }),
     cases: [...cases.flatMap((item) => byCaseId.get(item.caseId) ?? []), ...plannedCases.filter((item) => item.legacy)],
   };
 }
@@ -296,6 +325,7 @@ function legacyOutcome(item: AssertionPlanItem, result: AssertionResult): Assert
   }
   if (legacy.partial && legacy.partial.scope !== "sample" && result.outcome === "pass") {
     return {
+      ...observationProvenance(result),
       caseId: result.caseId,
       outcome: "not-verified",
       cause: "suite",
@@ -385,16 +415,23 @@ export function legacyAssertionResults(
       ];
     }
     const { statuses, evidence } = capturedEvidence(legacy.caseId, result);
+    const provenance = observationProvenance(result.observation);
     switch (result.outcome) {
       case "pass":
         return [
-          serverNeedsExchange(item, statuses) ? withoutExchange(item, legacy.caseId) : passOf(item, evidence, result),
+          {
+            ...(serverNeedsExchange(item, statuses)
+              ? withoutExchange(item, legacy.caseId)
+              : passOf(item, evidence, result)),
+            ...provenance,
+          },
         ];
       case "fail":
         return [
           {
             caseId: item.caseId,
             outcome: "fail",
+            ...provenance,
             detail: `The observed behavior failed this assertion: ${result.assertion}`,
             evidence,
           },
@@ -434,6 +471,7 @@ export function legacyAssertionResults(
           {
             caseId: item.caseId,
             outcome: "not-verified",
+            ...provenance,
             missingInput: result.detail ?? `A completed observation from ${legacy.caseId}`,
             ...(result.blockedBy && { blockedBy: result.blockedBy }),
             ...(result.cause && { cause: result.cause }),

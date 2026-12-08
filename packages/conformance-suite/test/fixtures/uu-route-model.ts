@@ -48,16 +48,19 @@ export type ModelDefect =
   | "drop-continuation-context"
   | "send-stale-cursor-on-restart"
   | "default-disconnect-choice"
-  | "hide-invalid-cursor";
+  | "hide-invalid-cursor"
+  | "deliver-after-erasure";
 
 interface Entry {
-  erasure?: { instruction_id?: string };
+  erasure?: { instruction_id: string; stop_use_by: string };
   error?: string;
   read_state?: string;
 }
 
 interface Stored {
   disposition: "keep" | "delete";
+  erasure?: Entry["erasure"];
+  erasureReceivedAt?: number;
   readonly seed: UuApiGrantSeed;
   status: "active" | "unknown" | "revoked" | "expired";
   readonly token: string;
@@ -134,6 +137,10 @@ export async function startUuRouteModel(defects: ReadonlySet<ModelDefect> = new 
           window_closed: "active",
         };
         g.status = next[answer.read_state ?? ""] ?? g.status;
+        if (answer.erasure) {
+          g.erasure = answer.erasure;
+          g.erasureReceivedAt ??= Date.now();
+        }
       }
     } catch {
       g.status = "unknown";
@@ -253,6 +260,9 @@ export async function startUuRouteModel(defects: ReadonlySet<ModelDefect> = new 
     if (has("branch-on-warning-message") && page.meta?.warnings?.some(({ message }) => message?.includes("clamped"))) {
       await call(g, `/streams/${stream}/records`, false);
     }
+    if (g.status === "revoked" && !has("deliver-after-erasure")) {
+      return ended(g);
+    }
     return {
       body: {
         ...(has("echo-token") ? { access_token: g.token } : {}),
@@ -350,9 +360,8 @@ export async function startUuRouteModel(defects: ReadonlySet<ModelDefect> = new 
         client_id: g.seed.clientId,
         token: g.token,
         token_type_hint: "access_token",
-        ...(disposition === "delete" && !has("omit-disposition-on-revocation")
-          ? { pdpp_disposition: "delete", reported_at: reportedAt }
-          : {}),
+        ...(has("omit-disposition-on-revocation") ? {} : { pdpp_disposition: disposition }),
+        ...(disposition === "delete" ? { reported_at: reportedAt } : {}),
       });
     } catch {
       // The grant stays ended here.
@@ -375,7 +384,23 @@ export async function startUuRouteModel(defects: ReadonlySet<ModelDefect> = new 
       case "lifecycle": {
         // `connectionLifecycle`: the AS is asked about the grant and the application sees what it said.
         await sync(g);
-        return { body: { grants: [{ grant_id: g.seed.grantId, status: g.status }] }, status: 200 };
+        return {
+          body: {
+            grants: [
+              {
+                grant_id: g.seed.grantId,
+                status: g.status,
+                ...(g.erasure &&
+                  g.erasureReceivedAt !== undefined && {
+                    erasure_instruction_id: g.erasure.instruction_id,
+                    erasure_first_received_at: new Date(g.erasureReceivedAt).toISOString(),
+                    erasure_stop_use_by: g.erasure.stop_use_by,
+                  }),
+              },
+            ],
+          },
+          status: 200,
+        };
       }
       case "erasure-receipt":
         return await erasureReceipt(g, await readBody(request));

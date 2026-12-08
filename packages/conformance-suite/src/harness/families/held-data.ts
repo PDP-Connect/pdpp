@@ -19,6 +19,8 @@ export interface HeldDataClientOptions {
   readonly alternative?: string;
   readonly caseId?: string;
   readonly declaresProvenancePolicy?: boolean;
+  /** Clock for the synthetic source AS, independent of the product clock. */
+  readonly peerClock?: () => number;
   readonly reader?: HeldDataReader;
   readonly requirementId?: string;
   /** Every record the case cites, so the stand-in can switch the defect of any one cited cell. */

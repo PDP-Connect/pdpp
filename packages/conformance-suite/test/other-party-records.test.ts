@@ -141,6 +141,7 @@ test("the report counts add up and the text and Markdown name the Core lines and
   const { counts } = report;
   assert.equal(
     counts.pass +
+      counts.scopedPass +
       counts.fail +
       counts.notApplicable +
       counts.notTested +
@@ -286,6 +287,10 @@ test("UU allocates the same duty consistently across Core body and checklist rec
       [1633, "7.18-6"],
       [1633, "7.18-7"],
       [2641, "CL-22a"],
+      [2678, "C2-1"],
+      [2678, "C2-4"],
+      [2678, "C2-5"],
+      [2678, "C2-6"],
     ],
     [
       [1637, "7-erasure-1637"],
@@ -345,6 +350,8 @@ test("UU's shared allocations cite the source of the assessed behavior", () => {
     "CL-22c": "erasureAndDisconnect",
     "CL-26a": "erasureAndDisconnect",
     "CL-25a": "erasureAndDisconnect",
+    "CL-22a": "inFlightReadCessation",
+    "7-1569-2": "erasureAndDisconnect",
   })) {
     const declaration = declarationFor(record(id), UU_API_DECLARATIONS);
     assert.equal(declaration?.kind, "other-party", id);
@@ -353,10 +360,10 @@ test("UU's shared allocations cite the source of the assessed behavior", () => {
   }
 });
 
-test("UU's plan marks 129 records other party and 16 declared not applicable, leaving no duty of its own unnamed", () => {
+test("UU's plan marks 132 records other party and 16 declared not applicable, leaving no duty of its own unnamed", () => {
   const plan = buildAssessmentPlan({ roles: ["client"], declarations: UU_API_DECLARATIONS });
   const report = assessPlan({ subject, plan, results: [] });
-  assert.equal(report.counts.otherParty, 129);
+  assert.equal(report.counts.otherParty, 132);
   assert.equal(report.counts.notApplicable, 16);
   assert.equal(report.counts.pass, 0);
   assert.equal(report.counts.inScope, 278);
@@ -369,45 +376,108 @@ test("UU's plan marks 129 records other party and 16 declared not applicable, le
     )
   );
   assert.ok(renderAssessmentText(report).includes("Implementation conformance statement v1"));
-  assert.equal(uuApiDeclarations("different-build"), undefined);
 });
 
-test("UU's scoped verdict preserves app duty and cannot settle an outstanding owner ruling", () => {
+test("UU judges handoff and relaying a choice while the app owns its copies and disconnect flow", () => {
   const plan = buildAssessmentPlan({ roles: ["client"], declarations: UU_API_DECLARATIONS });
-  const allPassing = assessPlan({ subject, plan, results: plan.cases.map(({ caseId }) => pass(caseId)) });
+  const appFlow = ["7.16-1", "7.16-2", "CL-25a"];
+  const allPassing = assessPlan({
+    subject,
+    plan,
+    results: plan.cases
+      .filter(({ requirement }) => !appFlow.includes(requirement.id))
+      .map(({ caseId }) => pass(caseId)),
+  });
   const assessedById = new Map(allPassing.records.map((row) => [row.record.id, row]));
   const reconciliation = assessedById.get("CL-21c");
   assert.equal(reconciliation?.outcome, "pass");
   assert.equal(reconciliation?.caseIds.length, 3);
   assert.ok(reconciliation?.otherParty?.basis.includes("on resume"));
   assert.ok(reconciliation?.caseIds.every((id) => id.startsWith("CL-9/before-use")));
-  for (const id of [
-    "7.16-1",
-    "7.16-2",
-    "CL-25a",
-    "7-1633-0",
-    "7.18-6",
-    "7.18-7",
-    "CL-22a",
-    "C2-1",
-    "C2-4",
-    "C2-5",
-    "C2-6",
-  ]) {
+  for (const id of ["7-1633-0", "7.18-6", "7.18-7", "CL-22a", "C2-1", "C2-4", "C2-5", "C2-6"]) {
     const row = assessedById.get(id);
-    assert.equal(row?.outcome, "not-verified", id);
-    assert.ok(
-      row?.missingInputs.some((input) => input.startsWith("Owner ruling")),
-      id
-    );
-    assert.ok(row?.otherParty?.basis, id);
+    assert.equal(row?.outcome, "pass", id);
+    assert.ok(row?.assessedPart?.includes("before handing"), id);
+    assert.ok(row?.otherParty?.basis.includes("copy it already holds"), id);
+    const [caseId] = row.caseIds;
+    assert.ok(caseId, id);
+    const failed = assessPlan({ subject, plan, results: [fail(caseId)] });
+    assert.equal(failed.records.find(({ record: requirement }) => requirement.id === id)?.outcome, "fail", id);
   }
-  const failureId = "UU/disconnect-requires-an-explicit-choice@CL-25a";
-  const failed = assessPlan({ subject, plan, results: [fail(failureId)] });
-  assert.equal(failed.records.find((row) => row.record.id === "CL-25a")?.outcome, "fail");
+  for (const id of appFlow) {
+    const row = assessedById.get(id);
+    assert.equal(row?.outcome, "other-party", id);
+    assert.ok(row?.otherParty?.basis.includes("dashboard serves developers"), id);
+  }
+  const disconnect = assessedById.get("7-1569-2");
+  const apiId = "UU/disconnect-requires-an-explicit-choice";
+  const wireId = "CL-21/observed-client-revocation-conveys-the-owner-choice@7-1569-2";
+  assert.equal(disconnect?.outcome, "pass");
+  assert.deepEqual(disconnect?.caseIds, [apiId, wireId]);
+  for (const failureId of [apiId, wireId]) {
+    const failed = assessPlan({ subject, plan, results: [fail(failureId)] });
+    assert.equal(failed.records.find(({ record: requirement }) => requirement.id === "7-1569-2")?.outcome, "fail");
+  }
 
   const markdown = renderAssessmentMarkdown(allPassing);
   assert.ok(markdown.includes("Shared client duties"));
-  assert.ok(markdown.includes("on resume"));
-  assert.ok(markdown.includes("Owner ruling"));
+  assert.ok(markdown.includes("before handing"));
+});
+
+test("app-allocated disconnect observations retain the app duty when the case passes", () => {
+  for (const id of ["CL-25b", "P4-1"]) {
+    const result: AssertionResult = {
+      caseId: `case-${id}`,
+      outcome: "pass",
+      evidence: [{ source: "case assertion", observation: "The observed service behavior." }],
+    };
+    const report = assess(id, UU_API_DECLARATIONS, [result]);
+    const [row] = report.records;
+    assert.equal(row?.outcome, "pass", id);
+    assert.equal(row?.assessedPart, "The observed service behavior.", id);
+    assert.equal(row?.otherParty?.dataHolder, "the app that uses UU API", id);
+    const failed = assess(id, UU_API_DECLARATIONS, [fail(result.caseId)]);
+    assert.equal(failed.records[0]?.outcome, "fail");
+    assert.equal(failed.counts.fail, 1);
+  }
+});
+
+test("a scoped success has its own JSON count and names the remaining duty in the main Markdown list", () => {
+  const report = assess("CL-25b", UU_API_DECLARATIONS, [pass("case-CL-25b")]);
+  assert.equal(report.counts.pass, 0);
+  assert.equal(report.counts.scopedPass, 1);
+  const markdown = renderAssessmentMarkdown(report);
+  assert.ok(markdown.includes("client: pass 0, scoped pass 1"));
+  const row = markdown.split("\n").find((line) => line.startsWith("PASS (UU part) · CL-25b"));
+  assert.ok(row);
+  assert.ok(row.includes("the app that uses UU API"));
+  assert.ok(row.includes(report.records[0]?.otherParty?.basis ?? "missing duty"));
+  assert.ok(markdown.includes("PASS (UU part) means"));
+});
+
+test("a mismatched UU statement explains its affected rows and preserves a directly observed failure", () => {
+  const revision = "a".repeat(40);
+  const declarations = uuApiDeclarations(revision);
+  const plan = buildAssessmentPlan({ roles: ["client"], declarations });
+  const result = plan.cases.find(({ requirement }) => requirement.id === "CL-25b");
+  assert.ok(result);
+  const report = assessPlan({ subject, plan, results: [pass(result.caseId)] });
+  const reason = `Implementation statement reviewed for ${UU_AUDITED_REVISION}, not for ${revision}`;
+  for (const id of ["4.4-8", "7.21-7", "CL-21c", "CL-25b"]) {
+    const row = report.records.find((entry) => entry.record.id === id);
+    assert.equal(row?.outcome, "not-verified", id);
+    assert.ok(row.missingInputs.includes(reason), id);
+  }
+  assert.equal(report.implementationStatement, undefined);
+  const markdown = renderAssessmentMarkdown(report);
+  assert.ok(markdown.includes("PASS (case only) · CL-25b"));
+  assert.ok(!markdown.includes("PASS · CL-25b"));
+  assert.ok(
+    markdown
+      .split("\n")
+      .slice(0, 10)
+      .some((line) => line.includes(reason))
+  );
+  const failed = assessPlan({ subject, plan, results: [fail(result.caseId)] });
+  assert.equal(failed.records.find((entry) => entry.record.id === "CL-25b")?.outcome, "fail");
 });

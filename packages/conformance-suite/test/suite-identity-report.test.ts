@@ -3,11 +3,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
 import { inspectReportClassification } from "../src/report/classification.ts";
 import { buildReport } from "../src/report/result.ts";
 import { digest, shareableReport } from "../src/report/shareable.ts";
 import { assessFamilies, runSuite, SUITE } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { UU_AUDITED_REVISION, uuApiDeclarations } from "../src/targets/uu-api-declarations.ts";
 
 const FULL_COMMIT = /^[0-9a-f]{40}$/u;
 const UNKNOWN_REVISION = /revision/iu;
@@ -29,22 +31,34 @@ test("a report built without a known revision says so, and cannot be published",
   assert.equal(shareableReport(known).suite.revision, "a".repeat(40));
 });
 
-const NAMES_DEPLOYMENT = /acme/u;
-const LIMIT = "validated only on deployment acme-prod version 7.3";
-const SHA256_LIMIT = /^sha256:[0-9a-f]{64}$/u;
+const LIMIT = "Validated only with synthetic data and loopback peers.";
 
-test("the published subject carries adapter-authored limits as digests unless the publisher names the subject", async () => {
+test("assessment publication hashes identities and keeps the limits readable", async () => {
   const adapter = {
-    targetId: "acme-prod",
-    targetVersion: "7.3",
+    targetId: "private-fixture",
+    targetVersion: "a".repeat(40),
     families: { sourceArtifacts: { kind: "sourceArtifacts" as const, limits: [LIMIT], declaration: { streams: [] } } },
   };
   const published = await assessFamilies(adapter, ["resource-server"]);
-  assert.doesNotMatch(JSON.stringify(published.subject), NAMES_DEPLOYMENT);
-  assert.deepEqual(published.subject.limits, [digest(LIMIT)]);
-  assert.match(published.subject.limits[0] ?? "", SHA256_LIMIT);
-  const named = await assessFamilies(adapter, ["resource-server"], { nameSubject: true });
-  assert.deepEqual(named.subject.limits, [LIMIT]);
+  assert.deepEqual(published.subject, {
+    id: digest(adapter.targetId),
+    version: digest(adapter.targetVersion),
+    limits: [LIMIT],
+  });
+  assert.ok(renderAssessmentMarkdown(published).includes(LIMIT));
+});
+
+test("the internal assessment header names the assessed UU revision", async () => {
+  const assessment = await assessFamilies(
+    {
+      targetId: "service",
+      targetVersion: UU_AUDITED_REVISION,
+      declarations: uuApiDeclarations(UU_AUDITED_REVISION),
+    },
+    ["client"]
+  );
+  const header = renderAssessmentMarkdown(assessment).split("\n").slice(0, 10);
+  assert.ok(header.some((line) => line.includes(`Subject revision: ${UU_AUDITED_REVISION}`)));
 });
 
 const UNCOMMITTED = /uncommitted|dirty/iu;

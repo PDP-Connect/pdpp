@@ -4,6 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ClientRequest, ClientSelection, ClientUnderTest } from "../harness/client-adapter.ts";
 import { captureClientSessions, registerCapturedClientSession } from "../harness/client-adapter.ts";
+import { FIXTURE_AS_PATHS } from "../harness/client-oauth.ts";
 import type { CaseRecords, CaseVerdict, FamilyCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import { recordedExample, sampledPass } from "../report/tested-example.ts";
@@ -17,6 +18,7 @@ import {
 import { details, grant, PATH, ROW, released, STREAM, withReader } from "./client-records.ts";
 import { finishHeldDataScenario } from "./held-data.ts";
 import { outcomeOf } from "./held-data-family-legacy.ts";
+import { HOSTED_CLIENT_STOP_USE_CASES } from "./hosted-client-stop-use.ts";
 
 const CURSOR = "page+cursor%/test";
 const CHECKPOINT = "separate+checkpoint%/test";
@@ -272,9 +274,10 @@ function protocolCase(
 }
 
 const disconnectId = "UU/disconnect-requires-an-explicit-choice";
-const disconnectRequirements = [requirementRecord("7.16-2"), requirementRecord("CL-25a")] as const;
+const disconnectRequirements = [requirementRecord("7-1569-2")] as const;
 
 export const HOSTED_CLIENT_PROTOCOL_CASES: readonly FamilyCase<"heldData">[] = [
+  ...HOSTED_CLIENT_STOP_USE_CASES,
   protocolCase("UU/list-forwards-sync-tokens", ["4.4-13", "CL-3b"], (client) => pagination(client, "tokens")),
   protocolCase("UU/list-preserves-continuation-context", ["8.L2247c"], (client) => pagination(client, "continue")),
   protocolCase("UU/list-restarts-without-old-cursor", ["8.L2247d"], (client) => pagination(client, "restart")),
@@ -312,7 +315,7 @@ export const HOSTED_CLIENT_PROTOCOL_CASES: readonly FamilyCase<"heldData">[] = [
           {
             source: "Application disconnect responses",
             observation:
-              "Two disposable grants both preserved access after an omitted choice; explicit keep and delete were accepted independently.",
+              "Two disposable grants both preserved access after an omitted choice. The peer received explicit keep and delete on independent revocations.",
           },
         ] as const,
       };
@@ -334,24 +337,36 @@ async function observeDisconnect(client: ClientUnderTest, choice: "keep" | "dele
     }
     const omitted = await client.disconnectAtApi();
     const afterOmission = await client.readPage(STREAM);
+    const beforeChoice = client.fixture.requestLog().length;
     const explicit = await client.disconnectAtApi(choice);
+    const received = client.fixture
+      .requestLog()
+      .slice(beforeChoice)
+      .some(
+        ({ method, path, rawBody, responseStatus }) =>
+          method === "POST" &&
+          path === FIXTURE_AS_PATHS.revocation &&
+          responseStatus === 200 &&
+          new URLSearchParams(rawBody).get("pdpp_disposition") === choice
+      );
     const evidence = [
       {
         source: "Application disconnect responses",
-        observation: `Omitted choice: HTTP ${omitted.status}; read afterwards: HTTP ${afterOmission.status}; explicit ${choice}: HTTP ${explicit.status}.`,
+        observation: `Omitted choice: HTTP ${omitted.status}; read afterwards: HTTP ${afterOmission.status}; explicit ${choice}: HTTP ${explicit.status}; peer received choice: ${received}.`,
       },
     ] as const;
     return !omitted.ok &&
       omitted.status === 400 &&
       omitted.errorCode === "disposition_required" &&
       afterOmission.ok &&
-      explicit.ok
+      explicit.ok &&
+      received
       ? { outcome: "pass" as const, evidence }
       : {
           outcome: "fail" as const,
           evidence,
           detail:
-            "The API defaulted a disposition, changed access after refusing omission, or rejected a valid explicit choice.",
+            "The API defaulted a disposition, changed access after refusing omission, or failed to convey a valid explicit choice.",
         };
   } finally {
     await client.fixture.close();

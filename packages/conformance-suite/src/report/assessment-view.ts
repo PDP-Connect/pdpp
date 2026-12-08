@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { AssessedAssertion, AssessmentReport, RecordAssessment } from "./result.ts";
+import { isScopedPass, statementMismatchText } from "./result.ts";
 import { describeTestedExample, SAMPLED_PASS_NOTE } from "./tested-example.ts";
 
 // View values are safe as HTML text, and cannot inject terminal control sequences.
@@ -128,7 +129,17 @@ function signedStatementLabel(screened: boolean, kind: string): string {
   return kind === "reviewed" ? "Attested — reviewed" : "Attested, not reviewed";
 }
 
-function assertionView(assertion: AssessedAssertion) {
+const accountModelLabels = {
+  "current-account": "current Account behaviour (metadata HEAD only)",
+  "account-data-access-check": "Account with data-access check (as in unity-surfaces PR #3102, unmerged)",
+};
+
+function assertionView(assertion: AssessedAssertion, row: RecordAssessment | undefined) {
+  const { accountModel, wireTraceSource } = assertion;
+  const duty = row?.assessedPart && row.otherParty;
+  const remainingDuty = duty && `Duty of ${assessmentText(duty.dataHolder)}: ${assessmentText(duty.basis)}`;
+  const modelMode = accountModel === undefined ? undefined : accountModelLabels[accountModel];
+  const staleStatement = row?.basis === "stale-declaration" ? row.missingInputs[0] : undefined;
   const common = {
     caseId: assessmentText(assertion.caseId),
     requirementId: assessmentText(assertion.requirement.id),
@@ -136,6 +147,11 @@ function assertionView(assertion: AssessedAssertion) {
     coreLine: assertion.requirement.coreLine,
     coreText: assessmentText(assertion.requirement.text),
     outcome: assertion.outcome,
+    accountModel,
+    modelMode,
+    remainingDuty,
+    staleStatement: staleStatement === undefined ? undefined : assessmentText(staleStatement),
+    wireTraceSource,
   };
   // biome-ignore lint/style/useDefaultSwitchClause: exhaustive over the outcome union; a default would hide a newly added outcome from the compiler.
   switch (assertion.outcome) {
@@ -243,14 +259,18 @@ function gapView({ record, basis, cause, missingInputs, blockedBy, requiredState
 
 export function assessmentView(report: AssessmentReport) {
   const required = report.records.filter(({ record }) => isRequiredLevel(record.level));
+  const byCase = new Map(report.records.flatMap((row) => row.caseIds.map((id) => [id, row] as const)));
+  const finding = (assertion: AssessedAssertion) => assertionView(assertion, byCase.get(assertion.caseId));
   const roles = [...new Set(required.map(({ record }) => record.role))].map((role) => {
     const records = required.filter((entry) => entry.record.role === role);
     const ids = new Set(records.map(({ record }) => record.id));
     const count = (outcome: RecordAssessment["outcome"]) => records.filter((r) => r.outcome === outcome).length;
+    const scopedPass = records.filter(isScopedPass).length;
     return {
       role: assessmentText(role),
       counts: {
-        pass: count("pass"),
+        pass: count("pass") - scopedPass,
+        scopedPass,
         fail: count("fail"),
         notApplicable: count("not-applicable"),
         notVerified: count("not-verified"),
@@ -263,7 +283,7 @@ export function assessmentView(report: AssessmentReport) {
             .map(({ requirementId }) => requirementId)
         ).size,
       },
-      assertions: report.required.filter(({ requirement }) => requirement.role === role).map(assertionView),
+      assertions: report.required.filter(({ requirement }) => requirement.role === role).map(finding),
       gaps: records.filter(({ basis, outcome }) => basis !== "cases" && outcome === "not-verified").map(gapView),
       notTested: records.filter(({ outcome }) => outcome === "not-tested").map(notTestedView),
       otherParty: report.records
@@ -278,7 +298,11 @@ export function assessmentView(report: AssessmentReport) {
   const suiteSide = unverified.filter(({ cause }) => cause === "suite").length;
   // A failure at either level beats incomplete evidence, even if the stored exit code says otherwise.
   const failed =
-    required.some(({ outcome }) => outcome === "fail") || report.required.some(({ outcome }) => outcome === "fail");
+    required.some(({ outcome }) => outcome === "fail") ||
+    report.required.some(
+      ({ outcome, accountModel, caseId }) =>
+        outcome === "fail" && !(accountModel && byCase.get(caseId)?.basis === "account-model")
+    );
   let implied: 0 | 1 | 2 = 2;
   if (failed) {
     implied = 1;
@@ -298,10 +322,14 @@ export function assessmentView(report: AssessmentReport) {
   const verdict = exitCodeDisagrees
     ? `${headline}; the report's exit code ${report.exitCode} disagrees with its records (expected ${implied})`
     : headline;
+  const scopedPass = report.records.filter(isScopedPass).length;
+  const subjectRevision = report.statementMismatch?.assessedRevision ?? report.implementationStatement?.revision;
   return {
+    statementMismatch: report.statementMismatch && assessmentText(statementMismatchText(report.statementMismatch)),
     subject: {
       id: assessmentText(report.subject.id),
       version: assessmentText(report.subject.version),
+      revision: subjectRevision === undefined ? undefined : assessmentText(subjectRevision),
       limits: report.subject.limits.map(assessmentText),
     },
     spec: {
@@ -343,13 +371,15 @@ export function assessmentView(report: AssessmentReport) {
       inScope: report.counts.inScope,
       outOfScope: report.counts.outOfScope,
       otherParty: report.counts.otherParty,
+      pass: report.records.filter(({ outcome }) => outcome === "pass").length - scopedPass,
+      scopedPass,
     },
     exitCode: report.exitCode,
     exitCodeDisagrees,
     impliedExitCode: implied,
     verdict,
     roles,
-    should: report.should.map(assertionView),
+    should: report.should.map(finding),
     shouldGaps: report.records
       .filter(
         ({ record, basis, outcome }) =>
@@ -358,7 +388,7 @@ export function assessmentView(report: AssessmentReport) {
           outcome === "not-verified"
       )
       .map(gapView),
-    may: report.may.map(assertionView),
+    may: report.may.map(finding),
     mayGaps: report.records
       .filter(({ record, basis, outcome }) => record.level === "may" && basis !== "cases" && outcome === "not-verified")
       .map(gapView),

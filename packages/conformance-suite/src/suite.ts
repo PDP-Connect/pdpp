@@ -12,7 +12,7 @@ import type { AssertionResult, AssessmentReport, CaseResult, ConformanceReport }
 import { assertCaseScope, buildReport, validateTargetRoles } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { readTargetReviewIdentity } from "./report/review-evidence.ts";
-import { digest } from "./report/shareable.ts";
+import { shareableAssessmentSubject } from "./report/shareable.ts";
 import { byCode } from "./report/subject.ts";
 import { DEFAULT_SPEC_VERSION } from "./requirements/matrix.ts";
 import { readSuiteRevision } from "./suite-revision.ts";
@@ -254,13 +254,12 @@ export function runsUnderPlan(
 /**
  * Assess every Core duty of the claimed roles from the target's family adapters. A family the
  * target does not supply leaves its records Not verified, naming the adapter that is missing.
- * The subject is published as digests; `nameSubject` keeps the raw limit text for a publisher who names it.
+ * The published subject hashes its identity and states its scope limits in plain text.
  */
 export async function assessFamilies(
   adapter: Pick<TargetAdapter, "declarations" | "families" | "targetId" | "targetVersion">,
   roles: ConformanceReport["target"]["roles"],
   options: {
-    readonly nameSubject?: boolean;
     /** This run's legacy case results, deciding the client records the matrix links to them. */
     readonly legacyResults?: readonly CaseResult[];
   } = {}
@@ -288,13 +287,11 @@ export async function assessFamilies(
   const limits = Object.values(adapter.families ?? {}).flatMap((family) => family?.limits ?? []);
   return assessPlan({
     suite: { ...SUITE, ...readSuiteRevision() },
-    // Published the way the legacy report publishes its target: as digests, never the raw identity.
-    // An adapter-authored limit can name the deployment, so it is a digest too unless the publisher opts in.
-    subject: {
-      id: digest(adapter.targetId),
-      version: digest(adapter.targetVersion),
-      limits: [...new Set(options.nameSubject ? limits : limits.map(digest))],
-    },
+    subject: shareableAssessmentSubject({
+      id: adapter.targetId,
+      version: adapter.targetVersion,
+      limits: [...new Set(limits)],
+    }),
     plan,
     results,
   });

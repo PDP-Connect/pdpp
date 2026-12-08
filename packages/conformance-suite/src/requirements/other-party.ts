@@ -306,10 +306,6 @@ export function otherPartyDuty(
   };
 }
 
-const ERASURE_RULING =
-  "Owner ruling on whether delivery of a read already in flight when UU learns of authenticated erasure counts as stop-use or read cessation, and which event and deadline decide it.";
-const DASHBOARD_RULING = "Owner ruling on whether UU's developer dashboard is in scope as an owner disconnect surface.";
-
 const appDuty = (coreLine: string, basis: string): HostedClientDuty => ({ basis, coreLines: [coreLine] });
 
 const sharedDuty = (
@@ -344,13 +340,12 @@ const projection = (line: string, id: string) =>
     "UU forwards the app's explicit projection without widening it.",
     [`UU/selection-preserves-explicit-projection@${id}`]
   );
-const stopUse = (line: string) =>
+const stopUse = (line: string, ...cases: readonly string[]) =>
   sharedDuty(
     line,
-    "The app stops its jobs and use of any held data under the grant.",
-    "UU stops disclosure after learning of authenticated erasure, including the treatment of in-flight reads.",
-    [],
-    ERASURE_RULING
+    "The app stops its jobs and use of any copy it already holds under the grant.",
+    "UU checks for learned erasure immediately before handing the upstream record data to the app. UU has no queued reads.",
+    cases
   );
 
 const retentionGate = (line: string, id: string) =>
@@ -402,6 +397,8 @@ const erasureRecord = (line: string, caseId: string) =>
     "UU keeps the erasure record for its grant, including recorded receipt and disposition.",
     [caseId]
   );
+const APP_DISCONNECT =
+  "Core applies to a client that offers the owner a way to disconnect. UU's dashboard serves developers, so each app owns any disconnect flow it offers the owner.";
 
 export const UU_APP_DUTIES: Readonly<Record<string, HostedClientDuty>> = {
   "7.13-1": appDuty(
@@ -452,26 +449,17 @@ export const UU_APP_DUTIES: Readonly<Record<string, HostedClientDuty>> = {
     "UU sends the new context without reusing the preceding cursor.",
     ["UU/list-restarts-without-old-cursor"]
   ),
-  "7.16-1": sharedDuty(
-    "1582",
-    "The app explains the consequences for its acquired copy in any owner disconnect flow it offers.",
-    "UU's disconnect explanation, if the developer dashboard is in scope as an owner surface.",
-    ["CL-25/disconnect-states-held-data-consequences"],
-    DASHBOARD_RULING
-  ),
-  "7.16-2": sharedDuty(
-    "1582",
-    "The app offers keep and delete with neither preselected in its owner flow.",
-    "UU's disconnect API accepts an explicit keep or delete and refuses omitted disposition.",
-    ["UU/disconnect-requires-an-explicit-choice@7.16-2"],
-    DASHBOARD_RULING
-  ),
-  "CL-25a": sharedDuty(
+  "7.16-1": appDuty("1582", `${APP_DISCONNECT} The app explains what happens to its held copy.`),
+  "7.16-2": appDuty("1582", `${APP_DISCONNECT} The app offers keep and delete with neither preselected.`),
+  "CL-25a": appDuty(
     "2644",
-    "The app explains held-data effects and offers the owner both choices without a default.",
-    "UU's disconnect API accepts an explicit keep or delete and refuses omitted disposition.",
-    ["UU/disconnect-requires-an-explicit-choice@CL-25a"],
-    DASHBOARD_RULING
+    `${APP_DISCONNECT} The app explains the effects and offers both choices without a default.`
+  ),
+  "7-1569-2": sharedDuty(
+    "1569",
+    "The app obtains the owner's choice when the owner directs it to revoke the grant.",
+    "UU refuses an omitted choice at its API and conveys the explicit disposition on revocation.",
+    ["UU/disconnect-requires-an-explicit-choice", "CL-21/observed-client-revocation-conveys-the-owner-choice@7-1569-2"]
   ),
   "6.L1090-2": sharedDuty(
     "1090",
@@ -507,12 +495,17 @@ export const UU_APP_DUTIES: Readonly<Record<string, HostedClientDuty>> = {
   "C4-1": deletionDeadline("2679"),
   "7.18-18": erasureRecord("1648", "CL-26/instruction-record-matches-observed-events-and-parties"),
   "CL-26a": erasureRecord("2645", "CL-26/C4-instruction-record-holds-times-parties-and-no-data"),
-  "7-1633-0": stopUse("1633"),
-  "7.18-6": stopUse("1633"),
-  "7.18-7": stopUse("1633"),
-  "CL-22a": stopUse("2641"),
-  "C2-1": stopUse("2678"),
-  "C2-4": stopUse("2678"),
-  "C2-5": stopUse("2678"),
-  "C2-6": stopUse("2678"),
+  "7-1633-0": stopUse("1633", "UU/withholds-in-flight-read-on-erasure@7-1633-0"),
+  "7.18-6": stopUse("1633", "UU/withholds-in-flight-read-on-erasure@7.18-6"),
+  "7.18-7": stopUse("1633", "UU/withholds-in-flight-read-on-late-erasure@7.18-7"),
+  "CL-22a": stopUse(
+    "2641",
+    "UU/withholds-in-flight-read-on-erasure@CL-22a",
+    "UU/withholds-in-flight-read-on-late-erasure@CL-22a",
+    "UU/withholds-in-flight-read-after-as-outage@CL-22a"
+  ),
+  "C2-1": stopUse("2678", "UU/withholds-in-flight-read-on-erasure@C2-1"),
+  "C2-4": stopUse("2678", "UU/withholds-in-flight-read-past-deadline"),
+  "C2-5": stopUse("2678", "UU/withholds-in-flight-read-on-late-erasure@C2-5"),
+  "C2-6": stopUse("2678", "UU/withholds-in-flight-read-after-as-outage@C2-6"),
 };

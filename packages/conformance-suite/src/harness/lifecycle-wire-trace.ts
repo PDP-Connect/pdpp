@@ -219,6 +219,7 @@ export interface LifecycleWireTrace {
    */
   readonly provenance: {
     readonly captureId: string;
+    readonly source?: "live" | "seeded";
     readonly origin: "operator-ordinary-traffic" | "suite-peer-observed" | "synthetic-fixture";
   };
   /** Recovery authorization requests as the client sent them. Absent when the client captured none. */
@@ -1735,10 +1736,13 @@ const requestShape = {
 const dispositionShape = { enum: ["keep", "delete"] };
 const traceShape = fields(
   {
-    provenance: fields({
-      captureId: textShape,
-      origin: { enum: ["operator-ordinary-traffic", "suite-peer-observed", "synthetic-fixture"] },
-    }),
+    provenance: fields(
+      {
+        captureId: textShape,
+        origin: { enum: ["operator-ordinary-traffic", "suite-peer-observed", "synthetic-fixture"] },
+      },
+      { source: { enum: ["live", "seeded"] } }
+    ),
     proofWindowMs: numberShape,
     controls: listOf(
       fields(

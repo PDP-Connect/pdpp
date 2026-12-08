@@ -3,8 +3,8 @@
 
 import { createHash } from "node:crypto";
 import { CLAUSE_MATRIX } from "../requirements/matrix.ts";
-import type { CaseResult, ConformanceReport } from "./result.ts";
-import { validateTargetRoles } from "./result.ts";
+import type { AssessmentSubject, CaseResult, ConformanceReport } from "./result.ts";
+import { observationProvenance, validateTargetRoles } from "./result.ts";
 import type { ReviewEvidence, ReviewScope } from "./review-evidence.ts";
 import { readTargetReviewIdentity } from "./review-evidence.ts";
 import { section9ProcedureById } from "./section9-scenarios.ts";
@@ -29,6 +29,11 @@ export type ReportView = ConformanceReport | ShareableReport;
 /** How a published report names a target: identities stay private, equal identities stay equal. */
 export function digest(value: string): string {
   return `sha256:${createHash("sha256").update(value).digest("hex")}`;
+}
+
+/** Publish readable scope limits with the digested subject identity. */
+export function shareableAssessmentSubject({ id, version, limits }: AssessmentSubject): AssessmentSubject {
+  return { id: digest(id), version: digest(version), limits };
 }
 
 function shareableTarget({ id, version, baseUrl }: ReviewEvidence["target"] | ConformanceReport["target"]) {
@@ -146,7 +151,9 @@ function shareableCase(result: CaseResult): CaseResult {
     ...(result.blockedBy ? { blockedBy: result.blockedBy } : {}),
     ...(statuses.length > 0 ? { httpStatuses: statuses } : {}),
     ...(testedExample && { testedExample }),
-    ...(kind === "adapter-observed" || kind === "protocol-visible" ? { observation: { kind } } : {}),
+    ...(kind === "adapter-observed" || kind === "protocol-visible"
+      ? { observation: { kind, ...observationProvenance(result.observation) } }
+      : {}),
     ...(condition === undefined
       ? {}
       : { applicability: { condition: { condition: condition.condition, coreLine: condition.coreLine } } }),

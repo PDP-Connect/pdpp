@@ -430,7 +430,7 @@ export function createUuApiAdapter(
     limits: account ? [HELD_DATA_LIMIT, ACCOUNT_LIMIT] : [HELD_DATA_LIMIT],
     controls: {},
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this is the composition of one app and its case controls.
-    async openClient(): Promise<HeldDataClient> {
+    async openClient(caseOptions): Promise<HeldDataClient> {
       // With an Account peer the stand-in registers the OAuth client UU API pushed (its client id and callback, as it
       // sent them), because UU API redeems the code with them, and declares the one catalog source UU API will be asked
       // for, because UU API refuses a grant for any other.
@@ -457,7 +457,7 @@ export function createUuApiAdapter(
         entry ? entry.registration : { clientId: FIXTURE_CLIENT_ID },
         undefined,
         undefined,
-        sources ? { sources } : undefined
+        { ...(sources && { sources }), ...(caseOptions?.peerClock && { clock: caseOptions.peerClock }) }
       );
       const bind = (fixtureUrl: string) =>
         accountPeer?.attach({
@@ -738,6 +738,17 @@ export function createUuApiAdapter(
       };
       const heldDataPassThrough = {
         adapterId: "vana-uu-api",
+        ...(entry && account
+          ? {
+              approveGrant: async () => {
+                const approved = await authorizeGrant(entry.selection);
+                if (!approved) {
+                  throw missing("A live owner approval before an in-flight read.");
+                }
+                return asPassThroughGrant(approved);
+              },
+            }
+          : {}),
         grant: async () => asPassThroughGrant(await seeded()),
         openGrant: async (options?: { readonly retentionMaxDuration?: unknown }) =>
           asPassThroughGrant(await seedAnother(options?.retentionMaxDuration)),
@@ -890,6 +901,7 @@ export function createUuApiAdapter(
           issuer: fixture.url,
           ownerChoice: { at: chosenAt, disposition: "delete" },
           requests: fixture.requestLog().slice(before),
+          source: "seeded",
         });
       };
 
@@ -955,6 +967,7 @@ export function createUuApiAdapter(
             issuer: issuer.url,
             ownerChoices: choices,
             requests: issuer.requestLog(),
+            source: "live",
           });
         } finally {
           bind(fixture.url);
@@ -1135,7 +1148,13 @@ export function createUuApiAdapter(
         appFacingOutput: () => appOutput.slice(),
         authorize,
         ...(accountPeer && account
-          ? { authorizationBroker: { name: "Vana Account", exchanges: accountPeer.authorizationExchanges } }
+          ? {
+              authorizationBroker: {
+                name: "Vana Account",
+                exchanges: accountPeer.authorizationExchanges,
+                model: accountPeer.model,
+              },
+            }
           : {}),
         ...(authorizationResultSources && account
           ? { authorizationResultSources, authorizeSeparateGrants, openIssuerBoundClient }

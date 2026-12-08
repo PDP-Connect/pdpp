@@ -15,6 +15,7 @@ import type { HeldDataClientOptions, HeldDataFamily } from "../harness/families/
 import type { CaseRecords, ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { makeContext, runCase } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome, CaseApplicability, Evidence } from "../report/result.ts";
+import { observationProvenance } from "../report/result.ts";
 import { describeTestedExample, recordedExample, sampledPass } from "../report/tested-example.ts";
 import { clauseById } from "../requirements/matrix.ts";
 import { ReferenceTargetAdapter } from "../targets/reference-adapter.ts";
@@ -106,7 +107,7 @@ export function legacyFamilyCase({
         const clause = clauseById(record.id);
         const scope = clause?.caseIds.includes(legacy.caseId) ? clause.partial?.[record.role] : undefined;
         if (!scope) {
-          return { outcome: "pass", evidence: verdict.evidence };
+          return { outcome: "pass", evidence: verdict.evidence, ...observationProvenance(verdict) };
         }
         const sample = scope.scope === "sample" || (scope.scope === "distinct" && sharedPart);
         if (sample && verdict.testedOn?.length) {
@@ -119,6 +120,7 @@ export function legacyFamilyCase({
         return {
           outcome: "not-verified",
           cause: "suite",
+          ...observationProvenance(verdict),
           missingInput: tested ? `${missing} Tested on: ${tested}` : missing,
         };
       },
@@ -148,7 +150,10 @@ export function legacyFamilyCase({
             source: "Captured peer exchange",
             observation: `The peer fixture recorded HTTP ${response.status}.`,
           }));
-          const verdict = outcomeOf(requirements, legacy.assertion, captured.result, [...readbacks, ...wire]);
+          const verdict = {
+            ...outcomeOf(requirements, legacy.assertion, captured.result, [...readbacks, ...wire]),
+            ...observationProvenance(captured.result.observation),
+          };
           if (verdict.outcome !== "pass" && verdict.outcome !== "fail") {
             return verdict;
           }
@@ -162,7 +167,7 @@ export function legacyFamilyCase({
             evidence: [
               verdict.evidence[0],
               ...verdict.evidence.slice(1),
-              ...local.map((observation) => ({ source: "Target local grant readback", observation })),
+              ...local.map((observation) => ({ source: "Synthetic local grant readback", observation })),
             ],
           };
         }
