@@ -11,6 +11,12 @@ import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.t
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
+import {
+  chooseCaseResult,
+  isNotApplicableOnStandIn,
+  READS_ANOTHER_SURFACE,
+  UNOBSERVABLE_UNDER,
+} from "./authorization-family-expectations.ts";
 
 const DECLARATION_CONTROL = /declaration admission control/iu;
 const OWNER_ELIGIBILITY_CONTROL = /owner eligibility control/iu;
@@ -63,10 +69,6 @@ const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   "AS-56a/authorization-family-independent-recipient-disclosure": ["AS-56d"],
 };
 const expectedUnjudged = (testCase: FamilyCase<"authorization">) => EXPECTED_UNJUDGED[testCase.caseId] ?? [];
-// Conditional records the stand-in's issued grant shows absent their Core condition: not applicable on that grant.
-const NOT_APPLICABLE_ON_STAND_IN = ["7-1389-5", "7-1391-6"] as const;
-const isNotApplicableOnStandIn = (caseId: string) =>
-  NOT_APPLICABLE_ON_STAND_IN.some((record) => caseId.endsWith(`@${record}`));
 
 test("authorization fixture leaves only the independently enumerated duties unjudged", () => {
   const observed = Object.fromEntries(
@@ -97,12 +99,7 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
   const results = (await runFamilyAssertions(testCase, { families: { authorization } })).filter(
     ({ caseId }) => !unjudged.has(caseId)
   );
-  // A not-applicable record neither passes nor fails the case: a case that passes its other records passes.
-  const chosen =
-    results.find(({ outcome }) => outcome === "fail") ??
-    results.find(({ outcome }) => outcome !== "pass" && outcome !== "not-applicable") ??
-    results.find(({ outcome }) => outcome === "pass") ??
-    results[0];
+  const chosen = chooseCaseResult(results);
   return chosen
     ? { ...chosen, caseId: testCase.caseId }
     : {
@@ -208,20 +205,6 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "6.R1210-1": ["AS-5a/authorization-family-one-selection-form"],
   // Core 6.R1034-2 renders the client's logo in consent; the trust case judges that logo as Core 6.R1034-1 does.
   "6.R1034-2": ["6.R1032-1/authorization-family-trust-signal-and-logo-rendering"],
-};
-
-// Cases that cite a record but read another surface than the fault changes, so the fault leaves them passing: the record
-// is judged by more than one case, and the report fails it when either case fails (see pdpp-suite-r2-integration.test.ts).
-// AS-3a reads the client_display and policy_uri of the issued grant; the consent faults change the retained consent artifact.
-const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> = {
-  "7-1379-5": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
-  "7-1379-7": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
-};
-
-// AS-3a judges the issued grant for a purpose code outside Appendix A (7-1383-5). Under AS-6a the server issues no such
-// grant to inspect, so that record is not verified (its target did not issue it) rather than passed; AS-6a itself fails.
-const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
-  "AS-6a": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
 };
 
 for (const pushedRequests of [true, false]) {

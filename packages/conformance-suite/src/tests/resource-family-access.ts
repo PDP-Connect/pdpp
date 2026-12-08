@@ -906,6 +906,10 @@ const metadataMembers = defineCase(
       "A required pdpp_ member was missing or had the wrong type.",
       [metadata]
     );
+    // A failure already seen is the verdict: arranging the grant below can throw and must not discard it.
+    if (seen.failed) {
+      return seen.outcome();
+    }
     // The Section 8 paths extend the advertised base: the stream list is served at base/streams.
     const grant = await grantOf(family, [{ name: names.primary, fields: ["id"], instanceIds: [instances.first] }]);
     const listing = URL.canParse(base) ? await seen.raw(family, `${base}/streams`, { token: grant.token }) : undefined;

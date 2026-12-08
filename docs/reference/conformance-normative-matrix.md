@@ -49,7 +49,7 @@ Clauses enumerated: **785**.
 | Without a case · deployment-review | **30** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **486** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **484** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -58,7 +58,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 371 | 94 | 255 | 22 |
-| resource-server | 201 | 22 | 174 | 5 |
+| resource-server | 201 | 23 | 173 | 5 |
 | client | 128 | 41 | 85 | 2 |
 
 | Level | Clauses |
@@ -1033,7 +1033,7 @@ Implements the query endpoints defined in Section 8: list streams, get stream me
 | `8.8-1` | 2071 | MUST | black-box-http | `RS-1/list-streams-envelope` | Checks the list representation. Record counts and both token scopes are unobserved. | [core-rs-operations](#core-rs-operations) |
 | `8.12-20` | 2245 | MUST | black-box-http | `RS-33/list-sort-order-across-instances`<br>`RS-33/list-orders-exact-instants` | Ascending reads cover a frozen temporal field, differing offsets, sub-millisecond precision and ties. The no-field fixture covers default descending instance and key order. The opposite direction in each branch, temporal extremes and changing the declaration's cursor field after issuance remain unobserved. | [sorting-freeze](#sorting-freeze) |
 | `8.12-21` | 2223 | MUST | black-box-http | `RS-1/owner-sparse-fields-keep-required-fields` | Checks one sparse owner list projection relative to a baseline. Other read surfaces and field values are unobserved. | [list-parameter-envelope](#list-parameter-envelope) |
-| `8.12-22` | 2218 | MUST | black-box-http | `RS-1/list-page-size-bounded-by-limit-across-instances` | Checks explicit page limits across two instances. The default limit remains unobserved. | [list-parameter-envelope](#list-parameter-envelope) |
+| `8.12-22` | 2218 | MUST | black-box-http | `RS-1/list-page-size-bounded-by-limit-across-instances` | — | — |
 | `8.12-23` | 2247 | MUST | black-box-http | `RS-1/list-has-more-carries-next-cursor-across-instances`<br>`RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`RS-21/owner-page-cursor-binds-exact-filter` | Checks continuing a multi-instance walk and ordinary client and owner cursor binding, including a supported owner exact filter and adding a sync opening input. Same-subject owner scope, changing or removing filters, range or combined filters, filtered pages within sync, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. | [page-and-sync-context](#page-and-sync-context) |
 | `8.13-4` | 2334 | MUST | black-box-http | `RS-1/single-record-read`<br>`RS-1/compound-primary-key-canonically-encoded`<br>`RS-23/owner-single-instance-read-allows-omitted-selector`<br>`RS-23/client-single-instance-read-allows-omitted-selector` | Checks one listed identity, a nonexistent key on the same instance, an encoded compound key, and single-instance owner and client reads with and without the selector. The fixture does not exhaust canonical key encodings. | [record-key-wire](#record-key-wire) |
 | `8.15-4` | 2356 | MUST | black-box-http | `RS-1/blob-outside-grant-refused`<br>`RS-1/blob-unauthenticated-refused`<br>`RS-1/blob-referenced-outside-projection-refused`<br>`RS-1/blob-referencing-record-outside-window-refused` | Observes real blobs of the pinned instance whose reference lies outside the grant's streams, its field projection or its time window, each with the ordinary 404 blob_not_found and a control blob the same grant fetches byte for byte. A reference removed by revocation or deletion after discovery, and other grant filters, are not exercised. | [blob-instance-and-disclosure](#blob-instance-and-disclosure) |
@@ -4497,7 +4497,6 @@ own evidence record and leaves the automated result unchanged.
 - [`8.12-7` (line 2228)](../../packages/conformance-suite/spec/spec-core.md#list-records) — source-declaration (the target supports advanced query capability)
 - [`8.12-9` (line 2232)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.12-21` (line 2223)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
-- [`8.12-22` (line 2218)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 
 ### client-list-parameter-refusal
 

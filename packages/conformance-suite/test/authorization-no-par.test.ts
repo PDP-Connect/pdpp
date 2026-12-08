@@ -9,6 +9,7 @@ import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { chooseCaseResult, READS_ANOTHER_SURFACE, UNOBSERVABLE_UNDER } from "./authorization-family-expectations.ts";
 
 // Core Section 10 makes PAR a SHOULD. A server without it still owes every MUST, and the suite
 // must reach them through the authorization endpoint.
@@ -37,10 +38,7 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
   const results = (await runFamilyAssertions(testCase, { families: { authorization } })).filter(
     ({ caseId }) => !Object.keys(testCase.unjudged ?? {}).some((id) => caseId.endsWith(`@${id}`))
   );
-  const chosen =
-    results.find(({ outcome }) => outcome === "fail") ??
-    results.find(({ outcome }) => outcome !== "pass") ??
-    results[0];
+  const chosen = chooseCaseResult(results);
   return chosen
     ? { ...chosen, caseId: testCase.caseId }
     : {
@@ -123,12 +121,6 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "6.R1034-2": ["6.R1032-1/authorization-family-trust-signal-and-logo-rendering"],
 };
 
-// Cases that cite a record but read another surface than the fault changes (see authorization-family.test.ts).
-const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> = {
-  "7-1379-5": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
-  "7-1379-7": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
-};
-
 for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATION)) {
   test(`without PAR the ${fault} fault fails exactly the cases that cite it`, async () => {
     const results = await Promise.all(mustCases.map((testCase) => run(testCase, fault)));
@@ -143,7 +135,13 @@ for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATIO
         ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
       const judgesNone = testCase.requirements.every(({ id }) => testCase.unjudged?.[id] !== undefined);
       const baseline = judgesNone ? "not-verified" : "pass";
-      assert.equal(result.outcome, observes ? "fail" : baseline, `${testCase.caseId}: ${JSON.stringify(result)}`);
+      const unobservableOutcome =
+        UNOBSERVABLE_UNDER[fault]?.includes(testCase.caseId) === true ? "not-verified" : baseline;
+      assert.equal(
+        result.outcome,
+        observes ? "fail" : unobservableOutcome,
+        `${testCase.caseId}: ${JSON.stringify(result)}`
+      );
     }
   });
 }
