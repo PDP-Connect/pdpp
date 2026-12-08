@@ -277,8 +277,8 @@ export async function startIssuerFixture(
   const fixtureUrl = `http://127.0.0.1:${address.port}`;
   liveIssuers.set(fixtureUrl, configureLive);
   return {
-    acceptedLifecycleReports: authorization.grants.acceptedReports,
-    answeredLifecycleQueries: authorization.grants.answeredQueries,
+    acceptedLifecycleReports: () => authorization.grants.acceptedReports(),
+    answeredLifecycleQueries: () => authorization.grants.answeredQueries(),
     close: () => {
       liveIssuers.delete(fixtureUrl);
       return new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
