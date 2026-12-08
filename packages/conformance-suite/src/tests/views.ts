@@ -190,9 +190,13 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       // The grant must record the RESOLVED fields, not the view name. This is
       // the AS-13 obligation proper and is checked before any widening.
       const grantedStream = issued.streams.find((s) => s.name === declared.stream);
-      if (!grantedStream || grantedStream.fields.length === 0) {
+      if (
+        !grantedStream ||
+        grantedStream.fields.length !== declared.fields.length ||
+        !declared.fields.every((field) => grantedStream.fields.includes(field))
+      ) {
         return fail(
-          `The grant issued for view '${declared.view}' carries no resolved field list for '${declared.stream}'. Core Section 5: view names are resolved to field lists at issuance and the resolved \`fields\` are what the StreamGrant stores.`
+          `The grant issued for view '${declared.view}' does not carry the declared view's resolved field set for '${declared.stream}'. Core Section 5: view names are resolved to field lists at issuance and the resolved \`fields\` are what the StreamGrant stores.`
         );
       }
 
@@ -259,9 +263,10 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         );
       }
       const served = Object.keys(afterWitness.payload).sort((a, b) => a.localeCompare(b));
-      if (JSON.stringify(served) !== JSON.stringify(resolved)) {
+      const beforeKeys = Object.keys(witness.payload).sort((a, b) => a.localeCompare(b));
+      if (JSON.stringify(served) !== JSON.stringify(beforeKeys) || served.some((field) => !resolved.includes(field))) {
         return fail(
-          `After view '${declared.view}' was widened, record '${witness.id}' came back with fields ${JSON.stringify(served)}, not the ${JSON.stringify(resolved)} resolved at issuance. A grant is bound to exactly the field set resolved at issuance.`,
+          `After view '${declared.view}' was widened, record '${witness.id}' came back with fields ${JSON.stringify(served)}, different from the original ${JSON.stringify(beforeKeys)} projection or outside the ${JSON.stringify(resolved)} allowlist. A grant is bound to exactly the field set resolved at issuance.`,
           evidence
         );
       }
@@ -298,6 +303,9 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       // it and resolves to the real view — granting access the owner never
       // approved under a name the AS does not recognize.
       const opaque = `https://pdpp.dev/views/${declared.view}/v2#${declared.view}`;
+      const control = await adapter.submitSelection?.({
+        streams: [{ name: declared.stream, view: declared.view }],
+      });
       const outcome = await adapter.submitSelection?.({
         streams: [{ name: declared.stream, view: opaque }],
       });
@@ -329,7 +337,10 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      return pass(evidence);
+      if (!reachedReview(control)) {
+        return unverified("A decoded authorization acceptance for the declared view.", evidence);
+      }
+      return pass([...capturedExchanges(control), ...evidence]);
     },
   },
 
