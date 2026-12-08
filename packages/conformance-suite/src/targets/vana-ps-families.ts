@@ -14,6 +14,7 @@ import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import type { SourceArtifactsFamily } from "../harness/families/source-artifacts.ts";
 import type { TokenLifecycleFamily, TokenOwnerChoice } from "../harness/families/tokens.ts";
 import type { FamilyAdapters } from "../harness/family.ts";
+import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER } from "../harness/http.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { vanaResources } from "./vana-ps-resources.ts";
 
@@ -138,7 +139,7 @@ function tokenFamily(config: VanaFamilyConfig, http: Fetch): TokenLifecycleFamil
     },
     read: (token) =>
       http(`${config.baseUrl}/v1/streams/${encodeURIComponent(config.stream.name)}/records?limit=1`, {
-        headers: { authorization: `Bearer ${token}` },
+        headers: { authorization: `Bearer ${token}`, [PDPP_VERSION_HEADER]: CORE_HTTP_VERSION },
       }),
   };
 }

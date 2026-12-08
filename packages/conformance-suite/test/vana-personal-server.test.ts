@@ -77,6 +77,7 @@ test("the token family reads with the token over the server's own stream route a
   await tokens.read("client-token");
   assert.equal(calls[0]?.url, "http://ps.test/v1/streams/top_artists/records?limit=1");
   assert.equal(calls[0]?.headers.get("authorization"), "Bearer client-token");
+  assert.equal(calls[0]?.headers.get("PDPP-Version"), "0.1");
   assert.equal(tokens.metadataUrl, "http://ps.test/.well-known/oauth-authorization-server/pdpp/v1");
   assert.deepEqual(tokens.ordinaryDetail, {
     type: "https://pdpp.dev/data-access",
