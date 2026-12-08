@@ -15,6 +15,71 @@ import { object, rows } from "../src/tests/resource-family-kit.ts";
 import { OWNER_QUERY_CASES } from "../src/tests/resource-family-owner-query.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
 
+test("owner fields preserve additional required members declared in the stream schema", async () => {
+  const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2236b"));
+  assert.ok(testCase);
+  await behind(
+    (peer) => ({
+      edit: ({ headers, url }, answer) => {
+        if (headers.authorization !== `Bearer ${peer.ownerToken}` || answer.status !== 200) {
+          return answer;
+        }
+        const body = parsed(answer);
+        const schema = object(body.schema);
+        if (url.pathname.endsWith(`/streams/${peer.fixture.cast.streams.primary}`)) {
+          return json(answer, { ...body, schema: { ...schema, required: [...rows(schema.required), "title"] } });
+        }
+        if (url.searchParams.get("fields") === "body") {
+          return json(answer, {
+            ...body,
+            data: rows(body.data).map((row) => ({
+              ...object(row),
+              data: { ...object(object(row).data), title: peer.fixture.cast.titles.sharedFirst },
+            })),
+          });
+        }
+        return answer;
+      },
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2236b"))?.outcome, "pass");
+    }
+  );
+});
+
+test("an owner expansion must preserve the parent instance on joined rows", async () => {
+  const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2243c"));
+  assert.ok(testCase);
+  await behind(
+    (peer) => ({
+      edit: ({ url }, answer) => {
+        const relation = url.searchParams.get("expand[]");
+        if (!relation || answer.status !== 200) {
+          return answer;
+        }
+        const body = parsed(answer);
+        return json(answer, {
+          ...body,
+          data: rows(body.data).map((value) => {
+            const row = object(value);
+            const expanded = object(row.expanded);
+            const joined = rows(expanded[relation]).map((item) => ({
+              ...object(item),
+              instance_id: peer.fixture.cast.instances.absent,
+            }));
+            return { ...row, expanded: { ...expanded, [relation]: joined } };
+          }),
+        });
+      },
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+      assert.equal(results[0]?.outcome, "fail");
+    }
+  );
+});
+
 test("owner filter status and structured error are judged independently", async () => {
   const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2257a"));
   assert.ok(testCase);

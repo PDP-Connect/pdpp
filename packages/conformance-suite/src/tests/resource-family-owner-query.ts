@@ -219,8 +219,14 @@ const noClientProjection: Inspect = async (probe) => {
   const client = await probe.list(probe.primary, {}, token);
   const baseline = await probe.list(probe.primary);
   const sparse = await probe.list(probe.primary, { fields: "body" });
+  const { document } = await probe.metadata(probe.primary);
   const clientData = object(rowWith(client, records.shared)?.data);
-  const { body } = object(rowWith(baseline, records.shared)?.data);
+  const fullRecord = object(rowWith(baseline, records.shared)?.data);
+  const { body } = fullRecord;
+  const required = rows(object(document.schema).required).filter(
+    (field): field is string => typeof field === "string" && Object.hasOwn(fullRecord, field)
+  );
+  const expected = [...new Set(["body", ...required])].sort(compareCodePoints);
   probe.control(
     ownerList(client) && typeof clientData.title === "string" && !Object.hasOwn(clientData, "body"),
     "a narrow client grant",
@@ -234,7 +240,7 @@ const noClientProjection: Inspect = async (probe) => {
         (row) =>
           row.id === records.shared &&
           object(row.data).body === body &&
-          same(Object.keys(object(row.data)).sort(compareCodePoints), ["body", "id"])
+          same(Object.keys(object(row.data)).sort(compareCodePoints), expected)
       ),
     "an owner field selection outside the client grant"
   );
@@ -410,9 +416,13 @@ function relationship(check: ExpansionCheck): Inspect {
           "a related same-key record visible directly in another instance",
           visible
         );
+        const parentRow = rowWith(expanded, parent);
+        const expandedRows = rows(object(parentRow?.expanded)[many]).map(object);
         probe.decision(
           expanded,
-          !joined.includes(otherInstance),
+          typeof parentRow?.instance_id === "string" &&
+            expandedRows.every((row) => row.instance_id === parentRow.instance_id) &&
+            !joined.includes(otherInstance),
           "an expansion confined to the parent record's instance"
         );
       } else {
