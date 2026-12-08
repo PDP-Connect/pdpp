@@ -102,7 +102,7 @@ function unsupported(member: string): PreconditionFailed {
 }
 
 /** The selection members UU API's session route can carry for the chosen source; anything else is a named missing input. */
-function checkExpressible(selection: ClientSelection, choice: CatalogChoice): void {
+function checkExpressible(selection: ClientSelection, choice: Pick<CatalogRow, "sourceUri" | "streams">): void {
   const allowed = ["type", "source", "streams", ...SESSION_TERMS];
   for (const member of Object.keys(selection)) {
     if (!allowed.includes(member)) {
@@ -153,11 +153,12 @@ export interface AccountAuthorizerInput {
   /** A catalog choice an earlier application of this run already made; UU API's catalog does not depend on the app. */
   readonly shared?: { choice?: Promise<CatalogChoice> };
   /** The one source this run names, when UU API's test catalog has it; otherwise the first collectable catalog source is chosen. */
-  readonly testSource?: TestCatalogSource;
+  readonly testSources?: readonly TestCatalogSource[];
 }
 
 export interface AccountAuthorizer {
   readonly authorize: (selection: ClientSelection, options?: undefined) => Promise<AuthorizedResult>;
+  readonly authorizeMany: (selections: readonly ClientSelection[]) => Promise<AuthorizedResult>;
   /** The catalog source this run authorizes against, as the stand-in AS declares it and as the cases name it. */
   readonly catalog: () => Promise<{
     readonly declaration: ClientFixtureSource;
@@ -174,20 +175,44 @@ export function createAccountAuthorizer({
   diagnose = () => undefined,
   peer,
   shared = {},
-  testSource,
+  testSources = [],
 }: AccountAuthorizerInput): AccountAuthorizer {
+  const [testSource] = testSources;
   const sessionBudget = sessionBudgetFor(baseUrl);
   let sessions = 0;
   let lastCallback: string | undefined;
   const auth = { Authorization: `Bearer ${appKey}` };
 
-  function sessionBody(selection: ClientSelection, choice: CatalogRow): string {
-    const terms = SESSION_TERMS.flatMap((member) =>
-      selection[member] === undefined ? [] : [[member, selection[member]]]
+  const termsOf = (selection: ClientSelection) =>
+    Object.fromEntries(
+      SESSION_TERMS.flatMap((member) => (selection[member] === undefined ? [] : [[member, selection[member]]]))
     );
+
+  function sessionBody(selection: ClientSelection, choice: Pick<CatalogRow, "source">): string {
     return JSON.stringify({
-      ...Object.fromEntries(terms),
+      ...termsOf(selection),
       sources: [{ source: choice.source, streams: selection.streams }],
+    });
+  }
+
+  async function sessionFor(selections: readonly ClientSelection[]): Promise<string> {
+    const choice = await catalogChoice();
+    const chosen = selections.map((selection) => {
+      const sourceUri = isObject(selection.source) ? selection.source.id : undefined;
+      const source = testSources.find((candidate) => candidate.sourceUri === sourceUri);
+      const catalog = source ? { ...source, streams: source.streams.map(({ name }) => name) } : choice;
+      checkExpressible(selection, catalog);
+      return { catalog, selection };
+    });
+    if (chosen.length === 1 && chosen[0]) {
+      return sessionBody(chosen[0].selection, chosen[0].catalog);
+    }
+    return JSON.stringify({
+      sources: chosen.map(({ catalog, selection }) => ({
+        ...termsOf(selection),
+        source: catalog.source,
+        streams: selection.streams,
+      })),
     });
   }
 
@@ -325,45 +350,58 @@ export function createAccountAuthorizer({
     return kinds.length === 1 ? kinds[0] : undefined;
   }
 
-  return {
-    async authorize(selection) {
-      const choice = await catalogChoice();
-      checkExpressible(selection, choice);
-      if (sessions >= sessionBudget) {
-        throw new PreconditionFailed(SESSION_LIMIT);
-      }
-      sessions += 1;
-      const created = await postSession(sessionBody(selection, choice));
-      const createdBody: unknown = await created.json().catch(() => undefined);
-      if (created.status === 429 && errorCodeOf(createdBody) === SESSION_LIMIT_CODE) {
-        throw new PreconditionFailed(SESSION_LIMIT);
-      }
-      if (!created.ok) {
-        return {
-          errorCode: errorCodeOf(createdBody),
-          ok: false,
-          // UU API's session route names the member it refused; it answered before anything went to the peer.
-          ...(selection.processing_permissions !== undefined && refusedPermissions(created.status, createdBody)
-            ? { refusedMember: "processing_permissions" }
-            : {}),
-          status: created.status,
-        };
-      }
-      const push = peer.pending();
-      if (!push) {
-        return { errorCode: "no_pushed_request", ok: false, status: created.status };
-      }
-      // The owner's browser: Account's authorize endpoint for the pushed request, then the callback it redirects to.
-      const owner = await fetch(
-        `${peer.origin}${ACCOUNT_AUTHORIZE_PATH}?${new URLSearchParams({ client_id: push.clientId, request_uri: push.requestUri })}`,
-        { redirect: "manual" }
+  async function authorizeMany(selections: readonly ClientSelection[]): Promise<AuthorizedResult> {
+    const body = await sessionFor(selections);
+    if (sessions >= sessionBudget) {
+      throw new PreconditionFailed(SESSION_LIMIT);
+    }
+    sessions += 1;
+    const pushedBefore = peer.pushes().length;
+    const created = await postSession(body);
+    const createdBody: unknown = await created.json().catch(() => undefined);
+    if (created.status === 429 && errorCodeOf(createdBody) === SESSION_LIMIT_CODE) {
+      throw new PreconditionFailed(SESSION_LIMIT);
+    }
+    if (!created.ok) {
+      return {
+        errorCode: errorCodeOf(createdBody),
+        ok: false,
+        // UU API's session route names the member it refused; it answered before anything went to the peer.
+        ...(selections.some((selection) => selection.processing_permissions !== undefined) &&
+        refusedPermissions(created.status, createdBody)
+          ? { refusedMember: "processing_permissions" }
+          : {}),
+        status: created.status,
+      };
+    }
+    const push = peer
+      .pushes()
+      .slice(pushedBefore)
+      .find(
+        (candidate) =>
+          candidate.sourceIds.length === selections.length &&
+          selections.every(
+            (selection, index) => isObject(selection.source) && selection.source.id === candidate.sourceIds[index]
+          )
       );
-      const location = owner.headers.get("location");
-      if (owner.status !== 302 || !location) {
-        return { errorCode: errorCodeOf(await owner.json().catch(() => undefined)), ok: false, status: owner.status };
-      }
-      return await deliver(location);
-    },
+    if (!push) {
+      return { errorCode: "no_pushed_request", ok: false, status: created.status };
+    }
+    // The owner's browser: Account's authorize endpoint for the pushed request, then the callback it redirects to.
+    const owner = await fetch(
+      `${peer.origin}${ACCOUNT_AUTHORIZE_PATH}?${new URLSearchParams({ client_id: push.clientId, request_uri: push.requestUri })}`,
+      { redirect: "manual" }
+    );
+    const location = owner.headers.get("location");
+    if (owner.status !== 302 || !location) {
+      return { errorCode: errorCodeOf(await owner.json().catch(() => undefined)), ok: false, status: owner.status };
+    }
+    return await deliver(location);
+  }
+
+  return {
+    authorize: (selection) => authorizeMany([selection]),
+    authorizeMany,
     async catalog() {
       const { declaration, registration, selection } = await catalogChoice();
       return { declaration, registration, selection };

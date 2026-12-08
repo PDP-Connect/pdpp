@@ -27,7 +27,7 @@ import {
 } from "../src/targets/uu-account-peer.ts";
 import { createUuApiAdapter } from "../src/targets/uu-api-adapter.ts";
 import { judgeHandoffProbe, probeHandoffTrust } from "../src/targets/uu-api-handoff-probe.ts";
-import { SUITE_TEST_CATALOG_SOURCE } from "../src/targets/uu-api-test-catalog.ts";
+import { SUITE_TEST_CATALOG_SOURCE, SUITE_TEST_CATALOG_SOURCES } from "../src/targets/uu-api-test-catalog.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 
@@ -63,11 +63,11 @@ type Defect =
   | "trust-any-handoff";
 
 interface Session {
-  readonly challengeVerifier: string;
   readonly clientId: string;
   consumed: boolean;
   readonly requestUri: string;
   readonly state: string;
+  readonly verifiers: ReadonlyMap<string, string>;
 }
 
 const b64json = (part: string) =>
@@ -185,7 +185,16 @@ async function standInUu(
     }
     if (url.pathname === "/app/api/v1/connect/sessions" && request.method === "POST") {
       const input = JSON.parse(await readBody(request)) as Record<string, unknown>;
-      const [source] = input.sources as { source: string; streams: readonly Record<string, unknown>[] }[];
+      const sources = input.sources as {
+        source: string;
+        streams: readonly Record<string, unknown>[];
+        purpose_code?: string;
+        access_mode?: string;
+      }[];
+      const catalogUris = new Map([
+        [catalog.slug, catalog.uri],
+        [SUITE_TEST_CATALOG_SOURCES[1].source, SUITE_TEST_CATALOG_SOURCES[1].sourceUri],
+      ]);
       const purpose = (input.purpose_code as string | undefined) ?? "https://pdpp.dev/purpose/personalization";
       const description = input.purpose_description as string | undefined;
       if (input.processing_permissions !== undefined && !defects.has("forward-processing-permissions")) {
@@ -196,7 +205,7 @@ async function standInUu(
         });
         return;
       }
-      if (source?.source !== catalog.slug) {
+      if (sources.some(({ source }) => !catalogUris.has(source))) {
         json(response, 400, { error: { code: "invalid_request" } });
         return;
       }
@@ -204,37 +213,43 @@ async function standInUu(
         json(response, 400, { error: { code: "invalid_request" } });
         return;
       }
-      const verifier = randomBytes(32).toString("base64url");
+      const verifiers = new Map<string, string>();
       const state = randomBytes(32).toString("base64url");
-      const detail = {
-        access_mode: (input.access_mode as string | undefined) ?? "single_use",
-        purpose_code: purpose,
-        ...(description === undefined || defects.has("omit-purpose-description")
-          ? {}
-          : { purpose_description: description }),
-        ...(defects.has("add-display") ? { display: { label: "Chosen by the client" } } : {}),
-        ...(input.processing_permissions === undefined ? {} : { processing_permissions: input.processing_permissions }),
-        source: {
-          id: catalog.uri,
-          ...(defects.has("add-source-member") ? { declaration: "https://x.invalid/d" } : {}),
-        },
-        ...(input.retention === undefined ? {} : { retention: input.retention }),
-        streams: source.streams.map((stream) => ({ necessity: "required", ...stream })),
-        type: "https://pdpp.dev/data-access",
-      };
+      const requests = sources.map((source) => {
+        const id = catalogUris.get(source.source) as string;
+        const verifier = randomBytes(32).toString("base64url");
+        verifiers.set(id, verifier);
+        const detail = {
+          access_mode: source.access_mode ?? input.access_mode ?? "single_use",
+          purpose_code: source.purpose_code ?? purpose,
+          ...(description === undefined || defects.has("omit-purpose-description")
+            ? {}
+            : { purpose_description: description }),
+          ...(defects.has("add-display") ? { display: { label: "Chosen by the client" } } : {}),
+          ...(input.processing_permissions === undefined
+            ? {}
+            : { processing_permissions: input.processing_permissions }),
+          source: {
+            id,
+            ...(defects.has("add-source-member") ? { declaration: "https://x.invalid/d" } : {}),
+          },
+          ...(input.retention === undefined ? {} : { retention: input.retention }),
+          streams: source.streams.map((stream) => ({ necessity: "required", ...stream })),
+          type: "https://pdpp.dev/data-access",
+        };
+        return {
+          authorization_details: [detail],
+          code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+          code_challenge_method: "S256",
+          source_id: id,
+        };
+      });
       const par = await fetch(`${accountOrigin}${ACCOUNT_PAR_PATH}`, {
         body: JSON.stringify({
           client_display: { name: "Stand-in" },
           client_id: identity.clientId,
           redirect_uri: callbackUrl(),
-          requests: [
-            {
-              authorization_details: [detail],
-              code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-              code_challenge_method: "S256",
-              source_id: catalog.uri,
-            },
-          ],
+          requests,
           state,
         }),
         headers: { "Content-Type": "application/json" },
@@ -246,7 +261,7 @@ async function standInUu(
         return;
       }
       sessions.set(state, {
-        challengeVerifier: verifier,
+        verifiers,
         clientId: identity.clientId,
         consumed: false,
         requestUri: pushed.request_uri,
@@ -336,36 +351,49 @@ async function standInUu(
       return;
     }
     session.consumed = true;
-    const token = await fetch(as.token_endpoint, {
-      body: new URLSearchParams({
-        client_id: session.clientId,
-        code: url.searchParams.get("code") ?? "",
-        code_verifier: session.challengeVerifier,
-        grant_type: "authorization_code",
-        redirect_uri: callbackUrl(),
-      }),
-      method: "POST",
-    });
-    // UU API's checkGrantWithinRequest: the grant must be for the source it requested.
-    const issued = (await token.json().catch(() => ({}))) as {
-      authorization_details?: { grant?: { source?: { id?: string; kind?: string }; streams?: { name: string }[] } }[];
-    };
-    const granted = issued.authorization_details?.[0]?.grant?.source?.id === catalog.uri;
-    const tokenBody = issued as { access_token?: string };
-    if (token.ok && tokenBody.access_token) {
-      held = {
-        base: `${resource}/v1`,
-        streams: issued.authorization_details?.[0]?.grant?.streams?.map(({ name }) => name),
-        token: tokenBody.access_token,
+    const codeResults = url.searchParams.get("results");
+    const entries = codeResults
+      ? (JSON.parse(Buffer.from(codeResults, "base64url").toString("utf8")) as { code?: string; source_id: string }[])
+      : [{ code: url.searchParams.get("code") ?? "", source_id: session.verifiers.keys().next().value ?? "" }];
+    let accepted = 0;
+    for (const entry of entries) {
+      const verifier = session.verifiers.get(entry.source_id);
+      if (!(verifier && entry.code)) {
+        continue;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: redeem each per-source code before using the next.
+      const token = await fetch(as.token_endpoint, {
+        body: new URLSearchParams({
+          client_id: session.clientId,
+          code: entry.code,
+          code_verifier: verifier,
+          grant_type: "authorization_code",
+          redirect_uri: callbackUrl(),
+        }),
+        method: "POST",
+      });
+      const issued = (await token.json().catch(() => ({}))) as {
+        access_token?: string;
+        authorization_details?: { grant?: { source?: { id?: string; kind?: string }; streams?: { name: string }[] } }[];
       };
+      const grant = issued.authorization_details?.[0]?.grant;
+      if (token.ok && grant?.source?.id === entry.source_id) {
+        accepted += 1;
+      }
+      if (token.ok && issued.access_token) {
+        held = {
+          base: `${resource}/v1`,
+          streams: grant?.streams?.map(({ name }) => name),
+          token: issued.access_token,
+        };
+      }
+      const kind = grant?.source?.kind;
+      shownKind = defects.has("normalise-source-kind") && kind !== "provider_native" ? "connector" : kind;
     }
-    const kind = issued.authorization_details?.[0]?.grant?.source?.kind;
-    // UU API stores `grant.source.kind` as the artifact states it; the defect reads an unfamiliar kind as `connector`.
-    shownKind = defects.has("normalise-source-kind") && kind !== "provider_native" ? "connector" : kind;
     json(
       response,
       200,
-      token.ok && granted
+      accepted === entries.length && accepted > 0
         ? { connection_id: "conn_1", status: "ready" }
         : { failure_code: "vana_rejected", status: "failed" }
     );
@@ -762,6 +790,31 @@ test("an isolated reader takes its grant through UU API's own flow and reads thr
     assert.equal(verdict.outcome, "pass", JSON.stringify(verdict).slice(0, 700));
     // The fixture the case started saw UU API redeem a code at its token endpoint: the controlled response went through UU API's flow.
     assert.ok(peerExchangeCount(client) >= 0);
+  } finally {
+    await client.fixture.close();
+    await close();
+  }
+});
+
+test("one UU session approves both sources and redeems a distinct credential for each", async () => {
+  const { family, peer, close } = await arrange(undefined, undefined, {
+    ...FIXTURE_CATALOG,
+    value: JSON.stringify(SUITE_TEST_CATALOG_SOURCES),
+  });
+  const client = await family.openClient();
+  try {
+    const driver = client as { authorizeSeparateGrants?: () => Promise<{ ok: boolean }> };
+    assert.ok(driver.authorizeSeparateGrants);
+    const result = await driver.authorizeSeparateGrants();
+    assert.equal(result.ok, true);
+    const ids = SUITE_TEST_CATALOG_SOURCES.map(({ sourceUri }) => sourceUri);
+    assert.deepEqual(peer.pushes().at(-1)?.sourceIds, ids);
+    const issued = client.fixture.issuedAuthorizations?.();
+    assert.deepEqual(
+      issued?.map(({ grant }) => grant?.source?.id),
+      ids
+    );
+    assert.equal(new Set(issued?.map(({ accessToken }) => accessToken)).size, 2);
   } finally {
     await client.fixture.close();
     await close();

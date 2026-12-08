@@ -14,7 +14,7 @@ import { test } from "node:test";
 import { evaluateWire } from "../src/harness/lifecycle-wire-trace.ts";
 import { makeContext, runFamilyCase } from "../src/harness/runner.ts";
 import { createUuApiAdapter } from "../src/targets/uu-api-adapter.ts";
-import { SUITE_TEST_CATALOG_SOURCE, TEST_CATALOG_VARIABLE } from "../src/targets/uu-api-test-catalog.ts";
+import { SUITE_TEST_CATALOG_SOURCES, TEST_CATALOG_VARIABLE } from "../src/targets/uu-api-test-catalog.ts";
 import type { UuWireCapture } from "../src/targets/uu-api-wire-trace.ts";
 import { captureUuFetch, readUuWireCapture, wireTraceFromPeerLog } from "../src/targets/uu-api-wire-trace.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
@@ -161,9 +161,9 @@ test("captured recovery egress is judged: one recovery detail passes, extra deta
   );
 });
 
-test("the launcher sets UU API's test catalog source to exactly the suite's fixture source", () => {
+test("the launcher sets UU API's test catalog to the suite's fixture sources", () => {
   const script = readFileSync(new URL("../scripts/uu-api-target.sh", import.meta.url), "utf8");
-  assert.ok(script.includes(`export ${TEST_CATALOG_VARIABLE}='${JSON.stringify(SUITE_TEST_CATALOG_SOURCE)}'`));
+  assert.ok(script.includes(`export ${TEST_CATALOG_VARIABLE}='${JSON.stringify(SUITE_TEST_CATALOG_SOURCES)}'`));
 });
 
 test("a peer receipt does not create a client send or infer credential issuance", () => {

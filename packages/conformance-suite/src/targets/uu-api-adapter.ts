@@ -387,7 +387,8 @@ export function createUuApiAdapter(
   environment: UuApiEnvironment
 ): TargetAdapter & { readonly accountAuthorizer?: AccountAuthorizer } {
   const { accountPeer } = environment;
-  const testSource = parseTestCatalog(environment.testCatalogSource);
+  const testSources = parseTestCatalog(environment.testCatalogSource);
+  const [testSource, secondSource] = testSources;
   // One authorizer per run: the catalog source it names and the session budget outlive any one client.
   const account = accountPeer
     ? createAccountAuthorizer({
@@ -396,7 +397,7 @@ export function createUuApiAdapter(
         ...(environment.diagnose ? { diagnose: environment.diagnose } : {}),
         peer: accountPeer,
         ...(environment.sharedCatalog ? { shared: environment.sharedCatalog } : {}),
-        ...(testSource ? { testSource } : {}),
+        testSources,
       })
     : undefined;
   const heldData: HeldDataFamily = {
@@ -409,12 +410,28 @@ export function createUuApiAdapter(
       // for, because UU API refuses a grant for any other.
       // A catalog UU API refuses is not fatal here: only `authorize` needs it, and it names the missing input.
       const entry = await account?.catalog().catch(() => undefined);
+      const sources = entry && [
+        ...fixtureSources(entry.declaration),
+        ...testSources.slice(1).map(
+          (source): ClientFixtureSource => ({
+            id: source.sourceUri,
+            kind: "connector",
+            streams: source.streams.map(({ name, fields }) => ({
+              fields,
+              instanceIds: ["instance-a"],
+              name,
+              requiredFields: ["id"],
+            })),
+            version: "1",
+          })
+        ),
+      ];
       const realFixture = await startClientFixture(
         undefined,
         entry ? entry.registration : { clientId: FIXTURE_CLIENT_ID },
         undefined,
         undefined,
-        entry ? { sources: fixtureSources(entry.declaration) } : undefined
+        sources ? { sources } : undefined
       );
       const fixture = account
         ? {
@@ -540,28 +557,23 @@ export function createUuApiAdapter(
           ? { ok: true, status: response.status }
           : { errorCode: errorCodeOf(answer), ok: false, status: response.status };
       };
-      /** UU API's own account of one grant's erasure instruction, from its lifecycle route, which asks the AS first. */
-      const erasureRecordOf = async ({ connectionId, grantId }: SeededGrant): Promise<PassThroughErasureRecord> => {
-        const { body } = await callApp(
-          new URL(`/app/api/v1/connections/${encodeURIComponent(connectionId)}/lifecycle`, environment.baseUrl)
-        );
+      async function grantViewOf({ connectionId, grantId }: SeededGrant, lifecycle = false) {
+        const path = `/app/api/v1/connections/${encodeURIComponent(connectionId)}`;
+        const { body } = await callApp(new URL(lifecycle ? `${path}/lifecycle` : path, environment.baseUrl));
         const rows = typeof body === "object" && body !== null ? (body as { grants?: unknown }).grants : undefined;
-        const found = (Array.isArray(rows) ? rows : []).find(
+        return (Array.isArray(rows) ? rows : []).find(
           (row: unknown): row is Record<string, unknown> =>
             typeof row === "object" && row !== null && (row as { grant_id?: unknown }).grant_id === grantId
         );
+      }
+      /** Ask the AS through UU before returning its public record of the instruction. */
+      const erasureRecordOf = async (grant: SeededGrant): Promise<PassThroughErasureRecord> => {
+        const found = await grantViewOf(grant, true);
         return erasureRecordFrom(found);
       };
       /** Where UU API's own lifecycle route says the grant stands, after it asked the authorization server. */
-      const standingOf = async ({ connectionId, grantId }: SeededGrant): Promise<"active" | "ended" | undefined> => {
-        const { body } = await callApp(
-          new URL(`/app/api/v1/connections/${encodeURIComponent(connectionId)}/lifecycle`, environment.baseUrl)
-        );
-        const rows = typeof body === "object" && body !== null ? (body as { grants?: unknown }).grants : undefined;
-        const found = (Array.isArray(rows) ? rows : []).find(
-          (row: unknown): row is Record<string, unknown> =>
-            typeof row === "object" && row !== null && (row as { grant_id?: unknown }).grant_id === grantId
-        );
+      const standingOf = async (grant: SeededGrant): Promise<"active" | "ended" | undefined> => {
+        const found = await grantViewOf(grant, true);
         if (found?.status === "active") {
           return "active";
         }
@@ -571,6 +583,10 @@ export function createUuApiAdapter(
         disconnect: (disposition) => postJson(grant, "disconnect", { disposition }),
         erasureRecord: () => erasureRecordOf(grant),
         grantId: grant.grantId,
+        localErasureRecord: async () => {
+          const local = await grantViewOf(grant);
+          return local && erasureRecordFrom(local);
+        },
         readPage: (stream, cursor) => readThrough(grant, stream, cursor),
         standing: () => standingOf(grant),
         reportErasure: (report) =>
@@ -712,17 +728,19 @@ export function createUuApiAdapter(
        * UU API's own route for the connection that authorization opened. A refusal at ingestion is what the first
        * read answers. Needs the test catalog, because the case's grant names the suite's fixture source.
        */
-      const isolatedReader = async (fixtureUrl: string): Promise<IsolatedRecordReader> => {
+      const isolatedReader = async (fixtureUrl: string, selection?: ClientSelection): Promise<IsolatedRecordReader> => {
         if (!(account && accountPeer && entry && testSource)) {
           throw missing(NO_READER);
         }
         accountPeer.attach({ fixtureUrl });
-        const authorized = await account.authorize(entry.selection);
+        let authorized: AuthorizedResult;
+        try {
+          authorized = await account.authorize(selection ?? entry.selection);
+        } finally {
+          accountPeer.attach({ fixtureUrl: fixture.url });
+        }
         return {
-          close: () => {
-            accountPeer.attach({ fixtureUrl: fixture.url });
-            return Promise.resolve();
-          },
+          close: () => Promise.resolve(),
           /**
            * The fields UU API itself will hold back a record for, read from its own connection detail: what it stored
            * from the grant it was issued, before it asked the resource server for anything.
@@ -769,7 +787,8 @@ export function createUuApiAdapter(
         account && testSource
           ? {
               openDiscoveredReader: ({ resourceUrl }: { resourceUrl: string }) => isolatedReader(resourceUrl),
-              openRecordReader: ({ fixtureUrl }: { fixtureUrl: string }) => isolatedReader(fixtureUrl),
+              openRecordReader: ({ fixtureUrl, selection }: { fixtureUrl: string; selection?: ClientSelection }) =>
+                isolatedReader(fixtureUrl, selection),
             }
           : {};
       /**
@@ -810,24 +829,58 @@ export function createUuApiAdapter(
           requests: fixture.requestLog().slice(before),
         });
       };
+      const authorizationResultSources =
+        entry && secondSource
+          ? ([
+              {
+                instanceId: "instance-a",
+                selection: { ...entry.selection, streams: [{ fields: ["id", "title"], name: FIXTURE_STREAM }] },
+                sourceId: entry.declaration.id,
+                stream: FIXTURE_STREAM,
+              },
+              {
+                instanceId: "instance-a",
+                selection: {
+                  ...entry.selection,
+                  source: { id: secondSource.sourceUri },
+                  streams: [{ fields: ["id", "title"], name: FIXTURE_STREAM }],
+                },
+                sourceId: secondSource.sourceUri,
+                stream: FIXTURE_STREAM,
+              },
+            ] as const)
+          : undefined;
+      const authorizeSeparateGrants = async () => {
+        if (!(account && authorizationResultSources)) {
+          throw missing("Two fixture sources in UU's test catalog.");
+        }
+        const [first, second] = authorizationResultSources;
+        return await account.authorizeMany([
+          first.selection,
+          { ...second.selection, streams: [{ fields: ["id"], name: "second_stream" }] },
+        ]);
+      };
+      const readerFixture = (selection?: ClientSelection) => {
+        if (!(entry && sources)) {
+          throw missing(NO_READER);
+        }
+        const source = selection?.source as { id?: unknown } | undefined;
+        const offered =
+          source === undefined ? fixtureSources(entry.declaration) : sources.filter(({ id }) => id === source.id);
+        return Promise.resolve({ options: { sources: offered }, registration: entry.registration });
+      };
       const { otherApp } = environment;
       return {
         appFacingOutput: () => appOutput.slice(),
         authorize: account ? account.authorize : () => Promise.reject(missing(NO_AUTHORIZE)),
+        ...(account ? { authorizationBroker: { name: "Vana Account" } } : {}),
+        ...(authorizationResultSources && account ? { authorizationResultSources, authorizeSeparateGrants } : {}),
         coreOperations,
         fixture,
         heldDataPassThrough,
         lifecycleWireTrace,
         ...readers,
-        ...(account && testSource && entry
-          ? {
-              readerFixture: () =>
-                Promise.resolve({
-                  options: { sources: fixtureSources(entry.declaration) },
-                  registration: entry.registration,
-                }),
-            }
-          : {}),
+        ...(account && testSource && entry ? { readerFixture } : {}),
         ...(otherApp
           ? {
               openUngrantedCaller: async () => {
