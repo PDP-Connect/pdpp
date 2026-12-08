@@ -148,40 +148,102 @@ function indexedAssertions(report: AssessmentReport) {
   return byCase;
 }
 
-function requiredBlockers(
+interface RequiredAssessment {
+  /** Required records that fail, are absent, or are not decided by an acceptable observation. */
+  readonly missing: string[];
+  /** Duties another party holds, from a declaration in the maintainer-bound plan. Outside the subject's verdict. */
+  readonly otherParty: string[];
+  /** Required records the subject itself passed. A role whose every duty is another party's has none. */
+  readonly own: number;
+  /** Signed-statement slots with no screened statement yet. The level waits on the signer, not on the suite. */
+  readonly pendingStatements: string[];
+}
+
+type Standing = "own" | "other-party" | "pending-statement" | "missing";
+
+function casesPass(
+  id: string,
+  cases: readonly { caseId: string; requirement: PlannedRecord["record"] }[],
+  byCase: ReturnType<typeof indexedAssertions>
+): boolean {
+  return cases.every((planned) => {
+    const hits = byCase.get(`${id}/${planned.caseId}`);
+    const hit = hits?.[0];
+    const value = hit?.row;
+    return (
+      hits?.length === 1 &&
+      hit?.bucket === "required" &&
+      value !== undefined &&
+      isDeepStrictEqual(value.requirement, planned.requirement) &&
+      acceptable(value)
+    );
+  });
+}
+
+/** A service's or a declared-over part that was observed to pass; the other party's part stays outside the verdict. */
+function observedPart(entry: PlannedRecord, byCase: ReturnType<typeof indexedAssertions>): Standing {
+  const observed = entry.kind === "declared" ? entry.underlying : entry;
+  if (entry.kind !== "scoped" && entry.kind !== "declared") {
+    return "missing";
+  }
+  if (observed.kind !== "cases" && observed.kind !== "scoped") {
+    return "missing";
+  }
+  return casesPass(entry.record.id, observed.cases, byCase) ? "own" : "missing";
+}
+
+/** Where one required record stands for admission. */
+function standing(
+  entry: PlannedRecord,
+  row: AssessmentReport["records"][number],
+  byCase: ReturnType<typeof indexedAssertions>,
+  reviewed: ReadonlySet<string>
+): Standing {
+  const { id } = entry.record;
+  if (row.outcome === "other-party") {
+    return row.basis === "other-party" && (entry.kind === "declared" || entry.kind === "scoped")
+      ? "other-party"
+      : "missing";
+  }
+  if (entry.kind === "statement-slot" && row.basis === "signed-statement") {
+    return reviewed.has(id) ? "own" : "pending-statement";
+  }
+  if (entry.kind === "cases" && row.basis === "cases" && ["pass", "not-applicable"].includes(row.outcome)) {
+    return casesPass(id, entry.cases, byCase) ? "own" : "missing";
+  }
+  if (row.basis === "cases" && row.outcome === "pass") {
+    return observedPart(entry, byCase);
+  }
+  return "missing";
+}
+
+/**
+ * Governance §5.2: Registered needs the role's suite "passed". The report's own exit code already puts another
+ * party's duty outside the subject's verdict (it neither fails nor completes it); admission follows it. Such a row
+ * neither blocks nor counts toward the pass, and it is listed so the committee sees what was left to others. Only a
+ * declaration inside the maintainer-bound plan can make a row another party's: a rebuilt summary without that
+ * declaration does not match the report, and the summary check blocks it.
+ */
+function assessRequired(
   entries: readonly PlannedRecord[],
   byCase: ReturnType<typeof indexedAssertions>,
   report: AssessmentReport,
   reviewed: ReadonlySet<string>
-): string[] {
-  return entries.filter(isRequired).flatMap((entry) => {
+): RequiredAssessment {
+  const grouped: Record<Standing, string[]> = { own: [], "other-party": [], "pending-statement": [], missing: [] };
+  for (const entry of entries.filter(isRequired)) {
     const { id } = entry.record;
     const matches = report.records.filter((value) => value.record.id === id);
     const [row] = matches;
-    if (matches.length !== 1 || !row || !isDeepStrictEqual(row.record, entry.record) || row.outcome === "fail") {
-      return [id];
-    }
-    if (entry.kind === "statement-slot" && row.basis === "signed-statement" && reviewed.has(id)) {
-      return [];
-    }
-    if (entry.kind !== "cases" || row.basis !== "cases" || !["pass", "not-applicable"].includes(row.outcome)) {
-      return [id];
-    }
-    return entry.cases.every((planned) => {
-      const hits = byCase.get(`${id}/${planned.caseId}`);
-      const hit = hits?.[0];
-      const value = hit?.row;
-      return (
-        hits?.length === 1 &&
-        hit?.bucket === "required" &&
-        value !== undefined &&
-        isDeepStrictEqual(value.requirement, planned.requirement) &&
-        acceptable(value)
-      );
-    })
-      ? []
-      : [id];
-  });
+    const sound = matches.length === 1 && row && isDeepStrictEqual(row.record, entry.record) && row.outcome !== "fail";
+    grouped[sound ? standing(entry, row, byCase, reviewed) : "missing"].push(id);
+  }
+  return {
+    missing: grouped.missing,
+    otherParty: grouped["other-party"],
+    pendingStatements: grouped["pending-statement"],
+    own: grouped.own.length,
+  };
 }
 
 const blocker = (
@@ -500,13 +562,26 @@ export function assessAdmissions(
     roles: intake.roles.map((role) => {
       const registered = [...common];
       const entries = plan.entries.filter(({ record }) => record.role === role);
-      const missing = requiredBlockers(entries, byCase, report, screened.covered);
-      if (!entries.some(isRequired) || missing.length) {
+      const required = assessRequired(entries, byCase, report, screened.covered);
+      if (
+        !entries.some(isRequired) ||
+        required.missing.length ||
+        (required.own === 0 && !required.pendingStatements.length)
+      ) {
         registered.push(
           blocker(
             "6a",
             `Required executable or eligible residual evidence for ${role} is absent or does not pass.`,
-            missing
+            required.missing
+          )
+        );
+      }
+      if (required.pendingStatements.length) {
+        registered.push(
+          blocker(
+            "6a",
+            `Pending, not failed: ${required.pendingStatements.length} signed statements for ${role} are not supplied or not screened.`,
+            required.pendingStatements
           )
         );
       }
@@ -518,6 +593,7 @@ export function assessAdmissions(
       );
       return {
         role,
+        otherPartyRecords: required.otherParty,
         registered: { eligible: registered.length === 0, blockers: registered },
         verified: {
           eligible: false,

@@ -514,3 +514,80 @@ test("the admissions CLI rejects the removed reviewed-residual flags", () => {
     assert.throws(() => runAdmissions(["--report", "report.json", "--intake", "intake.json", flag]), UNKNOWN_OPTION);
   }
 });
+
+// Admission levels by kind of report. Registered follows the role's own verdict (Governance §5.2: the suite
+// "passed"); Verified is never granted by this code, it only reports readiness for the committee's recommendation.
+const HOLDER_RECORD = CORE_RECORDS.find((r) => r.id === "4.6-11");
+assert.ok(HOLDER_RECORD && HOLDER_RECORD.level === "must");
+const declarations = {
+  hostedClientService: { dataHolder: "the app", holdsRecordPayload: false as const, source: "test declaration" },
+};
+const otherPartyPacket = (withOwnPass: boolean) => {
+  const records = withOwnPass ? [required.requirement, HOLDER_RECORD] : [HOLDER_RECORD];
+  const plan = buildAssessmentPlan({
+    roles: ["client"],
+    cases: withOwnPass ? [required] : [],
+    records,
+    declarations,
+  });
+  const report = assessPlan({
+    subject: { id: "app", version: "1", limits: [] },
+    plan,
+    results: withOwnPass
+      ? [{ caseId: "executed", outcome: "pass", evidence: [{ source: "fixture", observation: "exact pass" }] }]
+      : [],
+    suite: { name: "fixture suite", version: "1", dirty: false, revision: "a".repeat(40) },
+  });
+  return { report, plan };
+};
+
+test("level by report kind: one observed failure blocks Registered and is cited", () => {
+  const plan = buildAssessmentPlan({ roles: ["client"], cases: [required], records: [required.requirement] });
+  const report = assessPlan({
+    subject: { id: "app", version: "1", limits: [] },
+    plan,
+    results: [
+      { caseId: "executed", outcome: "fail", detail: "wrong", evidence: [{ source: "fixture", observation: "wrong" }] },
+    ],
+    suite: { name: "fixture suite", version: "1", dirty: false, revision: "a".repeat(40) },
+  });
+  const decision = fixtureAdmissions(report, intake, { plan });
+  assert.equal(decision.roles[0]?.registered.eligible, false);
+  assert.ok(
+    decision.roles[0]?.registered.blockers.some(({ requirementIds }) => requirementIds.includes(EXEC_RECORD.id))
+  );
+  assert.equal(decision.roles[0]?.verified.eligibleForRecommendation, false);
+});
+
+test("level by report kind: another party's duty neither blocks Registered nor counts as a pass, and is listed", () => {
+  const withOwn = otherPartyPacket(true);
+  assert.equal(withOwn.report.records.find(({ record }) => record.id === HOLDER_RECORD.id)?.outcome, "other-party");
+  const decision = fixtureAdmissions(withOwn.report, intake, { plan: withOwn.plan });
+  assert.equal(decision.roles[0]?.registered.eligible, true);
+  assert.deepEqual(decision.roles[0]?.otherPartyRecords, [HOLDER_RECORD.id]);
+  assert.equal(decision.roles[0]?.verified.eligible, false);
+  // A role whose every required duty is another party's has no pass of its own: not eligible.
+  const onlyTheirs = otherPartyPacket(false);
+  const none = fixtureAdmissions(onlyTheirs.report, intake, { plan: onlyTheirs.plan });
+  assert.equal(none.roles[0]?.registered.eligible, false);
+  assert.deepEqual(none.roles[0]?.otherPartyRecords, [HOLDER_RECORD.id]);
+  // The declaration counts only through the maintainer-bound plan: against the undeclared plan the rows differ.
+  const plain = buildAssessmentPlan({
+    roles: ["client"],
+    cases: [required],
+    records: [required.requirement, HOLDER_RECORD],
+  });
+  const unbound = fixtureAdmissions(withOwn.report, intake, { plan: plain });
+  assert.equal(unbound.roles[0]?.registered.eligible, false);
+});
+
+test("level by report kind: missing signed statements are pending, not failed, and not eligible", () => {
+  const packet = reported(true, true);
+  const decision = fixtureAdmissions(packet.report, intake, { plan: packet.plan });
+  const [role] = decision.roles;
+  assert.equal(role?.registered.eligible, false);
+  const pending = role?.registered.blockers.find(({ reason }) => reason.startsWith("Pending, not failed"));
+  assert.deepEqual(pending?.requirementIds, [SIGNED_RECORD.id]);
+  assert.ok(!role?.registered.blockers.some(({ reason }) => reason.includes("absent or does not pass")));
+  assert.equal(role?.verified.eligible, false);
+});
