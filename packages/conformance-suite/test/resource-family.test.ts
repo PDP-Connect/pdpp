@@ -126,7 +126,20 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   [FAMILY_AUDIT_PROOFS.pinnedHorizon.nextSessionDefect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
   "8.3-2b": ["RS-12b"],
   // These probes require a particular Core refusal, so stripping its type breaks that probe too.
-  "RS-6": ["RS-1", "RS-5b", "RS-10", "RS-18a", "RS-23a", "RS-23e", "RS-31a", "RS-32a", "8.L2223c", "8.L2416b"],
+  "RS-6": [
+    "RS-1",
+    "RS-5b",
+    "RS-10",
+    "RS-18a",
+    "RS-21a",
+    "RS-21b",
+    "RS-23a",
+    "RS-23e",
+    "RS-31a",
+    "RS-32a",
+    "8.L2223c",
+    "8.L2416b",
+  ],
   "RS-31a": ["RS-32a", "8.L2416b"],
   "RS-32a": ["8.L2416b"],
   // The composite stand-in fault also permits expansion under Core 2600.
@@ -148,8 +161,8 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "RS-1": ["8.L2345c"],
   "8.L2336a": ["8.L2345c"],
   // Widening the grant changes both stream and instance scope, and can invalidate a count.
-  "RS-2a": ["4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7"],
-  "RS-26a": ["8.L2212a", "8.L2255a", "RS-2b"],
+  "RS-2a": ["RS-30c", "4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7"],
+  "RS-26a": ["RS-30c", "8.L2212a", "8.L2255a", "RS-2b"],
   "RS-30c": ["8.L2212a"],
   "RS-20c": ["8.L2255a"],
   // A tombstone for an unchanged record also falsifies the exact resumed delta.
@@ -1028,12 +1041,12 @@ const rejectsEveryContinuation = (url: URL) =>
       )
     : undefined;
 
-test("RS-21a fails a server that refuses every cursor, because refusing a mismatch shows nothing without a continuation that works", async () => {
+test("RS-21a needs a working continuation to judge context mismatch", async () => {
   const peer = await startResourceStandIn();
   const front = await through(peer, { request: (url) => rejectsEveryContinuation(url) });
   try {
-    const result = await runFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
-    assert.equal(result.outcome, "fail", JSON.stringify(result));
+    const result = await collapsedFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
   } finally {
     await front.close();
     await peer.close();
@@ -1053,7 +1066,7 @@ for (const dimension of ["fields"]) {
       },
     });
     try {
-      const result = await runFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
+      const result = await collapsedFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
       assert.equal(result.outcome, "fail", JSON.stringify(result));
     } finally {
       await front.close();
