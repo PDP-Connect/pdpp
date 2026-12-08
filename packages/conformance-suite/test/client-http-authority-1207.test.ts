@@ -103,6 +103,29 @@ describe("retry timing is judged from when the client sends its next request", (
     assert.equal((await run(RETRY_AFTER, readsOnce)).outcome, "pass");
   });
 
+  it("still fails a later early retry when the first response status was not captured", async () => {
+    const withoutFirstStatus = (client: ClientUnderTest): ClientUnderTest => ({
+      ...client,
+      fixture: {
+        ...client.fixture,
+        requestLog: () => {
+          const log = client.fixture.requestLog();
+          const first = log.findIndex(({ path }) => path.endsWith("/records"));
+          return log.map((entry, index) => {
+            if (index !== first) {
+              return entry;
+            }
+            const { responseStatus: _omitted, ...read } = entry;
+            return read;
+          });
+        },
+      },
+    });
+    const result = await run(RETRY_AFTER, withoutFirstStatus, ["retry-early-on-opaque-code"]);
+    assert.equal(result.outcome, "fail", result.detail ?? "the later early retry was not judged");
+    assert.match(result.detail ?? "", RETRY_AFTER_TEXT);
+  });
+
   it("fails a client that retries at once, or only when the error code is opaque", async () => {
     for (const defect of ["ignore-retry-after", "retry-early-on-opaque-code"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each defect runs its own fixture.

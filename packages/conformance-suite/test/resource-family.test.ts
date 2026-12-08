@@ -106,6 +106,11 @@ const RS6_MISSING = [
     "RS-18a/blob-served-only-through-a-readable-reference",
     "decoded blob refusal or bytes matching the authorized control",
   ],
+  ["8.L2416a/owner-current-field-error", "A decoded owner-current refusal"],
+  ["8.L2416b/client-field-errors", "a decoded client field refusal or list response"],
+  ["8.L2334a/single-read-returns-the-chosen-key", "decoded deciding resource exchange"],
+  ["8.L2356b/blob-authorization-is-rechecked-after-removal", "decoded deciding resource exchange"],
+  ["8.L2359a/blob-reference-respects-frozen-record-filter", "decoded deciding resource exchange"],
 ] as const;
 
 const SYNC_INSERT_MISSING = [
@@ -122,17 +127,31 @@ const SYNC_INSERT_MISSING = [
  */
 const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = {
   "8.3-2b": ["RS-12b"],
-  "RS-31a": ["RS-32a"],
+  "RS-31a": ["RS-32a", "8.L2416b"],
+  "RS-32a": ["8.L2416b"],
   // The composite stand-in fault also permits expansion under Core 2600.
-  "RS-21a": ["RS-21b"],
+  "RS-21a": ["RS-21b", "8.L2255a"],
   // Replaying a full snapshot can expose the write on a continuation page.
-  "RS-7b": ["8.L2255b"],
+  "RS-7b": ["8.L2255b", "8.L2255a"],
   // Suppressing the newly visible row hides the late insertion from the next session.
-  "8.L2251a": ["8.L2255b"],
+  "8.L2251a": ["8.L2255b", "8.L2255a"],
   // The metadata route serves a stream outside the grant, so the refusals RS-6 and RS-11a read from that route fail too.
   "8.L2107a": ["RS-6", "RS-11a"],
   // The owner read is refused while the metadata declares self-export, so the declared flag no longer tells the truth.
   "RS-13": ["8.L2046a"],
+  // The field-order probe also requires the RS to stop honoring a previously cached grant.
+  "8.L1957b": ["4.7-14b"],
+  "8.1-4": ["4.7-14b"],
+  "8.L2223c": ["4.7-14a"],
+  "RS-1": ["8.L2345c"],
+  "8.L2336a": ["8.L2345c"],
+  // Widening the grant changes both stream and instance scope, and can invalidate a count.
+  "RS-2a": ["4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7"],
+  "RS-26a": ["8.L2212a", "8.L2255a"],
+  "RS-30c": ["8.L2212a"],
+  "RS-20a": ["8.L2255a"],
+  "RS-20c": ["8.L2255a"],
+  "RS-18a": ["8.L2359a"],
 };
 
 for (const fault of LEGACY_RESOURCE_FAULTS) {
@@ -147,6 +166,30 @@ for (const fault of LEGACY_RESOURCE_FAULTS) {
     );
   });
 }
+
+// A fault can also remove a prerequisite for a different oracle. Each disappearance has to name that input.
+const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonly [string, string])[]>>> = {
+  "RS-6": RS6_MISSING,
+  "RS-21a": SYNC_INSERT_MISSING,
+  "4.4-14": [
+    ...SYNC_INSERT_MISSING,
+    ["8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions", "a token at the terminal resumed page"],
+  ],
+  "8.L2038a": [
+    ["8.L2052a/metadata-publishes-consent-resource-name", "Decoded RFC 9728 metadata identifying the tested resource"],
+  ],
+  "8.L2380a": [["8.L2368a/direct-blob-replies-name-known-byte-length", "decoded deciding resource exchange"]],
+  "RS-13": [
+    ["8.L2071a/stream-list-counts-match-token-scope", "complete owner record list"],
+    ["8.L2416a/owner-current-field-error", "A successful owner-current read"],
+    ["8.L2345c/owner-delete-obeys-instance-selector", "A record in the single-instance owner stream"],
+  ],
+  "RS-31a": [
+    ["4.7-14a/explicit-fields-syntax-before-stream", "a live granted-stream control"],
+    ["4.7-14b/active-grant-before-field-comparison", "a live granted-stream control"],
+    ["4.7-14c/stream-before-field-comparison", "a live granted-stream control"],
+  ],
+};
 
 for (const fault of LEGACY_RESOURCE_FAULTS) {
   test(`the ${fault} fault fails only its own resource cases`, async () => {
@@ -163,16 +206,12 @@ for (const fault of LEGACY_RESOURCE_FAULTS) {
       result.outcome === "not-verified" ? [[result.caseId, result.missingInput] as const] : []
     );
     // These faults prevent the new case from obtaining a usable terminal checkpoint.
-    const syncCheckpointMissing = fault === "RS-21a" || fault === "4.4-14";
-    const expectedSync = syncCheckpointMissing ? SYNC_INSERT_MISSING : [];
-    const expected = fault === "RS-6" ? RS6_MISSING : expectedSync;
-    assert.deepEqual(
-      unverified.map(([caseId]) => caseId),
-      expected.map(([caseId]) => caseId)
-    );
-    for (const [index, [, missing]] of unverified.entries()) {
-      const reason = expected[index]?.[1];
-      assert.ok(reason && missing.includes(reason), missing);
+    const expected = MISSING_BY_FAULT[fault] ?? [];
+    const ids = unverified.map(([caseId]) => caseId).sort();
+    assert.deepEqual(ids, expected.map(([caseId]) => caseId).sort(), JSON.stringify(unverified));
+    for (const [caseId, missing] of unverified) {
+      const reason = expected.find(([id]) => id === caseId)?.[1];
+      assert.ok(reason && missing.includes(reason), `${caseId}: ${missing}`);
     }
   });
 }

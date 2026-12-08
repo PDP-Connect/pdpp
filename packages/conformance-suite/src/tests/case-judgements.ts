@@ -214,11 +214,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "RS-15c":
       "the probe shows the client metadata carries no query, view or relationship capability; the clause that no source-declaration change made after grant issuance reaches the metadata needs a declaration change between issuance and the read, and the family has no control for one",
   },
+  "RS-13/owner-reads-records-without-a-grant": ALL,
   "RS-14/owner-stream-metadata-is-whole": ALL,
-  "RS-1/query-endpoints-and-owner-delete": {
-    "8.L2071a":
-      "the case checks that the client's stream list names exactly the granted streams; the record counts the list carries, and the owner-token list over the subject's store, are not compared",
-  },
   "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,
   "AS-8/token-family-immediate-introspection-revocation": ALL,
   // AS-20/token-family-no-single-use-refresh-token is per-record (listed in PER_RECORD_CASES): its case decides each

@@ -359,7 +359,7 @@ export function hasOwnerRecordList(status: number, body: unknown): boolean {
   return status === 200 && list.object === "list" && Array.isArray(list.data);
 }
 
-const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], async (family) => {
+const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13", "8.L2030b"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Owner self-export", true);
   const owner = input(family.ownerToken, "Owner token for the store");

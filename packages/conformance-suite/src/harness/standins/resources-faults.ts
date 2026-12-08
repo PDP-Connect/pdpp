@@ -6,7 +6,15 @@
 
 import type { ClientFixtureRecord } from "../client-resources.ts";
 import type { ResourceFault, ResourceStreamFixture } from "../families/resources.ts";
-import { SYNC_LATE_INSERT_TITLE, UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../families/resources.ts";
+import {
+  ENCODED_KEY_PROBE,
+  RESOURCE_PROBE_HEADER,
+  RESOURCE_SCOPE_PROBE_LIMITS as SCOPE_LIMIT,
+  SPARSE_LIST_PROBE_LIMIT,
+  SYNC_LATE_INSERT_TITLE,
+  UNHELD_RECORD_PROBE_ID,
+  UNISSUED_TOKEN_PROBE,
+} from "../families/resources.ts";
 import { compareRecordSortValues } from "../record-order.ts";
 import type { ResourceNames } from "./resources-data.ts";
 import { FRESHNESS_FAULTS } from "./resources-freshness.ts";
@@ -136,7 +144,140 @@ const servesAliasAs01: Fault = ({ exchange, forward, reply }) =>
     ? forward({ headers: { ...exchange.headers, "pdpp-version": "0.1" } })
     : undefined;
 
+// For the staged sync probe, corrupt only its deciding wire exchange; unrelated sync cases keep
+// the same fixture behavior. The synthetic row markers are only used inside this in-process stand-in.
+function horizonFault(id: ResourceFault): Fault {
+  return ({ exchange, names, reply }) => {
+    const body = parsed(reply);
+    const since = exchange.query.get("changes_since");
+    if (
+      !(isRecordsList(exchange.path) && since) ||
+      since === "beginning" ||
+      !Array.isArray(body.data) ||
+      reply.status !== 200
+    ) {
+      return;
+    }
+    const entries = body.data.map(object);
+    const title = (row: Record<string, unknown>) => object(row.data).title;
+    if (
+      id === "8.L2255a" &&
+      exchange.query.has("cursor") &&
+      entries.some((row) => title(row) === "Sync horizon before page one")
+    ) {
+      return withJson(reply, { ...body, data: entries.filter((row) => title(row) !== "Sync horizon before page one") });
+    }
+    if (!entries.some((row) => title(row) === "Sync horizon newly written record")) {
+      return;
+    }
+    const edited = entries.map((row) => {
+      if (id === "8.L2249a" && row.id === names.records.added) {
+        return { ...row, data: { ...object(row.data), body: "ungranted synthetic field" } };
+      }
+      if (id === "8.L2255e" && row.deleted === true) {
+        return { ...row, deleted: false };
+      }
+      if (id === "8.L2255f" && title(row) === "Sync horizon after page one") {
+        return { ...row, data: { ...object(row.data), title: "Sync horizon before page one" } };
+      }
+      return row;
+    });
+    if (id === "8.L2255d") {
+      return withJson(reply, {
+        ...body,
+        data: edited.filter((row) => title(row) !== "Sync horizon unchanged reinsertion"),
+      });
+    }
+    return withJson(reply, { ...body, data: id === "8.L2245e" ? edited.reverse() : edited });
+  };
+}
+
 export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
+  "8.L2212a": ({ exchange, forward, owner, reply }) =>
+    !owner &&
+    exchange.method === "GET" &&
+    isRecordsList(exchange.path) &&
+    reply.status === 200 &&
+    exchange.query.get("fields") === "id" &&
+    exchange.query.get("limit") === SPARSE_LIST_PROBE_LIMIT &&
+    !exchange.query.has("cursor") &&
+    !exchange.query.has("changes_since")
+      ? forward({ query: without(exchange.query, (key) => key === "fields") })
+      : undefined,
+
+  "8.L2416a": ({ exchange, owner, reply }) => {
+    const error = object(parsed(reply).error);
+    return owner &&
+      reply.status === 400 &&
+      error.code === "unknown_field" &&
+      exchange.query.get("fields") === "title,pdpp_fixture_missing_field"
+      ? withJson(
+          { ...reply, status: 403 },
+          { error: { ...error, code: "field_not_granted", type: "permission_error" } }
+        )
+      : undefined;
+  },
+  "8.L2416b": ({ exchange, owner, reply }) => {
+    const error = object(parsed(reply).error);
+    return !owner &&
+      reply.status === 403 &&
+      error.code === "field_not_granted" &&
+      exchange.query.get("fields")?.includes("pdpp_fixture_missing_field")
+      ? withJson(
+          { ...reply, status: 400 },
+          { error: { ...error, code: "unknown_field", type: "invalid_request_error" } }
+        )
+      : undefined;
+  },
+  "8.L2420a": ({ exchange, owner, reply }) => {
+    const error = object(parsed(reply).error);
+    return !owner &&
+      reply.status === 403 &&
+      error.code === "field_not_granted" &&
+      exchange.query.get("fields") === "title,pdpp_fixture_missing_field"
+      ? withJson(reply, { error: { ...error, type: "invalid_request_error" } })
+      : undefined;
+  },
+  "7-1398-6": async ({ exchange, reply, token, widen, forward }) =>
+    isRecordsList(exchange.path) &&
+    exchange.query.get("limit") === SCOPE_LIMIT.perStream &&
+    reply.status === 200 &&
+    token
+      ? forward({ token: await widen(token, "scope") })
+      : undefined,
+  "7-1398-7": ({ exchange, names, reply }) => {
+    const body = parsed(reply);
+    if (
+      exchange.query.get("limit") !== SCOPE_LIMIT.fanIn ||
+      !isRecordsList(exchange.path) ||
+      reply.status !== 200 ||
+      !Array.isArray(body.data)
+    ) {
+      return;
+    }
+    return withJson(reply, {
+      ...body,
+      data: body.data.filter((row) => row.id !== names.records.shared || row.instance_id !== names.instances.second),
+    });
+  },
+  "7-1403-6": ({ exchange, reply }) => {
+    const body = parsed(reply);
+    if (
+      exchange.query.get("limit") !== SCOPE_LIMIT.unrestricted ||
+      !isRecordsList(exchange.path) ||
+      reply.status !== 200 ||
+      !Array.isArray(body.data)
+    ) {
+      return;
+    }
+    return withJson(reply, { ...body, data: body.data.slice(1) });
+  },
+  "8.L2255a": horizonFault("8.L2255a"),
+  "8.L2255d": horizonFault("8.L2255d"),
+  "8.L2255e": horizonFault("8.L2255e"),
+  "8.L2255f": horizonFault("8.L2255f"),
+  "8.L2249a": horizonFault("8.L2249a"),
+  "8.L2245e": horizonFault("8.L2245e"),
   // These faults act inside the owner's query engine, before a reply exists.
   "8.L2222b": () => undefined,
   "8.L2235a": () => undefined,
@@ -157,10 +298,68 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
 
   // Applied by the freshness step (resources-freshness.ts), which runs on the reply after this table.
   ...FRESHNESS_FAULTS,
+  "8.L2334a": ({ exchange, names, reply }) =>
+    exchange.headers[RESOURCE_PROBE_HEADER] === "record-blob" &&
+    SINGLE_RECORD.test(exchange.path) &&
+    reply.status === 200 &&
+    parsed(reply).id === names.records.shared
+      ? withJson(reply, { ...parsed(reply), id: names.records.absent })
+      : undefined,
+  "8.L2334b": ({ exchange, forward }) => {
+    const encoded = encodeURIComponent(ENCODED_KEY_PROBE);
+    return exchange.path.endsWith(`/${encoded}`)
+      ? forward({ path: exchange.path.slice(0, -encoded.length) + encodeURIComponent(encoded) })
+      : undefined;
+  },
+  // These two faults are injected in the owner-delete and stale-authorization paths.
+  "8.L2345c": () => undefined,
+  "8.L2356b": () => undefined,
+  "8.L2359a": async ({ exchange, forward, reply, token, widen }) =>
+    exchange.headers[RESOURCE_PROBE_HEADER] === "record-blob" &&
+    token &&
+    BLOB_PATH.test(exchange.path) &&
+    reply.status === 404
+      ? forward({ token: await widen(token, "scope") })
+      : undefined,
+  "8.L2368a": ({ exchange, reply }) => {
+    if (
+      exchange.headers[RESOURCE_PROBE_HEADER] !== "record-blob" ||
+      !BLOB_PATH.test(exchange.path) ||
+      reply.status !== 200
+    ) {
+      return;
+    }
+    const withoutLength = withHeader(reply, "content-length", undefined);
+    return exchange.method === "GET" ? withHeader(withoutLength, "transfer-encoding", "chunked") : withoutLength;
+  },
   // Applied by the introspection gate (resources-introspection.ts), which runs before this table.
   ...INTROSPECTION_FAULTS,
   // The delete route answers 404 inside the stand-in itself.
   "RS-1": () => undefined,
+
+  // Overcount one owner stream and disclose the wrong stream to a single-stream client.
+  "8.L2071a": ({ exchange, names, owner, reply }) => {
+    const body = parsed(reply);
+    if (
+      exchange.headers[RESOURCE_PROBE_HEADER] !== "stream-count" ||
+      exchange.path !== "/v1/streams" ||
+      reply.status !== 200 ||
+      !Array.isArray(body.data)
+    ) {
+      return;
+    }
+    if (owner) {
+      return withJson(reply, {
+        ...body,
+        data: body.data.map((row, index) =>
+          index === 0 ? { ...row, record_count: Number(row.record_count) + 1 } : row
+        ),
+      });
+    }
+    return body.data.length === 1 && body.data[0]?.name === names.streams.primary
+      ? withJson(reply, { ...body, data: [{ ...body.data[0], name: names.streams.unrelated }] })
+      : undefined;
+  },
 
   // Enforcement uses a grant over every stream, instance and resource (the grant's own fields
   // and time range are kept: those are different requirements).
@@ -421,6 +620,15 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     exchange.path.startsWith(METADATA_PATH) && reply.status === 200
       ? withJson(reply, { ...parsed(reply), pdpp_self_export_supported: false })
       : undefined,
+
+  // Only the consent-facing name is missing; all required metadata is still served.
+  "8.L2052a": ({ exchange, reply }) => {
+    if (!exchange.path.startsWith(METADATA_PATH) || exchange.method !== "GET" || reply.status !== 200) {
+      return;
+    }
+    const { resource_name: _name, ...rest } = parsed(reply);
+    return withJson(reply, rest);
+  },
 
   // The metadata omits authorization_servers although the issuer set is enumerable.
   "8.L2054a": ({ exchange, reply }) => {

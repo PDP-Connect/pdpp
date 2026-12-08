@@ -13,8 +13,8 @@ import type {
   ResourceIntrospectionFacet,
   ResourcesFamily,
 } from "../harness/families/resources.ts";
-import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -51,7 +51,12 @@ interface Read {
 }
 
 /** A records read of one stream with the bearer, and the introspection calls the RS made for it. */
-async function read(family: ResourcesFamily, seen: Observation, token: string, stream: string): Promise<Read> {
+async function readIntrospected(
+  family: ResourcesFamily,
+  seen: Observation,
+  token: string,
+  stream: string
+): Promise<Read> {
   const facet = facetOf(family);
   const before = facet.calls().length;
   const handled = facet.requests().length;
@@ -60,7 +65,13 @@ async function read(family: ResourcesFamily, seen: Observation, token: string, s
     query: { limit: "1" },
   });
   const inbound = facet.requests().slice(handled).at(-1)?.inbound;
-  const calls = inbound === undefined ? [] : facet.calls().slice(before).filter((call) => call.inbound === inbound);
+  const calls =
+    inbound === undefined
+      ? []
+      : facet
+          .calls()
+          .slice(before)
+          .filter((call) => call.inbound === inbound);
   return { calls, response };
 }
 
@@ -97,7 +108,7 @@ const oneAuthenticatedCall = defineCase(
     const lookups = new Observation("RS-to-AS introspection calls for one client read");
     const authenticated = new Observation("RS authentication at the introspection endpoint");
     const form = new Observation("RS-to-AS introspection request form");
-    const served = await read(family, lookups, token, family.fixture.cast.streams.primary);
+    const served = await readIntrospected(family, lookups, token, family.fixture.cast.streams.primary);
     const outcomes = {
       "8.L2006c": await observeLeg(lookups, () => {
         onlyCall(lookups, served, "a client read with a token the RS had not seen");
@@ -164,7 +175,7 @@ async function agesOut(
   const token = await freshGrant(family);
   facet.answer(token, change);
   const { primary } = family.fixture.cast.streams;
-  const first = await read(family, seen, token, primary);
+  const first = await readIntrospected(family, seen, token, primary);
   const call = onlyCall(seen, first, "the first read");
   if (!(call.active && decodedListReply(first.response))) {
     throw new MissingFamilyInput("A first read the RS served on an active introspection answer");
@@ -174,7 +185,7 @@ async function agesOut(
     throw new MissingFamilyInput(`An active answer whose exp lets the ${rule} be told apart`);
   }
   facet.advance(seconds);
-  const later = await read(family, seen, token, primary);
+  const later = await readIntrospected(family, seen, token, primary);
   for (const each of later.calls) {
     seen.cite(describeIntrospectionCall(each));
   }
@@ -186,35 +197,45 @@ async function agesOut(
   );
 }
 
-const cacheAgesOut = defineCase("rs-cached-introspection-ages-out", ["8.L1957b", "8.L2018a"], async (family) => {
-  facetOf(family);
-  const sixty = new Observation("Cached introspection after 60 seconds");
-  const expiry = new Observation("Cached introspection after exp");
-  return {
-    byRecord: {
-      // No exp: only the 60-second bound applies.
-      "8.L1957b": await observeLeg(sixty, () =>
-        agesOut(family, sixty, "exp-absent", () => CACHE_SECONDS + 1, "60-second bound")
-      ),
-      // exp a few seconds out: the exp bound applies well inside 60 seconds.
-      "8.L2018a": await observeLeg(expiry, () =>
-        agesOut(
-          family,
-          expiry,
-          "exp-soon",
-          ({ expiresIn }) =>
-            expiresIn !== undefined && expiresIn >= 0 && expiresIn + 1 < CACHE_SECONDS ? expiresIn + 1 : undefined,
-          "exp bound"
-        )
-      ),
-    },
-  };
-});
+const cacheAgesOut = defineCase(
+  "rs-cached-introspection-ages-out",
+  ["8.L1957b", "8.L2018a", "RS-3c", "S10-token-security-4"],
+  async (family) => {
+    facetOf(family);
+    const sixty = new Observation("Cached introspection after 60 seconds");
+    const expiry = new Observation("Cached introspection after exp");
+    // No exp: only the 60-second bound applies.
+    const boundedAge = await observeLeg(sixty, () =>
+      agesOut(family, sixty, "exp-absent", () => CACHE_SECONDS + 1, "60-second bound")
+    );
+    // exp a few seconds out: the exp bound applies well inside 60 seconds.
+    const boundedExpiry = await observeLeg(expiry, () =>
+      agesOut(
+        family,
+        expiry,
+        "exp-soon",
+        ({ expiresIn }) =>
+          expiresIn !== undefined && expiresIn >= 0 && expiresIn + 1 < CACHE_SECONDS ? expiresIn + 1 : undefined,
+        "exp bound"
+      )
+    );
+    const bounds = joinOutcomes([boundedAge, boundedExpiry]);
+    return {
+      byRecord: {
+        "8.L1957b": boundedAge,
+        "8.L2018a": boundedExpiry,
+        "RS-3c": bounds,
+        "S10-token-security-4": bounds,
+      },
+    };
+  }
+);
 
 // ---------------------------------------------------------------------------------------------------
 // Enforcement from the answer: a changed answer decides the read, whatever the RS knows otherwise.
 
 interface Leg {
+  readonly calls: readonly ResourceIntrospectionCall[];
   readonly response: PdppResponse;
   readonly seen: Observation;
 }
@@ -230,9 +251,9 @@ async function changedRead(
     const seen = new Observation(source);
     const token = await freshGrant(family);
     facetOf(family).answer(token, change, stream);
-    const result = await read(family, seen, token, family.fixture.cast.streams.primary);
+    const result = await readIntrospected(family, seen, token, family.fixture.cast.streams.primary);
     onlyCall(seen, result, `a read whose introspection answer was changed (${change})`);
-    return { response: result.response, seen };
+    return { response: result.response, seen, calls: result.calls };
   } catch (error) {
     if (!(error instanceof MissingFamilyInput)) {
       throw error;
@@ -256,7 +277,7 @@ function expectRefused(
   seen.expectDecision(
     resourceDecision(response, matches, `A protocol decision for the read under ${what}`, decodedListReply(response)),
     `The RS answered ${wanted} to a read under ${what}.`,
-    `The RS answered ${response.status} ${String(errorOf(response).code ?? "")} to a read under ${what}, not ${wanted}.`
+    `The RS answered HTTP ${response.status} to a read under ${what}, without the required ${wanted} classification.`
   );
 }
 
@@ -287,6 +308,9 @@ function refusedExactly(
       continue;
     }
     seen.adopt(read.seen, read.response);
+    for (const call of read.calls) {
+      seen.cite(describeIntrospectionCall(call));
+    }
     expectRefused(seen, read.response, what, exact);
   }
   if (gaps.length > 0 && !seen.failed) {
@@ -299,7 +323,7 @@ function refusedExactly(
 async function control(family: ResourcesFamily): Promise<void> {
   const seen = new Observation("Unchanged introspected read");
   const token = await freshGrant(family);
-  const result = await read(family, seen, token, family.fixture.cast.streams.primary);
+  const result = await readIntrospected(family, seen, token, family.fixture.cast.streams.primary);
   if (!decodedListReply(result.response)) {
     throw new MissingFamilyInput(
       `A read under an unchanged grant that the RS serves (it answered ${result.response.status})`
@@ -351,13 +375,48 @@ const NOT_GRANTED = "a stream grant that requires a field it does not grant";
 
 const grantContext = defineCase(
   "rs-enforces-the-grant-context-from-the-answer",
-  ["8.L2006b", "8.L2002d", "8.3-7", "8.3-17b", "8.L2014b", "8.3-12", "8.3-13", "8.3-14", "8.3-15"],
+  [
+    "8.L2006b",
+    "8.L2002d",
+    "8.3-7",
+    "8.3-17b",
+    "8.L2014b",
+    "8.3-12",
+    "8.3-13",
+    "8.3-14",
+    "8.3-15",
+    "8.L2426a",
+    "RS-30a",
+    "RS-30b",
+  ],
   async (family) => {
     facetOf(family);
     await control(family);
     const { primary } = family.fixture.cast.streams;
     const notArray = await changedRead(family, "Read under a malformed required_fields", "floor-not-array");
     const notGranted = await changedRead(family, "Read under a required field the grant omits", "floor-not-granted");
+    const noFloor = await changedRead(family, "Read under no required_fields", "floor-absent");
+    const noFloorDescription = "a stream grant with no required_fields member";
+    const malformedRefused = refused(notArray, NOT_ARRAY);
+    const outsideRefused = refused(notGranted, NOT_GRANTED);
+    const absentRefused = refused(noFloor, noFloorDescription);
+    const exactFloorRefusals = refusedExactly(
+      "Classification of missing or malformed frozen required fields",
+      [
+        [notArray, NOT_ARRAY],
+        [notGranted, NOT_GRANTED],
+        [noFloor, noFloorDescription],
+      ],
+      GRANT_INVALID
+    );
+    const malformedGrant = refusedExactly(
+      "Refusal of a grant with an invalid required_fields",
+      [
+        [notArray, NOT_ARRAY],
+        [notGranted, NOT_GRANTED],
+      ],
+      GRANT_INVALID
+    );
     return {
       byRecord: {
         "8.L2006b": refused(
@@ -383,20 +442,13 @@ const grantContext = defineCase(
           "a binding that names no stored instance",
           GRANT_INVALID
         ),
-        "8.3-14": refusedExactly(
-          "Refusal of a grant with an invalid required_fields",
-          [
-            [notArray, NOT_ARRAY],
-            [notGranted, NOT_GRANTED],
-          ],
-          GRANT_INVALID
-        ),
-        "8.3-12": refused(notArray, NOT_ARRAY),
-        "8.3-13": refused(notGranted, NOT_GRANTED),
-        "8.3-15": refused(
-          await changedRead(family, "Read under no required_fields", "floor-absent"),
-          "a stream grant with no required_fields member"
-        ),
+        "8.3-14": malformedGrant,
+        "8.L2426a": malformedGrant,
+        "8.3-12": malformedRefused,
+        "8.3-13": outsideRefused,
+        "8.3-15": absentRefused,
+        "RS-30a": joinOutcomes([malformedRefused, outsideRefused, absentRefused]),
+        "RS-30b": exactFloorRefusals,
       },
     };
   }

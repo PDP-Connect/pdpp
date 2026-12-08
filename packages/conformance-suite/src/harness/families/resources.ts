@@ -6,6 +6,10 @@ import type { PdppResponse } from "../http.ts";
 import { requestUrlOnWire } from "../http.ts";
 import type { CapturedRequest } from "../http-evidence-shape.ts";
 
+/** Selects a fixture exchange without changing its Core query parameters. */
+export const RESOURCE_PROBE_HEADER = "x-pdpp-conformance-control";
+/** Fixture key whose encoded spelling is itself a different canonical key. */
+export const ENCODED_KEY_PROBE = "change-probe/%?# é";
 const METHODS = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]);
 
 const METADATA_ROUTE = /\/\.well-known\/oauth-protected-resource(?:\/|$)/u;
@@ -42,7 +46,7 @@ export function describeResourceExchange(response: PdppResponse): string {
   const location = response.headers.has("location");
   const body =
     typeof response.json === "object" && response.json !== null && !Array.isArray(response.json) ? response.json : {};
-  return `${method} ${routeShape(url?.pathname ?? "")} → HTTP ${response.status}; authorization present: ${bearer}; redirect location present: ${location}; instance selector present: ${url?.searchParams.has("instance_id") ?? false}; cursor present: ${url?.searchParams.has("cursor") ?? false}; sync token parameter present: ${url?.searchParams.has("changes_since") ?? false}; next cursor present: ${Object.hasOwn(body, "next_cursor")}; next sync token present: ${Object.hasOwn(body, "next_changes_since")}`;
+  return `${method} ${routeShape(url?.pathname ?? "")} → HTTP ${response.status}; authorization present: ${bearer}; redirect location present: ${location}; instance selector present: ${url?.searchParams.has("instance_id") ?? false}; explicit fields present: ${url?.searchParams.has("fields") ?? false}; cursor present: ${url?.searchParams.has("cursor") ?? false}; sync token parameter present: ${url?.searchParams.has("changes_since") ?? false}; next cursor present: ${Object.hasOwn(body, "next_cursor")}; next sync token present: ${Object.hasOwn(body, "next_changes_since")}`;
 }
 
 /** One stream of an ordinary client selection. The adapter arranges it through normal OAuth review. */
@@ -317,6 +321,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     readonly evidenceProfile?: { readonly type: string };
     readonly sourceId: string;
     readonly ownerQuery?: OwnerQueryFixture;
+    /** Complete set of stream names in the owner bearer’s fixture store, when arranged independently. */
+    readonly ownerStreams?: readonly string[];
     /**
      * The instances this store really holds, when it holds fewer than the cast names (a server with one
      * instance per source holds only `cast.instances.first`). Absent means every instance in the cast.
@@ -355,7 +361,22 @@ export const UNHELD_RECORD_PROBE_ID = "pdpp-unheld-probe";
 export const UNISSUED_TOKEN_PROBE = "pdpp-not-issued-token";
 export const SYNC_LATE_INSERT_TITLE = "synthetic write after page one";
 
+export const RESOURCE_SCOPE_PROBE_LIMITS = { perStream: "96", fanIn: "97", unrestricted: "98" } as const;
+
+export const FIELD_ORDER_PROBE_LIMIT = "93";
+export const SPARSE_LIST_PROBE_LIMIT = "94";
+
 export type ResourceFault =
+  | "8.L2212a"
+  | "4.7-14a"
+  | "4.7-14b"
+  | "4.7-14c"
+  | "8.L2416a"
+  | "8.L2416b"
+  | "8.L2420a"
+  | "7-1398-6"
+  | "7-1398-7"
+  | "7-1403-6"
   | OwnerQueryFault
   | "8.L1957a"
   | "8.3-1"
@@ -376,6 +397,12 @@ export type ResourceFault =
   | "8.3-13"
   | "8.3-14"
   | "8.3-15"
+  | "8.L2255a"
+  | "8.L2255d"
+  | "8.L2255e"
+  | "8.L2255f"
+  | "8.L2249a"
+  | "8.L2245e"
   | "8.L2255b"
   | "RS-1"
   | "RS-2a"
@@ -408,6 +435,7 @@ export type ResourceFault =
   | "RS-15a"
   | "RS-16a"
   | "RS-22a"
+  | "8.L2071a"
   | "8.L2107a"
   | "RS-23a"
   | "RS-23e"
@@ -438,6 +466,7 @@ export type ResourceFault =
   | "8.L2045a"
   | "8.L2046a"
   | "8.L2047a"
+  | "8.L2052a"
   | "8.L2054a"
   | "8.L2107b"
   | "8.3-2b"
@@ -468,11 +497,27 @@ export type ResourceFault =
   | "8.L2197a"
   | "8.L2197b"
   | "8.L2232c"
+  | "8.L2334a"
+  | "8.L2334b"
+  | "8.L2345c"
+  | "8.L2356b"
+  | "8.L2359a"
+  | "8.L2368a"
   | "7-1402-8";
 export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, ResourceFault> & {
   close: () => Promise<void>;
 };
 export const RESOURCE_FAULTS = [
+  "8.L2212a",
+  "4.7-14a",
+  "4.7-14b",
+  "4.7-14c",
+  "8.L2416a",
+  "8.L2416b",
+  "8.L2420a",
+  "7-1398-6",
+  "7-1398-7",
+  "7-1403-6",
   ...OWNER_QUERY_FAULTS,
   "8.L1957a",
   "8.3-1",
@@ -493,6 +538,12 @@ export const RESOURCE_FAULTS = [
   "8.3-13",
   "8.3-14",
   "8.3-15",
+  "8.L2255a",
+  "8.L2255d",
+  "8.L2255e",
+  "8.L2255f",
+  "8.L2249a",
+  "8.L2245e",
   "8.L2255b",
   "RS-1",
   "RS-2a",
@@ -524,6 +575,7 @@ export const RESOURCE_FAULTS = [
   "RS-14",
   "RS-15a",
   "RS-16a",
+  "8.L2071a",
   "8.L2107a",
   "RS-22a",
   "RS-23a",
@@ -555,6 +607,7 @@ export const RESOURCE_FAULTS = [
   "8.L2045a",
   "8.L2046a",
   "8.L2047a",
+  "8.L2052a",
   "8.L2054a",
   "8.L2107b",
   "8.3-2b",
@@ -585,5 +638,11 @@ export const RESOURCE_FAULTS = [
   "8.L2197a",
   "8.L2197b",
   "8.L2232c",
+  "8.L2334a",
+  "8.L2334b",
+  "8.L2345c",
+  "8.L2356b",
+  "8.L2359a",
+  "8.L2368a",
   "7-1402-8",
 ] as const satisfies readonly ResourceFault[];

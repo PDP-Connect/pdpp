@@ -97,6 +97,11 @@ for (const fault of OWNER_QUERY_FAULTS) {
       ownerOutcomes.filter(({ outcome }) => outcome === "not-verified"),
       []
     );
-    assert.deepEqual(await existingOutcomes(fault), await cleanExistingOutcomes());
+    const clean = await cleanExistingOutcomes();
+    const counts = "8.L2071a/stream-list-counts-match-token-scope";
+    assert.equal(clean[counts], "pass");
+    // An out-of-scope record also makes the owner listing disagree with its reported count.
+    const expected = fault === "8.L2236a" ? { ...clean, [counts]: "fail" } : clean;
+    assert.deepEqual(await existingOutcomes(fault), expected);
   });
 }

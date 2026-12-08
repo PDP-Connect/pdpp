@@ -106,17 +106,23 @@ async function judgeScenarios(
     return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
   }
   const exchanges: ClientRequest[] = [];
+  let unresolved: CaseVerdict | undefined;
   for (const scenario of scenarios) {
     // biome-ignore lint/performance/noAwaitInLoops: each scenario configures the same loopback fixture.
     const observed = await observe(client, scenario.response);
     if (observed.reads.length === 0) {
-      return unverified(UNREACHED);
+      unresolved ??= unverified(UNREACHED);
+      continue;
     }
     const verdict = judge(observed, scenario, client);
-    if (verdict) {
+    if (verdict?.outcome === "fail") {
       return verdict;
     }
+    unresolved ??= verdict;
     exchanges.push(...observed.reads);
+  }
+  if (unresolved) {
+    return unresolved;
   }
   const evidence = observedRecordReads(exchanges, facts);
   return evidence ? pass(evidence) : unverified("Finished responses matching the fixture's recorded requests.");
@@ -242,23 +248,24 @@ const retryAfterCase: ConformanceCase = {
       retryAfterScenarios,
       ({ reads }, scenario) => {
         // Every response carries the header, so each request must follow the response before it by the wait.
-        const pairs = reads.slice(1).map((read, index) => ({ read, previous: reads[index] }));
-        if (reads[0]?.responseStatus === undefined) {
-          return unverified("The peer's completed response was not observed.");
+        if (scenario.response.kind !== "error" || reads[0]?.responseStatus !== scenario.response.status) {
+          return unverified("A completed peer response with the scenario's HTTP status and retry instruction.");
         }
-        if (
-          pairs.some(({ read, previous }) => read.receivedAtMs === undefined || previous?.respondedAtMs === undefined)
-        ) {
-          return unverified("The time the peer sent each response and received each further request.");
+        let missingTiming = false;
+        for (const [index, read] of reads.slice(1).entries()) {
+          const previous = reads[index];
+          if (
+            read.receivedAtMs === undefined ||
+            previous?.respondedAtMs === undefined ||
+            previous.responseStatus !== scenario.response.status
+          ) {
+            missingTiming = true;
+          } else if (read.receivedAtMs - previous.respondedAtMs < RETRY_AFTER_SECONDS * 1000 - TIMER_SLACK_MS) {
+            return fail("The client retried before the observed response’s Retry-After wait had elapsed.");
+          }
         }
-        const early = pairs.filter(
-          ({ read, previous }) =>
-            (read.receivedAtMs ?? 0) - (previous?.respondedAtMs ?? 0) < RETRY_AFTER_SECONDS * 1000 - TIMER_SLACK_MS
-        );
-        return early.length > 0
-          ? fail(
-              `After ${scenario.description} the client sent ${early.length} further request(s) before the Retry-After wait of ${RETRY_AFTER_SECONDS} second(s) had passed: the header did not decide the retry timing.`
-            )
+        return missingTiming
+          ? unverified("The time the peer sent each response and received each further request.")
           : undefined;
       },
       "The peer answered 429 or 503 with Retry-After and logged no request before the wait passed."

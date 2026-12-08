@@ -419,9 +419,9 @@ test("the assessment plan leaves 72 authorization-server, 141 resource-server an
   // buildAssessmentPlan with every group merged: 75. The resource-server count is unchanged at 191.
   const gaps = (role: (typeof CORE_ROLES)[number]) =>
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
-  assert.equal(gaps("authorization-server"), 72);
+  assert.equal(gaps("authorization-server"), 66);
   // The owner-query family closes seventeen records, including both owner sync arms.
-  assert.equal(gaps("resource-server"), 141);
+  assert.equal(gaps("resource-server"), 112);
   assert.equal(gaps("client"), 0);
 });
 

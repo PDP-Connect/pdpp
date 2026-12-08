@@ -54,7 +54,7 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["C5a-1", "CL-23/C5a-wall-clock-rollback-erasure-deadline"],
   ["C5a-1", "CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline"],
   ["C6-1+CL-6b+7.24-5", "CL-6/C6-retention-from-first-acquisition"],
-  ["C4-1", "CL-22/C6-later-retention-ceiling-does-not-extend-erasure"],
+  ["C4-1+7-erasure-1637", "CL-22/C6-later-retention-ceiling-does-not-extend-erasure"],
   ["C6-4+7.24-6", "CL-23/C6-owner-hash-is-identifiable"],
   ["C8-1+C8-2+O5-2", "CL-24/C8-downstream-absolute-deadlines"],
   // CL-23b: backups are treated as Erasure defines (here) and legally retained data (C9 rows below).

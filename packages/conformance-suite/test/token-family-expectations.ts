@@ -11,7 +11,7 @@ import { familyPlanItems } from "../src/harness/runner.ts";
 import type { AssertionResult } from "../src/report/result.ts";
 
 /** Cases whose client registration holds a secret. */
-export const CONFIDENTIAL = new Set(["AS-25", "AS-44i", "7-1739-0", "D3-2", "7-1720-0"]);
+export const CONFIDENTIAL = new Set(["AS-25", "AS-44i", "7-1739-0", "D3-2", "7-1720-0", "7-1746-3"]);
 
 // A case is cited by a fault when it names the fault or a record the fault is named to fail.
 // A table entry names a record id or, for a record shared by two cases, one case id.
@@ -202,7 +202,10 @@ const OVERLAPS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "7-1714-3": ["AS-39"], // A retired token that writes is also a retired public query that changed disposition.
   // A later attempt that moves the first ending also moves the ending that a recorded disposition and a retry must preserve.
   "7-1731-0": ["P4-8", "S10-revocation-12a", "S10-revocation-12b"],
-  "D3-3": ["AS-47"], // Data-access detail in the recovery response is a lifecycle-only scope failure.
+  "AS-47": ["7-1808-0"], // The same unauthorized recovery refresh token violates the exact Core response.
+  "D3-3": ["AS-47", "7-1808-0"], // Data-access detail violates both lifecycle-only response duties.
+  "S10-revocation-12b": ["7-1746-3"], // A repeated request replaces the effective instruction.
+  "7-1748-6": ["7-1746-3"], // A pre-write reply omits the instruction that must be returned.
 };
 
 /** The case ids a seeded fault must fail: its own records, the records it is named for, and its asserted overlaps. */

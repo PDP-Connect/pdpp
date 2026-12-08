@@ -22,6 +22,7 @@ const JUDGED: Readonly<Record<string, string>> = {
   "RS-14": "RS-14/owner-stream-metadata-is-whole",
   "8.L2109a": "RS-14/owner-stream-metadata-is-whole",
   "8.L2107a": "8.L2107a/client-metadata-only-for-granted-streams",
+  "8.L2071a": "8.L2071a/stream-list-counts-match-token-scope",
 };
 
 /** Records a case cites whose unobserved clause is named, so they stay Not verified with that reason. */
@@ -33,7 +34,6 @@ const NAMED: Readonly<Record<string, string>> = {
   "RS-9a-lookup-order": "RS-9a/filter-rejected-before-declaration",
   "RS-15b": "RS-15a/client-stream-metadata-is-a-grant-projection",
   "RS-15c": "RS-15a/client-stream-metadata-is-a-grant-projection",
-  "8.L2071a": "RS-1/query-endpoints-and-owner-delete",
 };
 
 const caseOf = (caseId: string) => {

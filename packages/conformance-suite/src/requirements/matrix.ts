@@ -10967,11 +10967,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     partial: {
       "resource-server": {
         scope: "distinct",
-        reason: "A stream list read with an owner token and with a client token, to compare record counts.",
+        reason: "The linked listing-envelope case does not compare record counts across owner and client scopes.",
       },
     },
     caseIds: ["RS-1/list-streams-envelope"],
-    gapNote: "Checks the list representation. Record counts and both token scopes are unobserved.",
+    gapNote:
+      "The linked case checks the list representation. The role assessment judges scoped stream membership and record counts under 8.L2071a.",
   },
   {
     clauseId: "8.9-1",
@@ -12206,15 +12207,17 @@ const SECTION_8: readonly ClauseEntry[] = [
     partial: {
       client: {
         scope: "distinct",
-        reason: "An unknown error code with a Retry-After header, and the client's retry timing.",
+        reason: "Retry-After given as an HTTP date remains unobserved.",
       },
     },
     caseIds: [
       "CL-7/unknown-error-code-keeps-http-status-authoritative",
       "CL-7/unknown-error-code-preserves-bearer-challenge",
+      "CL-7/redirect-status-and-location-stay-authoritative",
+      "CL-7/retry-after-stays-authoritative",
     ],
     gapNote:
-      "Observes status fallback and a subsequent read after an invalid_token challenge. Other applicable headers, including retry timing, remain unobserved.",
+      "Observes status, Bearer challenges, redirect Location and Retry-After in seconds. Retry-After in HTTP-date format remains unobserved.",
   },
   {
     clauseId: "8.16-2",

@@ -46,8 +46,12 @@ const ALSO_FAILS: Readonly<Partial<Record<string, readonly string[]>>> = {
   "8.3-19": ["8.L1961a"],
   "8.L2016e": ["8.L1961a"],
   // 8.3-14 judges the exact refusal of the two malformed-floor reads.
-  "8.3-12": ["8.3-14"],
-  "8.3-13": ["8.3-14"],
+  "8.L1957b": ["RS-3c", "S10-token-security-4"],
+  "8.L2018a": ["RS-3c", "S10-token-security-4"],
+  "8.3-12": ["8.3-14", "8.L2426a", "RS-30a", "RS-30b"],
+  "8.3-13": ["8.3-14", "8.L2426a", "RS-30a", "RS-30b"],
+  "8.3-14": ["8.L2426a", "RS-30b"],
+  "8.3-15": ["RS-30a", "RS-30b"],
 };
 
 function cases(): readonly FamilyCase<"resources">[] {
@@ -89,7 +93,9 @@ test("the stand-in captures one authenticated form POST per uncached protected r
     const facet = peer.introspection;
     assert.ok(facet, "the stand-in hands back the introspection capture");
     const { instances, streams } = peer.fixture.cast;
-    const { token } = await peer.grant([{ name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] }]);
+    const { token } = await peer.grant([
+      { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
     const read = () =>
       fetch(`${peer.queryBase}/streams/${streams.primary}/records?limit=1`, {
         headers: { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" },
