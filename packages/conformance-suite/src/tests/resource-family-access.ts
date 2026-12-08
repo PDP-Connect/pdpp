@@ -737,8 +737,8 @@ const versioning = defineCase(
       identity.adopt(aliasCode, response);
       identity.expectResponse(
         response,
-        exactAlternate || (response.status === 400 && selected === null),
-        `${alias} did not select a different contract.`,
+        exactAlternate || (response.status === 400 && (error.code === "unsupported_version" || selected === null)),
+        `${alias} was refused or served under its own identifier.`,
         `${alias} was substituted with another contract or was served without confirming the selected identifier.`,
         "A protocol decision for the alternate HTTP contract identifier"
       );
@@ -817,11 +817,13 @@ const versioning = defineCase(
       "An error response omitted the selected PDPP-Version.",
       "A protocol decision for the refused resource-server reply"
     );
-    const metadata = await main.raw(family, protectedResourceMetadataUrl(family.resource));
-    main.expect(
+    const defaultSeen = new Observation("Default contract in protected resource metadata", true);
+    const metadata = await defaultSeen.raw(family, protectedResourceMetadataUrl(family.resource));
+    defaultSeen.expect(
       object(metadata.json).pdpp_provider_connect_version === "0.1",
       "Protected resource metadata publishes 0.1 as the default contract.",
-      'Protected resource metadata did not publish pdpp_provider_connect_version "0.1".'
+      'Protected resource metadata did not publish pdpp_provider_connect_version "0.1".',
+      [metadata]
     );
 
     const absentOutcome = absentSeen.outcome();
@@ -839,8 +841,9 @@ const versioning = defineCase(
           malformedOutcome,
           disclosure,
           main.outcome(),
+          defaultSeen.outcome(),
         ]),
-        "8.L2047a": main.outcome(),
+        "8.L2047a": defaultSeen.outcome(),
         "8.L2482a": absentOutcome,
         "8.L2482c": joinOutcomes([exactOutcome, alternate.outcome()]),
         "8.L2482e": identity.outcome(),

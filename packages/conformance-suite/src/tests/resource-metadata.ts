@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { frozenInstanceIds } from "../harness/grant-readback.ts";
-import { errorBody, isNonDecision, request, requestCore } from "../harness/http.ts";
+import { errorBody, isNonDecision, request, requestCore, VERSION_ASSERTION_CASE_ID } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, shareObservation, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -29,6 +29,49 @@ function headConfirmation(head: Awaited<ReturnType<typeof request>>, evidence: E
         `The HEAD read of a granted stream answered ${head.status}, so no successful HEAD response was observed to confirm contract 0.1.`,
         evidence
       );
+}
+
+const versionRead = shareObservation(async ({ adapter, streams, path }: CaseContext) => {
+  const [stream] = streams;
+  if (!stream) {
+    return;
+  }
+  const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
+  if (!grant) {
+    return;
+  }
+  const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+  return (value: string, options: { readonly method?: "HEAD"; readonly query?: Record<string, string> } = {}) =>
+    request(adapter.baseUrl, endpoint, {
+      ...options,
+      token: grant.accessToken,
+      headers: { [VERSION_HEADER]: value },
+    });
+});
+
+function versionCase(
+  name: string,
+  assertion: string,
+  judge: (read: NonNullable<Awaited<ReturnType<typeof versionRead>>>) => Promise<CaseVerdict>
+): ConformanceCase {
+  return {
+    caseId: `RS-11/${name}`,
+    requirementId: "RS-11",
+    assertion,
+    async run(context) {
+      const read = await versionRead(context);
+      return read ? await judge(read) : unverified("Requires a seeded stream and an active client grant.");
+    },
+  };
+}
+
+const versionBlocked = (response: Awaited<ReturnType<typeof request>>) =>
+  unverified("A successful read under Core HTTP 0.1 before comparing version variants.", [response.evidence], {
+    blockedBy: VERSION_ASSERTION_CASE_ID,
+  });
+
+function coreRead(response: Awaited<ReturnType<typeof request>>) {
+  return response.status === 200 && response.headers.get(VERSION_HEADER) === CORE_VERSION && !!rows(response.json);
 }
 
 async function captureClientFreshness({ adapter, path }: CaseContext, stream: string, token: string) {
@@ -363,6 +406,78 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       return headConfirmation(head, evidence);
     },
   },
+  versionCase(
+    "padded-version-keeps-identifier",
+    "A padded 0.1 header selects the same identifier as exact 0.1.",
+    async (read) => {
+      const control = await read(CORE_VERSION);
+      if (!coreRead(control)) {
+        return versionBlocked(control);
+      }
+      const padded = await read(" \t0.1\t ");
+      const evidence = [control.evidence, padded.evidence];
+      if (isNonDecision(padded.status)) {
+        return unverified("A decisive read for the padded version.", evidence);
+      }
+      return coreRead(padded)
+        ? pass(evidence)
+        : fail("The padded 0.1 value did not select the same contract as exact 0.1.", evidence);
+    }
+  ),
+  versionCase(
+    "alternate-identifiers-are-not-coerced",
+    "Alternate identifiers never serve records under a different selected contract.",
+    async (read) => {
+      const values = ["00.1", "0.1.0", "v0.1", "2026-04-06"];
+      const replies = await Promise.all(values.map((value) => read(value)));
+      const evidence = replies.map(({ evidence: exchange }) => exchange);
+      if (replies.some((reply, i) => reply.status === 200 && reply.headers.get(VERSION_HEADER) !== values[i])) {
+        return fail("An alternate identifier served records under a different or unconfirmed contract.", evidence);
+      }
+      return replies.every(
+        (reply) =>
+          reply.status === 200 ||
+          (reply.status === 400 && errorBody(reply)?.code === "unsupported_version" && !rows(reply.json))
+      )
+        ? pass(evidence)
+        : unverified("A selected contract or a decoded refusal for every alternate version.", evidence);
+    }
+  ),
+  versionCase(
+    "selected-errors-and-head-confirm-contract",
+    "An error and a HEAD response under selected 0.1 confirm the contract.",
+    async (read) => {
+      const control = await read(CORE_VERSION);
+      if (!coreRead(control)) {
+        return versionBlocked(control);
+      }
+      const rejected = await read(CORE_VERSION, { query: { pdpp_conformance_unknown_param: "1" } });
+      const head = await read(CORE_VERSION, { method: "HEAD" });
+      const evidence = [control.evidence, rejected.evidence, head.evidence];
+      if (isNonDecision(rejected.status) || rejected.status < 400) {
+        return unverified("An error response under the selected version.", evidence);
+      }
+      return rejected.headers.get(VERSION_HEADER) === CORE_VERSION
+        ? headConfirmation(head, evidence)
+        : fail("An error response under selected 0.1 did not confirm 0.1.", evidence);
+    }
+  ),
+  versionCase(
+    "unsupported-version-is-not-echoed",
+    "An unsupported requested identifier is never echoed as selected.",
+    async (read) => {
+      const value = "0.1.0";
+      const response = await read(value);
+      if (response.status !== 400 || errorBody(response)?.code !== "unsupported_version") {
+        return unverified("A decoded unsupported-version reply to check for an echoed identifier.", [
+          response.evidence,
+        ]);
+      }
+      return response.headers.get(VERSION_HEADER) === value
+        ? fail("The unsupported request identifier was echoed as selected.", [response.evidence])
+        : pass([response.evidence]);
+    }
+  ),
   freshnessCase(
     "client-freshness-granularity-is-advertised",
     "Protected resource metadata declares a granularity when a sampled client response attaches freshness.",

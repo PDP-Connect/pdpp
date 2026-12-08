@@ -12418,10 +12418,7 @@ const SECTION_8: readonly ClauseEntry[] = [
       },
       client: { scope: "distinct", reason: "A raw HTTP request with a whitespace-padded PDPP-Version sent to the RS." },
     },
-    caseIds: [
-      "RS-11/exact-version-and-response-confirmation-variants",
-      "CL-32/confirms-only-the-exact-http-version-identifier",
-    ],
+    caseIds: ["RS-11/padded-version-keeps-identifier", "CL-32/confirms-only-the-exact-http-version-identifier"],
     gapNote:
       "Sends the padded value using Fetch, whose HTTP header processing removes surrounding whitespace before transmission. A raw HTTP binding receipt must show padding at the receiver. The client case compares near-miss identifiers exactly; its HTTP stack removes padding before the application sees the value, so the client's own whitespace handling is unobserved.",
   },
@@ -12444,10 +12441,7 @@ const SECTION_8: readonly ClauseEntry[] = [
         reason: "Additional advertised contracts and operations repeat the same no-parse duty.",
       },
     },
-    caseIds: [
-      "RS-11/exact-version-and-response-confirmation-variants",
-      "CL-32/confirms-only-the-exact-http-version-identifier",
-    ],
+    caseIds: ["RS-11/alternate-identifiers-are-not-coerced", "CL-32/confirms-only-the-exact-http-version-identifier"],
     gapNote:
       "Exercises numeric-looking and date-looking identifiers and permits an independently negotiated exact identifier. The client case refuses a response confirmed with a number, a semantic-version range or a date that parses to the requested identifier. Additional advertised contracts and operations require separate fixtures.",
   },
@@ -12524,7 +12518,7 @@ const SECTION_8: readonly ClauseEntry[] = [
           "Whether an internal retry under another contract happens is internal; the implementer must state the handler path or show a trace.",
       },
     },
-    caseIds: ["RS-11/exact-version-and-response-confirmation-variants"],
+    caseIds: ["RS-11/alternate-identifiers-are-not-coerced"],
     gapNote:
       "Observes refused or individually selected version identifiers. Trace the selected handler to rule out an internal retry under another contract.",
   },
@@ -12583,8 +12577,7 @@ const SECTION_8: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "RS-11/http-contract-confirmation-on-read",
-      "RS-11/exact-version-and-response-confirmation-variants",
+      "RS-11/selected-errors-and-head-confirm-contract",
       "RS-11/implicit-and-explicit-contract-preserve-granted-projection",
     ],
     gapNote:
@@ -12628,7 +12621,7 @@ const SECTION_8: readonly ClauseEntry[] = [
         reason: "Same no-echo rule; more unsupported identifiers and operations are more instances.",
       },
     },
-    caseIds: ["RS-11/unsupported-version-rejected", "RS-11/exact-version-and-response-confirmation-variants"],
+    caseIds: ["RS-11/unsupported-version-is-not-echoed"],
     gapNote:
       "Checks the tested unsupported list identifiers. Exercise other Core operations and any additional contracts advertised by the target.",
   },

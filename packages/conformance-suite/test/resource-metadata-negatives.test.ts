@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { RESOURCE_METADATA_CASES } from "../src/tests/resource-metadata.ts";
 
@@ -26,6 +27,26 @@ const VERSION_CASE = "RS-11/exact-version-and-response-confirmation-variants";
 it("RS-11 passes on the clean reference target", async () => {
   const result = await runMetadataCase(VERSION_CASE);
   assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+it("a refusal to select Core does not decide whitespace comparison or selected response confirmation", async (t) => {
+  const send = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const request = new Request(input, init);
+    if (request.headers.get("PDPP-Version") === "0.1") {
+      return Promise.resolve(
+        Response.json({ error: { code: "unsupported_version", param: "PDPP-Version" } }, { status: 400 })
+      );
+    }
+    return send(input, init);
+  });
+  const cases = ALL_CASES.filter(({ caseId }) => caseId.startsWith("RS-11/"));
+  const { assessment } = await runAssessedSuite(new ReferenceTargetAdapter(), cases, {}, true);
+  assert.ok(assessment);
+  const outcome = (id: string) => assessment.records.find(({ record }) => record.id === id)?.outcome;
+  assert.equal(outcome("8.17-4"), "not-verified");
+  assert.equal(outcome("8.17-12"), "not-verified");
+  assert.equal(outcome("8.17-14"), "pass");
 });
 
 for (const status of [404, 405, 429, 503, 500]) {

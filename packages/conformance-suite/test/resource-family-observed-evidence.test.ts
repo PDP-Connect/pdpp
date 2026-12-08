@@ -75,10 +75,18 @@ test("version checks accept an exact alternate contract and still reject fallbac
   const peer = await startResourceStandIn();
   const nativeFetch = globalThis.fetch;
   let selected = "2026-04-06";
+  let refuse = false;
   globalThis.fetch = (input, init) => {
     const request = new Request(input, init);
     return request.headers.get("PDPP-Version") === "2026-04-06"
-      ? Promise.resolve(Response.json({ data: [] }, { headers: { "PDPP-Version": selected } }))
+      ? Promise.resolve(
+          refuse
+            ? Response.json(
+                { error: { code: "unsupported_version" } },
+                { status: 400, headers: { "PDPP-Version": selected } }
+              )
+            : Response.json({ data: [] }, { headers: { "PDPP-Version": selected } })
+        )
       : nativeFetch(input, init);
   };
   try {
@@ -91,6 +99,10 @@ test("version checks accept an exact alternate contract and still reject fallbac
     selected = "0.1";
     const fallback = await observe();
     assert.equal(fallback.find(({ caseId }) => caseId.endsWith("@8.L2482e"))?.outcome, "fail");
+    refuse = true;
+    const rejected = await observe();
+    assert.equal(rejected.find(({ caseId }) => caseId.endsWith("@8.L2482e"))?.outcome, "pass");
+    assert.equal(rejected.find(({ caseId }) => caseId.endsWith("@8.L2417c"))?.outcome, "fail");
   } finally {
     globalThis.fetch = nativeFetch;
     await peer.close();
