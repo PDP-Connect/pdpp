@@ -245,3 +245,24 @@ test("a well-formed declared granularity fails when timestamps do not use it", a
   assert.equal(seen["8.L2048a"], "fail");
   assert.equal(seen["8.10-5"], "pass", "the declared integer still meets the minimum");
 });
+
+for (const extension of [{ last_unavailable_at: "2026-04-01T00:00:00Z" }, { health: { failed_at: 1_775_001_600 } }]) {
+  test(`client freshness must not carry failure time in ${JSON.stringify(extension)}`, async () => {
+    const [instanceCase] = freshnessCases();
+    assert.ok(instanceCase);
+    await behind(
+      (peer) => ({
+        edit: (exchange, answer) => {
+          const body = parsed(answer);
+          return bearer(exchange) !== peer.ownerToken && Array.isArray(body.freshness)
+            ? json(answer, { ...body, freshness: body.freshness.map((entry: object) => ({ ...entry, ...extension })) })
+            : answer;
+        },
+      }),
+      async (family) => {
+        const results = await runFamilyAssertions(instanceCase, { families: { resources: family } });
+        assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2193a"))?.outcome, "fail");
+      }
+    );
+  });
+}

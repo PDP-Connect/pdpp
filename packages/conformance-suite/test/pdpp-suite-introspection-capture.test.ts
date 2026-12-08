@@ -325,3 +325,30 @@ test("a cache replay without a deciding resource response cannot pass the cache 
     }
   );
 });
+
+test("an answered introspection error counts before a repeated lookup", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    peer.fault("8.L2006c");
+    const facet = peer.introspection;
+    assert.ok(facet);
+    const probe = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.L2006b"));
+    assert.ok(probe);
+    const family = {
+      ...peer,
+      introspection: {
+        ...facet,
+        calls: () => {
+          const captured = facet.calls();
+          return captured.map((call, index) =>
+            call.inbound === captured[index + 1]?.inbound ? { ...call, status: 500 } : call
+          );
+        },
+      },
+    };
+    const results = await runFamilyAssertions(probe, { families: { resources: family } });
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2006b"))?.outcome, "fail");
+  } finally {
+    await peer.close();
+  }
+});

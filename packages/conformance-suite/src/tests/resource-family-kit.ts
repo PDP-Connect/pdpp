@@ -275,9 +275,14 @@ function coreResourceErrorCode(response: Pick<PdppResponse, "status" | "json">):
 }
 
 /** Judge a named Core error on a probe whose arrangement is already established. */
-export function matchesResourceError(response: PdppResponse, expected: string): boolean {
+export function matchesResourceError(response: PdppResponse, expected = coreResourceErrorCode(response)): boolean {
   const { message, request_id: requestId } = errorOf(response);
-  return coreResourceErrorCode(response) === expected && typeof message === "string" && typeof requestId === "string";
+  return (
+    expected !== undefined &&
+    coreResourceErrorCode(response) === expected &&
+    typeof message === "string" &&
+    typeof requestId === "string"
+  );
 }
 
 /** Admit only a decoded protocol refusal or an operation-specific decoded success. */
@@ -326,7 +331,7 @@ export function observeBlobDelivery(seen: Observation, reply: PdppResponse, know
           ["http:", "https:"].includes(resolved.protocol) &&
           directives?.includes("no-store") === true,
       },
-      "The blob response handed off delivery with Location and Cache-Control: no-store.",
+      "The blob response handed off delivery with Location and Cache-Control: no-store. Signing and expiry require separate evidence.",
       "The blob's 302 lacked an HTTP Location or Cache-Control: no-store."
     );
     return;

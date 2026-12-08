@@ -331,3 +331,17 @@ test("an advertised query base outside the configured origin needs an approved p
     }
   );
 });
+
+test("client metadata reflects the field set actually frozen into the grant", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-15a/"));
+  assert.ok(probe);
+  await behind({}, async (family) => {
+    const resources = {
+      ...family,
+      grant: (selection: Parameters<typeof family.grant>[0]) =>
+        family.grant(selection.map((row) => ({ ...row, fields: [...new Set([...row.fields, "body"])] }))),
+    };
+    const results = await runFamilyAssertions(probe, { families: { resources } });
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2110a"))?.outcome, "pass");
+  });
+});

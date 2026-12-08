@@ -29,7 +29,6 @@ import {
   object,
   observeBlobDelivery,
   observeLeg,
-  resourceDecision,
   worst,
 } from "./resource-family-kit.ts";
 
@@ -153,18 +152,12 @@ const invalidExcluded = defineCase(
       for (const { id, why } of entry.invalid) {
         // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
         const response = await read(id);
-        seen.expectDecision(
-          resourceDecision(
-            response,
-            () =>
-              response.status === 404 &&
-              errorOf(response).code === "not_found" &&
-              errorOf(response).type === "not_found_error",
-            "decoded refusal or served record for invalid time",
-            decodedRecordReply(response, id)
-          ),
+        seen.expectResponse(
+          response,
+          matchesResourceError(response, "not_found"),
           `The record with ${why} read as not found.`,
-          `The record with ${why} returned ${response.status}; it must not be readable.`
+          `The record with ${why} returned HTTP ${response.status} without a structured not_found error.`,
+          "A deciding detail reply under the constrained grant"
         );
       }
       const valid = await read(entry.valid);
@@ -361,18 +354,12 @@ const instanceHandles = defineCase(
       token,
       query: { instance_id: instances.absent },
     });
-    uncovered.expectDecision(
-      resourceDecision(
-        outside,
-        () =>
-          outside.status === 404 &&
-          errorOf(outside).code === "not_found" &&
-          errorOf(outside).type === "not_found_error",
-        "decoded refusal or served record for the uncovered instance",
-        decodedRecordReply(outside, records.shared)
-      ),
+    uncovered.expectResponse(
+      outside,
+      matchesResourceError(outside, "not_found"),
       "An instance the grant does not cover read as not found.",
-      "The uncovered instance did not produce the required not_found refusal."
+      "The uncovered instance did not produce the required not_found refusal.",
+      "A deciding reply for the uncovered fixture instance"
     );
 
     const ownerPages = await observeOwnerInstancePages(family);
@@ -956,23 +943,19 @@ const grantAndRequestedProjection = defineCase(
       .filter((row) => row.instance_id === instances.first)
       .map((row) => `${row.instance_id}/${row.id}`);
     seen.expect(true, "The broad and instance-restricted controls supplied comparable rows.", "", [both, first]);
-    seen.expectDecision(
-      resourceDecision(
-        projected,
-        () =>
-          projected.status === 200 &&
-          sameSet(idsOf(projected), expected) &&
-          dataOf(projected).every(
-            (row) =>
-              row.instance_id === instances.first &&
-              object(row.data).id === row.id &&
-              Object.keys(object(row.data)).every((key) => key === "id")
-          ),
-        "decoded client sparse list or structured refusal",
-        decodedListReply(projected)
-      ),
+    seen.expectResponse(
+      projected,
+      decodedListReply(projected) &&
+        sameSet(idsOf(projected), expected) &&
+        dataOf(projected).every(
+          (row) =>
+            row.instance_id === instances.first &&
+            object(row.data).id === row.id &&
+            Object.keys(object(row.data)).every((key) => key === "id")
+        ),
       "The same granted instance was served and the sparse request withheld the granted title.",
-      "The sparse client list did not apply both the grant's instance restriction and the explicit fieldset."
+      "The sparse client list did not apply both the grant's instance restriction and the explicit fieldset.",
+      "A deciding sparse list after the broad and narrowed controls"
     );
     return seen.outcome();
   }

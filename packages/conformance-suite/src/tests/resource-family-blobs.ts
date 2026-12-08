@@ -190,7 +190,7 @@ const blobReadable = defineCase(
     typed.adopt(served, fetched);
     const essence = mediaType(fetched.headers.get("content-type"));
     if (fetched.status === 302) {
-      typed.unresolved("a direct blob representation carrying Content-Type");
+      typed.unresolved("a direct blob representation carrying Content-Type (the fetch used a redirect)");
     } else if (fetched.status === 200 && essence !== undefined && !REGISTERED_FIXTURE_MEDIA.has(essence)) {
       typed.unresolved("independent IANA registration evidence for the returned blob media type");
     } else {
@@ -205,13 +205,17 @@ const blobReadable = defineCase(
     const cached = new Observation("Cache-Control of the blob fetch", true);
     cached.adopt(served, fetched);
     const directives = cacheDirectives(fetched.headers.get("cache-control"));
-    cached.expectResponse(
-      fetched,
-      fetched.status === 200 && directives.includes("private") && directives.includes("no-store"),
-      "The blob fetch carried Cache-Control: private, no-store.",
-      `The blob fetch carried Cache-Control ${JSON.stringify(fetched.headers.get("cache-control") ?? null)}, not private, no-store.`,
-      "A direct blob representation carrying Cache-Control"
-    );
+    if (fetched.status === 302) {
+      cached.unresolved("a direct blob representation carrying Cache-Control (the fetch used a redirect)");
+    } else {
+      cached.expectResponse(
+        fetched,
+        fetched.status === 200 && directives.includes("private") && directives.includes("no-store"),
+        "The blob fetch carried Cache-Control: private, no-store.",
+        `The blob fetch carried Cache-Control ${JSON.stringify(fetched.headers.get("cache-control") ?? null)}, not private, no-store.`,
+        "A direct blob representation carrying Cache-Control"
+      );
+    }
     const headSeen = new Observation("HEAD of the blob with the token", true);
     const head = await headSeen.raw(family, url, { token: full.token, method: "HEAD" });
     if (head.status === 302) {
@@ -222,9 +226,12 @@ const blobReadable = defineCase(
       const sizeMatches = length === null || known === undefined || length === String(known.length);
       headSeen.expectResponse(
         head,
-        head.status === 200 && head.body.length === 0 && sizeMatches,
+        head.status === 200 &&
+          head.body.length === 0 &&
+          sizeMatches &&
+          mediaType(head.headers.get("content-type")) !== undefined,
         "HEAD returned no body and any reported size matched the fixture blob.",
-        `HEAD returned HTTP ${head.status} with an unexpected body or blob size.`,
+        `HEAD returned HTTP ${head.status} with an unexpected body, blob size or media type.`,
         "A protocol decision for the HEAD reply"
       );
     }

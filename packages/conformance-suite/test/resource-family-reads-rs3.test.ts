@@ -8,7 +8,15 @@ import { test } from "node:test";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
 import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
-import { behind, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
+import {
+  behind,
+  byId,
+  completeFixtureDeleteRefusal,
+  json,
+  parsed,
+  rowsOf,
+  sinceOf,
+} from "./fixtures/resource-front.ts";
 
 const INSTANCE_PARAM = /instance_id=[^"&]+/u;
 const RECORDS = /\/streams\/[^/]+\/records$/u;
@@ -33,13 +41,21 @@ test("a blob endpoint may deliver a 302 with Location and no-store", async () =>
               headers: { location: "/fixture-signed-blob", "cache-control": "no-store" },
               body: "",
             }
-          : answer,
+          : completeFixtureDeleteRefusal({ method }, answer),
     },
     async (family) => {
       for (const id of ["RS-1", "RS-23e", "RS-18a"]) {
         // biome-ignore lint/performance/noAwaitInLoops: the blob authorization case deletes its fixture record.
         const results = await runFamilyAssertions(byId(id), { families: { resources: family } });
         assert.equal(results.find(({ caseId }) => caseId.startsWith(`${id}/`))?.outcome, "pass", id);
+        if (id === "RS-18a") {
+          for (const record of ["8.L2367a", "8.L2369a"]) {
+            const direct = results.find(({ caseId }) => caseId.endsWith(`@${record}`));
+            assert.equal(direct?.outcome, "not-verified", record);
+            assert.ok(direct.missingInput.includes("redirect"), record);
+          }
+          assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2380a"))?.outcome, "pass");
+        }
       }
     }
   );
@@ -485,5 +501,23 @@ test("a time-constrained grant cannot fetch a blob after its only referencing re
           : answer,
     }),
     "fail"
+  );
+});
+
+test("a direct HEAD for a known blob must identify the representation's media type", async () => {
+  await behind(
+    {
+      edit: ({ url, method }, answer) => {
+        if (method !== "HEAD" || !BLOB.test(url.pathname) || answer.status !== 200) {
+          return answer;
+        }
+        const { "content-type": _omitted, ...headers } = answer.headers;
+        return { ...answer, headers };
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-18a"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2380a"))?.outcome, "fail");
+    }
   );
 });

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
-import { behind, byId } from "./fixtures/resource-front.ts";
+import { behind, byId, completeFixtureDeleteRefusal } from "./fixtures/resource-front.ts";
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const LIST_ROUTE = /\/streams\/[^/]+\/records$/u;
@@ -31,11 +31,13 @@ test("an unavailable resource list cannot supply the URL of a fixture blob", asy
   let blobRequests = 0;
   await behind(
     {
-      edit: ({ url }, answer) => {
+      edit: ({ method, url }, answer) => {
         if (BLOB_ROUTE.test(url.pathname)) {
           blobRequests += 1;
         }
-        return LIST_ROUTE.test(url.pathname) ? { ...answer, status: 503 } : answer;
+        return LIST_ROUTE.test(url.pathname)
+          ? { ...answer, status: 503 }
+          : completeFixtureDeleteRefusal({ method }, answer);
       },
     },
     async (resources) => {
@@ -49,8 +51,10 @@ test("an unavailable resource list cannot supply the URL of a fixture blob", asy
 test("an unavailable blob reply does not decide whether the server delivered the known bytes", async () => {
   await behind(
     {
-      edit: ({ url }, answer) =>
-        BLOB_ROUTE.test(url.pathname) ? { ...answer, status: 503, body: "not the fixture blob" } : answer,
+      edit: ({ method, url }, answer) =>
+        BLOB_ROUTE.test(url.pathname)
+          ? { ...answer, status: 503, body: "not the fixture blob" }
+          : completeFixtureDeleteRefusal({ method }, answer),
     },
     async (resources) => {
       const result = await runFamilyCase(byId("RS-1"), { families: { resources } });
