@@ -165,7 +165,17 @@ for (const fault of LEGACY_RESOURCE_FAULTS) {
     // These faults prevent the new case from obtaining a usable terminal checkpoint.
     const syncCheckpointMissing = fault === "RS-21a" || fault === "4.4-14";
     const expectedSync = syncCheckpointMissing ? SYNC_INSERT_MISSING : [];
-    const expected = fault === "RS-6" ? RS6_MISSING : expectedSync;
+    const missingIdentity = [
+      [
+        "8.L2052a/metadata-publishes-consent-resource-name",
+        "Decoded RFC 9728 metadata identifying the tested resource",
+      ],
+    ] as const;
+    const expected = [
+      ...(fault === "RS-6" ? RS6_MISSING : []),
+      ...(fault === "8.L2038a" ? missingIdentity : []),
+      ...expectedSync,
+    ];
     assert.deepEqual(
       unverified.map(([caseId]) => caseId),
       expected.map(([caseId]) => caseId)

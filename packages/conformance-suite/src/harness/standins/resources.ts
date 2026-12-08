@@ -232,6 +232,7 @@ export async function startResourceStandIn(
         {
           ...object(JSON.parse(body.toString("utf8"))),
           authorization_servers: [peer.url],
+          resource_name: "Fixture records",
           pdpp_token_kinds_supported: ["owner", "client"],
           pdpp_self_export_supported: true,
         },

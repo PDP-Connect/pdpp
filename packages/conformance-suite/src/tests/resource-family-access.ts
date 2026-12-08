@@ -26,6 +26,7 @@ import {
   rows,
 } from "./resource-family-kit.ts";
 
+const CONTROL_CHARACTER = /\p{Cc}/u;
 const BEARER_WORD = /\bBearer\b/iu;
 async function observeBlobFetch(
   family: ResourcesFamily,
@@ -1248,6 +1249,25 @@ const streamCountScopes = defineCase("stream-list-counts-match-token-scope", ["8
   return seen.outcome();
 });
 
+// Core 2052: RFC 9728 resource_name supplies a consent surface's human-readable label.
+const consentResourceName = defineCase("metadata-publishes-consent-resource-name", ["8.L2052a"], async (family) => {
+  const seen = new Observation("The consent-facing resource name in RFC 9728 metadata", true);
+  const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
+  const body = object(metadata.json);
+  if (metadata.status !== 200 || body.resource !== family.resource) {
+    return seen.unobservable("Decoded RFC 9728 metadata identifying the tested resource");
+  }
+  const name = body.resource_name;
+  const hasName = typeof name === "string" && name.trim().length > 0 && !CONTROL_CHARACTER.test(name);
+  seen.expect(
+    hasName,
+    "The resource metadata supplied a nonblank consent-facing name.",
+    "The resource metadata lacked a usable resource_name string.",
+    [metadata]
+  );
+  return seen.outcome();
+});
+
 export const ACCESS_CASES: readonly FamilyCase<"resources">[] = [
   syntaxFirst,
   grantBeforeFields,
@@ -1269,4 +1289,5 @@ export const ACCESS_CASES: readonly FamilyCase<"resources">[] = [
   protectedMetadata,
   metadataMembers,
   metadataTruth,
+  consentResourceName,
 ];

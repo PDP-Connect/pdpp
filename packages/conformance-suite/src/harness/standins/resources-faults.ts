@@ -580,6 +580,15 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
       ? withJson(reply, { ...parsed(reply), pdpp_self_export_supported: false })
       : undefined,
 
+  // Only the consent-facing name is missing; all required metadata is still served.
+  "8.L2052a": ({ exchange, reply }) => {
+    if (!exchange.path.startsWith(METADATA_PATH) || exchange.method !== "GET" || reply.status !== 200) {
+      return;
+    }
+    const { resource_name: _name, ...rest } = parsed(reply);
+    return withJson(reply, rest);
+  },
+
   // The metadata omits authorization_servers although the issuer set is enumerable.
   "8.L2054a": ({ exchange, reply }) => {
     if (!exchange.path.startsWith(METADATA_PATH) || reply.status !== 200) {
