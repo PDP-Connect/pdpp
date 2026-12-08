@@ -5,8 +5,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { GrantRequest, SourceDeclarationSubmission } from "../src/harness/adapter.ts";
 import { PreconditionFailed, redactCredentials } from "../src/harness/adapter.ts";
+import { runSuite } from "../src/suite.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import type { ReferenceAsConfig } from "../src/targets/reference-as-adapter.ts";
 import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
+import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 
 const config: ReferenceAsConfig = {
   asUrl: "https://as.example",
@@ -450,6 +453,84 @@ test("the grant carries the observed approval exchange for the client-claims ver
         request: { method: "POST", url: "https://as.example/consent/approve", headerNames: ["content-type", "accept"] },
         status: 201,
       });
+    }
+  );
+});
+
+test("the token grant verdict compares the same OAuth result and introspected bearer", async () => {
+  const fixture = new ReferenceTargetAdapter();
+  const expected = await (async () => {
+    try {
+      const {
+        streams: [seeded],
+      } = await fixture.setup();
+      assert.ok(seeded);
+      return await fixture.issueGrant({ streams: [{ name: seeded.name, fields: seeded.fields }] });
+    } finally {
+      await fixture.teardown();
+    }
+  })();
+  assert.ok(expected);
+  const testCase = AUTHORIZATION_SERVER_CASES.find(({ caseId }) =>
+    caseId.endsWith("/token-response-carries-granted-authorization-details")
+  );
+  assert.ok(testCase);
+  const tokenBody: Record<string, unknown> = {
+    ...(expected.tokenResponseBody as Record<string, unknown>),
+    access_token: "fixture-oauth-bearer",
+  };
+  await withFetch(
+    ({ url, init }) => {
+      if (url.endsWith("/oauth/register")) {
+        return Response.json({ client_id: "fixture-client" }, { status: 201 });
+      }
+      if (url.endsWith("/oauth/par")) {
+        return Response.json({ request_uri: "urn:direct-approval" }, { status: 201 });
+      }
+      if (url.includes("/oauth/authorize?")) {
+        return parRedirect();
+      }
+      if (url.endsWith("/consent/review")) {
+        return Response.json({
+          approval_review: {
+            version: "reference.approval-review.v1",
+            client: { client_id: "fixture-client" },
+            subject: { id: "fixture-subject" },
+            resolved_streams: [{ name: "items" }],
+          },
+          approval_review_revision: "fixture-review",
+        });
+      }
+      if (url.endsWith("/consent/approve")) {
+        const { request_uri } = JSON.parse(String(init?.body));
+        return request_uri === "urn:direct-approval"
+          ? Response.json({
+              grant_id: "fixture-other-grant",
+              token: "fixture-other-bearer",
+              grant: { streams: [{ name: "items", fields: ["id"] }] },
+            })
+          : Response.redirect("https://as.example/callback?code=fixture-code", 302);
+      }
+      if (url.endsWith("/oauth/token")) {
+        return Response.json(tokenBody);
+      }
+      if (url.endsWith("/.well-known/oauth-authorization-server")) {
+        return Response.json({ introspection_endpoint: "https://as.example/introspect" });
+      }
+      if (url.endsWith("/introspect")) {
+        assert.equal(new URLSearchParams(String(init?.body)).get("token"), tokenBody.access_token);
+        return Response.json({ active: true, authorization_details: tokenBody.authorization_details });
+      }
+      return Response.json({}, { status: 404 });
+    },
+    async () => {
+      const adapter = new ReferenceAsAdapter(config);
+      const report = await runSuite(adapter, [testCase]);
+      const verdict = report.requirements
+        .flatMap(({ cases }) => cases)
+        .find(({ caseId }) => caseId === testCase.caseId);
+      assert.equal(verdict?.outcome, "pass", verdict?.detail ?? "No token-grant verdict");
+      assert.ok(verdict.evidence?.some((exchange) => exchange.request.url.endsWith("/oauth/token")));
     }
   );
 });

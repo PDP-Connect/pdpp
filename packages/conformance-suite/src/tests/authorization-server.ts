@@ -20,7 +20,7 @@
 // only on a role manifest or verified metadata; a false flag alone leaves it Not verified.
 
 import { isDeepStrictEqual } from "node:util";
-import type { TargetAdapter } from "../harness/adapter.ts";
+import type { GrantRequest, TargetAdapter } from "../harness/adapter.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
@@ -275,6 +275,12 @@ const observeRevokedIntrospection = shareObservation(async ({ adapter, streams }
   }
   return { body, evidence: evidenceOf(before).concat(evidenceOf(after)) };
 });
+
+function issueTokenGrant(adapter: TargetAdapter, selection: GrantRequest) {
+  return adapter.issueGrantByAuthorizationCode
+    ? adapter.issueGrantByAuthorizationCode(selection)
+    : adapter.issueGrant(selection);
+}
 
 export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
   // ---------------------------------------------------------------- AS-9 ---
@@ -816,7 +822,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       if (!stream) {
         return unverified("The adapter seeded no streams.");
       }
-      const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
+      const grant = await issueTokenGrant(adapter, { streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
         return unverified("The target issued no grant, so there is no token response to inspect.");
       }
@@ -830,8 +836,9 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       // Case-insensitive on the VALUE too: RFC 9111 directives are
       // case-insensitive, and a server sending `No-Store` is conforming. The
       // suite must not report a spelling preference as a spec violation.
-      const cacheControl = headers["cache-control"] ?? "";
-      const pragma = headers.pragma ?? "";
+      const headerEntries = new Map(Object.entries(headers));
+      const cacheControl = headerEntries.get("cache-control") ?? "";
+      const pragma = headerEntries.get("pragma") ?? "";
       const noStore = cacheControl.toLowerCase().includes("no-store");
       const noCache = pragma.toLowerCase().includes("no-cache");
       // Only record the facts this check asserts. Token endpoint headers may
@@ -843,7 +850,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
           ? {
               request: grant.tokenRequest,
               status: grant.tokenResponseStatus,
-              headers: Object.entries(headers).filter(([name]) => name === "cache-control" || name === "pragma"),
+              headers: [...headerEntries].filter(([name]) => name === "cache-control" || name === "pragma"),
               body: {
                 cacheControlPresent: cacheControl !== "",
                 pragmaPresent: pragma !== "",
@@ -885,7 +892,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       if (!stream) {
         return unverified("The adapter seeded no streams.");
       }
-      const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
+      const grant = await issueTokenGrant(adapter, { streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
         return unverified("The target issued no grant, so there is no token response to inspect.");
       }
