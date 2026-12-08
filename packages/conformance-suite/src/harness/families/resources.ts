@@ -299,6 +299,7 @@ export const OWNER_QUERY_FAULTS = [
   "8.L2257a",
   "8.L2259b",
   "8.L2259c",
+  "8.L2415a",
   "RS-22d",
 ] as const;
 

@@ -33,6 +33,7 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "8.L2222b": ["8.L2223d"],
   "8.L2235a": ["8.L2257a"],
   "8.L2241b": ["RS-22d"],
+  "8.L2243a": ["8.L2415a"],
   "RS-22d": ["8.L2241b"],
 };
 
@@ -46,10 +47,10 @@ async function run(testCase: FamilyCase<"resources">, fault?: ResourceFault) {
   }
 }
 
-test("the clean stand-in passes all 17 owner-query records registered in the resource-server plan", async () => {
+test("the clean stand-in passes all 18 owner-query records registered in the resource-server plan", async () => {
   const plan = buildAssessmentPlan({ roles: ["resource-server"] });
   const records = OWNER_QUERY_CASES.flatMap(({ requirements }) => requirements.map(({ id }) => id));
-  assert.equal(new Set(records).size, 17);
+  assert.equal(new Set(records).size, 18);
   for (const id of records) {
     const entry = plan.entries.find(({ record }) => record.id === id);
     assert.ok(entry);

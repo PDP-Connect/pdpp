@@ -286,6 +286,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "8.L2241a": () => undefined,
   "8.L2241b": () => undefined,
   "8.L2243a": () => undefined,
+  "8.L2415a": () => undefined,
   "8.L2243b": () => undefined,
   "8.L2243c": () => undefined,
   "8.L2245a": () => undefined,
