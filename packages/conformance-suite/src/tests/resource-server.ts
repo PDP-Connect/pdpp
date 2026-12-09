@@ -240,11 +240,15 @@ function verifyDirectBlobHeaders(
   }
 
   const contentLength = headers.get("content-length");
-  // Content-Length counts the coded bytes; the observed body is already decoded, so a content-coded response is not comparable.
-  const coding = (headers.get("content-encoding") ?? "").trim().toLowerCase();
-  if (contentLength !== null && (coding === "" || coding === "identity")) {
+  if (contentLength !== null) {
     const declared = Number(contentLength);
-    if (!(DIGITS_ONLY.test(contentLength) && Number.isSafeInteger(declared)) || declared !== body.length) {
+    if (!(DIGITS_ONLY.test(contentLength) && Number.isSafeInteger(declared))) {
+      return fail(`Content-Length "${contentLength}" is not a valid byte count.`, [evidence]);
+    }
+    // Content-Length counts the coded bytes; the observed body is already decoded, so only an identity-coded
+    // response can be compared with it.
+    const coding = (headers.get("content-encoding") ?? "").trim().toLowerCase();
+    if ((coding === "" || coding === "identity") && declared !== body.length) {
       return fail(`Content-Length declared ${contentLength} bytes but the response body was ${body.length} bytes.`, [
         evidence,
       ]);

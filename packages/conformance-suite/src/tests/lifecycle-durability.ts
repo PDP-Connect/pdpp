@@ -592,6 +592,11 @@ const reportsAfterRevocation = lifecycleCase(
   }
 );
 
+/** A revocation answer, or an introspection answer, that is present and contradicts Core; a missing one is no breach. */
+const revocationBreach = (status: unknown, introspected: unknown): boolean =>
+  (isPresent(status) && status !== 200) || (isPresent(introspected) && object(introspected).active !== false);
+const isPresent = (value: unknown): boolean => value !== null && value !== undefined;
+
 const tokenRevocation = (credential: "family-refresh" | "family-access" | "standalone-access") => {
   const needsFamily = credential !== "standalone-access";
   const grantState = credential === "family-access" ? "active" : "revoked";
@@ -638,15 +643,12 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
       const { value: introspected, exchanges: introspection } = await recorded(fixture, async () =>
         fixture.introspect?.(grant.accessToken)
       );
-      if (status === null || status === undefined || introspected === null || introspected === undefined) {
-        return inconclusive("Revocation or introspection was interrupted before a result was observed.");
-      }
-      if (
-        status !== 200 ||
-        object(introspected).active !== false ||
-        !matches(response, grantState, "permitted", endedAt)
-      ) {
+      // A captured answer that contradicts Core decides the case whatever else is missing; only a pass needs every leg.
+      if (revocationBreach(status, introspected) || !matches(response, grantState, "permitted", endedAt)) {
         return fail("Token revocation did not preserve exactly the grant state and disposition allowed by Core.");
+      }
+      if (!(isPresent(status) && isPresent(introspected))) {
+        return inconclusive("Revocation or introspection was interrupted before a result was observed.");
       }
       return pass([...revocation, stateResponse.evidence, ...introspection]);
     }
@@ -1390,9 +1392,7 @@ const queryAdmission = lifecycleCase(
         return fail("The AS rejected the first lifecycle query in a fresh retry interval.");
       }
       const additional = await query(grant);
-      // Core 1739: an excess query may be answered, rate-limited (429) or, when ordered state is unavailable, 503 with Retry-After.
-      const unavailable = additional.status === 503 && Boolean(additional.headers.get("retry-after"));
-      if (additional.status !== 429 && !unavailable && !matches(entry(additional, grant), "active", "permitted")) {
+      if (additional.status !== 429 && !matches(entry(additional, grant), "active", "permitted")) {
         return fail("An excess same-interval query returned neither an answer nor a rate-limit response.");
       }
       // biome-ignore-end lint/performance/noAwaitInLoops: Probe each retry interval using the same credential.
@@ -1456,10 +1456,14 @@ const decommissionStages = lifecycleCase(
     if (
       ids.some((id, index) => {
         const stage = stages[index];
-        const row = owner.grants.find((item) => item.grantId === id);
+        // Every row the owner review gives for a seeded grant is judged, so a conflicting second row cannot hide
+        // behind the first. Rows for other grants are not counted (Core sets no total).
+        const rows = owner.grants.filter((item) => item.grantId === id);
         // Core 1574: warn for each delete no client has received; no duty either way for other stages.
         const mustWarn = stage === "recorded" || stage === "sent";
-        return row?.stage !== stage || (mustWarn && !row?.deliveryWarning?.trim());
+        return (
+          rows.length === 0 || rows.some((row) => row.stage !== stage || (mustWarn && !row.deliveryWarning?.trim()))
+        );
       })
     ) {
       return fail("Decommission did not distinguish all four stages and every unreceived delete.");

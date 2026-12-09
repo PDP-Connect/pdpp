@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { fail, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
@@ -70,9 +70,6 @@ const retainedUntilValidation = lifecycleCase(
         { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil },
         token
       );
-      if (refused.status === 429 || refused.status === 503) {
-        return inconclusive("Core 1739 permits throttling; the submission was not decided.");
-      }
       if (refused.status !== 400 || object(refused.json).error !== "invalid_request") {
         return fail("An invalid retained_until did not receive HTTP 400 invalid_request.");
       }
@@ -82,9 +79,6 @@ const retainedUntilValidation = lifecycleCase(
       { ...fields, reported_at: iso(reportedAt + HOUR), retained_until: END_DATE },
       token
     );
-    if (future.status === 429 || future.status === 503) {
-      return inconclusive("Core 1739 permits throttling; the submission was not decided.");
-    }
     if (future.status !== 400 || object(future.json).error !== "invalid_request") {
       return fail("A retained report cannot name a future reported_at.");
     }
@@ -95,9 +89,6 @@ const retainedUntilValidation = lifecycleCase(
         { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil },
         token
       );
-      if (accepted.status === 429 || accepted.status === 503) {
-        return inconclusive("Core 1739 permits throttling; the submission was not decided.");
-      }
       if (!matches(entry(accepted, grant), "revoked", "erase", T0)) {
         return fail("A valid legal-retention end was refused or lost the effective instruction.");
       }

@@ -56,6 +56,7 @@ export type LifecycleDefect =
   | "narrow-in-place"
   | "transfer-token-binds-to-claimed-recipient"
   | "rate-limit-too-long"
+  | "excess-query-unavailable"
   | "one-disposition-overrides-other"
   | "ignore-authenticated-family-delete"
   | "stamp-unreported-family-receipt"
@@ -667,6 +668,16 @@ export function createLifecycleDeployment(
             return;
           }
           queryTimes.set(id, now);
+        }
+        if (!(report || disposition) && defect === "excess-query-unavailable") {
+          // The first query of each hour is answered; any further one gets 503 with Retry-After and no statement that
+          // ordered state is unavailable, so the answer carries no evidence for the Core 1739 exception.
+          const interval = Math.floor(now / HOUR);
+          if (queryTimes.get(id) === interval) {
+            answer(503, { error: "temporarily_unavailable" }, { "Retry-After": "3600" });
+            return;
+          }
+          queryTimes.set(id, interval);
         }
         if ((report || disposition) && !(recoveryScope || active(token))) {
           grantEntry({ error: "current_authentication_required" });
