@@ -597,10 +597,43 @@ const reportsAfterRevocation = lifecycleCase(
 // transport (isNonDecision) is no answer, and an introspection body without a boolean `active` is no answer.
 const revocationDecided = (status: unknown): status is number =>
   typeof status === "number" && status < 500 && !isNonDecision(status);
-const introspectionDecided = (introspected: unknown): boolean => typeof object(introspected).active === "boolean";
-const revocationBreach = (status: unknown, introspected: unknown): boolean =>
+/**
+ * An introspection leg is a decision only when its body carries a boolean `active` AND the request it came from is on
+ * record with an answered status: a 200 to a POST. A body-shaped reply with no request-bound capture (or a refusal
+ * status) is not proof the product answered this request.
+ */
+const introspectionDecided = (introspected: unknown, exchanges: readonly Evidence[]): boolean =>
+  typeof object(introspected).active === "boolean" &&
+  exchanges.some((exchange) => exchange.request.method === "POST" && exchange.response.status === 200);
+const revocationBreach = (status: unknown, introspected: unknown, exchanges: readonly Evidence[]): boolean =>
   (revocationDecided(status) && status !== 200) ||
-  (introspectionDecided(introspected) && object(introspected).active !== false);
+  (introspectionDecided(introspected, exchanges) && object(introspected).active !== false);
+
+/**
+ * Once the revocation itself was decided, every decided leg is checked for a contradiction before any leg's
+ * non-decision ends the case; only then does a non-decision leave the verdict unproven. No verdict means all legs hold.
+ */
+function revocationLegsVerdict(legs: {
+  readonly introspected: unknown;
+  readonly introspection: readonly Evidence[];
+  readonly stateMatches: boolean;
+  readonly stateResponse: { readonly status: number };
+  readonly status: number;
+}): CaseVerdict | undefined {
+  const stateDecided = !isNonDecision(legs.stateResponse.status);
+  if (revocationBreach(legs.status, legs.introspected, legs.introspection) || (stateDecided && !legs.stateMatches)) {
+    return fail("Token revocation did not preserve exactly the grant state and disposition allowed by Core.");
+  }
+  if (!stateDecided) {
+    return inconclusive(
+      `The post-revocation lifecycle query returned non-decision status ${legs.stateResponse.status}.`
+    );
+  }
+  if (!introspectionDecided(legs.introspected, legs.introspection)) {
+    return inconclusive("Introspection was not a decided, request-bound answer, so no result was observed.");
+  }
+  return undefined;
+}
 
 const tokenRevocation = (credential: "family-refresh" | "family-access" | "standalone-access") => {
   const needsFamily = credential !== "standalone-access";
@@ -656,16 +689,15 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
       if (!revocationDecided(status)) {
         return inconclusive("The revocation request was not decided by the product, so nothing later is attributable.");
       }
-      if (isNonDecision(stateResponse.status)) {
-        return inconclusive(
-          `The post-revocation lifecycle query returned non-decision status ${stateResponse.status}.`
-        );
-      }
-      if (revocationBreach(status, introspected) || !matches(response, grantState, "permitted", endedAt)) {
-        return fail("Token revocation did not preserve exactly the grant state and disposition allowed by Core.");
-      }
-      if (!introspectionDecided(introspected)) {
-        return inconclusive("Introspection was interrupted before a result was observed.");
+      const verdict = revocationLegsVerdict({
+        stateResponse,
+        stateMatches: matches(response, grantState, "permitted", endedAt),
+        status,
+        introspected,
+        introspection,
+      });
+      if (verdict) {
+        return verdict;
       }
       return pass([...revocation, stateResponse.evidence, ...introspection]);
     }
