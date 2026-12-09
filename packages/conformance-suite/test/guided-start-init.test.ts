@@ -116,9 +116,18 @@ test("resource setup retains mandatory controls when the same catalog contains a
   assert.ok(!removed(result.stdout, "signed-blob-redirect").includes("RS-18a"));
   assert.ok(!removed(result.stdout, "provider-actions").includes("8.2-1"));
   assert.ok(!removed(result.stdout, "provider-actions").includes("8.2-2"));
-  assert.deepEqual(removed(result.stdout, "multi-instance"), []);
+  // A No on several instances per stream removes the four checks that only apply to such a product (W2 lane,
+  // test/multi-instance-conditions-1209.test.ts); nothing mandatory goes with them.
+  assert.deepEqual([...removed(result.stdout, "multi-instance")].sort(), ["7-1398-7", "8.13-2", "8.13-3", "8.L2336d"]);
   assert.deepEqual(removed(result.stdout, "multi-resource"), []);
-  for (const item of ["separated-topology", "freshness", "signed-blob-redirect", "provider-actions", "expansions"]) {
+  for (const item of [
+    "separated-topology",
+    "freshness",
+    "signed-blob-redirect",
+    "provider-actions",
+    "expansions",
+    "multi-instance",
+  ]) {
     for (const id of removed(result.stdout, item)) {
       const record = CORE_RECORDS.find((entry) => entry.id === id);
       assert.ok(record, id);

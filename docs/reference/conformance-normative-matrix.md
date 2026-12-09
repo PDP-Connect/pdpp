@@ -495,7 +495,7 @@ Resolves each request as Request resolution defines before final approval. Treat
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `6.13-1` | 1244 | MUST | black-box-http | `AS-4/wildcard-fields-expanded-before-issuance`<br>`AS-4/wildcard-stream-name-expanded-before-issuance` | authorization-server · statement. The order in which the AS expands presets and applies owner choices is internal; the AS must state its operation order.<br>The cases observe explicit field and stream wildcard expansion in review. Preset expansion, instance and resource resolution and the timing of owner choices are unobserved. | [owner-ceiling-and-choices](#owner-ceiling-and-choices) |
+| `6.13-1` | 1244 | MUST | black-box-http | `AS-4/wildcard-fields-expanded-before-issuance`<br>`AS-4/wildcard-stream-name-expanded-before-issuance`<br>`6.13-1/authorization-family-retained-selection-expansion-at-review` | authorization-server · statement. The order in which the AS expands presets and applies owner choices is internal; the AS must state its operation order.<br>Review observes preset, view and wildcard expansion before taking a choice in the exercised paths. The internal order and instance and resource resolution remain unobserved. | [retained-selection-expansion-at-review](#retained-selection-expansion-at-review) |
 | `6.13-2` | 1244 | MUST | black-box-http | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | authorization-server · sample. Preset, view and representative outcomes are other instances of the same explicit-constraint rule.<br>Exercises explicit stream, temporal, purpose and retention constraints for a normal synthetic client. Preset, view, representative, and processing-permission outcomes are separate variants. | [owner-ceiling-and-choices](#owner-ceiling-and-choices) |
 | `6.13-3` | 1244 | MUST | black-box-http | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | authorization-server · sample. Other request variants are other instances of the same identity-preservation rule.<br>Exercises explicit stream, temporal, purpose and retention constraints for a normal synthetic client. Preset, view, representative, and processing-permission outcomes are separate variants. | [owner-ceiling-and-choices](#owner-ceiling-and-choices) |
 | `6.14-1` | 1248 | MUST | black-box-http | `AS-53/minimum-validates-field-members-and-ceiling`<br>`AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | authorization-server · statement. The operation order of ceiling, narrowing and minimum checks is internal; the AS must state its order.<br>Tests the effective ceiling before and after narrowing. Review the operation order showing expansion and floor inclusion before choices and minimum checks. | [owner-ceiling-and-choices](#owner-ceiling-and-choices) |
@@ -3250,6 +3250,20 @@ own evidence record and leaves the automated result unchanged.
 
 - [`6.12-30` (line 1236)](../../packages/conformance-suite/spec/spec-core.md#authorization-privacy) — authorization-server
 
+### retained-selection-expansion-at-review
+
+**Method.** executable-coverage. **Profile scope.** Core 0.1.
+
+**Setup.** Resolve one preset and one view from the retained declaration. Submit each separately, and submit a field wildcard.
+
+**Controls.** Read authenticated owner review before applying any owner choices.
+
+**Observe.** Compare explicit streams and fields with the retained declaration, or keep a refusal attributable to its declared selection.
+
+**Applicability evidence.** Bind each request to the retained declaration read for the exact source and revision.
+
+- [`6.13-1` (line 1244)](../../packages/conformance-suite/spec/spec-core.md#request-resolution) — authorization-server
+
 ### owner-ceiling-and-choices
 
 **Method.** executable-coverage. **Profile scope.** Core 0.1.
@@ -3262,7 +3276,6 @@ own evidence record and leaves the automated result unchanged.
 
 **Applicability evidence.** Capture enabled selection features and the exact request, independent local limits and final choices.
 
-- [`6.13-1` (line 1244)](../../packages/conformance-suite/spec/spec-core.md#request-resolution) — authorization-server
 - [`6.13-2` (line 1244)](../../packages/conformance-suite/spec/spec-core.md#request-resolution) — authorization-server
 - [`6.13-3` (line 1244)](../../packages/conformance-suite/spec/spec-core.md#request-resolution) — authorization-server
 - [`6.14-1` (line 1248)](../../packages/conformance-suite/spec/spec-core.md#limits-and-owner-choices) — authorization-server
