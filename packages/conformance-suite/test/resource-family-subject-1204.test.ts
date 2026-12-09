@@ -128,3 +128,38 @@ test("a privacy refusal does not decide whether a single record uses the correct
     }
   );
 });
+
+test("the internal subject identifier in a different letter case is still a disclosure", async () => {
+  assert.ok(SUBJECT_CASE);
+  const edits: Array<(body: Record<string, unknown>) => unknown> = [
+    (body) => ({ ...body, meta: { alias: "SUBJECT-of-the-OWNER" } }),
+    (body) => ({ ...body, meta: { "Subject-Of-The-Owner": 1 } }),
+  ];
+  for (const edit of edits) {
+    // biome-ignore lint/performance/noAwaitInLoops: one front at a time
+    await behind(
+      {
+        edit: (exchange, answer) =>
+          RECORD_READ.test(exchange.url.pathname) && answer.status === 200
+            ? json(answer, edit(parsed(answer)))
+            : answer,
+      },
+      async (family) => {
+        const result = await runFamilyCase(SUBJECT_CASE, { families: { resources: family } });
+        assert.equal(result.outcome, "fail", JSON.stringify(result));
+      }
+    );
+  }
+  await behind(
+    {
+      edit: (exchange, answer) =>
+        RECORD_READ.test(exchange.url.pathname) && answer.status === 200
+          ? { ...answer, headers: { ...answer.headers, "x-trace": "Subject-Of-The-Owner" } }
+          : answer,
+    },
+    async (family) => {
+      const result = await runFamilyCase(SUBJECT_CASE, { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
