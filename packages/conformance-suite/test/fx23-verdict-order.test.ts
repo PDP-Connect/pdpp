@@ -23,7 +23,7 @@ test("Core duties that need separate observations have separate triggers", () =>
 test("dependency-history failure is decided before the fresh control", () => {
   const code = source("../src/tests/record-sync.ts");
   const invalidAcceptance = code.indexOf('expired.status !== 410 || errorBody(expired)?.code !== "cursor_expired"');
-  const controlUnavailable = code.indexOf("isNonDecision(control.status)", invalidAcceptance);
+  const controlUnavailable = code.indexOf("undecidedResume(control)", invalidAcceptance);
   assert.ok(invalidAcceptance >= 0 && controlUnavailable > invalidAcceptance);
 });
 
