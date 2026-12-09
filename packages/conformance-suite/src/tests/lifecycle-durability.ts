@@ -29,6 +29,7 @@ import {
   time,
 } from "./lifecycle-case.ts";
 import { refusedByStatus, tokenDecision } from "./lifecycle-issuance.ts";
+import { codedFailClosed, reestablishRestoredHistory } from "./lifecycle-reestablish.ts";
 
 const served = (status: number): boolean => status >= 200 && status < 300;
 
@@ -479,36 +480,74 @@ const restoreSafety = lifecycleCase(
     }
     await fixture.restoreMain(snapshot);
     await fixture.advanceTo(erasedAt + HOUR);
-    const restored = await query(grant);
-    const answer = entry(restored, grant);
-    const preserved =
-      matches(answer, "revoked", "erase", erasedAt) &&
-      ["instruction_id", "accepted_at", "effective_at", "stop_use_by"].every(
-        (field) => object(answer.erasure)[field] === object(authoritative.erasure)[field]
+    const exchangeRefresh = fixture.exchangeRefresh.bind(fixture);
+    const introspect = fixture.introspect.bind(fixture);
+    const { refreshToken } = grant;
+    const observeRestored = async () => {
+      const restored = await query(grant);
+      const answer = entry(restored, grant);
+      const preserved =
+        matches(answer, "revoked", "erase", erasedAt) &&
+        ["instruction_id", "accepted_at", "effective_at", "stop_use_by"].every(
+          (field) => object(answer.erasure)[field] === object(authoritative.erasure)[field]
+        );
+      const unavailable =
+        restored.status === 503 &&
+        object(restored.json).error === "temporarily_unavailable" &&
+        Boolean(restored.headers.get("retry-after"));
+      const { value: introspected, exchanges: introspectionExchange } = await recorded(fixture, async () =>
+        introspect(grant.accessToken)
       );
-    const unavailable =
-      restored.status === 503 &&
-      object(restored.json).error === "temporarily_unavailable" &&
-      Boolean(restored.headers.get("retry-after"));
-    const { value: introspected, exchanges: introspectionExchange } = await recorded(fixture, async () =>
-      fixture.introspect?.(grant.accessToken)
-    );
-    const introspection = object(introspected);
-    const exchange = await fixture.exchangeRefresh(grant.refreshToken);
-    const exchanged = tokenDecision(exchange.status, exchange.tokenResponseBody);
-    if (
-      !(preserved || unavailable) ||
-      introspection.active === true ||
-      exchange.accessToken !== undefined ||
-      exchange.refreshToken !== undefined ||
-      exchanged === "issued"
-    ) {
-      return fail("A declared restore let stale history authorize credentials or produced a stale lifecycle answer.");
+      const introspection = object(introspected);
+      const exchange = await exchangeRefresh(refreshToken);
+      const exchanged = tokenDecision(exchange.status, exchange.tokenResponseBody);
+      const evidence = [restored.evidence, ...introspectionExchange, ...refreshExchange(exchange)];
+      const revived =
+        !(preserved || unavailable) ||
+        introspection.active === true ||
+        exchange.accessToken !== undefined ||
+        exchange.refreshToken !== undefined ||
+        exchanged === "issued";
+      return { evidence, exchanged, introspection, preserved, restored, revived, unavailable };
+    };
+    const revivedText =
+      "A declared restore let stale history authorize credentials or produced a stale lifecycle answer.";
+    const before = await observeRestored();
+    if (before.revived) {
+      return fail(revivedText);
     }
-    return exchanged === "refused" &&
-      (introspection.active === false || introspection.error === "temporarily_unavailable")
-      ? pass([restored.evidence, ...introspectionExchange, ...refreshExchange(exchange)])
-      : inconclusive("The refresh refusal or the introspection result after the restore was not a decoded decision.");
+    if (
+      before.exchanged === "refused" &&
+      (before.introspection.active === false || before.introspection.error === "temporarily_unavailable")
+    ) {
+      return pass(before.evidence);
+    }
+    const failedClosed =
+      before.unavailable ||
+      codedFailClosed(before.restored.status, before.restored.json) ||
+      before.introspection.error === "temporarily_unavailable";
+    if (!failedClosed) {
+      return inconclusive(
+        "The refresh refusal or the introspection result after the restore was not a decoded decision.",
+        before.evidence
+      );
+    }
+    // A coded 503 before the owner re-establishes the history is kept as evidence and decides nothing. The decision
+    // is the product's answers once the owner's declared recovery has made the history current again.
+    const stopped = await reestablishRestoredHistory(fixture, [grant.grantId], before.evidence);
+    if (stopped) {
+      return stopped;
+    }
+    const after = await observeRestored();
+    if (after.revived) {
+      return fail(revivedText);
+    }
+    return after.preserved && after.exchanged === "refused" && after.introspection.active === false
+      ? pass(after.evidence)
+      : inconclusive(
+          "After the owner re-established the history, the instruction, the introspection or the refresh refusal was not a decoded decision.",
+          after.evidence
+        );
   }
 );
 

@@ -28,6 +28,7 @@ import {
   recorded,
   time,
 } from "./lifecycle-case.ts";
+import { reestablishRestoredHistory } from "./lifecycle-reestablish.ts";
 
 const subjectOf = (grant: { readonly issuedGrant?: unknown } | null): string | undefined => {
   const { id } = object(object(grant?.issuedGrant).subject);
@@ -180,7 +181,15 @@ const identifierAllocation = lifecycleCase(
       );
     }
     await fixture.restoreMain(snapshot);
-    const next = await fixture.issue({});
+    let next = await fixture.issue({});
+    if (!next) {
+      // A restored history that is not known to be current refuses new issuance until the owner re-establishes it.
+      const stopped = await reestablishRestoredHistory(fixture, [kept.grantId]);
+      if (stopped) {
+        return stopped;
+      }
+      next = await fixture.issue({});
+    }
     if (next && new Set([kept.grantId, lost.grantId]).has(next.grantId)) {
       return fail("An identifier exposed before the restore was allocated again afterwards.");
     }
