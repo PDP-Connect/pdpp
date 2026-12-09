@@ -35,9 +35,6 @@ test("a label or capture metadata alone does not prove the language of visible A
   assert.equal(observeConsentUiLocale(page(langOnly, "fr"), ["fr"], ["fr"]), "unobserved");
   assert.equal(observeConsentUiLocale(page(nested, "fr"), ["fr"], ["fr"]), "unobserved");
   assert.equal(observeConsentUiLocale(page(fakeAttribute, "fr"), ["fr"], ["fr"]), "unobserved");
-  assert.equal(
-    observeConsentUiLocale({ renderedHtml: "<main lang=fr></main>" }, ["fr"], ["fr"]),
-    "unobserved"
-  );
+  assert.equal(observeConsentUiLocale({ renderedHtml: "<main lang=fr></main>" }, ["fr"], ["fr"]), "unobserved");
   assert.equal(observeConsentUiLocale(page("<main lang=fr>For one use</main>", "en"), ["fr"], ["fr"]), "different");
 });

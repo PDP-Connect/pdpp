@@ -311,11 +311,12 @@ export async function assessFamiliesObserved(
 ): Promise<{ readonly assessment: AssessmentReport; readonly family: readonly FamilyCaseResults[] }> {
   // A supplied declaration puts the source-declaration records in scope, assessed against it.
   const artifacts = adapter.families?.sourceArtifacts ? (["source-declaration"] as const) : [];
-  const makePlan = (declarations: TargetDeclarations | undefined) => buildAssessmentPlan({
-    roles: [...roles, ...artifacts],
-    artifacts,
-    declarations,
-  });
+  const makePlan = (declarations: TargetDeclarations | undefined) =>
+    buildAssessmentPlan({
+      roles: [...roles, ...artifacts],
+      artifacts,
+      declarations,
+    });
   const plan = makePlan(adapter.declarations);
   const deselected = new Map(
     plan.cases.flatMap(({ caseId, requirement }) => {
@@ -355,11 +356,13 @@ export async function assessFamiliesObserved(
     ...(adapter.limits ?? []),
     ...Object.values(adapter.families ?? {}).flatMap((member) => member?.limits ?? []),
   ];
-  const multiCaseIds = new Set(plan.cases.filter(({ requirement }) => isMultiInstanceCondition(requirement)).map(({ caseId }) => caseId));
+  const multiCaseIds = new Set(
+    plan.cases.filter(({ requirement }) => isMultiInstanceCondition(requirement)).map(({ caseId }) => caseId)
+  );
   const decidedMultiCondition = results.some(
     ({ caseId, outcome }) => multiCaseIds.has(caseId) && (outcome === "pass" || outcome === "fail")
   );
-  const declarations = decidedMultiCondition
+  const effectiveDeclarations = decidedMultiCondition
     ? adapter.declarations
     : withMultiInstanceDeclaration(
         CORE_RECORDS,
@@ -376,7 +379,7 @@ export async function assessFamiliesObserved(
       limits: [...new Set(limits)],
     }),
     // Existing report folding preserves an observed Fail, Warning, Pass, or Not applicable.
-    plan: declarations === adapter.declarations ? plan : makePlan(declarations),
+    plan: effectiveDeclarations === adapter.declarations ? plan : makePlan(effectiveDeclarations),
     results,
   });
   return { assessment, family };
@@ -501,7 +504,8 @@ async function runWithWorksheets(
   context: Parameters<typeof runCases>[1]
 ) {
   const captured = answers === undefined ? undefined : await observeCapabilities(adapter);
-  const capabilityConsistency = answers === undefined ? undefined : capabilityConsistencyReport(answers, captured ?? {});
+  const capabilityConsistency =
+    answers === undefined ? undefined : capabilityConsistencyReport(answers, captured ?? {});
   const held = answers && legacyWorksheetHolds(planned, roles, answers);
   const ran = await runCases(held ? planned.filter(({ caseId }) => !held.has(caseId)) : planned, context);
   const holds = planned.flatMap((entry) => {

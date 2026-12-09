@@ -6,7 +6,8 @@ import type { AuthorizationReview } from "../harness/families/authorization.ts";
 type UiLocaleObservation = "matched" | "different" | "fallback" | "unobserved";
 
 const ROOT = /^\s*(?:<!doctype\s+html\s*>\s*)?<(?:html|main)(?=[\s>])(?<attributes>(?:"[^"]*"|'[^']*'|[^"'<>])*)>/iu;
-const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/gu;
+const ATTRIBUTE =
+  /(?<name>[^\s"'<>/=]+)(?:\s*=\s*(?:"(?<double>[^"]*)"|'(?<single>[^']*)'|(?<unquoted>[^\s"'=<>`]+)))?/gu;
 
 function languageTag(value: unknown): string | undefined {
   if (typeof value !== "string") {
@@ -15,7 +16,7 @@ function languageTag(value: unknown): string | undefined {
   try {
     return new Intl.Locale(value).toString().toLowerCase();
   } catch {
-    return;
+    return undefined;
   }
 }
 
@@ -23,13 +24,13 @@ function languageTag(value: unknown): string | undefined {
 function screenLanguage(html: string | undefined): string | undefined {
   const attributes = html === undefined ? undefined : ROOT.exec(html)?.groups?.attributes;
   if (attributes !== undefined) {
-    for (const [, name, doubleQuoted, singleQuoted, unquoted] of attributes.matchAll(ATTRIBUTE)) {
-      if (name?.toLowerCase() === "lang") {
-        return languageTag(doubleQuoted ?? singleQuoted ?? unquoted);
+    for (const { groups } of attributes.matchAll(ATTRIBUTE)) {
+      if (groups?.name?.toLowerCase() === "lang") {
+        return languageTag(groups.double ?? groups.single ?? groups.unquoted);
       }
     }
   }
-  return;
+  return undefined;
 }
 
 function lookup(preferences: readonly string[], supported: ReadonlySet<string>): string | undefined {
@@ -46,7 +47,7 @@ function lookup(preferences: readonly string[], supported: ReadonlySet<string>):
       }
     }
   }
-  return;
+  return undefined;
 }
 
 export function observeConsentUiLocale(

@@ -75,39 +75,54 @@ function scopedRead(path: string): ResourceRead["kind"] | undefined {
 
 function grantShowsMultipleInstances(body: unknown): boolean {
   const details = object(body)?.authorization_details;
-  return Array.isArray(details) && details.some((entry) => {
-    const detail = object(entry);
-    const streams = object(detail?.grant)?.streams;
-    return detail?.type === "https://pdpp.dev/data-access" && Array.isArray(streams) &&
-      streams.some((stream) => hasDistinctHandles(object(stream)?.instance_ids, (id) => id));
-  });
+  return (
+    Array.isArray(details) &&
+    details.some((entry) => {
+      const detail = object(entry);
+      const streams = object(detail?.grant)?.streams;
+      return (
+        detail?.type === "https://pdpp.dev/data-access" &&
+        Array.isArray(streams) &&
+        streams.some((stream) => hasDistinctHandles(object(stream)?.instance_ids, (id) => id))
+      );
+    })
+  );
 }
 
 /** Read existing captures only. Nothing from the capture is copied into an applicability declaration. */
 function existingExchangeShowsMultipleInstances(cases: readonly Pick<CaseResult, "evidence">[]): boolean {
-  return cases.some(({ evidence }) => evidence?.some(({ request, response }) => {
-    if (response.status !== 200 || typeof response.body !== "string") {
-      return false;
-    }
-    try {
-      const url = URL.parse(request.url, "https://capture.invalid");
-      const kind = request.method === "GET" && url ? scopedRead(url.pathname) : undefined;
-      if (kind) {
-        return readShowsMultipleInstances({ kind, status: response.status, body: JSON.parse(response.body) as unknown });
-      }
-      return request.method === "POST" && grantShowsMultipleInstances(JSON.parse(response.body) as unknown);
-    } catch {
-      // An unparseable or absent capture says nothing about applicability.
-      return false;
-    }
-  }) ?? false);
+  return cases.some(
+    ({ evidence }) =>
+      evidence?.some(({ request, response }) => {
+        if (response.status !== 200 || typeof response.body !== "string") {
+          return false;
+        }
+        try {
+          const url = URL.parse(request.url, "https://capture.invalid");
+          const kind = request.method === "GET" && url ? scopedRead(url.pathname) : undefined;
+          if (kind) {
+            return readShowsMultipleInstances({
+              kind,
+              status: response.status,
+              body: JSON.parse(response.body) as unknown,
+            });
+          }
+          return request.method === "POST" && grantShowsMultipleInstances(JSON.parse(response.body) as unknown);
+        } catch {
+          // An unparseable or absent capture says nothing about applicability.
+          return false;
+        }
+      }) ?? false
+  );
 }
 
 export function isMultiInstanceCondition(record: RequirementRecord): boolean {
   const capability = GUIDED_CAPABILITIES["multi-instance"];
-  return record.trigger.kind === "core-condition" &&
+  return (
+    record.trigger.kind === "core-condition" &&
     capability.roles.some((role) => role === record.role) &&
-    matchesGuidedCapability(capability, record);
+    matchesGuidedCapability(capability, record)
+  );
 }
 
 export function withMultiInstanceDeclaration(
@@ -128,18 +143,21 @@ export function withMultiInstanceDeclaration(
   const supplied = new Set(existing.map(({ recordId }) => recordId));
   const added = records.flatMap((record): DeclaredInapplicability[] => {
     const { trigger } = record;
-    if (
-      trigger.kind !== "core-condition" ||
-      !isMultiInstanceCondition(record) ||
-      supplied.has(record.id)
-    ) {
+    if (trigger.kind !== "core-condition" || !isMultiInstanceCondition(record) || supplied.has(record.id)) {
       return [];
     }
-    return [{
-      recordId: record.id,
-      condition: { coreLine: trigger.coreLine, condition: trigger.condition },
-      evidence: [{ source: "PICS:multi-instance", observation: "The maker declared No for more than one instance of a stream." }],
-    }];
+    return [
+      {
+        recordId: record.id,
+        condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+        evidence: [
+          {
+            source: "PICS:multi-instance",
+            observation: "The maker declared No for more than one instance of a stream.",
+          },
+        ],
+      },
+    ];
   });
   return added.length ? { ...declarations, inapplicable: [...existing, ...added] } : declarations;
 }
