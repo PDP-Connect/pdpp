@@ -5,6 +5,7 @@ import { capturedExchanges } from "../harness/http.ts";
 import type { HeldPositiveIntrospection, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
+import { firstMissing } from "./first-missing.ts";
 import { T0 } from "./held-data.ts";
 import { capabilityAbsent, deploymentCase, lifecycleCase } from "./lifecycle-case.ts";
 
@@ -25,11 +26,6 @@ function revokedGrantVerdict(read: Read, failure: string, missing: string) {
     return fail(failure);
   }
   return decidedRefusal(read) ? pass(capturedExchanges(read)) : inconclusive(missing);
-}
-
-/** The name of the first probe or control the adapter lacks, in the order the case needs them. */
-function firstMissing(checks: readonly (readonly [name: string, present: unknown])[]): string {
-  return (checks.find(([, present]) => !present) ?? checks.at(-1))?.[0] ?? "";
 }
 
 const originalBound = (earlierReadDeadline: boolean) =>
