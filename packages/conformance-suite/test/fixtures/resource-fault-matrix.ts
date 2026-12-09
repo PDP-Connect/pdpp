@@ -129,7 +129,9 @@ const SYNC_INSERT_MISSING = [
  */
 export const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = {
   [FAMILY_AUDIT_PROOFS.tokenKindMetadata.defect]: [FAMILY_AUDIT_PROOFS.tokenKindMetadata.record],
-  [FAMILY_AUDIT_PROOFS.freshness.defect]: [FAMILY_AUDIT_PROOFS.freshness.record, "RS-15a"],
+  // An empty optional freshness list leaks nothing, so the grant-projection case RS-15a accepts it. Only the record
+  // that requires one entry per authorized instance (Core 2179) fails.
+  [FAMILY_AUDIT_PROOFS.freshness.defect]: [FAMILY_AUDIT_PROOFS.freshness.record],
   [FAMILY_AUDIT_PROOFS.ownerDelete.defect]: [FAMILY_AUDIT_PROOFS.ownerDelete.record],
   [FAMILY_AUDIT_PROOFS.ownerDelete.singleInstanceDefect]: [FAMILY_AUDIT_PROOFS.ownerDelete.record],
   [FAMILY_AUDIT_PROOFS.syncOrder.defect]: [FAMILY_AUDIT_PROOFS.syncOrder.record],
@@ -153,6 +155,8 @@ export const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[
     "RS-31a",
     "RS-32a",
     "8.L2416b",
+    // The unsupported_version refusal is a typed Core 2417 error, so a store that strips the type fails it.
+    "RS-11a",
   ],
   // Ignoring `view` skips the syntax check that Core 2223 and 2414 put before the stream decision.
   "RS-10": ["4.7-14a"],

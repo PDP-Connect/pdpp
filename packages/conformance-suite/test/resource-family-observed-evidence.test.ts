@@ -89,10 +89,13 @@ test("version checks accept an exact alternate contract and still reject fallbac
                 { error: { code: "unsupported_version" } },
                 { status: 400, headers: { "PDPP-Version": selected } }
               )
-            : Response.json(status === 200 ? { data: [] } : { error: { code: "server_error" } }, {
-                status,
-                headers: { "PDPP-Version": selected },
-              })
+            : Response.json(
+                status === 200 ? { object: "list", data: [], has_more: false } : { error: { code: "server_error" } },
+                {
+                  status,
+                  headers: { "PDPP-Version": selected },
+                }
+              )
         )
       : nativeFetch(input, init);
   };

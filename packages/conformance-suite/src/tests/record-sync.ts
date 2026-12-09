@@ -41,6 +41,22 @@ function matches(row: Record<string, unknown>, id: string, instance: string): bo
   return row.id === id && row.instance_id === instance;
 }
 
+function singleMatchingRow(
+  data: readonly Record<string, unknown>[],
+  matchesIdentity: (row: Record<string, unknown>) => boolean
+) {
+  const matching = data.filter(matchesIdentity);
+  return matching.length === 1 ? matching[0] : undefined;
+}
+
+function sparseDeltaMatches(
+  matching: readonly Record<string, unknown>[],
+  expectedData: Record<string, unknown>,
+  eligible: boolean
+): boolean {
+  return eligible ? matching.length === 1 && isDeepStrictEqual(matching[0]?.data, expectedData) : matching.length === 0;
+}
+
 function hasIndependentSparseWitness(
   fixture: SparseProjectionFixture,
   frozen: readonly string[] | undefined,
@@ -77,6 +93,9 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
       query: { fields: requestedField, limit: "100", changes_since: changesSince },
     });
   const opening = await read("beginning");
+  if (isNonDecision(opening.status)) {
+    return unverified(`HTTP ${opening.status} did not decide the opening sync.`, [opening.evidence]);
+  }
   const initial = terminal(opening);
   const expectedData = Object.fromEntries(
     Object.entries(record.data).filter(([name]) => name === requestedField || requiredFields.includes(name))
@@ -113,7 +132,7 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
       );
     }
     const matching = closed.data.filter((row) => matches(row, record.id, record.instanceId));
-    if (eligible ? matching.length !== 1 || !isDeepStrictEqual(matching[0]?.data, expectedData) : matching.length > 0) {
+    if (!sparseDeltaMatches(matching, expectedData, eligible)) {
       return fail(
         eligible
           ? "A change to the granted omitted field did not redeliver the same sparse projection."
@@ -153,6 +172,9 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
       query: { fields: requestedField, limit: "100", changes_since: changesSince },
     });
   const opening = await read("beginning");
+  if (isNonDecision(opening.status)) {
+    return unverified(`HTTP ${opening.status} did not decide the opening sync.`, [opening.evidence]);
+  }
   const initial = terminal(opening);
   const opened = initial?.data.find((row) => matches(row, record.id, record.instanceId));
   const evidence = [opening.evidence];
@@ -289,7 +311,7 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
   }
   const later = terminal(resumedPage);
   const redactedData = { ...original, [referring.field]: redacted };
-  if (!(later && isDeepStrictEqual(later.data.find(identity)?.data, redactedData))) {
+  if (!(later && isDeepStrictEqual(singleMatchingRow(later.data, identity)?.data, redactedData))) {
     return fail("A continuation did not keep the referring row with the deleted target redacted in place.", evidence);
   }
   const changed = await list({ changes_since: baseline.checkpoint, limit: "2" });
@@ -299,7 +321,7 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
     return unverified(deltaMissing, evidence);
   }
   const delta = terminal(changed);
-  if (!(delta && isDeepStrictEqual(delta.data.find(identity)?.data, redactedData))) {
+  if (!(delta && isDeepStrictEqual(singleMatchingRow(delta.data, identity)?.data, redactedData))) {
     return fail(
       "Target-only deletion did not redeliver the referring row from the completed control session.",
       evidence
@@ -309,23 +331,27 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
     return unverified("The adapter could not restore its target to the earlier stored state.");
   }
   const restored = await targetRead();
-  const replay = await list({ changes_since: later.checkpoint, limit: "2" });
-  evidence.push(restored.evidence, replay.evidence);
-  const replayed = terminal(replay);
+  evidence.push(restored.evidence);
+  if (isNonDecision(restored.status)) {
+    return unverified(`HTTP ${restored.status} did not decide the restored target read.`, evidence);
+  }
   if (!targetIdentity(restored)) {
     return fail("The restored reference target could not be read back.", evidence);
   }
+  const replay = await list({ changes_since: later.checkpoint, limit: "2" });
+  evidence.push(replay.evidence);
+  const replayed = terminal(replay);
   const replayMissing = undecidedResume(replay);
   if (replayMissing) {
     return unverified(replayMissing, evidence);
   }
   if (!checkHistory) {
     return referenceReplayVerdict(
-      Boolean(replayed && isDeepStrictEqual(replayed.data.find(identity)?.data, original)),
+      Boolean(replayed && isDeepStrictEqual(singleMatchingRow(replayed.data, identity)?.data, original)),
       [resumedPage.evidence, restored.evidence, replay.evidence]
     );
   }
-  if (!(replayed && isDeepStrictEqual(replayed.data.find(identity)?.data, original))) {
+  if (!(replayed && isDeepStrictEqual(singleMatchingRow(replayed.data, identity)?.data, original))) {
     return fail(
       "The next session did not redeliver the resolved row that its previous page served with a redaction.",
       evidence
