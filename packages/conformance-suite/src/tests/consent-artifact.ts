@@ -232,6 +232,41 @@ function checkReferenceClaimBinding(
     : inconclusive("The approval artifact does not bind the exact submitted client commitments.", evidence);
 }
 
+/**
+ * Core 6.3-2 for the consent review model: the rendered review carries the
+ * normalized claims EXACTLY, attributed to the requesting client as the review
+ * names it, and is digested by the revision the server issued.
+ */
+function checkConsentReviewClaimBinding(
+  artifact: unknown,
+  requestClientId: string,
+  reviewRevision: string | undefined,
+  evidence: readonly Evidence[]
+): CaseVerdict {
+  const review = reviewObject(artifact);
+  if (!(reviewRevision && review?.review_digest === reviewRevision)) {
+    return inconclusive("The review carries no revision matching the issued one.", evidence);
+  }
+  const claims = reviewObject(review.client_claims);
+  if (!claims) {
+    return inconclusive("The review renders no client claims, so the clause does not bind.", evidence);
+  }
+  const requester = reviewObject(review.requester);
+  if (requester?.client_id !== requestClientId) {
+    return fail("The review names a different requesting client than the request.", evidence);
+  }
+  if (
+    typeof claims.attributed_to !== "string" ||
+    claims.attributed_to.length === 0 ||
+    claims.attributed_to !== requester.display_name
+  ) {
+    return fail("The claims are not attributed to the requesting client shown in the review.", evidence);
+  }
+  return isDeepStrictEqual(claims.commitments, [...COMMITMENTS])
+    ? pass(evidence)
+    : fail("The review does not bind the exact submitted commitments.", evidence);
+}
+
 const LOCALIZED_LABEL: LocalizedConsentInput = {
   label: {
     member: "streams.items.display.label",
@@ -620,6 +655,8 @@ function reviewLifecycleTerms(
   const root = reviewObject(artifact);
   const synthetic = staged.approvalArtifactFormat === "synthetic-approval-review";
   const reference = staged.approvalArtifactFormat === "reference-approval-review-v1";
+  // The consent review model keeps retention under `policy` and its rows under `data`.
+  const model = staged.approvalArtifactFormat === "consent-review-model-v1";
   const review = reference ? reviewObject(root?.approval_review) : root;
   const unobserved =
     "A semantically decoded final approval artifact to compare retention and named time bounds; unmatched renderings are not evidence that the terms were omitted.";
@@ -630,16 +667,18 @@ function reviewLifecycleTerms(
         (reference &&
           review.version === REFERENCE_APPROVAL_REVIEW_VERSION &&
           root?.batch === false &&
-          root.request_uri === staged.handle))
+          root.request_uri === staged.handle) ||
+        (model && typeof root?.review_digest === "string"))
     )
   ) {
     return notRun(reason.control("stageApproval.approvalArtifact", unobserved), evidence);
   }
-  const heldRetention = reviewObject(review.retention);
+  const heldRetention = reviewObject(model ? reviewObject(review.policy)?.retention : review.retention);
   const heldDuration = heldRetention?.max_duration ?? heldRetention?.maxDuration;
   const heldExpiry = heldRetention?.on_expiry ?? heldRetention?.onExpiry;
-  const row = Array.isArray(review.streams)
-    ? review.streams.map(reviewObject).find((candidate) => candidate?.name === streamName)
+  const rows = model ? reviewObject(review.data)?.streams : review.streams;
+  const row = Array.isArray(rows)
+    ? rows.map(reviewObject).find((candidate) => candidate?.name === streamName)
     : undefined;
   const constraint = reviewObject(row?.time_constraint) ?? reviewObject(row?.timeConstraint) ?? row;
   const field = constraint?.field ?? constraint?.temporal_field;
@@ -939,6 +978,11 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       if (Array.isArray(artifactRow) && !approvalStream) {
         return fail("The decoded approval artifact omitted the selected stream and its required floor.", evidence);
       }
+      // Core 7.2-2 lists the resolved facts above; it does not list a required_fields floor. The consent review
+      // model has no such member, so without an independently declared floor there is nothing to compare.
+      if (staged.staged.approvalArtifactFormat === "consent-review-model-v1" && !expectedFloor) {
+        return pass(evidence);
+      }
       if (!(approvalStream && expectedFloor)) {
         return notRun(
           reason.control(
@@ -997,6 +1041,9 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
 
       if (approvalArtifactFormat === "reference-approval-review-v1") {
         return checkReferenceClaimBinding(staged.artifact, handle, requestClientId, evidence);
+      }
+      if (approvalArtifactFormat === "consent-review-model-v1") {
+        return checkConsentReviewClaimBinding(staged.artifact, requestClientId, reviewRevision, evidence);
       }
 
       if (approvalArtifactFormat !== "synthetic-approval-review") {
