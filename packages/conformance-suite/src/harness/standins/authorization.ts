@@ -988,7 +988,25 @@ export function createAuthorizationStandIn(
         (instance) => pairwise("instance", `${currentDeclaration.id}:${instance}`, client.id),
         () => fault === "AS-13c"
       ),
-    declarations,
+    declarations: {
+      ...declarations,
+      async read(sourceId, revision) {
+        const retained = await declarations.read(sourceId, revision);
+        if (retained !== undefined || sourceId !== currentDeclaration.id || revision !== currentDeclaration.version) {
+          return retained;
+        }
+        // The preinstalled synthetic selection fixture is retained independently of the declaration-admission probes.
+        return structuredClone({
+          source: { id: currentDeclaration.id, kind: currentDeclaration.kind },
+          declaration_version: currentDeclaration.version,
+          streams: currentDeclaration.streams.map(({ name, views }) => ({
+            name,
+            views: Object.entries(views ?? {}).map(([id, fields]) => ({ id, fields })),
+          })),
+          selection_presets: Object.entries(currentDeclaration.presets ?? {}).map(([id, streams]) => ({ id, streams })),
+        });
+      },
+    },
     representativeSessions: {
       ...REPRESENTATIVE_SESSIONS,
       approvalExpiresAt: () => new Date(now + 60 * 60 * 1000).toISOString(),

@@ -2032,11 +2032,14 @@ export interface DeclarationProbe {
   readonly probe: number;
 }
 
+type CaseRequests = readonly (readonly unknown[])[];
+type CaseRequestInput = CaseRequests | ((family: AuthorizationFamily) => Promise<CaseRequests>);
+
 export function shapeCase(
   ids: readonly [AuthorizationFault, ...string[]],
   slug: string,
-  controls: readonly (readonly unknown[])[],
-  invalid: readonly (readonly unknown[])[],
+  controlInput: CaseRequestInput,
+  invalidInput: CaseRequestInput,
   bindings?: Readonly<Record<string, readonly number[] | string>>,
   /** The record whose duty is to accept the valid controls: a refused control fails it, and it judges entry availability. */
   entryRequirement?: string,
@@ -2049,6 +2052,8 @@ export function shapeCase(
   publicEvidenceOnly: readonly string[] = []
 ) {
   const testCase = defineAuthorizationCase(ids, slug, async (family) => {
+    const controls = typeof controlInput === "function" ? await controlInput(family) : controlInput;
+    const invalid = typeof invalidInput === "function" ? await invalidInput(family) : invalidInput;
     const client = await oauth(family);
     const entryPoints = entryPointsOf(client);
     const sendEach = (value: readonly unknown[]) =>

@@ -46,6 +46,7 @@ import {
 } from "./authorization-family-support.ts";
 import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
 import { carriesGrantResult } from "./consent-identity-evidence.ts";
+import { retainedPresetName, retainedViewName } from "./retained-selection-names.ts";
 import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
 import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
 
@@ -1464,8 +1465,9 @@ export const AUTHORIZATION_GRANT_CASES = [
   ),
 
   defineAuthorizationCase(["AS-4"], "expanded-wildcard-and-preset", async (family) => {
+    const presetName = await retainedPresetName(family);
     const wildcard = await issue(family, selection({ streams: [{ name: "*", fields: ["*"] }] }));
-    const preset = await issue(family, selection({ streams: undefined, selection_preset: "basic" }));
+    const preset = await issue(family, selection({ streams: undefined, selection_preset: presetName }));
     const expectedNames = [
       FIXTURE.stream,
       FIXTURE.optional,
@@ -1678,10 +1680,16 @@ export const AUTHORIZATION_GRANT_CASES = [
     async (family) => {
       // Each seed is read through two issued grants: a view, and a field list that omits the cursor. A record takes
       // the verdict of the facts that decide it, so a missing sort field never fails a record about the floor.
+      const variants = await Promise.all(
+        [SEEDS.dates, SEEDS.instants].map(async (seed) => ({
+          seed,
+          viewName: await retainedViewName(family, seed.stream, [seed.cursor]),
+        }))
+      );
       const seen = await Promise.all(
-        [SEEDS.dates, SEEDS.instants].map(async (seed) => {
+        variants.map(async ({ seed, viewName }) => {
           const view = stream(
-            (await issue(family, selection({ streams: [{ name: seed.stream, view: "chronological" }] }))).grant
+            (await issue(family, selection({ streams: [{ name: seed.stream, view: viewName }] }))).grant
           );
           const list = stream(
             (await issue(family, selection({ streams: [{ name: seed.stream, fields: [seed.consent] }] }))).grant

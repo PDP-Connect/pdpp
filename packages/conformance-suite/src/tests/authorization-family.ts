@@ -56,6 +56,7 @@ import {
 import { judged } from "./case-judgements.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 import { isErrorCode } from "./public-refusal-answer.ts";
+import { retainedPresetName, retainedViewName } from "./retained-selection-names.ts";
 import { DATE_RANGE, INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
 
 import { LEAP_SECOND_RANGE } from "./selection-resolution.ts";
@@ -82,7 +83,10 @@ async function heldGrantOf(
 }
 
 const ordinary = [selection()];
-const preset = [selection({ streams: undefined, selection_preset: "basic" })];
+const ordinaryAndPreset = async (family: AuthorizationFamily) => [
+  ordinary,
+  [selection({ streams: undefined, selection_preset: await retainedPresetName(family) })],
+];
 const timed = (time_range: unknown, stream: Detail = plain) => [selection({ streams: [{ ...stream, time_range }] })];
 const instant = { name: FIXTURE.dateTime, fields: [FIXTURE.instantField] };
 const externalPurpose = "https://client.conformance.invalid/purposes/reading-list";
@@ -421,7 +425,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   shapeCase(
     ["AS-2a", "AS-2b", "AS-2c", "AS-2d"],
     "public-capabilities",
-    [ordinary, preset],
+    ordinaryAndPreset,
     [
       [selection({ streams: [{ ...plain, name: "undeclared" }] })],
       [selection({ streams: [{ ...plain, fields: ["undeclared"] }] })],
@@ -447,9 +451,9 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   shapeCase(
     ["AS-5a", "AS-5b", "AS-5c"],
     "one-selection-form",
-    [ordinary, preset],
-    [
-      [selection({ selection_preset: "basic" })],
+    ordinaryAndPreset,
+    async (family) => [
+      [selection({ selection_preset: await retainedPresetName(family) })],
       [selection({ streams: undefined })],
       [selection({ streams: [{ name: FIXTURE.stream }] })],
       [selection({ streams: [{ ...plain, fields: [] }] })],
@@ -465,12 +469,12 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   shapeCase(
     ["6.R1206-1", "6.R1206-2", "6.R1210-1", "6.R1187-1"],
     "stream-request-shape",
-    [ordinary, preset],
-    [
+    ordinaryAndPreset,
+    async (family) => [
       [selection({ streams: [{ name: "*", fields: ["*"] }, plain] })],
       [selection({ streams: [plain, plain] })],
       [selection({ streams: [{ name: FIXTURE.stream }] })],
-      [selection({ streams: [{ ...plain, view: "summary" }] })],
+      [selection({ streams: [{ ...plain, view: await retainedViewName(family, FIXTURE.stream, [FIXTURE.minimum]) }] })],
     ],
     { "6.R1206-1": [0], "6.R1206-2": [1], "6.R1210-1": [2], "6.R1187-1": [3] }
   ),

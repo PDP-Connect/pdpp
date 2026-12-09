@@ -44,15 +44,17 @@ import {
   privacyValues,
   reviewWordingOutcome,
 } from "./consent-artifact.ts";
+import { retainedViewName } from "./retained-selection-names.ts";
 import { DATE_RANGE, displayedRetentionHours, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
 
 const instantDetail = selection({
   streams: [{ name: FIXTURE.dateTime, fields: [FIXTURE.instantField], time_range: INSTANT_RANGE }],
 });
 const variants = ["declaration-acceptance", "temporal-capability", "view-availability"] as const;
-const matchDetail = selection({
-  streams: [{ name: FIXTURE.stream, view: "summary", time_range: DATE_RANGE, necessity: "required" }],
-});
+async function matchingDetail(family: AuthorizationFamily): Promise<Detail> {
+  const view = await retainedViewName(family, FIXTURE.stream, [FIXTURE.minimum]);
+  return selection({ streams: [{ name: FIXTURE.stream, view, time_range: DATE_RANGE, necessity: "required" }] });
+}
 
 /** Name the closed rules (Core 1126) and the control a refusal must be tied to, in the words this record's duty uses. */
 function closedRulesVerdict(verdict: AssertionOutcome): AssertionOutcome {
@@ -187,7 +189,7 @@ async function comparison(
   family: AuthorizationFamily,
   eligibility: OwnerEligibility,
   entry: "direct" | "pushed",
-  detail: Detail = matchDetail,
+  detail?: Detail,
   /** A client-visible difference before review is the verdict; without a review to open there is nothing more to compare. */
   stopBeforeReview = false,
   statusInventory?: AuthorizationPrivacyStatusInventory
@@ -197,9 +199,10 @@ async function comparison(
     reason.control("controls.setEligibility", "Isolated owner eligibility control")
   );
   const client = await oauth(family);
+  const requestDetail = detail ?? (await matchingDetail(family));
   await setEligibility(eligibility);
   const before = performance.now();
-  const receipt = entry === "pushed" ? await client.push([detail]) : undefined;
+  const receipt = entry === "pushed" ? await client.push([requestDetail]) : undefined;
   if (stopBeforeReview && receipt && receipt.status !== 201) {
     return unreviewed(performance.now() - before, await capture(family, receipt, "par"));
   }
@@ -209,7 +212,7 @@ async function comparison(
       text(record(await receipt.clone().json()).request_uri),
       reason.fixture("correlated-par-observation", "PAR correlation URI")
     );
-  const pending = handle ? await client.follow(handle) : await client.direct([detail]);
+  const pending = handle ? await client.follow(handle) : await client.direct([requestDetail]);
   const stagedMs = performance.now() - before;
   const prior = await capture(family, pending, "interaction");
   const consumed = handle ? await capture(family, await client.follow(handle)) : undefined;
@@ -1166,6 +1169,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
 
   // Entry matching and callback binding decide AS-52b. An optional noninteractive mode needs its own support evidence.
   defineAuthorizationCase(["AS-52a", "AS-52b", "AS-52c"], "owner-independent-entry-points", async (family) => {
+    const matchDetail = await matchingDetail(family);
     const client = await oauth(family);
     // Core 6.12 binds every supported entry point; PAR is one only when the target offers it.
     const entries = client.pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
@@ -1176,8 +1180,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
     let unproven = false;
     for (const entry of entries) {
       // biome-ignore lint/performance/noAwaitInLoops: The paired exchanges share one owner fixture.
-      const trial = await comparison(family, "eligible", entry);
-      const ineligible = await comparison(family, "no-instance", entry);
+      const trial = await comparison(family, "eligible", entry, matchDetail);
+      const ineligible = await comparison(family, "no-instance", entry, matchDetail);
       unproven ||= [trial, ineligible].some(reliedOnAdapterCorrelation);
       matchedEntries &&=
         trial.pre.prior.status === 302 &&
@@ -1396,6 +1400,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
 
   {
     ...defineAuthorizationCase(["AS-57a", "AS-57b"], "matched-private-selection-variants", async (family) => {
+      const matchDetail = await matchingDetail(family);
       let matches = true;
       let unproven = false;
       const trials: MatchedStatusTrials[] = [];
