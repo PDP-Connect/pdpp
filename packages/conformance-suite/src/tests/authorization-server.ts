@@ -538,7 +538,11 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
           evidenceOf(response)
         );
       }
-      const violations = grantSchemaViolations(detail);
+      // Core 1378 requires a string for subject.id, without a non-empty constraint.
+      const subject = detail?.subject as { readonly id?: unknown } | null | undefined;
+      const violations = grantSchemaViolations(detail).filter(
+        ({ path }) => path !== "subject.id" || subject?.id !== ""
+      );
       if (violations.length > 0) {
         return fail(
           `The introspected grant violates Section 7: ${violations.map((violation) => violation.path).join(", ")}.`,
@@ -562,7 +566,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
   {
     caseId: "AS-8/inactive-introspection-withholds-token-details",
     requirementId: "AS-8",
-    assertion: "An inactive introspection response withholds token details (RFC 7662 Section 2.2 SHOULD NOT).",
+    assertion: "The RFC 7662 recommendation to withhold inactive token details is advisory only.",
     async run(context) {
       const exchange = await observeRevokedIntrospection(context);
       if (!("body" in exchange)) {
@@ -578,7 +582,13 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
             `The inactive response included ${disclosed.join(", ")}. RFC 7662 Section 2.2 recommends withholding token details.`,
             exchange.evidence
           )
-        : pass(exchange.evidence);
+        : notRun(
+            reason.input(
+              "core-inactive-introspection-withholding",
+              "Core 2434 does not require withholding inactive token details; the RFC recommendation is advisory only."
+            ),
+            exchange.evidence
+          );
     },
   },
 
