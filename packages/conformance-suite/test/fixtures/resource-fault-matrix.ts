@@ -213,7 +213,7 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
   "RS-14": [["RS-20d/owner-tombstones-say-why", "A current owner query declaring a range over created_at"]],
   "RS-13": [
     ["8.16-8/invalid-cursor-refusals", "A first page of the owner's read with a continuation"],
-    ["8.L2045a/metadata-token-kinds-and-self-export-match-reads", "An owner credential independently authorized"],
+    ["8.L2045a/metadata-token-kinds-and-self-export-match-reads", "An owner bearer independently authorized"],
     ["8.L2416a/owner-current-field-error", "A successful owner-current read"],
     ["8.L2345c/owner-delete-obeys-instance-selector", "A record in the single-instance owner stream"],
     ["RS-23a/instance-handles-on-records-and-reads", "An independent owner read with the shared key"],

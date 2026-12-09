@@ -362,7 +362,7 @@ test("an opaque declaration cannot exclude an observed signed JWT", async (t) =>
   );
   const verdict = resultFor(replies, "8.L2018c");
   assert.equal(verdict.outcome, "not-verified");
-  assert.ok(verdict.missingInput.includes("issued token has a signed JWT shape"));
+  assert.ok(verdict.missingInput.includes("issued bearer has a signed JWT shape"));
 });
 
 test("an owner comparison needs a seeded body outside the granted required fields", async (t) => {
