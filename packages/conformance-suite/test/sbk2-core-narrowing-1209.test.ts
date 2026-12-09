@@ -26,13 +26,13 @@ describe("sbk2 review fixes: an unsupported answer is never credited as the Core
   const durability = (suffix: string) => LIFECYCLE_DURABILITY_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
   const keep: Patch = () => ({});
 
-  it("an excess query answered 503 with Retry-After, with no evidence that ordered state is unavailable, fails C1a", () =>
+  it("an excess query answered 503 with Retry-After, with no evidence either way about ordered state, is no decision for C1a", () =>
     expectOutcomes([
       [
         "excess 503 + Retry-After",
         durability("C1a-admits-lifecycle-query-per-retry-interval"),
         targetWith(keep, "excess-query-unavailable"),
-        "fail",
+        "not-verified",
       ],
       [
         "control: the unmodified stand-in passes",
@@ -91,10 +91,22 @@ describe("sbk2 review fixes: an unsupported answer is never credited as the Core
       };
     return expectOutcomes([
       [
-        "revocation refused, introspection lost",
+        "revocation refused with 400, introspection lost",
+        durability("P5-standalone-access-without-disposition"),
+        targetWith(lostIntrospection(400)),
+        "fail",
+      ],
+      [
+        "revocation answered 503 (no decision), introspection lost",
+        durability("P5-standalone-access-without-disposition"),
+        targetWith(lostIntrospection(503)),
+        "not-verified",
+      ],
+      [
+        "revocation answered 500 (no decision), introspection lost",
         durability("P5-standalone-access-without-disposition"),
         targetWith(lostIntrospection(500)),
-        "fail",
+        "not-verified",
       ],
     ]);
   });

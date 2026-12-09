@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
-import { fail, notRun, pass } from "../harness/runner.ts";
+import { isNonDecision } from "../harness/http.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
@@ -70,6 +71,9 @@ const retainedUntilValidation = lifecycleCase(
         { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil },
         token
       );
+      if (isNonDecision(refused.status)) {
+        return inconclusive(`The invalid retained_until submission returned non-decision status ${refused.status}.`);
+      }
       if (refused.status !== 400 || object(refused.json).error !== "invalid_request") {
         return fail("An invalid retained_until did not receive HTTP 400 invalid_request.");
       }
@@ -79,6 +83,9 @@ const retainedUntilValidation = lifecycleCase(
       { ...fields, reported_at: iso(reportedAt + HOUR), retained_until: END_DATE },
       token
     );
+    if (isNonDecision(future.status)) {
+      return inconclusive(`The future reported_at submission returned non-decision status ${future.status}.`);
+    }
     if (future.status !== 400 || object(future.json).error !== "invalid_request") {
       return fail("A retained report cannot name a future reported_at.");
     }
@@ -89,6 +96,9 @@ const retainedUntilValidation = lifecycleCase(
         { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil },
         token
       );
+      if (isNonDecision(accepted.status)) {
+        return inconclusive(`A valid retained_until submission returned non-decision status ${accepted.status}.`);
+      }
       if (!matches(entry(accepted, grant), "revoked", "erase", T0)) {
         return fail("A valid legal-retention end was refused or lost the effective instruction.");
       }
@@ -150,8 +160,7 @@ const retainedDisplay = lifecycleCase(
         displayed.retainedHistory.length !== expectedHistory.length ||
         !displayed.retainedHistory.every(
           (event, position) =>
-            event.retainedUntil === expectedHistory[position] &&
-            event.reportedAt === T0 + (position + 2) * HOUR
+            event.retainedUntil === expectedHistory[position] && event.reportedAt === T0 + (position + 2) * HOUR
         )
       ) {
         return fail("A retained correction removed or changed an earlier report.");

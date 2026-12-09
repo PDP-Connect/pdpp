@@ -593,9 +593,14 @@ const reportsAfterRevocation = lifecycleCase(
 );
 
 /** A revocation answer, or an introspection answer, that is present and contradicts Core; a missing one is no breach. */
+// Only a leg that is a decision by the product counts: a throttle, a temporary refusal, a redirect or an interrupted
+// transport (isNonDecision) is no answer, and an introspection body without a boolean `active` is no answer.
+const revocationDecided = (status: unknown): status is number =>
+  typeof status === "number" && status < 500 && !isNonDecision(status);
+const introspectionDecided = (introspected: unknown): boolean => typeof object(introspected).active === "boolean";
 const revocationBreach = (status: unknown, introspected: unknown): boolean =>
-  (isPresent(status) && status !== 200) || (isPresent(introspected) && object(introspected).active !== false);
-const isPresent = (value: unknown): boolean => value !== null && value !== undefined;
+  (revocationDecided(status) && status !== 200) ||
+  (introspectionDecided(introspected) && object(introspected).active !== false);
 
 const tokenRevocation = (credential: "family-refresh" | "family-access" | "standalone-access") => {
   const needsFamily = credential !== "standalone-access";
@@ -643,12 +648,24 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
       const { value: introspected, exchanges: introspection } = await recorded(fixture, async () =>
         fixture.introspect?.(grant.accessToken)
       );
-      // A captured answer that contradicts Core decides the case whatever else is missing; only a pass needs every leg.
+      // A leg contradicts Core only once the product has decided it. A revocation that was throttled, refused
+      // temporarily or interrupted never took effect, so the later state says nothing about the duty.
+      if (revocationDecided(status) && status !== 200) {
+        return fail("Token revocation did not preserve exactly the grant state and disposition allowed by Core.");
+      }
+      if (!revocationDecided(status)) {
+        return inconclusive("The revocation request was not decided by the product, so nothing later is attributable.");
+      }
+      if (isNonDecision(stateResponse.status)) {
+        return inconclusive(
+          `The post-revocation lifecycle query returned non-decision status ${stateResponse.status}.`
+        );
+      }
       if (revocationBreach(status, introspected) || !matches(response, grantState, "permitted", endedAt)) {
         return fail("Token revocation did not preserve exactly the grant state and disposition allowed by Core.");
       }
-      if (!(isPresent(status) && isPresent(introspected))) {
-        return inconclusive("Revocation or introspection was interrupted before a result was observed.");
+      if (!introspectionDecided(introspected)) {
+        return inconclusive("Introspection was interrupted before a result was observed.");
       }
       return pass([...revocation, stateResponse.evidence, ...introspection]);
     }
@@ -1388,10 +1405,22 @@ const queryAdmission = lifecycleCase(
       // biome-ignore-start lint/performance/noAwaitInLoops: One target clock and token advance through adjacent windows.
       await fixture.advanceTo(tick);
       const admitted = await query(grant);
+      // Core 1739 lets the AS answer 503 when it cannot compute from ordered state; the wire does not show whether
+      // that was so, so a 503 (or other non-decision) here decides nothing either way.
+      if (isNonDecision(admitted.status) && admitted.status !== 429) {
+        return inconclusive(
+          `The first lifecycle query in a retry interval returned non-decision status ${admitted.status}.`
+        );
+      }
       if (!matches(entry(admitted, grant), "active", "permitted")) {
         return fail("The AS rejected the first lifecycle query in a fresh retry interval.");
       }
       const additional = await query(grant);
+      if (additional.status !== 429 && isNonDecision(additional.status)) {
+        return inconclusive(
+          `An excess same-interval query returned status ${additional.status} with no evidence that ordered state was available or unavailable.`
+        );
+      }
       if (additional.status !== 429 && !matches(entry(additional, grant), "active", "permitted")) {
         return fail("An excess same-interval query returned neither an answer nor a rate-limit response.");
       }
