@@ -53,25 +53,61 @@ export function lifecycleControlGap(
   return notRun(reason.control(`lifecycleDeployment.open.${missing}`, text));
 }
 
-export function capabilityAbsent(
-  deployment: LifecycleDeployment,
-  name: keyof NonNullable<LifecycleDeployment["capabilities"]>
-): CaseVerdict | undefined {
-  const claim = deployment.capabilities?.[name];
+/**
+ * Capability keys a deployment declaration may carry. "security-revoke" is read from the same declaration
+ * channel as the harness keys; the harness type lists it once the harness patch lands (see report).
+ */
+type CapabilityName = keyof NonNullable<LifecycleDeployment["capabilities"]> | "security-revoke";
+interface CapabilityClaim {
+  readonly source: string;
+  readonly supported: boolean;
+}
+
+const GAP_ISSUANCE =
+  "A deciding observation of the remaining issuance paths; the declared absence applies only to this optional probe.";
+
+/** Optional features whose declared absence is "not applicable": the Core line and the absent feature. */
+const OPTIONAL_PATH: Readonly<
+  Partial<Record<CapabilityName, { coreLine: number; label: string; condition: string; gap: string }>>
+> = {
+  "device-code": {
+    coreLine: 2560,
+    label: "device-code issuance",
+    condition: "device-code issuance is a deployed issuance or assessment path",
+    gap: GAP_ISSUANCE,
+  },
+  "token-redelivery": {
+    coreLine: 2560,
+    label: "token re-delivery",
+    condition: "token re-delivery is a deployed issuance or assessment path",
+    gap: GAP_ISSUANCE,
+  },
+  // Core 2777: the AS MAY also end a grant for a security reason. Where it does not, no ending exists to assess.
+  "security-revoke": {
+    coreLine: 2777,
+    label: "security ending",
+    condition: "the AS ends a grant for a security reason",
+    gap: "A deciding observation of the remaining ending paths; the declared absence applies only to the security ending.",
+  },
+};
+
+export function capabilityAbsent(deployment: LifecycleDeployment, name: CapabilityName): CaseVerdict | undefined {
+  const claim = (deployment.capabilities as Readonly<Partial<Record<CapabilityName, CapabilityClaim>>> | undefined)?.[
+    name
+  ];
   if (!(claim?.supported === false && typeof claim.source === "string" && claim.source.trim())) {
     return;
   }
   const source = redactCredentials(claim.source.trim());
-  if (name !== "device-code" && name !== "token-redelivery") {
+  const optional = OPTIONAL_PATH[name];
+  if (!optional) {
     return notRun(reason.input(INPUT.capability(name), `The adapter declares ${name} absent (${source}).`));
   }
-  const label = name === "device-code" ? "device-code issuance" : "token re-delivery";
-  // Core 2560 applies to every deployed path, not to an optional endpoint the deployment does not offer.
-  return notApplicable(`Core line 2560: this deployment declares no ${label} path.`, {
-    condition: { coreLine: 2560, condition: `${label} is a deployed issuance or assessment path` },
-    evidence: [{ source, observation: `The lifecycle deployment declaration identifies ${label} as absent.` }],
-    recordEvidenceGap:
-      "A deciding observation of the remaining applicable issuance paths; the declared absence applies only to this optional probe.",
+  // The Core line applies to every deployed path, not to an optional feature the deployment does not offer.
+  return notApplicable(`Core line ${optional.coreLine}: this deployment declares no ${optional.label} path.`, {
+    condition: { coreLine: optional.coreLine, condition: optional.condition },
+    evidence: [{ source, observation: `The lifecycle deployment declaration identifies ${optional.label} as absent.` }],
+    recordEvidenceGap: optional.gap,
   });
 }
 

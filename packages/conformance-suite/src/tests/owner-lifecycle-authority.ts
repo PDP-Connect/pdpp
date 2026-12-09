@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { redactCredentials } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import { reason } from "../report/verdict.ts";
@@ -102,10 +103,39 @@ function advertisedInterval(reply: PdppResponse, now: number): number {
   return DELTA_SECONDS.test(value) ? Number(value) * 1000 : Date.parse(value) - now;
 }
 
+/**
+ * A declared absence of lifecycle query rate limiting, read from the owner history the way the lifecycle
+ * capability declarations are. The harness type lists the key once the harness patch lands (see report).
+ */
+function declaredNoQueryLimit(fixture: OwnerHistoryFixture): string | undefined {
+  const claim = (
+    fixture.ownerHistory as {
+      readonly capabilities?: Readonly<
+        Partial<Record<"query-rate-limit", { readonly supported: boolean; readonly source: string }>>
+      >;
+    }
+  ).capabilities?.["query-rate-limit"];
+  return claim?.supported === false && typeof claim.source === "string" && claim.source.trim()
+    ? redactCredentials(claim.source.trim())
+    : undefined;
+}
+
 const queryQuota = ownerCase(
   "lifecycle-query-quota-admits-one-per-client-and-grant",
   ["7.21-21b"],
   async (fixture, query) => {
+    // Core 1739: the AS MAY rate-limit. With no quota control to observe, only the assessed product's declared
+    // absence of any lifecycle rate limit makes the duty not applicable; otherwise the case stays not-run.
+    const noLimit = fixture.ownerHistory.enableQueryLimit ? undefined : declaredNoQueryLimit(fixture);
+    if (noLimit) {
+      return {
+        "7.21-21b": {
+          outcome: "not-applicable",
+          condition: { coreLine: 1739, condition: "The AS MAY rate-limit the operation with HTTP 429" },
+          evidence: [{ source: noLimit, observation: "The lifecycle operation declares no rate limit." }],
+        },
+      };
+    }
     const enable = needOwnerEvidence(
       fixture.ownerHistory.enableQueryLimit,
       reason.control(
