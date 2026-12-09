@@ -4820,7 +4820,6 @@ const SECTION_6: readonly ClauseEntry[] = [
     caseIds: [
       "AS-4/wildcard-fields-expanded-before-issuance",
       "AS-4/wildcard-stream-name-expanded-before-issuance",
-      "6.13-1/authorization-family-retained-selection-expansion-at-review",
     ],
     gapNote:
       "Review observes preset, view and wildcard expansion before taking a choice in the exercised paths. The internal order and instance and resource resolution remain unobserved.",
