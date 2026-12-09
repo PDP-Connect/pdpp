@@ -203,9 +203,22 @@ describe("signed statements through the CLI entry point", () => {
     void stranger;
   });
 
-  it("refuses statement flags that are incomplete", () => {
+  it("refuses signed-statement flags that are incomplete", () => {
+    // Trust options select the signed-statement screen, which needs the statements, the root and the subject together.
+    for (const flags of [
+      ["--statements", join(scratch, "nothing.json"), "--trust-root", join(scratch, "root.json")],
+      ["--trust-root", join(scratch, "root.json")],
+      ["--subject", join(scratch, "pins.json")],
+    ]) {
+      const run = runCli(flags);
+      assert.equal(run.status, 1, flags.join(" "));
+      assert.match(run.stderr, TRUST_ROOT_FLAG, flags.join(" "));
+    }
+  });
+
+  it("refuses unsigned statement answers that cannot be read", () => {
     const run = runCli(["--statements", join(scratch, "nothing.json")]);
     assert.equal(run.status, 1);
-    assert.match(run.stderr, TRUST_ROOT_FLAG);
+    assert.match(run.stderr, /statement answers/iu);
   });
 });
