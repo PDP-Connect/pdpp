@@ -68,7 +68,10 @@ function reportFixture(): ConformanceReport {
     ]),
     selected("AS-2c", "not-run", [reason.blockedBy("AS-1", "Blocked until the first fix.")]),
     selected("AS-3a", "warning", [reason.shouldDeparture("Non-blocking fixture warning.")]),
-    selected("AS-3b", "not-run", [reason.control("shared-control", "Provide the same control.")]),
+    selected("AS-3b", "not-run", [
+      reason.control("shared-control", "Provide the same control."),
+      reason.control(INPUT.capability("views"), "Answer the linked capability."),
+    ]),
     selected("AS-4", "not-run", [reason.control("shared-control", "Provide a differently worded reason.")]),
     selected("AS-5a", "not-run", [reason.input(INPUT.review("approval-screen"), "Judge the review screen.")]),
     selected("AS-5b", "not-run", [reason.input(INPUT.statementList, "Provide the statement list.")]),
@@ -95,7 +98,7 @@ function reportFixture(): ConformanceReport {
   };
 }
 
-test("the shareable worklist puts the failure blocking three records first and allocates every open record once", () => {
+test("the shareable worklist prioritizes decisive fixes and retains every open record and cause", () => {
   const report = reportFixture();
   const shareable = shareableReport(report);
   const list = shareable.worklist;
@@ -106,10 +109,13 @@ test("the shareable worklist puts the failure blocking three records first and a
       .map(({ key, records: members }) => [key, members.map(({ id }) => id)]),
     [
       ["AS-1", ["AS-1", "AS-2a", "AS-2b", "AS-2c"]],
-      ["AS-2d", ["AS-2d"]],
+      ["AS-2d", ["AS-2b", "AS-2d"]],
     ]
   );
   assert.equal(list.actions[0]?.key, "AS-1");
+  assert.equal(list.actions[0]?.touches, 4);
+  assert.equal(list.actions[0]?.decides, 3);
+  assert.equal(list.actions[0]?.owner, "product");
   assert.deepEqual(
     list.actions.find(({ key }) => key === "shared-control")?.records.map(({ id }) => id),
     ["AS-3b", "AS-4"]
@@ -126,9 +132,10 @@ test("the shareable worklist puts the failure blocking three records first and a
   const wanted = (report.records ?? []).flatMap((row) =>
     row.state === "selected" && row.verdict !== "pass" ? [row.id] : []
   );
-  assert.equal(new Set(assigned).size, assigned.length);
+  assert.equal(assigned.filter((id) => id === "AS-2b").length, 2);
+  assert.equal(assigned.filter((id) => id === "AS-3b").length, 2);
   assert.deepEqual(
-    [...assigned].sort((a, b) => a.localeCompare(b)),
+    [...new Set(assigned)].sort((a, b) => a.localeCompare(b)),
     [...wanted].sort((a, b) => a.localeCompare(b))
   );
   assert.deepEqual(shareable.records, report.records, "the worklist does not replace or filter the record ledger");
@@ -161,7 +168,7 @@ test("Markdown opens with the JSON worklist, pins the Core link, and keeps all v
   assert.ok(markdown.includes("| AS-6c | NOT APPLICABLE |"));
 });
 
-test("transitive blocked-by chains belong to the terminal fail, once per record", () => {
+test("transitive blocked-by chains keep each reachable terminal fail, once per group", () => {
   const records = [
     selected("AS-5a", "not-run", [reason.blockedBy("AS-2a", "Wait for the first dependency.")]),
     selected("AS-2d", "fail", [reason.violation("A later failure.")]),
@@ -180,13 +187,13 @@ test("transitive blocked-by chains belong to the terminal fail, once per record"
   assert.deepEqual(
     list.actions.map(({ action, key, records: members }) => [action, key, members.map(({ id }) => id)]),
     [
-      ["fix-fail", "AS-1", ["AS-1", "AS-5a", "AS-2a", "AS-2b"]],
-      ["fix-fail", "AS-2d", ["AS-2d"]],
+      ["fix-fail", "AS-1", ["AS-1", "AS-2a", "AS-2b", "AS-5a"]],
+      ["fix-fail", "AS-2d", ["AS-2a", "AS-2b", "AS-2d", "AS-5a"]],
     ]
   );
   assert.deepEqual(list.actions[0]?.records.find(({ id }) => id === "AS-2a")?.reasonCodes, [
-    "blocked-by:AS-2d",
     "blocked-by:AS-2b",
+    "blocked-by:AS-2d",
   ]);
 });
 

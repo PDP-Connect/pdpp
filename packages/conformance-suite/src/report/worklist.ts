@@ -10,6 +10,7 @@ import { INPUT, keyOf, kindOf, parseReasonCode } from "./verdict.ts";
 
 type Selected = Extract<RecordSummary, { state: "selected" }>;
 type Finding = NonNullable<ConformanceReport["capabilityConsistency"]>["findings"][number];
+type CapabilityFinding = { readonly answer: Finding["answer"]; readonly outcome: Finding["outcome"]; readonly reasonCode?: ReasonCode };
 type CaseEvidence = Pick<CaseResult, "caseId" | "outcome" | "httpStatuses" | "evidence">;
 type Action =
   | "fix-fail"
@@ -34,10 +35,19 @@ export interface WorklistRecord {
   readonly verdict: Selected["verdict"];
 }
 
+export type WorklistOwner = "product" | "adapter" | "suite" | "programme";
+
 export interface WorklistItem {
   readonly action: Action;
-  readonly capability?: { readonly outcome: Finding["outcome"]; readonly reasonCode?: ReasonCode };
+  /** First (most severe) finding for older consumers; the complete list follows. */
+  readonly capability?: Omit<CapabilityFinding, "answer">;
+  readonly capabilityFindings?: readonly CapabilityFinding[];
   readonly key: string;
+  readonly owner: WorklistOwner;
+  /** Number of distinct records the item touches. */
+  readonly touches: number;
+  /** Number of records for which this is the only remaining blocking item. Warnings do not decide records. */
+  readonly decides: number;
   /** Only metadata already eligible for publication. Never URL, request/response content, or violation prose. */
   readonly observed?: readonly { readonly caseId: string; readonly httpStatuses: readonly number[] }[];
   readonly records: readonly WorklistRecord[];
@@ -59,10 +69,36 @@ const coreRecords = new Map(CORE_RECORDS.map((record) => [record.id, record]));
 const coreRoot = `https://github.com/PDP-Connect/pdpp/blob/${SPEC_SOURCE.revision}/spec-core.md`;
 
 const compare = (a: string, b: string) => Number(a > b) - Number(a < b);
+const byStatus = (a: number, b: number) => a - b;
+const PRODUCT_UNAVAILABLE = "product-unavailable";
+
+/** Insertion order breaks equal-size ties. Overrides use typed action keys only. */
+const ACTIONS = {
+  "fix-fail": "product",
+  capability: "product",
+  "supply-control": "adapter",
+  "supply-input": "adapter",
+  "supply-fixture": "adapter",
+  "judge-screen": "product",
+  "statement-list": "programme",
+  rerun: (key: string) => (key === PRODUCT_UNAVAILABLE ? "product" : "suite"),
+  "product-answer": "product",
+  "fix-adapter": "adapter",
+  "fix-suite": "suite",
+  "resolve-blocker": "product",
+  "inspect-record": "suite",
+  warning: (key: string) => (key.startsWith("pending-errata:") ? "suite" : "product"),
+} as const satisfies Record<Action, WorklistOwner | ((key: string) => WorklistOwner)>;
+
+const ACTION_ORDER = Object.keys(ACTIONS) as Action[];
+function ownerFor(action: Action, key: string): WorklistOwner {
+  const owner = ACTIONS[action];
+  return typeof owner === "function" ? owner(key) : owner;
+}
 
 export function publicHttpStatuses(result: Pick<CaseResult, "httpStatuses" | "evidence">): number[] {
   const values = result.httpStatuses ?? result.evidence?.map(({ response }) => response.status) ?? [];
-  return [...new Set(values.filter((status) => Number.isInteger(status) && status >= 100 && status <= 599))];
+  return [...new Set(values.filter((status) => Number.isInteger(status) && status >= 100 && status <= 599))].sort(byStatus);
 }
 
 function publicationRecord(row: Selected, codes: readonly ReasonCode[]): WorklistRecord {
@@ -78,18 +114,19 @@ function publicationRecord(row: Selected, codes: readonly ReasonCode[]): Worklis
 }
 
 function reasonCodes(row: Selected): ReasonCode[] {
-  return row.reasons.flatMap(({ code }) => {
+  const codes = row.reasons.flatMap(({ code }) => {
     const parsed = parseReasonCode(code);
     return parsed ? [parsed] : [];
   });
+  return [...new Set(codes)].sort(compare);
 }
 
-function primaryAction(codes: readonly ReasonCode[], id: string): readonly [Action, string] {
-  const [code] = codes;
-  if (!code) {
-    return ["inspect-record", id];
-  }
-  const key = keyOf(code) ?? id;
+type Cause = readonly [Action, string];
+const causeId = ([action, key]: Cause) => JSON.stringify([action, key]);
+const warningReason = (code: ReasonCode) => kindOf(code) === "pending-errata" || kindOf(code) === "should-departure";
+
+function codeCause(code: ReasonCode, productUnavailable: boolean): Cause {
+  const key = keyOf(code) ?? code;
   switch (kindOf(code)) {
     case "blocked-by":
       return ["resolve-blocker", key];
@@ -112,181 +149,203 @@ function primaryAction(codes: readonly ReasonCode[], id: string): readonly [Acti
     case "product-answered":
       return ["product-answer", key];
     case "adapter-error":
-      return ["fix-adapter", id];
+      return ["fix-adapter", code];
     case "suite-error":
-      return ["fix-suite", id];
+      return ["fix-suite", code];
     case "rerun":
-      return ["rerun", "undecided"];
+      return ["rerun", productUnavailable ? PRODUCT_UNAVAILABLE : "undecided"];
+    case "pending-errata":
+    case "should-departure":
+      return ["warning", code];
     default:
-      return ["inspect-record", id];
+      return ["inspect-record", code];
   }
+}
+
+function failureStatuses(cases: readonly CaseEvidence[]): Map<string, Set<number>> {
+  const byCase = new Map<string, Set<number>>();
+  for (const row of cases) {
+    if (row.outcome === "fail") {
+      const statuses = byCase.get(row.caseId) ?? new Set<number>();
+      for (const status of publicHttpStatuses(row)) {
+        statuses.add(status);
+      }
+      byCase.set(row.caseId, statuses);
+    }
+  }
+  return byCase;
 }
 
 function failedObservations(
   row: Selected,
-  cases: ReadonlyMap<string, CaseEvidence>
+  cases: ReadonlyMap<string, ReadonlySet<number>>
 ): NonNullable<WorklistItem["observed"]> {
   const caseIds = new Set(
     row.caseIds.map((id) => (id.endsWith(`@${row.id}`) ? id.slice(0, -(row.id.length + 1)) : id))
   );
-  return [...caseIds].flatMap((caseId) => {
-    const result = cases.get(caseId);
-    return result?.outcome === "fail" ? [{ caseId, httpStatuses: publicHttpStatuses(result) }] : [];
+  return [...caseIds].sort(compare).flatMap((caseId) => {
+    const statuses = cases.get(caseId);
+    return statuses ? [{ caseId, httpStatuses: [...statuses].sort(byStatus) }] : [];
   });
 }
 
-/** For each blocking record, the Not run records that wait on it; and the Fail records. */
-function blockedDependents(open: ReadonlyMap<string, Selected>) {
-  const dependents = new Map<string, string[]>();
-  const failures: string[] = [];
-  for (const row of open.values()) {
-    if (row.verdict === "fail") {
-      failures.push(row.id);
-    } else if (row.verdict === "not-run") {
-      for (const code of reasonCodes(row)) {
-        const blocker = kindOf(code) === "blocked-by" ? keyOf(code) : undefined;
-        if (blocker !== undefined) {
-          dependents.set(blocker, [...(dependents.get(blocker) ?? []), row.id]);
-        }
+function assignCauses(open: ReadonlyMap<string, Selected>) {
+  const causes = new Map<string, Map<string, Cause>>();
+  const dependents = new Map<string, Set<string>>();
+  const links: Array<{ from: string; to: string }> = [];
+  const queue: Array<{ id: string; cause: Cause }> = [];
+  const hasBlockingCause = (id: string) =>
+    [...(causes.get(id)?.values() ?? [])].some(([action]) => action !== "warning");
+  const add = (id: string, cause: Cause, propagate = true) => {
+    const current = causes.get(id) ?? new Map<string, Cause>();
+    const identity = causeId(cause);
+    if (!current.has(identity)) {
+      current.set(identity, cause);
+      causes.set(id, current);
+      if (propagate && cause[0] !== "warning") {
+        queue.push({ id, cause });
       }
     }
-  }
-  return { dependents, failures };
-}
-
-/** Follow only edges from Not run records. A cycle without a path to a Fail supplies no endpoint. */
-function terminalFailureByRecord(open: ReadonlyMap<string, Selected>): ReadonlyMap<string, string> {
-  const { dependents, failures } = blockedDependents(open);
-  // Walk the edges backwards. The first (lexically smallest) reachable Fail owns each record;
-  // any later Fail reaching that record cannot win for its dependents either.
-  const terminal = new Map<string, string>();
-  for (const failure of failures.sort(compare)) {
-    const pending = [failure];
-    for (let blocker = pending.pop(); blocker !== undefined; blocker = pending.pop()) {
-      for (const id of dependents.get(blocker) ?? []) {
-        if (!terminal.has(id)) {
-          terminal.set(id, failure);
-          pending.push(id);
-        }
-      }
-    }
-  }
-  return terminal;
-}
-
-const sameAction = (action: Action, key: string) => JSON.stringify([action, key]);
-
-type Group = WorklistItem & { records: WorklistRecord[] };
-
-const ACTION_ORDER: readonly Action[] = [
-  "fix-fail",
-  "capability",
-  "supply-control",
-  "supply-input",
-  "supply-fixture",
-  "judge-screen",
-  "statement-list",
-  "rerun",
-  "product-answer",
-  "fix-adapter",
-  "fix-suite",
-  "resolve-blocker",
-  "inspect-record",
-  "warning",
-];
-
-/** The groups of one worklist, one per action and key. */
-function groups() {
-  const items = new Map<string, Group>();
-  const group = (action: Action, key: string): Group => {
-    const id = sameAction(action, key);
-    const existing = items.get(id);
-    if (existing) {
-      return existing;
-    }
-    const created: Group = { action, key, records: [] };
-    items.set(id, created);
-    return created;
   };
-  return { group, items };
-}
-
-/** Each Fail is its own item, with the published status of the cases that failed it. */
-function addFailures(
-  open: ReadonlyMap<string, Selected>,
-  byCase: ReadonlyMap<string, CaseEvidence>,
-  { group, items }: ReturnType<typeof groups>
-): void {
-  for (const row of open.values()) {
-    if (row.verdict === "fail") {
-      const base = group("fix-fail", row.id);
-      const observed = failedObservations(row, byCase);
-      const item = observed.length ? { ...base, observed } : base;
-      item.records.push(publicationRecord(row, reasonCodes(row)));
-      items.set(sameAction("fix-fail", row.id), item);
+  const drain = () => {
+    for (const { id, cause } of queue) {
+      for (const dependent of dependents.get(id) ?? []) {
+        add(dependent, cause);
+      }
     }
-  }
-}
+    queue.length = 0;
+  };
 
-/** Every other open record joins its root Fail, or the one action that clears it. */
-function addOtherRecords(open: ReadonlyMap<string, Selected>, { group }: ReturnType<typeof groups>): void {
-  const terminalFailures = terminalFailureByRecord(open);
   for (const row of open.values()) {
-    if (row.verdict === "fail") {
-      continue;
-    }
     const codes = reasonCodes(row);
-    const projected = publicationRecord(row, codes);
-    const blocker = terminalFailures.get(row.id);
-    if (row.verdict === "warning") {
-      group("warning", codes[0] ?? row.id).records.push(projected);
-    } else if (blocker === undefined) {
-      const [action, key] = primaryAction(codes, row.id);
-      group(action, key).records.push(projected);
-    } else {
-      group("fix-fail", blocker).records.push(projected);
+    const productUnavailable = codes.some(
+      (code) => code === `input:${INPUT.deployedAccount}` || code === `input:${INPUT.httpTarget}`
+    );
+    if (row.verdict === "fail") {
+      add(row.id, ["fix-fail", row.id]);
+    }
+
+    let assigned = false;
+    for (const code of codes) {
+      if (warningReason(code)) {
+        add(row.id, codeCause(code, productUnavailable));
+        continue;
+      }
+      if (row.verdict === "warning" || (row.verdict === "fail" && kindOf(code) === "violation")) {
+        continue;
+      }
+      if (kindOf(code) === "blocked-by") {
+        // A contradictory reason on another verdict remains visible in reasonCodes, not as a graph edge.
+        if (row.verdict !== "not-run") {
+          continue;
+        }
+        const blocker = keyOf(code);
+        if (blocker) {
+          const verdict = open.get(blocker)?.verdict;
+          if (verdict === "fail" || verdict === "not-run") {
+            const waiting = dependents.get(blocker) ?? new Set<string>();
+            waiting.add(row.id);
+            dependents.set(blocker, waiting);
+            links.push({ from: row.id, to: blocker });
+            assigned = true;
+            continue;
+          }
+        }
+      }
+      add(row.id, codeCause(code, productUnavailable));
+      assigned = true;
+    }
+    if (row.verdict === "warning" && !causes.has(row.id)) {
+      add(row.id, ["warning", "missing-reason"]);
+    } else if (row.verdict !== "warning" && row.verdict !== "fail" && !assigned) {
+      add(row.id, ["inspect-record", "missing-reason"]);
     }
   }
-}
 
-function addCapabilities(findings: readonly Finding[], { group, items }: ReturnType<typeof groups>): void {
-  for (const finding of findings) {
-    const entry = group("capability", finding.item);
-    const code = "reason" in finding ? parseReasonCode(finding.reason.code) : undefined;
-    items.set(sameAction("capability", finding.item), {
-      ...entry,
-      capability: { outcome: finding.outcome, ...(code && { reasonCode: code }) },
-    });
+  // Each distinct actionable root walks all of its dependents; adding a pair once terminates cycles.
+  drain();
+  const unresolved = links.filter(({ to }) => !hasBlockingCause(to));
+  const rooted = new Set(unresolved.filter(({ from }) => hasBlockingCause(from)).map(({ from }) => from));
+  for (const { from, to } of unresolved) {
+    // In a closed unresolved branch, keep the direct blocker rather than making its cycle a terminal root.
+    add(from, ["resolve-blocker", to], rooted.has(from));
   }
+  drain();
+  return causes;
 }
 
-/** A deterministic allocation: each selected non-Pass record has one next action; the ledger keeps all its reasons. */
+const FINDING_ORDER = ["fail", "not-run", "inconclusive", "pass"] as const;
+function findingList(findings: readonly Finding[], key: string): CapabilityFinding[] {
+  return findings
+    .filter(({ item }) => item === key)
+    .map((finding) => {
+      const code = "reason" in finding ? parseReasonCode(finding.reason.code) : undefined;
+      return { answer: finding.answer, outcome: finding.outcome, ...(code && { reasonCode: code }) };
+    })
+    .sort(
+      (a, b) =>
+        FINDING_ORDER.indexOf(a.outcome) - FINDING_ORDER.indexOf(b.outcome) ||
+        compare(a.reasonCode ?? "", b.reasonCode ?? "") ||
+        compare(String(a.answer), String(b.answer))
+    );
+}
+
+interface Group {
+  readonly cause: Cause;
+  readonly records: WorklistRecord[];
+}
+
+/** This presentation never changes a selected verdict: every row joins each known independent cause. */
 export function buildWorklist({ records, cases = [], capabilities = [] }: WorklistInput): Worklist | undefined {
+  if (records === undefined) {
+    return undefined;
+  }
   const open = new Map<string, Selected>();
-  for (const row of records ?? []) {
+  for (const row of records) {
     if (row.state === "selected" && row.verdict !== "pass") {
       open.set(row.id, row);
     }
   }
-  const findings = capabilities.filter(({ outcome }) => outcome !== "pass");
-  if (records === undefined && findings.length === 0) {
-    return undefined;
+  const causes = assignCauses(open);
+  const groups = new Map<string, Group>();
+  const blockingCounts = new Map<string, number>();
+  for (const row of open.values()) {
+    const rowCauses = [...(causes.get(row.id)?.values() ?? [])];
+    blockingCounts.set(row.id, rowCauses.filter(([action]) => action !== "warning").length);
+    const projected = publicationRecord(row, reasonCodes(row));
+    for (const cause of rowCauses) {
+      const key = causeId(cause);
+      const group = groups.get(key) ?? { cause, records: [] };
+      group.records.push(projected);
+      groups.set(key, group);
+    }
   }
 
-  const built = groups();
-  addFailures(open, new Map(cases.map((row) => [row.caseId, row])), built);
-  addOtherRecords(open, built);
-  addCapabilities(findings, built);
-
-  const ordered = [...built.items.values()].sort(
-    (a, b) =>
-      ACTION_ORDER.indexOf(a.action) - ACTION_ORDER.indexOf(b.action) ||
-      (a.action === "fix-fail" && b.action === "fix-fail" ? b.records.length - a.records.length : 0) ||
-      compare(a.key, b.key)
-  );
+  const byCase = failureStatuses(cases);
+  const items: WorklistItem[] = [...groups.values()].map(({ cause: [action, key], records: members }) => {
+    const primary = action === "fix-fail" ? open.get(key) : undefined;
+    const observed = primary ? failedObservations(primary, byCase) : [];
+    const capabilityFindings = action === "capability" ? findingList(capabilities, key) : [];
+    const [first] = capabilityFindings;
+    return {
+      action,
+      key,
+      owner: ownerFor(action, key),
+      records: members.sort((a, b) => compare(a.id, b.id)),
+      touches: members.length,
+      decides: action === "warning" ? 0 : members.filter(({ id }) => blockingCounts.get(id) === 1).length,
+      ...(observed.length && { observed }),
+      ...(first && {
+        capability: { outcome: first.outcome, ...(first.reasonCode && { reasonCode: first.reasonCode }) },
+        capabilityFindings,
+      }),
+    };
+  });
+  const actionCompare = (a: WorklistItem, b: WorklistItem) =>
+    ACTION_ORDER.indexOf(a.action) - ACTION_ORDER.indexOf(b.action) || compare(a.key, b.key);
   return {
-    actions: ordered.filter(({ action }) => action !== "warning"),
-    warnings: ordered.filter(({ action }) => action === "warning"),
+    actions: items.filter(({ action }) => action !== "warning").sort((a, b) => b.decides - a.decides || actionCompare(a, b)),
+    warnings: items.filter(({ action }) => action === "warning").sort((a, b) => b.touches - a.touches || actionCompare(a, b)),
   };
 }
 
