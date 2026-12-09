@@ -138,6 +138,17 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
       expectedFailingCaseIds(fault, TOKEN_LIFECYCLE_CASES),
       JSON.stringify(results)
     );
+    if (fault === "AS-35" || fault === "S10-token-security-6") {
+      const expiryCase = "AS-35/token-family-continuous-token-finite-expiration";
+      for (const [record, outcome] of [
+        ["AS-35", "not-verified"],
+        ["7-1484-4", "not-verified"],
+        ["AS-35b", "pass"],
+        ["7-1484-4b", "pass"],
+      ] as const) {
+        assert.equal(results.find(({ caseId }) => caseId === `${expiryCase}@${record}`)?.outcome, outcome, record);
+      }
+    }
     // A fault that makes the AS refuse a valid query leaves its dependents open, not failed; no other outcome is allowed.
     for (const result of results) {
       assert.ok(isAllowedFaultOutcome(result, fault), JSON.stringify(result));
@@ -1272,8 +1283,8 @@ test("single-use expiry in expires_in is enough when introspection has no exp", 
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
-// Core 1484: a continuous token with no expiration is a SHOULD failure. Both decoded expiry sources absent is that case.
-test("a continuous token whose responses omit both expiry sources fails AS-35", async () => {
+// Core 1484 and 2551 recommend expiration. These responses do not prove the persisted token has no expiry.
+test("a continuous token with no observed expiry does not fail AS-35", async () => {
   const result = await runWithFetchRewrite(
     "AS-35/token-family-continuous-token-finite-expiration",
     async (url, request, response) => {
@@ -1304,7 +1315,9 @@ test("a continuous token whose responses omit both expiry sources fails AS-35", 
       };
     }
   );
-  assert.equal(result.outcome, "fail", JSON.stringify(result));
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(result.cause, "suite");
+  assert.match(result.missingInput, /Warning under Core 1484 and 2551/u);
 });
 
 test("a rate-limited retired-token disposition write is not a conformance failure", async () => {
@@ -1627,7 +1640,7 @@ test("a single-use token whose grant shows no expiry is Not verified, not a pass
   }
 });
 
-test("an introspection expiry that is not later than issuance does not show a finite expiry", async () => {
+test("an introspection expiry before issuance fails the stated-lifetime obligations, not AS-35", async () => {
   const expiryCaseId = "AS-35/token-family-continuous-token-finite-expiration";
   const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === expiryCaseId);
   assert.ok(testCase, expiryCaseId);
@@ -1652,8 +1665,10 @@ test("an introspection expiry that is not later than issuance does not show a fi
       introspect: async (token: string) => ({ ...((await introspect(token)) as object), exp: 1 }),
     };
     const results = await runFamilyAssertions(testCase, { families: { tokens: past } });
-    const result = results.find(({ caseId: resultCaseId }) => resultCaseId === `${expiryCaseId}@AS-35`);
-    assert.equal(result?.outcome, "fail", JSON.stringify(results));
+    const byRecord = (id: string) => results.find(({ caseId }) => caseId === `${expiryCaseId}@${id}`);
+    assert.equal(byRecord("AS-35")?.outcome, "not-verified", JSON.stringify(results));
+    assert.equal(byRecord("S10-token-security-7")?.outcome, "fail", JSON.stringify(results));
+    assert.equal(byRecord("S10-token-security-9")?.outcome, "fail", JSON.stringify(results));
   } finally {
     globalThis.fetch = realFetch;
     await peer.close();

@@ -1584,7 +1584,7 @@ function expiresInAgreesWithExp(
   if (issuedAt === undefined) {
     return unresolved(source, "An observed issuance time for the access token itself, not the grant's timestamp");
   }
-  const agrees = Math.abs(issuedAt + lifetime * 1000 - exp * 1000) <= EXPIRY_TOLERANCE_MS;
+  const agrees = exp * 1000 > issuedAt && Math.abs(issuedAt + lifetime * 1000 - exp * 1000) <= EXPIRY_TOLERANCE_MS;
   return observed(
     source,
     agrees,
@@ -1680,11 +1680,29 @@ function finiteExpiry(
 
 const INITIAL_EXPIRY_ROUTES = ["POST token endpoint (authorization code)", "Token introspection"] as const;
 
+function finiteExpirationRecommendation(result: AssertionOutcome): AssertionOutcome {
+  // Core 1484 and 2551 recommend finite lifetime. The pinned per-record model
+  // cannot carry a Warning; do not turn a departure into a product Fail or a Pass.
+  // Core 2736 still governs a stated lifetime through separate MUST observations.
+  if (result.outcome === "fail") {
+    return {
+      outcome: "not-verified",
+      cause: "suite",
+      missingInput: `Support for a per-record Warning under Core 1484 and 2551. Observed: ${result.detail}`,
+    };
+  }
+  return result;
+}
+
 async function continuousRenewal(
   family: CapturingTokenFamily,
   as: OAuth,
   first: Awaited<ReturnType<typeof issue>>
-): Promise<{ renewal: AssertionOutcome; successorExpiry?: AssertionOutcome }> {
+): Promise<{
+  renewal: AssertionOutcome;
+  successorExpiry?: AssertionOutcome;
+  successorStatedLifetime?: AssertionOutcome;
+}> {
   const source = "Continuous token refresh-family renewal";
   const unknown = unresolved(source, "A decoded response that renews the same grant with a successor access token");
   if (!first.refresh) {
@@ -1694,7 +1712,11 @@ async function continuousRenewal(
   const body = object(next?.json);
   const bearer = text(body.access_token);
   if (next?.status !== 200 || !bearer) {
-    return { renewal: unknown };
+    return {
+      renewal: next
+        ? unresolved(source, `A decoded successor access token; renewal replied HTTP ${next.status} without one`)
+        : unknown,
+    };
   }
   const status = tokenObservation(await family.introspect(bearer).catch(() => undefined));
   const grant = object(object(rows(body.authorization_details)[0]).grant);
@@ -1711,13 +1733,21 @@ async function continuousRenewal(
       : unknown;
   const issuedAt = await observedIssuanceTime(family, { token: bearer, headers: next.headers }, status);
   const successorExpiry = family.capture.attach(
-    finiteExpiry("Renewed continuous token expiry", body, status, issuedAt),
+    finiteExpirationRecommendation(finiteExpiry("Renewed continuous token expiry", body, status, issuedAt)),
     "case",
     finitePositive(body.expires_in)
       ? ["POST token endpoint (refresh)"]
       : ["POST token endpoint (refresh)", "Token introspection"]
   );
-  return { renewal, successorExpiry };
+  // The absence of an expiry observation is not a wrong stated lifetime.
+  // When the successor actually claims expires_in, judge Core 2736 on that token.
+  const successorStatedLifetime = "expires_in" in body
+    ? family.capture.attach(expiresInAgreesWithExp(body, status, issuedAt), "case", [
+        "POST token endpoint (refresh)",
+        "Token introspection",
+      ])
+    : undefined;
+  return { renewal, successorExpiry, ...(successorStatedLifetime && { successorStatedLifetime }) };
 }
 
 const finiteExpiration = defineCase(
@@ -1729,7 +1759,7 @@ const finiteExpiration = defineCase(
     const first = await issue(family, as);
     const status = tokenObservation(await family.introspect(first.token).catch(() => undefined));
     const at = await observedIssuanceTime(family, first, status);
-    const initial = finiteExpiry("Initial continuous token expiry", first.body, status, at);
+    const initial = finiteExpirationRecommendation(finiteExpiry("Initial continuous token expiry", first.body, status, at));
     const finite = capture.attach(
       initial,
       "case",
@@ -1744,29 +1774,41 @@ const finiteExpiration = defineCase(
       "S10-token-security-8": capture.attach(noExpiryOmitsExpiresIn(first.body, status), "case", INITIAL_EXPIRY_ROUTES),
       "S10-token-security-9": capture.attach(noExpiresInOmitsExp(first.body, status), "case", INITIAL_EXPIRY_ROUTES),
     };
-    const { renewal, successorExpiry } = await continuousRenewal(family, as, first);
-    // Evidence that the initial token expires cannot settle the lifetime of a token issued on renewal.
-    const observedLifetimes = successorExpiry ? [finite, successorExpiry] : [finite];
-    const expiry: AssertionOutcome =
-      observedLifetimes.find(({ outcome }) => outcome === "fail") ??
-      observedLifetimes.find(({ outcome }) => outcome !== "pass") ??
-      (finite.outcome === "pass" && successorExpiry?.outcome === "pass"
-        ? { ...finite, evidence: [finite.evidence[0], ...finite.evidence.slice(1), ...successorExpiry.evidence] }
-        : finite);
+    const { renewal, successorExpiry, successorStatedLifetime } = await continuousRenewal(family, as, first);
+    // The initial token does not decide the expiry of a successor that the suite never saw.
+    // An HTTP 410 here is already unobserved renewal; Core 321's permitted 410 is about RS cursors, not this exchange.
+    const successor = renewal.outcome === "pass"
+      ? successorExpiry ?? unresolved("Renewed continuous token expiry", "An observed successor lifetime")
+      : renewal.outcome === "not-verified"
+        ? renewal
+        : unresolved("Renewed continuous token expiry", "An expiry observation for a successor bound to the same grant");
+    const expiredOrWrong = successorStatedLifetime?.outcome === "fail";
+    const expiry: AssertionOutcome = expiredOrWrong
+      ? unresolved("Renewed continuous token expiry", "A successor with a lifetime consistent with its stated expiry")
+      : finite.outcome === "pass" && successor.outcome === "pass"
+        ? { ...finite, evidence: [finite.evidence[0], ...finite.evidence.slice(1), ...successor.evidence] }
+        : finite.outcome !== "pass" ? finite : successor;
     const renewed = capture.attach(renewal, "case", ["POST token endpoint (refresh)"]);
-    // Core 1484 and 2551 give the finite expiration and the refresh-family renewal in one sentence: a token with no
-    // expiration fails both halves, and an unobserved renewal leaves the sentence Not verified, never Passed.
-    const sentence =
-      [expiry, renewed].find(({ outcome }) => outcome === "fail") ??
-      [expiry, renewed].find(({ outcome }) => outcome !== "pass") ??
-      renewed;
+    // A proven same-grant renewal does not depend on observing a recommended expiry.
+    const familyRenewal = expiredOrWrong && renewed.outcome === "pass"
+      ? unresolved("Continuous token refresh-family renewal", "A same-grant successor without a contradictory stated lifetime")
+      : renewed;
+    const firstStatedLifetime = expiryFields["S10-token-security-7"];
+    const statedLifetime = firstStatedLifetime.outcome === "fail"
+      ? firstStatedLifetime
+      : successorStatedLifetime?.outcome === "fail" || successorStatedLifetime?.outcome === "not-verified"
+        ? successorStatedLifetime
+        : firstStatedLifetime.outcome === "pass" && successorStatedLifetime?.outcome === "pass"
+          ? { ...firstStatedLifetime, evidence: [firstStatedLifetime.evidence[0], ...firstStatedLifetime.evidence.slice(1), ...successorStatedLifetime.evidence] }
+          : firstStatedLifetime;
     return {
       byRecord: {
         "AS-35": expiry,
         "7-1484-4": expiry,
-        "AS-35b": sentence,
-        "7-1484-4b": sentence,
+        "AS-35b": familyRenewal,
+        "7-1484-4b": familyRenewal,
         ...expiryFields,
+        "S10-token-security-7": statedLifetime,
       },
     };
   },
