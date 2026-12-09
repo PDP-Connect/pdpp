@@ -335,6 +335,9 @@ it("missing hooks and inconclusive controls skip instead of passing", async () =
     unsupported
   );
   assert.equal(legacyOutcomeName(chosen.outcome), "not-verified", legacyDetail(chosen));
+  const stable = await outcome("7.4-5/later-grant-keeps-the-subject-identifier-after-the-election-changes", unsupported);
+  assert.match(legacyDetail(stable), /No election order could be exercised/u);
+  assert.doesNotMatch(legacyDetail(stable), /exercised orders showed no change/u);
 });
 
 it("requires a real redirect for the registered callback and a decoded decision for the unregistered request", async () => {

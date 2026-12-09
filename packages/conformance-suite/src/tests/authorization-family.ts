@@ -337,6 +337,43 @@ const publicRegistration = defineAuthorizationCase(
   ["6.R1041-1"],
   "public-client-discovery-matches-registration-inventory",
   async (family) => {
+    const response = await family.request(new Request(family.metadataUrl));
+    requireDecision(response.status === 200, "The issuer's public RFC 8414 discovery reply");
+    const document = record(await response.json().catch(() => undefined));
+    const issuer = typeof document.issuer === "string" ? URL.parse(document.issuer) : null;
+    const issuerPath = issuer?.pathname.replace(TRAILING_SLASH, "");
+    requiredObservation(
+      issuer && new URL(FIXTURE_AS_PATHS.metadata + issuerPath, issuer).href === family.metadataUrl,
+      reason.fixture("issuer-metadata-binding", "RFC 8414 metadata attributable to the assessed issuer")
+    );
+    const modes = document.pdpp_registration_modes_supported;
+    if (
+      (modes === undefined ||
+        (Array.isArray(modes) &&
+          modes.every((mode) => typeof mode === "string" && mode.length > 0) &&
+          !modes.includes("pre_registered_public"))) &&
+      (document.pdpp_pre_registered_public_clients === undefined ||
+        (Array.isArray(document.pdpp_pre_registered_public_clients) &&
+          document.pdpp_pre_registered_public_clients.length === 0))
+    ) {
+      // Core 1039-1041 bind only entries of the published field, which the reference publishes when the metadata
+      // advertises the mode. The issuer-bound metadata does not advertise it and publishes no entry, so the duty
+      // has nothing to bind; no registry read is needed.
+      const { trigger } = requirementRecord("6.R1041-1");
+      if (trigger.kind === "core-condition") {
+        return {
+          outcome: "not-applicable",
+          condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+          evidence: [
+            {
+              source: family.metadataUrl,
+              observation:
+                "The issuer-bound RFC 8414 metadata does not advertise pre_registered_public in pdpp_registration_modes_supported and publishes no pdpp_pre_registered_public_clients entry.",
+            },
+          ],
+        };
+      }
+    }
     const inventory = requiredObservation(
       family.publicRegistrationInventory,
       reason.control(
@@ -358,15 +395,6 @@ const publicRegistration = defineAuthorizationCase(
         "classified-client-registration",
         "Separate public pre-registration, dynamic, owner-scoped and private registration controls with private values"
       )
-    );
-    const response = await family.request(new Request(family.metadataUrl));
-    requireDecision(response.status === 200, "The issuer's public RFC 8414 discovery reply");
-    const document = record(await response.json().catch(() => undefined));
-    const issuer = typeof document.issuer === "string" ? URL.parse(document.issuer) : null;
-    const issuerPath = issuer?.pathname.replace(TRAILING_SLASH, "");
-    requiredObservation(
-      issuer && new URL(FIXTURE_AS_PATHS.metadata + issuerPath, issuer).href === family.metadataUrl,
-      reason.fixture("issuer-metadata-binding", "RFC 8414 metadata attributable to the assessed issuer")
     );
     const entries = document.pdpp_pre_registered_public_clients;
     requiredObservation(

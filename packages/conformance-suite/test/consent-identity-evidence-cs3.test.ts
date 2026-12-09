@@ -422,6 +422,25 @@ test("7.4-5: an election change the deployment did not apply is Not verified, no
   assert.equal(await outcome(STABLE, refusing), "not-verified");
 });
 
+test("7.4-5: one order that cannot begin never passes the case", async () => {
+  const selection = {
+    ...approving(bound, bound),
+    identifierElection: {
+      begin: async (e: "pairwise" | "chosen") => (e === "chosen" ? null : e),
+      change: async () => true,
+    },
+  };
+  assert.equal(await outcome(STABLE, selection), "not-verified");
+});
+
+test("7.4-4: a deployment that answers the chosen election with another election is Not verified", async () => {
+  const selection = {
+    ...approving(bound, bound),
+    identifierElection: { begin: async () => "pairwise" as const, change: async () => true },
+  };
+  assert.equal(await outcome(CHOSEN, selection), "not-verified");
+});
+
 test("7.4-5: an applied election change with an unchanged subject passes", async () => {
   assert.equal(await outcome(STABLE, approving(bound, bound)), "pass");
 });
