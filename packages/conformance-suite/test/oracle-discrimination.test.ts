@@ -521,6 +521,44 @@ it("RS-14 accepts equivalent metadata with a reordered required array", async ()
   }
 });
 
+it("RS-14 judges the stream that declares query power, not the first multi-field stream", async () => {
+  const adapter = new SelfTestAdapter();
+  const { streams } = await adapter.setup();
+  try {
+    // Only the first multi-field stream loses its query declaration; the second keeps its own.
+    const firstWide = streams.find((s) => s.fields.length >= 2);
+    const judged = streams.map((s) =>
+      s === firstWide && s.expectedOwnerMetadata
+        ? { ...s, expectedOwnerMetadata: { ...s.expectedOwnerMetadata, query: {} } }
+        : s
+    );
+    const result = await runCase(
+      caseById("RS-14/owner-metadata-full-current-document"),
+      makeContext(adapter, judged)
+    );
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  } finally {
+    await adapter.teardown();
+  }
+});
+
+it("RS-14 stops at the declare check when no stream declares query power", async () => {
+  const adapter = new SelfTestAdapter();
+  const { streams } = await adapter.setup();
+  try {
+    const undeclared = streams.map((s) =>
+      s.expectedOwnerMetadata ? { ...s, expectedOwnerMetadata: { ...s.expectedOwnerMetadata, query: {} } } : s
+    );
+    const result = await runCase(
+      caseById("RS-14/owner-metadata-full-current-document"),
+      makeContext(adapter, undeclared)
+    );
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  } finally {
+    await adapter.teardown();
+  }
+});
+
 const SYNTHETIC_TOKEN_PATTERN = /token_[0-9]+/u;
 
 class SingleUseSelfTestAdapter extends SelfTestAdapter {

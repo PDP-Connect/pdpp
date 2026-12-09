@@ -2996,7 +2996,10 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     assertion:
       "An owner-token stream-metadata read returns the full current schema and declared query/view/relationship capabilities, not a grant-projected subset.",
     async run({ adapter, streams, path }) {
-      const stream = streams.find((s) => s.fields.length >= 2);
+      // Prefer the stream whose retained declaration carries query power: the query comparison below is the
+      // last check of this case, and a stream with none can only end in the "declare" stop.
+      const wide = streams.filter((s) => s.fields.length >= 2);
+      const stream = wide.find((s) => hasDeclaredCapability(s.expectedOwnerMetadata?.query)) ?? wide[0];
       if (!stream) {
         return notRun(
           reason.fixture(
