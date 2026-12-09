@@ -158,8 +158,8 @@
     "note": "Promote the disclaimer slice, not an unverified attribution of the capture to the product. | kit check pdpp-conf-kitcheck-i5t1-1-1209: conformance/src/vana-ps-owner-ending.ts:92",
     "partial": true,
     "unchecked": "Scope, exceptions, delivery limits and dates in the confirmation.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "90da783564525459d4391cf37ca98308f59230c40bd2421ae7c949092b251cc3",
     "sourceHashScope": "case"
   },
@@ -397,6 +397,22 @@
     "sourceHashScope": "case"
   },
   {
+    "test": "family:AS-19a/token-family-concurrent-code-redemption",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-muse-01-1209",
+    "coreLines": [
+      2535,
+      2740
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "It soundly judges atomicity by at most one issued token, leaving the losers' error code unchecked.",
+    "partial": true,
+    "unchecked": "invalid_grant error returned to losing redemptions",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "2ae276af11d7acdb69c663debeb2a99fda7b3b4f1f5e87f2f1f9339c5ac8c9b4",
+    "sourceHashScope": "case"
+  },
+  {
     "test": "family:AS-40/token-family-acknowledged-erasure-blocks-positive-assessment",
     "reviewer": "muse/dot review job pdpp-conf-promo-t2-12-1209",
     "coreLines": [
@@ -434,6 +450,21 @@
     "reviewerFamily": "muse",
     "makerFamily": "claude",
     "sourceHash": "96d6eec9909d34d8f9092b8713d0304a3adc2dcb1be7a9191f09549e41b31ebd",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "family:D1a-7/shared-pre-revocation-answer-expires-before-read-or-signed-blob",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w2-muse-01-1209",
+    "coreLines": [
+      2686
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "NA on observed co-location and otherwise only the >60s held-answer read/blob variant of 2686 is checked via normal protected requests (control-header setup counts).",
+    "partial": true,
+    "unchecked": "other D1a restore/issuance paths",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "6401157912c2093b513d4ee3a5f241c65a4e086ceeb19b63c387b27ab96a76c5",
     "sourceHashScope": "case"
   },
   {
@@ -486,6 +517,48 @@
     "sourceHashScope": "case"
   },
   {
+    "test": "family:RS-16a/protected-resource-metadata-and-challenge",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-muse-01-1209",
+    "coreLines": [
+      2036,
+      2038,
+      2434,
+      2595
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Metadata members and challenges judged here are Core-required, with the enumerable-issuer member left unchecked in this case.",
+    "partial": true,
+    "unchecked": "authorization_servers when the issuer set is enumerable",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "89f610fa144e94c340728cc17abdaab4236d235aadf90f2c04d89e2b06af3f8d",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "family:RS-18a/blob-served-only-through-a-readable-reference",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-muse-01-1209",
+    "coreLines": [
+      2356,
+      2358,
+      2360,
+      2364,
+      2367,
+      2369,
+      2380,
+      2384,
+      2428,
+      2597
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Readable-reference refusals are judged through normal blob fetches, leaving redirect signed-URL expiry unchecked.",
+    "partial": true,
+    "unchecked": "signed-URL expiry on a 302 redirect",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "1590f224e69e4d97f9eb73b3a7384683ef0ce9958b8e4f7ef8ad972a44b0d345",
+    "sourceHashScope": "case"
+  },
+  {
     "test": "family:RS-19/token-family-rejects-unknown-bearer",
     "reviewer": "muse/dot review job pdpp-conf-promo-t2-12-1209",
     "coreLines": [
@@ -510,6 +583,23 @@
     "reviewerFamily": "muse",
     "makerFamily": "claude",
     "sourceHash": "e4fbbb8763766ea48e63f73350fc7b2cc3453265ecdac5dada34950cb01dd8b7",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "family:RS-21a/tokens-bind-to-their-query-context",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-muse-01-1209",
+    "coreLines": [
+      2247,
+      2253,
+      2600
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Sampled order, fields, token-space, stream and grant mismatches are sound partial coverage of context binding.",
+    "partial": true,
+    "unchecked": "view, expand, filter and version context binding",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "701eee4b12571a77ebc936c3f11125ae8de6b6e7e2b781ec133206459aef8577",
     "sourceHashScope": "case"
   },
   {
@@ -714,6 +804,21 @@
     "reviewerFamily": "muse",
     "makerFamily": "claude",
     "sourceHash": "b13d2487427ae4e748cf35c0943806cd573f5853853aac027357222d248d7867",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:4.4-1/next-changes-since-tokens-reveal-no-seeded-key-time-or-value",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w2-muse-01-1209",
+    "coreLines": [
+      294
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Normal owner sync reads (producer setup via normal path) check seeded markers only through standard decodings, a partial sample of Core 294.",
+    "partial": true,
+    "unchecked": "privately encoded readable positions",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
   {
@@ -1104,8 +1209,8 @@
     "note": "Promote this rendered-label oracle and credit a product run only with an authentic owner-surface capture. | kit check pdpp-conf-kitcheck-i5t1-1-1209: conformance/src/vana-ps-declare.ts:188",
     "partial": true,
     "unchecked": "Other declaration admission and language-map duties.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "ccf57ce34701abe3a095b118a75968fd57f5b21e4c8aef97792dd39749dd556d",
     "sourceHashScope": "case"
   },
@@ -1228,8 +1333,8 @@
     "note": "The valid-duration control and sampled decoded OAuth refusals decide the AS-side grammar on the exercised entry point, subject to source attribution of both answers.",
     "partial": true,
     "unchecked": "client-side disposal; unsampled duration grammar and other entry points",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "d5fd45d79974cf8c9eb2955f6bdae78322608028f58a75f44ce94b7da4fcc04e",
     "sourceHashScope": "case"
   },
@@ -1659,8 +1764,8 @@
     "note": "With independently sourced authority and archive, the evaluator verifies the ordinary route's acknowledged deletion response, not the persistence of the deletion.",
     "partial": true,
     "unchecked": "post-delete absence and other authorization/deletion paths",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "5f0a42ea6b2f96ad5e8ac143e803049fdd8c6f97d516f3e1a74ea637272e68aa",
     "sourceHashScope": "case"
   },
@@ -1976,6 +2081,21 @@
     "sourceHashScope": "case"
   },
   {
+    "test": "legacy:RS-2/granted-stream-readable",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w2-muse-02-1209",
+    "coreLines": [
+      2212
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Core 2212 returns grant-filtered records; test checks only HTTP 200 success on the normal records endpoint, so it is a partial check.",
+    "partial": true,
+    "unchecked": "returned records and grant filtering of their contents",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "a130c977ec85e3c3d11bebe404016e0d4a51c824774bf310567603e8bc5e276a",
+    "sourceHashScope": "case"
+  },
+  {
     "test": "legacy:RS-2/ungranted-stream-refused",
     "reviewer": "muse/dot review job pdpp-conf-promo-t2-10-1209",
     "coreLines": [
@@ -2029,6 +2149,21 @@
     "reviewerFamily": "muse",
     "makerFamily": "claude",
     "sourceHash": "68cc79778a3cd98454688ef853f976574440ca3c174a8aa57ab8be4528b5b722",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:RS-21/page-cursors-reveal-no-seeded-key-time-or-value",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w2-muse-02-1209",
+    "coreLines": [
+      294
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Core 294 forbids page cursors revealing readable position/time/field value; searching standard decodings of sampled cursors is a partial check, not a wrong verdict on what it checks.",
+    "partial": true,
+    "unchecked": "privately encoded readable positions and unseeded values",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
   {
@@ -2211,8 +2346,8 @@
     "note": "One mutable consent-time exit is covered, not overall sync conformance. | kit check pdpp-conf-kitcheck-i5t1-1-1209: conformance/src/vana-ps-blobhttp.ts:604",
     "partial": true,
     "unchecked": "Other sync horizons, expiry and pagination cases.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -2297,6 +2432,21 @@
     "sourceHashScope": "case"
   },
   {
+    "test": "legacy:RS-9/client-token-expand-rejected",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w2-muse-02-1209",
+    "coreLines": [
+      2239
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Core 2239 requires 400 invalid_request; checking only the 400 rejection is a partial check under the new rules.",
+    "partial": true,
+    "unchecked": "invalid_request error code and rejection before metadata lookup",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "0ff8fdd6cb165957e6e0c437f4fac2f78cba158b70136c99d8f1e7021266e47e",
+    "sourceHashScope": "case"
+  },
+  {
     "test": "legacy:RS-9/owner-view-and-fields-are-mutually-exclusive",
     "reviewer": "muse/dot review job pdpp-conf-promo-i5t1-03-1209",
     "coreLines": [
@@ -2308,8 +2458,8 @@
     "note": "Two independently successful single-selector owner requests support attributing the structured rejection of the combined request to the list mutex.",
     "partial": true,
     "unchecked": "client-token view rules and owner detail reads",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "4a2782921b30f36c57e0ce355015fbff964834c20e9d9acd565d27d49bf7c975",
     "sourceHashScope": "case"
   }
