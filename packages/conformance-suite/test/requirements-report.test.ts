@@ -62,7 +62,7 @@ const asRoles = (clause: (typeof CLAUSE_MATRIX)[number]) =>
   new Set(clause.role.filter((r) => r === "authorization-server" || r === "resource-server" || r === "client"));
 
 test("a sampled duty passes on its recorded cases and an observed failure still wins", async () => {
-  const clause = clauseWith((candidate) => candidate.clauseId === "8.17-10");
+  const clause = clauseWith((candidate) => candidate.clauseId === "8.13-2");
   const cases = ALL_CASES.filter(({ caseId }) => clause.caseIds.includes(caseId));
   assert.equal(cases.length, 2);
 
@@ -77,8 +77,8 @@ test("a sampled duty passes on its recorded cases and an observed failure still 
   const requirement = requirements.must.find(({ clauseId }) => clauseId === clause.clauseId);
   const record = clean.assessment.records.find(({ record: entry }) => entry.id === clause.clauseId);
   const exampleIds = [
-    "RS-11/http-contract-confirmation-on-read",
-    "RS-11/exact-version-and-response-confirmation-variants",
+    "RS-23/single-record-needs-explicit-instance-for-fan-in",
+    "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
   ];
   assert.equal(requirement?.result, "pass");
   assert.equal(record?.outcome, "pass");
@@ -89,13 +89,13 @@ test("a sampled duty passes on its recorded cases and an observed failure still 
   assert.deepEqual(
     record.testedOn?.map(({ exchanges }) => exchanges.map(({ status }) => status)),
     [
-      [200, 200, 400],
-      [200, 400, 400, 400, 400, 400, 400, 200],
+      [200, 404, 400, 400],
+      [200, 200, 404, 400, 400, 400, 400, 404, 200],
     ]
   );
   assert.deepEqual(record.testedOn?.[0]?.exchanges[0], {
     evidenceIndex: 1,
-    operation: "GET /v1/streams/*/records",
+    operation: "GET /v1/streams/*/records/* (query: instance_id)",
     status: 200,
   });
   assert.deepEqual(requirement.testedOn, record.testedOn);
@@ -114,7 +114,7 @@ test("a sampled duty passes on its recorded cases and an observed failure still 
   );
 
   const faulted = await runAssessedSuite(
-    new SelfTestAdapter(undefined, new Set(["accept-combined-http-version"])),
+    new SelfTestAdapter(undefined, new Set(["allow-owner-fan-in-detail-without-instance"])),
     cases,
     {},
     true
