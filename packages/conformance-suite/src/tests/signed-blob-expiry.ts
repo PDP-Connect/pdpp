@@ -149,16 +149,21 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
   observation: { kind: "adapter-observed" },
   assertion: `An independently reachable fixture signed URL expires by the binding ${kind} deadline.`,
   appliesWhen: (adapter) => adapter.capabilities.blobs === true,
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the receipt branch and the live-link branch return the same verdict shape in order.
   async run({ adapter, path }) {
     const record = kind === "cache" || kind === "introspection" ? "RS-18c" : "RS-18d";
     const receipts = adapter.families?.resources?.reviewReceipts?.signedLinkExpiry;
     if (receipts) {
       const observation = judgeSignedLinkExpiry(kind, receipts[kind]);
-      const detail = observation.outcome === "not-verified" ? observation.missingInput : observation.evidence[0].observation;
+      const detail =
+        observation.outcome === "not-verified" ? observation.missingInput : observation.evidence[0].observation;
       const verdict = { outcome: observation.outcome, detail };
       return {
         ...verdict,
-        observation: { kind: "adapter-observed", provenanceNote: "Receipt already captured independently; this case did not access a link." },
+        observation: {
+          kind: "adapter-observed",
+          provenanceNote: "Receipt already captured independently; this case did not access a link.",
+        },
         byRecord: { [record]: verdict },
       };
     }

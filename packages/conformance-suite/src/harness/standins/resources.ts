@@ -120,7 +120,6 @@ export async function startResourceStandIn(
     readonly alternateResourceContract?: () => FixtureAlternateContract | undefined;
     readonly provenance?: Pick<ResourceProvenanceProbe, "policy" | "streams">;
     readonly sourceId?: string;
-    readonly reviewReceipts?: ResourcesFamily["reviewReceipts"];
     readonly secondSource?: ResourcesFamily;
     readonly extension?: "core-only" | "registered-evidence";
     readonly collection?: ReturnType<typeof collectionHistory>;
@@ -1008,7 +1007,6 @@ export async function startResourceStandIn(
   return {
     kind: "resources",
     authorizationServerInventory: [peer.url],
-    ...(faults.reviewReceipts ? { reviewReceipts: faults.reviewReceipts } : {}),
     profileTokenKindProbes: [],
     resource: frontUrl,
     protectedUrl: `${frontUrl}${QUERY_BASE}/streams`,

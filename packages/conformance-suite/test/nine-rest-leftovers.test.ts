@@ -1,17 +1,22 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+// biome-ignore-all lint/suspicious/noUnnecessaryConditions: the receipt checkers take untyped adapter data, so the tests pass partial and absent receipts.
 
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { AssertionOutcome } from "../src/report/result.ts";
-import { INTROSPECTION_CASES } from "../src/tests/resource-family-introspection.ts";
+import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { SIGNED_BLOB_EXPIRY_CASES } from "../src/tests/signed-blob-expiry.ts";
 import { retiredPublicLifecycleOutcomes } from "../src/tests/token-family.ts";
 
-type Verdict = { readonly outcome: string };
-type Result = { readonly byRecord?: Readonly<Record<string, Verdict>> };
+interface Verdict {
+  readonly outcome: string;
+}
+interface Result {
+  readonly byRecord?: Readonly<Record<string, Verdict>>;
+}
 
 const deciding: AssertionOutcome = {
   outcome: "pass",
@@ -30,13 +35,22 @@ const lifecycle = {
 };
 
 function historicalOutcome(observation?: unknown): Result {
-  return Reflect.apply(retiredPublicLifecycleOutcomes, undefined, [deciding, deciding, deciding, deciding, observation]) as Result;
+  return Reflect.apply(retiredPublicLifecycleOutcomes, undefined, [
+    deciding,
+    deciding,
+    deciding,
+    deciding,
+    observation,
+  ]) as Result;
 }
 
 test("AS-39 only credits an independently observed complete lifecycle, and fails a storage violation", () => {
   assert.equal(historicalOutcome(lifecycle).byRecord?.["AS-39"]?.outcome, "pass");
   assert.equal(historicalOutcome().byRecord?.["AS-39"]?.outcome, "not-verified");
-  assert.equal(historicalOutcome({ ...lifecycle, coveringQueryStates: undefined }).byRecord?.["AS-39"]?.outcome, "not-verified");
+  assert.equal(
+    historicalOutcome({ ...lifecycle, coveringQueryStates: undefined }).byRecord?.["AS-39"]?.outcome,
+    "not-verified"
+  );
   assert.equal(historicalOutcome({ ...lifecycle, coveringQueryStates: false }).byRecord?.["AS-39"]?.outcome, "fail");
   const contradiction = historicalOutcome({
     ...lifecycle,
@@ -48,20 +62,50 @@ test("AS-39 only credits an independently observed complete lifecycle, and fails
 
 const local = {
   kinds: [
-    { independentlyCorrelated: true, source: "local-validation", returnedKind: "client", dispatchedAs: "client", status: 200 },
-    { independentlyCorrelated: true, source: "local-validation", returnedKind: "owner", dispatchedAs: "owner", status: 200 },
+    {
+      independentlyCorrelated: true,
+      source: "local-validation",
+      returnedKind: "client",
+      dispatchedAs: "client",
+      status: 200,
+    },
+    {
+      independentlyCorrelated: true,
+      source: "local-validation",
+      returnedKind: "owner",
+      dispatchedAs: "owner",
+      status: 200,
+    },
   ],
   lifetime: {
-    independentlyCorrelated: true, validationStartedAt: 1000, decisionAt: 61001, expiresAt: null,
-    withinWindowControl: true, use: "refused-expired-result", status: 403,
+    independentlyCorrelated: true,
+    validationStartedAt: 1000,
+    decisionAt: 61_001,
+    expiresAt: null,
+    withinWindowControl: true,
+    use: "refused-expired-result",
+    status: 403,
   },
 };
 
 async function localOutcome(observation?: unknown): Promise<Result> {
-  const selected = INTROSPECTION_CASES.find((entry) => entry.caseId === "8.L1958a/local-validation-decides-kind-and-lifetime");
-  if (!selected) return {};
-  const family = { capturedLocalTokenValidation: async () => observation } as unknown as Parameters<typeof selected.run>[0];
-  return await selected.run(family) as Result;
+  const family = { capturedLocalTokenValidation: async () => observation } as unknown as Parameters<
+    NonNullable<typeof FAMILY_CASES.resources>[number]["run"]
+  >[0];
+  const run = async (caseId: string) => {
+    const selected = FAMILY_CASES.resources?.find((entry) => entry.caseId === caseId);
+    assert.ok(selected, caseId);
+    // Without a capture the case names the separated fixture it lacks; that is Not verified, never a verdict.
+    return (await selected.run(family).catch(() => ({ outcome: "not-verified" }))) as Result & Verdict;
+  };
+  const kinds = await run("8.L1958a/separated-introspection-selects-token-kind");
+  const lifetime = await run("S10-token-security-5/separated-delayed-answers-expire-before-use");
+  return {
+    byRecord: {
+      "8.L1958a": kinds.byRecord?.["8.L1958a"] ?? { outcome: "not-verified" },
+      "S10-token-security-5": lifetime.byRecord?.["S10-token-security-5"] ?? lifetime,
+    },
+  };
 }
 
 test("local validation decides its kind and lifetime only from correlated controls", async () => {
@@ -88,20 +132,24 @@ const receipt = {
 };
 
 async function opaqueOutcome(observation?: typeof receipt) {
-  const selected = SIGNED_BLOB_EXPIRY_CASES.find((entry) => entry.caseId === "RS-18/loopback-signed-url-expires-by-grant-deadline");
+  const selected = SIGNED_BLOB_EXPIRY_CASES.find(
+    (entry) => entry.caseId === "RS-18/loopback-signed-url-expires-by-grant-deadline"
+  );
   assert.ok(selected);
-  const noNetwork = (): never => { throw new Error("A receipt must not trigger a request"); };
+  const noNetwork = (): never => {
+    throw new Error("A receipt must not trigger a request");
+  };
   const adapter = {
     capabilities: { blobs: true },
     families: { resources: { reviewReceipts: { signedLinkExpiry: { grant: observation } } } },
   } as unknown as TargetAdapter;
-  return await selected.run({
+  return (await selected.run({
     adapter,
     streams: [],
     streamWith: () => undefined,
     path: noNetwork,
     wellKnownPath: noNetwork,
-  } as Parameters<typeof selected.run>[0]) as Verdict & Result;
+  } as Parameters<typeof selected.run>[0])) as Verdict & Result;
 }
 
 test("a redacted independent deadline receipt is judged without using the link", async () => {
@@ -109,18 +157,30 @@ test("a redacted independent deadline receipt is judged without using the link",
   assert.equal(passed.outcome, "pass");
   assert.equal(passed.byRecord?.["RS-18d"]?.outcome, "pass");
   assert.equal((await opaqueOutcome()).outcome, "not-verified");
-  assert.equal((await opaqueOutcome({
-    ...receipt, atDeadline: { ...receipt.atDeadline, status: 200, matchesKnownBytes: true },
-  })).byRecord?.["RS-18d"]?.outcome, "fail");
-  assert.equal((await opaqueOutcome({
-    ...receipt, atDeadline: { ...receipt.atDeadline, status: 410 },
-  })).outcome, "not-verified");
+  assert.equal(
+    (
+      await opaqueOutcome({
+        ...receipt,
+        atDeadline: { ...receipt.atDeadline, status: 200, matchesKnownBytes: true },
+      })
+    ).byRecord?.["RS-18d"]?.outcome,
+    "fail"
+  );
+  assert.equal(
+    (
+      await opaqueOutcome({
+        ...receipt,
+        atDeadline: { ...receipt.atDeadline, status: 410 },
+      })
+    ).outcome,
+    "not-verified"
+  );
 });
 
 test("the freshness receipt distinguishes an early publication and an outside-scope change", async () => {
   // This pure checker supplements the integrated existing-entrypoint tests above.
   const modulePath = "../src/harness/resource-review-receipts.ts";
-  const { judgeScopedFreshness } = await import(modulePath) as {
+  const { judgeScopedFreshness } = (await import(modulePath)) as {
     judgeScopedFreshness: (receipt?: unknown) => Readonly<Record<string, Verdict>>;
   };
   const observed = {
@@ -136,6 +196,44 @@ test("the freshness receipt distinguishes an early publication and an outside-sc
   assert.equal(verified["8.L2195d"]?.outcome, "pass");
   assert.equal(verified["8.L2187a"]?.outcome, "pass");
   assert.equal(judgeScopedFreshness()["8.L2195d"]?.outcome, "not-verified");
-  assert.equal(judgeScopedFreshness({ ...observed, whileOpen: { ...observed.whileOpen, reported: 3600 } })["8.L2195d"]?.outcome, "fail");
-  assert.equal(judgeScopedFreshness({ ...observed, outside: { ...observed.outside, after: { ...observed.outside.after, reported: 3600 } } })["8.L2187a"]?.outcome, "fail");
+  assert.equal(
+    judgeScopedFreshness({ ...observed, whileOpen: { ...observed.whileOpen, reported: 3600 } })["8.L2195d"]?.outcome,
+    "fail"
+  );
+  assert.equal(
+    judgeScopedFreshness({
+      ...observed,
+      outside: { ...observed.outside, after: { ...observed.outside.after, reported: 3600 } },
+    })["8.L2187a"]?.outcome,
+    "fail"
+  );
+});
+
+test("an early-rejection trace and a frozen-projection receipt are judged only when independently correlated (Core 2234, 2110)", async () => {
+  const modulePath = "../src/harness/resource-review-receipts.ts";
+  const { judgePreLookup, judgeMetadataRevision } = (await import(modulePath)) as {
+    judgePreLookup: (receipt?: unknown) => Verdict;
+    judgeMetadataRevision: (receipt?: unknown) => Verdict;
+  };
+  const trace = {
+    provenance: "independent-authorized-capture",
+    control: { status: 200, lookupCount: 1 },
+    rejection: { status: 400, code: "invalid_request", lookupCount: 0 },
+  };
+  assert.equal(judgePreLookup(trace).outcome, "pass");
+  assert.equal(judgePreLookup().outcome, "not-verified");
+  assert.equal(judgePreLookup({ ...trace, control: { status: 200, lookupCount: 0 } }).outcome, "not-verified");
+  assert.equal(judgePreLookup({ ...trace, rejection: { ...trace.rejection, lookupCount: 2 } }).outcome, "fail");
+  assert.equal(judgePreLookup({ ...trace, rejection: { status: 200, lookupCount: 0 } }).outcome, "fail");
+  assert.equal(judgePreLookup({ ...trace, rejection: { status: 429, lookupCount: 0 } }).outcome, "not-verified");
+  const fingerprint = (digit: string) => ({ status: 200, fingerprint: digit.repeat(64) });
+  const revision = {
+    provenance: "independent-authorized-capture",
+    before: fingerprint("a"),
+    sameGrantAfter: fingerprint("a"),
+    newGrantControl: fingerprint("b"),
+  };
+  assert.equal(judgeMetadataRevision(revision).outcome, "pass");
+  assert.equal(judgeMetadataRevision({ ...revision, sameGrantAfter: fingerprint("b") }).outcome, "fail");
+  assert.equal(judgeMetadataRevision({ ...revision, newGrantControl: fingerprint("a") }).outcome, "not-verified");
 });

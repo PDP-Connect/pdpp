@@ -3,9 +3,10 @@
 
 import type { CapturedLocalTokenValidation } from "../harness/families/resources.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { defineCase } from "./resource-family-kit.ts";
 
 const LOCAL_LIFETIME_MS = 60_000;
+// The separated-deployment cases (resource-family-separated.ts) call these when the target supplies a captured local
+// validation instead of a separated fixture, so each record keeps one case and one verdict.
 const EVIDENCE_SOURCE = "Independently correlated, redacted local resource-server validation";
 
 const unresolved = (missingInput: string): AssertionOutcome => ({
@@ -19,7 +20,7 @@ function observed(holds: boolean, observation: string): AssertionOutcome {
   return holds ? { outcome: "pass", evidence } : { outcome: "fail", detail: observation, evidence };
 }
 
-function kindDecision(kinds: CapturedLocalTokenValidation["kinds"]): AssertionOutcome {
+export function kindDecision(kinds: CapturedLocalTokenValidation["kinds"]): AssertionOutcome {
   const kindsObserved = new Set<string>();
   for (const sample of kinds ?? []) {
     if (!sample.independentlyCorrelated || (sample.status !== 200 && sample.status !== 401 && sample.status !== 403)) {
@@ -38,16 +39,20 @@ function kindDecision(kinds: CapturedLocalTokenValidation["kinds"]): AssertionOu
     : unresolved("Decided, independently correlated local validation and dispatch for an owner and a client");
 }
 
-function lifetimeDecision(lifetime: CapturedLocalTokenValidation["lifetime"]): AssertionOutcome {
+export function lifetimeDecision(lifetime: CapturedLocalTokenValidation["lifetime"]): AssertionOutcome {
   if (
-    !lifetime?.independentlyCorrelated ||
-    ![lifetime.validationStartedAt, lifetime.decisionAt].every(Number.isFinite) ||
+    !(
+      lifetime?.independentlyCorrelated && [lifetime.validationStartedAt, lifetime.decisionAt].every(Number.isFinite)
+    ) ||
     (lifetime.expiresAt !== null && !Number.isFinite(lifetime.expiresAt)) ||
     lifetime.decisionAt < lifetime.validationStartedAt
   ) {
     return unresolved("A time-correlated observation of local validation and use on the resource server's clock");
   }
-  const deadline = Math.min(lifetime.validationStartedAt + LOCAL_LIFETIME_MS, lifetime.expiresAt ?? Infinity);
+  const deadline = Math.min(
+    lifetime.validationStartedAt + LOCAL_LIFETIME_MS,
+    lifetime.expiresAt ?? Number.POSITIVE_INFINITY
+  );
   if (lifetime.decisionAt >= deadline && lifetime.status === 200 && lifetime.use === "used-original-result") {
     return observed(false, "The resource server used an already expired positive local validation result.");
   }
@@ -59,19 +64,7 @@ function lifetimeDecision(lifetime: CapturedLocalTokenValidation["lifetime"]): A
   ) {
     return observed(true, "The working local validation result was no longer used when its permitted lifetime ended.");
   }
-  return unresolved("A deciding observation at or after the local validation deadline, with a working in-window control");
+  return unresolved(
+    "A deciding observation at or after the local validation deadline, with a working in-window control"
+  );
 }
-
-export const localValidationCase = defineCase(
-  "local-validation-decides-kind-and-lifetime",
-  ["8.L1958a", "S10-token-security-5"],
-  async (family) => {
-    const observation = await family.capturedLocalTokenValidation?.();
-    return {
-      byRecord: {
-        "8.L1958a": kindDecision(observation?.kinds),
-        "S10-token-security-5": lifetimeDecision(observation?.lifetime),
-      },
-    };
-  }
-);

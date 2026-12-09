@@ -17,6 +17,7 @@ import { CoreContractUnavailable, isNonDecision, resolveResponseLink } from "../
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { canonicalJson } from "../harness/lifecycle-wire-trace.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
+import { judgePreLookup } from "../harness/resource-review-receipts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -489,6 +490,7 @@ const predicate = defineCase(
       byRecord: {
         "RS-5b": combined,
         "8.L1967a": combined,
+        "8.L2234a": judgePreLookup(family.reviewReceipts?.preLookup),
         "8.L2234b": refusal,
         "8.L2221a": refusal,
       },

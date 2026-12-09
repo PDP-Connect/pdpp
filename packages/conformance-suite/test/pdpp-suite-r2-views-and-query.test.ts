@@ -17,6 +17,8 @@ import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 const JUDGED: Readonly<Record<string, string>> = {
   "8.L2230b": "RS-10/unknown-parameters-and-shapes-rejected",
   "8.L1967a": "RS-5b/client-request-predicates-rejected",
+  // Core 2234: judged from an independently captured lookup trace; without one the case leaves it Not verified, naming it.
+  "8.L2234a": "RS-5b/client-request-predicates-rejected",
   "8.L2110b": "RS-15a/client-stream-metadata-is-a-grant-projection",
   "8.L2110d": "RS-15a/client-stream-metadata-is-a-grant-projection",
   "RS-14": "RS-14/owner-stream-metadata-is-whole",
@@ -30,7 +32,6 @@ const NAMED: Readonly<Record<string, string>> = {
   "8.L2259a": "RS-10/unknown-parameters-and-shapes-rejected",
   "8.L2334c": "RS-10/unknown-parameters-and-shapes-rejected",
   "8.L2222a": "RS-10/unknown-parameters-and-shapes-rejected",
-  "8.L2234a": "RS-5b/client-request-predicates-rejected",
   "RS-9a-lookup-order": "RS-9a/filter-rejected-before-declaration",
   "RS-15b": "RS-15a/client-stream-metadata-is-a-grant-projection",
   "RS-15c": "RS-15a/client-stream-metadata-is-a-grant-projection",

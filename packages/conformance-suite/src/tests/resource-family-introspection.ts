@@ -36,7 +36,6 @@ import {
   object,
   observeLeg,
 } from "./resource-family-kit.ts";
-import { localValidationCase } from "./resource-family-local-validation.ts";
 import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
 
 const TRAILING_SLASH = /\/$/u;
@@ -922,5 +921,4 @@ export const INTROSPECTION_CASES: readonly FamilyCase<"resources">[] = [
   cacheAgesOut,
   activityAndKind,
   grantContext,
-  localValidationCase,
 ];

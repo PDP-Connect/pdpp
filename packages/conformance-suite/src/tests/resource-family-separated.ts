@@ -37,6 +37,7 @@ import {
   observeLeg,
   resourceDecision,
 } from "./resource-family-kit.ts";
+import { kindDecision, lifetimeDecision } from "./resource-family-local-validation.ts";
 import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
 
 const OPEN =
@@ -408,6 +409,11 @@ function branches(family: ResourcesFamily, facet: Facet): Promise<AssertionOutco
 }
 
 const kinds = defineCase("separated-introspection-selects-token-kind", ["8.L1958a", "RS-4"], async (family) => {
+  // A target with no separated fixture can still show what its resource server did with each token kind (Core 1958).
+  const local = family.openSeparatedResources ? undefined : await family.capturedLocalTokenValidation?.();
+  if (local?.kinds) {
+    return { byRecord: { "8.L1958a": kindDecision(local.kinds) } };
+  }
   const facet = await open(family);
   const distinction = await branches(family, facet);
   const unknown = phase("An active introspection reply carrying an unrecognized Core token kind");
@@ -863,6 +869,10 @@ function delayedAnswer(family: ResourcesFamily, facet: Facet, bound: "60 seconds
 }
 
 const lifetime = defineCase("separated-delayed-answers-expire-before-use", ["S10-token-security-5"], async (family) => {
+  const local = family.openSeparatedResources ? undefined : await family.capturedLocalTokenValidation?.();
+  if (local?.lifetime) {
+    return lifetimeDecision(local.lifetime);
+  }
   const facet = await open(family);
   return joinOutcomes([await delayedAnswer(family, facet, "60 seconds"), await delayedAnswer(family, facet, "exp")]);
 });

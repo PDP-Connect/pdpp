@@ -312,10 +312,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "8.L2222a":
       "the probe names the view 'basic', which the target may not publish; a 400 for an unknown view does not show that a valid view is refused on a client read, and the names the target publishes need an owner read this case does not make. An accepted view still fails this record",
   },
-  "RS-5b/client-request-predicates-rejected": {
-    "8.L2234a":
-      "the probe shows exact and range client filters on declared fields are refused with 400 invalid_request; the refusal before the resource server consults current declaration or serving metadata is not visible on the wire",
-  },
   "RS-9a/filter-rejected-before-declaration": {
     "RS-9a-lookup-order":
       "the probe shows a client filter on an undeclared field is refused with 400 invalid_request; a refusal made after a declaration check returns the same reply, so the order is not visible on the wire",
