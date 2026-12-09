@@ -1,0 +1,243 @@
+[
+ {
+  "test": "legacy:AS-25/revocation-validates-disposition",
+  "source": [
+   "src/requirements/matrix.ts:13438"
+  ],
+  "coreLines": [
+   2541
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "10.8-7",
+   "AS-25"
+  ],
+  "section9Item": "For Core `data-access` details, if it offers client-initiated revocation, ends grants as Section 10 defines. Revoking a refresh token, current or superseded, ends every grant its family covers; revoking an access token ends its grants only when no refresh-token family covers them. In the OAuth bindi",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:RS-25/freshness-collection-captures-omit-failure-time",
+  "source": [
+   "src/requirements/matrix.ts:11048"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.10-3",
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:collection-freshness-captures\", \"text\": \"Requires ordinary client reads around fixture collections.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-30/separated-malformed-required-fields-fail-closed",
+  "source": [
+   "src/requirements/matrix.ts:10480",
+   "src/requirements/matrix.ts:10496",
+   "src/requirements/matrix.ts:10512"
+  ],
+  "coreLines": [
+   2010,
+   2012
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "8.3-12",
+   "8.3-13",
+   "8.3-14",
+   "8.3-15",
+   "RS-30"
+  ],
+  "section9Item": "Validates each StreamGrant's explicit `required_fields` and its containment in `fields` before disclosure. Rejects missing or malformed context with 403 `grant_invalid`. Applies the frozen floor to every client record-data projection and its evidence without declaration lookup. Preserves tombstone s",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:local-equivalent-capture\", \"text\": \"A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-41/P1-owner-withdrawal-requires-each-disposition",
+  "source": [
+   "src/requirements/matrix.ts:7065",
+   "src/requirements/matrix.ts:7088",
+   "src/requirements/matrix.ts:7182"
+  ],
+  "coreLines": [
+   1566,
+   1576
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.15-1",
+   "7.15-10",
+   "7.15-2",
+   "7.15-8",
+   "7.15-9",
+   "AS-41"
+  ],
+  "section9Item": "On every interface through which the owner ends a grant, requires an explicit disposition for each grant in the action's scope, rejects a request without one, and applies no default. Presents `keep` and `delete` with neither preselected, and lists the complete affected set as Ending paths defines, i",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "family:AS-12/authorization-family-declared-view-field-membership",
+  "source": [
+   "src/report/candidate-490.ts:28"
+  ],
+  "coreLines": [
+   2525
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "AS-12"
+  ],
+  "section9Item": "MUST NOT define a view including fields absent from the retained SourceDeclaration schema.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Exact retained declaration read-back (the server retains a snapshot but publishes no route that returns the accepted document)"
+  }
+ },
+ {
+  "test": "family:8.L2056a/core-only-metadata-omits-capabilities",
+  "source": [
+   "src/tests/resource-extension-contracts.ts:167"
+  ],
+  "coreLines": [
+   2056
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2056a"
+  ],
+  "vana": {
+   "outcome": "pass",
+   "reason": "pass: "
+  }
+ },
+ {
+  "test": "legacy:AS-16/consent-time-field-not-declared-in-schema-refused",
+  "source": [
+   "src/tests/declaration-validity.ts:193",
+   "src/requirements/matrix.ts:2104"
+  ],
+  "coreLines": [
+   875
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.6-3",
+   "AS-16"
+  ],
+  "section9Item": "Retains one exact SourceDeclaration snapshot through request validation, consent display, narrowing, issuance, and consent evidence. A later current declaration never substitutes for it.",
+  "vana": {
+   "outcome": "fail",
+   "reason": "A consent_time_field must have the date or date-time format in its stream schema.",
+   "recorded": {
+    "detail": "A consent_time_field must have the date or date-time format in its stream schema.",
+    "exchanges": [
+     "POST http://127.0.0.1:8440/%3Credacted%3E/%3Credacted%3E -> 200 {\"streams\":[\"<string>\"],\"<fields>\":[\"<string>\",\"<string>\",\"<string>\",\"<string>\"]}",
+     "POST http://127.0.0.1:8440/%3Credacted%3E/%3Credacted%3E -> 400 {\"error\":\"<string>\",\"error_description\":\"<string>\"}",
+     "POST http://127.0.0.1:8440/%3Credacted%3E/%3Credacted%3E -> 200 {\"streams\":[\"<string>\"],\"<fields>\":[\"<string>\",\"<string>\",\"<string>\",\"<string>\"]}"
+    ]
+   }
+  }
+ },
+ {
+  "test": "legacy:RS-11/optional-response-member-preserves-known-core-list-meaning",
+  "source": [
+   "src/requirements/matrix.ts:10960",
+   "src/requirements/matrix.ts:13663"
+  ],
+  "coreLines": [
+   2060
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "12.4-1",
+   "8.6-2",
+   "RS-11"
+  ],
+  "section9Item": "Implements API versioning: supports the exact `0.1` contract, selects it for an absent header, rejects malformed or unsupported values without fallback, reports the selected contract in responses, and publishes the matching default in protected resource metadata. Binds cursors and synchronization to",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:extension-and-ordinary-list-captures\", \"text\": \"Requires an explicitly arranged extension outside the known Core record-list members.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-21/owner-view-field-change-invalidates-checkpoint",
+  "source": [
+   "src/requirements/matrix.ts:11646"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.12-25",
+   "RS-21"
+  ],
+  "section9Item": "Binds each page cursor and `changes_since` token to its grant, or owner subject and scope, and to its query context, and rejects a mismatch as `invalid_cursor`. Orders a `changes_since` session by `instance_id` and then canonical key string, does not serve a record deleted after the session's first ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:live-passthrough\", \"text\": \"The operator supplied no ownerViewSync records.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress",
+  "source": [
+   "src/requirements/matrix.ts:11029"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.10-2",
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:collection-freshness-captures\", \"text\": \"Requires ordinary client reads around fixture collections.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-11/padded-version-keeps-identifier",
+  "source": [
+   "src/requirements/matrix.ts:12413"
+  ],
+  "coreLines": [
+   2442
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.17-4",
+   "RS-11"
+  ],
+  "section9Item": "Implements API versioning: supports the exact `0.1` contract, selects it for an absent header, rejects malformed or unsupported values without fallback, reports the selected contract in responses, and publishes the matching default in protected resource metadata. Binds cursors and synchronization to",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ }
+]

@@ -1,0 +1,283 @@
+[
+ {
+  "test": "legacy:AS-15/approval-requires-the-issued-revision",
+  "source": [
+   "src/tests/authorization-server.ts:596",
+   "src/requirements/matrix.ts:6087",
+   "src/requirements/matrix.ts:6129"
+  ],
+  "coreLines": [
+   1411
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.2-15",
+   "7.2-17",
+   "AS-15"
+  ],
+  "section9Item": "For Core `data-access` details, resolves omitted instance IDs before the final approval surface. Binds exact resolved instances and all final decision fields to an immutable review revision or digest. Rejects stale approval if eligibility or the reviewed revision changes before approval.",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:AS-20/single-use-only-response-omits-refresh-token",
+  "source": [
+   "src/requirements/matrix.ts:13213"
+  ],
+  "coreLines": [
+   2536
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "10.2-8",
+   "AS-20"
+  ],
+  "section9Item": "For a token response that covers only Core `data-access` grants, issues a refresh token only when at least one covered grant is `continuous`. Never extends a `single_use` grant's read window through refresh. Rotates refresh tokens by family. Reuse of a superseded token revokes the family and every f",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:disposable-lifecycle-refresh\", \"text\": \"The observed response did not issue a refresh token for this fixture\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-3/corrupted-grant-record-not-accepted-wider-than-original",
+  "source": [
+   "src/requirements/matrix.ts:13285"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "10.3-1",
+   "AS-3"
+  ],
+  "section9Item": "For Core `data-access` details, issues grants that conform to the grant schema defined in Section 7 (normative field tables). The AS generates `grant_id` and `issued_at`; it resolves other grant fields from authenticated identities, the selection request, the accepted source declaration, eligible in",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:live-passthrough\", \"text\": \"The operator supplied no grantIntegrity records.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-27/action-only-receipt",
+  "source": [
+   "src/requirements/matrix.ts:10036",
+   "src/requirements/matrix.ts:10150",
+   "src/requirements/matrix.ts:10169"
+  ],
+  "coreLines": [
+   1975,
+   1983
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "8.2-1",
+   "8.2-7",
+   "8.2-8",
+   "RS-27"
+  ],
+  "section9Item": "Enforces the resolved grant independently of provider action permission, as Existing permissions and action results defines. Never treats a data grant as action permission or lets a broad read scope widen a grant, and discloses existing data in an action response only under the applicable data grant",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:openProviderAction\", \"text\": \"Requires a disposable provider-action binding with independent permission, row and effect evidence.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-42/P6-expired-grant-permits-held-data",
+  "source": [
+   "src/requirements/matrix.ts:12968"
+  ],
+  "coreLines": [
+   2672
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-42",
+   "P6-2"
+  ],
+  "section9Item": "Records each erasure instruction durably before acknowledging it and preserves its terminal effect. An immediate instruction revokes an active grant. An advance instruction takes effect at grant end and does not itself end the grant earlier. Records acceptance, first return, reported receipt, and re",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.issue.lifetimes\", \"text\": \"Independent grant and token lifetime controls. The server sets one grant lifetime and one access-token lifetime in its own configuration (grant ends 2027-07-01T00:00:00.000Z, token ends 2026-07-01T01:00:00.000Z); the request asked for "
+  }
+ },
+ {
+  "test": "family:8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions",
+  "source": [
+   "src/requirements/matrix.ts:11527"
+  ],
+  "coreLines": [
+   2245,
+   2249,
+   2255,
+   2600
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.12-17",
+   "8.L2245e",
+   "8.L2249a",
+   "8.L2255a",
+   "8.L2255d",
+   "8.L2255e",
+   "8.L2255f",
+   "RS-21b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal.; not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this re"
+  }
+ },
+ {
+  "test": "family:AS-7a/authorization-family-attributed-claims-and-requester-display",
+  "source": [
+   "src/report/candidate-490.ts:46",
+   "src/tests/case-judgements.ts:413"
+  ],
+  "coreLines": [
+   1029,
+   1030,
+   1034,
+   1051,
+   1053,
+   1069,
+   1083,
+   1379,
+   1411,
+   2520
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement",
+   "should"
+  ],
+  "clauses": [
+   "6.5-5",
+   "6.R1029-1",
+   "6.R1030-1",
+   "6.R1030-2",
+   "6.R1034-2",
+   "6.R1051-1",
+   "6.R1051-2",
+   "6.R1053-1",
+   "6.R1053-2",
+   "6.R1069-1",
+   "6.R1069-2",
+   "7-1379-5",
+   "7-1379-7",
+   "7.2-10",
+   "7.2-9",
+   "AS-7a",
+   "AS-7b",
+   "AS-7b-mn",
+   "AS-7c",
+   "AS-7d"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Vana's Personal Server cannot set a client's registered name or trust status. Its client registry is read at boot and holds no name or trust field, and its owner review never reads a registry name or trust status. A binding name needs the client's metadata document, fetched over public HTTP"
+  }
+ },
+ {
+  "test": "legacy:RS-11/incompatible-list-format-keeps-its-own-http-version",
+  "source": [
+   "src/requirements/matrix.ts:12927"
+  ],
+  "coreLines": [
+   2498
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.17-22",
+   "RS-11"
+  ],
+  "section9Item": "Implements API versioning: supports the exact `0.1` contract, selects it for an absent header, rejects malformed or unsupported values without fallback, reports the selected contract in responses, and publishes the matching default in protected resource metadata. Binds cursors and synchronization to",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:incompatible-list-captures\", \"text\": \"Requires paired reads on the same scope and an independently specified incompatible list format.\"}"
+  }
+ },
+ {
+  "test": "legacy:8.13-7a/recorded-owner-detail-expansion",
+  "source": [
+   "src/requirements/matrix.ts:11942"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.13-7a"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:passive-operator-records\", \"text\": \"Conditions not shown by the operator's records: owner detail expand[] (No working ordinary detail control for this credential and record).\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-42/P1-keep-then-owner-erasure",
+  "source": [
+   "src/requirements/matrix.ts:7323"
+  ],
+  "coreLines": [
+   1578
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.15-17",
+   "AS-42"
+  ],
+  "section9Item": "Records each erasure instruction durably before acknowledging it and preserves its terminal effect. An immediate instruction revokes an active grant. An advance instruction takes effect at grant end and does not itself end the grant earlier. Records acceptance, first return, reported receipt, and re",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "family:AS-6a/authorization-family-extension-purpose",
+  "source": [
+   "src/tests/authorization-family.ts:512"
+  ],
+  "coreLines": [
+   1090,
+   1091,
+   2519,
+   3223
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.R1090-4",
+   "6.R1090-5a",
+   "6.R1090-5b",
+   "6.R1090-6",
+   "6.R1091-2",
+   "AS-6a",
+   "AS-6b",
+   "SA-1",
+   "SA-1b"
+  ],
+  "vana": {
+   "outcome": "pass",
+   "reason": "pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; pass: "
+  }
+ }
+]

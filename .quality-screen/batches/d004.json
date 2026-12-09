@@ -1,0 +1,246 @@
+[
+ {
+  "test": "legacy:RS-7/next-owner-session-returns-withheld-tombstone",
+  "source": [
+   "src/requirements/matrix.ts:11685"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.12-28",
+   "RS-7"
+  ],
+  "section9Item": "Supports incremental sync via `changes_since` on every stream, starting from `beginning`, with tombstone entries and HTTP 410 with error code `cursor_expired` on cursor expiry. Returns every record not visible at h0 and visible at h1, and omits a record visible at both horizons whose projection did ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:passive-operator-records\", \"text\": \"Conditions not shown by the operator's records: withheld-record (The baseline, unchanged control, withheld page or committed mutation sequence was not shown).\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-42/P6-advance-election-effective-at-expiry",
+  "source": [
+   "src/requirements/matrix.ts:12979"
+  ],
+  "coreLines": [
+   2672
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-42",
+   "P6-3"
+  ],
+  "section9Item": "Records each erasure instruction durably before acknowledging it and preserves its terminal effect. An immediate instruction revokes an active grant. An advance instruction takes effect at grant end and does not itself end the grant earlier. Records acceptance, first return, reported receipt, and re",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.issue.lifetimes\", \"text\": \"Independent grant and token lifetime controls. The server sets one grant lifetime and one access-token lifetime in its own configuration (grant ends 2027-07-01T00:00:00.000Z, token ends 2026-07-01T01:00:00.000Z); the request asked for "
+  }
+ },
+ {
+  "test": "legacy:RS-7/next-owner-session-returns-withheld-reinserted-record",
+  "source": [
+   "src/requirements/matrix.ts:11686"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.12-28",
+   "RS-7"
+  ],
+  "section9Item": "Supports incremental sync via `changes_since` on every stream, starting from `beginning`, with tombstone entries and HTTP 410 with error code `cursor_expired` on cursor expiry. Returns every record not visible at h0 and visible at h1, and omits a record visible at both horizons whose projection did ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:passive-operator-records\", \"text\": \"Conditions not shown by the operator's records: withheld-record (The baseline, unchanged control, withheld page or committed mutation sequence was not shown).\"}"
+  }
+ },
+ {
+  "test": "family:AS-13a/authorization-family-resolved-views-and-frozen-sort",
+  "source": [
+   "src/report/candidate-490.ts:34",
+   "src/tests/case-judgements.ts:412"
+  ],
+  "coreLines": [
+   789,
+   1192,
+   1198,
+   1399,
+   1400,
+   1401,
+   1405,
+   2008,
+   2526
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "5.3-4",
+   "6.11-13",
+   "6.11-7",
+   "6.11-8",
+   "7-1399-5",
+   "7-1400-4",
+   "7-1400-5",
+   "7-1401-4",
+   "7.2-2",
+   "8.3-9",
+   "AS-13a",
+   "AS-13b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal.; not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this re"
+  }
+ },
+ {
+  "test": "legacy:AS-3/issued-grant-artifact-matches-section-7-schema",
+  "source": [
+   "src/tests/authorization-server.ts:994",
+   "src/requirements/matrix.ts:5793",
+   "src/requirements/matrix.ts:5816"
+  ],
+  "coreLines": [
+   1405
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.1-1",
+   "7.2-1",
+   "7.2-2",
+   "AS-3"
+  ],
+  "section9Item": "For Core `data-access` details, issues grants that conform to the grant schema defined in Section 7 (normative field tables). The AS generates `grant_id` and `issued_at`; it resolves other grant fields from authenticated identities, the selection request, the accepted source declaration, eligible in",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:issueGrant.rawGrant\", \"text\": \"The target's approval response carried no grant artifact, so Section 7's full field tables are unobserved. The suite will not synthesize a grant body from its own request to stand in for one.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-25/P4-superseded-refresh-public-authentication",
+  "source": [
+   "src/requirements/matrix.ts:13356"
+  ],
+  "coreLines": [
+   2541
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "10.8-1",
+   "AS-25"
+  ],
+  "section9Item": "For Core `data-access` details, if it offers client-initiated revocation, ends grants as Section 10 defines. Revoking a refresh token, current or superseded, ends every grant its family covers; revoking an access token ends its grants only when no refresh-token family covers them. In the OAuth bindi",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:RS-3/ordinary-uncached-read-uses-only-authenticated-introspection",
+  "source": [
+   "src/requirements/matrix.ts:132",
+   "src/requirements/matrix.ts:153",
+   "src/requirements/matrix.ts:10242"
+  ],
+  "coreLines": [
+   1991
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "2.2-1",
+   "2.2-2",
+   "8.3-1",
+   "8.3-8",
+   "RS-3"
+  ],
+  "section9Item": "In a separated deployment, resolves access tokens through authenticated RFC 7662 introspection, enforces only from that response, and makes no second AS lookup while handling the request. A co-located deployment may use a local equivalent. Caches positive results for no more than 60 seconds and neve",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:capability:separated-topology\", \"text\": \"PICS answered No for separated-topology; this conditional record was not run. A worksheet answer does not prove inapplicability.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-35/continuous-access-token-has-a-finite-expiration",
+  "source": [
+   "src/requirements/matrix.ts:6764"
+  ],
+  "coreLines": [
+   2551
+  ],
+  "levels": [
+   "should"
+  ],
+  "clauses": [
+   "7.8-5",
+   "AS-35"
+  ],
+  "section9Item": "SHOULD give every client access token a finite expiration and SHOULD issue it from a refresh-token family for a `continuous` grant, which allows renewal without re-consent while the family remains valid.",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:RS-27/independent-read-and-action-rights",
+  "source": [
+   "src/requirements/matrix.ts:10036",
+   "src/requirements/matrix.ts:10055",
+   "src/requirements/matrix.ts:10074"
+  ],
+  "coreLines": [
+   1975,
+   1977,
+   1979,
+   1981
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "8.2-1",
+   "8.2-2",
+   "8.2-3",
+   "8.2-4",
+   "8.2-5",
+   "8.2-6",
+   "RS-27"
+  ],
+  "section9Item": "Enforces the resolved grant independently of provider action permission, as Existing permissions and action results defines. Never treats a data grant as action permission or lets a broad read scope widen a grant, and discloses existing data in an action response only under the applicable data grant",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:openProviderAction\", \"text\": \"Requires a disposable provider-action binding with independent permission, row and effect evidence.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-44/acknowledged-instruction-survives-disposable-service-reopen",
+  "source": [
+   "src/requirements/matrix.ts:7542",
+   "src/requirements/matrix.ts:9094"
+  ],
+  "coreLines": [
+   1612,
+   1816
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.18-1",
+   "7.23-3",
+   "AS-44"
+  ],
+  "section9Item": "Meets Lifecycle durability: records terminal events before acknowledging them, in a history that no restore or failover through a path its mechanism detects can make an enforcement point treat as current while it omits an acknowledged terminal event. Records the other events that section lists befor",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ }
+]

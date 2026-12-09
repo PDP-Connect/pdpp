@@ -1,0 +1,215 @@
+[
+ {
+  "test": "legacy:RS-25/freshness-collection-membership-matches-frozen-grant",
+  "source": [
+   "src/requirements/matrix.ts:11122"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.10-7",
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:collection-freshness-captures\", \"text\": \"Requires ordinary client reads around fixture collections.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-4/separated-kind-fault-does-not-authorize-read",
+  "source": [
+   "src/requirements/matrix.ts:10607"
+  ],
+  "coreLines": [
+   2016,
+   2582
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.3-19",
+   "RS-4"
+  ],
+  "section9Item": "Distinguishes owner tokens from client tokens via `pdpp_token_kind`, and authorizes Core operations only for those two kinds, each under its own rules.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:local-equivalent-capture\", \"text\": \"A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-25/freshness-advances-after-committed-collection",
+  "source": [
+   "src/requirements/matrix.ts:11188"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.10-11",
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:collection-freshness-captures\", \"text\": \"Requires ordinary client reads around fixture collections.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-13/freeze-included-temporal-cursor-field",
+  "source": [
+   "src/requirements/matrix.ts:1810"
+  ],
+  "coreLines": [
+   789
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.3-4",
+   "AS-13"
+  ],
+  "section9Item": "Resolves view names to field lists at issuance time; stores resolved `fields` and `required_fields` in the `StreamGrant`. Freezes `cursor_field` as `sort_field` when its format is `date` or `date-time` and the grant includes it; otherwise omits `sort_field`. Client-token record reads reject query-ti",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:RS-27/disclosure-failure-order",
+  "source": [
+   "src/requirements/matrix.ts:10188",
+   "src/requirements/matrix.ts:10207",
+   "src/requirements/matrix.ts:10226"
+  ],
+  "coreLines": [
+   1985
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "8.2-10",
+   "8.2-11",
+   "8.2-9",
+   "RS-27"
+  ],
+  "section9Item": "Enforces the resolved grant independently of provider action permission, as Existing permissions and action results defines. Never treats a data grant as action permission or lets a broad read scope widen a grant, and discloses existing data in an action response only under the applicable data grant",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:openProviderAction\", \"text\": \"Requires a disposable provider-action binding with independent permission, row and effect evidence.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-41/P1-withdrawal-records-each-owner-disposition",
+  "source": [
+   "src/requirements/matrix.ts:7066"
+  ],
+  "coreLines": [
+   1566
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.15-1",
+   "AS-41"
+  ],
+  "section9Item": "On every interface through which the owner ends a grant, requires an explicit disposition for each grant in the action's scope, rejects a request without one, and applies no default. Presents `keep` and `delete` with neither preselected, and lists the complete affected set as Ending paths defines, i",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:RS-25/freshness-truncates-known-collection-completion",
+  "source": [
+   "src/requirements/matrix.ts:11069"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.10-4",
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:collection-freshness-captures\", \"text\": \"Requires ordinary client reads around fixture collections.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-47/D3-recovery-only-queries-and-writes-covered-grants",
+  "source": [
+   "src/tests/case-judgements.ts:150",
+   "src/requirements/matrix.ts:8733",
+   "src/requirements/matrix.ts:8764"
+  ],
+  "coreLines": [
+   1716,
+   1717,
+   1746,
+   1804,
+   1808,
+   2563
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.21-16",
+   "7.21-18",
+   "7.21-22",
+   "7.22-2",
+   "7.22-9",
+   "AS-47"
+  ],
+  "section9Item": "Supports lifecycle recovery, and gives a recovery token no read access and no refresh token.",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "family:8.L2245g/producer-time-offsets-sort-by-instant",
+  "source": [
+   "src/tests/resource-family-producer.ts:228"
+  ],
+  "coreLines": [
+   2245
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2245g"
+  ],
+  "vana": {
+   "outcome": "pass",
+   "reason": "pass: "
+  }
+ },
+ {
+  "test": "family:7-1398-7/fan-in-requires-explicit-handles",
+  "source": [
+   "src/tests/resource-family-data-model.ts:51"
+  ],
+  "coreLines": [
+   1398
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "7-1398-7"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  }
+ }
+]

@@ -1,0 +1,265 @@
+[
+ {
+  "test": "legacy:AS-43/D5-deletion-date-only-after-authenticated-receipt",
+  "source": [
+   "src/tests/case-judgements.ts:151",
+   "src/requirements/matrix.ts:6970",
+   "src/requirements/matrix.ts:8070"
+  ],
+  "coreLines": [
+   1558,
+   1654,
+   1713,
+   1748
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "7.14-1",
+   "7.18-30",
+   "7.18-32",
+   "7.21-26",
+   "7.21-6",
+   "AS-43"
+  ],
+  "section9Item": "Shows the owner the stop-use and deletion statements that Erasure requires, and the time by which covered processing stops. Never shows a receipt-based deletion deadline calculated from acceptance or first return. Until a receipt is reported, shows the latest recorded stage and no deletion date.",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:AS-9/separated-owner-context-is-grantless-and-unique",
+  "source": [
+   "src/requirements/matrix.ts:10328",
+   "src/requirements/matrix.ts:10349",
+   "src/requirements/matrix.ts:10662"
+  ],
+  "coreLines": [
+   2004,
+   2522
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.3-22",
+   "8.3-5",
+   "8.3-6",
+   "AS-9"
+  ],
+  "section9Item": "For Core `data-access` details, issues access tokens bound to specific grants. Access tokens include the PDPP introspection extension fields. Binds each Core client token to exactly one grant. Without a companion credential binding, rejects more than one Core data-access detail with `invalid_authori",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:local-equivalent-capture\", \"text\": \"A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange.\"}"
+  }
+ },
+ {
+  "test": "family:8.L2245f/producer-hidden-edits-do-not-order-sync",
+  "source": [
+   "src/tests/resource-family-producer.ts:270"
+  ],
+  "coreLines": [
+   2245
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2245f"
+  ],
+  "vana": {
+   "outcome": "pass",
+   "reason": "pass: "
+  }
+ },
+ {
+  "test": "legacy:8.15-10/positive-client-context-includes-known-expiry",
+  "source": [
+   "src/requirements/matrix.ts:12188"
+  ],
+  "coreLines": [
+   2376
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.15-10"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:local-equivalent-capture\", \"text\": \"A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-25/P4-family-delete-without-owner-receipt-date",
+  "source": [
+   "src/requirements/matrix.ts:8071",
+   "src/requirements/matrix.ts:13449"
+  ],
+  "coreLines": [
+   1654,
+   2541
+  ],
+  "levels": [
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "10.8-8",
+   "7.18-30",
+   "AS-25"
+  ],
+  "section9Item": "For Core `data-access` details, if it offers client-initiated revocation, ends grants as Section 10 defines. Revoking a refresh token, current or superseded, ends every grant its family covers; revoking an access token ends its grants only when no refresh-token family covers them. In the OAuth bindi",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:RS-7/deletion-surfaces-as-a-tombstone",
+  "source": [
+   "src/tests/query-surface.ts:516",
+   "src/tests/query-surface.ts:1873",
+   "src/requirements/matrix.ts:477"
+  ],
+  "coreLines": [
+   313,
+   2345
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "4.4-0",
+   "4.4-4",
+   "8.14-1",
+   "8.14-2",
+   "8.14-3",
+   "RS-7"
+  ],
+  "section9Item": "Supports incremental sync via `changes_since` on every stream, starting from `beginning`, with tombstone entries and HTTP 410 with error code `cursor_expired` on cursor expiry. Returns every record not visible at h0 and visible at h1, and omits a record visible at both horizons whose projection did ",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "family:AS-14a/authorization-family-closed-processing-permissions",
+  "source": [
+   "src/tests/authorization-family.ts:619"
+  ],
+  "coreLines": [
+   1126,
+   1154,
+   1289,
+   1296,
+   1650,
+   2527,
+   2552,
+   2553
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.8-1",
+   "6.8-2",
+   "6.8-22-mn",
+   "6.R1289-1",
+   "6.R1296-1",
+   "7-1650-0",
+   "AS-14a",
+   "AS-14b",
+   "AS-14c",
+   "AS-36a",
+   "AS-36b",
+   "AS-36c",
+   "AS-36e",
+   "AS-36f",
+   "AS-36g",
+   "AS-37a",
+   "AS-37e"
+  ],
+  "vana": {
+   "outcome": "pass",
+   "reason": "pass: ; pass: ; pass: ; pass: ; pass: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: "
+  }
+ },
+ {
+  "test": "legacy:RS-23/client-single-instance-read-allows-omitted-selector",
+  "source": [
+   "src/tests/multi-instance.ts:415",
+   "src/requirements/matrix.ts:11880",
+   "src/requirements/matrix.ts:11896"
+  ],
+  "coreLines": [
+   2336
+  ],
+  "levels": [
+   "may"
+  ],
+  "clauses": [
+   "8.13-4",
+   "8.13-5",
+   "RS-23"
+  ],
+  "section9Item": "Puts `instance_id` on every record and tombstone it serves: the grant's handle for a client token, and the owner's handle for an owner token. Serves each `resource_ref` in the resolved or redacted form according to the token-kind, source, and sync-horizon rules in Section 4. In the next session, ret",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "family:D1a-7/shared-pre-revocation-answer-expires-before-read-or-signed-blob",
+  "source": [
+   "src/tests/resource-family-separated.ts:1194"
+  ],
+  "coreLines": [
+   2686
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "D1a-7"
+  ],
+  "vana": {
+   "outcome": "not-applicable",
+   "reason": "not-applicable: "
+  }
+ },
+ {
+  "test": "legacy:RS-14/owner-metadata-full-current-document",
+  "source": [
+   "src/report/candidate-490.ts:9",
+   "src/tests/resource-server.ts:2915",
+   "src/requirements/matrix.ts:11327"
+  ],
+  "coreLines": [
+   2228,
+   2593
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.12-7",
+   "RS-14"
+  ],
+  "section9Item": "For owner-token stream-metadata reads, returns the full current stream metadata within the owner's subject/source/connection scope, including current query, view, and relationship capabilities.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:declare\", \"text\": \"The query power \\\"top_artists\\\" serves, as the target's expectedOwnerMetadata.query declares it, to compare with the owner metadata's query member. With none declared, the run cannot tell whether the resource server serves query power it does not declare.\"}"
+  }
+ }
+]
