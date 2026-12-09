@@ -3,6 +3,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { CaseStop, needed, stop } from "../harness/case-stop.ts";
 import type {
   EvidenceProfileAudience,
   EvidenceProfileContext,
@@ -13,10 +14,10 @@ import type {
   TargetEvidenceProfileFixture,
 } from "../harness/evidence-profile-fixture.ts";
 import { EVIDENCE_PROFILE_V1 } from "../harness/evidence-profile-fixture.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import { createProfileAttester } from "./profile-evidence-attester.ts";
 import { profileEvidenceVerifier } from "./profile-evidence-verifier.ts";
-import { input, object } from "./resource-family-kit.ts";
+import { object } from "./resource-family-kit.ts";
 
 type Json = Readonly<Record<string, unknown>>;
 
@@ -61,9 +62,10 @@ export function verifiesChain(result: EvidenceProfileVerification, composed: boo
 
 async function register(fixture: EvidenceProfileFixture | TargetEvidenceProfileFixture, publicKey: string) {
   if (!(await fixture.registerAttester(publicKey))) {
-    throw new MissingFamilyInput("The target's acknowledged registration of the independent source attester", {
-      owner: "target",
-    });
+    throw stop.fixture(
+      "acknowledged-independent-source-attester-registration",
+      "The target's acknowledged registration of the independent source attester"
+    );
   }
 }
 
@@ -77,15 +79,24 @@ export async function openProfileControls(
   const pinned = createHash("sha256")
     .update(readFileSync(new URL("../../spec/evidence-profile-fixture-v1.md", import.meta.url)))
     .digest("hex");
-  if (fixture.profileSha256 !== EVIDENCE_PROFILE_V1.sha256 || pinned !== EVIDENCE_PROFILE_V1.sha256) {
-    throw new MissingFamilyInput(
-      "A supported evidence fixture or a named independent verifier for the target profile",
-      { owner: "target" }
+  if (pinned !== EVIDENCE_PROFILE_V1.sha256) {
+    throw stop.suiteError("The suite's bundled evidence fixture definition does not match its pinned digest.");
+  }
+  if (fixture.profileSha256 !== EVIDENCE_PROFILE_V1.sha256) {
+    throw stop.fixture(
+      "supported-evidence-profile",
+      "A supported evidence fixture or a named independent verifier for the target profile"
     );
   }
   const attester = createProfileAttester();
   const verify = await profileEvidenceVerifier(attester.publicKey, fixture.mappingPublicKey).catch(() => undefined);
-  const check = input(verify, "An independently readable Ed25519 mapping key for the pinned evidence profile");
+  const check = needed(
+    verify,
+    reason.fixture(
+      "readable-evidence-mapping-key",
+      "An independently readable Ed25519 mapping key for the pinned evidence profile"
+    )
+  );
   await register(fixture, attester.publicKey);
   const { client, owner } = EVIDENCE_PROFILE_V1;
   return {
@@ -131,9 +142,9 @@ async function openTargetProfile(
       ? Object.values(types).some(({ ownerReads }) => ownerReads)
       : !(Object.hasOwn(types, ownerType) && types[ownerType]?.ownerReads))
   ) {
-    throw new MissingFamilyInput(
-      "A named target evidence profile and independent verifier with declared fixture types",
-      { owner: "target" }
+    throw stop.fixture(
+      "named-evidence-profile-with-declared-fixture-types",
+      "A named target evidence profile and independent verifier with declared fixture types"
     );
   }
 
@@ -150,10 +161,16 @@ async function openTargetProfile(
         })
       );
     } catch (cause) {
-      throw new MissingFamilyInput(`A result from independent verifier "${verifier.name}" for the target profile`, {
-        cause,
-        owner: "target",
-      });
+      throw new CaseStop(
+        {
+          outcome: "not-run",
+          reason: reason.control(
+            "openEvidenceProfile.profile.verifier.verify",
+            `A result from independent verifier "${verifier.name}" for the target profile`
+          ),
+        },
+        { cause }
+      );
     }
   };
   const attestFor = (
@@ -178,9 +195,10 @@ async function openTargetProfile(
       })
     );
     if (proof === undefined) {
-      throw new MissingFamilyInput("A profile challenge that the independent source attester can encode", {
-        owner: "target",
-      });
+      throw stop.control(
+        "openEvidenceProfile.profile.createAttester",
+        "A profile challenge that the independent source attester can encode"
+      );
     }
     return { audience: context.audience, item: { ...item, proof } };
   };
@@ -229,16 +247,17 @@ async function qualifyVerifier(
   const composed = composition !== undefined;
   const requireVector = (condition: boolean, vector: string) => {
     if (!condition) {
-      throw new MissingFamilyInput(
-        `Independent verifier "${verifier.name}" failed qualification on the ${vector} vector`,
-        { owner: "target" }
+      throw stop.control(
+        "openEvidenceProfile.profile.verifier.verify",
+        `Independent verifier "${verifier.name}" failed qualification on the ${vector} vector`
       );
     }
   };
   if (composition && (!(mapping && mappingSigner) || mappingSigner.publicKey === composition.mappingPublicKey)) {
-    throw new MissingFamilyInput("An independently signed mapping vector with a disposable mapping key", {
-      owner: "target",
-    });
+    throw stop.fixture(
+      "independently-signed-mapping-vector",
+      "An independently signed mapping vector with a disposable mapping key"
+    );
   }
   const first = await check(context, { ...genuine });
   requireVector(verifiesChain(first, composed) && (!composed || first.identifierSignature === true), "genuine item");

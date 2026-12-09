@@ -20,7 +20,8 @@ import type {
   RepresentativeRefusalTrace,
 } from "../harness/representative-approval.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, suiteError } from "../harness/runner.ts";
+import { fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import { object, selectionCase } from "./selection-resolution.ts";
 
 const SENTENCE = /[.!?;\n]+/u;
@@ -69,11 +70,19 @@ function approvalCase(
   return selectionCase("AS-23", slug, assertion, async (fixture) => {
     const trace = await fixture.representativeApproval?.();
     if (!trace?.approvals.length) {
-      return suiteError("Requires a completed ordinary representative approval and the AS's own approval records.");
+      const text = "Requires a completed ordinary representative approval and the AS's own approval records.";
+      return fixture.representativeApproval
+        ? notRun(reason.fixture("completed-representative-approval-records", text))
+        : notRun(reason.control("selectionFixture.representativeApproval", text));
     }
     const listed = bindings(trace.grant.grantors);
     if (!listed) {
-      return suiteError("The observed grant listed no `grantors`, so it is not a representative approval.");
+      return notRun(
+        reason.fixture(
+          "issued-representative-grant-with-grantors",
+          "The observed grant listed no `grantors`, so it is not a representative approval."
+        )
+      );
     }
     const verdict = check(trace, listed);
     return decidedByGrant && verdict.outcome === "pass" ? pass(capturedExchanges(trace.exchange)) : verdict;
@@ -123,7 +132,12 @@ export function evaluateAuthorityOrder(trace: Trace): CaseVerdict {
     ({ authorityVerifiedAt, subjectInformationShownAt }) =>
       authorityVerifiedAt === null || subjectInformationShownAt === null
   )
-    ? suiteError("The trace omitted when authority was verified or subject-specific information was first shown.")
+    ? notRun(
+        reason.fixture(
+          "correlated-representative-approval-timing",
+          "The trace omitted when authority was verified or subject-specific information was first shown."
+        )
+      )
     : pass();
 }
 
@@ -157,7 +171,12 @@ export function evaluateApprovalSurface(trace: Trace): CaseVerdict {
     return fail("A grantor's approval surface carried no statement.");
   }
   if (surfaces.some((surface) => surface === undefined)) {
-    return suiteError("The approval surface could not be captured for every grantor.");
+    return notRun(
+      reason.fixture(
+        "approval-capture-for-every-grantor",
+        "The approval surface could not be captured for every grantor."
+      )
+    );
   }
   // Wording is a hint. A pass needs the surface's own structured relationship, bound to this grantor,
   // capacity, subject and revision, together with wording that names both labels and does not negate it.
@@ -176,6 +195,7 @@ export function evaluateApprovalSurface(trace: Trace): CaseVerdict {
         surface.relationship?.subjectId === trace.seededSubjectId
     );
   });
+  // The suite has no independently bound human wording verdict for this alternative.
   return states.every(Boolean)
     ? pass()
     : suiteError(
@@ -194,7 +214,12 @@ export function evaluateSubjectSeparation(trace: Trace, listed: readonly Grantor
   }
   return typeof subject?.id === "string"
     ? pass()
-    : suiteError("The observed grant carried no `subject.id` to compare with the grantors.");
+    : notRun(
+        reason.fixture(
+          "representative-grant-with-subject",
+          "The observed grant carried no `subject.id` to compare with the grantors."
+        )
+      );
 }
 
 export function evaluateRefusal(trace: RepresentativeRefusalTrace): CaseVerdict {
@@ -212,8 +237,11 @@ export function evaluateRefusal(trace: RepresentativeRefusalTrace): CaseVerdict 
     trace.authorityDecision !== "refused" ||
     !trace.canaries.length
   ) {
-    return suiteError(
-      "Requires an authenticated grantor, a recorded completed authority refusal, and seeded subject-specific markers."
+    return notRun(
+      reason.fixture(
+        "completed-authority-refusal-and-synthetic-markers",
+        "Requires an authenticated grantor, a recorded completed authority refusal, and seeded subject-specific markers."
+      )
     );
   }
   return pass();
@@ -255,7 +283,12 @@ export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = [
     async (fixture) => {
       const trace = await fixture.representativeRefusal?.();
       if (!trace) {
-        return suiteError("Requires an authenticated grantor outside the authority policy.");
+        return notRun(
+          reason.control(
+            "selectionFixture.representativeRefusal",
+            "Requires an authenticated grantor outside the authority policy."
+          )
+        );
       }
       const verdict = evaluateRefusal(trace);
       return verdict.outcome === "pass" ? pass(capturedExchanges(trace.exchange)) : verdict;

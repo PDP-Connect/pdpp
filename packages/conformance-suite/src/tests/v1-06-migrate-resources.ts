@@ -1,8 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { Observation } from "./resource-family-kit.ts";
 
@@ -11,7 +13,10 @@ const BEARER_SCHEME = /(?:^|,)\s*Bearer(?=\s|,|$)(?!\s*=)/iu;
 
 export function judgeBearerChallenge(status: number, header: string | null): AssertionOutcome {
   if (status !== 401) {
-    return { outcome: "not-verified", missingInput: "A recorded 401 from the protected endpoint" };
+    const text = "A recorded 401 from the protected endpoint";
+    return isProductAnswerNonDecision(status)
+      ? { outcome: "inconclusive", reason: reason.rerun(text) }
+      : { outcome: "not-run", reason: reason.fixture("protected-endpoint-401", text) };
   }
   const source = "Recorded protected endpoint response";
   const outsideQuotes = (header ?? "").replace(QUOTED, '""');

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { FamilyCase } from "../harness/runner.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { isObject } from "../source/family-oracles.ts";
 
@@ -44,8 +45,11 @@ export const V1_10_SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">
       }
       if (verdict === "unreadable") {
         return Promise.resolve({
-          outcome: "not-verified",
-          missingInput: "Readable published selection presets and stream names",
+          outcome: "not-run",
+          reason: reason.input(
+            INPUT.artifact("source-declaration"),
+            "Readable published selection presets and stream names"
+          ),
         });
       }
       return Promise.resolve({

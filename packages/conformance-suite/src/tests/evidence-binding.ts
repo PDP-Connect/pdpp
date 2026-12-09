@@ -23,9 +23,10 @@ import type {
   EvidenceVerdict,
 } from "../harness/record-operator-fixture.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, suiteError } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import type { Evidence } from "../report/result.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { object } from "./record-wire.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -128,11 +129,22 @@ const MISSING_FIXTURE =
 async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
   const fixture = await adapter.evidenceBindingFixture?.();
   if (!fixture) {
-    return { verdict: suiteError(MISSING_FIXTURE) };
+    return {
+      verdict: adapter.evidenceBindingFixture
+        ? notRun(reason.fixture("composed-record-with-pinned-evidence", MISSING_FIXTURE))
+        : notRun(reason.control("evidenceBindingFixture", MISSING_FIXTURE)),
+    };
   }
   const unpinned = pinFault(fixture, adapter.independentPins?.evidenceVerifierSha256);
   if (unpinned) {
-    return { verdict: suiteError(`${unpinned} An unpinned verifier earns no credit.`) };
+    return {
+      verdict: notRun(
+        reason.input(
+          INPUT.artifact("independent-evidence-verifier"),
+          `${unpinned} An unpinned verifier earns no credit.`
+        )
+      ),
+    };
   }
   const response = await requestCore(
     adapter.baseUrl,
@@ -167,7 +179,7 @@ async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
     "The pinned fixture detail read did not establish a decoded record or refusal."
   );
   if ("missingInput" in decision) {
-    return { verdict: suiteError(decision.missingInput, evidence) };
+    return { verdict: inconclusive(decision.missingInput, evidence) };
   }
   if (decision.decision === "refused") {
     return { verdict: fail("The authorized fixture detail read returned a decoded refusal.", evidence) };
@@ -184,8 +196,11 @@ async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
   const items = itemsOf(record);
   if (!items?.length) {
     return {
-      verdict: suiteError(
-        "The served record carried no evidence items, so there is no binding to verify. Absence earns no credit."
+      verdict: notRun(
+        reason.fixture(
+          "served-record-with-evidence-items",
+          "The served record carried no evidence items, so there is no binding to verify. Absence earns no credit."
+        )
       ),
     };
   }
@@ -199,8 +214,11 @@ async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
   const [chosen] = candidates;
   if (candidates.length !== 1 || !chosen) {
     return {
-      verdict: suiteError(
-        `Expected exactly one served item of the pinned type with refs, found ${candidates.length}. Absence or ambiguity earns no credit.`
+      verdict: notRun(
+        reason.fixture(
+          "one-pinned-evidence-item-with-references",
+          `Expected exactly one served item of the pinned type with refs, found ${candidates.length}. Absence or ambiguity earns no credit.`
+        )
       ),
     };
   }
@@ -214,8 +232,11 @@ async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
 
   if ((await verify(record)) !== "valid") {
     return {
-      verdict: suiteError(
-        "The pinned verifier did not accept the record the target served, so there is no conforming control for this verdict."
+      verdict: notRun(
+        reason.control(
+          "evidenceBindingFixture.verify",
+          "The pinned verifier did not accept the record the target served, so there is no conforming control for this verdict."
+        )
       ),
     };
   }
@@ -226,16 +247,22 @@ async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
   const field = typeof pointer === "string" ? pointer.slice(1).replaceAll("~1", "/").replaceAll("~0", "~") : undefined;
   if (!(data && field !== undefined && Object.hasOwn(data, field))) {
     return {
-      verdict: suiteError(
-        "The mapping item covers no field present in the served data, so the verifier cannot be checked."
+      verdict: notRun(
+        reason.fixture(
+          "served-evidence-item-covering-present-field",
+          "The mapping item covers no field present in the served data, so the verifier cannot be checked."
+        )
       ),
     };
   }
   const control = await verify({ ...record, data: { ...data, [field]: changedValue(data[field]) } });
   if (control === "valid") {
     return {
-      verdict: suiteError(
-        "The pinned verifier accepted a changed covered value, so it does not check the proof and its verdict on any edit shows nothing."
+      verdict: notRun(
+        reason.control(
+          "evidenceBindingFixture.verify",
+          "The pinned verifier accepted a changed covered value, so it does not check the proof and its verdict on any edit shows nothing."
+        )
       ),
     };
   }
@@ -294,7 +321,7 @@ function judge(findings: readonly Finding[], evidence: readonly Evidence[]): Cas
     return fail(violation, evidence);
   }
   const reasons = findings.flatMap((finding) => (finding.inconclusive ? [finding.inconclusive] : []));
-  return reasons.length ? suiteError(reasons.join(" ")) : pass(evidence);
+  return reasons.length ? inconclusive(reasons.join(" ")) : pass(evidence);
 }
 
 function verdictFinding(verdict: EvidenceVerdict, edit: string, accepted: string): Finding {
@@ -346,8 +373,11 @@ export const EVIDENCE_BINDING_CASES: readonly ConformanceCase[] = [
       }
       const { binding } = opened;
       if (binding.mapping.referenced.size === 0) {
-        return suiteError(
-          "The served mapping item names no delivered item by local id, so the referenced item cannot be edited. Whether an absolute URI may name the attester's item is the profile's rule."
+        return notRun(
+          reason.fixture(
+            "delivered-item-referenced-by-local-id",
+            "The served mapping item names no delivered item by local id, so the referenced item cannot be edited. Whether an absolute URI may name the attester's item is the profile's rule."
+          )
         );
       }
       const changes: readonly [EvidenceBindingEdit, string, string][] = [

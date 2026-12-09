@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import type { SignedBlobDeadline, SignedBlobExpiryFixture } from "../harness/adapter.ts";
 import { isNonDecision, requestBytes, requestCoreBytes } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 
@@ -101,17 +101,24 @@ async function checkStorageLifetime(
   const before = await readSignature(signed, fixture.sha256);
   evidence.push(before.evidence);
   if (storageDeadlineVerdict("before", before) !== "continue") {
-    return suiteError(
+    return inconclusive(
       `No pre-deadline storage response matched the fixture bytes (HTTP ${before.status}); the signature may expire early.`,
       evidence
     );
   }
   if (!(await arrange("advance the adapter-owned clock to the deadline", () => fixture.advanceClock(deadline)))) {
-    return suiteError("The fixture clock did not reach the selected deadline.");
+    return notRun(
+      reason.control("signedBlobExpiryFixture.advanceClock", "The fixture clock did not reach the selected deadline.")
+    );
   }
   const atDeadline = await arrange("read back the adapter-owned clock", fixture.timing);
   if (atDeadline?.now !== deadline) {
-    return suiteError("The independent clock readback did not match the selected deadline.");
+    return notRun(
+      reason.control(
+        "signedBlobExpiryFixture.timing",
+        "The independent clock readback did not match the selected deadline."
+      )
+    );
   }
   const expired = await readSignature(signed, fixture.sha256);
   evidence.push(expired.evidence);
@@ -121,14 +128,19 @@ async function checkStorageLifetime(
     return fail("At the observed deadline the original signature still served the exact fixture bytes.", evidence);
   }
   if (decision !== "refused") {
-    return suiteError(
+    return inconclusive(
       `The deadline storage response neither served the fixture bytes nor gave a supported refusal (HTTP ${expired.status}).`,
       evidence
     );
   }
   const fresh = fixtureUrl(await arrange("mint a valid independent loopback control", fixture.controlUrl), fixture);
   if (!fresh || fresh.href === signed.href) {
-    return suiteError("The adapter did not supply a distinct control from the configured storage authority.");
+    return notRun(
+      reason.control(
+        "signedBlobExpiryFixture.controlUrl",
+        "The adapter did not supply a distinct control from the configured storage authority."
+      )
+    );
   }
   const control = await readSignature(fresh, fixture.sha256);
   evidence.push(control.evidence);
@@ -136,7 +148,12 @@ async function checkStorageLifetime(
     return inconclusive(`The independent storage control returned ${control.status} without a decision.`, evidence);
   }
   if (!control.matches) {
-    return suiteError("The independent signed storage control did not serve fixture bytes at the deadline.");
+    return notRun(
+      reason.fixture(
+        "working-independent-storage-byte-control",
+        "The independent signed storage control did not serve fixture bytes at the deadline."
+      )
+    );
   }
   return pass(evidence);
 }
@@ -166,7 +183,7 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
     const { location: _location, ...safeHeaders } = response.evidence.response.headers;
     const evidence = [{ ...response.evidence, response: { ...response.evidence.response, headers: safeHeaders } }];
     if (response.status === 200) {
-      return suiteError("The fixture blob used direct delivery.");
+      return notRun(reason.fixture("loopback-signed-blob-delivery", "The fixture blob used direct delivery."));
     }
     if (response.status !== 302 && isNonDecision(response.status)) {
       return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
@@ -176,12 +193,22 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
     }
     const signed = fixtureUrl(response.headers.get("location"), fixture);
     if (!signed) {
-      return suiteError("The redirect did not point to the exact adapter-owned loopback authority and storage path.");
+      return notRun(
+        reason.fixture(
+          "redirect-to-configured-storage-authority",
+          "The redirect did not point to the exact adapter-owned loopback authority and storage path."
+        )
+      );
     }
     const timing = await arrange("read the original deadline observations", fixture.timing);
     const deadline = timing ? deadlineValue(timing, kind) : undefined;
     if (deadline === undefined) {
-      return suiteError("The fixture did not independently establish the selected deadline as the earliest bound.");
+      return notRun(
+        reason.control(
+          "signedBlobExpiryFixture.timing",
+          "The fixture did not independently establish the selected deadline as the earliest bound."
+        )
+      );
     }
     const verdict = await checkStorageLifetime(fixture, signed, deadline, evidence);
     const record = kind === "cache" || kind === "introspection" ? "RS-18c" : "RS-18d";

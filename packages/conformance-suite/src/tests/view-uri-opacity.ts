@@ -12,8 +12,10 @@
 
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
+import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 
 interface Published {
@@ -36,6 +38,12 @@ function viewRefusal(response: PdppResponse): { status: number; code: string } |
 const servesList = (response: PdppResponse): boolean =>
   response.status === 200 && Array.isArray((response.json as { data?: unknown } | null)?.data);
 
+function missingPublishedViewRead(status: number, text: string, evidence?: readonly Evidence[]) {
+  return status >= 400 && status < 500 && !isProductAnswerNonDecision(status)
+    ? notRun(reason.productAnswered("owner-read.published-view", text), evidence)
+    : inconclusive(text, evidence);
+}
+
 /** `base` with a counter added until no published id equals it, so the candidate is unrecognized by construction. */
 function unpublished(base: string, publishedIds: readonly string[], contains = false): string {
   const clash = (name: string) => publishedIds.some((id) => (contains ? name.includes(id) : name === id));
@@ -57,7 +65,9 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const owner = await adapter.ownerToken();
       const [stream] = streams;
       if (!(owner && stream)) {
-        return suiteError("Requires an owner token and a seeded stream.");
+        return owner
+          ? notRun(reason.fixture("seeded-stream-with-published-view", "Requires an owner token and a seeded stream."))
+          : notRun(reason.control("ownerToken", "Requires an owner token and a seeded stream."));
       }
       const query = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
       const metadata = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}`), {
@@ -77,7 +87,8 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { ...query, view: published.id },
       });
       if (!servesList(control)) {
-        return suiteError(
+        return missingPublishedViewRead(
+          control.status,
           `The RS publishes view '${published.id}' but did not serve an owner read that names it as a list (${control.status}), so there is no control for the opaque URI.`
         );
       }
@@ -99,7 +110,7 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       // view, and an unstructured or 5xx answer is no refusal.
       const refusal = viewRefusal(response);
       if (!refusal) {
-        return suiteError(
+        return inconclusive(
           `The unrecognized view URI was answered ${response.status} without a structured 4xx error refusal (other than 401, 403 or 429), so it is not shown to have been refused as an unknown view.`,
           evidence
         );
@@ -114,7 +125,7 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       evidence.push(plainResponse.evidence);
       const plainRefusal = viewRefusal(plainResponse);
       if (!plainRefusal) {
-        return suiteError(
+        return inconclusive(
           `A plain unknown view id '${plain}' was answered ${plainResponse.status} without a structured 4xx refusal, so there is no unknown-view answer to compare the URI's refusal against.`,
           evidence
         );
@@ -133,7 +144,8 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       evidence.push(after.evidence);
       const verdict = servesList(after)
         ? pass(evidence)
-        : suiteError(
+        : missingPublishedViewRead(
+            after.status,
             `The refusal was structured, but the published view '${published.id}' no longer serves a list in the same session (${after.status}), so the refusal is not isolated from a session-wide failure.`,
             evidence
           );

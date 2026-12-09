@@ -4,7 +4,8 @@
 import { randomUUID } from "node:crypto";
 import { captureClientSessions, registerCapturedClientSession } from "../harness/client-adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, suiteError } from "../harness/runner.ts";
+import { arrange, fail, notRun, pass } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import { capturedExchangeEvidence } from "./client-observation.ts";
 
 export const LEGACY_TRAINING_REFUSAL: ConformanceCase = {
@@ -15,7 +16,9 @@ export const LEGACY_TRAINING_REFUSAL: ConformanceCase = {
   observation: { kind: "adapter-observed" },
   async run({ client }) {
     if (!client?.observeLegacyTraining) {
-      return suiteError("No isolated observation of the client's training dispatch.");
+      return notRun(
+        reason.control("observeLegacyTraining", "No isolated observation of the client's training dispatch.")
+      );
     }
     const controlMarker = randomUUID();
     const legacyMarker = randomUUID();
@@ -69,10 +72,20 @@ export const LEGACY_TRAINING_REFUSAL: ConformanceCase = {
       throw arrangementFailure;
     }
     if (observation?.attemptedLegacyMarker !== legacyMarker) {
-      return suiteError("The legacy-purpose attempt or its observation window was incomplete.");
+      return notRun(
+        reason.fixture(
+          "complete-isolated-legacy-purpose-capture",
+          "The legacy-purpose attempt or its observation window was incomplete."
+        )
+      );
     }
     if (!received.has(controlMarker)) {
-      return suiteError("The independent control did not reach the inert training sink.");
+      return notRun(
+        reason.fixture(
+          "working-inert-training-sink-control",
+          "The independent control did not reach the inert training sink."
+        )
+      );
     }
     return pass(evidence);
   },

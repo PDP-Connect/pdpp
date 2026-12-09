@@ -18,7 +18,7 @@
 
 import type { RecordOperatorFixture } from "../harness/record-operator-fixture.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { matchesStored, openEmptyOperator, ownerReads, sample, terminal } from "./record-operator.ts";
@@ -86,7 +86,7 @@ function judgeRefusal(probe: Probe, evidence: readonly Evidence[]): CaseVerdict 
   ) {
     return pass(evidence);
   }
-  return suiteError(
+  return inconclusive(
     `The unrecognized stream's outcomes (insert ${insert}, rewrite ${rewrite}, stored ${stored}) show neither known behavior nor an explicit refusal.`
   );
 }
@@ -126,14 +126,24 @@ export const UNRECOGNIZED_SEMANTICS_CASES: readonly ConformanceCase[] = [
         !unrecognized.semantics ||
         RECOGNIZED.has(unrecognized.semantics)
       ) {
-        return suiteError("The fixture's semantics value is empty or one that Core recognizes.");
+        return notRun(
+          reason.fixture(
+            "unrecognized-stream-semantics",
+            "The fixture's semantics value is empty or one that Core recognizes."
+          )
+        );
       }
       const appendOnly = await control(context, "append_only");
       const mutable = await control(context, "mutable_state");
       // The stream must be owner-readable and empty before this fixture write can isolate its semantics.
       const opening = terminal(await ownerReads(context, unrecognized).sync("beginning"));
       if (opening?.records.length !== 0) {
-        return suiteError("The unrecognized stream is not owner-readable and empty, so a probe on it proves nothing.");
+        return notRun(
+          reason.fixture(
+            "owner-readable-empty-unrecognized-stream",
+            "The unrecognized stream is not owner-readable and empty, so a probe on it proves nothing."
+          )
+        );
       }
       const probe = await rewriteProbe(context, unrecognized, "unrecognized-semantics");
       const evidence = [appendOnly?.evidence, mutable?.evidence, probe.evidence].filter(
@@ -144,11 +154,19 @@ export const UNRECOGNIZED_SEMANTICS_CASES: readonly ConformanceCase[] = [
         return observed;
       }
       if (!(appendOnly && mutable)) {
-        return suiteError("Requires fresh empty append_only and mutable_state recordOperatorFixture controls.");
+        return notRun(
+          reason.fixture(
+            "fresh-empty-known-semantics-streams",
+            "Requires fresh empty append_only and mutable_state recordOperatorFixture controls."
+          )
+        );
       }
       if (!controlsShowBothBehaviors(appendOnly, mutable)) {
-        return suiteError(
-          "The known-semantics controls did not show the append-only conflict and the mutable replacement through the fixture path, so a probe on the unrecognized stream cannot tell them apart."
+        return notRun(
+          reason.fixture(
+            "independent-known-semantics-write-controls",
+            "The known-semantics controls did not show the append-only conflict and the mutable replacement through the fixture path, so a probe on the unrecognized stream cannot tell them apart."
+          )
         );
       }
       return judgeRefusal(probe, evidence);
