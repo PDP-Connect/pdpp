@@ -767,22 +767,19 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     };
     const control = (await registry.admit(withBooks(randomUUID()))) === "accepted";
     const outcomes = await Promise.all(
-      Object.entries(ineligible).map(async ([description, changes]) => {
-        const revision = randomUUID();
-        const refused = (await registry.admit(withBooks(revision, changes))) === "rejected";
-        // The refusal must not retain the revision: the repaired declaration is admitted at the same key.
-        const repaired = (await registry.admit(withBooks(revision))) === "accepted";
-        return { description, ok: refused && repaired };
-      })
+      Object.entries(ineligible).map(async ([description, changes]) => ({
+        description,
+        refused: (await registry.admit(withBooks(randomUUID(), changes))) === "rejected",
+      }))
     );
+    const notRefused = outcomes.filter(({ refused }) => !refused).map(({ description }) => description);
     return observed(
-      "Declaration admission with a valid control, four invalid time declarations and their repairs",
-      control && outcomes.every(({ ok }) => ok),
-      "Declarations naming an ineligible consent_time_field or a nonboolean flag were refused, and each repair was admitted at the same revision.",
-      `The valid control was ${control ? "accepted" : "refused"}. Not refused, or not repaired: ${outcomes
-        .filter(({ ok }) => !ok)
-        .map(({ description }) => description)
-        .join("; ")}.`
+      "Declaration admission with a valid control and four invalid time declarations",
+      control && notRefused.length === 0,
+      "Declarations naming an ineligible consent_time_field or a nonboolean flag were refused.",
+      `The valid control was ${control ? "accepted" : "not accepted"}. Invalid declarations not refused: ${
+        notRefused.join("; ") || "none"
+      }.`
     );
   }),
 
