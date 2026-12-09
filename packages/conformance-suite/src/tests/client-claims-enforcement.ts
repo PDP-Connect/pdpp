@@ -10,12 +10,13 @@
 // serves both grants the same projection and refuses the omitted field for both.
 
 import { isDeepStrictEqual } from "node:util";
-import type { IssuedGrant } from "../harness/adapter.ts";
+import type { IssuedGrant, TargetAdapter } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, suiteError } from "../harness/runner.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 
 interface Page {
   readonly data?: readonly { readonly data?: Readonly<Record<string, unknown>> }[];
@@ -176,6 +177,22 @@ function listDifference(control: Walk, withClaims: Walk, omitted: string): strin
   return undefined;
 }
 
+const CLAIMS_TRIALS = "A reviewed request carrying the fixture claims and issued grants for both trials.";
+
+/** Why the reviewed request with claims was not observed: the missing staging control, its artifact, or the grants. */
+function claimsNotReviewed(
+  adapter: Pick<TargetAdapter, "stageApproval">,
+  staged: Awaited<ReturnType<NonNullable<TargetAdapter["stageApproval"]>>> | undefined
+): CaseVerdict {
+  if (!adapter.stageApproval) {
+    return notRun(reason.control("stageApproval", CLAIMS_TRIALS));
+  }
+  if (!staged?.approvalArtifact) {
+    return notRun(reason.control("stageApproval.approvalArtifact", CLAIMS_TRIALS));
+  }
+  return notRun(reason.fixture("reviewed-client-claims-grants", CLAIMS_TRIALS));
+}
+
 export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-2/client-claims-do-not-change-enforcement",
@@ -185,7 +202,12 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const stream = streams.find((candidate) => candidate.fields.length >= 2);
       if (!stream) {
-        return suiteError("A stream with at least two declared fields is required to narrow a projection.");
+        return notRun(
+          reason.fixture(
+            "seeded-streams",
+            "A stream with at least two declared fields is required to narrow a projection."
+          )
+        );
       }
       const keep = [...new Set([...stream.primaryKey, ...stream.fields.slice(0, 1)])];
       const request = { streams: [{ name: stream.name, fields: keep }] };
@@ -194,8 +216,11 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
       const allowedFields = plainGrant && projection(plainGrant, stream.name);
       const omitted = allowedFields && stream.fields.find((field) => !allowedFields.includes(field));
       if (!(plain && plainGrant && allowedFields && omitted)) {
-        return suiteError(
-          "An issued projection proving the frozen required fields and leaving out a field for the claim to name."
+        return notRun(
+          reason.fixture(
+            "issued-projection",
+            "An issued projection proving the frozen required fields and leaving out a field for the claim to name."
+          )
         );
       }
       const commitments = [
@@ -211,11 +236,16 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
       const claimsObserved = isDeepStrictEqual(reviewed?.client_claims?.commitments, commitments);
       const claimed = await staged?.approve(staged.reviewRevision);
       if (!(claimed && claimsObserved)) {
-        return suiteError("A reviewed request carrying the fixture claims and issued grants for both trials.");
+        return claimsNotReviewed(adapter, staged);
       }
       const claimedGrant = observedGrant(claimed);
       if (!(claimedGrant && isDeepStrictEqual(enforcementContext(plainGrant), enforcementContext(claimedGrant)))) {
-        return suiteError("Two observed, equivalent issued grants for the control and the request carrying claims.");
+        return notRun(
+          reason.fixture(
+            "equivalent-issued-grants",
+            "Two observed, equivalent issued grants for the control and the request carrying claims."
+          )
+        );
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const observe = async (token: string) => ({
@@ -254,13 +284,16 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(decided(control.omitted) && decided(withClaims.omitted))) {
-        return suiteError(
+        return inconclusive(
           `A read naming the field '${omitted}', which the grant leaves out, was not answered with a list or a structured refusal (${asked(control.omitted)} and ${asked(withClaims.omitted)}), so no refusal of that field was observed.`
         );
       }
       if (!populatedControl(control.list)) {
-        return suiteError(
-          "The claim-free control did not serve a populated narrowed list, so there is nothing to compare the claims-bearing grant against."
+        return notRun(
+          reason.fixture(
+            "populated-narrowed-list",
+            "The claim-free control did not serve a populated narrowed list, so there is nothing to compare the claims-bearing grant against."
+          )
         );
       }
       if (!(control.list.complete && withClaims.list.complete)) {

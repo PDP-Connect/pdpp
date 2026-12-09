@@ -18,8 +18,9 @@
 import type { ClientUnderTest } from "../harness/client-adapter.ts";
 import { FIXTURE_SELECTION } from "../harness/client-oauth.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { completedAuthorizationEvidence, selectionAttempts } from "./client-observation.ts";
 
 const STREAM = "fixture_stream";
@@ -63,10 +64,17 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
       "An application's selected view identifier crosses the client's authorization path as exactly the string it selected, however much the string looks like a URI.",
     async run({ client }) {
       if (!client) {
-        return suiteError("Requires a ClientUnderTest adapter with a fixture request log.");
+        return notRun(
+          reason.control("clientUnderTest", "Requires a ClientUnderTest adapter with a fixture request log.")
+        );
       }
       if (!client.fixture.issuedAuthorizations) {
-        return suiteError("Requires the selection bound to a redeemed fixture authorization code.");
+        return notRun(
+          reason.control(
+            "fixture.issuedAuthorizations",
+            "Requires the selection bound to a redeemed fixture authorization code."
+          )
+        );
       }
       let unresolved: string | undefined;
       let plainSent = false;
@@ -109,7 +117,7 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
           recordedExchanges.push(evidence);
         }
       }
-      return unresolved === undefined ? pass(recordedExchanges) : suiteError(unresolved);
+      return unresolved === undefined ? pass(recordedExchanges) : inconclusive(unresolved);
     },
   },
 ];

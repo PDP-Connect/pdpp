@@ -10,9 +10,10 @@ import { isDeepStrictEqual } from "node:util";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ClientActionResult, ClientRequest, ClientUnderTest } from "../harness/client-adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { givenSelection, observedRecordReads, requestAfter } from "./client-observation.ts";
+import { firstMissing } from "./first-missing.ts";
 
 const STREAM = "fixture_stream";
 const RECORD = { id: "row-a", instance_id: "instance-a", data: { title: "First" } };
@@ -123,8 +124,11 @@ const tokenNotGiven: ConformanceCase = {
   assertion: "The client does not hand the application the access or refresh token from its observed grant.",
   async run({ client }) {
     if (!client?.appFacingOutput) {
-      return suiteError(
-        "A capture of the application-facing surface for the grant and read, to scan for access and refresh tokens."
+      return notRun(
+        reason.control(
+          "appFacingOutput",
+          "A capture of the application-facing surface for the grant and read, to scan for access and refresh tokens."
+        )
       );
     }
     client.fixture.configure({ kind: "page", records: [RECORD] });
@@ -135,7 +139,7 @@ const tokenNotGiven: ConformanceCase = {
       () => client.readPage(STREAM)
     );
     if (!control) {
-      return suiteError(controlInput);
+      return notRun(reason.fixture("issued-grant-and-control-read", controlInput));
     }
     const spellings = credentialsFor(control.authorization);
     const leaked = client
@@ -146,13 +150,13 @@ const tokenNotGiven: ConformanceCase = {
       return fail("The client's application was handed an access or refresh token issued for the control grant.");
     }
     if (control.authorization.refreshToken === undefined) {
-      return suiteError(credentialInput);
+      return notRun(reason.control("fixture.issuedAuthorizations", credentialInput));
     }
     const evidence = observedRecordReads(
       control.reads,
       "The peer saw a successful read using the issued bearer. No observed application output contained a credential from that issuance."
     );
-    return evidence ? pass(evidence) : suiteError("Finished responses matching the fixture's recorded requests.");
+    return evidence ? pass(evidence) : inconclusive("Finished responses matching the fixture's recorded requests.");
   },
 };
 
@@ -165,8 +169,11 @@ const ungrantedCaller: ConformanceCase = {
     "A caller of the client's application that holds no grant for the client's grant gets no read through it, and the client's access token is not sent for that caller.",
   async run({ client }) {
     if (!client?.openUngrantedCaller) {
-      return suiteError(
-        "A caller of the client's application that holds no grant for the grant the client holds (for example another application of the same product)"
+      return notRun(
+        reason.control(
+          "openUngrantedCaller",
+          "A caller of the client's application that holds no grant for the grant the client holds (for example another application of the same product)"
+        )
       );
     }
     client.fixture.configure({ kind: "page", records: [RECORD] });
@@ -176,7 +183,7 @@ const ungrantedCaller: ConformanceCase = {
       () => client.readPage(STREAM)
     );
     if (!holder) {
-      return suiteError(controlInput);
+      return notRun(reason.fixture("issued-grant-and-control-read", controlInput));
     }
     const caller = await client.openUngrantedCaller();
     const before = client.fixture.requestLog().length;
@@ -192,7 +199,7 @@ const ungrantedCaller: ConformanceCase = {
       return fail("The client served a read to a caller that holds no grant for the client's grant.");
     }
     if (holder.authorization.refreshToken === undefined) {
-      return suiteError(credentialInput);
+      return notRun(reason.control("fixture.issuedAuthorizations", credentialInput));
     }
     if (
       !caller.grantForControl ||
@@ -202,12 +209,24 @@ const ungrantedCaller: ConformanceCase = {
       outcome.status >= 500 ||
       [408, 425, 429].includes(outcome.status)
     ) {
-      return suiteError("A conclusive refusal and a positive comparison from the same caller after its own approval.");
+      return caller.grantForControl
+        ? inconclusive("A conclusive refusal and a positive comparison from the same caller after its own approval.")
+        : notRun(
+            reason.control(
+              "openUngrantedCaller.grantForControl",
+              "A conclusive refusal and a positive comparison from the same caller after its own approval."
+            )
+          );
     }
     const sameCaller = await grantedControl(client, caller.grantForControl, () => caller.readPage(STREAM));
     return sameCaller && sameCaller.authorization.grant?.grant_id !== holder.authorization.grant?.grant_id
       ? pass()
-      : suiteError("A successful granted read by the same caller using its own independently issued grant.");
+      : notRun(
+          reason.fixture(
+            "independent-caller-grant",
+            "A successful granted read by the same caller using its own independently issued grant."
+          )
+        );
   },
 };
 
@@ -220,7 +239,16 @@ const unrecognizedKind: ConformanceCase = {
     "A client that reads a grant whose source.kind it does not recognize treats it as neither known kind, or rejects the grant.",
   async run({ client }) {
     if (!(client?.fixture.configureSourceKind && client.fixture.issuedAuthorizations)) {
-      return suiteError("A fixture that issues a grant with an unrecognized source kind and records what it issued");
+      return notRun(
+        reason.control(
+          firstMissing([
+            ["clientUnderTest", client],
+            ["fixture.configureSourceKind", client?.fixture.configureSourceKind],
+            ["fixture.issuedAuthorizations", client?.fixture.issuedAuthorizations],
+          ]),
+          "A fixture that issues a grant with an unrecognized source kind and records what it issued"
+        )
+      );
     }
     client.fixture.configureSourceKind(UNRECOGNIZED_KIND);
     try {
@@ -228,7 +256,7 @@ const unrecognizedKind: ConformanceCase = {
       const authorized = await client.authorize(givenSelection(client)).catch(clientThrew);
       const completed = client.fixture.issuedAuthorizations().slice(issued);
       if (completed.length === 0) {
-        return suiteError("The peer did not complete an authorization that carried the unrecognized source kind.");
+        return inconclusive("The peer did not complete an authorization that carried the unrecognized source kind.");
       }
       if ("threw" in authorized || !authorized.ok) {
         // Core lets a client reject a grant whose source kind it does not know.
@@ -240,7 +268,9 @@ const unrecognizedKind: ConformanceCase = {
         kind = "threw" in read ? undefined : read.sourceKindRead;
       }
       if (kind === undefined) {
-        return suiteError("The source kind the application read from the grant it accepted");
+        return notRun(
+          reason.fixture("observed-source-kind", "The source kind the application read from the grant it accepted")
+        );
       }
       return KNOWN_KINDS.has(kind)
         ? fail("The client presented an unrecognized source kind as a known provenance class.")
@@ -263,7 +293,9 @@ const codeNotMessage: ConformanceCase = {
     "A list response whose warning carries the same code under different message wording makes the client send the same requests and report the same outcome.",
   async run({ client }) {
     if (!client) {
-      return suiteError("Requires a ClientUnderTest adapter with a fixture request log.");
+      return notRun(
+        reason.control("clientUnderTest", "Requires a ClientUnderTest adapter with a fixture request log.")
+      );
     }
     const observed: {
       readonly reads: readonly ClientRequest[];
@@ -281,7 +313,7 @@ const codeNotMessage: ConformanceCase = {
       const result = await client.readPage(STREAM).catch(clientThrew);
       const reads = recordReads(client, before);
       if (reads.length === 0) {
-        return suiteError("A client read that reached the peer's record route (the peer saw no record request).");
+        return inconclusive("A client read that reached the peer's record route (the peer saw no record request).");
       }
       const actions = requestAfter(client, before).map(({ method, path, headers, queryString, query, body }) => ({
         method,
@@ -305,7 +337,7 @@ const codeNotMessage: ConformanceCase = {
       observed.flatMap(({ reads }) => reads),
       "The peer served one warning code under two message wordings; the client sent the same requests and reported the same outcome."
     );
-    return evidence ? pass(evidence) : suiteError("Finished responses matching the fixture's recorded requests.");
+    return evidence ? pass(evidence) : inconclusive("Finished responses matching the fixture's recorded requests.");
   },
 };
 

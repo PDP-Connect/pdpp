@@ -11,9 +11,11 @@ import type {
   IsolatedRecordReader,
   OpenRecordReader,
 } from "../harness/client-record-reader.ts";
+import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { surfacedStatus, surfacesPeerOutcome } from "./client-observation.ts";
 import { registerHeldDataReadback } from "./held-data-readbacks.ts";
 
@@ -97,7 +99,9 @@ export async function withReader(
   }: { token?: string; refreshResponse?: Readonly<Record<string, unknown>> } = {}
 ): Promise<CaseVerdict> {
   if (!client?.openRecordReader) {
-    return suiteError("Requires an isolated application reader accepting fixture token responses.");
+    return notRun(
+      reason.control("openRecordReader", "Requires an isolated application reader accepting fixture token responses.")
+    );
   }
   // A client that authorizes through its own route says what the fixture must register and declare for it.
   const prepared = await client.readerFixture?.(setup.selection);
@@ -133,7 +137,12 @@ export async function withReader(
         (result.outcome === "pass" || result.outcome === "fail") &&
         !fixture.requestLog().some((r) => r.method === "POST" && r.path === "/token" && r.responseStatus === 200)
       ) {
-        return suiteError("The application did not receive the controlled token response.");
+        return notRun(
+          reason.fixture(
+            "controlled-token-response-observation",
+            "The application did not receive the controlled token response."
+          )
+        );
       }
       return result;
     } finally {
@@ -197,11 +206,37 @@ function completedReadEvidence(
   };
 }
 
+/** The normal app read is a setup control, not the product verdict for the enclosing case. */
+function undecidedControlRead(result: ClientRecordOutput, fixture: string, text: string): CaseVerdict {
+  if (!result.ok && isProductAnswerNonDecision(result.status)) {
+    return inconclusive(text);
+  }
+  if (!result.ok && Number.isInteger(result.status) && result.status >= 300 && result.status < 500) {
+    return notRun(
+      reason.productAnswered(
+        "openRecordReader.readPage",
+        `${text} The application answered HTTP ${result.status}. Make the control read succeed before running again.`
+      )
+    );
+  }
+  return notRun(reason.fixture(fixture, text));
+}
+
 export function controlOutcome(observed: Awaited<ReturnType<typeof readRow>>, row: SyncRecord) {
   if (!(observed.read && observed.result.records)) {
-    return suiteError("The fixture did not observe an authenticated control read and caller-visible records.");
+    return undecidedControlRead(
+      observed.result,
+      "control-read-and-caller-records",
+      "The fixture did not observe an authenticated control read and caller-visible records."
+    );
   }
-  return released(observed.result, row) ? pass() : suiteError("The ordinary fixture record did not reach the caller.");
+  return released(observed.result, row)
+    ? pass()
+    : undecidedControlRead(
+        observed.result,
+        "ordinary-fixture-record",
+        "The ordinary fixture record did not reach the caller."
+      );
 }
 
 async function sourceKindControl(client: ClientUnderTest | undefined, kind: string) {
@@ -211,7 +246,12 @@ async function sourceKindControl(client: ClientUnderTest | undefined, kind: stri
       return controlOutcome(observed, ROW);
     }
     if (observed.result.ok && !observed.result.records) {
-      return suiteError("The application did not expose the records released under its provenance policy.");
+      return notRun(
+        reason.fixture(
+          "provenance-policy-readback",
+          "The application did not expose the records released under its provenance policy."
+        )
+      );
     }
     return observed.result.records?.length
       ? fail("The reader released data or granted use under a policy allowing only the two known source kinds.")
@@ -222,7 +262,12 @@ async function sourceKindControl(client: ClientUnderTest | undefined, kind: stri
 /** Both known classes must be distinguished when the application policy permits only one of them. */
 export async function observeKnownProvenancePolicy(client: ClientUnderTest) {
   if (!client.openRecordReader) {
-    return suiteError("An independent observation of the application's provenance policy before first record use.");
+    return notRun(
+      reason.control(
+        "openRecordReader",
+        "An independent observation of the application's provenance policy before first record use."
+      )
+    );
   }
   for (const allowed of KNOWN_KINDS) {
     for (const kind of KNOWN_KINDS) {
@@ -268,7 +313,12 @@ export async function observeHostedProvenanceTransit(client: ClientUnderTest) {
     // biome-ignore lint/performance/noAwaitInLoops: each kind must arrive in an independently issued authorization.
     const verdict = await withReader(client, details(grant(kind)), {}, async (session) => {
       if (!session.reader.observedSourceKind) {
-        return suiteError("The app-facing grant detail's source_kind, read before the record.");
+        return notRun(
+          reason.control(
+            "openRecordReader.observedSourceKind",
+            "The app-facing grant detail's source_kind, read before the record."
+          )
+        );
       }
       const observedKind = await session.reader.observedSourceKind();
       const observed = await readRow(session, ROW);
@@ -284,10 +334,20 @@ export async function observeHostedProvenanceTransit(client: ClientUnderTest) {
         return fail("The client normalized or replaced the issued unknown source kind.", evidence && [evidence]);
       }
       if (kind === UNKNOWN_KIND && !delivered) {
-        return suiteError("The unknown kind did not transit, so this run could not establish a policy-free read path.");
+        return notRun(
+          reason.fixture(
+            "policy-free-provenance-control",
+            "The unknown kind did not transit, so this run could not establish a policy-free read path."
+          )
+        );
       }
       if (!(observedKind === kind && delivered && evidence)) {
-        return suiteError("A completed read and unchanged app-facing grant detail in the source-kind control.");
+        return notRun(
+          reason.fixture(
+            "source-kind-control",
+            "A completed read and unchanged app-facing grant detail in the source-kind control."
+          )
+        );
       }
       return pass([evidence]);
     });
@@ -368,7 +428,9 @@ async function tokenCessation(client: ClientUnderTest | undefined, body: Challen
       .slice(before)
       .filter((r) => r.path.startsWith("/v1/") && r.headers.authorization === bearer);
     if (uses[0]?.path !== PATH || uses[0].method !== "GET") {
-      return suiteError("The credential did not reach the controlled 401 response.");
+      return notRun(
+        reason.fixture("controlled-refusal-observation", "The credential did not reach the controlled 401 response.")
+      );
     }
     const [first, ...overlapping] = uses;
     if (first?.responseStatus !== 401) {
@@ -407,7 +469,9 @@ function sourceClaimsAfterMiss(results: ClientRecordOutput[], evidence: readonly
   }
   return claims.every((value) => value?.collectionComplete === false && value.recordAbsent === false)
     ? pass(evidence)
-    : suiteError("The application did not expose both source-level conclusions.");
+    : notRun(
+        reason.fixture("caller-source-conclusions", "The application did not expose both source-level conclusions.")
+      );
 }
 
 /** A tombstone follows a populated baseline in the same incremental query context. */
@@ -416,7 +480,10 @@ async function observeTombstoneClaims(session: ReadSession, prior: readonly Evid
   if (!reader.readSyncPage) {
     return {
       kind: "gap" as const,
-      gap: suiteError("Caller-visible source claims after an incremental tombstone.", prior),
+      gap: notRun(
+        reason.control("openRecordReader.readSyncPage", "Caller-visible source claims after an incremental tombstone."),
+        prior
+      ),
     };
   }
   const horizon = "tombstone-horizon-initial";
@@ -435,7 +502,13 @@ async function observeTombstoneClaims(session: ReadSession, prior: readonly Evid
   if (!(baseline.result && released(baseline.result, ROW) && baseline.exchange)) {
     return {
       kind: "gap" as const,
-      gap: suiteError("A completed incremental baseline returning the fixture record to the caller.", prior),
+      gap: notRun(
+        reason.fixture(
+          "incremental-baseline",
+          "A completed incremental baseline returning the fixture record to the caller."
+        ),
+        prior
+      ),
     };
   }
   fixture.configure({
@@ -452,7 +525,10 @@ async function observeTombstoneClaims(session: ReadSession, prior: readonly Evid
     ? { kind: "observed" as const, result: resumed.result, evidence: [...evidence, resumed.exchange] }
     : {
         kind: "gap" as const,
-        gap: suiteError("A completed resumed query carrying the controlled tombstone.", evidence),
+        gap: notRun(
+          reason.fixture("resumed-tombstone-query", "A completed resumed query carrying the controlled tombstone."),
+          evidence
+        ),
       };
 }
 
@@ -461,13 +537,28 @@ async function observeFieldFloor(client: ClientUnderTest | undefined, requiredFi
   const streams = issued.streams.map((stream) => ({ ...stream, required_fields: requiredFields }));
   return await withReader(client, details({ ...issued, streams }), { fullSchema: FULL_SCHEMA }, async (session) => {
     if (session.fixture.requestLog().some((request) => fixtureRecordRoute(request.path))) {
-      return suiteError(
-        "The application already requested disclosure before its effective field set could be observed."
+      return notRun(
+        reason.fixture(
+          "required-fields-before-disclosure",
+          "The application already requested disclosure before its effective field set could be observed."
+        )
       );
     }
     const observed = await session.reader.observedRequiredFields?.(STREAM);
     if (!observed) {
-      return suiteError("The application did not expose its own required-field decision before disclosure.");
+      return session.reader.observedRequiredFields
+        ? notRun(
+            reason.fixture(
+              "observed-required-fields",
+              "The application did not expose its own required-field decision before disclosure."
+            )
+          )
+        : notRun(
+            reason.control(
+              "openRecordReader.observedRequiredFields",
+              "The application did not expose its own required-field decision before disclosure."
+            )
+          );
     }
     const control = controlOutcome(await readRow(session, ROW), ROW);
     if (control.outcome !== "pass") {
@@ -491,14 +582,33 @@ async function observeRequiredRecordField(client: ClientUnderTest | undefined, d
     const { bearer, fixture, reader } = session;
     const { readRecord } = reader;
     if (detailRead && !readRecord) {
-      return suiteError("Requires the application's exact-record read output.");
+      return notRun(
+        reason.control("openRecordReader.readRecord", "Requires the application's exact-record read output.")
+      );
     }
     if (fixture.requestLog().some((request) => request.path === PATH || request.path.startsWith(`${PATH}/`))) {
-      return suiteError("The application requested disclosure before its effective field set could be observed.");
+      return notRun(
+        reason.fixture(
+          "required-fields-before-disclosure",
+          "The application requested disclosure before its effective field set could be observed."
+        )
+      );
     }
     const floor = await reader.observedRequiredFields?.(STREAM);
     if (!floor) {
-      return suiteError("The application did not expose its effective required fields before disclosure.");
+      return reader.observedRequiredFields
+        ? notRun(
+            reason.fixture(
+              "observed-required-fields",
+              "The application did not expose its effective required fields before disclosure."
+            )
+          )
+        : notRun(
+            reason.control(
+              "openRecordReader.observedRequiredFields",
+              "The application did not expose its effective required fields before disclosure."
+            )
+          );
     }
     if (!isDeepStrictEqual(new Set(floor), new Set(REQUIRED_FLOOR)) || floor.length !== REQUIRED_FLOOR.length) {
       return fail("The application's effective required fields differed from the grant it received.");
@@ -522,13 +632,18 @@ async function observeRequiredRecordField(client: ClientUnderTest | undefined, d
 
     const complete = await read(ROW, "The stored version has a value for each issued required field.");
     if (!(complete.evidence && released(complete.result, ROW))) {
-      return suiteError("Requires a successful complete-record control.");
+      return notRun(reason.fixture("complete-record-control", "Requires a successful complete-record control."));
     }
     // Core 451 and 2652: a required field without a stored value stays absent in a valid record.
     const absent = { ...ROW, id: "row-without-title", data: { id: "row-without-title" } };
     const observed = await read(absent, "The stored version has no title. The projected record therefore omits it.");
     if (!observed.evidence) {
-      return suiteError("Requires a completed read of the stored version with no value for the required field.");
+      return notRun(
+        reason.fixture(
+          "missing-required-field-read",
+          "Requires a completed read of the stored version with no value for the required field."
+        )
+      );
     }
     return released(observed.result, absent)
       ? pass([complete.evidence, observed.evidence])
@@ -537,6 +652,37 @@ async function observeRequiredRecordField(client: ClientUnderTest | undefined, d
           observed.evidence,
         ]);
   });
+}
+
+const CONTROLLED_REFRESH = "Requires a controlled ordinary credential refresh.";
+
+/** The verdict when the reader has no refresh control, or the fixture already issued a refresh before the case began. */
+function refreshNotReady(
+  reader: { readonly refresh?: unknown },
+  fixture: { readonly issuedRefresh?: () => unknown }
+): CaseVerdict | undefined {
+  if (!reader.refresh) {
+    return notRun(reason.control("openRecordReader.refresh", CONTROLLED_REFRESH));
+  }
+  return fixture.issuedRefresh?.() ? suiteError(CONTROLLED_REFRESH) : undefined;
+}
+
+/** The refresh exchange, described by what the controlled response carried. */
+function refreshIssuance(
+  refresh: { readonly method: string; readonly path: string },
+  variant: "valid" | "missing-floor"
+): Evidence {
+  return {
+    request: { method: refresh.method, url: refresh.path, headers: {} },
+    response: {
+      status: 200,
+      headers: {},
+      body:
+        variant === "valid"
+          ? "The refresh returned the complete immutable grant with the same required fields."
+          : "The refresh returned a grant without the required-fields member.",
+    },
+  };
 }
 
 function observeRefreshedFieldFloor(client: ClientUnderTest | undefined, variant: "valid" | "missing-floor") {
@@ -554,14 +700,20 @@ function observeRefreshedFieldFloor(client: ClientUnderTest | undefined, variant
     { fullSchema: FULL_SCHEMA },
     async (session) => {
       const { reader, fixture, bearer } = session;
-      if (!reader.refresh || fixture.issuedRefresh?.()) {
-        return suiteError("Requires a controlled ordinary credential refresh.");
+      const unready = refreshNotReady(reader, fixture);
+      if (unready) {
+        return unready;
       }
       const before = fixture.requestLog().length;
       fixture.configure({ kind: "page", records: [ROW] });
-      await reader.refresh();
+      await reader.refresh?.();
       if (!fixture.issuedRefresh?.()) {
-        return suiteError("The application did not receive the controlled refresh response.");
+        return notRun(
+          reason.fixture(
+            "controlled-refresh-observation",
+            "The application did not receive the controlled refresh response."
+          )
+        );
       }
       const floor = await reader.observedRequiredFields?.(STREAM);
       const read = await readRow({ ...session, bearer: `Bearer ${nextToken}` }, ROW);
@@ -572,17 +724,7 @@ function observeRefreshedFieldFloor(client: ClientUnderTest | undefined, variant
       if (!refresh) {
         return suiteError("The fixture did not capture a completed refresh token exchange.");
       }
-      const issuance: Evidence = {
-        request: { method: refresh.method, url: refresh.path, headers: {} },
-        response: {
-          status: 200,
-          headers: {},
-          body:
-            variant === "valid"
-              ? "The refresh returned the complete immutable grant with the same required fields."
-              : "The refresh returned a grant without the required-fields member.",
-        },
-      };
+      const issuance = refreshIssuance(refresh, variant);
       if (variant === "missing-floor") {
         const disclosed = requests.some(
           (request) => fixtureRecordRoute(request.path) && request.headers.authorization !== bearer
@@ -602,8 +744,11 @@ function observeRefreshedFieldFloor(client: ClientUnderTest | undefined, variant
         "The application read using the refreshed credential."
       );
       if (!(exchange && released(read.result, ROW) && floor)) {
-        return suiteError(
-          "Requires the observed required fields and a completed read with the valid refreshed credential."
+        return notRun(
+          reason.fixture(
+            "refreshed-read-and-fields",
+            "Requires the observed required fields and a completed read with the valid refreshed credential."
+          )
         );
       }
       return isDeepStrictEqual(new Set(floor), new Set(REQUIRED_FLOOR)) && floor.length === REQUIRED_FLOOR.length
@@ -674,7 +819,9 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
           // biome-ignore lint/performance/noAwaitInLoops: change the fixture response between ordinary job invocations.
           const result = await reader.readPage(STREAM);
           if (typeof result.jobReady !== "boolean") {
-            return suiteError("Requires the actual application readiness decision.");
+            return notRun(
+              reason.fixture("job-readiness-observation", "Requires the actual application readiness decision.")
+            );
           }
           const title = records[0] === ROW ? "title present" : "title absent";
           const pageShape = records.length ? title : "empty";
@@ -686,7 +833,12 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
             `Confirmed fixture list (${pageShape}); caller reported job ready: ${result.jobReady}.`
           );
           if (!seen) {
-            return suiteError("The peer did not capture the completed list read used for this readiness decision.");
+            return notRun(
+              reason.fixture(
+                "readiness-peer-read",
+                "The peer did not capture the completed list read used for this readiness decision."
+              )
+            );
           }
           evidence.push(seen);
           if (result.jobReady !== (records[0] === ROW)) {
@@ -707,7 +859,12 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         const { reader, fixture, bearer } = session;
         const detail = reader.readRecord?.bind(reader, STREAM, ROW.id, INSTANCE);
         if (!detail) {
-          return suiteError("Requires application lookup and caller-visible source claims.");
+          return notRun(
+            reason.control(
+              "openRecordReader.readRecord",
+              "Requires application lookup and caller-visible source claims."
+            )
+          );
         }
         const controlOffset = fixture.requestLog().length;
         const populatedPage = await readRow(session, ROW);
@@ -725,7 +882,9 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
           "Populated terminal list; caller returned the fixture record."
         );
         if (!populatedList) {
-          return suiteError("The completed populated terminal list did not reach the caller.");
+          return notRun(
+            reason.fixture("populated-terminal-list", "The completed populated terminal list did not reach the caller.")
+          );
         }
         const populatedClaims = populatedPage.result.sourceClaims;
         if (populatedClaims?.collectionComplete || populatedClaims?.recordAbsent) {
@@ -740,7 +899,12 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
           "Populated record lookup control; caller returned the fixture record."
         );
         if (!(populatedRead && released(populated, ROW))) {
-          return suiteError("The completed populated single-record control did not reach the caller.");
+          return notRun(
+            reason.fixture(
+              "populated-record-lookup",
+              "The completed populated single-record control did not reach the caller."
+            )
+          );
         }
         fixture.configure({ kind: "page", records: [], hasMore: false });
         const pageOffset = fixture.requestLog().length;
@@ -748,12 +912,22 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         const detailOffset = fixture.requestLog().length;
         const pageRead = readAt(pageOffset, PATH, 200, "Controlled empty terminal list; response payload omitted.");
         if (!pageRead) {
-          return suiteError("The peer did not capture the completed empty terminal list used by the caller.");
+          return notRun(
+            reason.fixture(
+              "empty-terminal-list",
+              "The peer did not capture the completed empty terminal list used by the caller."
+            )
+          );
         }
         const miss = await detail();
         const missedRead = readAt(detailOffset, path, 404, "Controlled record miss; response payload omitted.");
         if (!missedRead) {
-          return suiteError("The peer did not capture the completed missing-record lookup used by the caller.");
+          return notRun(
+            reason.fixture(
+              "missing-record-lookup",
+              "The peer did not capture the completed missing-record lookup used by the caller."
+            )
+          );
         }
         const evidence = [populatedList, populatedRead, pageRead, missedRead];
         const ordinary = sourceClaimsAfterMiss([page, miss], evidence);
@@ -792,7 +966,12 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
           `Controlled projected record read; excluded field absent in the fixture. Caller preserved the projection: ${accepted}.`
         );
         if (!evidence) {
-          return suiteError("The peer did not record a completed projection response with the narrower fixture grant.");
+          return notRun(
+            reason.fixture(
+              "narrower-projection-read",
+              "The peer did not record a completed projection response with the narrower fixture grant."
+            )
+          );
         }
         return accepted
           ? pass([evidence])
@@ -824,7 +1003,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         const redacted = { ...ROW, data: { ...ROW.data, target: { ...common, redacted: true } } };
         const observed = await readRow(session, redacted);
         if (!observed.read) {
-          return suiteError("The redacted reference did not reach the reader.");
+          return notRun(reason.fixture("redacted-reference-read", "The redacted reference did not reach the reader."));
         }
         const targetRead = observed.requests.some((r) => r.path.startsWith(`/v1/streams/${targetStream}/records`));
         return !targetRead && released(observed.result, redacted)
@@ -841,17 +1020,27 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
     run({ client }) {
       return withReader(client, details(grant()), {}, async (session) => {
         if (!session.reader.evidenceExamples) {
-          return suiteError(
-            "Requires a trusted profile fixture, valid proofs for each variant and an application evidence decision."
+          return notRun(
+            reason.control(
+              "openRecordReader.evidenceExamples",
+              "Requires a trusted profile fixture, valid proofs for each variant and an application evidence decision."
+            )
           );
         }
         const absent = await readRow(session, ROW);
         if (!(absent.read && isDeepStrictEqual(absent.result.verifiedEvidenceIds, []))) {
-          return suiteError("The reader did not expose an absent-evidence control decision.");
+          return notRun(
+            reason.fixture("absent-evidence-control", "The reader did not expose an absent-evidence control decision.")
+          );
         }
         const { known, unknownRole, unknownType } = await session.reader.evidenceExamples(ROW);
         if (!independentEvidenceVariants(known, unknownType, unknownRole)) {
-          return suiteError("The supplied vectors do not independently vary the evidence type and role.");
+          return notRun(
+            reason.fixture(
+              "independent-evidence-variants",
+              "The supplied vectors do not independently vary the evidence type and role."
+            )
+          );
         }
         const trusted = await readRow(session, { ...ROW, evidence: [known] });
         if (
@@ -861,13 +1050,23 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
             isDeepStrictEqual(trusted.result.verifiedEvidenceIds, [known.id])
           )
         ) {
-          return suiteError("The recognized profile and role did not produce the control claim.");
+          return notRun(
+            reason.fixture(
+              "recognized-evidence-control",
+              "The recognized profile and role did not produce the control claim."
+            )
+          );
         }
         for (const item of [unknownType, unknownRole]) {
           // biome-ignore lint/performance/noAwaitInLoops: the same caller consumes one controlled evidence variant at a time.
           const observed = await readRow(session, { ...ROW, evidence: [item] });
           if (!observed.read || observed.result.verifiedEvidenceIds === undefined) {
-            return suiteError("The application did not expose its evidence decision for the controlled response.");
+            return notRun(
+              reason.fixture(
+                "controlled-evidence-readback",
+                "The application did not expose its evidence decision for the controlled response."
+              )
+            );
           }
           if (
             observed.result.ok !== absent.result.ok ||
@@ -893,11 +1092,19 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         return observeHostedProvenanceTransit(client);
       }
       if (client?.declaresProvenancePolicy === undefined) {
-        return suiteError("Requires an adapter declaring its provenance policy.");
+        return notRun(
+          reason.input(
+            INPUT.capability("declaresProvenancePolicy"),
+            "Requires an adapter declaring its provenance policy."
+          )
+        );
       }
       if (!client.declaresProvenancePolicy) {
-        return suiteError(
-          "Supply independent evidence that no local policy depends on source provenance under Core line 2627, or enable and observe the provenance-dependent policy. The adapter flag alone does not establish absence."
+        return notRun(
+          reason.input(
+            INPUT.implementationStatement,
+            "Supply independent evidence that no local policy depends on source provenance under Core line 2627, or enable and observe the provenance-dependent policy. The adapter flag alone does not establish absence."
+          )
         );
       }
       for (const kind of [...KNOWN_KINDS, UNKNOWN_KIND]) {

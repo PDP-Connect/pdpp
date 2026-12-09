@@ -292,8 +292,7 @@ describe("the four records no longer wait on the suite", () => {
   it("read Not verified, caused by the target, for a client that cannot be asked for the rest", async () => {
     for (const record of await assess(envelopeOnly)) {
       assert.equal(record.outcome, "not-verified", record.record.id);
-      // The call site still reads as an untyped stop (suite-error), so its cause is the suite until the site is typed by hand.
-      assert.equal(record.cause, "suite", `${record.record.id}: ${JSON.stringify(record.missingInputs)}`);
+      assert.equal(record.cause, "target", `${record.record.id}: ${JSON.stringify(record.missingInputs)}`);
     }
   });
 

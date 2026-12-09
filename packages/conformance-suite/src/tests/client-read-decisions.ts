@@ -10,7 +10,8 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ClientEvidenceItem } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import type { ReadSession } from "./client-records.ts";
 import {
   controlOutcome,
@@ -76,7 +77,7 @@ async function narrowerGrantControl(client: Parameters<typeof withReader>[0], to
       const requested = await requestBothStreams(session);
       return requested.streams.has(STREAM) && requested.streams.has(OTHER_STREAM)
         ? pass()
-        : suiteError("The application did not read both streams under a grant covering both.");
+        : inconclusive("The application did not read both streams under a grant covering both.");
     },
     token === undefined ? {} : { token }
   );
@@ -94,7 +95,7 @@ async function narrowerGrantObservation(
     async (session) => {
       const requested = await requestBothStreams(session);
       if (!requested.streams.has(STREAM)) {
-        return suiteError("The application did not read the stream the narrower grant covers.");
+        return inconclusive("The application did not read the stream the narrower grant covers.");
       }
       if (requested.beforeToken) {
         return fail("The application requested records before ingesting the token response and its grant.");
@@ -131,11 +132,21 @@ async function profiledEvidence(
   observe: (session: ReadSession, examples: Examples) => Promise<CaseVerdict>
 ): Promise<CaseVerdict> {
   if (!session.reader.evidenceExamples) {
-    return suiteError("Requires a trusted profile fixture, valid proofs and an application evidence decision.");
+    return notRun(
+      reason.control(
+        "openRecordReader.evidenceExamples",
+        "Requires a trusted profile fixture, valid proofs and an application evidence decision."
+      )
+    );
   }
   const absent = await readRow(session, ROW);
   if (!(absent.read && absent.result.verifiedEvidenceIds !== undefined)) {
-    return suiteError("The application did not expose its evidence decision for a record with no evidence.");
+    return notRun(
+      reason.control(
+        "openRecordReader.readPage",
+        "The application did not expose its evidence decision for a record with no evidence."
+      )
+    );
   }
   const examples = await session.reader.evidenceExamples(ROW);
   const trusted = await readRow(session, { ...ROW, evidence: [examples.known] });
@@ -146,7 +157,12 @@ async function profiledEvidence(
       isDeepStrictEqual(trusted.result.verifiedEvidenceIds, [examples.known.id])
     )
   ) {
-    return suiteError("The recognized profile and role did not produce the control claim.");
+    return notRun(
+      reason.fixture(
+        "recognized-evidence-control",
+        "The recognized profile and role did not produce the control claim."
+      )
+    );
   }
   return await observe(session, examples);
 }
@@ -199,7 +215,7 @@ async function provenanceVariantVerdict(
         "The record carrying the unverifiable evidence did not reach the caller, so no conclusion was observed.";
     }
   }
-  return unresolved === undefined ? pass() : suiteError(unresolved);
+  return unresolved === undefined ? pass() : inconclusive(unresolved);
 }
 
 /** A self-asserted verification marker fails when a read exposes it as accepted; missing readback stays unresolved. */
@@ -225,7 +241,7 @@ async function verifiedVariantVerdict(
       unresolved ??= "The record carrying the asserted item did not reach the caller, so no decision was observed.";
     }
   }
-  return unresolved === undefined ? pass() : suiteError(unresolved);
+  return unresolved === undefined ? pass() : inconclusive(unresolved);
 }
 
 export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
@@ -280,8 +296,11 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
           !isDeepStrictEqual(absent.result.provenanceEvidenceIds, []) ||
           !isDeepStrictEqual(trusted.result.provenanceEvidenceIds, [known.id])
         ) {
-          return suiteError(
-            "The application did not expose provenance conclusions for the absent and verified controls."
+          return notRun(
+            reason.control(
+              "openRecordReader.readPage",
+              "The application did not expose provenance conclusions for the absent and verified controls."
+            )
           );
         }
         // Preserve a failure observed on any eligible vector, even when another vector is missing.
@@ -291,12 +310,17 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
           return unresolved;
         }
         if (!unbound) {
-          return suiteError(
-            "The fixture supplied no recognized-type item with an unverifiable binding, so a reader that infers provenance from a recognized type is not exercised."
+          return notRun(
+            reason.fixture(
+              "evidenceExamples",
+              "The fixture supplied no recognized-type item with an unverifiable binding, so a reader that infers provenance from a recognized type is not exercised."
+            )
           );
         }
         if (!sameBindingContext(known, unbound)) {
-          return suiteError("The supplied unbound vector changes more than the binding.");
+          return notRun(
+            reason.fixture("evidenceExamples", "The supplied unbound vector changes more than the binding.")
+          );
         }
         return unresolved;
       }),
@@ -316,12 +340,17 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
           return observed;
         }
         if (!unbound) {
-          return suiteError(
-            "The fixture supplied no recognized-type item with an invalid or unbound proof, so a reader that trusts the self-asserted member for a recognized type is not exercised."
+          return notRun(
+            reason.fixture(
+              "evidenceExamples",
+              "The fixture supplied no recognized-type item with an invalid or unbound proof, so a reader that trusts the self-asserted member for a recognized type is not exercised."
+            )
           );
         }
         if (!sameBindingContext(known, unbound)) {
-          return suiteError("The supplied unbound vector changes more than the binding.");
+          return notRun(
+            reason.fixture("evidenceExamples", "The supplied unbound vector changes more than the binding.")
+          );
         }
         return observed;
       }),
@@ -338,7 +367,7 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
         const observed = await readRow(session, { ...ROW, evidence: [{ ...unknownType, refs: [uri] }] });
         const delivered = observed.requests.some((r) => r.method === "GET" && r.path.endsWith(`/${STREAM}/records`));
         if (!(delivered && controlOutcome(observed, ROW).outcome === "pass")) {
-          return suiteError("The record carrying the URI reference did not reach the caller.");
+          return inconclusive("The record carrying the URI reference did not reach the caller.");
         }
         const retrieved = session.fixture.requestLog().some((r) => r.path.startsWith(EVIDENCE_PATH_PREFIX));
         return retrieved

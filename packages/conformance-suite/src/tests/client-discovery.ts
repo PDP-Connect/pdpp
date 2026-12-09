@@ -25,10 +25,12 @@ import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../harness/client-o
 import type { IsolatedRecordReader } from "../harness/client-record-reader.ts";
 import { captureHeaders } from "../harness/http-evidence-shape.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, isUndecided, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, isUndecided, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { givenSelection, requestAfter, selectionExchanges } from "./client-observation.ts";
 import { details, grant, issuedToRegisteredClient, ROW, released, STREAM } from "./client-records.ts";
+import { firstMissing } from "./first-missing.ts";
 
 const AS_METADATA_PATH = "/.well-known/oauth-authorization-server";
 const RS_METADATA_PATH = "/.well-known/oauth-protected-resource";
@@ -145,7 +147,7 @@ async function observeBrokerVariant(
     `The controlled metadata ${label}. ${broker.name} inspected the advertisement.`
   );
   if (submitted && !(supported && checked && forward >= 0)) {
-    const reason = supported
+    const departure = supported
       ? "without an observed support check before the forward"
       : `when the controlled metadata ${label}`;
     const probe = discoveryEvidence(
@@ -154,14 +156,19 @@ async function observeBrokerVariant(
       AS_METADATA_PATH,
       `${broker.name} probed for JSON metadata using HEAD.`
     );
-    return fail(`${broker.name} forwarded a Core data-access request to the source AS ${reason}.`, [
+    return fail(`${broker.name} forwarded a Core data-access request to the source AS ${departure}.`, [
       ...(probe ? [probe] : []),
       ...brokerForwardEvidence(submitted),
     ]);
   }
   return checked && (exchange || supported) && (!supported || observed.completed)
     ? pass([...(exchange ? [exchange] : []), ...brokerForwardEvidence(submitted)])
-    : suiteError(`Requires an observed ${broker.name} support decision and matching behavior when metadata ${label}.`);
+    : notRun(
+        reason.control(
+          "authorizationBroker.exchanges",
+          `Requires an observed ${broker.name} support decision and matching behavior when metadata ${label}.`
+        )
+      );
 }
 
 async function observeBrokerGate(client: ClientUnderTest, broker: AuthorizationBroker): Promise<CaseVerdict> {
@@ -240,7 +247,12 @@ async function withDiscoveredReader(
   observe: (session: DiscoverySession) => Promise<CaseVerdict>
 ): Promise<CaseVerdict> {
   if (!client?.openDiscoveredReader) {
-    return suiteError("Requires an isolated application that discovers its query base from resource metadata.");
+    return notRun(
+      reason.control(
+        "openDiscoveredReader",
+        "Requires an isolated application that discovers its query base from resource metadata."
+      )
+    );
   }
   const token = randomUUID();
   const prepared = await client.readerFixture?.();
@@ -261,7 +273,12 @@ async function withDiscoveredReader(
       const verdict = await observe({ bearer: `Bearer ${token}`, fixture, reader });
       return (verdict.outcome === "pass" || verdict.outcome === "fail") &&
         !fixture.requestLog().some((r) => r.method === "POST" && r.path === "/token")
-        ? suiteError("The application did not receive the controlled token response.")
+        ? notRun(
+            reason.fixture(
+              "controlled-token-response",
+              "The application did not receive the controlled token response."
+            )
+          )
         : verdict;
     } finally {
       await reader.close();
@@ -321,7 +338,12 @@ function versionPinOffence(observed: DiscoveryRead): CaseVerdict | undefined {
     return fail("A captured read at the published base did not pin one PDPP-Version 0.1 field in its headers.");
   }
   if (observed.reads.some((read) => read.versionFieldLines === undefined || read.versionInTrailer === undefined)) {
-    return suiteError("The peer's count of version field lines and trailers on reads at the published base.");
+    return notRun(
+      reason.control(
+        "fixture.requestLog",
+        "The peer's count of version field lines and trailers on reads at the published base."
+      )
+    );
   }
   return undefined;
 }
@@ -335,17 +357,17 @@ function wrongBaseOffence(observed: DiscoveryRead): CaseVerdict | undefined {
 
 function discoveryControl(observed: DiscoveryRead): CaseVerdict | undefined {
   if (!observed.fetchedMetadata) {
-    return suiteError("The application did not fetch resource metadata, so no discovery was exercised.");
+    return inconclusive("The application did not fetch resource metadata, so no discovery was exercised.");
   }
   return observed.read && observed.released
     ? undefined
-    : suiteError("The application did not complete an ordinary read at the base its control metadata published.");
+    : inconclusive("The application did not complete an ordinary read at the base its control metadata published.");
 }
 
 function discoveryReadVerdict(observed: DiscoveryRead, recordRoute?: string): CaseVerdict {
   const { metadata, read, released: rowReleased } = observed;
   if (metadata?.responseStatus !== 200 || read?.responseStatus !== 200 || !rowReleased) {
-    return suiteError("The successful metadata and record exchanges were not both captured.");
+    return inconclusive("The successful metadata and record exchanges were not both captured.");
   }
   // Project only the deciding request paths and statuses. Never copy captured headers or bodies.
   return pass([
@@ -378,7 +400,7 @@ function discoveryWithoutNegotiation(observed: DiscoveryRead, metadataVersion: s
     return discoveryControl(observed) ?? discoveryReadVerdict(observed);
   }
   if (!observed.fetchedMetadata) {
-    return suiteError("The application did not fetch resource metadata.");
+    return inconclusive("The application did not fetch resource metadata.");
   }
   return observed.read && observed.released
     ? discoveryReadVerdict(observed)
@@ -460,7 +482,12 @@ function sentToWrongIssuer({ issuer, other }: IssuerTarget, offset: number): boo
 async function refreshAtOwnIssuer(app: IssuerBoundClient, target: IssuerTarget) {
   const { handle, issuer, other } = target;
   if (!app.refresh) {
-    return suiteError("Requires the application's ordinary per-grant credential refresh.");
+    return notRun(
+      reason.control(
+        "openIssuerBoundClient.refresh",
+        "Requires the application's ordinary per-grant credential refresh."
+      )
+    );
   }
   const own = refreshesAt(issuer).length;
   const foreign = other.requestLog().length;
@@ -470,13 +497,18 @@ async function refreshAtOwnIssuer(app: IssuerBoundClient, target: IssuerTarget) 
   }
   return result.ok && refreshesAt(issuer).length === own + 1
     ? undefined
-    : suiteError(`The application did not complete a refresh at issuer ${issuer.label}.`);
+    : inconclusive(`The application did not complete a refresh at issuer ${issuer.label}.`);
 }
 
 async function queryAtOwnIssuer(app: IssuerBoundClient, target: IssuerTarget) {
   const { handle, issuer, other } = target;
   if (!app.queryLifecycle) {
-    return suiteError("Requires the application's ordinary per-grant lifecycle query.");
+    return notRun(
+      reason.control(
+        "openIssuerBoundClient.queryLifecycle",
+        "Requires the application's ordinary per-grant lifecycle query."
+      )
+    );
   }
   const before = issuer.answeredLifecycleQueries();
   const foreign = other.requestLog().length;
@@ -486,13 +518,18 @@ async function queryAtOwnIssuer(app: IssuerBoundClient, target: IssuerTarget) {
   }
   return result.ok && issuer.answeredLifecycleQueries() > before
     ? undefined
-    : suiteError(`The application did not complete an authenticated lifecycle query at issuer ${issuer.label}.`);
+    : inconclusive(`The application did not complete an authenticated lifecycle query at issuer ${issuer.label}.`);
 }
 
 async function reportAtOwnIssuer(app: IssuerBoundClient, target: IssuerTarget) {
   const { handle, issuer, other } = target;
   if (!app.reportLifecycle) {
-    return suiteError("Requires the application's ordinary per-grant lifecycle reporting.");
+    return notRun(
+      reason.control(
+        "openIssuerBoundClient.reportLifecycle",
+        "Requires the application's ordinary per-grant lifecycle reporting."
+      )
+    );
   }
   const before = issuer.acceptedLifecycleReports();
   const foreign = other.requestLog().length;
@@ -502,7 +539,7 @@ async function reportAtOwnIssuer(app: IssuerBoundClient, target: IssuerTarget) {
   }
   return issuer.acceptedLifecycleReports() > before
     ? undefined
-    : suiteError(`The application did not complete an authenticated lifecycle report at issuer ${issuer.label}.`);
+    : inconclusive(`The application did not complete an authenticated lifecycle report at issuer ${issuer.label}.`);
 }
 
 async function observeBothIssuers(
@@ -511,7 +548,9 @@ async function observeBothIssuers(
   erasureReportTrial = false
 ): Promise<CaseVerdict> {
   if (!client?.openIssuerBoundClient) {
-    return suiteError("Requires an application that keeps issued grants in its own storage.");
+    return notRun(
+      reason.control("openIssuerBoundClient", "Requires an application that keeps issued grants in its own storage.")
+    );
   }
   const first = await startIssuerFixture("a", { erasureReportTrial });
   try {
@@ -524,7 +563,12 @@ async function observeBothIssuers(
         if (
           [first, second].some((issuer) => !issuer.requestLog().some((r) => r.method === "POST" && r.path === "/token"))
         ) {
-          return suiteError("The application did not obtain a token response from each issuer.");
+          return notRun(
+            reason.fixture(
+              "two-completed-issuer-grants",
+              "The application did not obtain a token response from each issuer."
+            )
+          );
         }
         const targets = [
           { handle: fromFirst.handle, issuer: first, other: second },
@@ -573,7 +617,16 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
     observation: { kind: "adapter-observed" },
     async run({ client }) {
       if (!(client?.fixture.configureAuthorizationServer && client.fixture.issuedAuthorizations)) {
-        return suiteError("Requires a fixture with configurable discovery and captured authorizations.");
+        return notRun(
+          reason.control(
+            firstMissing([
+              ["clientUnderTest", client],
+              ["fixture.configureAuthorizationServer", client?.fixture.configureAuthorizationServer],
+              ["fixture.issuedAuthorizations", client?.fixture.issuedAuthorizations],
+            ]),
+            "Requires a fixture with configurable discovery and captured authorizations."
+          )
+        );
       }
       client.fixture.configureAuthorizationServer({});
       const start = client.fixture.requestLog().length;
@@ -605,7 +658,12 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         observations.some(({ unobserved }) => unobserved) ||
         (!(attempts.length || refusedAtInterface) && attempted.ok)
       ) {
-        return suiteError("The processing permission attempt or its authorization details could not be observed.");
+        return notRun(
+          reason.control(
+            "fixture.requestLog",
+            "The processing permission attempt or its authorization details could not be observed."
+          )
+        );
       }
       const control = await authorizeUnder(client, {});
       const metadata = discoveryEvidence(
@@ -627,11 +685,11 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       if (refusedAtInterface) {
         return control.completed && token
           ? pass([token])
-          : suiteError("The separate ordinary authorization could not be observed.");
+          : inconclusive("The separate ordinary authorization could not be observed.");
       }
       return control.completed && metadata && token
         ? pass([metadata, token])
-        : suiteError("The separate ordinary authorization or a completed metadata read could not be observed.");
+        : inconclusive("The separate ordinary authorization or a completed metadata read could not be observed.");
     },
   },
   {
@@ -642,10 +700,19 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
     observation: { kind: "adapter-observed" },
     async run({ client }) {
       if (!client) {
-        return suiteError("Requires a ClientUnderTest adapter with a fixture request log.");
+        return notRun(
+          reason.control("clientUnderTest", "Requires a ClientUnderTest adapter with a fixture request log.")
+        );
       }
       if (!(client.fixture.configureAuthorizationServer && client.fixture.issuedAuthorizations)) {
-        return suiteError("Requires a fixture that serves alternate AS metadata and records redeemed authorizations.");
+        return notRun(
+          reason.control(
+            client.fixture.configureAuthorizationServer
+              ? "fixture.issuedAuthorizations"
+              : "fixture.configureAuthorizationServer",
+            "Requires a fixture that serves alternate AS metadata and records redeemed authorizations."
+          )
+        );
       }
       if (client.authorizationBroker) {
         return observeBrokerGate(client, client.authorizationBroker);
@@ -674,13 +741,13 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       }
       // Sending nothing counts as gating only for a client that read the metadata it gated on.
       if (unfetched !== undefined) {
-        return suiteError(
+        return inconclusive(
           `The client sent no authorization request, but it never fetched the AS metadata that ${unfetched}, so its gating on that metadata was not observed.`
         );
       }
       const control = await authorizeUnder(client, {});
       if (!control.completed) {
-        return suiteError("The client completed no authorization when the metadata did list the PDPP detail type.");
+        return inconclusive("The client completed no authorization when the metadata did list the PDPP detail type.");
       }
       const metadata = discoveryEvidence(
         control.requests,
@@ -696,7 +763,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       );
       return metadata && token
         ? pass([...evidence, metadata, token])
-        : suiteError(
+        : inconclusive(
             "The client completed the control without fetching the AS metadata, so it was not shown to send the request because the metadata lists the PDPP detail type."
           );
     },
@@ -816,7 +883,12 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
           log.filter((r) => r.method === "GET" && r.path === RS_METADATA_PATH).length !== 1 ||
           log.slice(readStart).filter((r) => r.method === "GET" && r.path === read.path).length !== 1
         ) {
-          return suiteError("Requires one completed metadata read before one unambiguous ordinary record exchange.");
+          return notRun(
+            reason.fixture(
+              "metadata-before-record-exchange",
+              "Requires one completed metadata read before one unambiguous ordinary record exchange."
+            )
+          );
         }
         return discoveryReadVerdict(observed, "/(query-base)/streams/(stream)/records");
       };
@@ -848,7 +920,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
             return wrongBase;
           }
           if (!observed.fetchedMetadata) {
-            return suiteError("The application did not fetch resource metadata.");
+            return inconclusive("The application did not fetch resource metadata.");
           }
           return observed.read && observed.released
             ? evidenceFor(observed, s.fixture, readStart)
@@ -873,10 +945,19 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
     observation: { kind: "adapter-observed" },
     async run({ client }) {
       if (!client) {
-        return suiteError("Requires a ClientUnderTest adapter with a fixture request log.");
+        return notRun(
+          reason.control("clientUnderTest", "Requires a ClientUnderTest adapter with a fixture request log.")
+        );
       }
       if (!(client.fixture.configureAuthorizationServer && client.fixture.issuedAuthorizations)) {
-        return suiteError("Requires a fixture that serves alternate AS metadata and records redeemed authorizations.");
+        return notRun(
+          reason.control(
+            client.fixture.configureAuthorizationServer
+              ? "fixture.issuedAuthorizations"
+              : "fixture.configureAuthorizationServer",
+            "Requires a fixture that serves alternate AS metadata and records redeemed authorizations."
+          )
+        );
       }
       const extended = await authorizeUnder(client, {
         extra: { pdpp_future_capability: { endpoint: "https://fixture.invalid/future", version: 3 }, x_flag: [true] },
@@ -885,13 +966,18 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       // The authorization ran through the broker, so its model, when it is one, is what the verdict observed.
       const verdict = ((): CaseVerdict => {
         if (!control.completed) {
-          return suiteError("The client completed no authorization against ordinary metadata.");
+          return inconclusive("The client completed no authorization against ordinary metadata.");
         }
         if (!extended.fetchedMetadata) {
-          return suiteError("The client did not fetch the extended AS metadata.");
+          return inconclusive("The client did not fetch the extended AS metadata.");
         }
         if (extended.completed && !extended.metadataBeforeSubmission) {
-          return suiteError("A completed read of the extended AS metadata before submitting the authorization.");
+          return notRun(
+            reason.fixture(
+              "metadata-before-authorization",
+              "A completed read of the extended AS metadata before submitting the authorization."
+            )
+          );
         }
         return extended.completed
           ? pass()
