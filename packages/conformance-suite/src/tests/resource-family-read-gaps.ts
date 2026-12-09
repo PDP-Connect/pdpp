@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { needed } from "../harness/case-stop.ts";
+import { reason } from "../report/verdict.ts";
 import {
   dataOf,
   decodedListReply,
@@ -202,9 +204,18 @@ const floorSync = defineCase("sparse-floor-preserves-sync-eligibility-and-tombst
 
 const projection = defineCase("sync-uses-client-grant-and-owner-projections", ["RS-7c"], async (family) => {
   const { instances, records, streams } = family.fixture.cast;
-  const write = input(family.controls?.write, "The target supplies no control for changing individual stored fields.");
-  const owner = input(family.ownerToken, "The target supplies no owner bearer for sync.");
-  const view = input(family.fixture.ownerQuery?.view, "The target supplies no resolved title view for owner sync.");
+  const write = needed(
+    family.controls?.write,
+    reason.control("resources.controls.write", "The target supplies no control for changing individual stored fields.")
+  );
+  const owner = needed(
+    family.ownerToken,
+    reason.control("resources.ownerToken", "The target supplies no owner bearer for sync.")
+  );
+  const view = needed(
+    family.fixture.ownerQuery?.view,
+    reason.fixture("owner-query-view", "The target supplies no resolved title view for owner sync.")
+  );
   const primary = input(
     family.fixture.streams.find(({ name }) => name === streams.primary),
     "The target supplies no primary fixture stream."

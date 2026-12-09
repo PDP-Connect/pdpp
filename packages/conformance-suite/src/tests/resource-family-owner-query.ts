@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import {
   dataOf,
   decodedListReply,
@@ -99,7 +101,10 @@ function ownerCase(
   const ids: [string, ...string[]] = [checks[0][0], ...checks.slice(1).map(([id]) => id)];
   return {
     ...defineCase(slug, ids, async (family) => {
-      const owner = input(family.ownerToken, "An owner bearer for the disposable query fixture");
+      const owner = needed(
+        family.ownerToken,
+        reason.control("resources.ownerToken", "An owner bearer for the disposable query fixture")
+      );
       const checksByRecord = await Promise.all(
         checks.map(async ([id, inspect]) => {
           const probe = new OwnerProbe(family, owner, `Owner query (${id})`);
@@ -697,7 +702,10 @@ async function projectionArm(probe: OwnerProbe, query: Query, label: string) {
 
 const syncProjectionCase = {
   ...defineCase("owner-sync-projection", ["8.L2251c"], async (family) => {
-    const owner = input(family.ownerToken, "An owner bearer for the disposable query fixture");
+    const owner = needed(
+      family.ownerToken,
+      reason.control("resources.ownerToken", "An owner bearer for the disposable query fixture")
+    );
     const fields = new OwnerProbe(family, owner, "Owner sync projection with fields");
     const view = new OwnerProbe(family, owner, "Owner sync projection with a view");
     const fieldsOutcome = await observeLeg(fields, () => projectionArm(fields, { fields: "title" }, "fields"));

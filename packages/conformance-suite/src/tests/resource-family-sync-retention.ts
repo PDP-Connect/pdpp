@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { needed } from "../harness/case-stop.ts";
 import type { ResourceSyncHistory, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
+import { reason } from "../report/verdict.ts";
 import {
   dataOf,
   decodedListReply,
@@ -261,7 +263,10 @@ const horizonRetention = defineCase(
   ["RS-20b"],
   async (family) => {
     const fixture = await history(family);
-    const owner = input(family.ownerToken, "The target supplies no owner credential for horizon-retention checks.");
+    const owner = needed(
+      family.ownerToken,
+      reason.control("resources.ownerToken", "The target supplies no owner credential for horizon-retention checks.")
+    );
     const view = input(
       family.fixture.ownerQuery?.view,
       "The target supplies no resolved owner view for horizon retention."

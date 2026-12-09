@@ -1,9 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { ENCODED_KEY_PROBE, RESOURCE_PROBE_HEADER } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { reason } from "../report/verdict.ts";
 import {
   dataOf,
   decodedListReply,
@@ -106,7 +108,10 @@ const encodedKey = defineCase("single-read-decodes-canonical-key-once", ["8.L233
 });
 
 const deleteSelector = defineCase("owner-delete-obeys-instance-selector", ["8.L2345c"], async (family) => {
-  const token = input(family.ownerToken, "Owner token authorized to delete fixture records");
+  const token = needed(
+    family.ownerToken,
+    reason.control("resources.ownerToken", "Owner token authorized to delete fixture records")
+  );
   const { streams, records, instances } = family.fixture.cast;
   const stored = family.fixture.storedInstances ?? [instances.first, instances.second];
   const single = family.fixture.streams.find((stream) => stream.name === streams.unrelated);
@@ -210,7 +215,10 @@ const direct = (response: PdppResponse) => response.status === 200 && response.b
 
 const recheckBlob = defineCase("blob-authorization-is-rechecked-after-removal", ["8.L2356b"], async (family) => {
   const { instances, records, selection, streams, path } = blobWitness(family);
-  const write = input(family.controls?.write, "A control to remove the only referencing fixture record");
+  const write = needed(
+    family.controls?.write,
+    reason.control("resources.controls.write", "A control to remove the only referencing fixture record")
+  );
   const grant = await grantOf(family, [selection]);
   const { token } = grant;
   const seen = new Observation("The same bearer and blob before and after reference removal", true);

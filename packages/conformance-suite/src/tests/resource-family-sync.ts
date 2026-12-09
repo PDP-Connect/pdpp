@@ -3,11 +3,13 @@
 //
 // Sub-area 3: incremental sync, tombstones, session order and continuation tokens.
 
+import { needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
 import {
   carriedValues,
@@ -79,7 +81,10 @@ const delta: FamilyCase<"resources"> = {
       // Judged apart from `seen`: a record newly visible at the new horizon (8.L2251a) and the tombstone (8.L2226a).
       const arrived = new Observation("Records newly visible in a resumed session", true);
       const vanished = new Observation("Tombstones in a resumed session", true);
-      const write = input(family.controls?.write, "A control that changes the store's records");
+      const write = needed(
+        family.controls?.write,
+        reason.control("resources.controls.write", "A control that changes the store's records")
+      );
       const grant = await grantOf(family, [primaryGrant(family)]);
       const { token } = grant;
       // The session carries the grant's handle for the instance (Core 2183), which a pairwise server names apart.
@@ -309,7 +314,10 @@ const tombstones = {
     const { instances, records, streams: names } = family.fixture.cast;
     const count = new Observation("Tombstones in a changes_since session", true);
     const shape = new Observation("Client tombstone shape in a changes_since session", true);
-    const write = input(family.controls?.write, "A control that changes the store's records");
+    const write = needed(
+      family.controls?.write,
+      reason.control("resources.controls.write", "A control that changes the store's records")
+    );
     const grant = await grantOf(family, [primaryGrant(family)]);
     const { token } = grant;
     // The session carries the grant's handle for the instance (Core 2183), which a pairwise server names apart.
@@ -461,7 +469,10 @@ const ownerTombstones: FamilyCase<"resources"> = {
     const { instances, records, streams: names } = family.fixture.cast;
     const owned = new Observation("Owner tombstones", true);
     const clients = new Observation("Client tombstones after an owner removal", true);
-    const write = input(family.controls?.write, "A control that changes the store's records");
+    const write = needed(
+      family.controls?.write,
+      reason.control("resources.controls.write", "A control that changes the store's records")
+    );
     // The client's tombstone is observed through its own grant and the write control, so a store that
     // names no owner token leaves only the owner's tombstone (RS-20d) unobserved.
     const owner = family.ownerToken;

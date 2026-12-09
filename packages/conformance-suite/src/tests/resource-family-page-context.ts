@@ -1,8 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { reason } from "../report/verdict.ts";
 import {
   dataOf,
   decodedListReply,
@@ -78,7 +80,13 @@ export const PAGE_CONTEXT_CASE = defineCase(
   "page-cursor-binds-full-first-page-context",
   ["8.L2247a"],
   async (family) => {
-    const owner = input(family.ownerToken, "The target supplies no owner credential for a page-cursor context matrix.");
+    const owner = needed(
+      family.ownerToken,
+      reason.control(
+        "resources.ownerToken",
+        "The target supplies no owner credential for a page-cursor context matrix."
+      )
+    );
     const ownerQuery = input(
       family.fixture.ownerQuery,
       "The target supplies no owner view and expansion context fixture."

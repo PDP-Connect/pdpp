@@ -1,8 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { needed } from "../harness/case-stop.ts";
+import { reason } from "../report/verdict.ts";
 import { evidenceFault } from "./record-wire.ts";
-import { defineCase, grantOf, input, instanceQuery, Observation, object } from "./resource-family-kit.ts";
+import { defineCase, grantOf, instanceQuery, Observation, object } from "./resource-family-kit.ts";
 
 /** A verification marker inside the opaque profile proof is not an envelope marker. */
 export function hasEvidenceVerificationMarker(items: readonly unknown[]): boolean {
@@ -16,7 +18,10 @@ export const EVIDENCE_PROFILE_SHAPE_CASE = defineCase(
   "profile-evidence-items-have-no-verification-marker",
   ["4.7-29b"],
   async (family) => {
-    const profile = input(family.fixture.evidenceProfile, "A declared evidence-serving detail-read control");
+    const profile = needed(
+      family.fixture.evidenceProfile,
+      reason.fixture("evidence-profile", "A declared evidence-serving detail-read control")
+    );
     const { instances, records, streams } = family.fixture.cast;
     const { token } = await grantOf(family, [
       { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },

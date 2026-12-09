@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { needed } from "../harness/case-stop.ts";
 import type {
   OwnerScopeWitness,
   ResourceIntrospectionFacet,
@@ -11,6 +12,7 @@ import type {
 import { describeResourceExchange } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
+import { reason } from "../report/verdict.ts";
 import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
 import {
   dataOf,
@@ -55,7 +57,13 @@ function ownerCase(
 ) {
   return defineCase(slug, [id], async (family) => {
     const facet = await open(family);
-    const owner = input(family.ownerToken, "An independently issued owner credential for the separated resource store");
+    const owner = needed(
+      family.ownerToken,
+      reason.control(
+        "resources.ownerToken",
+        "An independently issued owner credential for the separated resource store"
+      )
+    );
     const seen = new Observation("Authenticated owner authorization and protected HTTP reads", true);
     await inspect({ family, facet, seen, get: reader(family, facet, seen), owner });
     return seen.sampledOutcome(`${id}/${slug}`, sample);

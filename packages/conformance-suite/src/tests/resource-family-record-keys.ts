@@ -1,13 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { needed } from "../harness/case-stop.ts";
 import { RESOURCE_PROBE_HEADER } from "../harness/families/resources.ts";
+import { reason } from "../report/verdict.ts";
 import {
   dataOf,
   decodedListReply,
   defineCase,
   grantOf,
-  input,
   instanceQuery,
   Observation,
   object,
@@ -18,7 +19,10 @@ const KEYS = ["Probe-Key", "probe-key", "probe-é", "probe-e\u0301"];
 
 export const storedRecordKeys = defineCase("record-keys-used-exactly-as-stored", ["4.6-5b"], async (family) => {
   const { instances, streams } = family.fixture.cast;
-  const write = input(family.controls?.write, "A control that seeds primary-key spellings independently of reads");
+  const write = needed(
+    family.controls?.write,
+    reason.control("resources.controls.write", "A control that seeds primary-key spellings independently of reads")
+  );
   const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
   const headers = { [RESOURCE_PROBE_HEADER]: "stored-keys" };
   const seen = new Observation("Case-distinct and Unicode-distinct stored record keys", true);

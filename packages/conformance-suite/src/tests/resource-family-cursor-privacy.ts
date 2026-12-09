@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { needed } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import {
   dataOf,
   decodedListReply,
@@ -111,7 +113,10 @@ export const CURSOR_PRIVACY_CASE = defineCase(
       family.controls?.write,
       "The target supplies no operator control for a hidden field and excluded-instance edit."
     );
-    const fullOwner = input(family.ownerToken, "The target supplies no owner credential to verify hidden writes.");
+    const fullOwner = needed(
+      family.ownerToken,
+      reason.control("resources.ownerToken", "The target supplies no owner credential to verify hidden writes.")
+    );
     const narrowOwner = input(
       family.fixture.ownerQuery?.pageCursor?.narrowerScope.token,
       "The target supplies no restricted owner scope for the outside-instance comparison."

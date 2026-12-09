@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { needed } from "../harness/case-stop.ts";
 import { RESOURCE_PROBE_HEADER } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { reason } from "../report/verdict.ts";
 import {
   dataOf,
   decodedListReply,
@@ -27,8 +29,14 @@ export const OWNER_FILTER_CASE = {
     "owner-filters-apply-current-scope-without-a-client-grant",
     ["8.L1965a", "RS-5a", "8.L1965b"],
     async (family) => {
-      const owner = input(family.ownerToken, "An owner bearer for the disposable source");
-      const submit = input(family.submitRecord, "A producer that can write distinct dated owner controls");
+      const owner = needed(
+        family.ownerToken,
+        reason.control("resources.ownerToken", "An owner bearer for the disposable source")
+      );
+      const submit = needed(
+        family.submitRecord,
+        reason.control("resources.submitRecord", "A producer that can write distinct dated owner controls")
+      );
       const { streams, instances } = family.fixture.cast;
       const stream = streams.primary;
       const instance = instances.first;

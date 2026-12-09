@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual as equal } from "node:util";
+import { needed } from "../harness/case-stop.ts";
 import type { ResourceGrant } from "../harness/families/resources.ts";
+import { reason } from "../report/verdict.ts";
 import {
   dataOf,
   decodedListReply,
@@ -59,7 +61,10 @@ export const DECLARATION_REVISION_CASE = {
         family.publishTimeRevision,
         "A fixture that can republish a source while its grants stay live"
       );
-      const submit = input(family.submitRecord, "A fixture producer that can seed rows across two time fields");
+      const submit = needed(
+        family.submitRecord,
+        reason.control("resources.submitRecord", "A fixture producer that can seed rows across two time fields")
+      );
       const { streams, instances } = family.fixture.cast;
       const stream = streams.primary;
       const instance = instances.first;

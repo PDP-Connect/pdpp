@@ -4,6 +4,7 @@
 // Sub-area 2: reads, projections, field disclosure, time bounds, instances and order.
 
 import { isDeepStrictEqual } from "node:util";
+import { needed } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import { SPARSE_LIST_PROBE_LIMIT } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -11,6 +12,7 @@ import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
 import {
   clientInstanceQuery,
@@ -919,7 +921,10 @@ const FILL_COUNT = 101;
 const pageSize: FamilyCase<"resources"> = {
   ...defineCase("default-page-and-clamped-limit", ["8.L2218a", "8.L2218b", "8.L2232c"], async (family) => {
     const { instances, streams: names } = family.fixture.cast;
-    const write = input(family.controls?.write, "A control that changes the store's records");
+    const write = needed(
+      family.controls?.write,
+      reason.control("resources.controls.write", "A control that changes the store's records")
+    );
     const fill = Array.from({ length: FILL_COUNT }, (_, index) => `page-fill-${index}`);
     const defaults = new Observation("Client record list with no limit", true);
     const clampPage = new Observation("Client record list with limit 500: page size", true);

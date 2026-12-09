@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { needed } from "../harness/case-stop.ts";
+import { reason } from "../report/verdict.ts";
 import {
   decodedRecordReply,
   defineCase,
@@ -20,7 +22,10 @@ export const OWNER_BLOB_SCOPE_CASE = defineCase(
   ["8.L2362a"],
   async (family) => {
     const { cast } = family.fixture;
-    const owner = input(family.ownerToken, "The target supplies no authorized owner credential for the blob fixture.");
+    const owner = needed(
+      family.ownerToken,
+      reason.control("resources.ownerToken", "The target supplies no authorized owner credential for the blob fixture.")
+    );
     const scope = input(
       family.fixture.ownerQuery?.blobScope,
       "The target supplies no independently bound owner blob scope and one-dimension controls."

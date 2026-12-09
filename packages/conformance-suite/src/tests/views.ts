@@ -33,7 +33,7 @@
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { capturedExchanges, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { reachedReview } from "./selection-validation.ts";
@@ -79,8 +79,11 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       }
       const missingSchema = declaredViews.filter((view) => !streams.some((stream) => stream.name === view.stream));
       if (missingSchema.length > 0) {
-        return suiteError(
-          `Declared views name unseeded streams (${missingSchema.map(({ stream, view }) => `${stream}/${view}`).join(", ")}), so their fields cannot be compared against a declared schema.`
+        return notRun(
+          reason.fixture(
+            "seeded-view-streams",
+            `Declared views name unseeded streams (${missingSchema.map(({ stream, view }) => `${stream}/${view}`).join(", ")}), so their fields cannot be compared against a declared schema.`
+          )
         );
       }
 
@@ -132,7 +135,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       // can carry the error this request is about, or no outcome at all.
       if (outcome.status >= 300 && outcome.status < 400) {
         if (outcome.errorCode === undefined) {
-          return suiteError(
+          return inconclusive(
             `The selection naming view '${firstView.view}' was answered with a redirect (${outcome.status}) that carries no terminal authorization outcome, so acceptance of the view is unobserved.`
           );
         }
@@ -190,8 +193,11 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       // frozen — the case would pass for the wrong reason.
       const widenWith = seeded.fields.find((f) => !declared.fields.includes(f));
       if (widenWith === undefined) {
-        return suiteError(
-          `View '${declared.view}' already covers every declared field of '${declared.stream}', so there is no schema-valid field to widen it with. Closing this needs a view that is a strict subset of its stream's schema.`
+        return notRun(
+          reason.fixture(
+            "strict-subset-view",
+            `View '${declared.view}' already covers every declared field of '${declared.stream}', so there is no schema-valid field to widen it with. Closing this needs a view that is a strict subset of its stream's schema.`
+          )
         );
       }
 
@@ -199,8 +205,11 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         streams: [{ name: declared.stream, fields: [...declared.fields], view: declared.view }],
       });
       if (!issued) {
-        return suiteError(
-          `This target did not issue a grant for view '${declared.view}', so there is nothing to widen against.`
+        return notRun(
+          reason.control(
+            "issueGrant",
+            `This target did not issue a grant for view '${declared.view}', so there is nothing to widen against.`
+          )
         );
       }
 
@@ -221,8 +230,11 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       }
 
       if (floor === undefined && grantedStream.fields.length > expected.size) {
-        return suiteError(
-          "The retained declaration's required field set, to account for fields added to the declared view."
+        return notRun(
+          reason.fixture(
+            "retained-required-field-declaration",
+            "The retained declaration's required field set, to account for fields added to the declared view."
+          )
         );
       }
 
@@ -230,13 +242,19 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       const before = await requestCore(adapter.baseUrl, recordsPath, { token: issued.accessToken });
       const widened = await adapter.widenView(declared.stream, declared.view, widenWith);
       if (!widened) {
-        return suiteError(
-          `This target could not widen view '${declared.view}', so the obligation has nothing to act on.`
+        return notRun(
+          reason.control(
+            "widenView",
+            `This target could not widen view '${declared.view}', so the obligation has nothing to act on.`
+          )
         );
       }
       if (!widened.includes(widenWith)) {
-        return suiteError(
-          `The widenView hook did not add '${widenWith}' to view '${declared.view}', so the view never actually evolved and the case would assert nothing.`
+        return notRun(
+          reason.control(
+            "widenView",
+            `The widenView hook did not add '${widenWith}' to view '${declared.view}', so the view never actually evolved and the case would assert nothing.`
+          )
         );
       }
       const after = await requestCore(adapter.baseUrl, recordsPath, { token: issued.accessToken });
@@ -260,7 +278,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         after.json === null ||
         !Array.isArray((after.json as { data?: unknown }).data)
       ) {
-        return suiteError(
+        return inconclusive(
           `The after-widen read returned HTTP ${after.status} without a decoded record page, so the original token's scope cannot be compared.`,
           evidence
         );
@@ -276,14 +294,17 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       // Without a decodable witness no authorized projection was observed, so the case cannot pass.
       const witness = firstWitness(before.json);
       if (before.status !== 200 || !witness) {
-        return suiteError(
-          `The original access token's read of '${declared.stream}' before the view was widened returned ${before.status} with no decodable record, so there is no seeded record whose fields can be compared after the change. Closing this needs the grant to read at least one seeded record of '${declared.stream}'.`
+        return notRun(
+          reason.fixture(
+            "populated-view-grant",
+            `The original access token's read of '${declared.stream}' before the view was widened returned ${before.status} with no decodable record, so there is no seeded record whose fields can be compared after the change. Closing this needs the grant to read at least one seeded record of '${declared.stream}'.`
+          )
         );
       }
       const resolved = [...grantedStream.fields].sort((a, b) => a.localeCompare(b));
       const afterWitness = after.status === 200 ? witnessById(after.json, witness.id) : undefined;
       if (!afterWitness) {
-        return suiteError(
+        return inconclusive(
           `The after-widen read returned HTTP ${after.status} without the seeded record '${witness.id}', so the original token's scope cannot be compared.`,
           evidence
         );
@@ -361,7 +382,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         outcome.status === 404 ||
         outcome.status === 429
       ) {
-        return suiteError(
+        return inconclusive(
           `The opaque-view control returned HTTP ${outcome.status}, which is not a decoded selection refusal.`,
           evidence
         );
@@ -373,7 +394,13 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(control && reachedReview(control))) {
-        return suiteError("A decoded authorization acceptance for the declared view.", evidence);
+        return notRun(
+          reason.fixture(
+            "declared-view-authorization-control",
+            "A decoded authorization acceptance for the declared view."
+          ),
+          evidence
+        );
       }
       return pass([...capturedExchanges(control), ...evidence]);
     },
@@ -428,16 +455,16 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         );
       }
       if (outcome.status >= 300 && outcome.status < 400 && outcome.errorCode === undefined) {
-        return suiteError("The view+fields request redirected without a decoded refusal decision.", evidence);
+        return inconclusive("The view+fields request redirected without a decoded refusal decision.", evidence);
       }
       if (outcome.status < 200 || outcome.status >= 500) {
-        return suiteError(
+        return inconclusive(
           `The view+fields request returned HTTP ${outcome.status}, which is not a decision.`,
           evidence
         );
       }
       if (!(control && reachedReview(control))) {
-        return suiteError(
+        return inconclusive(
           `The positive control was not a decoded pushed-request success (${control.status}): this target gave no evidence that a view-only selection reaches review, so a refusal of view+fields cannot be attributed to the mutual-exclusion rule.`
         );
       }

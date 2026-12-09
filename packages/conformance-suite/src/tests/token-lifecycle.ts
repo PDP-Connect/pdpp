@@ -8,8 +8,9 @@ import type {
   PersistedReaderObservation,
 } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient, WireObject } from "./lifecycle-case.ts";
 import {
@@ -74,20 +75,27 @@ const expiry = deploymentCase(
     const first = await fixture.issue(singleOptions);
     const grant = first && firstGrant(first);
     if (!(first && grant && fixture.introspect && Number.isFinite(time(grant.expires_at)))) {
-      return suiteError("No first exchange for a single-use grant with an observed grant expiry and introspection.");
+      return notRun(
+        reason.fixture(
+          "single-use-issuance-and-expiry",
+          "No first exchange for a single-use grant with an observed grant expiry and introspection."
+        )
+      );
     }
     const { value: introspected, exchanges: introspection } = await recorded(fixture, async () =>
       fixture.introspect?.(first.accessToken)
     );
     const status = object(introspected);
     if (status.active !== true || status.grant_id !== first.grantId) {
-      return suiteError("The issued bearer did not introspect as active for the same grant.");
+      return inconclusive("The issued bearer did not introspect as active for the same grant.");
     }
     // Co-located deployments can report this local equivalent without an RFC 7662 `exp` member.
     // The fixture's tokenExpiresAt is the independently observed issued-token deadline.
     const expiresAt = first.tokenExpiresAt;
     if (!Number.isSafeInteger(expiresAt)) {
-      return suiteError("The issued token's finite expiry was not independently observed.");
+      return notRun(
+        reason.fixture("independent-token-expiry", "The issued token's finite expiry was not independently observed.")
+      );
     }
     const wireExpiresAt = status.exp;
     if (wireExpiresAt !== undefined) {
@@ -114,7 +122,9 @@ const window = lifecycleCase(
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep ordered issuance, inside-window, and expiry observations together so verdict precedence stays clear.
   async (fixture) => {
     if (!(fixture.readObservation && fixture.introspect)) {
-      return suiteError("No decoded normal-read observation and introspection control.");
+      return notRun(
+        reason.fixture("read-introspection-controls", "No decoded normal-read observation and introspection control.")
+      );
     }
     const first = await fixture.issue(singleOptions);
     const control = await fixture.issue({ expiresAt: T0 + 2 * DAY, tokenExpiresAt: T0 + 2 * DAY });
@@ -127,7 +137,12 @@ const window = lifecycleCase(
         control.accessToken !== first.accessToken
       )
     ) {
-      return suiteError("No witnessed first token and independent continuous control.");
+      return notRun(
+        reason.fixture(
+          "paired-single-use-and-continuous-grants",
+          "No witnessed first token and independent continuous control."
+        )
+      );
     }
     const initial = object(await fixture.introspect(first.accessToken));
     const expiresAt = first.tokenExpiresAt;
@@ -142,13 +157,18 @@ const window = lifecycleCase(
       !initialRead.decodedDecision ||
       initialRead.status !== 200
     ) {
-      return suiteError("No working first token with an observed deadline in the controlled interval.");
+      return notRun(
+        reason.fixture(
+          "controlled-single-use-expiry-window",
+          "No working first token with an observed deadline in the controlled interval."
+        )
+      );
     }
     await fixture.advanceTo(expiresAt - 1);
     const controlInsideStatus = object(await fixture.introspect(control.accessToken));
     const controlInsideRead = await fixture.readObservation(control.accessToken);
     if (controlInsideStatus.active !== true || !controlInsideRead.decodedDecision || controlInsideRead.status !== 200) {
-      return suiteError("The continuous read control was unavailable immediately inside the window.");
+      return inconclusive("The continuous read control was unavailable immediately inside the window.");
     }
     const insideStatus = object(await fixture.introspect(first.accessToken));
     const insideRead = await fixture.readObservation(first.accessToken);
@@ -156,7 +176,7 @@ const window = lifecycleCase(
       return fail("A repeated read of the single-use grant was refused before the first token expired.");
     }
     if (insideStatus.active !== true || !insideRead.decodedDecision || insideRead.status !== 200) {
-      return suiteError("The token or read endpoint did not return a decoded decision inside the window.");
+      return inconclusive("The token or read endpoint did not return a decoded decision inside the window.");
     }
     await fixture.advanceTo(expiresAt);
     const controlStatus = object(await fixture.introspect(control.accessToken));
@@ -178,7 +198,7 @@ const window = lifecycleCase(
       );
     }
     if (!expiredRead?.decodedDecision) {
-      return suiteError("The first-token read did not decode an authorization decision at its deadline.");
+      return inconclusive("The first-token read did not decode an authorization decision at its deadline.");
     }
     const read = expiredRead.status;
     if (read === 403) {
@@ -192,14 +212,14 @@ const window = lifecycleCase(
       );
     }
     if (controlStatus.active !== true || !controlRead.decodedDecision || controlRead.status !== 200) {
-      return suiteError("The independent continuous grant could not read at the boundary.");
+      return inconclusive("The independent continuous grant could not read at the boundary.");
     }
     return after.active === false && read === 401
       ? pass([
           ...afterIntrospection,
           ...capturedExchanges({ status: expiredRead.status, request: expiredRead.request }),
         ])
-      : suiteError("The expired token did not produce both inactive introspection and HTTP 401.");
+      : inconclusive("The expired token did not produce both inactive introspection and HTTP 401.");
   }
 );
 
@@ -212,7 +232,12 @@ const eligibility = deploymentCase(
     const control = await fixture.issue({ refresh: true, accessMode: "continuous" });
     const first = await fixture.issue({ ...singleOptions, refresh: true });
     if (!(first && firstGrant(first))) {
-      return suiteError("Requires observed continuous refresh support and a single-use-only Core exchange.");
+      return notRun(
+        reason.fixture(
+          "continuous-refresh-and-single-use-exchange",
+          "Requires observed continuous refresh support and a single-use-only Core exchange."
+        )
+      );
     }
     // A refresh token on a single-use-only response is observed whether or not the control supports refresh.
     const refreshToken = object(first.tokenResponseBody).refresh_token;
@@ -221,7 +246,12 @@ const eligibility = deploymentCase(
     }
     return control?.refreshToken && object(control.tokenResponseBody).refresh_token === control.refreshToken
       ? pass([...issuedExchange(first), ...issuedExchange(control)])
-      : suiteError("Requires observed continuous refresh support and a single-use-only Core exchange.");
+      : notRun(
+          reason.fixture(
+            "continuous-refresh-and-single-use-exchange",
+            "Requires observed continuous refresh support and a single-use-only Core exchange."
+          )
+        );
   }
 );
 
@@ -232,11 +262,11 @@ const discovery = deploymentCase(
   "protocol-visible",
   async (fixture) => {
     if (!fixture.revocationUrl) {
-      return suiteError("No independently configured RFC 7009 endpoint.");
+      return notRun(reason.fixture("rfc7009-endpoint", "No independently configured RFC 7009 endpoint."));
     }
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
     if (metadata.status !== 200) {
-      return suiteError("RFC 8414 metadata was unavailable or undecodable.");
+      return inconclusive("RFC 8414 metadata was unavailable or undecodable.");
     }
     return sameUrl(object(metadata.json).revocation_endpoint, fixture.revocationUrl)
       ? pass([metadata.evidence])
@@ -253,7 +283,7 @@ const lifecycleDiscovery = deploymentCase(
     const response = await request(fixture.metadataUrl, fixture.metadataUrl);
     const metadata = object(response.json);
     if (response.status !== 200 || !Array.isArray(metadata.authorization_details_types_supported)) {
-      return suiteError("A decoded OAuth metadata document for the lifecycle discovery duty.");
+      return inconclusive("A decoded OAuth metadata document for the lifecycle discovery duty.");
     }
     return lifecycleEndpoint(metadata.pdpp_grant_lifecycle_endpoint)
       ? pass([response.evidence])
@@ -268,7 +298,9 @@ const dispositions = lifecycleCase(
   "protocol-visible",
   async (fixture, query, _deployment, metadata) => {
     if (!(fixture.revocationUrl && sameUrl(metadata.revocation_endpoint, fixture.revocationUrl))) {
-      return suiteError("No independently confirmed RFC 7009 endpoint for this fixture.");
+      return notRun(
+        reason.fixture("rfc7009-endpoint", "No independently confirmed RFC 7009 endpoint for this fixture.")
+      );
     }
     const verdicts: CaseVerdict[] = [];
     let revokedAt = T0;
@@ -295,7 +327,12 @@ async function dispositionTrial(
   try {
     const pair = await dispositionPair(fixture, query, at);
     if (!pair) {
-      return suiteError("No active candidate and same-age control for an independent disposition request.");
+      return notRun(
+        reason.fixture(
+          "active-same-age-grants",
+          "No active candidate and same-age control for an independent disposition request."
+        )
+      );
     }
     const { grant, control } = pair;
     let response: Awaited<ReturnType<typeof request>>;
@@ -312,7 +349,7 @@ async function dispositionTrial(
         }).toString(),
       });
     } catch {
-      return suiteError("The revocation request did not produce an HTTP decision.");
+      return inconclusive("The revocation request did not produce an HTTP decision.");
     }
     if (value === "unknown-choice" && response.status === 200) {
       return fail("An unknown disposition was accepted instead of returning invalid_request.");
@@ -325,14 +362,14 @@ async function dispositionTrial(
       stateExchange = observation.evidence;
       afterResponse = lifecycleDecision(observation, grant);
     } catch {
-      return suiteError("The post-revocation state query did not produce a decoded decision.");
+      return inconclusive("The post-revocation state query did not produce a decoded decision.");
     }
     const observedFailure = dispositionFailure(value, response, afterResponse, at);
     if (observedFailure) {
       return observedFailure;
     }
     if (!dispositionResponseDecoded(value, response)) {
-      return suiteError("The revocation response did not produce a decoded decision.");
+      return inconclusive("The revocation response did not produce a decoded decision.");
     }
     const controlResponse = await query(control);
     const controlRefresh = await fixture.exchangeRefresh?.(control.refreshToken);
@@ -341,7 +378,7 @@ async function dispositionTrial(
       controlRefresh.status !== 200 ||
       !controlRefresh.accessToken
     ) {
-      return suiteError("The same-age control did not remain active after the disposition trial.");
+      return inconclusive("The same-age control did not remain active after the disposition trial.");
     }
     if (
       !(
@@ -354,19 +391,24 @@ async function dispositionTrial(
         )
       )
     ) {
-      return suiteError("The disposition state query did not produce the expected decoded result.");
+      return inconclusive("The disposition state query did not produce the expected decoded result.");
     }
     const refreshVerdict = await dispositionRefreshVerdict(fixture, grant, value);
     if (refreshVerdict?.outcome === "fail") {
       return refreshVerdict;
     }
     if (refreshVerdict?.outcome !== undefined) {
-      return suiteError("The disposition response or its independent family-state observation was unavailable.");
+      return inconclusive("The disposition response or its independent family-state observation was unavailable.");
     }
     // The revocation answer and the lifecycle query after it decide the disposition.
     return pass(stateExchange ? [response.evidence, stateExchange] : [response.evidence]);
   } catch {
-    return suiteError("The disposition trial did not produce all required independent observations.");
+    return notRun(
+      reason.fixture(
+        "disposition-trial-observations",
+        "The disposition trial did not produce all required independent observations."
+      )
+    );
   }
 }
 
@@ -449,7 +491,12 @@ async function dispositionRefreshVerdict(
 ): Promise<CaseVerdict | undefined> {
   const refresh = await fixture.exchangeRefresh?.(grant.refreshToken ?? "");
   if (!refresh) {
-    return suiteError(`No refresh exchange is available to confirm that ${value} leaves the expected family state.`);
+    return notRun(
+      reason.fixture(
+        "disposition-refresh-control",
+        `No refresh exchange is available to confirm that ${value} leaves the expected family state.`
+      )
+    );
   }
   const active = refresh.status === 200 && typeof refresh.accessToken === "string" && Boolean(refresh.accessToken);
   const refused = refresh.status === 400 && object(refresh.tokenResponseBody).error === "invalid_grant";
@@ -459,14 +506,14 @@ async function dispositionRefreshVerdict(
     }
     return active
       ? undefined
-      : suiteError("The refresh exchange after an unknown disposition did not produce a decoded active token.");
+      : inconclusive("The refresh exchange after an unknown disposition did not produce a decoded active token.");
   }
   if (active) {
     return fail(`The ${value} disposition left its refresh-token family usable.`);
   }
   return refused
     ? undefined
-    : suiteError(`The ${value} disposition did not produce a decoded invalid_grant refresh refusal.`);
+    : inconclusive(`The ${value} disposition did not produce a decoded invalid_grant refresh refusal.`);
 }
 
 async function readable(fixture: LifecycleFixture, grant: LifecycleGrantFixture) {
@@ -491,7 +538,12 @@ const upgrade = lifecycleCase(
         fixture.exchangeRefresh
       )
     ) {
-      return suiteError("No controlled writer-to-reader upgrade with ordinary refresh, read and introspection.");
+      return notRun(
+        reason.fixture(
+          "writer-reader-upgrade-controls",
+          "No controlled writer-to-reader upgrade with ordinary refresh, read and introspection."
+        )
+      );
     }
     const linked = await fixture.issueLegacyFamily("linked");
     const missing = await fixture.issueLegacyFamily("unlinked");
@@ -506,7 +558,7 @@ const upgrade = lifecycleCase(
         (await readable(fixture, missing))
       )
     ) {
-      return suiteError("No two independent live families before upgrade.");
+      return notRun(reason.fixture("two-live-token-families", "No two independent live families before upgrade."));
     }
     const state = await fixture.upgradeFamilies();
     if (
@@ -517,7 +569,12 @@ const upgrade = lifecycleCase(
         return rows.length === 1 && rows[0]?.persistedBearerLink === (grant === linked);
       })
     ) {
-      return suiteError("No distinct versions and independently inspected linked and unlinked writer records.");
+      return notRun(
+        reason.fixture(
+          "independent-writer-records",
+          "No distinct versions and independently inspected linked and unlinked writer records."
+        )
+      );
     }
     const unlinkedVerdict = await unlinkedFamilyVerdict(fixture, missing);
     if (unlinkedVerdict.outcome !== "pass") {
@@ -581,7 +638,9 @@ async function unlinkedFamilyVerdict(fixture: LifecycleFixture, missing: Lifecyc
           { status: exchange?.status ?? 0, body: exchange?.tokenResponseBody, request: exchange?.request }
         ),
       ])
-    : suiteError("Upgrade revocation was not confirmed by inactive introspection, a refused read, and invalid_grant.");
+    : inconclusive(
+        "Upgrade revocation was not confirmed by inactive introspection, a refused read, and invalid_grant."
+      );
 }
 
 async function linkedFamilyVerdict(
@@ -618,7 +677,7 @@ async function freshAfterUpgradeVerdict(
 ): Promise<CaseVerdict> {
   const fresh = await fixture.issue({ refresh: true, client: missing.clientId });
   if (!fresh) {
-    return suiteError("Fresh authorization after the upgrade produced no decoded issuance decision.");
+    return inconclusive("Fresh authorization after the upgrade produced no decoded issuance decision.");
   }
   if (fresh.grantId === missing.grantId || fresh.accessToken === missing.accessToken) {
     return fail("A fresh authorization after the upgrade reused the unsupported persisted grant.");
@@ -643,7 +702,7 @@ async function freshAfterUpgradeVerdict(
   }
   return status.active === true && status.grant_id === fresh.grantId && read?.decodedDecision && read.status === 200
     ? pass([...introspection, ...capturedExchanges({ status: read.status, request: read.request })])
-    : suiteError("Fresh authorization after the upgrade did not produce an observed working grant.");
+    : inconclusive("Fresh authorization after the upgrade did not produce an observed working grant.");
 }
 
 async function checkReaderSurface(
@@ -654,7 +713,7 @@ async function checkReaderSurface(
   surface: "introspection" | "records"
 ) {
   if (!(fixture.introspect && (surface === "introspection" || fixture.readObservation))) {
-    return suiteError("No decoded read and introspection probes.");
+    return notRun(reason.fixture("read-introspection-controls", "No decoded read and introspection probes."));
   }
   let controlBefore: Awaited<ReturnType<PersistedReaderObservation["counts"]>>;
   let candidateBefore: Awaited<ReturnType<PersistedReaderObservation["counts"]>>;
@@ -672,7 +731,7 @@ async function checkReaderSurface(
   const controlAfter = await reader.counts(control.grantId, surface);
   const candidateAfter = await reader.counts(candidate.grantId, surface);
   if (!(controlBefore && candidateBefore && controlAfter && candidateAfter)) {
-    return suiteError("The persisted-state counters did not produce an observation.");
+    return inconclusive("The persisted-state counters did not produce an observation.");
   }
   // The candidate's own counters show the caller continuing whether or not the control was measurable.
   if (candidateAfter.continuations !== candidateBefore.continuations) {
@@ -686,11 +745,16 @@ async function checkReaderSurface(
       candidateAfter.loads > candidateBefore.loads
     )
   ) {
-    return suiteError("The control or candidate did not exercise the observed persisted-state path.");
+    return notRun(
+      reason.fixture(
+        "persisted-state-control-path",
+        "The control or candidate did not exercise the observed persisted-state path."
+      )
+    );
   }
   return refused
     ? pass()
-    : suiteError(
+    : inconclusive(
         "The caller stopped, but the probe did not observe inactive introspection and an authorization refusal."
       );
 }
@@ -745,7 +809,7 @@ async function counterFailureVerdict(
   }
   return violation
     ? fail("The current reader authorized a persisted input outside its supported contract.")
-    : suiteError("The persisted-state counters did not produce an observation.");
+    : inconclusive("The persisted-state counters did not produce an observation.");
 }
 
 function expectedPersistedInputs(
@@ -782,7 +846,7 @@ async function checkReaderSurfaces(
       // biome-ignore lint/performance/noAwaitInLoops: Probe each actual caller at its matching reader counters.
       verdicts.push(await checkReaderSurface(fixture, reader, control, candidate, surface));
     } catch {
-      verdicts.push(suiteError(`The ${surface} persisted-state probe did not produce a decision.`));
+      verdicts.push(inconclusive(`The ${surface} persisted-state probe did not produce a decision.`));
     }
   }
   return verdicts.find(({ outcome }) => outcome === "fail") ?? verdicts.find(({ outcome }) => outcome !== "pass");
@@ -796,7 +860,12 @@ const readerCase = (example: "unknown-version" | "unsupported-shape" | "missing-
     "adapter-observed",
     async (fixture) => {
       if (!(fixture.openPersistedAuthorization && fixture.read && fixture.introspect)) {
-        return suiteError("No versioned reader, validation counters, and ordinary read and introspection operations.");
+        return notRun(
+          reason.fixture(
+            "versioned-reader-and-observers",
+            "No versioned reader, validation counters, and ordinary read and introspection operations."
+          )
+        );
       }
       const control = await fixture.issue({});
       const candidate = await fixture.issue({});
@@ -810,11 +879,21 @@ const readerCase = (example: "unknown-version" | "unsupported-shape" | "missing-
           (await readable(fixture, candidate))
         )
       ) {
-        return suiteError("The two independent grants did not both work before reopening the store.");
+        return notRun(
+          reason.fixture(
+            "two-live-token-families",
+            "The two independent grants did not both work before reopening the store."
+          )
+        );
       }
       const reader = await fixture.openPersistedAuthorization(control.grantId, candidate.grantId, example);
       if (!(reader && expectedPersistedInputs(reader, control, candidate, example))) {
-        return suiteError("The store did not expose the expected valid and independently varied persisted inputs.");
+        return notRun(
+          reason.fixture(
+            "independent-persisted-reader-inputs",
+            "The store did not expose the expected valid and independently varied persisted inputs."
+          )
+        );
       }
       // Both callers are probed; a failure on either wins over an unresolved other surface.
       const settled = await checkReaderSurfaces(fixture, reader, control, candidate);
@@ -823,14 +902,14 @@ const readerCase = (example: "unknown-version" | "unsupported-shape" | "missing-
       }
       const fresh = await fixture.issue({ client: candidate.clientId });
       if (!fresh) {
-        return suiteError("Fresh authorization under the current reader produced no decoded issuance decision.");
+        return inconclusive("Fresh authorization under the current reader produced no decoded issuance decision.");
       }
       if (fresh.grantId === candidate.grantId || fresh.accessToken === candidate.accessToken) {
         return fail("Fresh authorization under the current reader reused the unsupported persisted grant.");
       }
       return (await readable(fixture, fresh))
         ? pass()
-        : suiteError("Fresh authorization under the current reader did not produce an observed working grant.");
+        : inconclusive("Fresh authorization under the current reader did not produce an observed working grant.");
     }
   );
 
