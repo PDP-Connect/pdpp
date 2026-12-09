@@ -127,16 +127,7 @@ const window = lifecycleCase(
       );
     }
     const first = await fixture.issue(singleOptions);
-    const control = await fixture.issue({ expiresAt: T0 + 2 * DAY, tokenExpiresAt: T0 + 2 * DAY });
-    if (
-      !(
-        first &&
-        firstGrant(first) &&
-        control &&
-        control.grantId !== first.grantId &&
-        control.accessToken !== first.accessToken
-      )
-    ) {
+    if (!(first && firstGrant(first))) {
       return notRun(
         reason.fixture(
           "paired-single-use-and-continuous-grants",
@@ -165,6 +156,27 @@ const window = lifecycleCase(
       );
     }
     await fixture.advanceTo(expiresAt - 1);
+    // The server gives every token one lifetime from its issue time, so a continuous control issued with the
+    // first token would end at the same moment. It is issued just inside the window instead, and must state an
+    // expiry (and grant end) later than the boundary under test, by the product's own answer.
+    const control = await fixture.issue({});
+    if (
+      !(
+        control &&
+        control.grantId !== first.grantId &&
+        control.accessToken !== first.accessToken &&
+        Number.isSafeInteger(control.tokenExpiresAt) &&
+        control.tokenExpiresAt > expiresAt &&
+        control.expiresAt > expiresAt
+      )
+    ) {
+      return notRun(
+        reason.fixture(
+          "paired-single-use-and-continuous-grants",
+          "No witnessed first token and independent continuous control that outlives the first token's expiry."
+        )
+      );
+    }
     const controlInsideStatus = object(await fixture.introspect(control.accessToken));
     const controlInsideRead = await fixture.readObservation(control.accessToken);
     if (controlInsideStatus.active !== true || !controlInsideRead.decodedDecision || controlInsideRead.status !== 200) {
