@@ -408,6 +408,8 @@ function attributedProductOutcome(
       outcome: "fail",
       detail: attribution.fail.detail,
       evidence: attribution.fail.evidence,
+      // The product's answer is already in hand; the private pack keeps its exchange.
+      exchanges: [error.exchange],
       registeredDuty: true,
     };
   }

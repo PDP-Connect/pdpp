@@ -45,6 +45,7 @@ import type { PackResults } from "./report/rerun-pack.ts";
 import {
   exchangesByRecord,
   failureExchanges,
+  privateFamilyResults,
   RESULTS_FORMAT,
   readPackResults,
   receiptsForRun,
@@ -857,7 +858,7 @@ function writePack(
     format: RESULTS_FORMAT,
     identity,
     legacy: observations.legacy,
-    family: observations.family,
+    family: privateFamilyResults(observations.family),
     receipts,
     reviewEvidence: report.reviewEvidence.length > 0,
     runs: [

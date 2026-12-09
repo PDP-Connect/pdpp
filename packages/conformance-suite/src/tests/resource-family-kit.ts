@@ -11,7 +11,7 @@ import { isNonDecision, request, requestCore, resolveResponseLink } from "../har
 import { ProductAnswer } from "../harness/product-answer.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { decodeWireDecision, recordDecodedFailure } from "../harness/verdict-policy.ts";
-import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
+import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { recordedExample, sampledPass } from "../report/tested-example.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { reason, VERDICT_SEVERITY } from "../report/verdict.ts";
@@ -28,6 +28,8 @@ export class Observation {
   private readonly captured = new WeakMap<object, string>();
   private readonly deciding = new Map<object, string>();
   private readonly problems: string[] = [];
+  /** The exchanges of the responses a failed expectation judged, kept for the private evidence pack. */
+  private readonly failedExchanges: Evidence[] = [];
   private readonly observed: string[] = [];
   /** Legs the observation could not settle: a response that decided nothing, or a control or fixture the run lacks. */
   private readonly unresolvedLegs: string[] = [];
@@ -95,6 +97,12 @@ export class Observation {
       this.observed.push(success);
     } else {
       this.problems.push(failure);
+      for (const response of replies) {
+        const exchange = (response as Partial<Pick<PdppResponse, "evidence">>).evidence;
+        if (exchange && !this.failedExchanges.includes(exchange)) {
+          this.failedExchanges.push(exchange);
+        }
+      }
     }
   }
 
@@ -188,7 +196,12 @@ export class Observation {
       ...[...this.deciding.values()].map((exchange) => ({ source: this.source, observation: exchange })),
     ];
     if (this.problems.length > 0) {
-      return { outcome: "fail", detail: this.problems.join(" "), evidence };
+      return {
+        outcome: "fail",
+        detail: this.problems.join(" "),
+        evidence,
+        ...(this.failedExchanges.length > 0 && { exchanges: [...this.failedExchanges] }),
+      };
     }
     const [adapterError] = this.adapterErrors;
     if (adapterError) {
@@ -502,10 +515,12 @@ export function joinOutcomes(parts: readonly AssertionOutcome[]): AssertionOutco
     (part): part is Extract<AssertionOutcome, { outcome: "fail" }> => part.outcome === "fail"
   );
   if (failed.length > 0) {
+    const exchanges = failed.flatMap((part) => part.exchanges ?? []);
     return {
       outcome: "fail",
       detail: failed.map(({ detail }) => detail).join(" "),
       evidence: nonEmptyEvidence(failed.flatMap(({ evidence }) => evidence)),
+      ...(exchanges.length > 0 && { exchanges }),
     };
   }
   // A stop decides nothing and must never join into a Pass; the worst one keeps its reason.

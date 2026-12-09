@@ -6,6 +6,7 @@
 // rules live in rerun-plan.ts; this file only turns a run's observations into receipts and back.
 
 import type { FamilyCaseResults, SuiteObservations } from "../suite.ts";
+import { privateFailureAssertion, redactFailureExchanges } from "./failure-exchange.ts";
 import type { RecordSummary } from "./record-result.ts";
 import type { RecordedRerunIdentity, RerunCaseReceipt, RerunOutcome } from "./rerun-plan.ts";
 import type { AssertionResult, CaseResult } from "./result.ts";
@@ -239,7 +240,12 @@ interface ExchangeSource {
   readonly receipts: readonly PackReceipt[];
 }
 
-/** For each Fail case: the request the suite sent and the answer it got, or the sourced observation a family case kept. */
+/** Family outcomes persisted for a rerun must keep only sanitized Fail exchanges. */
+export function privateFamilyResults(family: readonly FamilyCaseResults[]): readonly FamilyCaseResults[] {
+  return family.map(({ caseId, results }) => ({ caseId, results: results.map(privateFailureAssertion) }));
+}
+
+/** For each Fail case: the request and answer it observed, beside its sourced explanation. */
 export function failureExchanges({ family, legacy, receipts }: ExchangeSource): Record<string, object> {
   const legacyById = new Map(legacy.map((row) => [row.caseId, row]));
   const familyById = new Map(family.map((row) => [row.caseId, row]));
@@ -272,7 +278,10 @@ export function failureExchanges({ family, legacy, receipts }: ExchangeSource): 
       {
         ...meta,
         kind: "observation",
-        failures: failed.map(({ caseId, detail, evidence }) => ({ assertion: caseId, detail, observations: evidence })),
+        failures: failed.map(({ caseId, detail, evidence, exchanges }) => {
+          const captured = redactFailureExchanges(exchanges);
+          return { assertion: caseId, detail, observations: evidence, ...(captured && { exchanges: captured }) };
+        }),
       },
     ]);
   }

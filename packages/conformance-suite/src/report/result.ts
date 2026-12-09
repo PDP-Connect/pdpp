@@ -40,6 +40,7 @@ import { CORE_RECORDS } from "../requirements/records/index.ts";
 import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import type { capabilityConsistencyReport } from "../tests/capability-consistency.ts";
+import { privateFailureAssertion, withoutFailureExchanges } from "./failure-exchange.ts";
 import type { GovernanceReview } from "./governance-review.ts";
 import { assessGovernanceReview } from "./governance-review.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
@@ -140,6 +141,8 @@ export type DecidedAssertionOutcome = ObservationProvenance &
         readonly outcome: "fail";
         readonly detail: string;
         readonly evidence: EvidenceOfCondition;
+        /** Existing wire evidence, private pack only; never part of an assessment view. */
+        readonly exchanges?: readonly Evidence[];
         /** Proven by the acceptance-duty table: this refusal breaks a duty the table names (see `foldLevel`). */
         readonly registeredDuty?: true;
       }
@@ -874,27 +877,28 @@ function vetPlannedOutcome(item: AssertionPlanItem, reported: AssertionResult): 
       reason: reason.suiteError(problem),
     };
   }
-  if (isUndecidedOutcome(reported)) {
-    return redactedStop(reported);
+  const result = privateFailureAssertion(reported);
+  if (isUndecidedOutcome(result)) {
+    return redactedStop(result);
   }
-  const [first, ...rest] = redactedEvidence(reported.evidence);
+  const [first, ...rest] = redactedEvidence(result.evidence);
   if (first) {
     const evidence: EvidenceOfCondition = [first, ...rest];
-    return reported.outcome === "fail"
+    return result.outcome === "fail"
       ? {
-          ...reported,
-          detail: nonblankText(reported.detail) ? redactCredentials(reported.detail) : "Case reported a failure.",
+          ...result,
+          detail: nonblankText(result.detail) ? redactCredentials(result.detail) : "Case reported a failure.",
           evidence,
         }
-      : { ...reported, evidence };
+      : { ...result, evidence };
   }
-  if (reported.outcome === "fail" && nonblankText(reported.detail)) {
-    const detail = redactCredentials(reported.detail.trim());
-    return { ...reported, detail, evidence: [{ source: item.caseId, observation: detail }] };
+  if (result.outcome === "fail" && nonblankText(result.detail)) {
+    const detail = redactCredentials(result.detail.trim());
+    return { ...result, detail, evidence: [{ source: item.caseId, observation: detail }] };
   }
-  const missing = reported.outcome === "not-applicable" ? "that the condition does not hold" : "of the observation";
+  const missing = result.outcome === "not-applicable" ? "that the condition does not hold" : "of the observation";
   return {
-    caseId: reported.caseId,
+    caseId: result.caseId,
     outcome: "error",
     reason: reason.suiteError(`Sourced evidence ${missing} for ${item.caseId}`),
   };
@@ -958,7 +962,8 @@ function publishedAssertions(entries: readonly PlannedRecord[], records: readonl
         return [];
       }
       const assessedPart = row?.state === "selected" ? row.scope?.assessedPart : undefined;
-      return assessedPart === undefined ? [assertion] : [{ ...assertion, assessedPart }];
+      const outward = withoutFailureExchanges(assertion);
+      return assessedPart === undefined ? [outward] : [{ ...outward, assessedPart }];
     });
 }
 

@@ -8,6 +8,7 @@
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import type { AttestationContext, AttestedStatement } from "./attestation.ts";
 import { ed25519Verifier, screenAttestations } from "./attestation.ts";
+import { withoutFailureExchanges } from "./failure-exchange.ts";
 import type { RecordResult, RoleBasis } from "./record-result.ts";
 import type { AssertionEvidence, AssessedAssertion, AssessmentReport } from "./result.ts";
 import type { SubjectPins } from "./subject.ts";
@@ -119,7 +120,8 @@ export function publicAssessmentReport(report: AssessmentReport): AssessmentRepo
   ): readonly [AssertionEvidence, ...AssertionEvidence[]] => [project(first), ...rest.map(project)];
   const projectEvidence = (item: AssertionEvidence): AssertionEvidence =>
     privateSource(item.source) ? replaceEvidence(item) : item;
-  const projectAssertion = (assertion: AssessedAssertion): AssessedAssertion => {
+  const projectAssertion = (input: AssessedAssertion): AssessedAssertion => {
+    const assertion = withoutFailureExchanges(input);
     switch (assertion.outcome) {
       case "pass":
       case "fail":
