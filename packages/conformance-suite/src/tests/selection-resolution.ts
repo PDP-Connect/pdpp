@@ -18,6 +18,7 @@ import type {
 import {
   DECLARATION_SELECTION_FIXTURE as DECLARATION,
   SELECTION_FIXTURE as FIXTURE,
+  selectionSubmissionOutcome,
 } from "../harness/selection-fixture.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
@@ -154,7 +155,7 @@ export async function select(
   const { streamChoices } = staged;
   const result = await staged.choose(choice);
   return result
-    ? { ...result, streamChoices, submitted: staged.outcome }
+    ? { ...result, streamChoices, submitted: selectionSubmissionOutcome(staged) }
     : {
         verdict: notRun(
           reason.input(
@@ -587,7 +588,7 @@ export const SELECTION_RESOLUTION_CASES = [
         if (tested.choose || !denied(tested.outcome, "invalid_authorization_details") || issued) {
           return fail("The AS did not refuse a noncanonical compound resource selection without issuing a grant.");
         }
-        refusals.push(tested.outcome);
+        refusals.push(selectionSubmissionOutcome(tested));
       }
       return undecided
         ? inconclusive("The AS did not expose a validity decision for the noncanonical resource selection.")
@@ -1743,7 +1744,7 @@ export const SELECTION_RESOLUTION_CASES = [
         if (invalid.choose || !denied(invalid.outcome, "invalid_authorization_details")) {
           return fail(`The AS did not reject :60 on ${label} before owner review.`);
         }
-        rejections.push(invalid.outcome);
+        rejections.push(selectionSubmissionOutcome(invalid));
       }
       return pass([...decisive(result.decision.outcome), ...decisive(...rejections)]);
     }

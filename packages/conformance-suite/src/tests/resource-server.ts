@@ -28,6 +28,7 @@ import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { noteCandidate490OwnerViews } from "../report/candidate-490.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
+import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { object, rows } from "./record-wire.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
 
@@ -191,6 +192,19 @@ function redirectHeaderFailure(evidence: Evidence, headers: Headers): CaseVerdic
     ]);
   }
   return undefined;
+}
+
+/** A non-redirect or an unavailable read cannot decide the redirect's cache requirement. */
+export function withBlobRedirectCacheOutcome(verdict: CaseVerdict): CaseVerdict {
+  return withUnobservedRecordOutcomes(
+    verdict,
+    ["8.L2374a"],
+    reason.fixture("signed-storage-redirect-control", "No HTTP 302 was observed for the blob fetch.")
+  );
+}
+
+function withBlobCacheRecord(run: ConformanceCase["run"]): ConformanceCase["run"] {
+  return async (context) => withBlobRedirectCacheOutcome(await run(context));
 }
 
 function verifyBlobRedirect(evidence: Evidence, headers: Headers): CaseVerdict {
@@ -1079,7 +1093,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     requirementId: "RS-1",
     assertion:
       "GET {queryBase}/blobs/:blobId returns the exact stored bytes, mimeType, and length under a grant that can read the referencing record.",
-    async run({ adapter, path }) {
+    run: withBlobCacheRecord(async ({ adapter, path }) => {
       if (!adapter.blobFixture) {
         return notRun(
           reason.control(
@@ -1145,7 +1159,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
 
       return verifyBlobBytes(response.evidence, response.body, fixture);
-    },
+    }),
   },
 
   // Clause 4.8-1: "`mime_type` MUST be a valid IANA media type", stated where

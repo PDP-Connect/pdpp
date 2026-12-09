@@ -13,7 +13,31 @@
 // another case, or a new one, must observe it.
 
 import type { FamilyAdapters } from "../harness/family.ts";
-import type { FamilyCase } from "../harness/runner.ts";
+import type { CaseVerdict, FamilyCase } from "../harness/runner.ts";
+import type { CaseVerdictForRecord } from "../report/result.ts";
+import type { NeedCode, Reason } from "../report/verdict.ts";
+
+/** Keep each observed record unchanged and attach an explicit stop to records the run could not reach. */
+export function withUnobservedRecordOutcomes(
+  verdict: CaseVerdict,
+  ids: readonly string[],
+  need: Reason<NeedCode>
+): CaseVerdict {
+  // Do not copy aggregate evidence, prerequisite violations, or nested byRecord data to a different duty.
+  let missing: CaseVerdictForRecord = { outcome: "not-run", reason: need };
+  if (
+    (verdict.outcome === "not-run" && !("violation" in verdict)) ||
+    verdict.outcome === "inconclusive" ||
+    verdict.outcome === "error"
+  ) {
+    missing = { outcome: verdict.outcome, reason: verdict.reason };
+  }
+  const byRecord = { ...verdict.byRecord };
+  for (const id of ids) {
+    byRecord[id] ??= missing;
+  }
+  return { ...verdict, byRecord };
+}
 
 /**
  * Legacy cases that return `byRecord`: one verdict per record, from the variants that decide it. A record the matrix links

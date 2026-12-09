@@ -1163,6 +1163,21 @@ function requireIssued(
   }
 }
 
+const PAIRWISE_IDENTIFIER_RECORDS = [
+  "AS-29a",
+  "AS-29b",
+  "AS-29c",
+  "AS-29d",
+  "AS-29e",
+  "7-1378-6",
+  "7.4-1",
+  "7.4-2",
+  "7.4-2b",
+  "7-1398-5",
+  "7-1390-4",
+  "7-1390-10",
+] as const;
+
 export const AUTHORIZATION_GRANT_CASES = [
   // Core 7.2-16: client_claims and the declaration display text the review bound stay outside the resolved grant. The
   // exact strings come from the final review and its artifact, and the issued grant and the resource server's own
@@ -2102,30 +2117,21 @@ export const AUTHORIZATION_GRANT_CASES = [
 
   {
     ...defineAuthorizationCase(
-      [
-        "AS-29a",
-        "AS-29b",
-        "AS-29c",
-        "AS-29d",
-        "AS-29e",
-        "7-1378-6",
-        "7.4-1",
-        "7.4-2",
-        "7.4-2b",
-        "7-1398-5",
-        "7-1390-4",
-        "7-1390-10",
-      ],
+      PAIRWISE_IDENTIFIER_RECORDS,
       "pairwise-identifiers",
       async (family) => {
-        const other = requiredObservation(
-          family.otherClient,
-          reason.control("otherClient", "A second synthetic client for the same owner and instance")
-        );
-        const introspect = requiredObservation(
-          family.introspect,
-          reason.control("introspect", "Authenticated RS grant observation")
-        );
+        const { otherClient: other, introspect } = family;
+        if (!other || !introspect) {
+          const missing: AssertionOutcome = {
+            outcome: "not-run",
+            reason: !other
+              ? reason.control("otherClient", "A second synthetic client for the same owner and instance")
+              : reason.control("introspect", "Authenticated RS grant observation"),
+          };
+          return {
+            byRecord: Object.fromEntries(PAIRWISE_IDENTIFIER_RECORDS.map((id) => [id, missing])),
+          };
+        }
         const first = await attempt(family, selection());
         const again = await attempt(family, selection());
         const separate = await attempt(family, selection(), undefined, other);

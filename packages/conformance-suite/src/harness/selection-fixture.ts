@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { SelectionOutcome } from "./adapter.ts";
+import type { CapturedRequest } from "./http-evidence-shape.ts";
 import type { RepresentativeApprovalTrace, RepresentativeRefusalTrace } from "./representative-approval.ts";
 
 /**
@@ -332,6 +333,20 @@ export interface IdentityNames {
   readonly statement?: string;
 }
 
+export interface SelectionSubmission {
+  readonly outcome: SelectionOutcome;
+  /** The request actually observed at submission, when captured. Never include request header values. */
+  readonly sent?: CapturedRequest;
+  readonly choose?: (choice: OwnerSelection) => Promise<OwnerSelectionResult | null>;
+  /** Label text as shown, including any visible group label applying to each stream. */
+  readonly streamChoices?: StreamChoices;
+}
+
+/** The report uses the same request slot for old and new adapters; do not synthesize a missing capture. */
+export function selectionSubmissionOutcome({ outcome, sent }: SelectionSubmission): SelectionOutcome {
+  return outcome.request !== undefined || sent === undefined ? outcome : { ...outcome, request: sent };
+}
+
 export interface SelectionFixture {
   /** Meaning of the fixture's declared consent-time date field, independently read from the retained
    * declaration. Null when the field has no declared meaning. Omit when the declaration is unobserved. */
@@ -457,12 +472,7 @@ export interface SelectionFixture {
   readonly submit: (
     details: readonly unknown[],
     options?: { readonly clientDisplay: Readonly<Record<string, string>> }
-  ) => Promise<{
-    readonly outcome: SelectionOutcome;
-    readonly choose?: (choice: OwnerSelection) => Promise<OwnerSelectionResult | null>;
-    /** Label text as shown, including any visible group label applying to each stream. */
-    readonly streamChoices?: StreamChoices;
-  } | null>;
+  ) => Promise<SelectionSubmission | null>;
   readonly supportsFixtureStatement?: boolean;
   /** Exact declarations installed through the ordinary path, read back independently of the rendered approval. */
   readonly temporalSortDeclarations?: readonly {

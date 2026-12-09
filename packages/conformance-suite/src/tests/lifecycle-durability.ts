@@ -13,6 +13,7 @@ import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
+import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
 import {
@@ -1112,7 +1113,16 @@ const packageDisconnectWithEndedChild = (partial: boolean) =>
     }
   );
 
-const withdrawPackageChild = packageCase(
+/** A failed prerequisite does not judge either child, and one child's result cannot decide the other. */
+export function withWithdrawalRecordOutcomes(verdict: CaseVerdict): CaseVerdict {
+  return withUnobservedRecordOutcomes(
+    verdict,
+    ["P2-1", "P2-2"],
+    reason.fixture("package-child-observation", "The run did not observe this package child's read or lifecycle answer.")
+  );
+}
+
+const observeWithdrawPackageChild = packageCase(
   "AS-26",
   "P2-package-sibling-remains-readable",
   "P2. Withdrawing one package child with delete leaves the sibling readable and lifecycle permitted.",
@@ -1182,6 +1192,13 @@ const withdrawPackageChild = packageCase(
     );
   }
 );
+
+const withdrawPackageChild = {
+  ...observeWithdrawPackageChild,
+  async run(...inputs: Parameters<typeof observeWithdrawPackageChild.run>) {
+    return withWithdrawalRecordOutcomes(await observeWithdrawPackageChild.run(...inputs));
+  },
+};
 
 const narrowing = lifecycleCase(
   "AS-46",
