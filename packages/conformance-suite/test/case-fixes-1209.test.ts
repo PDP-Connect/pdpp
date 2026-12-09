@@ -252,14 +252,19 @@ function expanding(reviewed: readonly string[], declared?: readonly string[]): T
   } as unknown as TargetAdapter;
 }
 
-async function wildcardOutcome(adapter: TargetAdapter) {
+async function wildcardOutcome(adapter: TargetAdapter, streams: readonly SeededStream[] = SEEDED) {
   const testCase = GRANT_INTEGRITY_CASES.find(({ caseId }) => caseId === WILDCARD);
   assert.ok(testCase);
-  return await runCase(testCase, makeContext(adapter, SEEDED));
+  return await runCase(testCase, makeContext(adapter, streams));
 }
 
 test("6.13-1: a wildcard expanded to every stream the retained declaration names passes, though the suite seeded fewer", async () => {
-  const result = await wildcardOutcome(expanding(DECLARED, DECLARED));
+  // This retained declaration is the test's input, not an inventory inferred from the returned review.
+  const declarationFields = DECLARED.map((name) => ({ name, fields: ["id"] }));
+  const adapter = Object.assign(expanding(DECLARED, DECLARED), {
+    declaredStreamFields: () => Promise.resolve(declarationFields),
+  });
+  const result = await wildcardOutcome(adapter);
   assert.equal(result.outcome, "pass", result.detail ?? "");
 });
 
@@ -294,6 +299,8 @@ test("6.13-1: a review that repeats a declared stream fails", async () => {
 });
 
 test("6.13-1: a wildcard expanded to exactly the seeded streams still passes when the adapter states no declaration", async () => {
-  const result = await wildcardOutcome(expanding(SEEDED.map(({ name }) => name)));
+  // The two seeded declarations each permit the id field independent of the review.
+  const seededDeclarations = SEEDED.map((stream) => ({ ...stream, expectedUnnarrowedWildcardFields: ["id"] }));
+  const result = await wildcardOutcome(expanding(SEEDED.map(({ name }) => name)), seededDeclarations);
   assert.equal(result.outcome, "pass", result.detail ?? "");
 });
