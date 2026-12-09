@@ -1,0 +1,108 @@
+[
+ {
+  "test": "family:AS-8/token-family-immediate-introspection-revocation",
+  "source": [
+   "src/tests/case-judgements.ts:450"
+  ],
+  "coreLines": [
+   2521,
+   2785
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-8",
+   "S10-revocation-20"
+  ],
+  "section9Item": "Tracks grant lifecycle (active, expired, revoked). Reflects revocation immediately in introspection: the revoked grant is inactive at once, and a token is `active: false` when no grant it covers is active.",
+  "vana": {
+   "outcome": "inconclusive",
+   "reason": "inconclusive: Access-token expiry: Correlated active status before and a decided status at or after the independently recorded ending; Refresh-token introspection after revocation: Correlated active status before and a decided status at or after the independently recorded ending; Companion credentia"
+  }
+ },
+ {
+  "test": "family:AS-10/token-family-first-single-use-window",
+  "source": [
+   "src/tests/case-judgements.ts:378",
+   "src/tests/case-judgements.ts:451"
+  ],
+  "coreLines": [
+   1483,
+   2000,
+   2523
+  ],
+  "levels": [
+   "normative-statement",
+   "should"
+  ],
+  "clauses": [
+   "7.L1483-1",
+   "8.L2000a",
+   "AS-10"
+  ],
+  "section9Item": "For `single_use` grants, consumes the grant atomically with first client-token issuance. Gives that access token a finite expiration set by local policy and, when the grant has `expires_at`, no later than `expires_at`; that expiry ends the grant's one read window. Lets a later token in the same refr",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Controlled clock for the single-use read window; not-run: Controlled clock for the single-use read window; not-run: Controlled clock for the single-use read window"
+  }
+ },
+ {
+  "test": "family:7-1739-2/lifecycle-refuses-each-invalid-token",
+  "source": [
+   "src/tests/owner-lifecycle-authority.ts:55"
+  ],
+  "coreLines": [
+   1739
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "7-1739-2"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Owner action, disclosure and stored instruction readback on the target"
+  }
+ },
+ {
+  "test": "family:7.22-9b/inactive-recovery-credential-cannot-read",
+  "source": [
+   "src/tests/owner-lifecycle-authority.ts:214"
+  ],
+  "coreLines": [
+   1808
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.22-9b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Owner action, disclosure and stored instruction readback on the target"
+  }
+ },
+ {
+  "test": "family:AS-42f/processing-issuance-refused-for-erased-acquisition",
+  "source": [
+   "src/tests/owner-processing-lifecycle.ts:170"
+  ],
+  "coreLines": [
+   2558
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-42f"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Owner action, disclosure and stored instruction readback on the target"
+  }
+ }
+]

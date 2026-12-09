@@ -1,0 +1,205 @@
+[
+ {
+  "test": "legacy:RS-11/recognized-retained-grant-schema-survives-current-declaration-change",
+  "source": [
+   "src/requirements/matrix.ts:6621",
+   "src/requirements/matrix.ts:12669"
+  ],
+  "coreLines": [
+   2490
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.7-1",
+   "8.17-17",
+   "RS-11"
+  ],
+  "section9Item": "Implements API versioning: supports the exact `0.1` contract, selects it for an absent header, rejects malformed or unsupported values without fallback, reports the selected contract in responses, and publishes the matching default in protected resource metadata. Binds cursors and synchronization to",
+  "vana": {
+   "outcome": "fail",
+   "reason": "The HTTP contract or new declaration version changed enforcement of the recognized retained grant."
+  }
+ },
+ {
+  "test": "legacy:AS-52/pushed-request-captures-are-owner-independent",
+  "source": [
+   "src/tests/authorization-review-privacy.ts:360",
+   "src/requirements/matrix.ts:4123",
+   "src/requirements/matrix.ts:4560"
+  ],
+  "coreLines": [
+   1216,
+   1232,
+   1236
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "6.12-1",
+   "6.12-22",
+   "6.12-23",
+   "6.12-24",
+   "6.12-25",
+   "6.12-29",
+   "AS-52"
+  ],
+  "section9Item": "Applies Authorization privacy boundary to every supported authorization entry point. Performs owner-independent syntax and binding checks without querying private owner availability. Defers owner-dependent resolution to authenticated review.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:par\", \"text\": \"Requires paired ordinary PAR captures from a disposable authorized fixture.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-44/D4-history-loss-pends-owner-action-and-fails-closed",
+  "source": [
+   "src/tests/case-judgements.ts:142",
+   "src/requirements/matrix.ts:7385",
+   "src/requirements/matrix.ts:9149"
+  ],
+  "coreLines": [
+   1593,
+   1817,
+   1820,
+   1823,
+   1825,
+   1826,
+   1828
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "7.17-1",
+   "7.23-11",
+   "7.23-16",
+   "7.23-20",
+   "7.23-22",
+   "7.23-23",
+   "7.23-24",
+   "7.23-29",
+   "7.23-5",
+   "AS-44"
+  ],
+  "section9Item": "Meets Lifecycle durability: records terminal events before acknowledging them, in a history that no restore or failover through a path its mechanism detects can make an enforcement point treat as current while it omits an acknowledged terminal event. Records the other events that section lists befor",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.open.loseHistory\", \"text\": \"No history loss, authoritative recovery, and enforcement probes.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-26/P2-package-sibling-remains-readable",
+  "source": [
+   "src/tests/case-judgements.ts:145",
+   "src/tests/case-judgements.ts:146",
+   "src/requirements/matrix.ts:13393"
+  ],
+  "coreLines": [
+   2542
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "10.8-4",
+   "AS-26"
+  ],
+  "section9Item": "Ends one grant among several that share a credential without revoking that credential or ending the other grants.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:issued-package-and-child-read\", \"text\": \"No package issuance and resource read observation.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-3/D1a-late-positive-introspection-cannot-authorize-records",
+  "source": [
+   "src/requirements/matrix.ts:9221",
+   "src/requirements/matrix.ts:13127"
+  ],
+  "coreLines": [
+   1819
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "10.2-3",
+   "7.23-8",
+   "RS-3"
+  ],
+  "section9Item": "In a separated deployment, resolves access tokens through authenticated RFC 7662 introspection, enforces only from that response, and makes no second AS lookup while handling the request. A co-located deployment may use a local equivalent. Caches positive results for no more than 60 seconds and neve",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:holdNextPositive\", \"text\": \"No interception of computed introspection responses on the actual RS read path.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-3/D1a-clock-rollback-keeps-original-cache-lifetime",
+  "source": [
+   "src/requirements/matrix.ts:9218"
+  ],
+  "coreLines": [
+   1819
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "7.23-8",
+   "RS-3"
+  ],
+  "section9Item": "In a separated deployment, resolves access tokens through authenticated RFC 7662 introspection, enforces only from that response, and makes no second AS lookup while handling the request. A co-located deployment may use a local equivalent. Caches positive results for no more than 60 seconds and neve",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:introspection-cache\", \"text\": \"The adapter declares introspection-cache absent (packages/server/src/pdpp/replica-authorization.ts:175: read authority has no positive cache; the co-located RS calls resolveToken directly).\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-44/D1a-refresh-cannot-revive-revoked-grant",
+  "source": [
+   "src/requirements/matrix.ts:9145",
+   "src/requirements/matrix.ts:9268"
+  ],
+  "coreLines": [
+   1817,
+   1820
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "7.23-10",
+   "7.23-5",
+   "AS-44"
+  ],
+  "section9Item": "Meets Lifecycle durability: records terminal events before acknowledging them, in a history that no restore or failover through a path its mechanism detects can make an enforcement point treat as current while it omits an acknowledged terminal event. Records the other events that section lists befor",
+  "vana": {
+   "outcome": "inconclusive",
+   "reason": "{\"code\": \"rerun\", \"text\": \"The refresh refusal or the introspection result was not a decoded decision.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-44/P4-revocation-completes-after-durable-request-crash",
+  "source": [
+   "src/tests/case-judgements.ts:157",
+   "src/tests/case-judgements.ts:158",
+   "src/tests/case-judgements.ts:159"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "10.8-10",
+   "10.8-9",
+   "AS-44"
+  ],
+  "section9Item": "Meets Lifecycle durability: records terminal events before acknowledging them, in a history that no restore or failover through a path its mechanism detects can make an enforcement point treat as current while it omits an acknowledged terminal event. Records the other events that section lists befor",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.open.crashAfterRetainingRevocation\", \"text\": \"No controlled process interruption after durable retention and restart.\"}"
+  }
+ }
+]

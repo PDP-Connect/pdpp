@@ -1,0 +1,167 @@
+[
+ {
+  "test": "legacy:AS-56/final-review-does-not-call-the-client-duty-technical-prevention",
+  "source": [
+   "src/requirements/matrix.ts:5646"
+  ],
+  "coreLines": [
+   1284
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "6.16-17",
+   "AS-56"
+  ],
+  "section9Item": "States during final owner review that ordinary access confers no independent-recipient disclosure authority. Distinguishes parties acting for the client. Does not claim that this duty technically prevents onward disclosure. Applies the closed processing-permission rules without substitution or fallb",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:disclosure-explanation-observation\", \"text\": \"Whether the review offers a linked explanation was not observed.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-45/final-review-shows-held-data-statements-with-and-without-retention",
+  "source": [
+   "src/requirements/matrix.ts:5667"
+  ],
+  "coreLines": [
+   2561
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.16-18",
+   "AS-45"
+  ],
+  "section9Item": "Shows in final owner review what happens to held data after the grant ends, as Recipient commitments and approval defines.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:live-passthrough\", \"text\": \"Final review with-retention: Wording needs human review: the display carries untested wording or another language.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-50/valid-url-hosted-client-identity-accepted",
+  "source": [
+   "src/tests/client-identity.ts:119",
+   "src/requirements/matrix.ts:2575",
+   "src/requirements/matrix.ts:2597"
+  ],
+  "coreLines": [
+   1025
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "6.1-2",
+   "6.1-4",
+   "AS-50"
+  ],
+  "section9Item": "Accepts a valid client ID metadata document as an identity without requiring preregistration. Keeps that identity-form acceptance distinct from authorization or admission denial under local policy, as Section 6 requires.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:offerUrlHostedClientIdentity\", \"text\": \"The adapter has no offerUrlHostedClientIdentity hook, so no client identity document can be presented to this AS and the unregistered-client interoperability obligation is unobservable.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-16/provider-native-source-id-mismatch-refused",
+  "source": [
+   "src/tests/declaration-trust.ts:112",
+   "src/requirements/matrix.ts:2395"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "5.10-2",
+   "AS-16"
+  ],
+  "section9Item": "Retains one exact SourceDeclaration snapshot through request validation, consent display, narrowing, issuance, and consent evidence. A later current declaration never substitutes for it.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:providerNativeResourceId\", \"text\": \"The adapter did not establish the accepted resource identifier for a provider-native positive control.\"}"
+  }
+ },
+ {
+  "test": "legacy:5.3-8/invalid-embedded-schema-refused",
+  "source": [
+   "src/requirements/matrix.ts:1879"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "5.3-8"
+  ],
+  "vana": {
+   "outcome": "fail",
+   "reason": "The target accepted the declaration with a localized JSON Schema title annotation."
+  }
+ },
+ {
+  "test": "legacy:AS-27/nonstring-consent-time-field-refused",
+  "source": [
+   "src/requirements/matrix.ts:2104"
+  ],
+  "coreLines": [
+   875
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.6-3",
+   "AS-27"
+  ],
+  "section9Item": "Rejects a declaration that names an ineligible `consent_time_field` or a non-boolean `consent_time_content_may_exceed`. Rejects a `time_range` with no bound, a bound whose type does not match the field's format, an invalid bound, or a `since` not before `until`; the OAuth/RAR binding returns `invali",
+  "vana": {
+   "outcome": "fail",
+   "reason": "The target accepted the declaration with an epoch integer carrying a date annotation."
+  }
+ },
+ {
+  "test": "legacy:RS-7/beginning-sync-returns-known-visible-records",
+  "source": [
+   "src/tests/query-surface.ts:1480",
+   "src/requirements/matrix.ts:761"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "4.4-17",
+   "RS-7"
+  ],
+  "section9Item": "Supports incremental sync via `changes_since` on every stream, starting from `beginning`, with tombstone entries and HTTP 410 with error code `cursor_expired` on cursor expiry. Returns every record not visible at h0 and visible at h1, and omits a record visible at both horizons whose projection did ",
+  "vana": {
+   "outcome": "fail",
+   "reason": "Stream \"top_artists\": Following next_cursor within a changes_since session returned 400."
+  }
+ },
+ {
+  "test": "legacy:RS-7/tombstone-envelope-survives-sparse-fields",
+  "source": [
+   "src/tests/query-surface.ts:1927",
+   "src/tests/case-judgements.ts:57",
+   "src/requirements/matrix.ts:561"
+  ],
+  "coreLines": [
+   313,
+   2345
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "4.4-4",
+   "8.14-1",
+   "8.14-2",
+   "RS-7"
+  ],
+  "section9Item": "Supports incremental sync via `changes_since` on every stream, starting from `beginning`, with tombstone entries and HTTP 410 with error code `cursor_expired` on cursor expiry. Returns every record not visible at h0 and visible at h1, and omits a record visible at both horizons whose projection did ",
+  "vana": {
+   "outcome": "error",
+   "reason": ""
+  }
+ }
+]

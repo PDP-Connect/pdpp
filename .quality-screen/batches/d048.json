@@ -1,0 +1,222 @@
+[
+ {
+  "test": "family:RS-11a/version-selection-and-rejection",
+  "source": [
+   "src/tests/resource-family-access.ts:1157",
+   "src/tests/case-judgements.ts:314",
+   "src/tests/case-judgements.ts:432"
+  ],
+  "coreLines": [
+   2047,
+   2417,
+   2442,
+   2482,
+   2484,
+   2486,
+   2492,
+   2498,
+   2590
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.17-10",
+   "8.17-11",
+   "8.17-12",
+   "8.17-13",
+   "8.17-18",
+   "8.L2047a",
+   "8.L2417a",
+   "8.L2417b",
+   "8.L2417c",
+   "8.L2442e",
+   "8.L2482a",
+   "8.L2482c",
+   "8.L2482e",
+   "8.L2484c",
+   "8.L2498c",
+   "RS-11a"
+  ],
+  "vana": {
+   "outcome": "error",
+   "reason": "pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; error: Observation of 8.L2498c: a comparison of the whole HTTP contract served under PDPP-Version 0.1 with Core 0.1; the alias probes show only that other identifiers do not select 0.1; pass: ; pass: ; pass: ; pass: ; pass: ; no"
+  }
+ },
+ {
+  "test": "family:RS-33a/list-order-follows-the-frozen-sort-field",
+  "source": [
+   "src/tests/resource-family-client-order.ts:21"
+  ],
+  "coreLines": [
+   1401,
+   2220,
+   2245,
+   2612
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "7-1401-5",
+   "8.L2220a",
+   "8.L2245b",
+   "8.L2245c",
+   "8.L2245d",
+   "8.L2245h",
+   "RS-33a",
+   "RS-33b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal.; not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this re"
+  }
+ },
+ {
+  "test": "family:RS-13/owner-reads-records-without-a-grant",
+  "source": [
+   "src/tests/case-judgements.ts:349"
+  ],
+  "coreLines": [
+   2030,
+   2592
+  ],
+  "levels": [
+   "should"
+  ],
+  "clauses": [
+   "8.L2030b",
+   "RS-13"
+  ],
+  "section9Item": "SHOULD support owner-authenticated access to the `/v1/streams/{stream}/records` query endpoints without a client grant, allowing the data subject to export their own data directly (self-export).",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Independently arranged records authorized for the tested owner bearer; not-run: Independently arranged records authorized for the tested owner bearer"
+  }
+ },
+ {
+  "test": "family:RS-12b/subject-id-never-reaches-a-client",
+  "source": [
+   "src/tests/resource-family-blobs.ts:500"
+  ],
+  "coreLines": [
+   2591
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-12b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The independently configured private subject identifier"
+  }
+ },
+ {
+  "test": "family:4.6-5b/record-keys-used-exactly-as-stored",
+  "source": [
+   "src/requirements/matrix.ts:853"
+  ],
+  "coreLines": [
+   402
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "4.6-5b"
+  ],
+  "vana": {
+   "outcome": "pass",
+   "reason": "pass: "
+  }
+ },
+ {
+  "test": "family:8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals",
+  "source": [
+   "src/tests/case-judgements.ts:350"
+  ],
+  "coreLines": [
+   1997
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "8.3-2b",
+   "8.L1997b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The independently configured private subject identifier; not-run: The independently configured private subject identifier"
+  }
+ },
+ {
+  "test": "family:8.10-1/freshness-lists-each-authorized-instance-once",
+  "source": [
+   "src/tests/resource-family-freshness.ts:30",
+   "src/tests/target-inputs.ts:121",
+   "src/tests/target-inputs.ts:171"
+  ],
+  "coreLines": [
+   2175,
+   2179,
+   2183,
+   2184,
+   2185,
+   2187,
+   2193
+  ],
+  "levels": [
+   "may",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.10-1",
+   "8.10-10",
+   "8.10-8",
+   "8.L2179a",
+   "8.L2179b",
+   "8.L2179c",
+   "8.L2179d",
+   "8.L2183a",
+   "8.L2184a",
+   "8.L2185a",
+   "8.L2193a"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal.; not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this re"
+  }
+ },
+ {
+  "test": "family:8.L2006c/rs-resolves-each-request-with-one-authenticated-introspection",
+  "source": [
+   "src/tests/resource-family-introspection.ts:218",
+   "src/tests/case-judgements.ts:461"
+  ],
+  "coreLines": [
+   1957,
+   1991,
+   2006
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.3-1",
+   "8.L1957a",
+   "8.L2006c"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The resource server's lookups of the introspection route, which its routes do not expose; not-run: The resource server's lookups of the introspection route, which its routes do not expose; not-run: The resource server's lookups of the introspection route, which its routes do not expose"
+  }
+ }
+]

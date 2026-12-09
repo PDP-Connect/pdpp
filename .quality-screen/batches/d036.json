@@ -1,0 +1,194 @@
+[
+ {
+  "test": "legacy:AS-37/processing-issuance",
+  "source": [
+   "src/requirements/matrix.ts:6779",
+   "src/requirements/matrix.ts:6792",
+   "src/requirements/matrix.ts:6805"
+  ],
+  "coreLines": [
+   1492,
+   1493,
+   1495
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "7.18-19",
+   "7.9-1",
+   "7.9-2",
+   "7.9-3",
+   "7.9-4",
+   "AS-37"
+  ],
+  "section9Item": "When it supports a processing permission, keeps read access and processing authority distinct as Read access and processing authority defines. Issues no further processing authority after grant revocation or grant expiry. When the grant has `expires_at`, issues no processing authority that outlasts ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:processing-profiles\", \"text\": \"No sourced profile inventory to compare with independently registered permissions.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-2/lookup-under-independent-stream-grants",
+  "source": [
+   "src/tests/cross-stream-lookup.ts:70",
+   "src/requirements/matrix.ts:1614",
+   "src/requirements/matrix.ts:6835"
+  ],
+  "coreLines": [
+   589,
+   1508
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "4.11-1",
+   "7.10-1",
+   "8.1-5",
+   "8.16-9",
+   "RS-2"
+  ],
+  "section9Item": "Enforces grant constraints on every client request: stream membership, explicit instance handles, frozen `time_constraint`, `fields` allowlist, `required_fields`, frozen `sort_field`, and `resources` filter. Authorizes each disclosure under one grant and never combines the constraints of different g",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:seed\", \"text\": \"Requires a populated two-stream independent lookup fixture.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-30/missing-frozen-field-remains-absent-and-stored-null-remains-null",
+  "source": [
+   "src/tests/record-wire.ts:189",
+   "src/requirements/matrix.ts:1359"
+  ],
+  "coreLines": [
+   451
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "4.7-21",
+   "RS-30"
+  ],
+  "section9Item": "Validates each StreamGrant's explicit `required_fields` and its containment in `fields` before disclosure. Rejects missing or malformed context with 403 `grant_invalid`. Applies the frozen floor to every client record-data projection and its evidence without declaration lookup. Preserves tombstone s",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:required-optional-field-contrast\", \"text\": \"The fixture did not distinguish an unavailable frozen-required field from a granted optional field with stored null.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-23/client-resource-ref-resolves-or-redacts-in-place",
+  "source": [
+   "src/tests/record-wire.ts:253",
+   "src/requirements/matrix.ts:1614"
+  ],
+  "coreLines": [
+   589
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "4.11-1",
+   "RS-23"
+  ],
+  "section9Item": "Puts `instance_id` on every record and tombstone it serves: the grant's handle for a client token, and the owner's handle for an owner token. Serves each `resource_ref` in the resolved or redacted form according to the token-kind, source, and sync-horizon rules in Section 4. In the next session, ret",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:seed\", \"text\": \"Requires resourceReferenceFixture with a same-source reference and both allowed and restricted grants.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-23/owner-scope-controls-target-resolution-without-client-grant",
+  "source": [
+   "src/tests/record-disclosure.ts:13",
+   "src/requirements/matrix.ts:1634"
+  ],
+  "coreLines": [
+   589
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "4.11-2",
+   "RS-23"
+  ],
+  "section9Item": "Puts `instance_id` on every record and tombstone it serves: the grant's handle for a client token, and the owner's handle for an owner token. Serves each `resource_ref` in the resolved or redacted form according to the token-kind, source, and sync-horizon rules in Section 4. In the next session, ret",
+  "vana": {
+   "outcome": "fail",
+   "reason": "The referring record did not preserve its id and show the corresponding resolved or redacted reference."
+  }
+ },
+ {
+  "test": "legacy:RS-26/refuses-projection-whose-meaning-needs-withheld-unit",
+  "source": [
+   "src/tests/record-disclosure.ts:82",
+   "src/tests/case-judgements.ts:121",
+   "src/requirements/matrix.ts:444"
+  ],
+  "coreLines": [
+   288
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "4.3-7",
+   "4.3-8",
+   "RS-26"
+  ],
+  "section9Item": "Builds disclosed `data` only from the top-level members the grant and the request-time field selection permit, with no nulls or fabricated values for withheld members. Refuses a read it cannot serve that way with 403 `disclosure_unavailable`.",
+  "vana": {
+   "outcome": "fail",
+   "reason": "The narrowed grant did not refuse the whole read before stripping or exposing the withheld unit."
+  }
+ },
+ {
+  "test": "legacy:4.3-6/declined-envelope-omits-optional-stream-or-blocks-required-stream",
+  "source": [
+   "src/tests/record-disclosure.ts:175",
+   "src/requirements/matrix.ts:425"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "4.3-6"
+  ],
+  "vana": {
+   "outcome": "fail",
+   "reason": "The optional envelope refusal did not issue the control stream alone."
+  }
+ },
+ {
+  "test": "legacy:RS-28/evidence-disclosure-is-stable-across-hidden-only-change",
+  "source": [
+   "src/tests/record-disclosure.ts:223",
+   "src/requirements/matrix.ts:1437",
+   "src/requirements/matrix.ts:1457"
+  ],
+  "coreLines": [
+   455,
+   457
+  ],
+  "levels": [
+   "may",
+   "must-not"
+  ],
+  "clauses": [
+   "4.7-25",
+   "4.7-26",
+   "4.7-27",
+   "RS-28"
+  ],
+  "section9Item": "Delivers an `evidence` item only when it implements the item's type, the proof is valid over the served values and authenticates the attester, the item's record binding verifies for the caller, and the item does not widen the disclosure. Decides per record whether to deliver an item only when that d",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:evidence-profiles\", \"text\": \"Requires an evidence-emitting fixture with independent, projection-excluded markers.\"}"
+  }
+ }
+]

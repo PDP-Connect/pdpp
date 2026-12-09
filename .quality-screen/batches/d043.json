@@ -1,0 +1,185 @@
+[
+ {
+  "test": "legacy:RS-25/record-list-freshness-entries-carry-no-staleness-verdict",
+  "source": [
+   "src/tests/multi-instance.ts:345",
+   "src/requirements/matrix.ts:11203"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-applicable",
+   "reason": "The record list attaches no freshness. Core makes freshness optional, so there is no entry to inspect."
+  }
+ },
+ {
+  "test": "legacy:RS-23/single-record-needs-explicit-instance-for-fan-in",
+  "source": [
+   "src/tests/multi-instance.ts:477",
+   "src/requirements/matrix.ts:11832",
+   "src/requirements/matrix.ts:11855"
+  ],
+  "coreLines": [
+   2336
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.13-2",
+   "8.13-3",
+   "RS-23"
+  ],
+  "section9Item": "Puts `instance_id` on every record and tombstone it serves: the grant's handle for a client token, and the owner's handle for an owner token. Serves each `resource_ref` in the resolved or redacted form according to the token-kind, source, and sync-horizon rules in Section 4. In the next session, ret",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:owner-review-acceptance-evidence\", \"text\": \"The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
+  "source": [
+   "src/tests/multi-instance.ts:540",
+   "src/requirements/matrix.ts:11833",
+   "src/requirements/matrix.ts:11856"
+  ],
+  "coreLines": [
+   2336
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.13-2",
+   "8.13-3",
+   "8.14-2",
+   "RS-23"
+  ],
+  "section9Item": "Puts `instance_id` on every record and tombstone it serves: the grant's handle for a client token, and the owner's handle for an owner token. Serves each `resource_ref` in the resolved or redacted form according to the token-kind, source, and sync-horizon rules in Section 4. In the next session, ret",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:owner-review-acceptance-evidence\", \"text\": \"The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-1/list-page-size-bounded-by-limit-across-instances",
+  "source": [
+   "src/tests/multi-instance.ts:673",
+   "src/requirements/matrix.ts:11599"
+  ],
+  "coreLines": [
+   2579
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.12-22",
+   "RS-1"
+  ],
+  "section9Item": "Implements the query endpoints defined in Section 8: list streams, get stream metadata, list records, get a single record, get a blob, delete a record (owner-authenticated).",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:owner-review-acceptance-evidence\", \"text\": \"The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-33/list-sort-order-across-instances",
+  "source": [
+   "src/tests/multi-instance.ts:724",
+   "src/requirements/matrix.ts:11567",
+   "src/requirements/matrix.ts:11748"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.12-20",
+   "8.12-31",
+   "RS-33"
+  ],
+  "section9Item": "For a client list read whose grant omits the declared date `cursor_field`, uses descending `(instance_id, canonical key)` order by default, even when date order differs. When the grant includes the field, it uses the frozen `sort_field`.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:owner-review-acceptance-evidence\", \"text\": \"The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-33/list-orders-exact-instants",
+  "source": [
+   "src/tests/multi-instance.ts:773",
+   "src/requirements/matrix.ts:11567",
+   "src/requirements/matrix.ts:11748"
+  ],
+  "coreLines": [
+   2245
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.12-20",
+   "8.12-31",
+   "8.12-32",
+   "RS-33"
+  ],
+  "section9Item": "For a client list read whose grant omits the declared date `cursor_field`, uses descending `(instance_id, canonical key)` order by default, even when date order differs. When the grant includes the field, it uses the frozen `sort_field`.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:owner-review-acceptance-evidence\", \"text\": \"The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-1/list-has-more-carries-next-cursor-across-instances",
+  "source": [
+   "src/tests/multi-instance.ts:146",
+   "src/tests/multi-instance.ts:829",
+   "src/requirements/matrix.ts:11617"
+  ],
+  "coreLines": [
+   2579
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.12-23",
+   "RS-1"
+  ],
+  "section9Item": "Implements the query endpoints defined in Section 8: list streams, get stream metadata, list records, get a single record, get a blob, delete a record (owner-authenticated).",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:owner-review-acceptance-evidence\", \"text\": \"The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+  "source": [
+   "src/tests/query-surface.ts:2224",
+   "src/tests/case-judgements.ts:71",
+   "src/requirements/matrix.ts:1396"
+  ],
+  "coreLines": [
+   453,
+   2413
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "4.7-23",
+   "8.12-15",
+   "8.16-8",
+   "RS-21"
+  ],
+  "section9Item": "Binds each page cursor and `changes_since` token to its grant, or owner subject and scope, and to its query context, and rejects a mismatch as `invalid_cursor`. Orders a `changes_since` session by `instance_id` and then canonical key string, does not serve a record deleted after the session's first ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:disposable-context-inputs\", \"text\": \"Client changes_since token walk observed no changed context. Requires a fixture for: a disposable fixture inventory naming every row a later read returns (a later read was outside the caller's inventory).\"}"
+  }
+ }
+]

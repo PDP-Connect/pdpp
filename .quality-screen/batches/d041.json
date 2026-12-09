@@ -1,0 +1,200 @@
+[
+ {
+  "test": "legacy:AS-32/package-refresh-preserves-distinct-immutable-grants",
+  "source": [
+   "src/requirements/matrix.ts:6173",
+   "src/requirements/matrix.ts:6198",
+   "src/requirements/matrix.ts:6223"
+  ],
+  "coreLines": [
+   1415,
+   1417,
+   1421,
+   1423,
+   2548
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.3-1",
+   "7.3-10",
+   "7.3-12",
+   "7.3-2",
+   "7.3-3",
+   "7.3-4",
+   "7.3-9",
+   "AS-32"
+  ],
+  "section9Item": "Returns one `{ type, grant }` element per covered grant in every token response that issues a client access token, including refresh responses, as Client-visible authorization result defines. Returns the same element shape in introspection.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:raw-package-exchange\", \"text\": \"No raw token result from a supported package exchange.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-29/separated-grants-preserve-pairwise-and-cross-source-instance-scope",
+  "source": [
+   "src/requirements/matrix.ts:6476",
+   "src/requirements/matrix.ts:6496",
+   "src/requirements/matrix.ts:10308"
+  ],
+  "coreLines": [
+   1429,
+   2004
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "7.4-1",
+   "7.4-2",
+   "8.3-4",
+   "8.3-6",
+   "AS-29"
+  ],
+  "section9Item": "Gives each client pairwise identifiers: `subject.id`, `grantors[].id`, instance handles, and any ID Token `sub` differ between clients for the same subject, grantor, or instance. They stay the same for one client, are never reassigned, and cannot be reversed by a client. Sets ID Token `sub` to the a",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:local-equivalent-capture\", \"text\": \"A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-53/minimum-validates-field-members-and-ceiling",
+  "source": [
+   "src/tests/case-judgements.ts:48",
+   "src/requirements/matrix.ts:4882",
+   "src/requirements/matrix.ts:5046"
+  ],
+  "coreLines": [
+   1248,
+   1258,
+   1270
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "6.14-1",
+   "6.15-1",
+   "6.15-16",
+   "6.15-2",
+   "6.15-3",
+   "AS-53"
+  ],
+  "section9Item": "Keeps optional ineligible streams unapproved. Refuses required ineligible streams and unmet required authorization minima with `access_denied`. Preserves `invalid_authorization_details` for malformed or unsupported details and any error defined for a specific authorization-details type.",
+  "vana": {
+   "outcome": "inconclusive",
+   "reason": "{\"code\": \"rerun\", \"text\": \"Authenticated owner review or a terminal refusal for an undeclared minimum field: HTTP 201 did not establish either. Authenticated owner review or a terminal refusal for a declared minimum field outside the request ceiling: HTTP 201 did not establish either.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-53/declining-all-optional-streams-denies",
+  "source": [
+   "src/requirements/matrix.ts:3709",
+   "src/requirements/matrix.ts:4947",
+   "src/requirements/matrix.ts:4974"
+  ],
+  "coreLines": [
+   1183,
+   1250,
+   1252
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "6.11-2",
+   "6.14-4",
+   "6.14-6",
+   "AS-53"
+  ],
+  "section9Item": "Keeps optional ineligible streams unapproved. Refuses required ineligible streams and unmet required authorization minima with `access_denied`. Preserves `invalid_authorization_details` for malformed or unsupported details and any error defined for a specific authorization-details type.",
+  "vana": {
+   "outcome": "fail",
+   "reason": "Declining all streams did not end in access_denied."
+  }
+ },
+ {
+  "test": "legacy:AS-23/unauthorized-grantor-sees-no-subject-information-and-cannot-approve",
+  "source": [
+   "src/requirements/matrix.ts:6590"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "7.5-1",
+   "AS-23"
+  ],
+  "section9Item": "Issues a grant with `grantors` only after each listed representative approves the same immutable final review revision. Authenticates each representative and, before showing any subject-specific information or accepting approval, verifies their authority under Representative approval. Binds each ide",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:selectionFixture.representativeRefusal\", \"text\": \"Requires an authenticated grantor outside the authority policy.\"}"
+  }
+ },
+ {
+  "test": "legacy:7.2-13/earlier-step-declaration-text-is-retained-or-bound-on-final-review",
+  "source": [
+   "src/requirements/matrix.ts:6051"
+  ],
+  "coreLines": [
+   1411
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.2-13"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:owner-decision.page\", \"text\": \"An owner decision the page carried to the app (the page stopped on its own error (invalid_request) with no way back to the app: Request could not be completed Start the request again from the app.)\"}"
+  }
+ },
+ {
+  "test": "legacy:7.4-5/later-grant-keeps-the-subject-identifier-after-the-election-changes",
+  "source": [
+   "src/requirements/matrix.ts:6548"
+  ],
+  "coreLines": [
+   1433
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "7.4-5"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:selectionFixture.identifierElection\", \"text\": \"Requires the disposable OAuth/RAR selectionFixture with this observation hook.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-45/final-review-distinguishes-processors-from-independent-recipients",
+  "source": [
+   "src/requirements/matrix.ts:5626"
+  ],
+  "coreLines": [
+   1284,
+   2561
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.16-16",
+   "AS-45"
+  ],
+  "section9Item": "Shows in final owner review what happens to held data after the grant ends, as Recipient commitments and approval defines.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:live-passthrough\", \"text\": \"Final review: Wording needs human review: the display carries untested wording or another language.\"}"
+  }
+ }
+]

@@ -1,0 +1,192 @@
+[
+ {
+  "test": "family:8.L1957b/rs-cached-introspection-ages-out",
+  "source": [
+   "src/tests/case-judgements.ts:463"
+  ],
+  "coreLines": [
+   1957,
+   2018,
+   2581,
+   2732
+  ],
+  "levels": [
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L1957b",
+   "8.L2018a",
+   "RS-3c",
+   "S10-token-security-4"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A cooperating authorization server control for an introspection answer this server gives only for a token it holds; not-run: A cooperating authorization server control for an introspection answer this server gives only for a token it holds; not-run: A cooperating authorization server contro"
+  }
+ },
+ {
+  "test": "family:8.1-4/rs-enforces-activity-and-kind-from-the-answer",
+  "source": [
+   "src/tests/case-judgements.ts:465"
+  ],
+  "coreLines": [
+   1959,
+   1961,
+   1971,
+   2016
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.1-4",
+   "8.3-19",
+   "8.L1959a",
+   "8.L1961a",
+   "8.L2016e"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The resource server's lookups of the introspection route, which its routes do not expose; not-run: The resource server's lookups of the introspection route, which its routes do not expose; not-run: The resource server's lookups of the introspection route, which its routes do not expose; not"
+  }
+ },
+ {
+  "test": "family:8.L2006b/rs-enforces-the-grant-context-from-the-answer",
+  "source": [
+   "src/tests/case-judgements.ts:467"
+  ],
+  "coreLines": [
+   2002,
+   2004,
+   2006,
+   2010,
+   2012,
+   2014,
+   2426,
+   2609
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.3-12",
+   "8.3-13",
+   "8.3-14",
+   "8.3-15",
+   "8.3-17b",
+   "8.3-7",
+   "8.L2002d",
+   "8.L2006b",
+   "8.L2014b",
+   "8.L2426a",
+   "RS-30a",
+   "RS-30b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The resource server's lookups of the introspection route, which its routes do not expose; not-run: The resource server's lookups of the introspection route, which its routes do not expose; not-run: The resource server's lookups of the introspection route, which its routes do not expose; not"
+  }
+ },
+ {
+  "test": "family:8.L2362a/owner-blob-follows-referencing-record-scope",
+  "source": [
+   "src/tests/resource-family-owner-blob-scope.ts:20"
+  ],
+  "coreLines": [
+   2362
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "8.L2362a"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The target supplies no independently bound owner blob scope and one-dimension controls."
+  }
+ },
+ {
+  "test": "family:8.L2235a/owner-filter-shapes",
+  "source": [
+   "src/tests/resource-family-owner-query.ts:864"
+  ],
+  "coreLines": [
+   2235,
+   2257
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2235a",
+   "8.L2257a"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A positive control for the matching exact scalar filter; not-run: A positive control for the matching exact scalar filter"
+  }
+ },
+ {
+  "test": "family:8.L2236a/owner-current-read-context",
+  "source": [
+   "src/tests/resource-family-owner-query.ts:868"
+  ],
+  "coreLines": [
+   2236
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2236a",
+   "8.L2236b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Disposable fixture with independently arranged owner query controls; pass: "
+  }
+ },
+ {
+  "test": "family:8.L2241a/owner-declared-range",
+  "source": [
+   "src/tests/resource-family-owner-query.ts:873"
+  ],
+  "coreLines": [
+   2241
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2241a"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A positive control for a declared inclusive lower range"
+  }
+ },
+ {
+  "test": "family:8.L2243a/owner-relationship-capabilities",
+  "source": [
+   "src/tests/resource-family-owner-query.ts:878"
+  ],
+  "coreLines": [
+   2243
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2243a"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Disposable fixture with independently arranged owner query controls"
+  }
+ }
+]

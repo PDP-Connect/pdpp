@@ -1,0 +1,176 @@
+[
+ {
+  "test": "family:8.L2415a/owner-expand-error-response",
+  "source": [
+   "src/tests/resource-family-owner-query.ts:879"
+  ],
+  "coreLines": [
+   2415
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2415a"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: An advertised expansion to exercise as a positive control"
+  }
+ },
+ {
+  "test": "family:8.L2243b/owner-expansion-cardinality",
+  "source": [
+   "src/tests/resource-family-owner-query.ts:880"
+  ],
+  "coreLines": [
+   2243
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2243b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Disposable fixture with independently arranged owner query controls"
+  }
+ },
+ {
+  "test": "family:8.L2251c/owner-sync-projection",
+  "source": [
+   "src/tests/resource-family-owner-query.ts:788"
+  ],
+  "coreLines": [
+   2251
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2251c"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A positive control for the current owner projection by itself"
+  }
+ },
+ {
+  "test": "family:8.L2259b/owner-expansion-declaration",
+  "source": [
+   "src/tests/resource-family-owner-query.ts:885"
+  ],
+  "coreLines": [
+   2259
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2259b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Disposable fixture with independently arranged owner query controls"
+  }
+ },
+ {
+  "test": "family:4.6-9b/producer-rejects-mismatched-record-identity",
+  "source": [
+   "src/tests/resource-family-producer.ts:99"
+  ],
+  "coreLines": [
+   404
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "4.6-9b"
+  ],
+  "vana": {
+   "outcome": "pass",
+   "reason": "pass: "
+  }
+ },
+ {
+  "test": "family:4.7-8a/pinned-profile-evidence-production-and-verification",
+  "source": [
+   "src/tests/resource-family-evidence-profile.ts:467"
+  ],
+  "coreLines": [
+   443,
+   461,
+   462,
+   463,
+   464,
+   466,
+   2607
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "4.7-28.1",
+   "4.7-28.2a",
+   "4.7-28.2b",
+   "4.7-28.3",
+   "4.7-28.4",
+   "4.7-29a",
+   "4.7-8a",
+   "4.7-8b",
+   "RS-28a",
+   "RS-28b",
+   "RS-28c",
+   "RS-28d",
+   "RS-28e"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: An independently observed evidence-type inventory or a positive item that exercises this Core condition.; not-run: An independently observed evidence-type inventory or a positive item that exercises this Core condition.; not-run: An independently prepared evidence item and positive verifica"
+  }
+ },
+ {
+  "test": "family:8.L1959c/separated-client-frozen-read-scope",
+  "source": [
+   "src/tests/resource-family-authenticated-scope.ts:564"
+  ],
+  "coreLines": [
+   1959
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L1959c"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  }
+ },
+ {
+  "test": "family:4.6-4/primary-key-required-fields",
+  "source": [
+   "src/requirements/matrix.ts:827",
+   "src/source/declaration-evidence.ts:8",
+   "src/source/family.ts:25"
+  ],
+  "coreLines": [
+   402
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "4.6-4"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ }
+]

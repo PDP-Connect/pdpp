@@ -1,0 +1,198 @@
+[
+ {
+  "test": "legacy:AS-39/D2b-observed-dpop-proof-binding-refusals",
+  "source": [
+   "src/requirements/matrix.ts:8552",
+   "src/requirements/matrix.ts:8695"
+  ],
+  "coreLines": [
+   1713,
+   1715,
+   2555
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.21-14",
+   "7.21-8",
+   "AS-39"
+  ],
+  "section9Item": "Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endpoint`, as Grant lifecycle operation defines. For queries, accepts any token it issued to the client that covers the grant, whether active, expired, superseded, or revoked. Requires current client authentication for write",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.open.wireTrace\", \"text\": \"No passive record reader for lifecycle requests, decisions and credential records.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-39/D2b-observed-dpop-proof-checks-and-jti-replay",
+  "source": [
+   "src/requirements/matrix.ts:8695"
+  ],
+  "coreLines": [
+   1715,
+   2555
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.21-14",
+   "AS-39"
+  ],
+  "section9Item": "Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endpoint`, as Grant lifecycle operation defines. For queries, accepts any token it issued to the client that covers the grant, whether active, expired, superseded, or revoked. Requires current client authentication for write",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.open.wireTrace\", \"text\": \"No passive record reader for lifecycle requests, decisions and credential records.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-39/D2b-observed-assertion-audience-jti-and-replay",
+  "source": [
+   "src/requirements/matrix.ts:8624",
+   "src/requirements/matrix.ts:8644"
+  ],
+  "coreLines": [
+   1715,
+   2555
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.21-10",
+   "7.21-11",
+   "AS-39"
+  ],
+  "section9Item": "Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endpoint`, as Grant lifecycle operation defines. For queries, accepts any token it issued to the client that covers the grant, whether active, expired, superseded, or revoked. Requires current client authentication for write",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.open.wireTrace\", \"text\": \"No passive record reader for lifecycle requests, decisions and credential records.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-39/D2d-observed-malformed-requests-are-rejected-with-invalid-request",
+  "source": [
+   "src/requirements/matrix.ts:8489"
+  ],
+  "coreLines": [
+   1709,
+   2555
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.21-5",
+   "AS-39"
+  ],
+  "section9Item": "Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endpoint`, as Grant lifecycle operation defines. For queries, accepts any token it issued to the client that covers the grant, whether active, expired, superseded, or revoked. Requires current client authentication for write",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.open.wireTrace\", \"text\": \"No passive record reader for lifecycle requests, decisions and credential records.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-39/D2c-observed-disabled-never-presented-token-is-refused",
+  "source": [
+   "src/requirements/matrix.ts:8714"
+  ],
+  "coreLines": [
+   1716,
+   2555
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.21-15",
+   "AS-39"
+  ],
+  "section9Item": "Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endpoint`, as Grant lifecycle operation defines. For queries, accepts any token it issued to the client that covers the grant, whether active, expired, superseded, or revoked. Requires current client authentication for write",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.open.wireTrace\", \"text\": \"No passive record reader for lifecycle requests, decisions and credential records.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-47/D3b-observed-recovery-grants-lifecycle-access-only",
+  "source": [
+   "src/requirements/matrix.ts:8765"
+  ],
+  "coreLines": [
+   1717,
+   2563
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.21-18",
+   "AS-47"
+  ],
+  "section9Item": "Supports lifecycle recovery, and gives a recovery token no read access and no refresh token.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.open.wireTrace\", \"text\": \"No passive record reader for lifecycle requests, decisions and credential records.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-4/approval-grant-freezes-expanded-wildcard-fields",
+  "source": [
+   "src/tests/grant-integrity.ts:273"
+  ],
+  "coreLines": [
+   2517
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-4"
+  ],
+  "section9Item": "Expands wildcards and selection presets into explicit stream names, fields, per-stream instance handles, resources, and frozen time constraints before issuing the grant.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:approval-artifact\", \"text\": \"No independently captured approval artifact identifies the issued grant.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-32/package-token-result-contains-distinct-immutable-grants",
+  "source": [
+   "src/requirements/matrix.ts:6172",
+   "src/requirements/matrix.ts:6197",
+   "src/requirements/matrix.ts:6222"
+  ],
+  "coreLines": [
+   1415,
+   1417,
+   1421,
+   2548
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.3-1",
+   "7.3-10",
+   "7.3-2",
+   "7.3-3",
+   "7.3-4",
+   "7.3-9",
+   "AS-32"
+  ],
+  "section9Item": "Returns one `{ type, grant }` element per covered grant in every token response that issues a client access token, including refresh responses, as Client-visible authorization result defines. Returns the same element shape in introspection.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:raw-package-exchange\", \"text\": \"No raw token result from a supported package exchange.\"}"
+  }
+ }
+]

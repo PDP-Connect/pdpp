@@ -1,0 +1,183 @@
+[
+ {
+  "test": "legacy:4.7-3/proof-covers-refs",
+  "source": [
+   "src/tests/evidence-binding.ts:338",
+   "src/requirements/matrix.ts:1049",
+   "src/requirements/matrix.ts:1508"
+  ],
+  "coreLines": [
+   424,
+   459
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "4.7-28",
+   "4.7-3"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:evidenceBindingFixture\", \"text\": \"Requires evidenceBindingFixture: a served record with composed evidence of one pinned profile revision, the profile's defining document and its independent offline verifier.\"}"
+  }
+ },
+ {
+  "test": "legacy:4.7-8/mapping-proof-authenticates-referenced-item-and-identifier",
+  "source": [
+   "src/tests/evidence-binding.ts:364",
+   "src/requirements/matrix.ts:1116",
+   "src/requirements/matrix.ts:1509"
+  ],
+  "coreLines": [
+   459
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "4.7-28",
+   "4.7-8"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:evidenceBindingFixture\", \"text\": \"Requires evidenceBindingFixture: a served record with composed evidence of one pinned profile revision, the profile's defining document and its independent offline verifier.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+  "source": [
+   "src/tests/record-context.ts:1024",
+   "src/tests/case-judgements.ts:70",
+   "src/requirements/matrix.ts:1395"
+  ],
+  "coreLines": [
+   453,
+   2413
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "4.7-23",
+   "8.12-12",
+   "8.12-23",
+   "8.16-8",
+   "RS-21"
+  ],
+  "section9Item": "Binds each page cursor and `changes_since` token to its grant, or owner subject and scope, and to its query context, and rejects a mismatch as `invalid_cursor`. Orders a `changes_since` session by `instance_id` and then canonical key string, does not serve a record deleted after the session's first ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:disposable-context-inputs\", \"text\": \"Client page cursor walk observed no changed context. Requires a fixture for: a disposable fixture inventory naming every row a later read returns (a later read was outside the caller's inventory).\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+  "source": [
+   "src/tests/record-context.ts:1031",
+   "src/requirements/matrix.ts:11427",
+   "src/requirements/matrix.ts:11620"
+  ],
+  "coreLines": [
+   2413
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.12-12",
+   "8.12-23",
+   "8.16-8",
+   "RS-21"
+  ],
+  "section9Item": "Binds each page cursor and `changes_since` token to its grant, or owner subject and scope, and to its query context, and rejects a mismatch as `invalid_cursor`. Orders a `changes_since` session by `instance_id` and then canonical key string, does not serve a record deleted after the session's first ",
+  "vana": {
+   "outcome": "inconclusive",
+   "reason": "{\"code\": \"rerun\", \"text\": \"Owner page cursor walk observed the owner fields selection id; the opposite order. Not observed: an added changes_since=beginning (following its own cursor did not return the next fixture record); another stream under the same owner scope (no second fully disposable stream"
+  }
+ },
+ {
+  "test": "legacy:RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+  "source": [
+   "src/tests/record-context.ts:1039",
+   "src/requirements/matrix.ts:11485",
+   "src/requirements/matrix.ts:12326"
+  ],
+  "coreLines": [
+   2413
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.12-15",
+   "8.16-8",
+   "RS-21"
+  ],
+  "section9Item": "Binds each page cursor and `changes_since` token to its grant, or owner subject and scope, and to its query context, and rejects a mismatch as `invalid_cursor`. Orders a `changes_since` session by `instance_id` and then canonical key string, does not serve a record deleted after the session's first ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:disposable-context-inputs\", \"text\": \"Owner changes_since token walk observed the owner fields selection id; the opposite order. Requires a fixture for: another stream under the same owner scope (no second fully disposable stream); an owner view (the adapter's retained declaration p"
+  }
+ },
+ {
+  "test": "legacy:RS-31/mixed-fieldset-refuses-the-whole-read",
+  "source": [
+   "src/tests/field-refusal.ts:185",
+   "src/requirements/matrix.ts:1249",
+   "src/requirements/matrix.ts:1270"
+  ],
+  "coreLines": [
+   449
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "4.7-15",
+   "4.7-16",
+   "4.7-17",
+   "8.12-4",
+   "RS-31"
+  ],
+  "section9Item": "For a client request whose explicit `fields` contains both granted and ungranted names, returns 403 `field_not_granted` and no records. The error names only the ungranted names.",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:8.12-29/owner-list-uses-current-cursor-field",
+  "source": [
+   "src/tests/operator-http.ts:117",
+   "src/requirements/matrix.ts:11706"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.12-29"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:seeded-streams\", \"text\": \"Requires independent seed, declaration change, owner scope and historical grant evidence for the sort fixture.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-25/freshness-covers-instances-absent-from-record-pages",
+  "source": [
+   "src/tests/operator-http.ts:1477"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:grant-instance-page-captures\", \"text\": \"Requires independently inventoried grant instances and populated and empty client record captures.\"}"
+  }
+ }
+]

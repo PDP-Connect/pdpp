@@ -1,0 +1,197 @@
+[
+ {
+  "test": "family:6.R1041-1/authorization-family-public-client-discovery-matches-registration-inventory",
+  "source": [
+   "src/tests/authorization-family.ts:338"
+  ],
+  "coreLines": [
+   1041
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "6.R1041-1"
+  ],
+  "vana": {
+   "outcome": "not-applicable",
+   "reason": "not-applicable: "
+  }
+ },
+ {
+  "test": "family:AS-1/authorization-family-rar-envelope",
+  "source": [
+   "src/tests/authorization-family.ts:447"
+  ],
+  "coreLines": [
+   2022,
+   2514
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.4-3",
+   "AS-1"
+  ],
+  "section9Item": "Accepts selection requests using the RFC 9396 `authorization_details` envelope with `type: \"https://pdpp.dev/data-access\"`.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A client-reachable authorization entry in the assessed deployment: the advertised authorization_endpoint serves no client GET, and Vana's production entry, Context Gateway, is outside this deployment; pass: "
+  }
+ },
+ {
+  "test": "family:6.R1206-1/authorization-family-stream-request-shape",
+  "source": [
+   "src/tests/authorization-family.ts:499"
+  ],
+  "coreLines": [
+   1187,
+   1206,
+   1210
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "6.R1187-1",
+   "6.R1206-1",
+   "6.R1206-2",
+   "6.R1210-1"
+  ],
+  "vana": {
+   "outcome": "inconclusive",
+   "reason": "inconclusive: The target's decision on the valid control, including a correlated terminal authorization code: \"[redacted]\" request: no observed owner review or terminal authorization refusal after the redirect: The product answered HTTP 400 to the authorization.review step. Make that step succeed be"
+  }
+ },
+ {
+  "test": "family:AS-27b/authorization-family-typed-time-bounds",
+  "source": [
+   "src/tests/authorization-family.ts:732"
+  ],
+  "coreLines": [
+   1200,
+   1202,
+   2543
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.11-14",
+   "6.11-16",
+   "6.11-17",
+   "6.R1202-1",
+   "AS-27b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Privacy equivalence (Core 1216, 1228, 1232) is not established by the suite: it does not show identical observable answers to an ordinary owner decline on every supported entry point, including a noninteractive one. Entry points observed: none. Undecided: A decision on Request 3 from the au"
+  }
+ },
+ {
+  "test": "family:AS-45/authorization-family-post-ending-disclosure",
+  "source": [
+   "src/tests/authorization-family-review.ts:1063"
+  ],
+  "coreLines": [
+   1286,
+   1288,
+   1290,
+   1291,
+   1292,
+   1293,
+   1294,
+   1295,
+   1297,
+   1298,
+   1299,
+   2561
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.R1286-1",
+   "6.R1288-1",
+   "6.R1290-1",
+   "6.R1291-1",
+   "6.R1292-1",
+   "6.R1293-1",
+   "6.R1294-1",
+   "6.R1295-1",
+   "6.R1297-1",
+   "6.R1298-1",
+   "6.R1299-1",
+   "AS-45"
+  ],
+  "section9Item": "Shows in final owner review what happens to held data after the grant ends, as Recipient commitments and approval defines.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: This duty needs review of the captured page: wording about post-ending data use, erasure and the applicable retention terms was not recognized.; not-run: This duty needs review of the captured page: wording about what happens to held data after the grant ends was not recognized.; not-run: T"
+  }
+ },
+ {
+  "test": "family:6.12-29/authorization-family-equivalent-refusal-transcripts",
+  "source": [
+   "src/tests/case-judgements.ts:184"
+  ],
+  "coreLines": [
+   1236
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "6.12-29",
+   "6.12-31"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal.; not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this re"
+  }
+ },
+ {
+  "test": "family:AS-57a/authorization-family-matched-private-selection-variants",
+  "source": [
+   "src/tests/case-judgements.ts:187"
+  ],
+  "coreLines": [
+   2573
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-57a",
+   "AS-57b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal.; not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this re"
+  }
+ },
+ {
+  "test": "family:7.3-4/authorization-family-issued-result-carries-every-listed-term",
+  "source": [
+   "src/tests/authorization-family-grants.ts:1209"
+  ],
+  "coreLines": [
+   1417
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.3-4"
+  ],
+  "vana": {
+   "outcome": "fail",
+   "reason": "fail: "
+  }
+ }
+]

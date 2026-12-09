@@ -1,0 +1,188 @@
+[
+ {
+  "test": "family:AS-22a/authorization-family-closed-declaration-enums-and-languages",
+  "source": [
+   "src/tests/case-judgements.ts:418"
+  ],
+  "coreLines": [
+   798,
+   2538
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "5.R798-2",
+   "AS-22a",
+   "AS-22b"
+  ],
+  "vana": {
+   "outcome": "fail",
+   "reason": "fail: ; fail: ; fail: "
+  }
+ },
+ {
+  "test": "family:AS-27a/authorization-family-ineligible-consent-time-declaration-refused",
+  "source": [
+   "src/tests/authorization-family-admission.ts:748"
+  ],
+  "coreLines": [
+   2543
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-27a"
+  ],
+  "vana": {
+   "outcome": "fail",
+   "reason": "fail: "
+  }
+ },
+ {
+  "test": "family:AS-27c/authorization-family-public-validation-error-only-for-public-invalidity",
+  "source": [
+   "src/tests/authorization-family-admission.ts:786"
+  ],
+  "coreLines": [
+   2543
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-27c"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A change to the declaration the owner privately accepted. No owner route changes it; the owner routes change connections only (temporal-capability)"
+  }
+ },
+ {
+  "test": "family:AS-36d/authorization-family-no-implicit-processing-authority",
+  "source": [
+   "src/tests/authorization-family-admission.ts:287"
+  ],
+  "coreLines": [
+   1156,
+   2552,
+   2553,
+   2682
+  ],
+  "levels": [
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.8-24a",
+   "6.8-24b",
+   "AS-36d",
+   "AS-37c",
+   "AS-37d",
+   "C7-3",
+   "C7-4",
+   "C7-7"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: An ordinary grant under the earlier purpose spelling; not-run: An ordinary grant under the earlier purpose spelling; not-run: An ordinary grant under the earlier purpose spelling; not-run: An ordinary grant under the earlier purpose spelling; not-run: An ordinary grant under the earlier pur"
+  }
+ },
+ {
+  "test": "family:7.4-5/authorization-family-stable-identifier-election",
+  "source": [
+   "src/tests/authorization-family-admission.ts:1115"
+  ],
+  "coreLines": [
+   1433
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "7.4-5"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Owner identifier election control"
+  }
+ },
+ {
+  "test": "family:AS-13c/authorization-family-client-read-refuses-current-view",
+  "source": [
+   "src/tests/authorization-family-client-view.ts:74"
+  ],
+  "coreLines": [
+   2526
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-13c"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: An ordinary owner metadata reply identifying the valid, current named view"
+  }
+ },
+ {
+  "test": "family:RS-2b/each-disclosure-under-one-grant",
+  "source": [
+   "src/tests/resource-family-access.ts:438",
+   "src/tests/case-judgements.ts:308"
+  ],
+  "coreLines": [
+   2580
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-2a",
+   "RS-2b"
+  ],
+  "vana": {
+   "outcome": "error",
+   "reason": "pass: ; error: Observation of RS-2a: the paired reads exercise only the grants' instance and field isolation, without other frozen constraints"
+  }
+ },
+ {
+  "test": "family:RS-10/unknown-parameters-and-shapes-rejected",
+  "source": [
+   "src/tests/resource-family-access.ts:816",
+   "src/tests/target-inputs.ts:166",
+   "src/tests/case-judgements.ts:331"
+  ],
+  "coreLines": [
+   2222,
+   2224,
+   2225,
+   2230,
+   2259,
+   2334,
+   2589
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2222a",
+   "8.L2224a",
+   "8.L2225a",
+   "8.L2230b",
+   "8.L2259a",
+   "8.L2334c",
+   "RS-10"
+  ],
+  "section9Item": "Rejects unknown query parameters and unsupported query shapes with 400 instead of silently ignoring them.",
+  "vana": {
+   "outcome": "error",
+   "reason": "pass: ; pass: ; error: Observation of 8.L2259a: A trace of the resource server's lookups of the current declaration or serving metadata, ordered against the refusal: the status and body are the same whether the refusal came before them or after. The suite's target adapter defines no member for this "
+  }
+ }
+]

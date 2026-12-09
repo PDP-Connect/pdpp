@@ -1,0 +1,184 @@
+[
+ {
+  "test": "family:AS-30a/authorization-family-field-and-time-minima",
+  "source": [
+   "src/tests/case-judgements.ts:207"
+  ],
+  "coreLines": [
+   286,
+   1183,
+   1192,
+   1250,
+   1260,
+   1262,
+   1266,
+   2546
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "4.3-6a",
+   "4.3-6b",
+   "6.11-1a",
+   "6.11-1b",
+   "6.11-2",
+   "6.11-9",
+   "6.14-5",
+   "6.15-10",
+   "6.15-11",
+   "6.15-4",
+   "AS-30a",
+   "AS-30b",
+   "AS-30c"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: An owner decision the page carried to the app (the page stopped on its own error (invalid_request) with no way back to the app: Request could not be completed Start the request again from the app.); not-run: An owner decision the page carried to the app (the page stopped on its own error (i"
+  }
+ },
+ {
+  "test": "family:AS-30d/authorization-family-unmet-minimum-is-access-denied",
+  "source": [
+   "src/tests/case-judgements.ts:210"
+  ],
+  "coreLines": [
+   1266,
+   2546
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.15-12",
+   "AS-30d"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: An owner decision the page carried to the app (the page stopped on its own error (invalid_request) with no way back to the app: Request could not be completed Start the request again from the app.); not-run: An owner decision the page carried to the app (the page stopped on its own error (i"
+  }
+ },
+ {
+  "test": "family:7.12-1/authorization-family-owner-revokes-before-narrower-grant",
+  "source": [
+   "src/tests/authorization-family-grants.ts:2738"
+  ],
+  "coreLines": [
+   1528
+  ],
+  "levels": [
+   "should"
+  ],
+  "clauses": [
+   "7.12-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The setup control revokeGrant answered HTTP 404 not_found and did not establish the fixture."
+  }
+ },
+ {
+  "test": "family:7.12-2/authorization-family-narrowing-explains-delete",
+  "source": [
+   "src/tests/authorization-family-grants.ts:2795"
+  ],
+  "coreLines": [
+   1530
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.12-2"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Independent review of the full owner-visible delete disclosure before confirmation"
+  }
+ },
+ {
+  "test": "family:7.12-3/authorization-family-narrowing-explains-keep",
+  "source": [
+   "src/tests/authorization-family-grants.ts:2796"
+  ],
+  "coreLines": [
+   1530
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.12-3"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Independent review of the full owner-visible keep disclosure before confirmation"
+  }
+ },
+ {
+  "test": "family:AS-51c/authorization-family-empty-required-floor-is-explicit",
+  "source": [
+   "src/tests/authorization-family-grants.ts:2914"
+  ],
+  "coreLines": [
+   1400,
+   2567
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "7-1400-6",
+   "AS-51c"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Review, grant and introspection rows for the empty-floor stream; pass: "
+  }
+ },
+ {
+  "test": "family:AS-53a/authorization-family-omission-and-required-ineligibility",
+  "source": [
+   "src/tests/authorization-family-grants.ts:3040"
+  ],
+  "coreLines": [
+   2546,
+   2569
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-30e",
+   "AS-53a",
+   "AS-53b",
+   "AS-53c"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A per-stream eligibility change. The server lists the same connections for every stream of a source, so no owner route makes one stream ineligible while the others stay eligible (optional-ineligible); not-run: A per-stream eligibility change. The server lists the same connections for every "
+  }
+ },
+ {
+  "test": "family:7.2-13/authorization-family-earlier-consent-text-retained",
+  "source": [
+   "src/tests/authorization-family-grants.ts:3095"
+  ],
+  "coreLines": [
+   1411
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.2-13"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Earlier consent display observation"
+  }
+ }
+]

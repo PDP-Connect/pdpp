@@ -1,0 +1,222 @@
+[
+ {
+  "test": "family:P3-1/authorization-family-prefinal-narrowing-disposition-effects",
+  "source": [
+   "src/tests/authorization-family-grants.ts:1269"
+  ],
+  "coreLines": [
+   2669
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "P3-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: An active old grant alongside the pre-final disposition review"
+  }
+ },
+ {
+  "test": "family:AS-3a/authorization-family-complete-grant-and-protected-delivery",
+  "source": [
+   "src/tests/authorization-family-grants.ts:1331"
+  ],
+  "coreLines": [
+   1192,
+   1198,
+   1375,
+   1378,
+   1379,
+   1380,
+   1383,
+   1384,
+   1385,
+   1386,
+   1389,
+   1390,
+   1391,
+   1397,
+   1398,
+   1399,
+   1405,
+   1419,
+   2516
+  ],
+  "levels": [
+   "may",
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.11-13",
+   "6.11-7",
+   "6.11-8",
+   "7-1375-5",
+   "7-1378-4",
+   "7-1379-4",
+   "7-1379-5",
+   "7-1379-7",
+   "7-1380-4",
+   "7-1383-5",
+   "7-1384-4",
+   "7-1385-4",
+   "7-1385-5",
+   "7-1386-5",
+   "7-1389-5",
+   "7-1390-4",
+   "7-1391-6",
+   "7-1391-7",
+   "7-1397-5",
+   "7-1398-4",
+   "7-1399-4",
+   "7-1399-6",
+   "7-1419-3",
+   "7.2-2",
+   "AS-3a",
+   "AS-3b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Binding evidence for extra authorization callback parameters; not-run: Binding evidence for extra authorization callback parameters; pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; not-run: Requester metadata actually shown in the matched consent review.; not-run: Wh"
+  }
+ },
+ {
+  "test": "family:6.13-1/authorization-family-retained-selection-expansion-at-review",
+  "source": [
+   "src/tests/authorization-family-grants.ts:1480",
+   "src/requirements/evidence-authorization.ts:382"
+  ],
+  "coreLines": [
+   1244
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "6.13-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  }
+ },
+ {
+  "test": "family:AS-4/authorization-family-expanded-wildcard-and-preset",
+  "source": [
+   "src/tests/authorization-family-grants.ts:1527"
+  ],
+  "coreLines": [
+   2517
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-4"
+  ],
+  "section9Item": "Expands wildcards and selection presets into explicit stream names, fields, per-stream instance handles, resources, and frozen time constraints before issuing the grant.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  }
+ },
+ {
+  "test": "family:AS-11a/authorization-family-canonical-resource-keys",
+  "source": [
+   "src/tests/target-inputs.ts:55",
+   "src/tests/case-judgements.ts:174",
+   "src/tests/case-judgements.ts:416"
+  ],
+  "coreLines": [
+   402,
+   1403,
+   2524
+  ],
+  "levels": [
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "4.6-7a",
+   "7-1403-4",
+   "7-1403-5",
+   "AS-11a",
+   "AS-11b",
+   "AS-11c"
+  ],
+  "vana": {
+   "outcome": "fail",
+   "reason": "fail: ; not-run: Two independently observed eligible instances on one stream, to name in one valid resources request.; fail: ; pass: ; inconclusive: An approved grant for the noncanonical resource spelling that reached review, to read its issued resources.; not-run: Two independently observed eligib"
+  }
+ },
+ {
+  "test": "family:AS-16a/authorization-family-retained-declaration-through-issuance",
+  "source": [
+   "src/tests/authorization-family-grants.ts:2029"
+  ],
+  "coreLines": [
+   1381,
+   2532
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "7-1381-4",
+   "AS-16a",
+   "AS-16b"
+  ],
+  "vana": {
+   "outcome": "fail",
+   "reason": "fail: ; fail: ; fail: "
+  }
+ },
+ {
+  "test": "family:AS-24a/authorization-family-independent-grant-identities",
+  "source": [
+   "src/tests/authorization-family-grants.ts:2093"
+  ],
+  "coreLines": [
+   1376,
+   2540
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "7-1376-4",
+   "AS-24a",
+   "AS-24b",
+   "AS-24c"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A companion authorization with independent approval and decline of two details.; not-run: A companion authorization with two separately approved details and independent lifecycle reads.; pass: ; pass: "
+  }
+ },
+ {
+  "test": "family:AS-28a/authorization-family-reviewed-time-meaning-and-bounds",
+  "source": [
+   "src/tests/target-inputs.ts:65",
+   "src/tests/case-judgements.ts:191"
+  ],
+  "coreLines": [
+   2544
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-28a",
+   "AS-28b",
+   "AS-28c",
+   "AS-28d"
+  ],
+  "vana": {
+   "outcome": "fail",
+   "reason": "pass: ; not-run: A rendered relative label with a frozen clock and time zone, and an owner artifact or adapter record that the AS verified the label for the bounds shown.; fail: ; fail: "
+  }
+ }
+]

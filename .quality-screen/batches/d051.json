@@ -1,0 +1,154 @@
+[
+ {
+  "test": "family:5.R798-1/schema-dialect-is-2020-12",
+  "source": [
+   "src/source/family.ts:27"
+  ],
+  "coreLines": [
+   798
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.R798-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "family:5.R798-3/references-are-local-fragments",
+  "source": [
+   "src/source/family.ts:28"
+  ],
+  "coreLines": [
+   798
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.R798-3"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "family:5.R798-4/no-mutable-remote-schema",
+  "source": [
+   "src/source/family.ts:29"
+  ],
+  "coreLines": [
+   798
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "5.R798-4"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "family:5.4-1/display-is-an-object",
+  "source": [
+   "src/source/family.ts:32"
+  ],
+  "coreLines": [
+   811
+  ],
+  "levels": [
+   "may"
+  ],
+  "clauses": [
+   "5.4-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "family:5.4-4-sd/display-field-keys-are-declared",
+  "source": [
+   "src/source/family.ts:33"
+  ],
+  "coreLines": [
+   817
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.4-4-sd"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "family:5.L856-1/primary-subtag-key",
+  "source": [
+   "src/source/family.ts:37"
+  ],
+  "coreLines": [
+   856
+  ],
+  "levels": [
+   "should"
+  ],
+  "clauses": [
+   "5.L856-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "family:5.R875-2/consent-time-field-null-form",
+  "source": [
+   "src/source/family.ts:40"
+  ],
+  "coreLines": [
+   875
+  ],
+  "levels": [
+   "may"
+  ],
+  "clauses": [
+   "5.R875-2"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "family:5.8-1/suggested-views-shape",
+  "source": [
+   "src/source/family.ts:41"
+  ],
+  "coreLines": [
+   916
+  ],
+  "levels": [
+   "may"
+  ],
+  "clauses": [
+   "5.8-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ }
+]

@@ -1,0 +1,202 @@
+[
+ {
+  "test": "legacy:AS-42/advance-election-survives-declared-restore-until-original-ending",
+  "source": [
+   "src/requirements/matrix.ts:7265",
+   "src/requirements/matrix.ts:7285",
+   "src/requirements/matrix.ts:7310"
+  ],
+  "coreLines": [
+   1578
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "7.15-13",
+   "7.15-14",
+   "7.15-16",
+   "AS-42"
+  ],
+  "section9Item": "Records each erasure instruction durably before acknowledging it and preserves its terminal effect. An immediate instruction revokes an active grant. An advance instruction takes effect at grant end and does not itself end the grant earlier. Records acceptance, first return, reported receipt, and re",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.issue.lifetimes\", \"text\": \"Independent grant and token lifetime controls. The server sets one grant lifetime and one access-token lifetime in its own configuration (grant ends 2027-07-01T00:00:00.000Z, token ends 2026-07-01T01:00:00.000Z); the request asked for "
+  }
+ },
+ {
+  "test": "legacy:AS-42/immediate-erasure-preserves-advance-election-and-cannot-be-postponed",
+  "source": [
+   "src/requirements/matrix.ts:6969",
+   "src/requirements/matrix.ts:7298",
+   "src/requirements/matrix.ts:7311"
+  ],
+  "coreLines": [
+   1558,
+   1578,
+   1614
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "7.14-1",
+   "7.15-15",
+   "7.15-16",
+   "7.15-18",
+   "7.18-2",
+   "AS-42"
+  ],
+  "section9Item": "Records each erasure instruction durably before acknowledging it and preserves its terminal effect. An immediate instruction revokes an active grant. An advance instruction takes effect at grant end and does not itself end the grant earlier. Records acceptance, first return, reported receipt, and re",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.issue.lifetimes\", \"text\": \"Independent grant and token lifetime controls. The server sets one grant lifetime and one access-token lifetime in its own configuration (grant ends 2027-07-01T00:00:00.000Z, token ends 2026-07-01T01:00:00.000Z); the request asked for "
+  }
+ },
+ {
+  "test": "legacy:AS-44/terminal-currency-evidence-failure-prevents-acknowledgement",
+  "source": [
+   "src/requirements/matrix.ts:7543",
+   "src/requirements/matrix.ts:9095",
+   "src/requirements/matrix.ts:9385"
+  ],
+  "coreLines": [
+   1612,
+   1816,
+   1823
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.18-1",
+   "7.23-15",
+   "7.23-3",
+   "AS-44"
+  ],
+  "section9Item": "Meets Lifecycle durability: records terminal events before acknowledging them, in a history that no restore or failover through a path its mechanism detects can make an enforcement point treat as current while it omits an acknowledged terminal event. Records the other events that section lists befor",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.open.failNextTerminalEvidenceWrite\", \"text\": \"No bounded fault at the actual persistence point for terminal-event currency evidence.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-44/compaction-preserves-unresolved-erasure-and-recovery-bindings",
+  "source": [
+   "src/requirements/matrix.ts:9747",
+   "src/requirements/matrix.ts:9767"
+  ],
+  "coreLines": [
+   1829
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.23-34",
+   "7.23-35",
+   "AS-44"
+  ],
+  "section9Item": "Meets Lifecycle durability: records terminal events before acknowledging them, in a history that no restore or failover through a path its mechanism detects can make an enforcement point treat as current while it omits an acknowledged terminal event. Records the other events that section lists befor",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.open.compactLifecycleHistory\", \"text\": \"No normal lifecycle compaction, owner reporting and recovery probes.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-47/recovery-does-not-create-or-reopen-data-grant",
+  "source": [
+   "src/requirements/matrix.ts:8890",
+   "src/requirements/matrix.ts:9040"
+  ],
+  "coreLines": [
+   1804,
+   1808,
+   2563
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.22-1",
+   "7.22-10",
+   "AS-47"
+  ],
+  "section9Item": "Supports lifecycle recovery, and gives a recovery token no read access and no refresh token.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:matching-inventory-and-working-read\", \"text\": \"The data-grant inventory or positive read control is missing.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-44/D1-in-flight-introspection-rechecks-history-at-takeover",
+  "source": [
+   "src/requirements/matrix.ts:9196",
+   "src/requirements/matrix.ts:9364"
+  ],
+  "coreLines": [
+   1819,
+   1823
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "7.23-14",
+   "7.23-7",
+   "AS-44"
+  ],
+  "section9Item": "Meets Lifecycle durability: records terminal events before acknowledging them, in a history that no restore or failover through a path its mechanism detects can make an enforcement point treat as current while it omits an acknowledged terminal event. Records the other events that section lists befor",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.open.freezeLifecycleReplica\", \"text\": \"No disposable replica, AS decision barrier and direct introspection.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-44/D1-ids-are-not-reused-after-restore",
+  "source": [
+   "src/requirements/matrix.ts:9448"
+  ],
+  "coreLines": [
+   1824
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "7.23-18",
+   "AS-44"
+  ],
+  "section9Item": "Meets Lifecycle durability: records terminal events before acknowledging them, in a history that no restore or failover through a path its mechanism detects can make an enforcement point treat as current while it omits an acknowledged terminal event. Records the other events that section lists befor",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:post-restore-grant-and-instruction\", \"text\": \"No new grant and instruction after the restore.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-44/P1a-partial-multi-grant-action-records-each-grant",
+  "source": [
+   "src/requirements/matrix.ts:9606"
+  ],
+  "coreLines": [
+   1827
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.23-26",
+   "AS-44"
+  ],
+  "section9Item": "Meets Lifecycle durability: records terminal events before acknowledging them, in a history that no restore or failover through a path its mechanism detects can make an enforcement point treat as current while it omits an acknowledged terminal event. Records the other events that section lists befor",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.open.failNextChildWrite\", \"text\": \"No witnessed child write interruption, durable reopen and independent owner status view.\"}"
+  }
+ }
+]
