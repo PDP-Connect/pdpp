@@ -55,6 +55,9 @@ export const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
   ],
   // Without ui_locales_supported the AS-authored prose has no locale fallback to show, so the language half is unobservable.
   "6.5-2": ["6.R1057-1/authorization-family-server-access-mode-prose-and-language"],
+  // The fault corrupts every date-time bound, so the valid time-bounded control cannot finish its owner review. A refusal of
+  // the invalid bounds cannot then be attributed to what makes them invalid (a valid control that never issues).
+  "6.R1202-5": ["AS-27b/authorization-family-typed-time-bounds"],
 };
 
 // A server that offers no pushed requests has no pushed endpoint whose answers the 6.12-25 case could judge (Core 1232).

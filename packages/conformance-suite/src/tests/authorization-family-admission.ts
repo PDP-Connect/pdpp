@@ -790,12 +790,15 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       Promise.all(entries.map((entry) => sendOn(client, entry, details)));
     // Each state is judged by the final answers, once the owner has approved them (Core 1218, 1222): the publicly invalid
     // bound ends in the required refusal, and the publicly valid request is not refused, whoever owns the declaration.
-    const observe = async (state: string) => {
+    const observe = async (state: string, ownerDependent = false) => {
       const sentValid = await sendEach(publiclyValid);
       const sentInvalid = await sendEach(publiclyInvalid);
-      const { decisions, controlResponses, probeResponses } = await decideSentRefusals(family, sentValid, [
-        sentInvalid,
-      ]);
+      const { decisions, controlResponses, probeResponses } = await decideSentRefusals(
+        family,
+        sentValid,
+        [sentInvalid],
+        { controlMayBeDeclinedPrivately: ownerDependent }
+      );
       return {
         outcome: refusalOutcome(
           decisions,
@@ -810,7 +813,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     await setEligibility("temporal-capability");
     try {
       // The owner's privately accepted declaration lacks the date-time stream's consent-time field.
-      const ownerDependent = await observe("after the owner's eligibility changed");
+      const ownerDependent = await observe("after the owner's eligibility changed", true);
       return withExchangeEvidence(
         combineOutcomes([eligible.outcome, ownerDependent.outcome]),
         await exchangeEvidence(...eligible.responses, ...ownerDependent.responses)
