@@ -108,6 +108,20 @@ it("a blob fetch passes when the served fetch_url returns the stored bytes and o
   assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
+it("a blob fetch passes when fetch_url repeats the matching instance", async () => {
+  const result = await blobRun({ fetchUrl: "/v1/blobs/B?instance_id=i1&instance_id=i1", named: served });
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
+it("a blob fetch passes when the refusal includes unrelated metadata", async () => {
+  const result = await blobRun({
+    fetchUrl: "/v1/blobs/B?instance_id=i1",
+    named: served,
+    omitted: { status: 400, body: JSON.stringify({ ...INVALID_REQUEST, request_id: "req-1" }) },
+  });
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
 it("a blob fetch does not pass when fetch_url names another host", async () => {
   // Core 566 and 2354 require instance_id on fetch_url, not same-origin delivery. This mock cannot
   // answer the external host, so the suite has no byte evidence and must not fail the target.
