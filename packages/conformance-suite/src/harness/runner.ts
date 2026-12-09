@@ -165,6 +165,22 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
 const onlyRecordId = (testCase: { readonly requirements: readonly { readonly id: string }[] }): string | undefined =>
   testCase.requirements.length === 1 ? testCase.requirements[0]?.id : undefined;
 
+function observedFailure(error: ObservedConformanceFailure) {
+  const proof = error.evidence.find(({ response }) =>
+    Number.isInteger(response.status) && response.status >= 100 && response.status <= 599
+  );
+  if (!proof || !error.message.trim()) return undefined;
+  const detail = redactCredentials(error.message);
+  return {
+    outcome: "fail" as const,
+    detail,
+    evidence: [{
+      source: redactCredentials(proof.request.url) || "wire response",
+      observation: detail,
+    }] as const,
+  };
+}
+
 export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   adapter: Pick<TargetAdapter, "families" | "applicability">
@@ -201,18 +217,10 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
     return refused ?? checkPassEvidence(caseId, outcome);
   } catch (error) {
     if (error instanceof ObservedConformanceFailure) {
-      const [observed] = error.evidence;
-      return {
-        caseId,
-        outcome: "fail",
-        detail: error.message,
-        evidence: [
-          {
-            source: observed?.request.url ?? "wire response",
-            observation: error.message,
-          },
-        ],
-      };
+      const witnessed = observedFailure(error);
+      return witnessed && (error.recordId === undefined || testCase.requirements.some(({ id }) => id === error.recordId))
+        ? { caseId, ...witnessed }
+        : suiteGap(caseId, "A captured response and cited Core record for the observed failure");
     }
     return unjudged(caseId, error, onlyRecordId(testCase));
   }
@@ -239,17 +247,26 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
     outcome = await runRecordedFamilyCase(testCase, family, adapter);
   } catch (error) {
     if (error instanceof ObservedConformanceFailure) {
-      const [observed] = error.evidence;
-      outcome = {
-        outcome: "fail",
-        detail: error.message,
-        evidence: [
-          {
-            source: observed?.request.url ?? "wire response",
-            observation: error.message,
-          },
-        ],
-      };
+      const witnessed = observedFailure(error);
+      const attributedId = error.recordId ?? onlyRecordId(testCase);
+      if (!witnessed || (attributedId !== undefined && !testCase.requirements.some(({ id }) => id === attributedId))) {
+        return testCase.requirements.map((record) =>
+          suiteGap(assertionId(testCase, record), "A captured response and cited Core record for the observed failure")
+        );
+      }
+      if (attributedId !== undefined) {
+        return testCase.requirements.map((record) => {
+          const caseId = assertionId(testCase, record);
+          if (record.id === attributedId) return recordOutcome(record, caseId, witnessed);
+          return {
+            caseId,
+            ...(leftUnobserved(testCase, record.id) ??
+              stop.input("separate-record-observation", "The probe stopped after a different record was judged; this duty still needs its own observation.").outcome),
+          };
+        });
+      }
+      // An unbound shared observation remains a group result, not proof about every constituent.
+      outcome = witnessed;
     } else {
       return testCase.requirements.map((record) => unjudged(assertionId(testCase, record), error, record.id));
     }
@@ -771,7 +788,11 @@ function resultByRecord(byRecord: NonNullable<CaseVerdict["byRecord"]>): NonNull
  */
 function verdictOfThrown(error: unknown, recordId?: string): CaseVerdict {
   if (error instanceof ObservedConformanceFailure) {
-    return { outcome: "fail", detail: error.message, evidence: error.evidence };
+    const witnessed = observedFailure(error);
+    if (!witnessed || (error.recordId !== undefined && error.recordId !== recordId)) {
+      return suiteError("An observed failure is missing a captured response or a matching Core record.");
+    }
+    return { outcome: "fail", detail: witnessed.detail, evidence: error.evidence };
   }
   if (error instanceof ProductAnswer) {
     const attributable = attributedProductOutcome(error, recordId);
