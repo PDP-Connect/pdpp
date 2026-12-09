@@ -1160,10 +1160,10 @@ export const SELECTION_RESOLUTION_CASES = [
     "retained-versioned-recipient-terms",
     "Retained consent identifies the applicable recipient terms and version for the approved selection.",
     async (fixture) => {
+      // Core 1274 takes purpose and retention "from the current request or applicable recipient-authorized standing terms" and
+      // requires the evidence identifying those terms and their version to be retained. Without independently read standing
+      // terms the request's own terms are the source, so the retained evidence is judged for an identity and a version.
       const authority = fixture.recipientAuthority;
-      if (!(authority?.id && authority.version)) {
-        return notRun(reason.control("clients", "Requires independently read versioned recipient terms."));
-      }
       const result = await narrowingControl(fixture);
       if ("verdict" in result) {
         return result.verdict;
@@ -1176,12 +1176,29 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      return isDeepStrictEqual(result.decision.retained.recipientTerms, {
-        id: authority.id,
-        version: authority.version,
-      }) && exactTerms(result.decision.retained, fixture.clientId)
+      if (authority?.id && authority.version) {
+        return isDeepStrictEqual(result.decision.retained.recipientTerms, {
+          id: authority.id,
+          version: authority.version,
+        }) && exactTerms(result.decision.retained, fixture.clientId)
+          ? pass(decisive(result.decision.outcome))
+          : fail("Retained consent did not identify the applicable recipient terms and version.");
+      }
+      const terms = result.decision.retained.recipientTerms;
+      if (terms === undefined) {
+        return notRun(
+          reason.fixture(
+            "retained-recipient-terms",
+            "The retained consent readback did not expose the recipient terms evidence, so its presence cannot be judged."
+          )
+        );
+      }
+      const named = (member: unknown) => typeof member === "string" && member.trim().length > 0;
+      return named(terms?.id) && named(terms?.version) && exactTerms(result.decision.retained, fixture.clientId)
         ? pass(decisive(result.decision.outcome))
-        : fail("Retained consent did not identify the applicable recipient terms and version.");
+        : fail(
+            "Retained consent did not identify the recipient terms and their version (Core 1274): the evidence read back has no non-empty id and version."
+          );
     }
   ),
   selectionCase(

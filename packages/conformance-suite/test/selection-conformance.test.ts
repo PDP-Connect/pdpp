@@ -1492,3 +1492,69 @@ it("a redirected invalid request that cannot be followed is Not verified", async
   const result = await redirectedInvalid();
   assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
+
+// AS-45 retained recipient terms: with no independently read standing terms, the request's own terms are the source
+// (Core 1274), and the retained evidence must still name those terms and a version.
+function withRequestTerms(terms: (read: unknown) => unknown): SelectionFixture {
+  const { recipientAuthority: _standing, ...base } = fixture();
+  return {
+    ...base,
+    submit: async (details, options) => {
+      const attempt = await base.submit(details, options);
+      const choose = attempt?.choose;
+      if (!(attempt && choose)) {
+        return attempt;
+      }
+      return {
+        ...attempt,
+        choose: async (choice) => {
+          const opened = await choose(choice);
+          if (!opened || "refusal" in opened) {
+            return opened;
+          }
+          return {
+            review: {
+              ...opened.review,
+              approve: async () => {
+                const decision = await opened.review.approve();
+                return decision?.retained
+                  ? {
+                      ...decision,
+                      retained: {
+                        ...decision.retained,
+                        recipientTerms: terms(decision.retained.recipientTerms) as { id: string; version: string },
+                      },
+                    }
+                  : decision;
+              },
+            },
+          };
+        },
+      };
+    },
+  };
+}
+
+it("retained recipient terms: the request's own terms with an identity and a version pass without standing terms", async () => {
+  const result = await runWith(
+    resolutionCase("retained-versioned-recipient-terms"),
+    withRequestTerms(() => ({ id: "urn:pdpp:recipient-terms:selection-request", version: "1" }))
+  );
+  assert.equal(result, "pass");
+});
+
+it("retained recipient terms: a missing version fails as a product defect, not Not run", async () => {
+  const result = await runWith(
+    resolutionCase("retained-versioned-recipient-terms"),
+    withRequestTerms(() => ({ id: "urn:pdpp:recipient-terms:selection-request" }))
+  );
+  assert.equal(result, "fail");
+});
+
+it("retained recipient terms: unread evidence stays Not run", async () => {
+  const result = await runWith(
+    resolutionCase("retained-versioned-recipient-terms"),
+    withRequestTerms(() => undefined)
+  );
+  assert.equal(result, "not-verified");
+});

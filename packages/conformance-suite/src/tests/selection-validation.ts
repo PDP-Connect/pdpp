@@ -8,8 +8,11 @@ import type { SeededStream, SelectionOutcome, TargetAdapter } from "../harness/a
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
+import type { SelectionDecision, SelectionFixture } from "../harness/selection-fixture.ts";
+import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
+import { detail as requestDetail } from "./selection-request-shape.ts";
 
 const NO_HOOK =
   "The adapter has no submitSelection hook, so selection-time validation cannot be observed. Closing this needs an adapter that can submit a selection request without approving it.";
@@ -95,6 +98,190 @@ function selectionControlNotAccepted(outcome: SelectionOutcome | null | undefine
   return outcome && !isNonDecision(outcome.status) && isRefused(outcome)
     ? notRun(reason.productAnswered("submitSelection", text), capturedExchanges(outcome))
     : inconclusive(text, capturedExchanges(outcome));
+}
+
+/** What a request did on the owner-review path, where a target that keeps declaration checks private decides them. */
+type ReviewObservation =
+  | { readonly kind: "unreached" }
+  | { readonly kind: "non-decision"; readonly status: number }
+  | { readonly kind: "review"; readonly review: { readonly approve: () => Promise<SelectionDecision | null> } }
+  | {
+      readonly kind: "refused";
+      readonly at: "entry" | "review";
+      readonly status: number;
+      readonly code: string | undefined;
+    };
+
+/**
+ * Submit through the selection fixture and follow its choose step into owner review. A route that is absent, declined or
+ * throws is `unreached`: a missing control, never an answer.
+ */
+async function observeReview(
+  fixture: SelectionFixture,
+  streams: readonly { readonly name: string; readonly fields: readonly string[]; readonly time_range?: unknown }[]
+): Promise<ReviewObservation> {
+  const attempt = await fixture.submit([requestDetail(streams)]);
+  if (!attempt) {
+    return { kind: "unreached" };
+  }
+  const { status, errorCode } = attempt.outcome;
+  const redirected = status >= 300 && status < 400;
+  if (isNonDecision(status) && !redirected) {
+    return { kind: "non-decision", status };
+  }
+  if (status >= 400) {
+    return { kind: "refused", at: "entry", status, code: errorCode };
+  }
+  if (!(attempt.choose || redirected)) {
+    return { kind: "unreached" };
+  }
+  let opened: Awaited<ReturnType<NonNullable<typeof attempt.choose>>> | null = null;
+  try {
+    opened = (await attempt.choose?.({ streams: streams.map(({ name, fields }) => ({ name, fields })) })) ?? null;
+  } catch {
+    return { kind: "unreached" };
+  }
+  if (!opened) {
+    return { kind: "unreached" };
+  }
+  return "review" in opened
+    ? { kind: "review", review: opened.review }
+    : { kind: "refused", at: "review", status: opened.refusal.outcome.status, code: opened.refusal.outcome.errorCode };
+}
+
+const REVIEW_ROUTE =
+  "A route into the owner's review (selectionFixture.submit, then its choose step) that the target answered, so the check it keeps private can be observed.";
+
+/** The verdict a control that did not reach owner review leaves: it shows no review a variant could be compared to. */
+function reviewControlVerdict(observation: ReviewObservation, label: string): CaseVerdict | undefined {
+  switch (observation.kind) {
+    case "review":
+      return;
+    case "unreached":
+      return notRun(reason.control("selectionFixture.choose", `${REVIEW_ROUTE} ${label} did not reach owner review.`));
+    case "non-decision":
+      return inconclusive(`${label} returned HTTP ${observation.status}, which is not a decision.`);
+    case "refused":
+      return notRun(
+        reason.productAnswered(
+          "selectionFixture.submit",
+          `${label} was refused (HTTP ${observation.status}, "${observation.code ?? "no error code"}"), so a refusal of the request under test cannot be attributed to the one thing it changes.`
+        )
+      );
+    default:
+      return inconclusive(`${label} produced no observation.`);
+  }
+}
+
+const issuedGrant = (decision: SelectionDecision) =>
+  decision.issuance?.some(({ grant }) => {
+    const id = grant && typeof grant === "object" ? (grant as { grant_id?: unknown }).grant_id : undefined;
+    return typeof id === "string" && id.length > 0;
+  }) === true;
+
+/**
+ * The time-range cases in a target that validates declarations only in owner review (Core 1218, 1222). The duty to reject
+ * still binds the review: the matched ordinary request and a valid time_range request must reach review, then the request
+ * under test must be refused at entry or in review (access_denied or invalid_authorization_details) and no grant issued.
+ */
+async function timeRangeInReview(
+  adapter: TargetAdapter,
+  incapable: { readonly name: string; readonly floor: string },
+  capable: { readonly name: string; readonly floor: string; readonly since: string },
+  consequence: string
+): Promise<CaseVerdict> {
+  const fixture = await adapter.selectionFixture?.();
+  if (!fixture) {
+    return notRun(reason.control("selectionFixture", NO_HOOK));
+  }
+  const controls: readonly [string, ReviewObservation][] = [
+    [
+      `The valid time_range control on '${capable.name}'`,
+      await observeReview(fixture, [
+        { name: capable.name, fields: [capable.floor], time_range: { since: capable.since } },
+      ]),
+    ],
+    [
+      `The ordinary selection on '${incapable.name}'`,
+      await observeReview(fixture, [{ name: incapable.name, fields: [incapable.floor] }]),
+    ],
+  ];
+  for (const [label, observation] of controls) {
+    const verdict = reviewControlVerdict(observation, label);
+    if (verdict) {
+      return verdict;
+    }
+  }
+  const observation = await observeReview(fixture, [
+    { name: incapable.name, fields: [incapable.floor], time_range: { since: capable.since } },
+  ]);
+  const refused = (code: string | undefined, where: string, status: number): CaseVerdict => {
+    if (code === SELECTION_ERROR || code === "access_denied") {
+      return pass();
+    }
+    return code === undefined
+      ? inconclusive(`The refusal ${where} (HTTP ${status}) carried no error code.`)
+      : fail(
+          `The request was refused ${where} (HTTP ${status}) but classified as "${code}" rather than ${SELECTION_ERROR} or access_denied.`
+        );
+  };
+  switch (observation.kind) {
+    case "refused":
+      return refused(observation.code, observation.at === "entry" ? "at entry" : "in review", observation.status);
+    case "non-decision":
+      return inconclusive(`The request returned HTTP ${observation.status}, which is not a decision.`);
+    case "unreached":
+      return notRun(
+        reason.control("selectionFixture.choose", `${REVIEW_ROUTE} The request under test did not reach owner review.`)
+      );
+    case "review": {
+      const decision = await observation.review.approve().catch(() => null);
+      if (!decision) {
+        return inconclusive("The owner's approval of the request under test was not observed.");
+      }
+      if (issuedGrant(decision)) {
+        return fail(
+          `Owner review of a request asking time_range on '${incapable.name}' was shown and its approval issued a grant. ${consequence}`
+        );
+      }
+      return refused(decision.outcome.errorCode, "in review", decision.outcome.status);
+    }
+    default:
+      return inconclusive("The request under test produced no observation.");
+  }
+}
+
+/**
+ * AS-2/declared-field-accepted in a target that validates declarations only in owner review: naming a declared field must
+ * not be what makes the request refused. The control is the same request naming only the stream's required field.
+ */
+async function declaredFieldInReview(adapter: TargetAdapter): Promise<CaseVerdict> {
+  const fixture = await adapter.selectionFixture?.();
+  if (!fixture) {
+    return notRun(reason.control("selectionFixture", NO_HOOK));
+  }
+  const control = await observeReview(fixture, [{ name: FIXTURE.stream, fields: [FIXTURE.floor] }]);
+  const unmet = reviewControlVerdict(control, `The selection naming only '${FIXTURE.floor}' on '${FIXTURE.stream}'`);
+  if (unmet) {
+    return unmet;
+  }
+  const observation = await observeReview(fixture, [
+    { name: FIXTURE.stream, fields: [FIXTURE.floor, FIXTURE.minimum] },
+  ]);
+  switch (observation.kind) {
+    case "review":
+      return pass();
+    case "refused":
+      return fail(
+        `The AS refused (HTTP ${observation.status}, "${observation.code ?? "no error code"}") ${observation.at === "entry" ? "at entry" : "in review"} a selection naming the declared field '${FIXTURE.minimum}', though the same selection naming only '${FIXTURE.floor}' reached owner review.`
+      );
+    case "non-decision":
+      return inconclusive(`The selection returned HTTP ${observation.status}, which is not a decision.`);
+    default:
+      return notRun(
+        reason.control("selectionFixture.choose", `${REVIEW_ROUTE} The request under test did not reach owner review.`)
+      );
+  }
 }
 
 /**
@@ -537,12 +724,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion: "A selection request naming a declared top-level field is accepted.",
     async run({ adapter, streams }) {
       if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public source capabilities independent of owner eligibility."
-          )
-        );
+        return declaredFieldInReview(adapter);
       }
       const [seeded] = streams;
       if (!seeded) {
@@ -847,11 +1029,11 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       "A selection request asking for time_range on a stream that declares no consent_time_field is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
       if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public source capabilities independent of owner eligibility."
-          )
+        return timeRangeInReview(
+          adapter,
+          { name: FIXTURE.optional, floor: FIXTURE.floor },
+          { name: FIXTURE.stream, floor: FIXTURE.floor, since: "2026-01-01" },
+          "Core Section 5: the AS MUST reject a request for time_range on a stream without a consent_time_field, so issuing a grant for it leaves the owner shown a temporal limit that nothing enforces."
         );
       }
       const incapable = streams.find((s) => s.consentTimeField === undefined);
@@ -938,10 +1120,12 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       "Accepts ordinary selection on a cursor-only stream and refuses time_range on it as invalid_authorization_details.",
     async run({ adapter, streams }) {
       if (!adapter.selectionCapabilitiesArePublic) {
+        // The selection fixture's declared streams (SELECTION_FIXTURE) include none with a cursor_field and no
+        // consent_time_field, and the seeded streams belong to another source, so no request to review can be built.
         return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public source capabilities independent of owner eligibility."
+          reason.fixture(
+            "cursor-only-selection-fixture-stream",
+            "The selection fixture declares no stream with a cursor_field and no consent_time_field, so the owner-review path has no cursor-only stream to ask time_range on."
           )
         );
       }
