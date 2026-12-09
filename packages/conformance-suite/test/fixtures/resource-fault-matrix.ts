@@ -211,6 +211,8 @@ function casesDecidingFault(fault: ResourceFault): readonly string[] {
 // A fault can also remove a prerequisite for a different oracle. Each disappearance has to name that input.
 const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonly [string, string])[]>>> = {
   "RS-6": RS6_MISSING,
+  // An RS that ignores a fresh inactive answer fails 8.1-4; the cache duty has no observation of its own there.
+  "8.1-4": [["8.L1957b/rs-cached-introspection-ages-out", "a read served from a cached answer, not from a fresh inactive answer"]],
   "8.L2197a": [["8.L2197a/sync-session-repeats-its-freshness-snapshot", "carrying the optional freshness array"]],
   "RS-21a": SYNC_INSERT_MISSING,
   "4.4-14": [

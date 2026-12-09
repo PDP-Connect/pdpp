@@ -8,7 +8,7 @@ import type { PdppResponse } from "../src/harness/http.ts";
 import * as introspection from "../src/tests/resource-family-introspection.ts";
 import * as kit from "../src/tests/resource-family-kit.ts";
 
-function reply(status: number, json: unknown, headers: HeadersInit = {}): PdppResponse {
+function reply(status: number, json: unknown, headers: Record<string, string> = {}): PdppResponse {
   return { status, json, headers: new Headers(headers) } as PdppResponse;
 }
 
