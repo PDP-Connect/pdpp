@@ -15,6 +15,8 @@ import { requirementRecord } from "../src/requirements/records/index.ts";
 type Selected = Extract<RecordSummary, { state: "selected" }>;
 type Findings = NonNullable<ConformanceReport["capabilityConsistency"]>["findings"];
 const AT = "2026-12-09T00:00:00.000Z";
+const NEXT_HEADING = /\n#{1,3} /u;
+const OWNER_HEADING_LINE = /^### (?:Product|Adapter|Suite|Programme)$/mu;
 
 function selected(id: string, verdict: Selected["verdict"], reasons: Selected["reasons"] = []): RecordSummary {
   assert.equal(requirementRecord(id).id, id);
@@ -78,7 +80,7 @@ function sectionAfter(markdown: string, heading: string): string {
   const start = markdown.indexOf(`\n${heading}\n`);
   assert.notEqual(start, -1, `missing ${heading}`);
   const body = markdown.slice(start + heading.length + 2);
-  const end = body.search(/\n#{1,3} /);
+  const end = body.search(NEXT_HEADING);
   return end === -1 ? body : body.slice(0, end);
 }
 
@@ -90,7 +92,10 @@ test("Markdown groups items under owner headings in product, adapter, suite, pro
     positions.every((position) => position > 0),
     "each owner heading that has items, and the warnings heading, appears"
   );
-  assert.deepEqual([...positions].sort((a, b) => a - b), positions);
+  assert.deepEqual(
+    [...positions].sort((a, b) => a - b),
+    positions
+  );
 
   const product = sectionAfter(markdown, "### Product");
   assert.ok(product.includes("- **Fix failed requirement: AS-1.**"));
@@ -142,6 +147,6 @@ test("with nothing to act on, the worklist says so and has no owner headings", (
   const markdown = renderMarkdown(report);
   assert.ok(markdown.startsWith("## Worklist\n"));
   assert.ok(markdown.includes("No blocking actions in the assessed records."));
-  assert.equal(/^### (Product|Adapter|Suite|Programme)$/m.test(markdown), false);
+  assert.equal(OWNER_HEADING_LINE.test(markdown), false);
   assert.deepEqual(shareableReport(report).worklist, { actions: [], warnings: [] });
 });
