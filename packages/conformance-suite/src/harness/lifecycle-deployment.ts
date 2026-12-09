@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { DeploymentObservation } from "../report/result.ts";
+import type { DeploymentObservation, Evidence } from "../report/result.ts";
 
 import type { CapturedExchange, CapturedRequest } from "./http-evidence-shape.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
@@ -355,6 +355,8 @@ export interface LifecycleFixture {
     timing: "now" | "at-end"
   ) => Promise<{
     readonly acknowledged: boolean;
+    /** The owner's own receipt for this operation (request shape, status, redacted body), when the adapter captured it. */
+    readonly evidence?: readonly Evidence[];
     /** Original instruction identity and acceptance observed in the owner's operation, if exposed. */
     readonly instruction?: { readonly id: string; readonly acceptedAt: number };
   }>;

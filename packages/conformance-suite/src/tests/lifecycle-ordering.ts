@@ -227,17 +227,21 @@ const survivesReopen = lifecycleCase(
     }
     await fixture.restartFromDurableHistory();
     await fixture.advanceTo(T0 + 3 * HOUR);
-    const observed = entry(await query(erased), erased);
+    const reopened = await query(erased);
+    const observed = entry(reopened, erased);
     const instruction = object(observed.erasure);
+    // The verdict rests on two exchanges: the owner's acknowledgement before the reopen and the erased grant's own
+    // lifecycle read after it. The unaffected grant's read is a separate control and is not cited as evidence.
+    const decided = [...(owner.evidence ?? []), reopened.evidence];
     if (
       !matches(observed, "revoked", "erase", acceptedAt) ||
       instruction.instruction_id !== owner.instruction.id ||
       time(instruction.accepted_at) !== owner.instruction.acceptedAt ||
       !matches(entry(await query(unaffected), unaffected), "active", "permitted")
     ) {
-      return fail("Restart lost or changed acknowledged erasure or invalidated the unaffected grant.");
+      return fail("Restart lost or changed acknowledged erasure or invalidated the unaffected grant.", decided);
     }
-    return pass();
+    return pass(decided);
   }
 );
 
