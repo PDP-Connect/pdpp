@@ -1,8 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { AssessedAssertion, AssessmentReport, RecordAssessment } from "./result.ts";
+import type { OtherPartyDuty } from "../requirements/other-party.ts";
+import type { NotApplicableRecord, RecordResult, SelectedRecord, UncoveredRecord } from "./record-result.ts";
+import type { AssessedAssertion, AssessmentReport } from "./result.ts";
 import { ACCOUNT_MODEL_LABELS, isScopedPass, statementMismatchText } from "./result.ts";
 import { describeTestedExample, SAMPLED_PASS_NOTE } from "./tested-example.ts";
+import type { Owner, Reason } from "./verdict.ts";
+import { blocksClaim, isUndecidedOutcome, isUndecidedVerdict, keyOf, kindOf, ownerOf } from "./verdict.ts";
 
 // View values are safe as HTML text, and cannot inject terminal control sequences.
 export function assessmentText(value: string): string {
@@ -16,27 +20,118 @@ export function assessmentText(value: string): string {
   );
 }
 
-function settledApartCount(report: AssessmentReport, settledApart: ReadonlySet<string>): number {
-  return report.required.filter(({ caseId }) => settledApart.has(caseId)).length;
+type Selected = SelectedRecord;
+type NotApplicable = NotApplicableRecord;
+type Uncovered = UncoveredRecord;
+
+const isRequiredLevel = (level: string) => !(level === "should" || level === "should-not" || level === "may");
+
+/** The state or verdict a record carries, as one word for a reader. */
+function recordWord(row: RecordResult): string {
+  if (row.state === "selected") {
+    return row.verdict;
+  }
+  return row.state === "not-applicable" && row.basis.code === "role:data-holder" ? "other-party" : row.state;
 }
 
+const isDataHolderDuty = (row: RecordResult): boolean =>
+  row.state === "not-applicable" && row.basis.code === "role:data-holder";
+
+// Guidance is suite-authored; never concatenate target statements into it.
+const FAMILY_ADAPTER_ACTIONS = new Map([
+  [
+    "families.authorization",
+    "Supply an authorization family adapter that stages real disposable owner decisions; see README.md → Run a target.",
+  ],
+  [
+    "families.resources",
+    "Supply a resource family adapter with independently seeded disposable records; see README.md → Record operator adapters.",
+  ],
+  [
+    "families.tokens",
+    "Supply a token family adapter that issues disposable grants and observes the token endpoint; see README.md → Run a target.",
+  ],
+]);
+
+const INPUT_ACTIONS = new Map([
+  [
+    "deployed-account",
+    "Deploy the Account change that checks data-access support, then assess the deployed authorization path.",
+  ],
+  ["implementation-statement", "Review the implementation statement for the assessed revision."],
+]);
+
+/** What to do about one reason, by its kind. The developer, the suite or the programme acts, as the owner says. */
+export function nextStepFor(code: Reason["code"]): string {
+  const key = keyOf(code) ?? "";
+  switch (kindOf(code)) {
+    case "violation":
+      return "Compare the observed detail with the cited Core rule, then rerun this case with --case.";
+    case "should-departure":
+      return "A recommendation was not followed. It does not block the claim; follow it or record why not.";
+    case "pending-errata":
+      return "The programme has an erratum pending on this record. No product action is needed.";
+    case "rerun":
+      return "The exchange was incomplete or inconclusive. Rerun this case; if it recurs, check the target's availability.";
+    case "blocked-by":
+      return `Settle ${key} first, then rerun this case.`;
+    case "control":
+      return (
+        FAMILY_ADAPTER_ACTIONS.get(key) ??
+        `Bind the adapter member ${key} and rerun this case with --case; see README.md → Run a target.`
+      );
+    case "fixture":
+      return "Seed the named fixture on the target, then rerun this case with --case; see README.md → Run a target.";
+    case "input":
+      return (
+        INPUT_ACTIONS.get(key) ?? "Supply the named input using README.md or REVIEW.md, then rerun the assessment."
+      );
+    case "product-answered":
+      return "The product refused a setup step this case needs. Make the product accept it, then rerun this case.";
+    case "adapter-error":
+      return "The adapter threw while the case ran. Fix the adapter member the reason names, then rerun.";
+    case "suite-error":
+      return "A suite maintainer must add the missing case or fix the observation; a target change alone cannot decide this.";
+    default:
+      return "Rerun the assessment.";
+  }
+}
+
+function reasonView(reason: Reason) {
+  return {
+    code: assessmentText(reason.code),
+    owner: ownerOf(reason.code),
+    text: assessmentText(reason.text),
+    nextStep: nextStepFor(reason.code),
+  };
+}
+
+type ReasonView = ReturnType<typeof reasonView>;
+
+const evidenceView = (evidence: readonly { readonly observation: string; readonly source: string }[]) =>
+  evidence.map(({ source, observation }) => ({
+    source: assessmentText(source),
+    observation: assessmentText(observation),
+  }));
+
 /** A declared Not applicable stands only with the record's own Core condition and sourced evidence. */
-function declaredInapplicabilityHolds({ record, declaredInapplicability }: RecordAssessment): boolean {
+function declaredInapplicabilityHolds({ record, basis }: NotApplicable): boolean {
   const { trigger } = record;
   return (
-    declaredInapplicability !== undefined &&
-    trigger.kind === "core-condition" &&
-    declaredInapplicability.condition.coreLine === trigger.coreLine &&
-    declaredInapplicability.condition.condition === trigger.condition &&
-    declaredInapplicability.evidence.some(({ source, observation }) => source.trim() && observation.trim())
+    "evidence" in basis &&
+    basis.shownBy === "declaration" &&
+    trigger.kind !== "unconditional" &&
+    basis.condition.coreLine === trigger.coreLine &&
+    basis.condition.condition === trigger.condition &&
+    basis.evidence.some(({ source, observation }) => source.trim() && observation.trim())
   );
 }
 
 function assertionMatchesRecord(
   assertion: AssessedAssertion | undefined,
-  entry: RecordAssessment
-): assertion is AssessedAssertion {
-  const { record, assessedPart } = entry;
+  record: RecordResult["record"],
+  assessedPart: string | undefined
+): assertion is AssessedAssertion & { readonly outcome: "pass" | "not-applicable" } {
   return (
     assertion !== undefined &&
     assertion.assessedPart === assessedPart &&
@@ -49,47 +144,74 @@ function assertionMatchesRecord(
   );
 }
 
-function verifiedRecord(entry: RecordAssessment, remaining: Map<string, AssessedAssertion>): boolean {
-  const { basis, caseIds, outcome } = entry;
-  if (basis === "declared-inapplicable") {
-    return declaredInapplicabilityHolds(entry);
-  }
-  if (basis !== "cases" || caseIds.length === 0) {
+/** A record that claims Pass, or Not applicable by observation, must be backed by exactly its own cases. */
+function backedByCases(row: Selected | NotApplicable, remaining: Map<string, AssessedAssertion>): boolean {
+  const assessedPart = row.state === "selected" ? row.scope?.assessedPart : undefined;
+  if (row.caseIds.length === 0) {
     return false;
   }
   let passed = false;
-  for (const caseId of caseIds) {
+  for (const caseId of row.caseIds) {
     const assertion = remaining.get(caseId);
-    if (!assertionMatchesRecord(assertion, entry)) {
+    if (!assertionMatchesRecord(assertion, row.record, assessedPart)) {
       return false;
     }
     passed ||= assertion.outcome === "pass";
     remaining.delete(caseId);
   }
-  return outcome === (passed ? "pass" : "not-applicable");
+  return row.state === "selected" ? passed : !passed;
+}
+
+/** A Warning rests on a failed case of its own: the SHOULD departure or the pending erratum is the case's Fail. */
+function warningBackedByFailure(row: Selected, remaining: Map<string, AssessedAssertion>): boolean {
+  const own = row.caseIds.flatMap((caseId) => remaining.get(caseId) ?? []);
+  for (const { caseId } of own) {
+    remaining.delete(caseId);
+  }
+  return own.some(({ outcome }) => outcome === "fail");
+}
+
+function verifiedRecord(row: RecordResult, remaining: Map<string, AssessedAssertion>): boolean {
+  switch (row.state) {
+    case "uncovered":
+      return true;
+    case "not-applicable":
+      if (!("shownBy" in row.basis)) {
+        return true;
+      }
+      return row.basis.shownBy === "declaration" ? declaredInapplicabilityHolds(row) : backedByCases(row, remaining);
+    case "selected":
+      if (row.verdict === "pass") {
+        return backedByCases(row, remaining);
+      }
+      return row.verdict === "warning" && warningBackedByFailure(row, remaining);
+    default:
+      return false;
+  }
 }
 
 /** Check the record/assertion join before accepting a successful imported report. */
-function hasCompleteCoverage(report: AssessmentReport, required: readonly RecordAssessment[]): boolean {
-  if (!(report.subject.id.trim() && report.subject.version.trim() && required.length && report.required.length)) {
+function hasCompleteCoverage(report: AssessmentReport): boolean {
+  const selected = report.records.filter((row) => row.state === "selected");
+  if (!(report.subject.id.trim() && report.subject.version.trim() && selected.length)) {
     return false;
   }
+  const all = [...report.required, ...report.should, ...report.may];
+  // A case under a record that is another party's, or one a declaration settled, is shown with that record.
   const settledApart = new Set(
-    report.records.flatMap(({ basis, caseIds }) =>
-      basis === "other-party" || basis === "declared-inapplicable" ? caseIds : []
+    report.records.flatMap((row) =>
+      row.state === "not-applicable" &&
+      (isDataHolderDuty(row) || ("shownBy" in row.basis && row.basis.shownBy === "declaration"))
+        ? row.caseIds
+        : []
     )
   );
-  const remaining = new Map(
-    report.required.filter(({ caseId }) => !settledApart.has(caseId)).map((assertion) => [assertion.caseId, assertion])
-  );
-  if (
-    remaining.size !== report.required.length - settledApartCount(report, settledApart) ||
-    new Set(required.map(({ record }) => record.id)).size !== required.length
-  ) {
+  const remaining = new Map(all.filter(({ caseId }) => !settledApart.has(caseId)).map((a) => [a.caseId, a]));
+  if (new Set(report.records.map(({ record }) => record.id)).size !== report.records.length) {
     return false;
   }
-  for (const entry of required) {
-    if (!verifiedRecord(entry, remaining)) {
+  for (const row of report.records) {
+    if (!verifiedRecord(row, remaining)) {
       return false;
     }
   }
@@ -98,15 +220,13 @@ function hasCompleteCoverage(report: AssessmentReport, required: readonly Record
 
 function verdictText(
   implied: 0 | 1 | 2,
-  unverified: number,
-  suiteSide: number,
-  notTested: number,
-  otherParty: number,
+  undecided: readonly Selected[],
   requiredScopedPass: number,
+  otherParty: number,
   subject: string
 ): string {
   if (implied === 0) {
-    return `every required assertion passed or is not applicable with evidence${
+    return `every selected record passed or carries only a warning${
       requiredScopedPass > 0
         ? `; ${requiredScopedPass} of those passes ${requiredScopedPass === 1 ? "covers" : "cover"} only ${subject}'s part, and the app owns the rest of each duty`
         : ""
@@ -117,15 +237,14 @@ function verdictText(
     }`;
   }
   if (implied === 1) {
-    return "at least one required assertion failed";
+    return "at least one selected record failed";
   }
-  if (unverified === 0 && notTested > 0) {
-    return `assessment incomplete (${notTested} required records are not tested directly; each states its reason)`;
+  if (undecided.length === 0) {
+    return "assessment incomplete (selected records, assertion evidence or subject identity are missing or inconsistent)";
   }
-  if (unverified === 0) {
-    return "assessment incomplete (required records, assertion evidence or subject identity are missing or inconsistent)";
-  }
-  return `assessment incomplete (${unverified} Not verified: ${suiteSide} need a suite case, ${unverified - suiteSide} need an input from the target)`;
+  const byOwner = (owner: Owner) =>
+    undecided.filter((row) => row.reasons[0] !== undefined && ownerOf(row.reasons[0].code) === owner).length;
+  return `assessment incomplete (${undecided.length} undecided: ${byOwner("developer")} need an action from the developer, ${byOwner("suite")} need the suite, ${byOwner("programme")} need the programme)`;
 }
 
 function signedStatementLabel(screened: boolean, kind: string): string {
@@ -135,12 +254,13 @@ function signedStatementLabel(screened: boolean, kind: string): string {
   return kind === "reviewed" ? "Attested — reviewed" : "Attested, not reviewed";
 }
 
-function assertionView(assertion: AssessedAssertion, row: RecordAssessment | undefined) {
+function assertionView(assertion: AssessedAssertion, row: RecordResult | undefined) {
   const { accountModel, wireTraceSource, configurationDigest, provenanceNote } = assertion;
-  const duty = row?.assessedPart && row.otherParty;
+  const duty = row?.state === "selected" && row.scope?.assessedPart ? row.scope.remainder.duty : undefined;
   const remainingDuty = duty && `Duty of ${assessmentText(duty.dataHolder)}: ${assessmentText(duty.basis)}`;
   const modelMode = accountModel === undefined ? undefined : ACCOUNT_MODEL_LABELS[accountModel];
-  const staleStatement = row?.basis === "stale-declaration" ? row.missingInputs[0] : undefined;
+  const stale =
+    row?.state === "selected" ? row.reasons.find(({ code }) => code === "input:implementation-statement") : undefined;
   const common = {
     caseId: assessmentText(assertion.caseId),
     requirementId: assessmentText(assertion.requirement.id),
@@ -149,37 +269,41 @@ function assertionView(assertion: AssessedAssertion, row: RecordAssessment | und
     coreText: assessmentText(assertion.requirement.text),
     outcome: assertion.outcome,
     // The record's own outcome, so a row never reads as the record's verdict when the record is settled otherwise.
-    recordOutcome: row?.outcome,
+    recordOutcome: row && recordWord(row),
     accountModel,
     modelMode,
     remainingDuty,
-    staleStatement: staleStatement === undefined ? undefined : assessmentText(staleStatement),
+    staleStatement: stale === undefined ? undefined : assessmentText(stale.text),
     wireTraceSource,
     configurationDigest,
     provenanceNote,
   };
   // biome-ignore lint/style/useDefaultSwitchClause: exhaustive over the outcome union; a default would hide a newly added outcome from the compiler.
   switch (assertion.outcome) {
-    case "not-verified":
-      return { ...common, missingInput: assessmentText(assertion.missingInput) };
+    case "inconclusive":
+    case "not-run":
+    case "error":
+      return {
+        ...common,
+        reason: reasonView(assertion.reason),
+        ...("violation" in assertion && {
+          violation: {
+            recordId: assessmentText(assertion.violation.recordId),
+            detail: assessmentText(assertion.violation.detail),
+            evidence: evidenceView(assertion.violation.evidence),
+          },
+        }),
+        ...(assertion.outcome === "inconclusive" &&
+          assertion.evidence && { evidence: evidenceView(assertion.evidence) }),
+      };
     case "not-applicable":
       return {
         ...common,
         condition: { coreLine: assertion.condition.coreLine, condition: assessmentText(assertion.condition.condition) },
-        evidence: assertion.evidence.map(({ source, observation }) => ({
-          source: assessmentText(source),
-          observation: assessmentText(observation),
-        })),
+        evidence: evidenceView(assertion.evidence),
       };
     case "fail":
-      return {
-        ...common,
-        detail: assessmentText(assertion.detail),
-        evidence: assertion.evidence.map(({ source, observation }) => ({
-          source: assessmentText(source),
-          observation: assessmentText(observation),
-        })),
-      };
+      return { ...common, detail: assessmentText(assertion.detail), evidence: evidenceView(assertion.evidence) };
     case "pass":
       return {
         ...common,
@@ -187,28 +311,23 @@ function assertionView(assertion: AssessedAssertion, row: RecordAssessment | und
           sampleNote: SAMPLED_PASS_NOTE,
           testedOn: assertion.testedOn.map((example) => assessmentText(describeTestedExample(example))),
         }),
-        evidence: assertion.evidence.map(({ source, observation }) => ({
-          source: assessmentText(source),
-          observation: assessmentText(observation),
-        })),
+        evidence: evidenceView(assertion.evidence),
       };
   }
 }
 
-const isRequiredLevel = (level: string) => !(level === "should" || level === "should-not" || level === "may");
-
 /** A Core record that states no duty: its reason stands in for a verdict. */
-function notTestedView({ record, reason }: RecordAssessment) {
+function notTestedView({ record, text }: Uncovered) {
   return {
     requirementId: assessmentText(record.id),
     coreLine: record.coreLine,
     coreText: assessmentText(record.text),
-    reason: assessmentText(reason ?? ""),
+    reason: assessmentText(text),
   };
 }
 
 /** A MAY record no case judged: a permission, listed so it is shown and never counted as a gap. */
-function optionalView({ record }: RecordAssessment) {
+function optionalView({ record }: Uncovered) {
   return {
     requirementId: assessmentText(record.id),
     role: assessmentText(record.role),
@@ -219,7 +338,8 @@ function optionalView({ record }: RecordAssessment) {
 
 /** A duty that falls on another party in this deployment: whose it is, the Core lines that say so, and the declaration. */
 function otherPartyView(
-  { record, otherParty }: RecordAssessment,
+  record: RecordResult["record"],
+  duty: OtherPartyDuty | undefined,
   cases: readonly ReturnType<typeof assertionView>[] = []
 ) {
   return {
@@ -228,55 +348,89 @@ function otherPartyView(
     role: assessmentText(record.role),
     coreLine: record.coreLine,
     coreText: assessmentText(record.text),
-    dataHolder: assessmentText(otherParty?.dataHolder ?? ""),
-    coreLines: (otherParty?.coreLines ?? []).map(assessmentText),
-    basis: assessmentText(otherParty?.basis ?? ""),
-    declaration: assessmentText(otherParty?.declarationSource ?? ""),
+    dataHolder: assessmentText(duty?.dataHolder ?? ""),
+    coreLines: (duty?.coreLines ?? []).map(assessmentText),
+    basis: assessmentText(duty?.basis ?? ""),
+    declaration: assessmentText(duty?.declarationSource ?? ""),
   };
 }
 
 /** A Core condition the target's declaration shows false, with its sourced evidence. */
-function declaredInapplicableView({ record, declaredInapplicability }: RecordAssessment) {
+function declaredInapplicableView({ record, basis }: NotApplicable) {
+  const declared = "evidence" in basis ? basis : undefined;
   return {
     requirementId: assessmentText(record.id),
     coreLine: record.coreLine,
     coreText: assessmentText(record.text),
     condition: {
-      coreLine: declaredInapplicability?.condition.coreLine ?? record.coreLine,
-      condition: assessmentText(declaredInapplicability?.condition.condition ?? ""),
+      coreLine: declared?.condition.coreLine ?? record.coreLine,
+      condition: assessmentText(declared?.condition.condition ?? ""),
     },
-    evidence: (declaredInapplicability?.evidence ?? []).map(({ source, observation }) => ({
-      source: assessmentText(source),
-      observation: assessmentText(observation),
-    })),
+    evidence: evidenceView(declared?.evidence ?? []),
   };
 }
 
-/** A planned duty no case judged: it has no assertion to list, so the record names what is missing. */
-function gapView(
-  { record, basis, cause, missingInputs, blockedBy, requiredStatement, reason }: RecordAssessment,
-  attestation?: string
-) {
-  return {
-    ...(basis === "signed-statement" &&
-      reason !== undefined && {
-        statementSlot: {
-          reason: assessmentText(reason),
-          label: attestation ?? "Needs the implementer's signed statement",
-        },
-      }),
-    requiredStatement: requiredStatement === undefined ? undefined : assessmentText(requiredStatement),
+/** A planned duty no case settled: the record names what it still needs, who acts, and what to do. */
+function gapView(row: Selected | Uncovered, attestation?: string) {
+  const { record } = row;
+  const base = {
     requirementId: assessmentText(record.id),
     coreLine: record.coreLine,
     coreText: assessmentText(record.text),
-    basis,
-    cause: cause ?? "target",
-    missingInputs: missingInputs.map(assessmentText),
-    blockedBy: (blockedBy ?? []).map(assessmentText),
+  };
+  if (row.state === "uncovered") {
+    return {
+      ...base,
+      state: "uncovered" as const,
+      verdict: undefined,
+      evidenceMode: undefined,
+      reasons: [] as ReasonView[],
+      uncovered: { why: row.why, text: assessmentText(row.text) },
+      statementSlot: undefined,
+      blockedBy: [] as string[],
+    };
+  }
+  const statement = row.reasons.find(
+    ({ code }) => code === "input:statement-list" || code === "input:statement-trust-root"
+  );
+  return {
+    ...base,
+    state: "selected" as const,
+    verdict: row.verdict,
+    evidenceMode: row.evidenceMode,
+    reasons: row.reasons.map(reasonView),
+    uncovered: undefined,
+    statementSlot:
+      statement && row.evidenceMode === "attested"
+        ? { label: attestation ?? "Needs the implementer's signed statement" }
+        : undefined,
+    blockedBy: row.reasons.flatMap(({ code }) =>
+      kindOf(code) === "blocked-by" ? [assessmentText(keyOf(code) ?? "")] : []
+    ),
   };
 }
 
+type GapView = ReturnType<typeof gapView>;
+
+/** Whether a record's reasons say more than the rows of its own cases do, so the record is listed on its own. */
+function needsRecordRow(row: Selected, byCaseId: ReadonlyMap<string, AssessedAssertion>): boolean {
+  if (!isUndecidedVerdict(row.verdict)) {
+    return false;
+  }
+  const caseReasons = new Set(
+    row.caseIds.flatMap((caseId) => {
+      const assertion = byCaseId.get(caseId);
+      return assertion && isUndecidedOutcome(assertion)
+        ? [`${assertion.reason.code}\u0000${assertion.reason.text}`]
+        : [];
+    })
+  );
+  return row.caseIds.length === 0 || row.reasons.some(({ code, text }) => !caseReasons.has(`${code}\u0000${text}`));
+}
+
 export function assessmentView(report: AssessmentReport) {
+  const byCaseId = new Map([...report.required, ...report.should, ...report.may].map((a) => [a.caseId, a] as const));
+  const selectedRows = report.records.flatMap((row): Selected[] => (row.state === "selected" ? [row] : []));
   const required = report.records.filter(({ record }) => isRequiredLevel(record.level));
   const byCase = new Map(report.records.flatMap((row) => row.caseIds.map((id) => [id, row] as const)));
   const attestedSlots = new Map(
@@ -284,30 +438,48 @@ export function assessmentView(report: AssessmentReport) {
       .filter(({ caseId }) => caseId.startsWith("statement-slot:"))
       .map(({ requirementId, label }) => [requirementId, label])
   );
-  const gap = (row: RecordAssessment) => gapView(row, attestedSlots.get(row.record.id));
+  const gap = (row: Selected | Uncovered): GapView => gapView(row, attestedSlots.get(row.record.id));
   const finding = (assertion: AssessedAssertion) => assertionView(assertion, byCase.get(assertion.caseId));
   // A case under a record that is another party's is shown with that record, never among the subject's own rows.
-  const isSettledApart = ({ caseId }: AssessedAssertion) => byCase.get(caseId)?.outcome === "other-party";
+  const isSettledApart = ({ caseId }: AssessedAssertion) => {
+    const row = byCase.get(caseId);
+    return row !== undefined && isDataHolderDuty(row);
+  };
   const ownRows = (list: readonly AssessedAssertion[]) => list.filter((assertion) => !isSettledApart(assertion));
-  const settledApartCases = (row: RecordAssessment) =>
+  const settledApartCases = (row: RecordResult) =>
     [...report.required, ...report.should, ...report.may]
       .filter((assertion) => row.caseIds.includes(assertion.caseId))
       .map(finding);
+  const gapsOf = (rows: readonly RecordResult[]): GapView[] =>
+    rows.flatMap((row) => {
+      if (row.state === "uncovered") {
+        return row.why === "no-case" ? [gap(row)] : [];
+      }
+      return row.state === "selected" && needsRecordRow(row, byCaseId) ? [gap(row)] : [];
+    });
+  const tally = (rows: readonly RecordResult[]) => {
+    const verdict = (wanted: string) => rows.filter((row) => row.state === "selected" && row.verdict === wanted).length;
+    const scopedPass = rows.filter(isScopedPass).length;
+    return {
+      pass: verdict("pass") - scopedPass,
+      scopedPass,
+      warning: verdict("warning"),
+      fail: verdict("fail"),
+      inconclusive: verdict("inconclusive"),
+      notRun: verdict("not-run"),
+      error: verdict("error"),
+      notApplicable: rows.filter((row) => row.state === "not-applicable" && !isDataHolderDuty(row)).length,
+      otherParty: rows.filter(isDataHolderDuty).length,
+      uncovered: rows.filter((row) => row.state === "uncovered").length,
+    };
+  };
   const roles = [...new Set(required.map(({ record }) => record.role))].map((role) => {
     const records = required.filter((entry) => entry.record.role === role);
     const ids = new Set(records.map(({ record }) => record.id));
-    const count = (outcome: RecordAssessment["outcome"]) => records.filter((r) => r.outcome === outcome).length;
-    const scopedPass = records.filter(isScopedPass).length;
     return {
       role: assessmentText(role),
       counts: {
-        pass: count("pass") - scopedPass,
-        scopedPass,
-        fail: count("fail"),
-        notApplicable: count("not-applicable"),
-        notVerified: count("not-verified"),
-        notTested: count("not-tested"),
-        otherParty: count("other-party"),
+        ...tally(records),
         // Only a statement that passed the screen closes a slot. An unscreened report counts none.
         attested: new Set(
           (report.slots ?? [])
@@ -316,55 +488,57 @@ export function assessmentView(report: AssessmentReport) {
         ).size,
       },
       assertions: ownRows(report.required.filter(({ requirement }) => requirement.role === role)).map(finding),
-      gaps: records.filter(({ basis, outcome }) => basis !== "cases" && outcome === "not-verified").map(gap),
-      notTested: records.filter(({ outcome }) => outcome === "not-tested").map(notTestedView),
+      gaps: gapsOf(records),
+      notTested: records.flatMap((row) =>
+        row.state === "uncovered" && row.why === "no-duty" ? [notTestedView(row)] : []
+      ),
       otherParty: report.records
-        .filter(({ outcome, record }) => record.role === role && outcome === "other-party")
-        .map((row) => otherPartyView(row, settledApartCases(row))),
-      declaredInapplicable: records
-        .filter(({ basis }) => basis === "declared-inapplicable")
-        .map(declaredInapplicableView),
+        .filter((row): row is NotApplicable => row.record.role === role && isDataHolderDuty(row))
+        .map((row) =>
+          otherPartyView(row.record, "duty" in row.basis ? row.basis.duty : undefined, settledApartCases(row))
+        ),
+      declaredInapplicable: records.flatMap((row) =>
+        row.state === "not-applicable" && "evidence" in row.basis && row.basis.shownBy === "declaration"
+          ? [declaredInapplicableView(row)]
+          : []
+      ),
     };
   });
-  const unverified = required.filter((entry) => entry.outcome === "not-verified");
-  const suiteSide = unverified.filter(({ cause }) => cause === "suite").length;
+  const undecided = selectedRows.filter(({ verdict }) => isUndecidedVerdict(verdict));
   // A failure at either level beats incomplete evidence, even if the stored exit code says otherwise.
   const failed =
-    required.some(({ outcome }) => outcome === "fail") ||
-    report.required.some(
-      ({ outcome, accountModel, caseId }) =>
-        outcome === "fail" && !(accountModel && byCase.get(caseId)?.basis === "account-model")
-    );
+    selectedRows.some(({ verdict }) => verdict === "fail") ||
+    report.required.some(({ outcome, accountModel, caseId }) => {
+      if (outcome !== "fail") {
+        return false;
+      }
+      const row = byCase.get(caseId);
+      // A Fail the level fold turned into a Warning or an Error is that record's verdict, not a required failure.
+      const folded = row?.state === "selected" && (row.verdict === "warning" || row.verdict === "error");
+      const modelled = row?.state === "selected" && row.reasons.some(({ code }) => code === "input:deployed-account");
+      return !(folded || (accountModel && modelled));
+    });
   let implied: 0 | 1 | 2 = 2;
   if (failed) {
     implied = 1;
   } else if (
-    unverified.length === 0 &&
-    hasCompleteCoverage(
-      report,
-      required.filter(({ outcome }) => outcome !== "other-party")
-    )
+    undecided.length === 0 &&
+    selectedRows.every(({ verdict }) => !blocksClaim(verdict)) &&
+    !report.statementMismatch &&
+    hasCompleteCoverage(report)
   ) {
     implied = 0;
   }
   const exitCodeDisagrees = implied !== report.exitCode;
-  const notTested = required.filter((entry) => entry.outcome === "not-tested").length;
-  const otherParty = required.filter((entry) => entry.outcome === "other-party").length;
+  const otherParty = report.records.filter(isDataHolderDuty).length;
   const requiredScopedPass = required.filter(isScopedPass).length;
-  const headline = verdictText(
-    implied,
-    unverified.length,
-    suiteSide,
-    notTested,
-    otherParty,
-    requiredScopedPass,
-    assessmentText(report.subject.id)
-  );
-  const verdict = exitCodeDisagrees
+  const headline = verdictText(implied, undecided, requiredScopedPass, otherParty, assessmentText(report.subject.id));
+  const headlineVerdict = exitCodeDisagrees
     ? `${headline}; the report's exit code ${report.exitCode} disagrees with its records (expected ${implied})`
     : headline;
   const scopedPass = report.records.filter(isScopedPass).length;
   const subjectRevision = report.statementMismatch?.assessedRevision ?? report.implementationStatement?.revision;
+  const isShould = (level: string) => level === "should" || level === "should-not";
   return {
     statementMismatch: report.statementMismatch && assessmentText(statementMismatchText(report.statementMismatch)),
     subject: {
@@ -390,57 +564,47 @@ export function assessmentView(report: AssessmentReport) {
       revision: assessmentText(report.implementationStatement.revision),
       facts: Object.entries(report.implementationStatement.facts).map(([name, evidence]) => ({
         name: assessmentText(name),
-        evidence: evidence.map(({ source, observation }) => ({
-          source: assessmentText(source),
-          observation: assessmentText(observation),
-        })),
+        evidence: evidenceView(evidence),
       })),
     },
-    sharedDuties: report.records.flatMap((entry) =>
-      entry.assessedPart && entry.otherParty
+    sharedDuties: selectedRows.flatMap((row) =>
+      row.scope
         ? [
             {
-              ...otherPartyView(entry),
-              assessedPart: assessmentText(entry.assessedPart),
-              outcome: assessmentText(entry.outcome),
-              missingInputs: entry.missingInputs.map(assessmentText),
+              ...otherPartyView(row.record, row.scope.remainder.duty),
+              assessedPart: assessmentText(row.scope.assessedPart),
+              outcome: row.verdict,
+              reasons: row.reasons.map(reasonView),
             },
           ]
         : []
     ),
     scope: {
-      inScope: report.counts.inScope,
-      outOfScope: report.counts.outOfScope,
-      otherParty: report.counts.otherParty,
-      pass: report.records.filter(({ outcome }) => outcome === "pass").length - scopedPass,
+      records: report.counts.records,
+      selected: report.counts.selected,
+      notApplicable: report.counts.notApplicable,
+      uncovered: report.counts.uncovered,
+      otherParty,
+      pass: selectedRows.filter(({ verdict }) => verdict === "pass").length - scopedPass,
       scopedPass,
-      // A SHOULD Fail is a missed recommendation, not a required failure: the two are counted apart.
-      requiredFail: report.records.filter(({ outcome, record }) => outcome === "fail" && isRequiredLevel(record.level))
+      // A SHOULD departure is a Warning: a missed recommendation, not a required failure.
+      requiredFail: selectedRows.filter(({ verdict }) => verdict === "fail").length,
+      recommendedWarning: selectedRows.filter(({ verdict, record }) => verdict === "warning" && isShould(record.level))
         .length,
-      recommendedFail: report.records.filter(
-        ({ outcome, record }) => outcome === "fail" && !isRequiredLevel(record.level)
-      ).length,
     },
     exitCode: report.exitCode,
     exitCodeDisagrees,
     impliedExitCode: implied,
-    verdict,
+    verdict: headlineVerdict,
     requiredScopedPass,
     roles,
     should: ownRows(report.should).map(finding),
-    shouldGaps: report.records
-      .filter(
-        ({ record, basis, outcome }) =>
-          (record.level === "should" || record.level === "should-not") &&
-          basis !== "cases" &&
-          outcome === "not-verified"
-      )
-      .map(gap),
+    shouldGaps: gapsOf(report.records.filter(({ record }) => isShould(record.level))),
     may: ownRows(report.may).map(finding),
-    mayGaps: report.records
-      .filter(({ record, basis, outcome }) => record.level === "may" && basis !== "cases" && outcome === "not-verified")
-      .map(gap),
-    optional: report.records.filter(({ outcome }) => outcome === "optional").map(optionalView),
+    mayGaps: gapsOf(report.records.filter(({ record }) => record.level === "may")),
+    optional: report.records.flatMap((row) =>
+      row.state === "uncovered" && row.why === "permission" ? [optionalView(row)] : []
+    ),
     screened: report.slots !== undefined,
     signedStatements: report.signedStatements.map((s) => ({
       label: signedStatementLabel(report.slots !== undefined, s.kind),

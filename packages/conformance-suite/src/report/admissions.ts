@@ -11,7 +11,9 @@ import type { AttestationContext, AttestedStatement } from "./attestation.ts";
 import { screenAttestations, statementSha256, subjectSha256 } from "./attestation.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
 import { assessPlan, buildAssessmentPlan } from "./plan.ts";
+import type { NotApplicableRecord, RecordResult } from "./record-result.ts";
 import type { AssessedAssertion, AssessmentReport } from "./result.ts";
+import { kindOf } from "./verdict.ts";
 
 export type AdmissionRole = "source-declaration" | "client" | "authorization-server" | "resource-server";
 
@@ -201,14 +203,14 @@ function observedPart(entry: PlannedRecord, byCase: ReturnType<typeof indexedAss
  */
 function declaredInapplicable(
   entry: PlannedRecord,
-  row: AssessmentReport["records"][number],
+  row: RecordResult,
   byCase: ReturnType<typeof indexedAssertions>
 ): boolean {
   if (entry.kind !== "declared" || entry.declaration.kind !== "not-applicable") {
     return false;
   }
   const { declaration, record } = entry;
-  const reported = row.declaredInapplicability;
+  const reported = row.state === "not-applicable" && "shownBy" in row.basis ? row.basis : undefined;
   const cases = entry.underlying.kind === "cases" ? entry.underlying.cases : [];
   const contradicted = cases.some(({ caseId }) =>
     (byCase.get(`${record.id}/${caseId}`) ?? []).some(
@@ -216,40 +218,69 @@ function declaredInapplicable(
     )
   );
   return (
-    row.basis === "declared-inapplicable" &&
-    reported !== undefined &&
+    reported?.shownBy === "declaration" &&
     inapplicabilityProblem(record, { recordId: record.id, ...declaration }) === undefined &&
-    isDeepStrictEqual(reported, { condition: declaration.condition, evidence: declaration.evidence }) &&
+    isDeepStrictEqual(
+      { condition: reported.condition, evidence: reported.evidence },
+      { condition: declaration.condition, evidence: declaration.evidence }
+    ) &&
     !contradicted
   );
 }
 
+const isStatementSlotRow = (row: RecordResult): boolean =>
+  row.state === "selected" &&
+  row.evidenceMode === "attested" &&
+  row.reasons.some(({ code }) => code === "input:statement-list" || code === "input:statement-trust-root");
+
+/** A Warning from a pending erratum is the programme's open question, not the subject's departure: it never blocks. */
+const isErratumWarning = (row: RecordResult): boolean =>
+  row.state === "selected" &&
+  row.verdict === "warning" &&
+  row.reasons.every(({ code }) => kindOf(code) === "pending-errata");
+
+/** Where a record that is Not applicable stands: another party's, or a declared inapplicability the plan must support. */
+function notApplicableStanding(
+  entry: PlannedRecord,
+  row: NotApplicableRecord,
+  byCase: ReturnType<typeof indexedAssertions>
+): Standing | undefined {
+  if (row.basis.code === "role:data-holder") {
+    return entry.kind === "declared" || entry.kind === "scoped" ? "other-party" : "missing";
+  }
+  if ("shownBy" in row.basis && row.basis.shownBy === "declaration") {
+    return declaredInapplicable(entry, row, byCase) ? "own" : "missing";
+  }
+  return undefined;
+}
+
+/** Whether the record's own cases decided it: a Pass, a pending-erratum Warning, or an inapplicability they observed. */
+const decidedByCases = (row: RecordResult): boolean =>
+  row.state === "selected"
+    ? row.verdict === "pass" || isErratumWarning(row)
+    : row.state === "not-applicable" && "shownBy" in row.basis && row.basis.shownBy === "observation";
+
 /** Where one required record stands for admission. */
 function standing(
   entry: PlannedRecord,
-  row: AssessmentReport["records"][number],
+  row: RecordResult,
   byCase: ReturnType<typeof indexedAssertions>,
   reviewed: ReadonlySet<string>
 ): Standing {
   const { id } = entry.record;
-  if (row.outcome === "other-party") {
-    return row.basis === "other-party" && (entry.kind === "declared" || entry.kind === "scoped")
-      ? "other-party"
-      : "missing";
+  if (row.state === "not-applicable") {
+    const settled = notApplicableStanding(entry, row, byCase);
+    if (settled) {
+      return settled;
+    }
   }
-  if (row.outcome === "not-applicable" && row.basis === "declared-inapplicable") {
-    return declaredInapplicable(entry, row, byCase) ? "own" : "missing";
-  }
-  if (entry.kind === "statement-slot" && row.basis === "signed-statement") {
+  if (entry.kind === "statement-slot" && isStatementSlotRow(row)) {
     return reviewed.has(id) ? "own" : "pending-statement";
   }
-  if (entry.kind === "cases" && row.basis === "cases" && ["pass", "not-applicable"].includes(row.outcome)) {
+  if (entry.kind === "cases" && decidedByCases(row)) {
     return casesPass(id, entry.cases, byCase) ? "own" : "missing";
   }
-  if (row.basis === "cases" && row.outcome === "pass") {
-    return observedPart(entry, byCase);
-  }
-  return "missing";
+  return row.state === "selected" && row.verdict === "pass" ? observedPart(entry, byCase) : "missing";
 }
 
 /**
@@ -270,7 +301,11 @@ function assessRequired(
     const { id } = entry.record;
     const matches = report.records.filter((value) => value.record.id === id);
     const [row] = matches;
-    const sound = matches.length === 1 && row && isDeepStrictEqual(row.record, entry.record) && row.outcome !== "fail";
+    const sound =
+      matches.length === 1 &&
+      row &&
+      isDeepStrictEqual(row.record, entry.record) &&
+      !(row.state === "selected" && row.verdict === "fail");
     grouped[sound ? standing(entry, row, byCase, reviewed) : "missing"].push(id);
   }
   return {
@@ -396,7 +431,10 @@ function roleBlockers(role: AdmissionRole, report: AssessmentReport, intake: Int
   }
   if (
     (role === "authorization-server" || role === "resource-server") &&
-    !report.records.some(({ record }) => record.role === role)
+    // A record Not applicable by an unclaimed role says the report did not assess this one.
+    !report.records.some(
+      (row) => row.record.role === role && !(row.state === "not-applicable" && row.basis.code === `role:${role}`)
+    )
   ) {
     result.push(blocker("11", "Operator results do not state this claimed Core role."));
   }
@@ -461,7 +499,7 @@ function scopeBlockers(report: AssessmentReport, plan: AssessmentPlan, byCase: R
   const expected = new Map(
     plan.cases.map(({ caseId, requirement }) => [`${requirement.id}/${caseId}`, bucketFor(requirement.level)])
   );
-  const knownIds = new Set(plan.entries.map(({ record }) => record.id));
+  const knownIds = new Set([...plan.entries.map(({ record }) => record.id), ...plan.outOfScope.map(({ id }) => id)]);
   const invalidAssertionIds = new Set<string>();
   let invalidAssertionCount = 0;
   for (const [id, rows] of byCase) {
@@ -517,7 +555,7 @@ function verifyReportSummary(report: AssessmentReport, plan: AssessmentPlan): bo
     });
     return (
       isDeepStrictEqual(rebuilt.records, report.records) &&
-      isDeepStrictEqual(rebuilt.outOfScope, report.outOfScope) &&
+      rebuilt.assessmentVersion === report.assessmentVersion &&
       isDeepStrictEqual(rebuilt.counts, report.counts) &&
       rebuilt.exitCode === report.exitCode
     );
@@ -552,9 +590,9 @@ export function assessAdmissions(
       Array.isArray(report.should) &&
       Array.isArray(report.may) &&
       Array.isArray(report.signedStatements) &&
-      Array.isArray(report.outOfScope)
+      submitted?.assessmentVersion === "3"
     ) ||
-    typeof submitted?.subject?.id !== "string" ||
+    typeof submitted.subject?.id !== "string" ||
     !report.subject.id.trim() ||
     typeof submitted.subject.version !== "string" ||
     !report.subject.version.trim() ||

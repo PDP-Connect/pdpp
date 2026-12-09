@@ -19,12 +19,12 @@ function findingLabel(item: Finding): string {
     return "PASS (conditional on Account change)";
   }
   if (item.accountModel && (item.outcome === "pass" || item.outcome === "fail")) {
-    return `${item.outcome.toUpperCase()} (Account model)`;
+    return `${outcomeWords(item.outcome)} (Account model)`;
   }
   if (item.outcome === "pass" && item.remainingDuty) {
     return "PASS (service part)";
   }
-  return item.outcome.toUpperCase();
+  return outcomeWords(item.outcome);
 }
 
 export function findingLines(item: Finding): string[] {
@@ -52,11 +52,18 @@ export function findingLines(item: Finding): string[] {
   if ("condition" in item) {
     lines.push(`  Core condition (line ${item.condition.coreLine}): ${item.condition.condition}`);
   }
-  if ("missingInput" in item) {
+  if ("reason" in item) {
     lines.push(
-      `  Missing input: ${item.missingInput}`,
-      `  Next step: ${fixtureActions.get(item.missingInput) ?? "Supply the named evidence and rerun this case with --case; see README.md → Run a target."}`
+      `  Reason (${item.reason.owner} acts): ${item.reason.text}`,
+      `  Reason code: ${item.reason.code}`,
+      `  Next step: ${item.reason.nextStep}`
     );
+  }
+  if ("violation" in item) {
+    lines.push(`  Observed violation of ${item.violation.recordId}: ${item.violation.detail}`);
+    for (const evidence of item.violation.evidence) {
+      lines.push(`  Violation evidence: ${evidence.observation} (source: ${evidence.source})`);
+    }
   }
   if ("testedOn" in item && item.testedOn?.length) {
     lines.push(`  ${item.sampleNote}`, "  Tested on", ...item.testedOn.map((example) => `    • ${example}`));
@@ -72,50 +79,31 @@ export function findingLines(item: Finding): string[] {
   return lines;
 }
 
-// Guidance is suite-authored; never concatenate target statements into it.
-const fixtureActions = new Map([
-  [
-    "Family adapter: authorization",
-    "Supply an authorization family adapter that stages real disposable owner decisions; see README.md → Run a target.",
-  ],
-  [
-    "Family adapter: resources",
-    "Supply a resource family adapter with independently seeded disposable records; see README.md → Record operator adapters.",
-  ],
-  [
-    "Family adapter: tokens",
-    "Supply a token family adapter that issues disposable grants and observes the token endpoint; see README.md → Run a target.",
-  ],
-]);
-
-const gapActions = new Map([
-  ["stale-declaration", "Review the implementation statement for the assessed revision."],
-  [
-    "account-model",
-    "Deploy the Account change that checks data-access support, then assess the deployed authorization path.",
-  ],
-]);
-
 function gapLines(gap: View["roles"][number]["gaps"][number]): string[] {
+  if (gap.uncovered) {
+    return [
+      `UNCOVERED · ${gap.requirementId} · Core line ${gap.coreLine} · no case`,
+      `  Core: ${gap.coreText}`,
+      `  No case in this suite release decides this record: ${gap.uncovered.text}`,
+      "  Next step: A suite maintainer must add the missing case or observation; a target change alone cannot establish this duty.",
+    ];
+  }
+  const label = outcomeWords(gap.verdict ?? "");
   if (gap.statementSlot) {
     return [
       `${gap.statementSlot.label} · ${gap.requirementId} · Core line ${gap.coreLine}`,
       `  Core: ${gap.coreText}`,
-      `  Why a statement is needed: ${gap.statementSlot.reason}`,
-      ...(gap.requiredStatement === undefined ? [] : [`  Statement to sign: ${gap.requiredStatement}`]),
+      ...gap.reasons.map((reason) => `  Why a statement is needed: ${reason.text}`),
     ];
   }
-  const who = gap.cause === "suite" ? "the suite" : "the target";
-  const defaultAction =
-    gap.cause === "suite"
-      ? "A suite maintainer must add the missing case or observation; a target change alone cannot establish this duty."
-      : "Supply the named input using README.md or REVIEW.md, then rerun the assessment.";
   return [
-    `NOT VERIFIED · ${gap.requirementId} · Core line ${gap.coreLine} · ${gap.basis}`,
+    `${label} · ${gap.requirementId} · Core line ${gap.coreLine} · ${gap.evidenceMode}`,
     `  Core: ${gap.coreText}`,
-    ...gap.missingInputs.map((input) => `  Missing input (${who} must supply): ${input}`),
-    ...(gap.requiredStatement === undefined ? [] : [`  Statement to sign: ${gap.requiredStatement}`]),
-    `  Next step: ${gapActions.get(gap.basis) ?? defaultAction}`,
+    ...gap.reasons.flatMap((reason) => [
+      `  Reason (${reason.owner} acts): ${reason.text}`,
+      `  Reason code: ${reason.code}`,
+      `  Next step: ${reason.nextStep}`,
+    ]),
     ...(gap.blockedBy.length > 0 ? [`  Blocked by: ${gap.blockedBy.join(", ")}`] : []),
   ];
 }
@@ -166,7 +154,7 @@ function roleLines(role: View["roles"][number]): string[] {
   const c = role.counts;
   return [
     "",
-    `${role.role}: pass ${c.pass}, scoped pass ${c.scopedPass}, fail ${c.fail}, not applicable ${c.notApplicable}, not verified ${c.notVerified}, not tested ${c.notTested}, other party ${c.otherParty}, attested ${c.attested}`,
+    `${role.role}: pass ${c.pass}, scoped pass ${c.scopedPass}, warning ${c.warning}, fail ${c.fail}, inconclusive ${c.inconclusive}, not run ${c.notRun}, error ${c.error}, not applicable ${c.notApplicable}, other party ${c.otherParty}, uncovered ${c.uncovered}, attested ${c.attested}`,
     ...role.assertions.flatMap(findingLines),
     ...role.declaredInapplicable.flatMap(declaredInapplicableLines),
     ...role.gaps.flatMap(gapLines),
@@ -197,11 +185,11 @@ function sharedDutyLines(duties: View["sharedDuties"]): string[] {
     "",
     "Shared client duties",
     ...duties.flatMap((duty) => [
-      `${duty.requirementId} · Core line ${duty.coreLine} · ${duty.outcome === "pass" ? "PASS (service part)" : duty.outcome}`,
+      `${duty.requirementId} · Core line ${duty.coreLine} · ${duty.outcome === "pass" ? "PASS (service part)" : outcomeWords(duty.outcome)}`,
       `  Assessed here: ${duty.assessedPart}`,
       `  Duty of ${duty.dataHolder}: ${duty.basis} (Core ${duty.coreLines.join(", ")})`,
       `  Deployment evidence: ${duty.declaration}`,
-      ...duty.missingInputs.map((input) => `  Missing: ${input}`),
+      ...duty.reasons.map((reason) => `  Missing (${reason.owner} acts): ${reason.text}`),
     ]),
   ];
 }
@@ -215,8 +203,9 @@ function headerLines(view: View): string[] {
     ...suiteLines(view.suite),
     `Core: ${view.spec.document} ${view.spec.version} (${view.spec.revision})`,
     `Verdict: ${view.verdict}`,
+    `Records: ${view.scope.records} in the catalogue; ${view.scope.selected.pass} pass, ${view.scope.selected.warning} warning, ${view.scope.selected.fail} fail, ${view.scope.selected.inconclusive} inconclusive, ${view.scope.selected["not-run"]} not run, ${view.scope.selected.error} error`,
     `Record passes: ${view.scope.pass} whole, ${view.scope.scopedPass} scoped (service part)`,
-    `Record fails: ${view.scope.requiredFail} required, ${view.scope.recommendedFail} recommended (SHOULD; a missed recommendation does not decide the verdict)`,
+    `Record fails: ${view.scope.requiredFail}; warnings: ${view.scope.recommendedWarning} recommended (SHOULD; a missed recommendation does not decide the verdict)`,
     ...(view.scope.scopedPass > 0
       ? [
           "PASS (service part) means the case observed the service's part of a shared duty. The row names the app's remaining duty.",
@@ -224,7 +213,7 @@ function headerLines(view: View): string[] {
       : []),
     `${SAMPLED_PASS_NOTE} The Tested on list names the examples for each sampled pass.`,
     `${TESTING_LIMIT} (${TESTING_STANDARD}, ${TESTING_STANDARD_URL})`,
-    `Scope: ${view.scope.inScope} in scope, ${view.scope.outOfScope} belong to unclaimed roles and are listed apart`,
+    `Scope: not applicable ${view.scope.notApplicable.capability} by capability and ${view.scope.notApplicable.role} by role; uncovered ${view.scope.uncovered["no-case"]} with no case, ${view.scope.uncovered["no-duty"]} stating no duty, ${view.scope.uncovered.permission} permissions`,
     ...(view.scope.otherParty > 0
       ? [
           `Duties of another party in this deployment: ${view.scope.otherParty} (counted apart from pass, fail and not applicable; never a pass)`,

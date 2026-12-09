@@ -157,8 +157,6 @@ function shareableCase(result: CaseResult): CaseResult {
     ...(condition === undefined
       ? {}
       : { applicability: { condition: { condition: condition.condition, coreLine: condition.coreLine } } }),
-    ...(result.outcome === "not-verified" && result.cause !== undefined ? { cause: result.cause } : {}),
-    ...(result.outcome === "not-verified" && result.blockedBy !== undefined ? { blockedBy: result.blockedBy } : {}),
   };
 }
 
