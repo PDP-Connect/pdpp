@@ -39,6 +39,7 @@ import { deploymentScope } from "../src/report/subject.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { SUITE_SHA256 } from "../src/suite-identity.ts";
 import { EVIDENCE_BINDING_CASES } from "../src/tests/evidence-binding.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 type Json = Record<string, unknown>;
 type Defect = "clean" | "omit-refs" | "referenced-id-only" | "skip-attester-record-id";
@@ -266,7 +267,7 @@ describe("missing or unconvincing evidence is skipped, never credited", () => {
     for (const caseId of caseIds) {
       // biome-ignore lint/performance/noAwaitInLoops: each case needs its own loopback server.
       const result = await run(caseId, options);
-      assert.equal(result.outcome, "not-verified", `${caseId}: ${result.detail ?? ""}`);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${caseId}: ${result.detail ?? ""}`);
       detailHas(result.detail, expected);
     }
   };
@@ -333,7 +334,7 @@ describe("missing or unconvincing evidence is skipped, never credited", () => {
   it("skips when the verifier cannot run", async () => {
     await skipped(
       { verify: () => Promise.reject(new Error("verifier crashed")) },
-      "Precondition not arranged: verify the record offline with the pinned verifier failed while arranging the case."
+      "verify the record offline with the pinned verifier failed while arranging the case."
     );
   });
 
@@ -388,7 +389,7 @@ describe("only what the target served over HTTP is graded", () => {
 
   it("does not let the fixture supply the proof it grades", async () => {
     const stale = await run(REFS, { fixture: { accessToken: "wrong" } });
-    assert.equal(stale.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(stale.outcome), "not-verified");
   });
 });
 
@@ -523,9 +524,9 @@ it("does not judge evidence binding from a non-decisive detail response", async 
   const [binding] = EVIDENCE_BINDING_CASES;
   assert.ok(binding);
   const transient = await run(binding.caseId, { status: 503, serve: () => ({}) });
-  assert.equal(transient.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(transient.outcome), "not-verified");
   const undecodable = await run(binding.caseId, { serve: () => ({}) });
-  assert.equal(undecodable.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(undecodable.outcome), "not-verified");
   const wrong = await run(binding.caseId, {
     serve: (defect) => ({ ...servedRecord(defect), id: "wrong-fixture-record" }),
   });

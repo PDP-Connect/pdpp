@@ -13,6 +13,7 @@ import { renderAssessmentText } from "../src/report/assessment-text.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import type { RequirementRecord } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { legacyCounts, legacyRecord } from "./legacy-record-kit.ts";
 
 const subject = { id: "fake adapter", version: "0", limits: [] };
 const ROLES = ["client", "authorization-server", "resource-server"] as const;
@@ -74,13 +75,13 @@ test("the report shows the optional records in its counts and text and never as 
       { caseId: "must-case", outcome: "pass", evidence: [{ source: "peer log", observation: "The duty held." }] },
     ],
   });
-  assert.equal(report.counts.optional, 1);
-  assert.equal(report.counts.pass, 1);
-  assert.equal(report.counts.notVerified.suite + report.counts.notVerified.target, 0);
+  assert.equal(legacyCounts(report).optional, 1);
+  assert.equal(legacyCounts(report).pass, 1);
+  assert.equal(legacyCounts(report).notVerified.suite + legacyCounts(report).notVerified.target, 0);
   const row = report.records.find((entry) => entry.record.id === may.id);
-  assert.equal(row?.outcome, "optional");
-  assert.equal(row?.basis, "optional");
-  assert.deepEqual(row?.missingInputs, []);
+  assert.equal(legacyRecord(row).outcome, "optional");
+  assert.ok(row?.state === "uncovered" && row.why === "permission");
+  assert.deepEqual(legacyRecord(row).missingInputs, []);
   // Optional never blocks: every required record passed, so the exit code is clean.
   assert.equal(report.exitCode, 0);
   const text = renderAssessmentText(report);
@@ -110,5 +111,5 @@ test("an observed failure of a required record still fails the report beside an 
     ],
   });
   assert.equal(report.exitCode, 1);
-  assert.equal(report.counts.optional, 1);
+  assert.equal(legacyCounts(report).optional, 1);
 });

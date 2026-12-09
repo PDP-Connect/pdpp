@@ -19,6 +19,7 @@ import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspect
 import type { Answer, Edit } from "./fixtures/edit-proxy.ts";
 import { behind, json, parsed, rowsOf } from "./fixtures/resource-front.ts";
 import { runWire } from "./fixtures/wire-case.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const PRIMARY_LIST = /\/streams\/[^/]+\/records$/u;
 const UTC_SUFFIX = /(?:\.\d+)?Z$/u;
@@ -94,7 +95,7 @@ async function floorVerdict(drop: boolean) {
       },
     };
     const actual = await familyRecord("RS-30c", configured);
-    assert.notEqual(actual.outcome, "not-verified", JSON.stringify(actual));
+    assert.notEqual(legacyOutcomeName(actual.outcome), "not-verified", JSON.stringify(actual));
     result = actual.outcome;
   });
   return result;
@@ -260,10 +261,12 @@ test("sync sorts the record-key tuples by Unicode code point, not UTF-16", async
 
 test("a nondecision cannot establish either a good or a bad owner self-export", async () => {
   assert.equal(
-    await outcome("RS-13", {
-      edit: ({ url }, answer) =>
-        primaryList(url.pathname) && answer.status === 200 ? { ...answer, status: 500 } : answer,
-    }),
+    legacyOutcomeName(
+      await outcome("RS-13", {
+        edit: ({ url }, answer) =>
+          primaryList(url.pathname) && answer.status === 200 ? { ...answer, status: 500 } : answer,
+      })
+    ),
     "not-verified"
   );
 });
@@ -441,7 +444,7 @@ async function operatorVerdict(prefix: string, fault: "clean" | "unavailable" | 
 for (const prefix of ["4.6-6", "4.6-12", "4.4-7"]) {
   test(`${prefix}: unavailable readback stays not verified without erasing a decided violation`, async () => {
     assert.equal(await operatorVerdict(prefix, "clean"), "pass");
-    assert.equal(await operatorVerdict(prefix, "unavailable"), "not-verified");
+    assert.equal(legacyOutcomeName(await operatorVerdict(prefix, "unavailable")), "not-verified");
     assert.equal(await operatorVerdict(prefix, "contradiction"), "fail");
   });
 }
@@ -465,7 +468,10 @@ test("freshness timing is not decided when the observed HTTP clock and receiver 
         : answer;
     },
   });
-  assert.equal(await outcome("8.10-6", at("Tue, 01 Dec 2026 11:00:00 GMT", "2026-12-01T10:00:00Z")), "not-verified");
+  assert.equal(
+    legacyOutcomeName(await outcome("8.10-6", at("Tue, 01 Dec 2026 11:00:00 GMT", "2026-12-01T10:00:00Z"))),
+    "not-verified"
+  );
   assert.equal(await outcome("8.10-6", at("Tue, 01 Dec 2026 10:59:57 GMT", "2026-12-01T10:00:00Z")), "fail");
   assert.equal(await outcome("8.10-6", at("Tue, 01 Dec 2026 10:59:57 GMT", "2026-12-01T09:00:00Z")), "pass");
 });
@@ -606,5 +612,5 @@ test("8.3-16 reports the exact sparse-list sample and does not grade an unavaila
     ...frozen,
     afterDeclarationChange: { ...control, result: { status: 503, body: {}, request: CAPTURE_REQUEST } },
   });
-  assert.equal(unavailable.outcome, "not-verified", unavailable.detail ?? "");
+  assert.equal(legacyOutcomeName(unavailable.outcome), "not-verified", unavailable.detail ?? "");
 });

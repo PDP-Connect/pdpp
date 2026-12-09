@@ -17,6 +17,7 @@ import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { INTROSPECTION_CASES } from "../src/tests/resource-family-introspection.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 test("an issuer-authenticated form POST can return inactive without failing request form", async () => {
   const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.L1957a"));
@@ -66,7 +67,7 @@ test("header presence alone cannot verify issuer authentication", async () => {
       },
     };
     const results = await runFamilyAssertions(testCase, { families: { resources: family } });
-    assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.3-1"))?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@8.3-1"))?.outcome), "not-verified");
     assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2006c"))?.outcome, "pass");
   } finally {
     await peer.close();
@@ -227,7 +228,7 @@ for (const fault of JUDGED) {
       if (outcome === "fail") {
         assert.ok(allowed.has(record), `the ${fault} fault also failed ${record}`);
       }
-      assert.notEqual(outcome, "not-verified", `the ${fault} fault left ${record} Not verified`);
+      assert.notEqual(legacyOutcomeName(outcome), "not-verified", `the ${fault} fault left ${record} Not verified`);
     }
   });
 }
@@ -320,8 +321,14 @@ test("a cache replay without a deciding resource response cannot pass the cache 
     },
     async (family) => {
       const results = await runFamilyAssertions(testCase, { families: { resources: family } });
-      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L1957b"))?.outcome, "not-verified");
-      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2018a"))?.outcome, "not-verified");
+      assert.equal(
+        legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@8.L1957b"))?.outcome),
+        "not-verified"
+      );
+      assert.equal(
+        legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@8.L2018a"))?.outcome),
+        "not-verified"
+      );
     }
   );
 });

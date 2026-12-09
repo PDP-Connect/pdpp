@@ -11,6 +11,7 @@ import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const byPrefix = (prefix: string): FamilyCase<"resources"> => {
   const found = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith(prefix));
@@ -26,7 +27,12 @@ async function outcomesOf(prefix: string, fault?: ResourceFault): Promise<Readon
     const families: { readonly resources: ResourcesFamily } = { resources: peer };
     const results = await runFamilyAssertions(byPrefix(prefix), { families });
     // A multi-record case names each assertion `<case>@<record>`.
-    return Object.fromEntries(results.map((result) => [result.caseId.split("@").at(-1) ?? "", result.outcome]));
+    return Object.fromEntries(
+      results.map((result) => [
+        result.caseId.split("@").at(-1) ?? "",
+        legacyOutcomeName(result.outcome) ?? result.outcome,
+      ])
+    );
   } finally {
     await peer.close();
   }

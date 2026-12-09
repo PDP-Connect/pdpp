@@ -8,6 +8,7 @@ import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startRouteLevelResourceStandIn } from "../src/harness/standins/resources-route-controls.ts";
 import type { AssertionResult } from "../src/report/result.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const ORDER = "RS-33a/list-order-follows-the-frozen-sort-field";
 const FRESHNESS = "8.10-1/freshness-lists-each-authorized-instance-once";
@@ -103,12 +104,12 @@ test("the genuine synthetic stale acceptance fails after the 60-second bound", a
 });
 
 for (const localResolution of ["no-revoke", "no-lookup-observation"] as const) {
-  test(`a local run without ${localResolution} stays Not verified`, async (t) => {
+  test(`a local run without ${localResolution} stays undecided`, async (t) => {
     const target = await startRouteLevelResourceStandIn({ localResolution });
     t.after(target.close);
     const result = await actualResults(target.family, CACHE);
-    // A run that never asked for revocation stops in the shared observation kit (untyped until A7); the missing lookup is typed.
-    assert.equal(outcome(result, "8.L1957b"), localResolution === "no-revoke" ? "not-verified" : "not-run");
+    // A run that never asked for revocation leaves the exchange undecided (a rerun); the missing lookup is a missing control.
+    assert.equal(outcome(result, "8.L1957b"), localResolution === "no-revoke" ? "inconclusive" : "not-run");
   });
 }
 
@@ -117,7 +118,7 @@ for (const revokedStatus of [410, 429, 500, 503] as const) {
     const target = await startRouteLevelResourceStandIn({ revokedStatus });
     t.after(target.close);
     const result = await actualResults(target.family, CACHE);
-    assert.equal(outcome(result, "8.L1957b"), "not-verified");
+    assert.equal(legacyOutcomeName(outcome(result, "8.L1957b")), "not-verified");
   });
 }
 
@@ -125,6 +126,6 @@ test("a requested advance without advancing the observed local clock does not ea
   const target = await startRouteLevelResourceStandIn({ ignoreClockAdvance: true });
   t.after(target.close);
   const result = await actualResults(target.family, CACHE);
-  assert.equal(outcome(result, "8.L1957b"), "not-verified");
+  assert.equal(legacyOutcomeName(outcome(result, "8.L1957b")), "not-verified");
   assert.deepEqual(target.seen(), { requests: 4, advances: [61, 6], revocations: 2 });
 });

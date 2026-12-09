@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
 import * as publish from "../src/report/publish.ts";
-import type { AssertionPlanItem, AssessmentReport, RecordAssessment } from "../src/report/result.ts";
+import type { AssertionPlanItem, AssessmentReport, RecordResult } from "../src/report/result.ts";
 import { buildAssessmentReport, countRecords } from "../src/report/result.ts";
 
 const REVISION = "1234567890abcdef1234567890abcdef12345678";
@@ -38,40 +38,46 @@ function assessment(reviewer?: string): AssessmentReport {
     ],
   });
   const condition = { coreLine: 211, condition: "The target retains a copy." };
-  const records: RecordAssessment[] = [
+  const records: RecordResult[] = [
     ...ordinary.records,
     {
-      basis: "declared-inapplicable",
+      state: "not-applicable",
       caseIds: [],
-      missingInputs: [],
-      outcome: "not-applicable",
+      basis: {
+        code: "capability:core-212",
+        condition,
+        evidence: EVIDENCE,
+        item: "core-212",
+        shownBy: "declaration",
+      },
       record: {
         ...RULE_REQUIREMENT,
         id: "CL-2",
         coreLine: 212,
         trigger: { kind: "core-condition", ...condition },
       },
-      declaredInapplicability: { condition, evidence: EVIDENCE },
     },
     {
-      basis: "other-party",
+      state: "not-applicable",
       caseIds: [],
-      missingInputs: [],
-      outcome: "other-party",
-      record: { ...RULE_REQUIREMENT, id: "CL-3", coreLine: 213 },
-      otherParty: {
-        basis: "The app owns the retained copy.",
-        coreLines: ["214"],
-        dataHolder: "The app",
-        declarationSource: "src/app/[id]/route.ts:15",
-        groupId: "retained",
-        groupTitle: "Retained data",
+      basis: {
+        code: "role:data-holder",
+        role: "data-holder",
+        duty: {
+          basis: "The app owns the retained copy.",
+          coreLines: ["214"],
+          dataHolder: "The app",
+          declarationSource: "src/app/[id]/route.ts:15",
+          groupId: "retained",
+          groupTitle: "Retained data",
+        },
       },
+      record: { ...RULE_REQUIREMENT, id: "CL-3", coreLine: 213 },
     },
   ];
   return {
     ...ordinary,
-    counts: countRecords(records, ordinary.outOfScope, ordinary.signedStatements),
+    counts: countRecords(records),
     records,
     implementationStatement: {
       facts: { custody: EVIDENCE },
@@ -85,11 +91,12 @@ function assessment(reviewer?: string): AssessmentReport {
 
 const PRIVATE_LOCATIONS = /src\/|(?:relay\.ts|route\.ts|package\.json):\d/u;
 const rows = (report: AssessmentReport) =>
-  report.records.map(({ record, outcome, basis }) => ({
-    id: record.id,
-    coreLine: record.coreLine,
-    outcome,
-    basis,
+  report.records.map((row) => ({
+    id: row.record.id,
+    coreLine: row.record.coreLine,
+    state: row.state,
+    verdict: row.state === "selected" ? row.verdict : undefined,
+    basis: row.state === "not-applicable" ? row.basis.code : undefined,
   }));
 
 test("public assessment Markdown removes source citations while preserving claims, reviewer, revision and Core lines", () => {

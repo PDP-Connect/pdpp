@@ -8,8 +8,8 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { RepresentativeApprovalTrace } from "../src/harness/representative-approval.ts";
-import { legacyOutcomeName } from "../src/harness/runner.ts";
 import { evaluateApprovalSurface, evaluateRefusal } from "../src/tests/representative-approval.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const surface = (text: string) => ({ subjectLabel: "Alex Example", capacityLabel: "parent", text });
 const traceWith = (text: string, structuredRelationship = false) => {

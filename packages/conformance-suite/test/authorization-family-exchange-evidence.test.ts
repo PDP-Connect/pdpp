@@ -4,11 +4,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
-import { legacyOutcomeName } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { exchangeEvidence, oauth, withExchangeEvidence } from "../src/tests/authorization-family-support.ts";
-import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+import { legacyOutcomeName, runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 test("authorization evidence binds accepted and refused purpose exchanges to different records", async () => {
   const authorization = createAuthorizationStandIn();

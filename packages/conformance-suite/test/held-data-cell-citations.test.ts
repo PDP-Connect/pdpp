@@ -11,13 +11,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HeldDataFault } from "../src/harness/families/held-data.ts";
 import { heldDataDefects } from "../src/harness/families/held-data.ts";
-import { familyPlanItems } from "../src/harness/runner.ts";
+import { familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 import { HELD_DATA_UNOBSERVED_CELLS } from "../src/tests/held-data-family-records.ts";
-import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
+import { legacyAssertion, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
+import { legacyRecord } from "./legacy-record-kit.ts";
 
 const OBSERVED: Readonly<Record<string, readonly string[]>> = {
   "CL-22/C4-first-receipt-survives-redelivery": ["C4-1", "C4-2", "CL-22c", "7-erasure-1637"],
@@ -140,11 +141,12 @@ test("a client with a well-formed envelope and a changed opaque identifier fails
   standIn.fault("5.8-4-cl" as HeldDataFault);
   // The envelope case also cites 5.10-1, so each case states one result per record it cites.
   const results = (
-    await Promise.all(cases.map((testCase) => runLegacyFamilyAssertions(testCase, { families: { heldData: standIn } })))
+    await Promise.all(cases.map((testCase) => runFamilyAssertions(testCase, { families: { heldData: standIn } })))
   ).flat();
+  const _legacyResults = results.map(legacyAssertion);
   const subject = { id: "Held-data stand-in", version: "0.1", limits: [] };
   const report = buildAssessmentReport({ subject, plan: cases.flatMap(familyPlanItems), results });
-  const outcome = (id: string) => report.records.find(({ record }) => record.id === id)?.outcome;
+  const outcome = (id: string) => legacyRecord(report.records.find(({ record }) => record.id === id)).outcome;
   assert.equal(outcome("5.8-4-cl"), "fail");
   assert.equal(outcome("CL-1"), "pass");
 });

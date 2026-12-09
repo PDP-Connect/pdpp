@@ -13,6 +13,7 @@ import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { SOURCE_ARTIFACT_CASES } from "../src/source/family.ts";
 import { registeredFamilyCases } from "../src/tests/family-registry.ts";
+import { legacyRecord, selectedRow } from "./legacy-record-kit.ts";
 
 function byCodeUnit(a: string, b: string): number {
   if (a < b) {
@@ -77,9 +78,9 @@ test("the three statement-only source Core records plan and render as signed-sta
   const rendered = renderAssessmentText(report);
   for (const { id, line, reason } of expected) {
     const row = report.records.find(({ record }) => record.id === id);
-    assert.equal(row?.basis, "signed-statement");
-    assert.equal(row?.cause, "target");
-    assert.notEqual(row?.outcome, "pass");
+    assert.ok(selectedRow(row).reasons.some(({ code }) => code.startsWith("input:statement-list")));
+    assert.equal(legacyRecord(row).cause, "target");
+    assert.notEqual(legacyRecord(row).outcome, "pass");
     const label = `Needs the implementer's signed statement · ${id} · Core line ${line}\n`;
     const start = rendered.indexOf(label);
     assert.ok(start >= 0, id);

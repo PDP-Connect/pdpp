@@ -15,6 +15,7 @@ import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import type { AssertionOutcome } from "../src/report/result.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const [A, B] = ["AS-2a", "AS-2b"] as const;
 const adapter = { families: { authorization: {} } } as never;
@@ -33,7 +34,7 @@ describe("per-record outcomes honour the case's own unjudged declaration", () =>
     const results = await runFamilyAssertions(testCase, adapter);
     const byRecord = Object.fromEntries(results.map((result) => [result.caseId.split("@")[1], result]));
     assert.equal(byRecord[A]?.outcome, "pass");
-    assert.equal(byRecord[B]?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(byRecord[B]?.outcome), "not-verified");
   });
 
   it("keeps an explicit per-record failure when a stale unjudged note is present", async () => {
@@ -71,7 +72,7 @@ describe("a not-applicable outcome from the single-outcome runner", () => {
 
   it("is refused for a record whose trigger is a different Core condition", async () => {
     const result = await runFamilyCase(caseFor(other, notApplicable(unmet)), adapter);
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   });
 
   it("is kept for a record whose trigger is the condition it names", async () => {
@@ -113,7 +114,7 @@ it("does not copy a thrown response-body value into a reported missing input", a
     run: () => Promise.reject(new Error(`response body echoed ${credential}`)),
   };
   const result = await runFamilyCase(testCase, adapter);
-  assert.equal(result.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   assert.equal(JSON.stringify(result).includes(credential), false);
 });
 
@@ -146,7 +147,7 @@ it("a shared Pass is not credited when an unobserved duty was declared", async (
     run: () => Promise.resolve(pass),
   };
   const got = await runFamilyCase(candidate, adapter);
-  assert.equal(got.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(got.outcome), "not-verified");
 });
 
 it("blank family evidence cannot cause a decision", async () => {
@@ -159,7 +160,7 @@ it("blank family evidence cannot cause a decision", async () => {
   };
   const outcomes = await runFamilyAssertions(candidate, adapter);
   assert.deepEqual(
-    outcomes.map(({ outcome }) => outcome),
+    outcomes.map(({ outcome }) => legacyOutcomeName(outcome)),
     ["not-verified", "not-verified"]
   );
 });

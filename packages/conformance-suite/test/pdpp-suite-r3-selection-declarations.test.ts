@@ -13,6 +13,7 @@ import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 /** The records this round closed, and the case prefix that now judges each. */
 const CLOSED: Readonly<Record<string, string>> = {
@@ -68,7 +69,7 @@ async function outcomes(family: AuthorizationFamily): Promise<Record<string, str
   const pairs = await Promise.all(
     prefixes.map(async (prefix) =>
       (await runFamilyAssertions(caseNamed(prefix), { families: { authorization: family } })).map(
-        ({ caseId, outcome }) => [caseId.split("@").at(-1) ?? caseId, outcome] as const
+        ({ caseId, outcome }) => [caseId.split("@").at(-1) ?? caseId, legacyOutcomeName(outcome) ?? outcome] as const
       )
     )
   );

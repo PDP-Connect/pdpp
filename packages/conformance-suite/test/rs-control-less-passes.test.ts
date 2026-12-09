@@ -8,6 +8,7 @@ import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { object } from "../src/tests/resource-family-kit.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const FRESHNESS = "8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity";
 const PAGING = "8.L2218a/default-page-and-clamped-limit";
@@ -99,9 +100,9 @@ test("unsupported expansion remains unverified when the same granted list cannot
         )
       : response;
   });
-  assert.equal(outcome("8.L2224a"), "not-verified");
-  assert.equal(outcome("8.L2225a"), "not-verified");
-  assert.equal(outcome("8.L2230b"), "not-verified");
+  assert.equal(legacyOutcomeName(outcome("8.L2224a")), "not-verified");
+  assert.equal(legacyOutcomeName(outcome("8.L2225a")), "not-verified");
+  assert.equal(legacyOutcomeName(outcome("8.L2230b")), "not-verified");
 });
 
 test("the normal resource plan includes the revised evidence records", () => {

@@ -9,13 +9,12 @@ import { test } from "node:test";
 
 import type { CaseVerdict } from "../src/harness/runner.ts";
 import { inconclusive, notRun, runCase, suiteError } from "../src/harness/runner.ts";
+import type { LegacyAssertionOutcome, RecordOutcome } from "../src/report/interim-legacy.ts";
 import { interimLegacyCaseVerdict, interimLegacyOutcome, interimLegacyRecord } from "../src/report/interim-legacy.ts";
 import type { RecordResult } from "../src/report/record-result.ts";
 import type {
   AssertionPlanItem,
   AssertionResult,
-  LegacyAssertionOutcome,
-  RecordOutcome,
   StopAssertionOutcome,
   TypedCaseVerdict,
 } from "../src/report/result.ts";
@@ -23,6 +22,7 @@ import { buildAssessmentReport } from "../src/report/result.ts";
 import type { REASON_KINDS, Reason } from "../src/report/verdict.ts";
 import { reason } from "../src/report/verdict.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
+import { legacyRecord } from "./legacy-record-kit.ts";
 
 const TOKEN_VALUE = /abcdef0123456789/u;
 const [as1] = requirementRecords(["AS-1"]);
@@ -102,7 +102,7 @@ test("every current family-case outcome kind has a typed equivalent that project
       assert.equal(legacy.outcome, kind);
       if (typed === undefined) {
         // pass, fail and not-applicable are not stops: the projection hands them through untouched.
-        const result: AssertionResult = { caseId: item.caseId, ...legacy };
+        const result = { caseId: item.caseId, ...legacy } as AssertionResult;
         assert.equal(interimLegacyOutcome(result), result);
         continue;
       }
@@ -174,19 +174,15 @@ test("a projected outcome keeps the account model and wire-trace provenance of t
   assert.equal(projected.wireTraceSource, "seeded");
 });
 
-test("a report built from typed stop outcomes is identical to the report built from their legacy equivalents", () => {
-  for (const { legacy, typed } of LEGACY_TO_TYPED["not-verified"]) {
-    assert.ok(typed);
-    assert.deepEqual(assess(typed), assess({ caseId: item.caseId, ...legacy }), JSON.stringify(typed.outcome));
-  }
+test("a report built from a typed stop outcome reads Not verified in the legacy report and redacts credentials", () => {
   const [record] = assess({
     caseId: item.caseId,
     outcome: "not-run",
     reason: reason.control("clock.advance", "Bearer abcdef0123456789 would be needed."),
   }).records;
-  assert.equal(record?.outcome, "not-verified");
-  assert.equal(record?.cause, "target");
-  assert.doesNotMatch(JSON.stringify(record?.missingInputs), TOKEN_VALUE);
+  assert.equal(legacyRecord(record).outcome, "not-verified");
+  assert.equal(legacyRecord(record).cause, "target");
+  assert.doesNotMatch(JSON.stringify(legacyRecord(record).missingInputs), TOKEN_VALUE);
 });
 
 test("a legacy case's typed outcome projects to the legacy verdict it replaces", () => {
@@ -314,9 +310,7 @@ test("an uncovered record with no case reads Not verified by the suite, as it di
 
 const CURRENT_CASE_OUTCOMES: Record<Exclude<CaseVerdict["outcome"], TypedCaseVerdict["outcome"]>, CaseVerdict> = {
   pass: { outcome: "pass" },
-  advisory: { outcome: "advisory", detail: "a SHOULD" },
   fail: { outcome: "fail", detail: "broken" },
-  "not-verified": { outcome: "not-verified", detail: "missing", cause: "suite" },
   "not-applicable": {
     outcome: "not-applicable",
     detail: "absent",

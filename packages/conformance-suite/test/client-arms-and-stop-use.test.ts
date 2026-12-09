@@ -11,15 +11,18 @@ import type {
   SyncRecord,
 } from "../src/harness/client-adapter.ts";
 import type { HeldDataClient, HeldDataFamily } from "../src/harness/families/held-data.ts";
-import { legacyOutcomeName, makeContext } from "../src/harness/runner.ts";
+import { makeContext } from "../src/harness/runner.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionResult } from "../src/report/result.ts";
+import { reason } from "../src/report/verdict.ts";
 import { sharedDuty } from "../src/requirements/other-party.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CUSTODY_CASES } from "../src/tests/client-custody.ts";
 import { CLIENT_RECORD_CASES } from "../src/tests/client-records.ts";
 import { HOSTED_CLIENT_STOP_USE_CASES } from "../src/tests/hosted-client-stop-use.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { assessedPartOf, legacyRecord } from "./legacy-record-kit.ts";
 
 const PRIVATE_TOMBSTONE_VALUES = /tombstone-horizon|row-a|reader-grant/u;
 const PRIVATE_REFRESH_VALUE = /synthetic-refresh-label/u;
@@ -46,9 +49,14 @@ test("a sampled service action earns no Pass without a declaration of the part a
     roles: ["client"],
   });
   const report = assessPlan({ plan, results: [pass("name-only-action")], subject });
-  assert.equal(report.records[0]?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(legacyRecord(report.records[0]).outcome), "not-verified");
   assert.equal(report.counts.scopedPass, 0);
-  assert.equal(report.records[0]?.otherParty?.dataHolder, "the app");
+  // Without the part assessed there is no scope to state, so the record asks for the declaration instead of naming a duty.
+  const [row] = report.records;
+  assert.ok(row?.state === "selected");
+  assert.equal(row.verdict, "not-run");
+  assert.equal(row.reasons[0]?.code, "input:hosted-client-duties");
+  assert.equal(row.scope, undefined);
 });
 
 test("keeping the required records cannot Pass while their contents remain Not verified", () => {
@@ -62,17 +70,17 @@ test("keeping the required records cannot Pass while their contents remain Not v
     records: [summary, component],
     roles: ["client"],
   });
-  const results = [
+  const results: AssertionResult[] = [
     pass("summary"),
-    { caseId: "component", outcome: "not-verified", cause: "suite", missingInput: "Observed cessation time." },
-  ] as const;
+    { caseId: "component", outcome: "error", reason: reason.suiteError("Observed cessation time.") },
+  ];
   const report = assessPlan({ plan, results, subject });
   const row = report.records.find(({ record }) => record.id === "CL-26a");
-  assert.equal(row?.outcome, "not-verified");
-  assert.equal(row.cause, "suite");
-  assert.ok(row.missingInputs.some((input) => input.includes("7.18-18")));
+  assert.equal(legacyOutcomeName(legacyRecord(row).outcome), "not-verified");
+  assert.equal(legacyRecord(row).cause, "suite");
+  assert.ok(legacyRecord(row).missingInputs.some((input) => input.includes("7.18-18")));
   const completed = assessPlan({ plan, results: [pass("summary"), pass("component")], subject });
-  assert.equal(completed.records.find(({ record }) => record.id === "CL-26a")?.outcome, "pass");
+  assert.equal(legacyRecord(completed.records.find(({ record }) => record.id === "CL-26a")).outcome, "pass");
 });
 
 test("the instruction component blocks only the same declared service part", () => {
@@ -101,16 +109,15 @@ test("the instruction component blocks only the same declared service part", () 
         pass("summary"),
         {
           caseId: "component",
-          outcome: "not-verified",
-          cause: "target",
-          missingInput: "Observed cessation time.",
+          outcome: "not-run",
+          reason: reason.fixture("observed-cessation-time", "Observed cessation time."),
         },
       ],
       subject,
     }).records.find(({ record }) => record.id === "CL-26a");
-  assert.equal(assess("Service state")?.outcome, "not-verified");
-  assert.equal(assess("Service state")?.assessedPart, "Service state");
-  assert.equal(assess("Another service part")?.outcome, "pass");
+  assert.equal(legacyOutcomeName(legacyRecord(assess("Service state")).outcome), "not-verified");
+  assert.equal(assessedPartOf(assess("Service state")), "Service state");
+  assert.equal(legacyRecord(assess("Another service part")).outcome, "pass");
 });
 
 function stopUseFixture(outcome: ClientActionResult): HeldDataFamily {

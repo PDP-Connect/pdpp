@@ -3,11 +3,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { object, rows } from "../src/tests/resource-family-kit.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 test("matching omission alone does not exercise a present frozen sort field", async () => {
   const probe = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-15a/"));
@@ -40,7 +40,7 @@ test("matching omission alone does not exercise a present frozen sort field", as
           };
         },
       };
-      const results = await runFamilyAssertions(probe, { families: { resources } });
+      const results = await runLegacyFamilyAssertions(probe, { families: { resources } });
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2110b"))?.outcome, "not-verified");
     }
   );
@@ -57,7 +57,7 @@ test("the advertised Core query base may be a root-relative path", async () => {
           : answer,
     },
     async (family) => {
-      const results = await runFamilyAssertions(probe, { families: { resources: family } });
+      const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2044a"))?.outcome, "pass");
     }
   );
@@ -81,7 +81,7 @@ test("a published issuer is verified independently of the missing Core query bas
     const probe = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/metadata-names-issuer-and-query-base"));
     assert.ok(probe);
     const resources = { ...peer, authorizationServerInventory: ["https://issuer.example"] };
-    const result = await runFamilyAssertions(probe, { families: { resources } });
+    const result = await runLegacyFamilyAssertions(probe, { families: { resources } });
     assert.equal(result.find(({ caseId }) => caseId.endsWith("@8.L2054a"))?.outcome, "pass");
     assert.equal(result.find(({ caseId }) => caseId.endsWith("@8.L2044a"))?.outcome, "fail");
   } finally {
@@ -108,7 +108,7 @@ test("protected metadata can publish a root-relative Core query base", async (t)
   try {
     const probe = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/metadata-names-issuer-and-query-base"));
     assert.ok(probe);
-    const result = await runFamilyAssertions(probe, { families: { resources: peer } });
+    const result = await runLegacyFamilyAssertions(probe, { families: { resources: peer } });
     assert.equal(result.find(({ caseId }) => caseId.endsWith("@8.L2044a"))?.outcome, "pass");
     assert.ok(paths.includes("/v1/streams"));
   } finally {
@@ -131,7 +131,7 @@ test("a version refusal in place of the 401 challenge fails the challenge record
   try {
     const probe = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/protected-resource-metadata-and-challenge"));
     assert.ok(probe);
-    const result = await runFamilyAssertions(probe, { families: { resources: peer } });
+    const result = await runLegacyFamilyAssertions(probe, { families: { resources: peer } });
     const identity = result.find(({ caseId }) => caseId.endsWith("@8.L2038a"));
     assert.equal(identity?.outcome, "pass");
     for (const record of ["8.L2036a", "8.L2036b", "8.L2036c", "RS-16c"]) {
@@ -159,7 +159,7 @@ test("the protected metadata record rejects present members with wrong values", 
     }
     return Response.json({ ...object(await response.json()), pdpp_self_export_supported: "true" });
   });
-  const results = await runFamilyAssertions(probe, { families: { resources: family } });
+  const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-16a"))?.outcome, "fail");
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2036a"))?.outcome, "pass");
 });
@@ -179,7 +179,7 @@ test("unobservable issuer enumerability does not turn omission into a violation"
     },
     async (family) => {
       const { authorizationServerInventory: _unknown, ...resources } = family;
-      const results = await runFamilyAssertions(probe, { families: { resources } });
+      const results = await runLegacyFamilyAssertions(probe, { families: { resources } });
       const issuer = results.find(({ caseId }) => caseId.endsWith("@8.L2054a"));
       assert.equal(issuer?.outcome, "not-verified");
       assert.ok(issuer.missingInput.includes("enumerable"));
@@ -199,7 +199,7 @@ test("an authorization refusal alone cannot contradict advertised owner self-exp
           : answer,
     }),
     async (family) => {
-      const results = await runFamilyAssertions(probe, { families: { resources: family } });
+      const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2046a"))?.outcome, "not-verified");
     }
   );
@@ -216,7 +216,7 @@ test("a required metadata document answered with malformed JSON is a failed meta
         url.pathname === "/.well-known/oauth-protected-resource" ? { ...answer, body: "not a document" } : answer,
     },
     async (family) => {
-      const results = await runFamilyAssertions(probe, { families: { resources: family } });
+      const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2045a"))?.outcome, "fail");
     }
   );
@@ -236,7 +236,7 @@ test("owner metadata must retain the independently declared required fields", as
       },
     }),
     async (family) => {
-      const results = await runFamilyAssertions(probe, { families: { resources: family } });
+      const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2109a"))?.outcome, "fail");
     }
   );
@@ -256,7 +256,7 @@ test("client metadata must not advertise freshness for another instance", async 
           : answer,
     }),
     async (family) => {
-      const results = await runFamilyAssertions(probe, { families: { resources: family } });
+      const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2110f"))?.outcome, "fail");
     }
   );
@@ -266,7 +266,7 @@ test("the unknown-query verdict names its actual tested examples", async () => {
   const probe = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-10/"));
   assert.ok(probe);
   await behind({}, async (family) => {
-    const results = await runFamilyAssertions(probe, { families: { resources: family } });
+    const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
     const result = results.find(({ caseId }) => caseId.endsWith("@8.L2230b"));
     assert.equal(result?.outcome, "pass");
     assert.equal(result.testedOn?.flatMap(({ exchanges }) => exchanges).length, 8);
@@ -277,7 +277,7 @@ test("an unsupported alternate contract cannot decide cross-contract token bindi
   const probe = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-11a/"));
   assert.ok(probe);
   await behind({}, async (family) => {
-    const results = await runFamilyAssertions(probe, { families: { resources: family } });
+    const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
     const result = results.find(({ caseId }) => caseId.endsWith("@8.17-18"));
     assert.equal(result?.outcome, "not-verified");
     assert.ok(result.missingInput.includes("second supported"));
@@ -305,7 +305,7 @@ test("a genuinely selected second contract cannot replay a Core 0.1 cursor or ch
           : answer,
     },
     async (family) => {
-      const results = await runFamilyAssertions(probe, { families: { resources: family } });
+      const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.17-18"))?.outcome, "fail");
       assert.equal(wrongContractReplays, 2);
     }
@@ -327,7 +327,7 @@ test("an advertised query base outside the configured origin needs an approved p
         ...family,
         grant: () => assert.fail("The harness must not prepare a bearer for an unconfigured query origin"),
       };
-      const results = await runFamilyAssertions(probe, { families: { resources } });
+      const results = await runLegacyFamilyAssertions(probe, { families: { resources } });
       const base = results.find(({ caseId }) => caseId.endsWith("@8.L2044a"));
       assert.equal(base?.outcome, "not-verified", JSON.stringify(base));
       assert.ok(base.missingInput?.includes("origin"));
@@ -345,7 +345,7 @@ test("client metadata reflects the field set actually frozen into the grant", as
       grant: (selection: Parameters<typeof family.grant>[0]) =>
         family.grant(selection.map((row) => ({ ...row, fields: [...new Set([...row.fields, "body"])] }))),
     };
-    const results = await runFamilyAssertions(probe, { families: { resources } });
+    const results = await runLegacyFamilyAssertions(probe, { families: { resources } });
     assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2110a"))?.outcome, "pass");
   });
 });

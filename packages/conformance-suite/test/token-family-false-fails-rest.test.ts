@@ -11,6 +11,7 @@ import { deploymentCase } from "../src/tests/lifecycle-case.ts";
 import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import { lacking } from "./fixtures/lacking.ts";
+import { legacyOutcomeName, missingInputOf } from "./legacy-outcome-kit.ts";
 
 const DIGEST = "a".repeat(64);
 const NO_RELEASE = /supplied fixture.*not the deployed product/u;
@@ -63,10 +64,10 @@ test("AS-8 distinguishes complete offline lifecycle observations from one revoca
   const one = { revokedAccess: closed.revokedAccess };
   assert.equal((await tokenCase("AS-8", "S10-revocation-20", one)).outcome, "pass");
   const incomplete = await tokenCase("AS-8", "AS-8", one);
-  assert.equal(incomplete.outcome, "not-verified");
-  assert.ok(incomplete.outcome === "not-verified" && incomplete.missingInput.toLowerCase().includes("refresh"));
+  assert.equal(legacyOutcomeName(incomplete.outcome), "not-verified");
+  assert.ok(missingInputOf(incomplete).toLowerCase().includes("refresh"));
   assert.equal(
-    (await tokenCase("AS-8", "AS-8", { ...closed, expiredAccess: ending(503, true) })).outcome,
+    legacyOutcomeName((await tokenCase("AS-8", "AS-8", { ...closed, expiredAccess: ending(503, true) })).outcome),
     "not-verified"
   );
   assert.equal((await tokenCase("AS-8", "AS-8", { ...one, revokedRefresh: ending(200, true) })).outcome, "fail");
@@ -88,10 +89,13 @@ test("only a read-window observation at least one second past reported exp can c
       after: capture(status, active, at),
     },
   });
-  assert.equal((await tokenCase("AS-10", "AS-10", observed(ELAPSED, true))).outcome, "not-verified");
+  assert.equal(legacyOutcomeName((await tokenCase("AS-10", "AS-10", observed(ELAPSED, true))).outcome), "not-verified");
   assert.equal((await tokenCase("AS-10", "8.L2000a", observed(ELAPSED, true))).outcome, "pass");
   assert.equal((await tokenCase("AS-10", "AS-10", observed(ELAPSED + 1000, true))).outcome, "fail");
-  assert.equal((await tokenCase("AS-10", "AS-10", observed(ELAPSED + 1000, true, 429))).outcome, "not-verified");
+  assert.equal(
+    legacyOutcomeName((await tokenCase("AS-10", "AS-10", observed(ELAPSED + 1000, true, 429))).outcome),
+    "not-verified"
+  );
 });
 
 async function deploymentVerdict(digest: string | undefined, contradiction: boolean) {

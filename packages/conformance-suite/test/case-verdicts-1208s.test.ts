@@ -20,18 +20,19 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { redactCredentials } from "../src/harness/adapter.ts";
+import { stop } from "../src/harness/case-stop.ts";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import type { PdppResponse } from "../src/harness/http.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { legacyOutcomeName, MissingFamilyInput, makeContext, runCase } from "../src/harness/runner.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { SelectionFixture } from "../src/harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
+import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import { interimLegacyOutcome, legacyUndecided } from "../src/report/interim-legacy.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
-import type { AssertionResult } from "../src/report/result.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
@@ -43,7 +44,7 @@ import { SELECTION_REQUEST_SHAPE_CASES } from "../src/tests/selection-request-sh
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
-import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+import { legacyOutcomeName, runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const PATTERN_1 = /accepted invalid request 8 \(of 8\)/u;
 const PATTERN_2 = /retained consent evidence.*\(target\)/u;
@@ -65,7 +66,7 @@ const resourceCase = (caseId: string) => {
 };
 
 type Family = AuthorizationFamily;
-const byRecord = (results: readonly AssertionResult[]) =>
+const byRecord = (results: readonly LegacyAssertionResult[]) =>
   Object.fromEntries(results.map((result) => [result.caseId.split("@").at(-1) ?? result.caseId, result]));
 
 async function authorization(caseId: string, wrap: (family: Family) => Family = (family) => family) {
@@ -73,8 +74,8 @@ async function authorization(caseId: string, wrap: (family: Family) => Family = 
   return byRecord(await runLegacyFamilyAssertions(authorizationCase(caseId), { families: { authorization: family } }));
 }
 
-const outcome = (result: AssertionResult | undefined) => result?.outcome;
-const missing = (result: AssertionResult | undefined) =>
+const outcome = (result: LegacyAssertionResult | undefined) => result?.outcome;
+const missing = (result: LegacyAssertionResult | undefined) =>
   result?.outcome === "not-verified" ? `${result.missingInput} (${result.cause})` : JSON.stringify(result);
 
 /** The selection the request carries, from a PAR body or an authorization URL. */
@@ -321,7 +322,7 @@ test("AS-29e passes when the RS-side subject_id equals the pairwise subject.id (
 // Resource records, through a front that changes one reply.
 
 async function resourceResults(caseId: string, edit: Parameters<typeof behind>[0]) {
-  let results: Record<string, AssertionResult> = {};
+  let results: Record<string, LegacyAssertionResult> = {};
   await behind(edit, async (family) => {
     results = byRecord(await runLegacyFamilyAssertions(resourceCase(caseId), { families: { resources: family } }));
   });
@@ -790,25 +791,7 @@ test("RS-17: an unrelated conflict on the unknown stream is ambiguous, and a pro
   assert.equal(clean?.outcome, "pass", JSON.stringify(clean));
 });
 
-test("a target module that names a missing input without an owner is the target's gap, not a harness error", async () => {
-  // A target module is plain code the suite loads at run time: it can be written against an earlier signature that took no
-  // owner. The input it names is one only the target can supply, so the verdict names it and blames the target.
-  const named = (message: string) =>
-    new (MissingFamilyInput as unknown as new (message: string) => MissingFamilyInput)(message);
-  const caseOf = (error: Error): FamilyCase<"resources"> => ({
-    caseId: "synthetic/missing-input-without-owner",
-    family: "resources",
-    requirements: requirementRecords(["RS-1"]),
-    run: () => Promise.reject(error),
-  });
-  const input = "An owner review of the pending request (review answered 403)";
-  const [family] = await runLegacyFamilyAssertions(caseOf(named(input)), { families: { resources: {} } } as never);
-  assert.equal(family?.outcome, "not-verified", JSON.stringify(family));
-  assert.equal(family?.outcome === "not-verified" ? family.cause : undefined, "target", JSON.stringify(family));
-  assert.equal(family?.outcome === "not-verified" ? family.missingInput : undefined, input);
-});
-
-test("a missing input's owner is typed: the suite's own gaps and per-record omissions are the suite's", async () => {
+test("a stop's owner is typed: the suite's own gaps are the suite's, a control the adapter lacks is the developer's", async () => {
   // The runner reads the owner from the error's type, never from its message.
   const throwing = (error: Error): FamilyCase<"resources"> => ({
     caseId: "synthetic/missing-input-owner",
@@ -816,17 +799,13 @@ test("a missing input's owner is typed: the suite's own gaps and per-record omis
     requirements: requirementRecords(["RS-1"]),
     run: () => Promise.reject(error),
   });
-  const [suite] = await runLegacyFamilyAssertions(
-    throwing(new MissingFamilyInput("The case's own observation", { owner: "suite" })),
-    { families: { resources: {} } } as never
-  );
+  const [suite] = await runLegacyFamilyAssertions(throwing(stop.suiteError("The case's own observation")), {
+    families: { resources: {} },
+  } as never);
   assert.equal(suite?.outcome === "not-verified" ? suite.cause : undefined, "suite");
-  const [target] = await runLegacyFamilyAssertions(
-    throwing(new MissingFamilyInput("An adapter member", { owner: "target" })),
-    {
-      families: { resources: {} },
-    } as never
-  );
+  const [target] = await runLegacyFamilyAssertions(throwing(stop.control("adapterMember", "An adapter member")), {
+    families: { resources: {} },
+  } as never);
   assert.equal(target?.outcome === "not-verified" ? target.cause : undefined, "target");
   // A per-record legacy case that decided its run but gave a record no verdict has a suite defect.
   const plan = buildAssessmentPlan({ roles: ["client", "authorization-server", "resource-server"] });

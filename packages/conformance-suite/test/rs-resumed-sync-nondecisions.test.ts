@@ -107,7 +107,11 @@ for (const [status, code, expected] of [
       async (family) => {
         const [result] = await runFamilyAssertions(selected, { families: { resources: family } });
         // This family only decides a protocol-recognized refusal, not an unrecognized error envelope.
-        assert.equal(result?.outcome, code === "other_error" ? "not-verified" : expected, JSON.stringify(result));
+        assert.equal(
+          result?.outcome,
+          code === "other_error" || expected === "not-verified" ? "inconclusive" : expected,
+          JSON.stringify(result)
+        );
       }
     );
   });

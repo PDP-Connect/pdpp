@@ -8,7 +8,7 @@ import type { AssertionPlanItem, AssertionResult } from "../src/report/result.ts
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
-const HEADER = /^Record fails: 2 required, 1 recommended \(SHOULD;/mu;
+const HEADER = /^Record fails: 2; warnings: 1 recommended \(SHOULD;/mu;
 
 test("the existing client-channel observation is registered for both equivalent Core records", () => {
   const cases = TOKEN_LIFECYCLE_CASES.filter((entry) => entry.requirements.some(({ id }) => id === "AS-18b"));

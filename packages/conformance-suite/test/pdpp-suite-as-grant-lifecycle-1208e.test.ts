@@ -7,6 +7,7 @@ import { startClientFixture } from "../src/harness/client-adapter.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const RECORD = "7-1714-0";
 const CASE = "7-1714-0/lifecycle-write-needs-current-authentication";
@@ -79,7 +80,7 @@ test("a public write needs an observed ending before it can test revoked authent
       controls: { ...family.controls, endGrant: () => Promise.resolve() },
     };
     const [outcome] = await runFamilyAssertions(current, { families: { tokens } });
-    assert.equal(outcome?.outcome, "not-verified", JSON.stringify(outcome));
+    assert.equal(legacyOutcomeName(outcome?.outcome), "not-verified", JSON.stringify(outcome));
   } finally {
     await peer.close();
   }

@@ -11,10 +11,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import type { AssertionOutcome } from "../src/report/result.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const B_VIOLATED = /B violated/u;
 const A_HELD = /A held/u;
@@ -40,13 +40,13 @@ const twoRecordCase = (
   run,
 });
 
-const byId = (results: Awaited<ReturnType<typeof runFamilyAssertions>>) =>
+const byId = (results: Awaited<ReturnType<typeof runLegacyFamilyAssertions>>) =>
   Object.fromEntries(results.map((result) => [result.caseId.split("@")[1], result]));
 
 describe("a case that cites several records", () => {
   it("reports A pass and B fail when it passes A and violates B", async () => {
     const results = byId(
-      await runFamilyAssertions(
+      await runLegacyFamilyAssertions(
         twoRecordCase(async () => ({ byRecord: { [A]: pass("A held"), [B]: fail("B violated") } })),
         adapter
       )
@@ -59,7 +59,7 @@ describe("a case that cites several records", () => {
 
   it("leaves a record it did not observe Not verified, never passed", async () => {
     const results = byId(
-      await runFamilyAssertions(
+      await runLegacyFamilyAssertions(
         twoRecordCase(async () => ({ byRecord: { [A]: pass("A held") } })),
         adapter
       )
@@ -69,7 +69,7 @@ describe("a case that cites several records", () => {
   });
 
   it("refuses one verdict that does not say which records it judges", async () => {
-    const results = await runFamilyAssertions(
+    const results = await runLegacyFamilyAssertions(
       twoRecordCase(async () => pass("something held")),
       adapter
     );
@@ -81,7 +81,7 @@ describe("a case that cites several records", () => {
   });
 
   it("states one verdict for every record when the case declares it judges them all", async () => {
-    const results = await runFamilyAssertions(
+    const results = await runLegacyFamilyAssertions(
       twoRecordCase(async () => fail("one probe failed"), { verdict: "every-record" }),
       adapter
     );
@@ -93,7 +93,7 @@ describe("a case that cites several records", () => {
 
   it("leaves a record the case declares it does not observe Not verified, whatever the verdict", async () => {
     const results = byId(
-      await runFamilyAssertions(
+      await runLegacyFamilyAssertions(
         twoRecordCase(async () => pass("A held"), {
           verdict: "every-record",
           unjudged: { [B]: "B is never exercised" },

@@ -3,13 +3,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isUndecided, legacyOutcomeName } from "../src/harness/runner.ts";
 import { legacyUndecided } from "../src/report/interim-legacy.ts";
+import { isUndecidedOutcome } from "../src/report/verdict.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { lateCompletionScenario } from "../src/tests/held-data-pass-through.ts";
 import { carriedValues } from "../src/tests/record-continuation.ts";
 import { behind } from "./fixtures/resource-front.ts";
-import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
+import { legacyOutcomeName, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 test("short sampled record ids are recognized in a position pair, in any standard encoding", () => {
   const witness = "n1";
@@ -162,8 +162,8 @@ for (const [name, spec] of Object.entries(LATE_COMPLETION_CASES)) {
     const result = await scenario(fixture as unknown as Parameters<typeof scenario>[0]);
     assert.equal(clock, undefined, "the peer clock is restored for every outcome");
     assert.equal(legacyOutcomeName(result.outcome), spec.expected, JSON.stringify(result));
-    if (isUndecided(result)) {
-      assert.equal("reason" in result ? legacyUndecided(result.reason).cause : result.cause, "suite");
+    if (isUndecidedOutcome(result)) {
+      assert.equal(legacyUndecided(result.reason).cause, "suite");
     }
   });
 }

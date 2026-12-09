@@ -9,6 +9,7 @@ import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
 import { bearer, beginsSync, behind, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 // ---- RS-21a
 
@@ -22,7 +23,7 @@ test("RS-21a does not pass when the first changes_since page serves no resume to
     },
     async (family) => {
       const [result] = await runFamilyAssertions(byId("RS-21a"), { families: { resources: family } });
-      assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
+      assert.equal(legacyOutcomeName(result?.outcome), "not-verified", JSON.stringify(result));
     }
   );
 });
@@ -102,7 +103,7 @@ test("RS-21a does not take an inert 200 for the same-context sync control", asyn
     async (family) => {
       const [result] = await runFamilyAssertions(byId("RS-21a"), { families: { resources: family } });
       assert.equal(controls, 1);
-      assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
+      assert.equal(legacyOutcomeName(result?.outcome), "not-verified", JSON.stringify(result));
     }
   );
 });
@@ -129,7 +130,7 @@ test("RS-21a does not take a page cursor that repeats the first page for a conti
     async (family) => {
       const [result] = await runFamilyAssertions(byId("RS-21a"), { families: { resources: family } });
       assert.equal(controls, 1);
-      assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
+      assert.equal(legacyOutcomeName(result?.outcome), "not-verified", JSON.stringify(result));
       const outcomes = await runFamilyAssertions(byId("RS-21a"), { families: { resources: family } });
       assert.equal(outcomes.find(({ caseId }) => caseId.endsWith("@8.L2253a"))?.outcome, "pass");
     }
@@ -208,7 +209,7 @@ test("an unavailable opening sync page leaves the delta checks unverified", asyn
     },
     async (family) => {
       const results = await runFamilyAssertions(byId("RS-7b"), { families: { resources: family } });
-      assert.deepEqual(new Set(results.map(({ outcome }) => outcome)), new Set(["not-verified"]));
+      assert.deepEqual(new Set(results.map(({ outcome }) => outcome)), new Set(["inconclusive"]));
     }
   );
 });
@@ -267,7 +268,7 @@ test("a client tombstone that carries an owner-only member fails RS-20c when the
     (peer) => ({ edit: (exchange, answer) => (clientSync(peer, exchange) ? leaking(answer) : answer) }),
     async (family) => {
       const results = await perRecord(withoutOwner(family));
-      assert.deepEqual(results, { "RS-20d": "not-verified", "RS-20c": "fail" });
+      assert.deepEqual(results, { "RS-20d": "not-run", "RS-20c": "fail" });
     }
   );
 });

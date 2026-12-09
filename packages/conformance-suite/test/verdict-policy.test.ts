@@ -3,8 +3,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { stop } from "../src/harness/case-stop.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { MissingFamilyInput, runFamilyAssertions } from "../src/harness/runner.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
 import {
   decodeWireDecision,
   recordDecodedFailure,
@@ -14,6 +15,7 @@ import { assessClause } from "../src/report/requirements.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
 import { Observation } from "../src/tests/resource-family-kit.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 test("closed wire decoding rejects status-only success and names a missing decision", () => {
   const control = {
@@ -23,7 +25,7 @@ test("closed wire decoding rejects status-only success and names a missing decis
   for (const status of [0, 302, 408, 429, 502, 503, 504]) {
     assert.deepEqual(decodeWireDecision({ status, body: "known_error" }, control, "wire decision"), {
       decision: "non-decision",
-      missingInput: "wire decision",
+      lacks: "wire decision",
     });
   }
   assert.equal(decodeWireDecision({ status: 200, body: {} }, control, "wire decision").decision, "undecodable");
@@ -41,7 +43,7 @@ test("a decoded failure survives a later thrown missing input without leaking ac
       const observations = new Observation("Scoped synthetic fixture");
       observations.expectDecision({ decision: "decoded", matches: !broken }, "Correct", "Decoded mismatch");
       await Promise.resolve();
-      throw new MissingFamilyInput("Later independent control is unavailable", { owner: "target" });
+      throw stop.fixture("later-independent-control", "Later independent control is unavailable");
     },
   });
   const [failed, missing] = await Promise.all([
@@ -49,7 +51,7 @@ test("a decoded failure survives a later thrown missing input without leaking ac
     runFamilyAssertions(oneCase(false), fixture),
   ]);
   assert.equal(failed[0]?.outcome, "fail");
-  assert.equal(missing[0]?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(missing[0]?.outcome), "not-verified");
 });
 
 test("a recorded decision survives cleanup exceptions without exposing raw error text", async () => {
@@ -133,6 +135,6 @@ test("a role-ambiguous unresolved case prevents a passing bound case from closin
     ]),
     new Set(["resource-server"])
   );
-  assert.equal(result.result, "not-verified");
+  assert.equal(legacyOutcomeName(result.result), "not-verified");
   assert.ok(result.reason?.includes(unresolved));
 });

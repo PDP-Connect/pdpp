@@ -8,7 +8,7 @@
 import type { TokenLifecycleFault } from "../src/harness/families/tokens.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { familyPlanItems } from "../src/harness/runner.ts";
-import type { AssertionResult } from "../src/report/result.ts";
+import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 
 /** Cases whose client registration holds a secret. */
 export const CONFIDENTIAL = new Set(["AS-25", "AS-44i", "7-1739-0", "D3-2", "7-1720-0", "7-1746-3"]);
@@ -260,7 +260,7 @@ const LEFT_OPEN: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
 };
 
 /** A fault run may leave a record passing, failing, or unjudged for the reasons the tables above give; nothing else. */
-export function isAllowedFaultOutcome(result: AssertionResult, fault: string): boolean {
+export function isAllowedFaultOutcome(result: LegacyAssertionResult, fault: string): boolean {
   return (
     result.outcome === "pass" ||
     result.outcome === "fail" ||

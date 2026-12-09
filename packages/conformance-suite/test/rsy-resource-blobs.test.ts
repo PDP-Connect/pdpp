@@ -16,6 +16,7 @@ import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
 import type { Answer, Edit, Exchange } from "./fixtures/edit-proxy.ts";
 import { startEditProxy } from "./fixtures/edit-proxy.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const byId = (id: string) => {
   const found = RESOURCE_CASES.find(({ requirements }) => requirements[0]?.id === id);
@@ -87,7 +88,7 @@ describe("RS-18a", () => {
     const result = await judge("RS-18a", {}, (peer) => ({
       fixture: { ...peer.fixture, blobs: peer.fixture.blobs.map(({ bytes: _bytes, ...rest }) => rest) },
     }));
-    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
   });
 
   it("fails an observed blob leak even when no witness bytes exist", async () => {

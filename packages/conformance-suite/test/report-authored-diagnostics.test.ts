@@ -3,17 +3,21 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describeRefusedStep } from "../src/harness/adapter.ts";
 import { grantTermDifferences } from "../src/harness/approved-grant-terms.ts";
+import { adapterStep } from "../src/harness/case-stop.ts";
 import { grantSchemaViolations } from "../src/harness/grant-schema.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 
 const marker = "INJECTED-MARKER";
 
-test("a refused setup names the step and status without carrying peer text", async () => {
-  const detail = await describeRefusedStep("Establish fixture", new Response(marker, { status: 400 }));
-  assert.ok(detail.includes("Establish fixture"));
-  assert.ok(detail.includes("400"));
-  assert.ok(!detail.includes(marker));
+test("a refused setup names the member and status without carrying peer text", async () => {
+  const refused = await adapterStep("authorization.review", () =>
+    Promise.resolve(new Response(marker, { status: 400 }))
+  ).catch((error: unknown) => error);
+  assert.ok(refused instanceof ProductAnswer);
+  assert.ok(refused.message.includes("authorization.review"));
+  assert.ok(refused.message.includes("400"));
+  assert.ok(!JSON.stringify([refused.message, refused.exchange]).includes(marker));
 });
 
 test("grant shape violations retain the field but not peer values or unknown member spellings", () => {

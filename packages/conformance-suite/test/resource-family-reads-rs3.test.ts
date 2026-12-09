@@ -5,10 +5,10 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
 import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
 import { behind, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const INSTANCE_PARAM = /instance_id=[^"&]+/u;
 const RECORDS = /\/streams\/[^/]+\/records$/u;
@@ -38,7 +38,7 @@ test("a blob endpoint may deliver a 302 with Location and no-store", async () =>
     async (family) => {
       for (const id of ["RS-1", "RS-23e", "RS-18a"]) {
         // biome-ignore lint/performance/noAwaitInLoops: the blob authorization case deletes its fixture record.
-        const results = await runFamilyAssertions(byId(id), { families: { resources: family } });
+        const results = await runLegacyFamilyAssertions(byId(id), { families: { resources: family } });
         assert.equal(results.find(({ caseId }) => caseId.startsWith(`${id}/`))?.outcome, "pass", id);
         if (id === "RS-18a") {
           for (const record of ["8.L2367a", "8.L2369a"]) {
@@ -185,7 +185,7 @@ test("RS-33a leaves a list answered 500 Not verified even with a correctly order
   const outcome = await verdict("RS-33a", {
     edit: (exchange, answer) => (isList(exchange) ? { ...answer, status: 500 } : answer),
   });
-  assert.equal(outcome, "not-verified");
+  assert.equal(outcome, "inconclusive");
 });
 
 for (const status of [429, 503]) {
@@ -193,7 +193,7 @@ for (const status of [429, 503]) {
     const outcome = await verdict("RS-33a", {
       edit: (exchange, answer) => (isList(exchange) ? { ...answer, status } : answer),
     });
-    assert.equal(outcome, "not-verified");
+    assert.equal(outcome, "inconclusive");
   });
 }
 
@@ -408,7 +408,7 @@ test("a blob refusal must not identify a known blob by changing the message", as
       },
     }),
     async (family) => {
-      const results = await runFamilyAssertions(byId("RS-18a"), { families: { resources: family } });
+      const results = await runLegacyFamilyAssertions(byId("RS-18a"), { families: { resources: family } });
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2364b"))?.outcome, "fail");
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2428a"))?.outcome, "pass");
     }
@@ -427,7 +427,7 @@ test("an unconfirmed media type cannot verify IANA registration", async () => {
           : answer,
     },
     async (family) => {
-      const results = await runFamilyAssertions(byId("RS-18a"), { families: { resources: family } });
+      const results = await runLegacyFamilyAssertions(byId("RS-18a"), { families: { resources: family } });
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2367a"))?.outcome, "not-verified");
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2369a"))?.outcome, "pass");
     }
@@ -450,7 +450,7 @@ test("structured references to additional declared fields fail the exact error m
       },
     },
     async (family) => {
-      const results = await runFamilyAssertions(byId("RS-31a"), { families: { resources: family } });
+      const results = await runLegacyFamilyAssertions(byId("RS-31a"), { families: { resources: family } });
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@4.7-17b"))?.outcome, "fail");
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@4.7-17a"))?.outcome, "pass");
     }
@@ -479,7 +479,7 @@ test("owner pagination must preserve identity when two instances hold the same k
       },
     }),
     async (family) => {
-      const results = await runFamilyAssertions(byId("RS-23a"), { families: { resources: family } });
+      const results = await runLegacyFamilyAssertions(byId("RS-23a"), { families: { resources: family } });
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-23d"))?.outcome, "fail");
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2336a"))?.outcome, "pass");
     }
@@ -510,7 +510,7 @@ test("a direct HEAD for a known blob must identify the representation's media ty
       },
     },
     async (family) => {
-      const results = await runFamilyAssertions(byId("RS-18a"), { families: { resources: family } });
+      const results = await runLegacyFamilyAssertions(byId("RS-18a"), { families: { resources: family } });
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2380a"))?.outcome, "fail");
     }
   );

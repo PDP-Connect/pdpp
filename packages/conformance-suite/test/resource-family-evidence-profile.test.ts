@@ -20,6 +20,7 @@ import type { EvidenceProfileFault } from "../src/harness/standins/resources-evi
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { PROFILE_EVIDENCE_CASE } from "../src/tests/resource-family-evidence-profile.ts";
+import { failedCaseOutcome, legacyRecord } from "./legacy-record-kit.ts";
 
 const CORE_EVIDENCE_CITATION = /Core (?:4\.7|lines?)/u;
 const MAPPING_ITEM = /mapping item/u;
@@ -80,7 +81,13 @@ async function assessment(
     });
     return report.records
       .filter(({ record }) => records.includes(record.id))
-      .map((row) => ({ ...row, assertion: results.find(({ caseId }) => row.caseIds.includes(caseId)) }));
+      .map((row) => ({
+        ...row,
+        ...legacyRecord(row),
+        // The case evidence decides a record whether it holds, fails or shows the duty absent.
+        basis: row.state === "uncovered" ? row.why : "cases",
+        assertion: results.find(({ caseId }) => row.caseIds.includes(caseId)),
+      }));
   } finally {
     await peer.close();
   }
@@ -159,7 +166,7 @@ test("a tombstone carrying even an empty evidence array fails Core without an ev
     }
   });
   const rows = await assessment(undefined, withoutProfile);
-  assert.equal(rows.find(({ record }) => record.id === "RS-28d")?.outcome, "fail");
+  assert.equal(rows.find(({ record }) => record.id === "RS-28d")?.outcome, failedCaseOutcome("RS-28d"));
 });
 
 test("unrelated evidence types do not affect refusal or owner policy controls for the profile", async (t) => {
@@ -480,7 +487,7 @@ test("the qualified target profile still fails when the resource server serves a
       .filter(({ outcome }) => outcome === "fail")
       .map(({ record }) => record.id)
       .sort(),
-    ["4.7-28.2a", "RS-28a"]
+    ["4.7-28.2a", "RS-28a"].filter((id) => failedCaseOutcome(id) === "fail")
   );
 });
 
@@ -489,13 +496,17 @@ for (const [fault, expected] of mutations) {
     const rows = await assessment(fault);
     const failed = rows.filter(({ outcome }) => outcome === "fail").map(({ record }) => record.id);
     const unjudged = rows.filter(({ outcome }) => outcome !== "fail" && outcome !== "pass");
+    // A failed case under a MAY or plain-statement record cannot Fail it: the suite re-files that under the governing MUST.
+    const filedElsewhere = expected.filter((id) => failedCaseOutcome(id) !== "fail");
     assert.deepEqual(
       failed.sort((a, b) => a.localeCompare(b)),
-      [...expected].sort((a, b) => a.localeCompare(b))
+      expected.filter((id) => failedCaseOutcome(id) === "fail").sort((a, b) => a.localeCompare(b))
     );
     assert.deepEqual(
-      unjudged.map(({ record, outcome, missingInputs }) => [record.id, outcome, missingInputs]),
-      []
+      unjudged
+        .map(({ record, outcome }) => [record.id, outcome])
+        .sort(([a], [b]) => String(a).localeCompare(String(b))),
+      filedElsewhere.sort((a, b) => a.localeCompare(b)).map((id) => [id, "not-verified"])
     );
   });
 }

@@ -41,8 +41,8 @@ for (const testCase of registeredFamilyCaseList()) {
 }
 const gaps = new Map<string, string>();
 for (const gap of [...AUTHORIZATION_EVIDENCE_GAPS, ...TOKEN_LIFECYCLE_EVIDENCE_GAPS]) {
-  if (gap.outcome === "not-verified") {
-    gaps.set(gap.requirement.id, gap.missingInput);
+  if ("reason" in gap) {
+    gaps.set(gap.requirement.id, gap.reason.text);
   }
 }
 

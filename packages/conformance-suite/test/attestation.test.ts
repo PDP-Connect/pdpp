@@ -21,7 +21,9 @@ import {
 } from "../src/report/attestation.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import type { SubjectPins } from "../src/report/subject.ts";
+import { reason as typedReason } from "../src/report/verdict.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const SIGNATURE_WORD = /signature/iu;
 const MAX_AGE_WORD = /maxAgeDays/u;
@@ -59,8 +61,16 @@ const report = buildAssessmentReport({
   subject: { id: "operator-app", version: "1", limits: [] },
   plan,
   results: [
-    { caseId: "slot/statement", outcome: "not-verified", missingInput: "Signed statement" },
-    { caseId: "slot/executable", outcome: "not-verified", missingInput: "Introspection observation" },
+    {
+      caseId: "slot/statement",
+      outcome: "not-run",
+      reason: typedReason.fixture("signed-statement", "Signed statement"),
+    },
+    {
+      caseId: "slot/executable",
+      outcome: "not-run",
+      reason: typedReason.fixture("introspection-observation", "Introspection observation"),
+    },
   ],
 });
 
@@ -141,7 +151,7 @@ describe("a statement that passes every machine check", () => {
   it("never scores a pass: the observed outcome and the exit code stay as they were", () => {
     const screened = screen([selfSigned()]);
     const closed = screened.report.required.find(({ caseId }) => caseId === "slot/statement");
-    assert.equal(closed?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(closed?.outcome), "not-verified");
     assert.equal(screened.report.exitCode, report.exitCode);
     assert.equal(screened.report.exitCode, 2);
   });
@@ -212,7 +222,10 @@ describe("a statement that fails a machine check never closes a slot, and the re
 
   it("leaves the slot Not verified and lists the refusal in the screening", () => {
     const screened = screen([{ ...selfSigned(), signature: "" }]);
-    assert.equal(screened.report.required.find(({ caseId }) => caseId === "slot/statement")?.outcome, "not-verified");
+    assert.equal(
+      legacyOutcomeName(screened.report.required.find(({ caseId }) => caseId === "slot/statement")?.outcome),
+      "not-verified"
+    );
     assert.match(screened.refused[0]?.refusals[0]?.detail ?? "", SIGNATURE_WORD);
   });
 });
@@ -228,7 +241,10 @@ describe("a statement never covers a required executable observation", () => {
       ),
       [["executable-observation-required", EXECUTABLE.id]]
     );
-    assert.equal(screened.report.required.find(({ caseId }) => caseId === "slot/executable")?.outcome, "not-verified");
+    assert.equal(
+      legacyOutcomeName(screened.report.required.find(({ caseId }) => caseId === "slot/executable")?.outcome),
+      "not-verified"
+    );
   });
 
   it("closes the named statement slot and still refuses the executable one in a mixed statement", () => {
@@ -238,7 +254,10 @@ describe("a statement never covers a required executable observation", () => {
       screened.slots.map(({ requirementId }) => requirementId),
       [STATEMENT_SLOT.id]
     );
-    assert.equal(screened.report.required.find(({ caseId }) => caseId === "slot/executable")?.outcome, "not-verified");
+    assert.equal(
+      legacyOutcomeName(screened.report.required.find(({ caseId }) => caseId === "slot/executable")?.outcome),
+      "not-verified"
+    );
   });
 });
 

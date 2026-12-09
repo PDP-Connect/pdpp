@@ -6,10 +6,10 @@ import { test } from "node:test";
 import type { AuthorizationFault, AuthorizationReview } from "../src/harness/families/authorization.ts";
 import { AUTHORIZATION_FAULTS, AUTHORIZATION_MEMORY_LIMIT } from "../src/harness/families/authorization.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { assertionId, familyPlanItems } from "../src/harness/runner.ts";
+import { assertionId, familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
-import type { AssertionResult } from "../src/report/result.ts";
+import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
@@ -21,7 +21,12 @@ import {
   READS_ANOTHER_SURFACE,
   UNOBSERVABLE_UNDER,
 } from "./authorization-family-expectations.ts";
-import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
+import {
+  legacyAssertion,
+  legacyOutcomeName,
+  runLegacyFamilyAssertions,
+  runLegacyFamilyCase,
+} from "./legacy-outcome-kit.ts";
 
 const UNSUPPORTED_REFUSED = /unsupported processing permission was refused/u;
 const CORE_1126 = /Core 1126/u;
@@ -111,7 +116,7 @@ test("every authorization case passes clean and contributes to the scoped report
   const results = (
     await Promise.all(
       AUTHORIZATION_CASES.map((testCase) =>
-        runLegacyFamilyAssertions(testCase, {
+        runFamilyAssertions(testCase, {
           // Only the case that issues a permission needs a target that supports one; AS-14a assumes none is advertised.
           families: {
             authorization: createAuthorizationStandIn(undefined, {
@@ -130,7 +135,7 @@ test("every authorization case passes clean and contributes to the scoped report
         .map((record) => assertionId(testCase, record))
     )
   );
-  for (const result of results) {
+  for (const result of results.map(legacyAssertion)) {
     if (unobserved.has(result.caseId)) {
       assert.ok(result.outcome === "not-verified" && result.cause === "suite", JSON.stringify(result));
     } else if (!(result.outcome === "not-applicable" && isNotApplicableOnStandIn(result.caseId))) {
@@ -218,7 +223,8 @@ test("an absent Authorization Server adapter yields a named unverified result", 
   assert.deepEqual(await runLegacyFamilyCase(first, {}), {
     caseId: first.caseId,
     outcome: "not-verified",
-    missingInput: "Family adapter: authorization",
+    cause: "target",
+    missingInput: "The target supplies no authorization family adapter.",
   });
 });
 
@@ -231,8 +237,8 @@ test("a broader assessment keeps the missing deployment and profile inputs visib
   assert.equal(report.exitCode, 2);
   assert.equal(report.required.length, AUTHORIZATION_EVIDENCE_GAPS.length);
   for (const row of report.required) {
-    assert.equal(row.outcome, "not-verified");
-    assert.ok(row.missingInput.trim());
+    assert.ok(row.outcome === "not-run" || row.outcome === "inconclusive" || row.outcome === "error");
+    assert.ok("reason" in row && row.reason.text.trim());
   }
 });
 
@@ -257,7 +263,7 @@ for (const failing of ["redeem", "refresh", "both"] as const) {
     const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.includes("retained-declaration-through-issuance"));
     assert.ok(testCase);
     const result = await runLegacyFamilyCase(testCase, { families: { authorization } });
-    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
   });
 }
 
@@ -573,7 +579,7 @@ test("AS-27d is Not verified without the eligibility control, naming it", async 
   const result = await runLegacyFamilyCase(OWNER_DECLARATION, {
     families: { authorization: { ...stand, controls } as unknown as typeof stand },
   });
-  assert.equal(result.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   assert.match(JSON.stringify(result), OWNER_ELIGIBILITY_CONTROL);
 });
 
@@ -621,7 +627,7 @@ test("AS-27a fails a target that retains a refused declaration, so the repair at
 test("AS-27a is Not verified without a declaration admission control, naming it", async () => {
   const { declarations: _omitted, ...authorization } = createAuthorizationStandIn();
   const result = await runLegacyFamilyCase(TIME_DECLARATION, { families: { authorization } });
-  assert.equal(result.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   assert.match(JSON.stringify(result), DECLARATION_CONTROL);
 });
 
@@ -671,7 +677,10 @@ test("AS-27c leaves a push accepted without a reachable review Not verified once
       },
     },
   };
-  assert.equal((await runLegacyFamilyCase(PUBLIC_ERROR, { families: { authorization } })).outcome, "not-verified");
+  assert.equal(
+    legacyOutcomeName((await runLegacyFamilyCase(PUBLIC_ERROR, { families: { authorization } })).outcome),
+    "not-verified"
+  );
 });
 
 test("AS-27f fails a grant whose date field carries the date-time type", async () => {
@@ -703,7 +712,7 @@ test("AS-51c is Not verified without a control that declares a stream with no re
   const [result] = await runLegacyFamilyAssertions(EMPTY_FLOOR, {
     families: { authorization: { ...stand, controls } },
   });
-  assert.equal(result?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result?.outcome), "not-verified");
   assert.match(JSON.stringify(result), REQUIRES_NO_FIELD);
 });
 
@@ -781,7 +790,7 @@ test("AS-51d is Not verified without a refresh token or a declaration revision c
   const stand = createAuthorizationStandIn();
   const { publishNextDeclaration: _omitted, ...controls } = stand.controls;
   const result = await runLegacyFamilyCase(FROZEN_FLOOR, { families: { authorization: { ...stand, controls } } });
-  assert.equal(result.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
 });
 
 // ---- AS-36d: a supported processing permission is issued exactly as requested, or the request is refused.
@@ -850,7 +859,7 @@ function advertising(permissions: readonly string[] | undefined, stand = createA
 }
 
 /** Each profile duty is Not applicable under its own Core condition, with registry and advertisement evidence. */
-function profileDutiesNotApplicable(results: Readonly<Record<string, AssertionResult>>, metadataUrl: string) {
+function profileDutiesNotApplicable(results: Readonly<Record<string, LegacyAssertionResult>>, metadataUrl: string) {
   for (const id of PROFILE_DUTIES) {
     const result = results[id];
     const { trigger } = requirementRecord(id);
@@ -978,7 +987,7 @@ test("AS-56d is judged without the review disclosure it does not read", async ()
     await runLegacyFamilyAssertions(independentRecipientCase(), { families: { authorization: blind } })
   );
   assert.equal(results["AS-56d"]?.outcome, "pass", JSON.stringify(results["AS-56d"]));
-  assert.equal(results["AS-56a"]?.outcome, "not-verified", JSON.stringify(results["AS-56a"]));
+  assert.equal(legacyOutcomeName(results["AS-56a"]?.outcome), "not-verified", JSON.stringify(results["AS-56a"]));
 });
 
 for (const [name, edit] of [
@@ -1028,7 +1037,7 @@ test("AS-13c uses the issued credential on the companion resource boundary", asy
   );
   const { openClientView: _view, ...withoutPeer } = clean;
   const missing = await evaluate(withoutPeer);
-  assert.equal(missing.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(missing.outcome), "not-verified");
   if (missing.outcome === "not-verified") {
     assert.equal(missing.cause, "target");
     assert.ok(missing.missingInput.includes("companion Resource Server"));

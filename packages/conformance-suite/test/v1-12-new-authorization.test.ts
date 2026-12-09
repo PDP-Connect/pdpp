@@ -3,11 +3,10 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { legacyOutcomeName } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { singleGrantEnvelopeExamples as example } from "../src/harness/standins/v1-12-new-authorization.ts";
 import { judgeSingleGrantEnvelope, V1_12_AUTHORIZATION_CASES } from "../src/tests/v1-12-new-authorization.ts";
-import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
+import { legacyOutcomeName, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 const [candidate] = V1_12_AUTHORIZATION_CASES;
 assert.ok(candidate);

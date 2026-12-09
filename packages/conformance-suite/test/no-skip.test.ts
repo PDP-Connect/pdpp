@@ -6,21 +6,24 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PreconditionFailed } from "../src/harness/adapter.ts";
+import { stop } from "../src/harness/case-stop.ts";
 import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
 import type { FamilyAdapters } from "../src/harness/family.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
-import { fail, makeContext, pass, runCase, runFamilyAssertions, unverified } from "../src/harness/runner.ts";
+import { fail, makeContext, notRun, pass, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { CLAUSE_RESULTS } from "../src/report/requirements.ts";
 import type { AssertionResult, CaseResult } from "../src/report/result.ts";
 import { allApplicableMustsTestedAndPassed, buildReport } from "../src/report/result.ts";
+import { reason } from "../src/report/verdict.ts";
 import { CORE_ROLES } from "../src/requirements/catalog.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES, runSuite } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
+
+import { legacyCounts } from "./legacy-record-kit.ts";
 
 const FORBIDDEN_OUTCOME = /"(?:outcome|result|caseOutcome)":"(?:skip|unsupported|not-tested|partial|untestable)"/u;
 const FORBIDDEN_MARKER = /\b(?:SKIP|UNSUPPORTED|NOT TESTED|SKIPPED|PARTIAL|UNTESTABLE)\b/u;
@@ -41,11 +44,11 @@ test("every way a case can end without a verdict reads Not verified, never skip"
   const context = makeContext(new SelfTestAdapter(), []);
   const outcomes = await Promise.all([
     runCase(
-      stub(() => Promise.resolve(unverified("No fixture."))),
+      stub(() => Promise.resolve(notRun(reason.fixture("seeded-streams", "No fixture.")))),
       context
     ),
     runCase(
-      stub(() => Promise.reject(new PreconditionFailed("no grant"))),
+      stub(() => Promise.reject(stop.control("issueGrant", "no grant"))),
       context
     ),
     runCase(
@@ -132,20 +135,22 @@ test("an assessment against a fake adapter with only the token family has no unl
   ).then((groups) => groups.flat().filter(({ caseId }) => planned.has(caseId)));
   const report = assessPlan({ subject, plan, results });
   assert.ok(
-    report.records.every(({ outcome }) =>
-      ["pass", "fail", "not-applicable", "not-tested", "optional", "other-party", "not-verified"].includes(outcome)
+    report.records.every(
+      (row) =>
+        row.state !== "selected" ||
+        ["pass", "warning", "fail", "inconclusive", "not-run", "error"].includes(row.verdict)
     )
   );
   // A Core record that states no duty of its own is reported Not tested with its reason (never as a result a
   // case produced); every other record must carry none of the forbidden outcomes.
-  const notTested = report.records.filter(({ outcome }) => outcome === "not-tested");
-  assert.ok(notTested.every(({ basis, reason }) => basis === "not-tested" && (reason ?? "").trim().length > 0));
+  const notTested = report.records.filter((row) => row.state === "uncovered" && row.why === "no-duty");
+  assert.ok(notTested.every((row) => row.state === "uncovered" && row.text.trim().length > 0));
   assert.ok(
     !FORBIDDEN_OUTCOME.test(
       JSON.stringify({ ...report, records: report.records.filter((r) => !notTested.includes(r)) })
     )
   );
-  const { counts } = report;
+  const counts = legacyCounts(report);
   assert.equal(
     counts.pass +
       counts.fail +

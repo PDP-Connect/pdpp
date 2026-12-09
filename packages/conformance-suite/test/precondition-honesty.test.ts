@@ -16,25 +16,18 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import type { GrantRequest, SeededStream } from "../src/harness/adapter.ts";
-import { PreconditionFailed } from "../src/harness/adapter.ts";
-import { CoreContractUnavailable } from "../src/harness/http.ts";
+import { stop } from "../src/harness/case-stop.ts";
+import { coreContractUnavailable, VERSION_ASSERTION_RECORD_ID } from "../src/harness/http.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import {
-  fail,
-  MissingFamilyInput,
-  makeContext,
-  pass,
-  runCase,
-  runCases,
-  runFamilyCase,
-} from "../src/harness/runner.ts";
+import { fail, makeContext, pass, runCase, runCases, runFamilyCase } from "../src/harness/runner.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "../src/tests/query-surface.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
+import { legacyAssertion, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const WINDOW_NOT_CONFIRMED = /did not confirm the requested frozen field, type and time bounds/u;
 
@@ -145,11 +138,8 @@ it("skips a throwing appliesWhen and runs the next case", async () => {
 
   const result = await runCase(broken, context);
   assert.equal(result.caseId, broken.caseId);
-  assert.equal(result.outcome, "not-verified");
-  assert.equal(
-    result.detail,
-    "Precondition not arranged: Applicability could not be determined while arranging the case."
-  );
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+  assert.equal(result.detail, "Applicability could not be determined while arranging the case.");
 
   const results = await runCases([broken, next], context);
   assert.deepEqual(
@@ -160,7 +150,7 @@ it("skips a throwing appliesWhen and runs the next case", async () => {
     ]
   );
   const unsupported = await runCase({ ...broken, appliesWhen: () => false }, context);
-  assert.equal(unsupported.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(unsupported.outcome), "not-verified");
 });
 
 const PDPP_VERSION = /PDPP-Version/u;
@@ -204,8 +194,8 @@ describe("a wrong HTTP version fails the version assertion and blocks what depen
       assert.ok(version && dependent);
       const [probe, read] = await runCases([version, dependent], makeContext(adapter, streams));
       assert.equal(probe?.outcome, "fail", probe?.detail ?? "");
-      assert.equal(read?.outcome, "not-verified", read?.detail ?? "");
-      assert.equal(read?.blockedBy, VERSION_CASE);
+      assert.equal(legacyOutcomeName(read?.outcome), "not-verified", read?.detail ?? "");
+      assert.equal(read?.blockedBy, VERSION_ASSERTION_RECORD_ID);
       assert.equal(read?.cause, "target");
       assert.match(read?.detail ?? "", PDPP_VERSION);
     } finally {
@@ -225,46 +215,46 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
 
   it("a thrown error reads as skip with the suite as cause", async () => {
     const result = await runCase(throwing(new Error("boom")), makeContext(new SelfTestAdapter(), [STREAM]));
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
     assert.equal(result.cause, "suite");
     assert.match(result.detail ?? "", HARNESS_ERROR);
   });
 
   it("an unarranged precondition names the target as the one to act", async () => {
     const result = await runCase(
-      throwing(new PreconditionFailed("fixture missing")),
+      throwing(stop.control("ownerToken", "fixture missing")),
       makeContext(new SelfTestAdapter(), [STREAM])
     );
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
     assert.equal(result.cause, "target");
   });
 
   it("preserves the suite-authored missing input in a precondition result", async () => {
     const result = await runCase(
-      throwing(new PreconditionFailed("A refresh token for the selected grant")),
+      throwing(stop.input("selected-grant-refresh-token", "A refresh token for the selected grant")),
       makeContext(new SelfTestAdapter(), [STREAM])
     );
-    assert.equal(result.outcome, "not-verified");
-    assert.equal(result.detail, "Precondition not arranged: A refresh token for the selected grant");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+    assert.equal(result.detail, "A refresh token for the selected grant");
   });
 
   it("preserves a suite-authored family input when a case throws it directly", async () => {
     const result = await runCase(
-      throwing(new MissingFamilyInput("A family read after expiry", { owner: "target" })),
+      throwing(stop.fixture("family-read-after-expiry", "A family read after expiry")),
       makeContext(new SelfTestAdapter(), [STREAM])
     );
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
     assert.equal(result.detail, "A family read after expiry");
   });
 
   it("redacts a fake credential in a suite-authored precondition without hiding its missing input", async () => {
     const credential = "fake-secret-value";
     const result = await runCase(
-      throwing(new PreconditionFailed(`A client_secret: "${credential}" for the selected grant`)),
+      throwing(stop.input("selected-grant-client-secret", `A client_secret: "${credential}" for the selected grant`)),
       makeContext(new SelfTestAdapter(), [STREAM])
     );
-    assert.equal(result.outcome, "not-verified");
-    assert.equal(result.detail, 'Precondition not arranged: A client_secret: "[redacted]" for the selected grant');
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+    assert.equal(result.detail, 'A client_secret: "[redacted]" for the selected grant');
     assert.equal(JSON.stringify(result).includes(credential), false);
   });
 
@@ -283,7 +273,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
       run,
     });
     const families = { tokens: {} as never };
-    const wrongVersion = new CoreContractUnavailable({
+    const wrongVersion = coreContractUnavailable({
       status: 200,
       headers: new Headers({ "PDPP-Version": "0.2" }),
       evidence: {
@@ -297,7 +287,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
         { families }
       ),
       runFamilyCase(
-        familyCase(() => Promise.reject(new MissingFamilyInput("Seeded stream", { owner: "target" }))),
+        familyCase(() => Promise.reject(stop.fixture("seeded-streams", "Seeded stream"))),
         { families }
       ),
       runFamilyCase(
@@ -309,8 +299,9 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
         {}
       ),
     ]);
+    const legacy = outcomes.map(legacyAssertion);
     assert.deepEqual(
-      outcomes.map((o) => [o.outcome, o.outcome === "not-verified" ? (o.cause ?? "target") : undefined]),
+      legacy.map((o) => [o.outcome, o.outcome === "not-verified" ? (o.cause ?? "target") : undefined]),
       [
         ["not-verified", "suite"],
         ["not-verified", "target"],
@@ -318,8 +309,8 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
         ["not-verified", "target"],
       ]
     );
-    const [, , blocked] = outcomes;
-    assert.ok(blocked?.outcome === "not-verified" && blocked.blockedBy === VERSION_CASE);
+    const [, , blocked] = legacy;
+    assert.ok(blocked?.outcome === "not-verified" && blocked.blockedBy === VERSION_ASSERTION_RECORD_ID);
   });
 
   it("keeps foreign response text out of a family missing-input report", async () => {
@@ -330,8 +321,8 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
       requirements: requirementRecords(["AS-9"]),
       run: () => Promise.reject(new SyntaxError(`Invalid JSON near ${opaque}`)),
     };
-    const result = await runFamilyCase(familyCase, { families: { tokens: {} as never } });
-    assert.equal(result.outcome, "not-verified");
+    const result = legacyAssertion(await runFamilyCase(familyCase, { families: { tokens: {} as never } }));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
     assert.equal(
       result.outcome === "not-verified" ? result.missingInput : "",
       "Completed observation for AS-9/family-body-error: the harness could not decode or complete this probe."

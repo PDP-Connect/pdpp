@@ -13,6 +13,7 @@ import { assessmentView } from "../src/report/assessment-view.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
 import type { AssertionPlanItem, AssertionResult } from "../src/report/result.ts";
 import { buildAssessmentReport, buildReport } from "../src/report/result.ts";
+import { reason } from "../src/report/verdict.ts";
 
 const cliPath = fileURLToPath(new URL("../src/cli/assess-report.ts", import.meta.url));
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -26,7 +27,7 @@ const present = <T>(value: T | undefined): T => {
 const BAD_ESCAPED = /bad\\\|\\`&lt;script&gt;/u;
 const SUBJECT = /subject/u;
 const FAILED_VERDICT = /failed/u;
-const ALL_PASSED_VERDICT = /every required assertion passed/u;
+const ALL_PASSED_VERDICT = /every selected record passed or carries only a warning/u;
 const EXIT_ZERO_DISAGREES = /exit code 0 disagrees/u;
 const INCOMPLETE_VERDICT = /incomplete/u;
 const DISAGREES = /disagrees/u;
@@ -61,7 +62,7 @@ const results: AssertionResult[] = [
     condition: { condition: "when enabled", coreLine: 124 },
     evidence: [{ source: "inventory", observation: "absent" }],
   },
-  { caseId: "four/case", outcome: "not-verified", missingInput: "fixture" },
+  { caseId: "four/case", outcome: "not-run", reason: reason.fixture("fixture", "fixture") },
 ];
 const report = buildAssessmentReport({
   subject: { id: hostile, version: "1", limits: ["test only"] },
@@ -214,8 +215,8 @@ test("CLI exits by the records when the stored exit code says the report passed"
 test("not-verified family observations provide authored next steps without changing the verdict", () => {
   const missing: AssertionResult = {
     caseId: "one/case",
-    outcome: "not-verified",
-    missingInput: "Family adapter: resources",
+    outcome: "not-run",
+    reason: reason.control("families.resources", "Family adapter: resources"),
   };
   const familyReport = buildAssessmentReport({
     subject: { id: "fixture", version: "1", limits: [] },
@@ -223,8 +224,8 @@ test("not-verified family observations provide authored next steps without chang
     results: [missing],
   });
   const view = assessmentView(familyReport);
-  assert.equal(view.roles[0]?.counts.notVerified, 1);
-  assert.equal(view.roles[0]?.assertions[0]?.outcome, "not-verified");
+  assert.equal(view.roles[0]?.counts.notRun, 1);
+  assert.equal(view.roles[0]?.assertions[0]?.outcome, "not-run");
   for (const rendered of [renderAssessmentText(familyReport), renderAssessmentMarkdown(familyReport)]) {
     assert.ok(rendered.includes("Family adapter: resources"));
     assert.ok(rendered.includes("Next step:"));
@@ -242,7 +243,7 @@ test("reference and advisory duties without cases are visible in the assessment 
         kind: "gap",
         record,
         cause: "suite",
-        missingInput: "Suite case",
+        text: "Suite case",
       })),
       outOfScope: [],
     },
@@ -251,8 +252,8 @@ test("reference and advisory duties without cases are visible in the assessment 
   assert.equal(view.shouldGaps[0]?.requirementId, "advice");
   assert.equal(view.mayGaps[0]?.requirementId, "choice");
   for (const rendered of [renderAssessmentText(gapsReport), renderAssessmentMarkdown(gapsReport)]) {
-    assert.ok(rendered.includes("NOT VERIFIED · advice"));
-    assert.ok(rendered.includes("NOT VERIFIED · choice"));
+    assert.ok(rendered.includes("UNCOVERED · advice"));
+    assert.ok(rendered.includes("UNCOVERED · choice"));
     assert.ok(rendered.includes("Next step:"));
   }
 });

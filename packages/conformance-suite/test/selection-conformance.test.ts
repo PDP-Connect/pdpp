@@ -14,7 +14,7 @@ import type {
   SelectionRequest,
   TargetAdapter,
 } from "../src/harness/adapter.ts";
-import { isUndecided, makeContext, runCase } from "../src/harness/runner.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
 import type {
   OwnerSelectionResult,
   SelectionDecision,
@@ -25,6 +25,7 @@ import {
   DECLARATION_SELECTION_FIXTURE as DECLARATION,
   SELECTION_FIXTURE as FIXTURE,
 } from "../src/harness/selection-fixture.ts";
+import { isUndecidedOutcome } from "../src/report/verdict.ts";
 import { compareConsentTimes } from "../src/source/consent-time.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../src/tests/authorization-review-privacy.ts";
@@ -1358,7 +1359,7 @@ it("a transient response for a valid selection is not reported as refusal", asyn
     { type: DATA_ACCESS, streams: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum] }] },
     { streams: [] }
   );
-  assert.ok("verdict" in result && isUndecided(result.verdict));
+  assert.ok("verdict" in result && isUndecidedOutcome(result.verdict));
 });
 
 it("a 429 on the valid request-shape control is not a target failure", async () => {

@@ -9,10 +9,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ResourceFault } from "../src/harness/families/resources.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { assertionId, runFamilyAssertions } from "../src/harness/runner.ts";
+import { assertionId } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 /** Records this group closed, each with the case whose one verdict judges it. */
 const CLOSED: Readonly<Record<string, string>> = {
@@ -92,7 +93,7 @@ test("each seeded fault flips its record to fail in the judging case, and the cl
     const peer = await startResourceStandIn();
     try {
       peer.fault(seeded);
-      const results = await runFamilyAssertions(testCase, { families: { resources: peer } });
+      const results = await runLegacyFamilyAssertions(testCase, { families: { resources: peer } });
       const result = results.find((entry) => entry.caseId === assertionId(testCase, record));
       assert.ok(result, `${id} has a result`);
       return result;
@@ -116,7 +117,7 @@ test("metadata stability stays Not verified without an independent declaration r
   const peer = await startResourceStandIn();
   const { publishTimeRevision: _noRevision, ...noRevision } = peer;
   try {
-    const results = await runFamilyAssertions(testCase, { families: { resources: noRevision } });
+    const results = await runLegacyFamilyAssertions(testCase, { families: { resources: noRevision } });
     const result = results.find((entry) => entry.caseId === assertionId(testCase, record));
     assert.equal(result?.outcome, "not-verified");
     assert.ok(result.missingInput.includes("republish"));

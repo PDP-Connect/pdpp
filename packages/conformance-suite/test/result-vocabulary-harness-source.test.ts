@@ -3,19 +3,16 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { legacyUndecided } from "../src/report/interim-legacy.ts";
 import { INPUT, reason } from "../src/report/verdict.ts";
 import { SOURCE_ARTIFACT_CASES } from "../src/source/family.ts";
 
-test("A6: a missing source declaration names the publisher's artifact without changing the report label", async () => {
+test("A6: a missing source declaration names the publisher's artifact as a typed stop", async () => {
   const source = SOURCE_ARTIFACT_CASES.find(({ caseId }) => caseId === "4.6-3/primary-key-string-types");
   assert.ok(source);
   const result = await source.run({ kind: "sourceArtifacts", limits: [], declaration: undefined });
   assert.deepEqual(result, {
-    outcome: "not-verified",
-    ...legacyUndecided(
-      reason.input(INPUT.artifact("source-declaration"), "A captured declaration object to evaluate 4.6-3")
-    ),
+    outcome: "not-run",
+    reason: reason.input(INPUT.artifact("source-declaration"), "A captured declaration object to evaluate 4.6-3"),
   });
 });
 

@@ -9,7 +9,7 @@ import type { AuthorizationFamily } from "../src/harness/families/authorization.
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
-import type { AssertionResult } from "../src/report/result.ts";
+import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { PROCESSING_ABSENCE_RECORDS } from "../src/tests/authorization-profile-absence.ts";
@@ -29,7 +29,7 @@ const found = (id: string) => {
 async function asCase(
   testCase: NonNullable<ReturnType<typeof found>>,
   adapter: Parameters<typeof runLegacyFamilyAssertions>[1]
-): Promise<AssertionResult> {
+): Promise<LegacyAssertionResult> {
   const judged = (await runLegacyFamilyAssertions(testCase, adapter)).filter(
     ({ caseId }) => !caseId.endsWith("@7-1477-1")
   );

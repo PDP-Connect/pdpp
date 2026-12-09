@@ -7,6 +7,7 @@ import type { TestContext } from "node:test";
 import { test } from "node:test";
 import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const ISSUER = "https://inert-token-fixture.invalid";
 const ID = "inert-grant";
@@ -90,8 +91,8 @@ for (const status of [410, 429, 503] as const) {
     const observed = await verdicts(t, status);
     assert.equal(observed["AS-35"]?.outcome, "pass");
     assert.equal(observed["7-1484-4"]?.outcome, "pass");
-    assert.equal(observed["AS-35b"]?.outcome, "not-verified");
-    assert.equal(observed["7-1484-4b"]?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(observed["AS-35b"]?.outcome), "not-verified");
+    assert.equal(legacyOutcomeName(observed["7-1484-4b"]?.outcome), "not-verified");
   });
 }
 

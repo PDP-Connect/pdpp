@@ -9,12 +9,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ResourceFault } from "../src/harness/families/resources.ts";
-import { assertionId, runFamilyAssertions } from "../src/harness/runner.ts";
+import { assertionId } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { protectedResourceMetadataUrl } from "../src/tests/resource-family-access.ts";
 import { FAMILY_AUDIT_PROOFS } from "./fixtures/proof-registry.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const CASE_ID = "8.L2045a/metadata-token-kinds-and-self-export-match-reads";
 const RECORDS = ["8.L2045a", "8.L2046a"] as const;
@@ -33,7 +34,7 @@ async function outcomes(fault?: ResourceFault) {
   const peer = await startResourceStandIn();
   try {
     peer.fault(fault);
-    const results = await runFamilyAssertions(testCase, { families: { resources: peer } });
+    const results = await runLegacyFamilyAssertions(testCase, { families: { resources: peer } });
     const byRecord = Object.fromEntries(
       RECORDS.map((id) => {
         const record = testCase.requirements.find((entry) => entry.id === id);
@@ -118,7 +119,7 @@ test("profile support is unverified when the deployment inventory was not observ
   const peer = await startResourceStandIn();
   try {
     const { profileTokenKindProbes: _missing, ...resources } = peer;
-    const results = await runFamilyAssertions(theCase(), { families: { resources } });
+    const results = await runLegacyFamilyAssertions(theCase(), { families: { resources } });
     const selfExport = results.find(({ caseId }) => caseId.endsWith("@8.L2046a"));
     const kinds = results.find(({ caseId }) => caseId.endsWith("@8.L2045a"));
     assert.equal(selfExport?.outcome, "pass");

@@ -10,6 +10,7 @@ import type { AssertionOutcome } from "../src/report/result.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { SIGNED_BLOB_EXPIRY_CASES } from "../src/tests/signed-blob-expiry.ts";
 import { retiredPublicLifecycleOutcomes } from "../src/tests/token-family.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 interface Verdict {
   readonly outcome: string;
@@ -46,9 +47,9 @@ function historicalOutcome(observation?: unknown): Result {
 
 test("AS-39 only credits an independently observed complete lifecycle, and fails a storage violation", () => {
   assert.equal(historicalOutcome(lifecycle).byRecord?.["AS-39"]?.outcome, "pass");
-  assert.equal(historicalOutcome().byRecord?.["AS-39"]?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(historicalOutcome().byRecord?.["AS-39"]?.outcome), "not-verified");
   assert.equal(
-    historicalOutcome({ ...lifecycle, coveringQueryStates: undefined }).byRecord?.["AS-39"]?.outcome,
+    legacyOutcomeName(historicalOutcome({ ...lifecycle, coveringQueryStates: undefined }).byRecord?.["AS-39"]?.outcome),
     "not-verified"
   );
   assert.equal(historicalOutcome({ ...lifecycle, coveringQueryStates: false }).byRecord?.["AS-39"]?.outcome, "fail");
@@ -113,7 +114,7 @@ test("local validation decides its kind and lifetime only from correlated contro
   assert.equal(verified.byRecord?.["8.L1958a"]?.outcome ?? "not-verified", "pass");
   assert.equal(verified.byRecord?.["S10-token-security-5"]?.outcome, "pass");
   const missing = await localOutcome();
-  assert.equal(missing.byRecord?.["8.L1958a"]?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(missing.byRecord?.["8.L1958a"]?.outcome), "not-verified");
   const contradicted = await localOutcome({
     ...local,
     kinds: [local.kinds[0], { ...local.kinds[1], dispatchedAs: "client" }],

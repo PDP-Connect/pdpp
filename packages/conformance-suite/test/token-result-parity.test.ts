@@ -15,6 +15,7 @@ import { runAssessedSuite, runSuite } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { WireOAuthTarget } from "./fixtures/wire-oauth-target.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const AS_URL = "https://as.example";
 
@@ -168,6 +169,6 @@ test("a legacy grant summary can prove the element count without proving grant p
     )?.outcome;
   assert.equal(outcome("7.3-1"), "pass");
   assert.equal(outcome("7.3-2"), "fail");
-  assert.equal(outcome("7.2-5"), "not-verified");
-  assert.equal(outcome("7.3-12"), "not-verified");
+  assert.equal(legacyOutcomeName(outcome("7.2-5")), "not-verified");
+  assert.equal(legacyOutcomeName(outcome("7.3-12")), "not-verified");
 });

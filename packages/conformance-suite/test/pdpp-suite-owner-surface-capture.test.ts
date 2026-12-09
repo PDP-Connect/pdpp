@@ -7,6 +7,7 @@ import { startClientFixture } from "../src/harness/client-adapter.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const RECORDED_REQUEST_NOT_PROOF = /The recorded request is not proof/u;
 
@@ -36,7 +37,7 @@ test("owner erasure confirmation distinguishes client duties from proof", async 
 
     const { observeOwnerErasureConfirmation: _observe, ...noCapture } = family;
     const [unverified] = await runFamilyAssertions(scenario, { families: { tokens: noCapture } });
-    assert.equal(unverified?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(unverified?.outcome), "not-verified");
   } finally {
     await fixture.close();
   }

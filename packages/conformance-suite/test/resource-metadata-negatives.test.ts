@@ -10,6 +10,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_METADATA_CASES } from "../src/tests/resource-metadata.ts";
+import { legacyRecord } from "./legacy-record-kit.ts";
 
 async function runMetadataCase(caseId: string) {
   const found = RESOURCE_METADATA_CASES.find((candidate) => candidate.caseId === caseId);
@@ -49,7 +50,7 @@ it("a refusal to select Core does not decide whitespace comparison or selected r
   const cases = ALL_CASES.filter(({ caseId }) => caseId.startsWith("RS-11/") || caseId.startsWith("8.5-5/"));
   const { assessment } = await runAssessedSuite(new SelfTestAdapter(), cases, {}, true);
   assert.ok(assessment);
-  const outcome = (id: string) => assessment.records.find(({ record }) => record.id === id)?.outcome;
+  const outcome = (id: string) => legacyRecord(assessment.records.find(({ record }) => record.id === id)).outcome;
   assert.equal(outcome("8.17-4"), "not-verified");
   assert.equal(outcome("8.17-12"), "not-verified");
   assert.equal(outcome("8.17-14"), "pass");

@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import type { HeldDataFault } from "../src/harness/families/held-data.ts";
 import { HELD_DATA_FAULTS, HELD_DATA_STAND_IN_LIMIT, heldDataDefects } from "../src/harness/families/held-data.ts";
-import { familyPlanItems } from "../src/harness/runner.ts";
+import { familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
@@ -14,7 +14,8 @@ import { requirementRecord } from "../src/requirements/records/index.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 import { HELD_DATA_UNOBSERVED_ITEMS } from "../src/tests/held-data-family-records.ts";
 import { HELD_DATA_ALTERNATIVES } from "./fixtures/held-data-deployment-proofs.ts";
-import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
+import { legacyAssertion, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
+import { legacyCounts } from "./legacy-record-kit.ts";
 
 const SPEC = new URL("../spec/spec-core.md", import.meta.url);
 const subject = { id: "Held-data stand-in", version: "0.1", limits: [HELD_DATA_STAND_IN_LIMIT] };
@@ -68,12 +69,11 @@ test("every case has a fault and a seeded defect, and every fault has a case", (
 test("every case with a fault passes clean within its stated coverage", async () => {
   const results = (
     await Promise.all(
-      calibrated.map((testCase) =>
-        runLegacyFamilyAssertions(testCase, { families: { heldData: createHeldDataStandIn() } })
-      )
+      calibrated.map((testCase) => runFamilyAssertions(testCase, { families: { heldData: createHeldDataStandIn() } }))
     )
   ).flat();
-  for (const result of results) {
+  const legacyResults = results.map(legacyAssertion);
+  for (const result of legacyResults) {
     const gap = PARTIAL_CASE_GAPS[result.caseId];
     if (gap) {
       assert.equal(result.outcome, "not-verified", JSON.stringify(result));
@@ -83,7 +83,7 @@ test("every case with a fault passes clean within its stated coverage", async ()
     }
   }
   const report = buildAssessmentReport({ subject, plan: calibrated.flatMap(familyPlanItems), results });
-  assert.equal(report.counts.fail, 0);
+  assert.equal(legacyCounts(report).fail, 0);
 });
 
 for (const fault of HELD_DATA_FAULTS) {
@@ -145,7 +145,8 @@ test("an omitted family adapter yields a named unverified assertion", async () =
   assert.deepEqual(await runLegacyFamilyCase(testCase, {}), {
     caseId: testCase.caseId,
     outcome: "not-verified",
-    missingInput: "Family adapter: heldData",
+    cause: "target",
+    missingInput: "The target supplies no heldData family adapter.",
   });
 });
 
@@ -171,10 +172,11 @@ for (const requirementId of ["CL-8a", "CL-8b"] as const) {
     assert.ok(own.length);
     const family = declaring({ declaresProvenancePolicy: false });
     const results = (
-      await Promise.all(own.map((testCase) => runLegacyFamilyAssertions(testCase, { families: { heldData: family } })))
+      await Promise.all(own.map((testCase) => runFamilyAssertions(testCase, { families: { heldData: family } })))
     ).flat();
-    assert.ok(results.length);
-    for (const result of results) {
+    const legacyResults = results.map(legacyAssertion);
+    assert.ok(legacyResults.length);
+    for (const result of legacyResults) {
       // Core line 2627 makes actual policy dependence the condition, not the adapter's declaration.
       assert.ok(result.outcome === "not-verified", JSON.stringify(result));
       assert.ok(result.missingInput.includes("independent evidence"));
@@ -196,13 +198,14 @@ for (const [requirementId, options] of [
     assert.ok(own.length);
     const family = declaring(options);
     const results = (
-      await Promise.all(own.map((testCase) => runLegacyFamilyAssertions(testCase, { families: { heldData: family } })))
+      await Promise.all(own.map((testCase) => runFamilyAssertions(testCase, { families: { heldData: family } })))
     ).flat();
-    for (const result of results) {
+    const legacyResults = results.map(legacyAssertion);
+    for (const result of legacyResults) {
       assert.notEqual(result.outcome, "fail", JSON.stringify(result));
     }
-    const notApplicable = results.filter(({ outcome }) => outcome === "not-applicable");
-    assert.ok(notApplicable.length, JSON.stringify(results));
+    const notApplicable = legacyResults.filter(({ outcome }) => outcome === "not-applicable");
+    assert.ok(notApplicable.length, JSON.stringify(legacyResults));
     const { trigger } = requirementRecord(requirementId);
     assert.notEqual(trigger.kind, "unconditional");
     for (const result of notApplicable) {

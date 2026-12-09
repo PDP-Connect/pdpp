@@ -14,6 +14,7 @@ import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { object, rows } from "../src/tests/resource-family-kit.ts";
 import { OWNER_QUERY_CASES } from "../src/tests/resource-family-owner-query.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 test("owner fields preserve additional required members declared in the stream schema", async () => {
   const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2223e"));
@@ -214,7 +215,7 @@ async function existingOutcomes(fault?: ResourceFault) {
     // biome-ignore lint/performance/noAwaitInLoops: keep stand-in server creation bounded through the fault matrix.
     const assertions = await run(testCase, fault);
     for (const { caseId, outcome } of assertions) {
-      results[caseId] = outcome;
+      results[caseId] = legacyOutcomeName(outcome) ?? outcome;
     }
   }
   return results;
@@ -237,7 +238,7 @@ for (const fault of OWNER_QUERY_FAULTS) {
       JSON.stringify(ownerOutcomes.filter(({ outcome }) => outcome !== "pass"))
     );
     assert.deepEqual(
-      ownerOutcomes.filter(({ outcome }) => outcome === "not-verified"),
+      ownerOutcomes.filter(({ outcome }) => legacyOutcomeName(outcome) === "not-verified"),
       []
     );
     const clean = await cleanExistingOutcomes();
@@ -308,7 +309,7 @@ test("owner scope needs independently matched subject, source, and connection", 
       },
     };
     const [result] = await runFamilyAssertions(testCase, { families: { resources: family } });
-    assert.equal(result?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result?.outcome), "not-verified");
   } finally {
     await peer.close();
   }

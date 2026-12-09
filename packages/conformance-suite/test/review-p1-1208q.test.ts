@@ -16,10 +16,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ResourceFault } from "../src/harness/families/resources.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { protectedResourceMetadataUrl } from "../src/tests/resource-family-access.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const caseOf = (record: string) => {
   const found = RESOURCE_CASES.find(({ requirements }) => requirements.some(({ id }) => id === record));
@@ -31,7 +31,7 @@ async function judge(record: string, fault?: ResourceFault) {
   const peer = await startResourceStandIn();
   try {
     peer.fault(fault);
-    const results = await runFamilyAssertions(caseOf(record), { families: { resources: peer } });
+    const results = await runLegacyFamilyAssertions(caseOf(record), { families: { resources: peer } });
     const result = results.find(({ caseId }) => caseId.includes(record)) ?? results[0];
     assert.ok(result, record);
     return result;

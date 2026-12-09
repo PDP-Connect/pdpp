@@ -13,6 +13,7 @@ import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import type { Answer, Edit, Exchange } from "./fixtures/edit-proxy.ts";
 import { startEditProxy } from "./fixtures/edit-proxy.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const RECORD_DETAIL = /\/streams\/[^/]+\/records\/[^/]+$/u;
 const STREAM_METADATA = /\/streams\/[^/]+$/u;
@@ -76,7 +77,7 @@ describe("RS-12b needs decoded envelopes for the surfaces it calls clean", () =>
   for (const [label, match, body] of hollow) {
     it(`is not verified on ${label}`, async () => {
       const result = await judge(replacing(match, body));
-      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
     });
   }
 

@@ -28,12 +28,12 @@ for (const owner of ["suite", "target"] as const) {
     };
     const { deferral, responses } = await observeDeferral(input as AuthorizationFamily, [sent], [], "fixture");
     assert.deepEqual(responses, [redirect]);
-    assert.equal(deferral.outcome, "not-verified");
-    if (deferral.outcome !== "not-verified") {
+    assert.equal(deferral.outcome, "undecided");
+    if (deferral.outcome !== "undecided") {
       assert.fail("The redirect did not supply an authorization decision");
     }
     assert.equal(deferral.undecided.length, 1);
-    assert.equal(deferral.undecided[0]?.cause, owner);
+    assert.equal(deferral.undecided[0]?.owner, owner === "suite" ? "suite" : "developer");
     const outcome = legacyStop(deferralOutcome([deferral], "fixture", { scope: "owner", source: "inert fixture" }));
     assert.equal(outcome.outcome, "not-verified");
     if (outcome.outcome !== "not-verified") {

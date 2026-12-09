@@ -29,7 +29,7 @@ import type {
   TargetAdapter,
   TargetCapabilities,
 } from "../../src/harness/adapter.ts";
-import { PreconditionFailed } from "../../src/harness/adapter.ts";
+import { stop } from "../../src/harness/case-stop.ts";
 import { returnedGrantStreams } from "../../src/harness/grant-readback.ts";
 import type { Role } from "../../src/requirements/catalog.ts";
 
@@ -103,7 +103,7 @@ export class WireOAuthTarget implements TargetAdapter {
     });
     const clientId = parse(await response.text())?.client_id;
     if (!response.ok || typeof clientId !== "string") {
-      throw new PreconditionFailed(`client registration answered ${response.status}`);
+      throw stop.fixture("client-registration", `client registration answered ${response.status}`);
     }
     this.clientId = clientId;
     return { streams: this.config.streams };
@@ -132,7 +132,7 @@ export class WireOAuthTarget implements TargetAdapter {
 
   private registered(): string {
     if (!this.clientId) {
-      throw new PreconditionFailed("a grant was requested before setup() registered a client");
+      throw stop.suiteError("a grant was requested before setup() registered a client");
     }
     return this.clientId;
   }
@@ -257,7 +257,7 @@ export class WireOAuthTarget implements TargetAdapter {
   }
 
   async revokeGrant(): Promise<void> {
-    throw new PreconditionFailed("the wire OAuth fixture has no revocation control");
+    throw stop.control("revokeGrant", "the wire OAuth fixture has no revocation control");
   }
 
   async ownerToken(): Promise<string | null> {

@@ -12,6 +12,7 @@ import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 /** Each record this group closes, the case that judges it, and the stand-in fault that makes that case fail. */
 const CLOSED: readonly { readonly record: string; readonly caseId: string; readonly fault: ResourceFault }[] = [
@@ -49,7 +50,7 @@ async function outcomeOf(caseId: string, record: string, fault?: ResourceFault):
   try {
     peer.fault(fault);
     const results = await runFamilyAssertions(testCase, { families: { resources: peer } });
-    return results.find((result) => result.caseId === `${caseId}@${record}`)?.outcome;
+    return legacyOutcomeName(results.find((result) => result.caseId === `${caseId}@${record}`)?.outcome);
   } finally {
     await peer.close();
   }

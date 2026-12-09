@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
+import { legacyRecord } from "./legacy-record-kit.ts";
 
 test("a planned case with no assessed result keeps its record from rolling up as a pass", () => {
   const plan = buildAssessmentPlan({ roles: ["resource-server"] });
@@ -20,8 +21,8 @@ test("a planned case with no assessed result keeps its record from rolling up as
     inventory: { entries: [{ kind: "cases", record: entry.record, cases: [ran, never] }], outOfScope: [] },
   });
   const [record] = report.records;
-  assert.equal(record?.outcome, "not-verified");
-  assert.equal(record?.cause, "suite");
-  assert.ok(record?.missingInputs.some((input) => input.includes(never.caseId)));
+  assert.equal(legacyRecord(record).outcome, "not-verified");
+  assert.equal(legacyRecord(record).cause, "suite");
+  assert.ok(legacyRecord(record).missingInputs.some((input) => input.includes(never.caseId)));
   assert.notEqual(report.exitCode, 0);
 });

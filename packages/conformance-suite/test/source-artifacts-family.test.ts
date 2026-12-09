@@ -6,12 +6,12 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { SourceArtifactFault } from "../src/harness/families/source-artifacts.ts";
 import { SOURCE_ARTIFACT_ALSO_FAILS, SOURCE_ARTIFACT_FAULTS } from "../src/harness/families/source-artifacts.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
 import { cleanSourceDeclaration, createSourceArtifactStandIn } from "../src/harness/standins/source-artifacts.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { CORE_RECORDS, requirementRecord } from "../src/requirements/records/index.ts";
 import { SOURCE_ARTIFACT_CASES } from "../src/source/family.ts";
 import { SOURCE_SIGNED_STATEMENT_DUTIES } from "../src/source/family-statements.ts";
+import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: faults edit arbitrary nested members of a declaration under test.
 type Json = Record<string, any>;
@@ -20,7 +20,7 @@ const casesFor = (id: string) => SOURCE_ARTIFACT_CASES.filter((item) => item.req
 const runAll = (declaration: unknown) =>
   Promise.all(
     SOURCE_ARTIFACT_CASES.map((item) =>
-      runFamilyCase(item, { families: { sourceArtifacts: { kind: "sourceArtifacts", limits: [], declaration } } })
+      runLegacyFamilyCase(item, { families: { sourceArtifacts: { kind: "sourceArtifacts", limits: [], declaration } } })
     )
   );
 const runOne = async (id: string, declaration: unknown) => {
@@ -62,7 +62,9 @@ for (const fault of SOURCE_ARTIFACT_FAULTS) {
   test(`${fault} is calibrated against the clean declaration and its isolated fault`, async () => {
     const fixture = createSourceArtifactStandIn();
     const run = () =>
-      Promise.all(SOURCE_ARTIFACT_CASES.map((item) => runFamilyCase(item, { families: { sourceArtifacts: fixture } })));
+      Promise.all(
+        SOURCE_ARTIFACT_CASES.map((item) => runLegacyFamilyCase(item, { families: { sourceArtifacts: fixture } }))
+      );
     assert.ok((await run()).every((result) => result.outcome === "pass"));
     fixture.fault(fault);
     const results = await run();
@@ -431,7 +433,7 @@ test("an empty stream list or an unreadable declaration is Not verified, never a
     const [requirement] = item.requirements;
     if (requirement.trigger.kind === "unconditional") {
       // biome-ignore lint/performance/noAwaitInLoops: each iteration builds and judges one declaration or stand-in, and assertions must report in fault order.
-      const result = await runFamilyCase(item, {
+      const result = await runLegacyFamilyCase(item, {
         families: { sourceArtifacts: { kind: "sourceArtifacts", limits: [], declaration: { streams: [] } } },
       });
       assert.equal(result.outcome, "not-verified", requirement.id);
@@ -537,7 +539,7 @@ const repeatedKeyText = () => {
 const runWithText = (id: string, declaration: unknown, text?: string) => {
   const item = SOURCE_ARTIFACT_CASES.find((found) => found.requirements[0].id === id);
   assert.ok(item);
-  return runFamilyCase(item, {
+  return runLegacyFamilyCase(item, {
     families: {
       sourceArtifacts: {
         kind: "sourceArtifacts",

@@ -4,11 +4,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import type { ApplicabilityDeclarations } from "../src/requirements/applicability.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const KINDS = "8.L1958a";
 const LIFETIME = "S10-token-security-5";
@@ -26,7 +26,7 @@ const LOCAL_LOOKUP = /local-equivalent/u;
 async function observe(family: ResourcesFamily, id: string, applicability?: ApplicabilityDeclarations) {
   const probe = FAMILY_CASES.resources?.find(({ requirements }) => requirements.some((record) => record.id === id));
   assert.ok(probe, id);
-  const outcomes = await runFamilyAssertions(probe, {
+  const outcomes = await runLegacyFamilyAssertions(probe, {
     families: { resources: family },
     ...(applicability && { applicability }),
   });

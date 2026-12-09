@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { isNonDecision } from "../src/harness/http.ts";
 import { Observation } from "../src/tests/resource-family-kit.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 it("classifies protocol non-decisions and leaves ordinary server errors decided", () => {
   for (const status of [0, 302, 408, 429, 502, 503, 504]) {
@@ -18,12 +19,12 @@ it("classifies protocol non-decisions and leaves ordinary server errors decided"
 it("an unresolved resource leg makes an otherwise clean observation not-verified", () => {
   const observation = new Observation("synthetic resource observation");
   observation.unresolved("the synthetic read response");
-  assert.equal(observation.outcome().outcome, "not-verified");
+  assert.equal(legacyOutcomeName(observation.outcome().outcome), "not-verified");
 });
 
 it("an observation with no judged exchanges cannot pass", () => {
   const observation = new Observation("optional resource observation");
-  assert.equal(observation.outcome().outcome, "not-verified");
+  assert.equal(legacyOutcomeName(observation.outcome().outcome), "not-verified");
 });
 
 for (const status of [429, 503]) {
@@ -37,7 +38,7 @@ for (const status of [429, 503]) {
       "status should fail",
       "the response to the needed resource leg"
     );
-    assert.equal(observation.outcome().outcome, "not-verified");
+    assert.equal(legacyOutcomeName(observation.outcome().outcome), "not-verified");
   });
 }
 

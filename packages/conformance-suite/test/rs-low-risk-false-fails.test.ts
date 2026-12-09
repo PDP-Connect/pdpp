@@ -11,6 +11,7 @@ import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RECORD_CONTEXT_CASES } from "../src/tests/record-context.ts";
 import { SEPARATED_HANDLE_CASE } from "../src/tests/resource-family-introspection.ts";
 import { SEPARATED_RESOURCE_CASES } from "../src/tests/resource-family-separated.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const jwt = SEPARATED_RESOURCE_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2018c"));
 assert.ok(jwt);
@@ -39,7 +40,7 @@ test("an opaque declaration plus an unclassified token is not applicability evid
       token: "unclassified.token.with.five.parts",
     }),
   });
-  assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(legacyOutcomeName(result?.outcome), "not-verified", JSON.stringify(result));
 });
 
 test("an unavailable owner control does not erase the completed client binding observation", async (t) => {
@@ -49,7 +50,7 @@ test("an unavailable owner control does not erase the completed client binding o
   const results = await runFamilyAssertions(SEPARATED_HANDLE_CASE, { families: { resources: withoutOwner } });
   const byId = (id: string) => results.find(({ caseId }) => caseId.endsWith(`@${id}`));
   assert.equal(byId("8.3-17a")?.outcome, "pass", JSON.stringify(results));
-  assert.equal(byId("8.L2014c")?.outcome, "not-verified", JSON.stringify(results));
+  assert.equal(legacyOutcomeName(byId("8.L2014c")?.outcome), "not-verified", JSON.stringify(results));
 });
 
 test("page order is independent of the 4.7-23 grant and request-fields verdict", async (t) => {

@@ -14,6 +14,7 @@ import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 type Detail = Record<string, unknown>;
 
@@ -48,7 +49,7 @@ async function outcomeOf(caseId: string, recordId: string, family: Authorization
   const results = await runFamilyAssertions(testCase, { families: { authorization: family } });
   const own = results.find(({ caseId: id }) => id.endsWith(`@${recordId}`));
   assert.ok(own, `${caseId} has no result for ${recordId}: ${JSON.stringify(results)}`);
-  return own.outcome;
+  return legacyOutcomeName(own.outcome);
 }
 
 /** The streams of an issued grant. */

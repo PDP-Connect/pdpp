@@ -3,15 +3,15 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runFamilyCase } from "../src/harness/runner.ts";
 import { cleanSourceDeclaration, createSourceArtifactStandIn } from "../src/harness/standins/source-artifacts.ts";
 import { SOURCE_ARTIFACT_CASES } from "../src/source/family.ts";
+import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 const CASE = SOURCE_ARTIFACT_CASES.find(({ requirements }) => requirements[0].id === "5.5-2");
 
 const judge = (declaration: unknown, declarationText?: string) => {
   assert.ok(CASE);
-  return runFamilyCase(CASE, {
+  return runLegacyFamilyCase(CASE, {
     families: {
       sourceArtifacts: {
         kind: "sourceArtifacts",
@@ -79,7 +79,7 @@ test("only the record that consumed text receives text evidence, without exposin
   assert.ok(nonText);
   const original = fixture.captureArtifact;
   assert.ok(original);
-  const result = await runFamilyCase(nonText, {
+  const result = await runLegacyFamilyCase(nonText, {
     families: {
       sourceArtifacts: {
         ...fixture,

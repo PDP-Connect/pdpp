@@ -14,6 +14,8 @@ import { renderAssessmentText } from "../src/report/assessment-text.ts";
 import { assessmentView } from "../src/report/assessment-view.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionEvidence, AssertionResult } from "../src/report/result.ts";
+import { isScopedPass } from "../src/report/result.ts";
+import { reason as typedReason } from "../src/report/verdict.ts";
 import type { RequirementRecord } from "../src/requirements/catalog.ts";
 import type { TargetDeclarations } from "../src/requirements/declared-outcomes.ts";
 import { declarationFor, inapplicabilityProblem } from "../src/requirements/declared-outcomes.ts";
@@ -24,6 +26,15 @@ import {
   FIXTURE_DATA_HOLDER,
   hostedClientFixtureDeclarations,
 } from "./fixtures/hosted-client-target.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import {
+  assessedPartOf,
+  dutyOf,
+  failedCaseOutcome,
+  legacyCounts,
+  legacyRecord,
+  selectedRow,
+} from "./legacy-record-kit.ts";
 
 const SERVICE_DECLARATIONS = hostedClientFixtureDeclarations(FIXTURE_AUDITED_REVISION);
 assert.ok(SERVICE_DECLARATIONS);
@@ -55,9 +66,8 @@ const fail = (caseId: string): AssertionResult => ({
 });
 const unresolved = (caseId: string): AssertionResult => ({
   caseId,
-  outcome: "not-verified",
-  missingInput: "An input only the app holds",
-  cause: "target",
+  outcome: "not-run",
+  reason: typedReason.fixture("input-only-app-holds", "An input only the app holds"),
 });
 
 /** A client record with a case, planned alone so one outcome is all that decides it. */
@@ -73,15 +83,15 @@ const assess = (id: string, declarations: TargetDeclarations | undefined, result
 test("a record the holder owns is Other party when no case observed it, counted on its own", () => {
   const report = assess("4.4-8", hosted, [unresolved("case-4.4-8")]);
   const [row] = report.records;
-  assert.equal(row?.outcome, "other-party");
-  assert.equal(row?.basis, "other-party");
-  assert.equal(report.counts.otherParty, 1);
-  assert.equal(report.counts.pass, 0);
-  assert.equal(report.counts.notApplicable, 0);
-  assert.equal(report.counts.notVerified.suite + report.counts.notVerified.target, 0);
-  assert.deepEqual(row?.otherParty?.coreLines, ["2622-2624", "2629-2630"]);
-  assert.equal(row?.otherParty?.dataHolder, HOLDER);
-  assert.equal(row?.otherParty?.declarationSource, "the maker's declaration, test");
+  assert.equal(legacyRecord(row).outcome, "other-party");
+  assert.equal(row?.state === "not-applicable" && row.basis.code, "role:data-holder");
+  assert.equal(legacyCounts(report).otherParty, 1);
+  assert.equal(legacyCounts(report).pass, 0);
+  assert.equal(report.counts.notApplicable.capability, 0);
+  assert.equal(legacyCounts(report).notVerified.suite + legacyCounts(report).notVerified.target, 0);
+  assert.deepEqual(dutyOf(row)?.coreLines, ["2622-2624", "2629-2630"]);
+  assert.equal(dutyOf(row)?.dataHolder, HOLDER);
+  assert.equal(dutyOf(row)?.declarationSource, "the maker's declaration, test");
 });
 
 test("a target that does not declare it is planned as before", () => {
@@ -91,8 +101,8 @@ test("a target that does not declare it is planned as before", () => {
     ["cases"]
   );
   const report = assessPlan({ subject, plan, results: [unresolved("case-4.4-8")] });
-  assert.equal(report.counts.otherParty, 0);
-  assert.equal(report.records[0]?.outcome, "not-verified");
+  assert.equal(legacyCounts(report).otherParty, 0);
+  assert.equal(legacyOutcomeName(legacyRecord(report.records[0]).outcome), "not-verified");
 });
 
 test("an invalid hosted-service declaration places no duty elsewhere", () => {
@@ -103,18 +113,18 @@ test("an invalid hosted-service declaration places no duty elsewhere", () => {
   ]) {
     const declarations = { hostedClientService: bad } as unknown as TargetDeclarations;
     assert.ok(hostedClientServiceProblem(declarations.hostedClientService));
-    assert.equal(assess("4.4-8", declarations, [unresolved("case-4.4-8")]).counts.otherParty, 0);
+    assert.equal(legacyCounts(assess("4.4-8", declarations, [unresolved("case-4.4-8")])).otherParty, 0);
   }
 });
 
 test("an observed failure wins over an other-party declaration; an unscoped pass does not", () => {
   const failed = assess("4.4-8", hosted, [fail("case-4.4-8")]);
-  assert.equal(failed.records[0]?.outcome, "fail");
-  assert.equal(failed.counts.otherParty, 0);
+  assert.equal(legacyRecord(failed.records[0]).outcome, "fail");
+  assert.equal(legacyCounts(failed).otherParty, 0);
   assert.equal(failed.exitCode, 1);
   const passed = assess("4.4-8", hosted, [pass("case-4.4-8")]);
-  assert.equal(passed.records[0]?.outcome, "not-verified");
-  assert.equal(passed.counts.otherParty, 0);
+  assert.equal(legacyOutcomeName(legacyRecord(passed.records[0]).outcome), "not-verified");
+  assert.equal(legacyCounts(passed).otherParty, 0);
 });
 
 test("another party's duty never completes a verdict and never fails one", () => {
@@ -136,14 +146,14 @@ test("another party's duty never completes a verdict and never fails one", () =>
   });
   const both = assessPlan({ subject, plan, results: [pass("own-case"), unresolved("held-case")] });
   assert.equal(both.exitCode, 0);
-  assert.equal(both.counts.pass, 1);
-  assert.equal(both.counts.otherParty, 1);
+  assert.equal(legacyCounts(both).pass, 1);
+  assert.equal(legacyCounts(both).otherParty, 1);
   assert.ok(renderAssessmentText(both).includes("1 duties belong to another party in this deployment"));
 });
 
 test("the report counts add up and the text and Markdown name the Core lines and the declaration", () => {
   const report = assess("4.4-8", hosted, [unresolved("case-4.4-8")]);
-  const { counts } = report;
+  const counts = legacyCounts(report);
   assert.equal(
     counts.pass +
       counts.scopedPass +
@@ -164,7 +174,7 @@ test("the report counts add up and the text and Markdown name the Core lines and
   assert.ok(text.includes("Duties of another party in this deployment: 1"));
   assert.ok(!NOT_VERIFIED_ROW.test(text), "an unobserved case of another party's duty is not listed as missing work");
   assert.ok(renderAssessmentMarkdown(report).includes("OTHER PARTY"));
-  assert.ok(JSON.stringify(report).includes('"outcome":"other-party"'));
+  assert.ok(JSON.stringify(report).includes('"code":"role:data-holder"'));
 });
 
 test("every holder duty names a Core client record once and cites real Core lines", () => {
@@ -206,13 +216,21 @@ test("a declared Not applicable needs the record's own condition and evidence, a
   const run = (
     declared: typeof good | { recordId: string; condition: typeof good.condition; evidence: typeof evidence }
   ) => assess(found.id, { inapplicable: [declared] }, [unresolved(`case-${found.id}`)]);
-  assert.equal(run(good).records[0]?.outcome, "not-applicable");
-  assert.equal(run(good).records[0]?.basis, "declared-inapplicable");
+  assert.equal(legacyRecord(run(good).records[0]).outcome, "not-applicable");
+  const [declaredRow] = run(good).records;
+  assert.ok(declaredRow?.state === "not-applicable" && "shownBy" in declaredRow.basis);
+  assert.equal(declaredRow.basis.shownBy, "declaration");
   assert.equal(
-    run({ ...good, condition: { ...good.condition, condition: "Another condition." } }).records[0]?.outcome,
+    legacyOutcomeName(
+      legacyRecord(run({ ...good, condition: { ...good.condition, condition: "Another condition." } }).records[0])
+        .outcome
+    ),
     "not-verified"
   );
-  assert.equal(run({ ...good, evidence: [{ source: " ", observation: "x" }] }).records[0]?.outcome, "not-verified");
+  assert.equal(
+    legacyOutcomeName(legacyRecord(run({ ...good, evidence: [{ source: " ", observation: "x" }] }).records[0]).outcome),
+    "not-verified"
+  );
   const unconditional = CORE_RECORDS.find(
     (candidate) => candidate.role === "client" && candidate.trigger.kind === "unconditional"
   );
@@ -233,18 +251,18 @@ test("an observed failure of a record the target declares inapplicable still fai
     ],
   };
   const report = assess(found.id, declarations, [fail(`case-${found.id}`)]);
-  assert.equal(report.records[0]?.outcome, "fail");
+  assert.equal(legacyRecord(report.records[0]).outcome, "fail");
   assert.equal(report.exitCode, 1);
 });
 
 test("a required statement is a slot with its text; an observed failure under it still fails", () => {
   const declarations: TargetDeclarations = { requiredStatements: [{ recordId: "CL-8a", statement: "Sign this." }] };
   const open = assess("CL-8a", declarations, [unresolved("case-CL-8a")]);
-  assert.equal(open.records[0]?.basis, "signed-statement");
-  assert.equal(open.records[0]?.outcome, "not-verified");
-  assert.equal(open.records[0]?.requiredStatement, "Sign this.");
+  const openRow = selectedRow(open.records[0]);
+  assert.ok(openRow.reasons.some(({ code, text }) => code.startsWith("input:") && text.includes("Sign this.")));
+  assert.equal(legacyOutcomeName(legacyRecord(open.records[0]).outcome), "not-verified");
   assert.ok(renderAssessmentText(open).includes("Statement to sign: Sign this."));
-  assert.equal(assess("CL-8a", declarations, [fail("case-CL-8a")]).records[0]?.outcome, "fail");
+  assert.equal(legacyRecord(assess("CL-8a", declarations, [fail("case-CL-8a")]).records[0]).outcome, "fail");
 });
 
 test("a hosted client statement allocates the same duty consistently across Core body and checklist records", () => {
@@ -368,10 +386,10 @@ test("a hosted client statement's shared allocations cite the source of the asse
 test("a hosted client plan marks 132 records other party and 15 declared not applicable, leaving no duty of its own unnamed", () => {
   const plan = buildAssessmentPlan({ roles: ["client"], declarations: SERVICE_DECLARATIONS });
   const report = assessPlan({ subject, plan, results: [] });
-  assert.equal(report.counts.otherParty, 132);
-  assert.equal(report.counts.notApplicable, 15);
-  assert.equal(report.counts.pass, 0);
-  assert.equal(report.counts.inScope, 278);
+  assert.equal(legacyCounts(report).otherParty, 132);
+  assert.equal(report.counts.notApplicable.capability, 15);
+  assert.equal(legacyCounts(report).pass, 0);
+  assert.equal(legacyCounts(report).inScope, 278);
   const { implementationStatement } = report;
   assert.equal(implementationStatement?.revision, FIXTURE_AUDITED_REVISION);
   assert.ok(implementationStatement?.facts.blobReads && implementationStatement.facts.refresh);
@@ -395,33 +413,40 @@ test("the service judges handoff and relaying a choice while the app owns its co
   });
   const assessedById = new Map(allPassing.records.map((row) => [row.record.id, row]));
   const reconciliation = assessedById.get("CL-21c");
-  assert.equal(reconciliation?.outcome, "pass");
+  assert.equal(legacyRecord(reconciliation).outcome, "pass");
   assert.equal(reconciliation?.caseIds.length, 3);
-  assert.ok(reconciliation?.otherParty?.basis.includes("on resume"));
+  assert.ok(dutyOf(reconciliation)?.basis.includes("on resume"));
   assert.ok(reconciliation?.caseIds.every((id) => id.startsWith("CL-9/before-use")));
   for (const id of ["7-1633-0", "7.18-6", "7.18-7", "CL-22a", "C2-1", "C2-4", "C2-5", "C2-6"]) {
     const row = assessedById.get(id);
-    assert.equal(row?.outcome, "pass", id);
-    assert.ok(row?.assessedPart?.includes("before handing"), id);
-    assert.ok(row?.otherParty?.basis.includes("copy it already holds"), id);
-    const [caseId] = row.caseIds;
+    assert.equal(legacyRecord(row).outcome, "pass", id);
+    assert.ok(assessedPartOf(row)?.includes("before handing"), id);
+    assert.ok(dutyOf(row)?.basis.includes("copy it already holds"), id);
+    const [caseId] = row?.caseIds ?? [];
     assert.ok(caseId, id);
     const failed = assessPlan({ subject, plan, results: [fail(caseId)] });
-    assert.equal(failed.records.find(({ record: requirement }) => requirement.id === id)?.outcome, "fail", id);
+    assert.equal(
+      legacyRecord(failed.records.find(({ record: requirement }) => requirement.id === id)).outcome,
+      failedCaseOutcome(id),
+      id
+    );
   }
   for (const id of appFlow) {
     const row = assessedById.get(id);
-    assert.equal(row?.outcome, "other-party", id);
-    assert.ok(row?.otherParty?.basis.includes("dashboard serves developers"), id);
+    assert.equal(legacyRecord(row).outcome, "other-party", id);
+    assert.ok(dutyOf(row)?.basis.includes("dashboard serves developers"), id);
   }
   const disconnect = assessedById.get("7-1569-2");
   const apiId = "hosted-client/disconnect-requires-an-explicit-choice";
   const wireId = "CL-21/observed-client-revocation-conveys-the-owner-choice@7-1569-2";
-  assert.equal(disconnect?.outcome, "pass");
+  assert.equal(legacyRecord(disconnect).outcome, "pass");
   assert.deepEqual(disconnect?.caseIds, [apiId, wireId]);
   for (const failureId of [apiId, wireId]) {
     const failed = assessPlan({ subject, plan, results: [fail(failureId)] });
-    assert.equal(failed.records.find(({ record: requirement }) => requirement.id === "7-1569-2")?.outcome, "fail");
+    assert.equal(
+      legacyRecord(failed.records.find(({ record: requirement }) => requirement.id === "7-1569-2")).outcome,
+      "fail"
+    );
   }
 
   const markdown = renderAssessmentMarkdown(allPassing);
@@ -438,13 +463,17 @@ test("app-allocated disconnect observations retain the app duty without creditin
     };
     const report = assess(id, SERVICE_DECLARATIONS, [result]);
     const [row] = report.records;
-    assert.equal(row?.outcome, "not-verified", id);
-    assert.equal(row?.assessedPart, undefined, id);
+    assert.equal(legacyOutcomeName(legacyRecord(row).outcome), "not-verified", id);
+    assert.equal(row && isScopedPass(row), false, id);
     assert.equal(report.counts.scopedPass, 0, id);
-    assert.equal(row?.otherParty?.dataHolder, FIXTURE_DATA_HOLDER, id);
+    // The part assessed is not declared, so the record asks for the declaration and carries no scope to credit.
+    assert.ok(row?.state === "selected", id);
+    assert.equal(row.verdict, "not-run", id);
+    assert.equal(row.reasons[0]?.code, "input:hosted-client-duties", id);
+    assert.equal(row.scope, undefined, id);
     const failed = assess(id, SERVICE_DECLARATIONS, [fail(result.caseId)]);
-    assert.equal(failed.records[0]?.outcome, "fail");
-    assert.equal(failed.counts.fail, 1);
+    assert.equal(legacyRecord(failed.records[0]).outcome, failedCaseOutcome(id));
+    assert.equal(legacyCounts(failed).fail, failedCaseOutcome(id) === "fail" ? 1 : 0);
   }
 });
 
@@ -459,14 +488,14 @@ const declaredDisconnectPart = (id: string): TargetDeclarations => ({
 
 test("a scoped success has its own JSON count and names the remaining duty in the main Markdown list", () => {
   const report = assess("CL-25b", declaredDisconnectPart("CL-25b"), [pass("case-CL-25b")]);
-  assert.equal(report.counts.pass, 0);
+  assert.equal(legacyCounts(report).pass, 0);
   assert.equal(report.counts.scopedPass, 1);
   const markdown = renderAssessmentMarkdown(report);
   assert.ok(markdown.includes("client: pass 0, scoped pass 1"));
   const row = markdown.split("\n").find((line) => line.startsWith("PASS (service part) · CL-25b"));
   assert.ok(row);
   assert.ok(row.includes(FIXTURE_DATA_HOLDER));
-  assert.ok(row.includes(report.records[0]?.otherParty?.basis ?? "missing duty"));
+  assert.ok(row.includes(dutyOf(report.records[0])?.basis ?? "missing duty"));
   assert.ok(markdown.includes("PASS (service part) means"));
 });
 
@@ -480,12 +509,12 @@ test("a mismatched hosted client statement explains its affected rows and preser
   const reason = `Implementation statement reviewed for ${FIXTURE_AUDITED_REVISION}, not for ${revision}`;
   for (const id of ["4.4-8", "7.21-7", "CL-21c", "CL-25b"]) {
     const row = report.records.find((entry) => entry.record.id === id);
-    assert.equal(row?.outcome, "not-verified", id);
-    assert.ok(row.missingInputs.includes(reason), id);
+    assert.equal(legacyOutcomeName(legacyRecord(row).outcome), "not-verified", id);
+    assert.ok(legacyRecord(row).missingInputs.includes(reason), id);
   }
   assert.equal(report.implementationStatement, undefined);
   const markdown = renderAssessmentMarkdown(report);
-  assert.ok(markdown.includes("CASE PASS (record: NOT VERIFIED) · CL-25b"));
+  assert.ok(markdown.includes("CASE PASS (record: NOT RUN) · CL-25b"));
   assert.ok(!markdown.includes("PASS · CL-25b"));
   assert.ok(
     markdown
@@ -494,7 +523,10 @@ test("a mismatched hosted client statement explains its affected rows and preser
       .some((line) => line.includes(reason))
   );
   const failed = assessPlan({ subject, plan, results: [fail(result.caseId)] });
-  assert.equal(failed.records.find((entry) => entry.record.id === "CL-25b")?.outcome, "fail");
+  assert.equal(
+    legacyRecord(failed.records.find((entry) => entry.record.id === "CL-25b")).outcome,
+    failedCaseOutcome("CL-25b")
+  );
 });
 
 test("an all-scoped required verdict names the subject and the remaining duty", () => {
@@ -502,7 +534,7 @@ test("an all-scoped required verdict names the subject and the remaining duty", 
   const view = assessmentView(report);
   assert.equal(report.exitCode, 0);
   assert.equal(view.requiredScopedPass, 1);
-  assert.equal(JSON.parse(JSON.stringify(report)).counts.requiredScopedPass, 1);
+  assert.equal(JSON.parse(JSON.stringify(report)).counts.scopedPass, 1);
   assert.ok(
     view.verdict.includes("1 of those passes covers only hosted service's part, and the app owns the rest of each duty")
   );
@@ -519,7 +551,7 @@ test("no scoped-pass row prints the case's evidence text as the part assessed", 
       },
     ]);
     assert.equal(report.counts.scopedPass, 1, id);
-    assert.equal(report.records[0]?.assessedPart, ASSESSED_DISCONNECT_PART, id);
+    assert.equal(assessedPartOf(report.records[0]), ASSESSED_DISCONNECT_PART, id);
     const view = assessmentView(report);
     assert.ok(view.sharedDuties.length > 0, id);
     for (const duty of view.sharedDuties) {

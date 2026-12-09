@@ -7,13 +7,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { PreconditionFailed } from "../src/harness/adapter.ts";
 import { adapterStep, CaseStop, needed, stop, stopOutcomeOf } from "../src/harness/case-stop.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import type { CaseContext, ConformanceCase, FamilyCase } from "../src/harness/runner.ts";
 import { arrange, guardArrangement, runCase, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { reason } from "../src/report/verdict.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const PRODUCT_WORDS = /client_display must be|abc123secretvalue/u;
 
@@ -139,7 +139,7 @@ test("an answer that decides nothing is Inconclusive; any other answer to an ada
     assert.equal(outcome.reason.code, "product-answered:authorization.review");
   }
   assert.equal(stopOutcomeOf(new Error("plain")), undefined);
-  assert.equal(stopOutcomeOf(new PreconditionFailed("plain")), undefined);
+  assert.equal(stopOutcomeOf(new Error("plain")), undefined);
 });
 
 const evidence = [{ source: "synthetic", observation: "held" }] as const;
@@ -189,7 +189,7 @@ test("a legacy case that throws a stop, or returns a typed outcome, reads as the
     legacyCase(() => Promise.reject(stop.control("clock.advance", "no clock"))),
     legacyContext()
   );
-  assert.equal(thrown.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(thrown.outcome), "not-verified");
   assert.equal(thrown.detail, "no clock");
   assert.equal(thrown.cause, "target");
   const suiteSide = await runCase(
@@ -218,7 +218,7 @@ test("a legacy case that throws a stop, or returns a typed outcome, reads as the
     ),
     legacyContext()
   );
-  assert.equal(answer.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(answer.outcome), "not-verified");
   assert.equal(answer.evidence?.[0]?.response.status, 503);
   const perRecord = await runCase(
     legacyCase(() =>
@@ -251,7 +251,10 @@ test("a stop thrown inside an arrangement hook is not rewrapped as a failed prec
   const plain = guardArrangement({ ownerToken: () => Promise.reject(new Error("boom")) } as never) as unknown as {
     ownerToken: () => Promise<never>;
   };
-  await assert.rejects(plain.ownerToken(), PreconditionFailed);
+  await assert.rejects(
+    plain.ownerToken(),
+    (error: unknown) => error instanceof CaseStop && error.outcome.reason.code === "adapter-error"
+  );
 });
 
 void evidence;

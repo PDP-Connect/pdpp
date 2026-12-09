@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import type { HeldDataPassThrough } from "../src/harness/held-data-pass-through.ts";
-import { familyPlanItems, makeContext, runCase } from "../src/harness/runner.ts";
+import { familyPlanItems, makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
 import { openRecordReaderWith } from "../src/harness/standins/client-readers.ts";
 import { createPassThroughStandIn } from "../src/harness/standins/pass-through-client.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
@@ -22,6 +22,7 @@ import { CLIENT_CASES } from "../src/tests/client.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 import { HOSTED_CLIENT_PROTOCOL_CASES } from "../src/tests/hosted-client-protocol.ts";
 import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
+import { legacyRecord, selectedRow } from "./legacy-record-kit.ts";
 
 const subject = { id: "hosted service", version: "1", limits: [] };
 // A pull request or a repository address in the suite's source can name a private one. The guard names none: it lets
@@ -103,7 +104,7 @@ function accountModelReports(accountModel: "current-account" | undefined) {
 
 test("a failure against the suite's model of Account gives the same exit code in both reports", () => {
   const modelled = accountModelReports("current-account");
-  assert.ok(modelled.assessment.records.every(({ outcome }) => outcome === "not-verified"));
+  assert.ok(modelled.assessment.records.every((row) => selectedRow(row).verdict === "not-run"));
   assert.equal(modelled.assessment.exitCode, 2);
   assert.equal(modelled.legacy, modelled.assessment.exitCode);
   // An observed failure that no model produced still fails both.
@@ -115,12 +116,12 @@ test("a failure against the suite's model of Account gives the same exit code in
 test("an Account-model record names the deployed-Account evidence it lacks and the model that ran", () => {
   const { assessment } = accountModelReports("current-account");
   for (const record of assessment.records) {
-    assert.equal(record.basis, "account-model");
-    assert.equal(record.cause, "target");
-    const [input = ""] = record.missingInputs;
+    assert.equal(selectedRow(record).accountModel, "current-account");
+    assert.equal(legacyRecord(record).cause, "target");
+    const [input = ""] = legacyRecord(record).missingInputs;
     assert.ok(input.includes("deployed Account"), input);
     assert.ok(input.includes("current Account behaviour (metadata HEAD only)"), input);
-    assert.ok(!RULING.test(record.missingInputs.join(" ")), input);
+    assert.ok(!RULING.test(legacyRecord(record).missingInputs.join(" ")), input);
   }
 });
 
@@ -218,15 +219,15 @@ test("a declared service part no case observes is the suite's gap, or the target
   const plan = buildAssessmentPlan({ roles: ["client"], declarations });
   const report = assessPlan({ plan, results: [], subject });
   const record = (id: string) => report.records.find((row) => row.record.id === id);
-  assert.equal(record("7.18-14")?.outcome, "not-verified");
-  assert.equal(record("7.18-14")?.cause, "suite");
-  assert.equal(record("7.18-15")?.outcome, "not-verified");
-  assert.equal(record("7.18-15")?.cause, "target");
+  assert.equal(legacyRecord(record("7.18-14")).outcome, "not-verified");
+  assert.equal(legacyRecord(record("7.18-14")).cause, "suite");
+  assert.equal(legacyRecord(record("7.18-15")).outcome, "not-verified");
+  assert.equal(legacyRecord(record("7.18-15")).cause, "target");
   assert.ok(
-    record("7.18-15")?.missingInputs.some((input) =>
+    legacyRecord(record("7.18-15")).missingInputs.some((input) =>
       input.includes("hosted-client/records-the-reported-retention-exception")
     ),
-    JSON.stringify(record("7.18-15")?.missingInputs)
+    JSON.stringify(legacyRecord(record("7.18-15")).missingInputs)
   );
 });
 
@@ -261,7 +262,7 @@ test("the new erasure-record cases judge the service's part of 7.18-13b, 7.18-15
   const results = (
     await Promise.all(
       ERASURE_RECORD_CASES.map(([caseId]) =>
-        runLegacyFamilyAssertions(familyCase(caseId), {
+        runFamilyAssertions(familyCase(caseId), {
           families: { heldData: createPassThroughStandIn([], { keepsErasureRecord: true }) },
           declarations,
         })
@@ -271,8 +272,8 @@ test("the new erasure-record cases judge the service's part of 7.18-13b, 7.18-15
   const report = assessPlan({ plan, results, subject });
   for (const id of Object.keys(duties)) {
     const row = report.records.find(({ record }) => record.id === id);
-    assert.equal(row?.outcome, "pass", `${id}: ${JSON.stringify(row?.missingInputs)}`);
-    assert.equal(row.assessedPart, "The service's part.");
+    assert.equal(legacyRecord(row).outcome, "pass", `${id}: ${JSON.stringify(legacyRecord(row).missingInputs)}`);
+    assert.equal(selectedRow(row).scope?.assessedPart, "The service's part.");
   }
 });
 

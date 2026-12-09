@@ -7,7 +7,8 @@ import { createAuthorizationStandIn } from "../src/harness/standins/authorizatio
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
-import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+import { runFamilyBoth } from "./legacy-outcome-kit.ts";
+import { legacyRecord } from "./legacy-record-kit.ts";
 
 const IDS = [
   "AS-36a",
@@ -32,11 +33,13 @@ const testCase = () => {
 
 test("locked Core processing conditions are inapplicable only on decided empty inventory", async () => {
   const family = createAuthorizationStandIn();
-  const outcomes = await runLegacyFamilyAssertions(testCase(), { families: { authorization: family } });
+  const { typed: typedOutcomes, legacy: outcomes } = await runFamilyBoth(testCase(), {
+    families: { authorization: family },
+  });
   const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
-  const report = assessPlan({ subject: { id: "fixture", version: "0", limits: [] }, plan, results: outcomes });
+  const report = assessPlan({ subject: { id: "fixture", version: "0", limits: [] }, plan, results: typedOutcomes });
   for (const id of IDS) {
-    assert.equal(report.records.find(({ record }) => record.id === id)?.outcome, "not-applicable", id);
+    assert.equal(legacyRecord(report.records.find(({ record }) => record.id === id)).outcome, "not-applicable", id);
     const caseId = `${CASE_ID}@${id}`;
     const result = outcomes.find((entry) => entry.caseId === caseId);
     const { trigger } = requirementRecord(id);
@@ -56,7 +59,9 @@ test("locked Core processing conditions are inapplicable only on decided empty i
 test("advertising the reserved profile fails the refusal gate and cannot establish absence", async () => {
   const family = createAuthorizationStandIn();
   family.fault("6.9-7");
-  const outcomes = await runLegacyFamilyAssertions(testCase(), { families: { authorization: family } });
+  const { legacy: outcomes } = await runFamilyBoth(testCase(), {
+    families: { authorization: family },
+  });
   assert.equal(outcomes.find((entry) => entry.caseId === `${CASE_ID}@AS-14a`)?.outcome, "fail");
   assert.equal(outcomes.filter((entry) => entry.outcome === "not-applicable").length, 0);
 });
@@ -64,7 +69,9 @@ test("advertising the reserved profile fails the refusal gate and cannot establi
 test("a nonempty inventory leaves processing conditions unverified while the original refusal checks pass", async () => {
   const family = createAuthorizationStandIn();
   family.fault("O7-2");
-  const outcomes = await runLegacyFamilyAssertions(testCase(), { families: { authorization: family } });
+  const { legacy: outcomes } = await runFamilyBoth(testCase(), {
+    families: { authorization: family },
+  });
   assert.equal(outcomes.find((entry) => entry.caseId === `${CASE_ID}@AS-14a`)?.outcome, "pass");
   for (const id of IDS) {
     const result = outcomes.find((entry) => entry.caseId === `${CASE_ID}@${id}`);
@@ -79,14 +86,14 @@ const PROFILE_DUTY_IDS = ["AS-37c", "AS-37d", "C7-3", "C7-4", "C7-7"] as const;
 test("on an empty advertisement a report judges AS-36d and 6.8-24a, and reads the profile duties Not applicable under Core 2660", async () => {
   const authorityCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === AUTHORITY_CASE_ID);
   assert.ok(authorityCase);
-  const outcomes = await runLegacyFamilyAssertions(authorityCase, {
+  const { typed: typedOutcomes, legacy: outcomes } = await runFamilyBoth(authorityCase, {
     families: { authorization: createAuthorizationStandIn() },
   });
   const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
-  const report = assessPlan({ subject: { id: "fixture", version: "0", limits: [] }, plan, results: outcomes });
+  const report = assessPlan({ subject: { id: "fixture", version: "0", limits: [] }, plan, results: typedOutcomes });
   for (const id of PROFILE_DUTY_IDS) {
     const row = report.records.find(({ record }) => record.id === id);
-    assert.equal(row?.outcome, "not-applicable", id);
+    assert.equal(legacyRecord(row).outcome, "not-applicable", id);
     const result = outcomes.find((entry) => entry.caseId === `${AUTHORITY_CASE_ID}@${id}`);
     assert.ok(result?.outcome === "not-applicable", id);
     const evidence = JSON.stringify(result.evidence);
@@ -94,6 +101,6 @@ test("on an empty advertisement a report judges AS-36d and 6.8-24a, and reads th
   }
   // The suite sends a detail carrying an unsupported permission, so these are judged on its refusal, never Not applicable.
   for (const id of ["AS-36d", "6.8-24a", "6.8-24b"]) {
-    assert.equal(report.records.find(({ record }) => record.id === id)?.outcome, "pass", id);
+    assert.equal(legacyRecord(report.records.find(({ record }) => record.id === id)).outcome, "pass", id);
   }
 });

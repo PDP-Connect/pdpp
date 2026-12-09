@@ -27,6 +27,7 @@ import { clauseFragments, makeSpecLocator, normalizeSpecText } from "../src/requ
 import { ALL_CASES, runAssessedSuite, SUITE } from "../src/suite.ts";
 import { SUITE_SHA256 } from "../src/suite-identity.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+import { legacyRecord, selectedRow } from "./legacy-record-kit.ts";
 
 const SYNTHETIC_FAILURE = /synthetic failure/u;
 const MISSING_CITATION = /not found in the spec/u;
@@ -75,13 +76,13 @@ test("a sampled duty passes on its recorded cases and an observed failure still 
   });
   const requirements = buildRequirementsReport(report, SPEC);
   const requirement = requirements.must.find(({ clauseId }) => clauseId === clause.clauseId);
-  const record = clean.assessment.records.find(({ record: entry }) => entry.id === clause.clauseId);
+  const record = selectedRow(clean.assessment.records.find(({ record: entry }) => entry.id === clause.clauseId));
   const exampleIds = [
     "RS-23/single-record-needs-explicit-instance-for-fan-in",
     "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
   ];
   assert.equal(requirement?.result, "pass");
-  assert.equal(record?.outcome, "pass");
+  assert.equal(legacyRecord(record).outcome, "pass");
   assert.deepEqual(
     record.testedOn?.map(({ caseId }) => caseId),
     exampleIds
@@ -109,7 +110,7 @@ test("a sampled duty passes on its recorded cases and an observed failure still 
 
   const withoutSecond = await runAssessedSuite(new SelfTestAdapter(), cases.slice(0, 1), {}, true);
   assert.equal(
-    withoutSecond.assessment?.records.find(({ record: entry }) => entry.id === clause.clauseId)?.outcome,
+    legacyRecord(withoutSecond.assessment?.records.find(({ record: entry }) => entry.id === clause.clauseId)).outcome,
     "not-verified"
   );
 
@@ -123,7 +124,7 @@ test("a sampled duty passes on its recorded cases and an observed failure still 
   const faultedRequirement = buildRequirementsReport(faulted.report, SPEC).must.find(
     ({ clauseId }) => clauseId === clause.clauseId
   );
-  assert.equal(faultedRecord?.outcome, "fail");
+  assert.equal(legacyRecord(faultedRecord).outcome, "fail");
   assert.equal(faultedRequirement?.result, "fail");
 });
 

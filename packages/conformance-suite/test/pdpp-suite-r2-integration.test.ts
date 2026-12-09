@@ -12,6 +12,7 @@ import { createAuthorizationStandIn } from "../src/harness/standins/authorizatio
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionResult } from "../src/report/result.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { failedCaseOutcome, legacyRecord } from "./legacy-record-kit.ts";
 
 const subject = { id: "fake adapter", version: "0", limits: [] };
 const evidence = [{ source: "s", observation: "o" }] as const;
@@ -25,7 +26,7 @@ const SHARED: Readonly<Record<string, readonly string[]>> = {
 };
 
 function outcomeOf(id: string, results: readonly AssertionResult[]) {
-  return assessPlan({ subject, plan, results }).records.find(({ record }) => record.id === id)?.outcome;
+  return legacyRecord(assessPlan({ subject, plan, results }).records.find(({ record }) => record.id === id)).outcome;
 }
 
 for (const [id, prefixes] of Object.entries(SHARED)) {
@@ -47,7 +48,7 @@ for (const [id, prefixes] of Object.entries(SHARED)) {
             ? { caseId: item.caseId, outcome: "fail", detail: "d", evidence }
             : { caseId: item.caseId, outcome: "pass", evidence }
       );
-      assert.equal(outcomeOf(id, results), "fail", `${failing.caseId} failing is not hidden`);
+      assert.equal(outcomeOf(id, results), failedCaseOutcome(id), `${failing.caseId} failing is not hidden`);
     }
     assert.equal(
       outcomeOf(
@@ -76,6 +77,6 @@ for (const fault of ["7-1379-5", "7-1379-7"] as const) {
       results.find(({ caseId }) => caseId.startsWith(prefix) && caseId.endsWith(`@${fault}`));
     assert.equal(own("AS-3a/")?.outcome, "pass");
     assert.equal(own("AS-7a/")?.outcome, "fail");
-    assert.equal(outcomeOf(fault, results), "fail");
+    assert.equal(outcomeOf(fault, results), failedCaseOutcome(fault));
   });
 }

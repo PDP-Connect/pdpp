@@ -12,10 +12,19 @@ import {
   TokenFamilyCapture,
 } from "../src/harness/families/tokens.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
+import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import type { AssertionResult, SignedStatement } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
+import { reason } from "../src/report/verdict.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import {
+  legacyAssertion,
+  missingInputOf,
+  runLegacyFamilyAssertions,
+  runLegacyFamilyCase,
+} from "./legacy-outcome-kit.ts";
+import { failedCaseVerdict } from "./legacy-record-kit.ts";
 import {
   CONFIDENTIAL,
   expectedCleanOutcome,
@@ -50,12 +59,12 @@ async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) 
 /** One case's result. A case that decides its records one by one reports its first record here. */
 async function runCaseResult(
   testCase: FamilyCase<"tokens">,
-  adapter: Parameters<typeof runFamilyCase>[1]
-): Promise<AssertionResult> {
+  adapter: Parameters<typeof runLegacyFamilyCase>[1]
+): Promise<LegacyAssertionResult> {
   if (testCase.verdict !== "per-record") {
-    return await runFamilyCase(testCase, adapter);
+    return await runLegacyFamilyCase(testCase, adapter);
   }
-  const results = await runFamilyAssertions(testCase, adapter);
+  const results = await runLegacyFamilyAssertions(testCase, adapter);
   const first = `${testCase.caseId}@${testCase.requirements[0]?.id}`;
   const result = results.find(({ caseId }) => caseId === first);
   assert.ok(result, first);
@@ -81,7 +90,7 @@ test("an authentication refusal on both revocation requests leaves disposition v
     assert.equal((await runBySlug("/token-family-advertised-revocation-endpoint")).outcome, "fail");
     const disposition = await runBySlug("/token-family-disposition-parameter-values");
     assert.equal(disposition.outcome, "not-verified");
-    assert.equal(disposition.blockedBy, "S10-revocation-10/token-family-advertised-revocation-endpoint");
+    assert.equal(disposition.blockedBy, "S10-revocation-10");
   } finally {
     await peer.close();
   }
@@ -96,7 +105,8 @@ test("each token and lifecycle case passes clean and contributes to a complete s
     const seeded = TOKEN_LIFECYCLE_FAULTS.some((fault) => expectedFailingCaseIds(fault, [testCase]).length > 0);
     assert.ok(seeded || NOT_VERIFIED_CLEAN.some((prefix) => testCase.caseId.startsWith(prefix)), testCase.caseId);
   }
-  const clean = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase)))).flat();
+  const cleanTyped = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase)))).flat();
+  const clean = cleanTyped.map(legacyAssertion);
   for (const result of clean) {
     const expected = expectedCleanOutcome(result.caseId);
     assert.equal(result.outcome, expected, JSON.stringify(result));
@@ -121,7 +131,7 @@ test("each token and lifecycle case passes clean and contributes to a complete s
       );
     }
   }
-  const report = buildAssessmentReport({ subject, plan, results: clean });
+  const report = buildAssessmentReport({ subject, plan, results: cleanTyped });
   assert.equal(report.exitCode, 2);
   assert.equal(report.required.length + report.should.length, plan.length);
   assert.ok(report.should.some(({ requirement }) => requirement.id === "AS-35"));
@@ -139,10 +149,15 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
       JSON.stringify(results)
     );
     // A fault that makes the AS refuse a valid query leaves its dependents open, not failed; no other outcome is allowed.
-    for (const result of results) {
+    for (const result of results.map(legacyAssertion)) {
       assert.ok(isAllowedFaultOutcome(result, fault), JSON.stringify(result));
     }
-    assert.equal(report.exitCode, 1);
+    // A Fail on a MAY or plain-statement record is the suite's to re-file under the governing MUST, so only a failed
+    // case under a MUST, MUST NOT or SHOULD record reaches exit 1.
+    assert.equal(
+      report.exitCode,
+      failures.some(({ requirement }) => failedCaseVerdict(requirement.id) === "fail") ? 1 : 2
+    );
   });
 }
 
@@ -153,7 +168,8 @@ test("an omitted family adapter yields a named unverified assertion", async () =
   assert.deepEqual(result, {
     caseId: testCase.verdict === "per-record" ? `${testCase.caseId}@${testCase.requirements[0]?.id}` : testCase.caseId,
     outcome: "not-verified",
-    missingInput: "Family adapter: tokens",
+    cause: "target",
+    missingInput: "The target supplies no tokens family adapter.",
   });
 });
 
@@ -206,8 +222,8 @@ test("the report keeps evidenced inapplicability, empty slots and statements vis
   assert.equal(incomplete.exitCode, 2);
   assert.deepEqual(incomplete.required[1], {
     ...second,
-    outcome: "not-verified",
-    missingInput: `Result for ${second.caseId}`,
+    outcome: "error",
+    reason: reason.suiteError(`Result for ${second.caseId}`),
   });
 });
 
@@ -219,9 +235,8 @@ test("the report rejects a legacy skip and an inapplicability claim about the wr
   assert.equal(malformed.exitCode, 2);
   assert.deepEqual(malformed.required[0], {
     ...item,
-    outcome: "not-verified",
-    missingInput: `Recognized assertion outcome for ${item.caseId}`,
-    cause: "suite",
+    outcome: "error",
+    reason: reason.suiteError(`Recognized assertion outcome for ${item.caseId}`),
   });
 
   const wrongCondition: AssertionResult = {
@@ -234,9 +249,8 @@ test("the report rejects a legacy skip and an inapplicability claim about the wr
   assert.equal(wrong.exitCode, 2);
   assert.deepEqual(wrong.required[0], {
     ...item,
-    outcome: "not-verified",
-    missingInput: `Evidence for the planned Core condition of ${item.caseId}`,
-    cause: "suite",
+    outcome: "error",
+    reason: reason.suiteError(`Evidence for the planned Core condition of ${item.caseId}`),
   });
 });
 
@@ -316,7 +330,7 @@ async function runWithFetchRewrite(
   rewrite: FetchRewrite,
   changeFamily?: (family: TokenLifecycleFamily) => TokenLifecycleFamily,
   allAssertions?: false
-): Promise<AssertionResult>;
+): Promise<LegacyAssertionResult>;
 async function runWithFetchRewrite(
   caseId: string,
   rewrite: FetchRewrite,
@@ -353,21 +367,21 @@ async function runWithFetchRewrite(
 }
 
 /** The AS-20 record's result. Its case cites four records, each decided on its own. */
-async function runAS20(rewrite: FetchRewrite): Promise<AssertionResult> {
+async function runAS20(rewrite: FetchRewrite): Promise<LegacyAssertionResult> {
   const caseId = "AS-20/token-family-no-single-use-refresh-token";
   const results = await runWithFetchRewrite(caseId, rewrite, (family) => family, true);
   const result = results.find((candidate) => candidate.caseId === `${caseId}@AS-20`);
   assert.ok(result);
-  return result;
+  return legacyAssertion(result);
 }
 
 /** The AS-25 record's result. The case is per-record: a single-result run would throw, so it decides each record. */
-async function runAS25(recordId: string, rewrite: FetchRewrite): Promise<AssertionResult> {
+async function runAS25(recordId: string, rewrite: FetchRewrite): Promise<LegacyAssertionResult> {
   const caseId = "AS-25/token-family-retired-refresh-disposition-after-interruption";
   const results = await runWithFetchRewrite(caseId, rewrite, (family) => family, true);
   const result = results.find((candidate) => candidate.caseId === `${caseId}@${recordId}`);
   assert.ok(result, `${caseId}@${recordId}`);
-  return result;
+  return legacyAssertion(result);
 }
 
 test("token-family evidence captures exchange shape without copying wire data", async () => {
@@ -444,8 +458,8 @@ test("an undecodable lifecycle HTTP response does not decide a lifecycle refusal
   );
   assert.equal(result.length, 3);
   for (const record of result) {
-    assert.equal(record.outcome, "not-verified", JSON.stringify(record));
-    assert.equal(record.missingInput.includes("decoded late terminal answer"), true, JSON.stringify(record));
+    assert.equal(record.outcome, "inconclusive", JSON.stringify(record));
+    assert.equal(missingInputOf(record).includes("decoded late terminal answer"), true, JSON.stringify(record));
     assert.equal(JSON.stringify(record).includes("sentinel-server-text"), false);
   }
 });
@@ -1651,7 +1665,7 @@ test("an introspection expiry that is not later than issuance does not show a fi
       ...peer.tokenLifecycle,
       introspect: async (token: string) => ({ ...((await introspect(token)) as object), exp: 1 }),
     };
-    const results = await runFamilyAssertions(testCase, { families: { tokens: past } });
+    const results = await runLegacyFamilyAssertions(testCase, { families: { tokens: past } });
     const byRecord = (id: string) => results.find(({ caseId }) => caseId === `${expiryCaseId}@${id}`);
     assert.equal(byRecord("AS-35")?.outcome, "fail", JSON.stringify(results));
     // Core 2736: an expires_in the persisted expiration contradicts also fails the stated-lifetime MUST.
@@ -1740,7 +1754,7 @@ test("a credited token assertion needs its decisive response, not prior issuance
   });
   capture.introspection({ active: true });
   capture.introspection({ unrelated: true });
-  assert.equal(capture.attach(verdict, "case", ["Token introspection"]).outcome, "not-verified");
+  assert.equal(capture.attach(verdict, "case", ["Token introspection"]).outcome, "not-run");
   capture.introspection({ active: false });
   assert.equal(capture.attach(verdict, "case", ["Token introspection"]).outcome, "pass");
 });

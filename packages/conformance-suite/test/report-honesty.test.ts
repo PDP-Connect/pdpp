@@ -49,6 +49,7 @@ import { SUITE_SHA256 } from "../src/suite-identity.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 
 import { SENTINELS } from "./fixtures/report-publication-target.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -326,9 +327,9 @@ describe("the report cannot present a partial run as complete", () => {
     const outcome = (id: string) => report.requirements.find(({ requirement }) => requirement.id === id)?.outcome;
     assert.equal(outcome("AS-12"), "pass");
     assert.equal(outcome("AS-19"), "pass");
-    assert.equal(outcome("AS-24"), "not-verified");
+    assert.equal(legacyOutcomeName(outcome("AS-24")), "not-verified");
     assert.equal(outcome("AS-17"), "not-applicable");
-    assert.equal(outcome("AS-43"), "not-verified");
+    assert.equal(legacyOutcomeName(outcome("AS-43")), "not-verified");
     assert.equal(report.coverage[0]?.passed, 2);
     assert.equal(report.coverage[0]?.tested, 2);
     assert.equal(exitCodeFor(report), 2);
@@ -421,6 +422,7 @@ describe("the CLI exit code distinguishes a partial run from a complete pass", (
     const manifest = path.join(scratch, "review.json");
     const publicJson = path.join(scratch, "report.json");
     const requirementsJson = path.join(scratch, "requirements.json");
+    const assessmentJson = path.join(scratch, "assessment.json");
     const publicMarkdown = path.join(scratch, "report.md");
     const privateJson = path.join(scratch, "diagnostics.json");
     const cli = path.join(here, "..", "src", "cli.ts");
@@ -438,6 +440,9 @@ describe("the CLI exit code distinguishes a partial run from a complete pass", (
         publicJson,
         "--requirements-json",
         requirementsJson,
+        "--assessment-json",
+        assessmentJson,
+        "--assessment-public",
         "--markdown",
         publicMarkdown,
         "--private-diagnostics",
@@ -641,7 +646,7 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
     assert.equal(coverage?.failed, 0, "An advisory must not increment the failed count.");
     const result = report.requirements.find(({ requirement }) => requirement.id === "AS-8");
     assert.equal(result?.caseOutcome, "advisory");
-    assert.equal(result?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result?.outcome), "not-verified");
     assert.equal(coverage?.advisory, 0);
   });
 

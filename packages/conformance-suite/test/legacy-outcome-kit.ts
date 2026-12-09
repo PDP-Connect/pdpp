@@ -10,11 +10,22 @@
 import type { FamilyAdapters } from "../src/harness/family.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import { interimLegacyOutcome } from "../src/report/interim-legacy.ts";
-import type { AssertionOutcome, AssertionResult, LegacyAssertionResult } from "../src/report/result.ts";
+import type { AssertionOutcome, AssertionResult } from "../src/report/result.ts";
+
+/** A verdict's outcome as the old report names it: every outcome that decides nothing reads `not-verified`. */
+export const legacyOutcomeName = (outcome: string | undefined): string | undefined =>
+  outcome === "inconclusive" || outcome === "not-run" || outcome === "error" ? "not-verified" : outcome;
 
 /** A family-case result as the report builders read it, with its cause and missing input. */
 export const legacyAssertion = (result: AssertionResult): LegacyAssertionResult => interimLegacyOutcome(result);
+
+/** What an undecided result says it needs, as the old report words it. Empty for a decided result. */
+export const missingInputOf = (result: AssertionResult): string => {
+  const view = legacyAssertion(result);
+  return view.outcome === "not-verified" ? view.missingInput : "";
+};
 
 /** A case outcome that carries no case id, read as the report builders read it. */
 export const legacyStop = (outcome: AssertionOutcome): LegacyAssertionResult =>
@@ -26,6 +37,15 @@ export async function runLegacyFamilyAssertions<Kind extends keyof FamilyAdapter
   adapter: Parameters<typeof runFamilyAssertions>[1]
 ): Promise<readonly LegacyAssertionResult[]> {
   return (await runFamilyAssertions(testCase, adapter)).map(legacyAssertion);
+}
+
+/** The typed results a report builder reads, and the same results as the old report names them. */
+export async function runFamilyBoth<Kind extends keyof FamilyAdapters>(
+  testCase: FamilyCase<Kind>,
+  adapter: Parameters<typeof runFamilyAssertions>[1]
+): Promise<{ readonly legacy: readonly LegacyAssertionResult[]; readonly typed: readonly AssertionResult[] }> {
+  const typed = await runFamilyAssertions(testCase, adapter);
+  return { typed, legacy: typed.map(legacyAssertion) };
 }
 
 /** `runFamilyCase`, with the result read as the report builders read it. */

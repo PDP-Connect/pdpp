@@ -7,11 +7,12 @@ import { renderAssessmentText } from "../src/report/assessment-text.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { NOT_TESTED_DIRECTLY, REQUIREMENT_WORD, statesRequirement } from "../src/requirements/not-tested.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { legacyCounts, legacyRecord } from "./legacy-record-kit.ts";
 
 const subject = { id: "fake adapter", version: "0", limits: [] };
 const AS = "authorization-server" as const;
 const CORE_LINE_1382 = /NOT TESTED DIRECTLY · 7-1382-4 · Core line 1382/u;
-const NOT_TESTED_COUNT = /not tested 2,/u;
+const NOT_TESTED_COUNT = /2 stating no duty/u;
 const REQUIRED_KEYWORD_FAILURE = /states a requirement/u;
 const ASSERTED_BY_CASE = /asserted by a case/u;
 const UNKNOWN_RECORD = /names no Core record/u;
@@ -49,13 +50,13 @@ test("a listed record gets its own kind with its reason, never Pass or Fail, and
   const report = assessPlan({ subject, plan, results: [] });
   const withoutTable = assessPlan({ subject, plan: without, results: [] });
   // 7-1382-4 and P3-5 are the two listed records the authorization-server plan carries.
-  assert.equal(report.counts.notTested, 2);
-  assert.equal(report.counts.notVerified.suite, withoutTable.counts.notVerified.suite - 2);
-  assert.equal(report.counts.pass + report.counts.fail, 0);
+  assert.equal(legacyCounts(report).notTested, 2);
+  assert.equal(legacyCounts(report).notVerified.suite, legacyCounts(withoutTable).notVerified.suite - 2);
+  assert.equal(legacyCounts(report).pass + legacyCounts(report).fail, 0);
   const row = report.records.find(({ record }) => record.id === "7-1382-4");
-  assert.equal(row?.outcome, "not-tested");
-  assert.equal(row?.basis, "not-tested");
-  assert.deepEqual(row?.missingInputs, []);
+  assert.equal(legacyRecord(row).outcome, "not-tested");
+  assert.ok(row?.state === "uncovered" && row.why === "no-duty");
+  assert.deepEqual(legacyRecord(row).missingInputs, []);
 });
 
 test("the plan refuses a listed record that states a requirement", () => {

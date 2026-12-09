@@ -12,11 +12,12 @@ import type {
 } from "../src/harness/adapter.ts";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import type { PdppResponse } from "../src/harness/http.ts";
-import { legacyOutcomeName, makeContext } from "../src/harness/runner.ts";
+import { makeContext } from "../src/harness/runner.ts";
 import { allApplicableMustsTestedAndPassed } from "../src/report/result.ts";
 import { RECORD_SYNC_CASES } from "../src/tests/record-sync.ts";
 import { ACCESS_CASES } from "../src/tests/resource-family-access.ts";
 import { Observation } from "../src/tests/resource-family-kit.ts";
+import { legacyOutcomeName, legacyStop } from "./legacy-outcome-kit.ts";
 
 const ORIGIN = "https://fixture.invalid";
 const FAMILY = {
@@ -123,8 +124,11 @@ test("real alternate operations with bound continuation values do not need an in
   assert.equal(found["8.17-18"]?.outcome, "pass");
   for (const id of ["8.L2417a", "8.L2417b", "8.L2417c"]) {
     const record = found[id];
-    assert.equal(record?.outcome, "not-verified");
-    assert.match(record.missingInput, UNSUPPORTED_IDENTIFIER);
+    assert.ok(record);
+    const view = legacyStop(record);
+    assert.equal(legacyOutcomeName(view.outcome), "not-verified");
+    assert.ok(view.outcome === "not-verified");
+    assert.match(view.missingInput, UNSUPPORTED_IDENTIFIER);
   }
 });
 
@@ -144,7 +148,7 @@ test("well-formed advertised issuers cannot prove the complete independent issue
     return Promise.resolve(reply(200, { resource: ORIGIN, authorization_servers: ["https://issuer.invalid"] }));
   });
   const id = "RS-16a/metadata-names-issuer-and-query-base";
-  assert.equal((await records(id))["8.L2054a"]?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName((await records(id))["8.L2054a"]?.outcome), "not-verified");
   assert.equal(
     (await records(id, { ...FAMILY, authorizationServerInventory: ["https://issuer.invalid"] }))["8.L2054a"]?.outcome,
     "pass"

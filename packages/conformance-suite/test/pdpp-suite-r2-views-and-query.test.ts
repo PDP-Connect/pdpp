@@ -8,10 +8,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ResourceFault } from "../src/harness/families/resources.ts";
-import { assertionId, runFamilyAssertions } from "../src/harness/runner.ts";
+import { assertionId } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 /** Records judged by a case's one verdict, keyed by the record id and the case that judges it. */
 const JUDGED: Readonly<Record<string, string>> = {
@@ -91,7 +92,7 @@ for (const [fault, caseId, id] of FAULT_CASES) {
       const peer = await startResourceStandIn();
       try {
         peer.fault(seeded);
-        const results = await runFamilyAssertions(testCase, { families: { resources: peer } });
+        const results = await runLegacyFamilyAssertions(testCase, { families: { resources: peer } });
         const result = results.find((entry) => entry.caseId === assertionId(testCase, record));
         assert.ok(result, `${id} has a result`);
         return result;
@@ -111,7 +112,7 @@ test("a named clause stays Not verified with its reason on the clean stand-in", 
       const testCase = caseOf(caseId);
       const record = testCase.requirements.find((entry) => entry.id === id);
       assert.ok(record);
-      const results = await runFamilyAssertions(testCase, { families: { resources: peer } });
+      const results = await runLegacyFamilyAssertions(testCase, { families: { resources: peer } });
       const result = results.find((entry) => entry.caseId === assertionId(testCase, record));
       assert.ok(result, `${id} has a result`);
       assert.equal(result.outcome, "not-verified", id);

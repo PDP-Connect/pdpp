@@ -19,6 +19,7 @@ import { startResourceStandIn } from "../../src/harness/standins/resources.ts";
 import type { ResourceNames } from "../../src/harness/standins/resources-data.ts";
 import { RESOURCE_CASES } from "../../src/tests/resource-family.ts";
 import { collapsedFamilyCase } from "../family-collapse.ts";
+import { legacyOutcomeName, missingInputOf } from "../legacy-outcome-kit.ts";
 import { FAMILY_AUDIT_PROOFS } from "./proof-registry.ts";
 
 // Owner-query faults are tested per record across the full registered family in pdpp-suite-owner-query.test.ts.
@@ -207,7 +208,7 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
   "8.L2380a": [["8.L2368a/direct-blob-replies-name-known-byte-length", "decoded deciding resource exchange"]],
   "RS-14": [["RS-20d/owner-tombstones-say-why", "A current owner query declaring a range over created_at"]],
   "RS-13": [
-    ["8.L2045a/metadata-token-kinds-and-self-export-match-reads", "An owner bearer independently authorized"],
+    ["8.L2045a/metadata-token-kinds-and-self-export-match-reads", "An owner credential independently authorized"],
     ["8.L2416a/owner-current-field-error", "A successful owner-current read"],
     ["8.L2345c/owner-delete-obeys-instance-selector", "A record in the single-instance owner stream"],
     ["RS-23a/instance-handles-on-records-and-reads", "An independent owner read with the shared key"],
@@ -251,7 +252,7 @@ export function testResourceFaultShard(shard: number): void {
         JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
       );
       const unverified = results.flatMap((result) =>
-        result.outcome === "not-verified" ? [[result.caseId, result.missingInput] as const] : []
+        legacyOutcomeName(result.outcome) === "not-verified" ? [[result.caseId, missingInputOf(result)] as const] : []
       );
       // These faults prevent the new case from obtaining a usable terminal checkpoint.
       const expected = MISSING_BY_FAULT[fault] ?? [];

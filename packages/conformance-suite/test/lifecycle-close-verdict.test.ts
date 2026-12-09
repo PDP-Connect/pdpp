@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CaseVerdict } from "../src/harness/runner.ts";
-import { legacyOutcomeName } from "../src/harness/runner.ts";
 import { deploymentCase } from "../src/tests/lifecycle-case.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 function exercise(run: () => Promise<CaseVerdict>) {
   const scenario = deploymentCase("LC-1", "test", "Test cleanup", "adapter-observed", run);

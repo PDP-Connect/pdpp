@@ -23,7 +23,7 @@ import type {
   RepresentativeRefusalTrace,
 } from "../src/harness/representative-approval.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
-import { legacyOutcomeName, makeContext, runCase } from "../src/harness/runner.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
 import { EVIDENCE_PROCEDURES } from "../src/requirements/evidence-plans.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES } from "../src/suite.ts";
@@ -34,6 +34,7 @@ import { exerciseProfileAssertion } from "../src/tests/processing-profiles.ts";
 import { PROFILE_ASSERTIONS } from "../src/tests/processing-trials.ts";
 import { REPRESENTATIVE_APPROVAL_CASES } from "../src/tests/representative-approval.ts";
 import { ORACLE_ONLY, simulatedProbe } from "./fixtures/processing-profile.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const run = (conformanceCase: ConformanceCase, adapter: Partial<TargetAdapter>) =>
   runCase(conformanceCase, makeContext(adapter as TargetAdapter, []));

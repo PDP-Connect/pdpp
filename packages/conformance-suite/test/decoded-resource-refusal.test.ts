@@ -51,7 +51,7 @@ test("resource refusal needs a known Core code compatible with the status before
   ]) {
     assert.deepEqual(resourceDecision({ status: 404, json: { error } }, compare, missingInput), {
       decision: "missing",
-      missingInput,
+      undecided: missingInput,
     });
   }
   assert.equal(comparisons, 0);

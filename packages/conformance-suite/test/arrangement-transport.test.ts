@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { GrantRequest, TargetAdapter } from "../src/harness/adapter.ts";
-import { PreconditionFailed } from "../src/harness/adapter.ts";
+import { CaseStop, stop } from "../src/harness/case-stop.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { ObservedConformanceFailure } from "../src/harness/observed-conformance-failure.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
@@ -23,6 +23,7 @@ import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { CONSENT_ARTIFACT_CASES } from "../src/tests/consent-artifact.ts";
 import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const PATTERN_STEP_FAILED = /step failed while arranging/u;
 const ORACLE_UNJUDGED = /Harness error: the suite could not decode or complete this probe/u;
@@ -204,34 +205,32 @@ const approvalAdapter = (approve: (revision?: string) => Promise<null>) =>
   }) as unknown as TargetAdapter;
 
 describe("transport errors while arranging a case", () => {
-  it("HttpTargetAdapter.issueGrant and revokeGrant throw PreconditionFailed when the target is unreachable", async () => {
+  it("HttpTargetAdapter.issueGrant and revokeGrant throw a rerun stop when the target is unreachable", async () => {
     const target = httpTarget();
-    await assert.rejects(
-      () => target.issueGrant({ streams: [{ name: "s", fields: ["id"] }] } as never),
-      PreconditionFailed
-    );
-    await assert.rejects(() => target.revokeGrant("grant_1"), PreconditionFailed);
+    await assert.rejects(() => target.issueGrant({ streams: [{ name: "s", fields: ["id"] }] } as never), CaseStop);
+    await assert.rejects(() => target.revokeGrant("grant_1"), CaseStop);
   });
 
   it("an arrangement hook that throws a bare transport error reports skip", async () => {
     const result = await runCase(caseCalling("ownerToken"), makeContext(throwingAdapter, []));
-    assert.equal(result.outcome, "not-verified");
-    assert.equal(result.detail, "Precondition not arranged: ownerToken failed while arranging the case.");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+    assert.equal(result.detail, "ownerToken failed while arranging the case.");
   });
 
   it("an oracle hook that throws the same error is unjudged, not a failure", async () => {
     const result = await runCase(caseCalling("submitSelection"), makeContext(throwingAdapter, []));
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
     assert.equal(result.cause, "suite");
     assert.match(result.detail ?? "", ORACLE_UNJUDGED);
   });
 
-  it("arrange() converts a bare throw to PreconditionFailed and leaves PreconditionFailed alone", async () => {
+  it("arrange() converts a bare throw to an adapter error and leaves a stop alone", async () => {
     await assert.rejects(
       () => arrange("step", () => Promise.reject(transportError())),
-      (e: unknown) => e instanceof PreconditionFailed && PATTERN_STEP_FAILED.test(e.message)
+      (e: unknown) =>
+        e instanceof CaseStop && e.outcome.reason.code === "adapter-error" && PATTERN_STEP_FAILED.test(e.message)
     );
-    const original = new PreconditionFailed("already classified");
+    const original = stop.control("ownerToken", "already classified");
     await assert.rejects(() => arrange("step", () => Promise.reject(original)), original);
   });
 
@@ -250,8 +249,8 @@ describe("transport errors while arranging a case", () => {
       const consentCase = CONSENT_ARTIFACT_CASES.find((c) => c.caseId.startsWith("AS-15/final-approval-artifact"));
       assert.ok(consentCase);
       const result = await runCase(consentCase, makeContext(staging, streams));
-      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
-      assert.equal(result.detail, "Precondition not arranged: staged.approve failed while arranging the case.");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
+      assert.equal(result.detail, "staged.approve failed while arranging the case.");
     } finally {
       await adapter.teardown();
     }
@@ -268,7 +267,7 @@ describe("transport errors while arranging a case", () => {
       );
       assert.ok(rs12);
       const result = await runCase(rs12, makeContext(throwing, streams));
-      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
     } finally {
       await adapter.teardown();
     }
@@ -283,7 +282,7 @@ describe("transport errors while arranging a case", () => {
         { name: "s", fields: ["id"] },
       ] as never)
     );
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
     assert.equal(result.cause, "suite");
   });
 
@@ -297,22 +296,16 @@ describe("transport errors while arranging a case", () => {
       revision === "issued-revision" ? Promise.reject(transportError()) : Promise.resolve(null)
     );
     const result = await runCase(as15, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
-    assert.equal(
-      result.detail,
-      "Precondition not arranged: genuine-revision approval (positive control) failed while arranging the case."
-    );
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
+    assert.equal(result.detail, "genuine-revision approval (positive control) failed while arranging the case.");
   });
 
   it("a transport error from the AS-14 ordinary selection control reads skip", async () => {
     const as14 = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-14/reserved-ai-training-permission-refused");
     assert.ok(as14);
     const result = await runCase(as14, makeContext(throwingAdapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(result.outcome, "not-verified");
-    assert.equal(
-      result.detail,
-      "Precondition not arranged: ordinary selection (positive control) failed while arranging the case."
-    );
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+    assert.equal(result.detail, "ordinary selection (positive control) failed while arranging the case.");
   });
 
   // The negative oracle calls are the judgement itself. A transport error there
@@ -322,7 +315,7 @@ describe("transport errors while arranging a case", () => {
     assert.ok(as15);
     const adapter = approvalAdapter(() => Promise.reject(transportError()));
     const result = await runCase(as15, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
     assert.equal(result.cause, "suite");
   });
 
@@ -335,7 +328,7 @@ describe("transport errors while arranging a case", () => {
         detail.processingPermissions ? Promise.reject(transportError()) : Promise.resolve({ status: 201 }),
     };
     const result = await runCase(as14, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
     assert.equal(result.cause, "suite");
   });
 });

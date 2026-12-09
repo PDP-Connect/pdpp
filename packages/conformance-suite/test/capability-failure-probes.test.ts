@@ -7,15 +7,24 @@ import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+import { legacyOutcomeName, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 const OPERATOR_TRACE = /openFailureProbe.*trace/u;
 const records = ["8.L2431a", "8.L2431b"] as const;
 
-function decide(id: string, family: ResourcesFamily) {
+function registeredCase(id: string) {
   const registered = FAMILY_CASES.resources?.find((row) => row.requirements.some((record) => record.id === id));
   assert.ok(registered, `${id} must have a registered case`);
   assert.equal(registered.requirements.length, 1, "Each refusal duty is decided independently.");
-  return runFamilyCase(registered, { families: { resources: family } });
+  return registered;
+}
+
+function decide(id: string, family: ResourcesFamily) {
+  return runLegacyFamilyCase(registeredCase(id), { families: { resources: family } });
+}
+
+function decideTyped(id: string, family: ResourcesFamily) {
+  return runFamilyCase(registeredCase(id), { families: { resources: family } });
 }
 
 for (const id of records) {
@@ -44,7 +53,7 @@ test("missing optional operator control is target-caused Not verified, not a sui
     assert.equal(typeof openFailureProbe, "function");
     const results = await Promise.all(records.map((id) => decide(id, family)));
     for (const result of results) {
-      assert.equal(result.outcome, "not-verified");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified");
       if (result.outcome === "not-verified") {
         assert.equal(result.cause, "target");
         assert.match(result.missingInput, OPERATOR_TRACE);
@@ -80,7 +89,7 @@ for (const [id, sibling] of Object.entries(storageSiblings) as [keyof typeof sto
 
     const { openFailureProbe: _open, ...withoutControl } = clean;
     const missing = await decide(id, withoutControl);
-    assert.equal(missing.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(missing.outcome), "not-verified");
     if (missing.outcome === "not-verified") {
       assert.equal(missing.cause, "target");
       assert.ok(missing.missingInput.includes("openFailureProbe"));
@@ -101,7 +110,7 @@ test("an HTTP 500 without the matching storage fault trace leaves the error enve
     },
   };
   const result = await decide("8.L2432a", noTrace);
-  assert.equal(result.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   if (result.outcome === "not-verified") {
     assert.equal(result.cause, "target");
     assert.ok(result.missingInput.includes("Request-Id-correlated internal-fault trace"));
@@ -122,14 +131,15 @@ for (const [id, coreLine, prohibition] of [
       assert.ok(result.evidence.some(({ observation }) => prohibition.test(observation)));
     }
 
-    const absent = await decide(id, {
+    // A grant control that throws is the adapter's error, not a missing input.
+    const absent = await decideTyped(id, {
       ...clean,
       grant: () => Promise.reject(new Error("Fixture has no client grant.")),
     });
-    assert.equal(absent.outcome, "not-verified");
-    if (absent.outcome === "not-verified") {
-      assert.equal(absent.cause, "target");
-      assert.ok(absent.missingInput.includes("approved client grant"));
+    assert.equal(absent.outcome, "error");
+    if (absent.outcome === "error") {
+      assert.equal(absent.reason.code, "adapter-error");
+      assert.ok(absent.reason.text.includes("grant threw"), absent.reason.text);
     }
   });
 }

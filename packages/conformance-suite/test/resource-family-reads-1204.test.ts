@@ -10,6 +10,7 @@ import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
 import type { Answer } from "./fixtures/edit-proxy.ts";
 import { beginsSync, behind, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const RECORD_READ = /\/records\/[^/]+$/u;
 const VALID_RECORDS = ["m1", "d1"];
@@ -41,7 +42,7 @@ test("RS-23a keeps the failure it saw on the list when the store offers no write
 test("RS-23a without a write control and without a failure is still not verified", async () => {
   await behind({}, async (family) => {
     const result = await collapsedFamilyCase(byId("RS-23a"), { families: { resources: withoutWrite(family) } });
-    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
   });
 });
 
@@ -78,8 +79,8 @@ test("RS-22c does not take an inert 200 for the control that a valid record is r
       // The valid record that was not served fails the comparison record; the exclusions it could not be set beside
       // are left Not verified, never passed on a refusal alone.
       assert.equal(outcomeOf("RS-22a"), "fail", JSON.stringify(results));
-      assert.equal(outcomeOf("RS-22c"), "not-verified", JSON.stringify(results));
-      assert.equal(outcomeOf("RS-22b"), "not-verified", JSON.stringify(results));
+      assert.equal(legacyOutcomeName(outcomeOf("RS-22c")), "not-verified", JSON.stringify(results));
+      assert.equal(legacyOutcomeName(outcomeOf("RS-22b")), "not-verified", JSON.stringify(results));
     }
   );
 });

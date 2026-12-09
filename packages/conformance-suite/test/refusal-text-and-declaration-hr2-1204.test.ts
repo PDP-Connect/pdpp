@@ -6,13 +6,22 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { describeRefusedStep } from "../src/harness/adapter.ts";
+import { adapterStep } from "../src/harness/case-stop.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 
 const HTTP_400 = /HTTP 400/u;
-const REFUSED_STEP = /step was refused: HTTP 401/u;
+const REFUSED_STEP = /authorization\.review answered HTTP 401/u;
 const SECRET = "ownertok-9f8e7d6c5b4a";
 
-describe("describeRefusedStep never prints credential material the target echoes", () => {
+async function refuse(body: string, status: number): Promise<ProductAnswer> {
+  const refused = await adapterStep("authorization.review", () =>
+    Promise.resolve(new Response(body, { status }))
+  ).catch((error: unknown) => error);
+  assert.ok(refused instanceof ProductAnswer);
+  return refused;
+}
+
+describe("a refused adapter step never carries credential material the target echoes", () => {
   const bodies = [
     `{"error":"bad","echo":"Authorization: Bearer ${SECRET}"}`,
     `invalid access_token=${SECRET} for request`,
@@ -22,14 +31,14 @@ describe("describeRefusedStep never prints credential material the target echoes
   ];
   for (const body of bodies) {
     it(`redacts ${body.slice(0, 32)}`, async () => {
-      const text = await describeRefusedStep("step", new Response(body, { status: 400 }));
-      assert.ok(!text.includes(SECRET), text);
-      assert.match(text, HTTP_400);
+      const refused = await refuse(body, 400);
+      assert.ok(!JSON.stringify([refused.message, refused.exchange]).includes(SECRET), refused.message);
+      assert.match(refused.message, HTTP_400);
     });
   }
-  it("keeps only the suite step and HTTP status", async () => {
-    const text = await describeRefusedStep("step", new Response('{"error":"revoke-denied"}', { status: 401 }));
-    assert.match(text, REFUSED_STEP);
-    assert.ok(!text.includes("revoke-denied"));
+  it("keeps only the adapter member and HTTP status", async () => {
+    const refused = await refuse('{"error":"revoke-denied"}', 401);
+    assert.match(refused.message, REFUSED_STEP);
+    assert.ok(!refused.message.includes("revoke-denied"));
   });
 });

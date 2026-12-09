@@ -19,6 +19,8 @@ import { openRecordReaderWith } from "../src/harness/standins/client-readers.ts"
 import { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { failedCaseOutcome, legacyRecord } from "./legacy-record-kit.ts";
 
 const REDIRECT = "CL-7/redirect-status-and-location-stay-authoritative";
 const RETRY_AFTER = "CL-7/retry-after-stays-authoritative";
@@ -201,7 +203,7 @@ describe("a final status with an opaque identifier is judged on what the client 
 
   it("reads Not verified, naming the surfaced outcome, for a client behind its own envelope", async () => {
     const result = await run(FINAL_STATUS, envelopeOnly);
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
     assert.match(JSON.stringify(result), SURFACED);
   });
 
@@ -218,7 +220,7 @@ describe("version pinning is judged on every Core read operation the client offe
 
   it("names each operation a client does not offer instead of passing", async () => {
     const result = await run(OPERATIONS, envelopeOnly);
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
     for (const input of [
       "lists the streams",
       "stream's metadata",
@@ -235,7 +237,7 @@ describe("version pinning is judged on every Core read operation the client offe
       ...client,
       coreOperations: client.coreOperations?.listStreams ? { listStreams: client.coreOperations.listStreams } : {},
     });
-    assert.equal((await run(OPERATIONS, onlyList)).outcome, "not-verified");
+    assert.equal(legacyOutcomeName((await run(OPERATIONS, onlyList)).outcome), "not-verified");
     assert.equal((await run(OPERATIONS, onlyList, ["omit-version-on-stream-list"])).outcome, "fail");
   });
 
@@ -285,23 +287,33 @@ describe("the four records no longer wait on the suite", () => {
 
   it("pass for a client that offers every operation and its reader", async () => {
     for (const record of await assess(unchanged)) {
-      assert.equal(record.outcome, "pass", `${record.record.id}: ${JSON.stringify(record.missingInputs)}`);
+      assert.equal(
+        legacyRecord(record).outcome,
+        "pass",
+        `${record.record.id}: ${JSON.stringify(legacyRecord(record).missingInputs)}`
+      );
     }
   });
 
   it("read Not verified, caused by the target, for a client that cannot be asked for the rest", async () => {
     for (const record of await assess(envelopeOnly)) {
-      assert.equal(record.outcome, "not-verified", record.record.id);
-      assert.equal(record.cause, "target", `${record.record.id}: ${JSON.stringify(record.missingInputs)}`);
+      assert.equal(legacyOutcomeName(legacyRecord(record).outcome), "not-verified", record.record.id);
+      assert.equal(
+        legacyRecord(record).cause,
+        "target",
+        `${record.record.id}: ${JSON.stringify(legacyRecord(record).missingInputs)}`
+      );
     }
   });
 
   it("fail when a client departs from the duty on a part that was not judged before", async () => {
     const outcomes = async (defect: ClientDefect, only: readonly string[]) =>
-      Object.fromEntries((await assess(unchanged, [defect], only)).map((record) => [record.record.id, record.outcome]));
-    assert.equal((await outcomes("ignore-redirect-location", [REDIRECT]))["8.L2402a"], "fail");
-    assert.equal((await outcomes("ignore-retry-after", [RETRY_AFTER]))["8.L2402a"], "fail");
-    assert.equal((await outcomes("retry-early-on-opaque-code", [RETRY_AFTER]))["8.16-3"], "fail");
+      Object.fromEntries(
+        (await assess(unchanged, [defect], only)).map((record) => [record.record.id, legacyRecord(record).outcome])
+      );
+    assert.equal((await outcomes("ignore-redirect-location", [REDIRECT]))["8.L2402a"], failedCaseOutcome("8.L2402a"));
+    assert.equal((await outcomes("ignore-retry-after", [RETRY_AFTER]))["8.L2402a"], failedCaseOutcome("8.L2402a"));
+    assert.equal((await outcomes("retry-early-on-opaque-code", [RETRY_AFTER]))["8.16-3"], failedCaseOutcome("8.16-3"));
     const pinned = await outcomes("omit-version-on-blob", [OPERATIONS]);
     assert.equal(pinned["8.17-3"], "fail");
     assert.equal(pinned["8.17-6"], "fail");

@@ -8,6 +8,7 @@ import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { Observation } from "../src/tests/resource-family-kit.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const SHAPE = /^GET \/\(query-base\)\/streams\/\(stream\)\/records\/\(record\) → HTTP 200/u;
 const PRESENCES =
@@ -42,10 +43,12 @@ test("resource transcript projects the received exchange without exporting its v
 test("an uncaptured resource expectation is not proof", () => {
   const seen = new Observation("synthetic resource", true);
   seen.expect(true, "Bystander statement", "failure");
-  assert.deepEqual(seen.outcome(), {
-    outcome: "not-verified",
-    missingInput: "A captured deciding response for synthetic resource",
-  });
+  const outcome = seen.outcome();
+  assert.equal(outcome.outcome, "inconclusive");
+  assert.ok(
+    outcome.outcome === "inconclusive" &&
+      outcome.reason.text.includes("No deciding response was captured for synthetic resource")
+  );
 });
 
 test("owner and client tombstone assertions name their own deciding replies", async () => {
@@ -108,7 +111,10 @@ test("version checks accept an exact alternate contract and still reject fallbac
     assert.equal(distinct.find(({ caseId }) => caseId.endsWith("@8.L2417b"))?.outcome, "pass");
     status = 500;
     const unavailable = await observe();
-    assert.equal(unavailable.find(({ caseId }) => caseId.endsWith("@8.L2417b"))?.outcome, "not-verified");
+    assert.equal(
+      legacyOutcomeName(unavailable.find(({ caseId }) => caseId.endsWith("@8.L2417b"))?.outcome),
+      "not-verified"
+    );
     status = 200;
     selected = "0.1";
     const fallback = await observe();

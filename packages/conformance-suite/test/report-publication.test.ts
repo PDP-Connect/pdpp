@@ -37,6 +37,8 @@ import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { ALL_CASES, runSuite, SUITE } from "../src/suite.ts";
 import { SUITE_SHA256 } from "../src/suite-identity.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyCounts, legacyRecord } from "./legacy-record-kit.ts";
 
 /** Same order as a bare `.sort()` (UTF-16 code units), spelled out for the lint rule. */
 const byCodeUnit = (a: string, b: string) => {
@@ -48,8 +50,8 @@ const byCodeUnit = (a: string, b: string) => {
 const EXECUTABLE_OBSERVATION_REQUIRED = /executable-observation-required/u;
 const ATTESTED_NOT_REVIEWED = /Attested, not reviewed/u;
 const NOT_SCREENED = /Not screened/u;
-const ASSESSMENT_INCOMPLETE_COUNT = /assessment incomplete \(\d+ Not verified/u;
-const ZERO_NOT_VERIFIED = /\(0 Not verified\)/u;
+const ASSESSMENT_INCOMPLETE_COUNT = /assessment incomplete \(\d+ undecided/u;
+const ZERO_NOT_VERIFIED = /\(0 undecided/u;
 const ORIGINAL_REASON_UNAVAILABLE = /original case reason unavailable/iu;
 const CORE_CONDITION = /Core condition/u;
 const SCOPED_CLAIM = /scoped claim/u;
@@ -195,7 +197,7 @@ const withSuiteGap = (plan: AssessmentPlan): AssessmentPlan => {
     kind: "gap",
     record: entry.record,
     cause: "suite",
-    missingInput: `Suite case for ${entry.record.id}`,
+    text: `Suite case for ${entry.record.id}`,
   } as const;
   return {
     ...plan,
@@ -221,17 +223,17 @@ describe("a statement is screened before the report shows it", () => {
     assert.equal(published.slots?.length, 1);
     assert.equal(published.slots?.[0]?.requirementId, slot.record.id);
     assert.equal(published.slots?.[0]?.label, "Attested, not reviewed");
-    assert.equal(published.counts.attested, 1);
+    assert.equal(published.slots?.length ?? 0, 1);
     const record = published.records.find(({ record: r }) => r.id === slot.record.id);
-    assert.equal(record?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(legacyRecord(record).outcome), "not-verified");
     assert.equal(published.exitCode, 2);
-    assert.equal(published.counts.pass, report.counts.pass);
+    assert.equal(legacyCounts(published).pass, legacyCounts(report).pass);
   });
 
   it("refuses a statement for a duty that needs an observation and says why", () => {
     const published = screenAssessment(report, [statement([uncased.record.id])], context());
     assert.equal(published.slots?.length, 0);
-    assert.equal(published.counts.attested, 0);
+    assert.equal(published.slots?.length ?? 0, 0);
     assert.equal(published.signedStatements.length, 0);
     assert.deepEqual(
       published.refused?.flatMap(({ refusals }) => refusals.map(({ reason }) => reason)),
@@ -250,7 +252,7 @@ describe("a statement is screened before the report shows it", () => {
     ];
     for (const [reason, candidate, overrides] of cases) {
       const published = screenAssessment(report, [candidate], context(overrides));
-      assert.equal(published.counts.attested, 0, reason);
+      assert.equal(published.slots?.length ?? 0, 0, reason);
       assert.equal(published.slots?.length, 0, reason);
       assert.ok(
         published.refused?.some(({ refusals }) => refusals.some((r) => r.reason === reason)),
@@ -288,15 +290,21 @@ describe("the rendered report names every unverified duty and why", () => {
   it("lists each in-scope duty with no case and says who must supply what is missing", () => {
     assert.match(text, ASSESSMENT_INCOMPLETE_COUNT);
     assert.doesNotMatch(text, ZERO_NOT_VERIFIED);
-    const gap = report.records.find(({ basis }) => basis === "no-case");
+    const gap = report.records.find((row) => row.state === "uncovered" && row.why === "no-case");
     assert.ok(gap);
     assert.ok(text.includes(gap.record.id));
-    assert.ok(text.includes(gap.missingInputs[0] ?? "no missing input"));
+    assert.ok(text.includes(legacyRecord(gap).missingInputs[0] ?? "no missing input"));
   });
 
   it("states how many records are in scope and how many belong to unclaimed roles", () => {
-    assert.match(text, new RegExp(`${report.counts.inScope} in scope`, "u"));
-    assert.match(text, new RegExp(`${report.counts.outOfScope} .*unclaimed`, "u"));
+    assert.match(text, new RegExp(`Records: ${report.counts.records} in the catalogue`, "u"));
+    assert.match(
+      text,
+      new RegExp(
+        `not applicable ${report.counts.notApplicable.capability} by capability and ${report.counts.notApplicable.role} by role`,
+        "u"
+      )
+    );
   });
 });
 
@@ -373,7 +381,7 @@ describe("a legacy hosted client assessment migrates without losing a case or re
     const skipped = migrated.rows.find(({ legacyOutcome }) => legacyOutcome === "skip");
     assert.match(skipped?.reason ?? "", ORIGINAL_REASON_UNAVAILABLE);
     const unsupported = migrated.rows.find(({ legacyOutcome }) => legacyOutcome === "unsupported");
-    assert.equal(unsupported?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(unsupported?.outcome), "not-verified");
     assert.match(unsupported?.reason ?? "", CORE_CONDITION);
     assert.match(unsupported?.reason ?? "", SCOPED_CLAIM);
     assert.ok(migrated.rows.every(({ outcome }) => outcome !== ("not-applicable" as string)));

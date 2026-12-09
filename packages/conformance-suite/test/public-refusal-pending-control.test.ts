@@ -4,9 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily, AuthorizationReview } from "../src/harness/families/authorization.ts";
-import { legacyOutcomeName } from "../src/harness/runner.ts";
 import type { Sent } from "../src/tests/authorization-family-support.ts";
 import { decideSentRefusals, refusalOutcome } from "../src/tests/authorization-family-support.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 type Opening = "review" | "sign-in" | "issued";
 

@@ -28,7 +28,7 @@ import type { OwnerViewSyncClientEvidence, OwnerViewSyncEvidence } from "../src/
 import { evaluateOwnerViewSync } from "../src/harness/owner-view-sync-evidence.ts";
 import type { Evaluation } from "../src/harness/passive-findings.ts";
 import { settle, verified } from "../src/harness/passive-findings.ts";
-import { legacyOutcomeName, makeContext, runCase } from "../src/harness/runner.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { SignedTokenStatusEvidence } from "../src/harness/signed-token-status.ts";
 import {
   CONTROL_WINDOW_MS,
@@ -43,6 +43,7 @@ import { buildReport } from "../src/report/result.ts";
 import { clauseById } from "../src/requirements/matrix.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { evidenceVerdict, PASSIVE_OPERATOR_EVIDENCE_CASES } from "../src/tests/passive-operator-evidence.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 

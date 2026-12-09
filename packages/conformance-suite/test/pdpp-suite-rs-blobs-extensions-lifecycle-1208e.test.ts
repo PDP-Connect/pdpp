@@ -9,6 +9,7 @@ import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import type { Answer } from "./fixtures/edit-proxy.ts";
 import { bearer, behind } from "./fixtures/resource-front.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const DETAIL = "8.3-17a";
 const OWNER_DETAIL = "8.L2014c";
@@ -99,7 +100,7 @@ test("an owner-binding change without a matching captured answer cannot decide t
     const results = await runFamilyAssertions(testCase, { families: { resources: observed } });
     const owner = results.find(({ caseId }) => caseId.endsWith(`@${OWNER_DETAIL}`));
     const client = results.find(({ caseId }) => caseId.endsWith(`@${DETAIL}`));
-    assert.equal(owner?.outcome, "not-verified", JSON.stringify(owner));
+    assert.equal(legacyOutcomeName(owner?.outcome), "not-verified", JSON.stringify(owner));
     // A missing owner fixture does not erase the observed client result.
     assert.equal(client?.outcome, "pass", JSON.stringify(client));
   });

@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
+import { CaseStop } from "../src/harness/case-stop.ts";
 import { request } from "../src/harness/http.ts";
-import { IncompleteExchange } from "../src/harness/incomplete-exchange.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 
 const MASK = "%3Credacted%3E";
@@ -44,9 +44,10 @@ test("an exchange cut off after its headers keeps the status and headers it obse
     setTimeout(() => res.destroy(), 20);
   });
   await assert.rejects(request(base, "/cut"), (error: unknown) => {
-    assert.ok(error instanceof IncompleteExchange);
-    assert.equal(error.evidence.response.status, 200);
-    assert.equal(error.evidence.response.headers["x-observed"], "<redacted>");
+    assert.ok(error instanceof CaseStop);
+    assert.equal(error.outcome.outcome, "inconclusive");
+    assert.equal(error.exchange?.response.status, 200);
+    assert.equal(error.exchange?.response.headers["x-observed"], "<redacted>");
     return true;
   });
 });

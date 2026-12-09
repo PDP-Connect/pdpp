@@ -9,6 +9,8 @@ import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyRecord, selectedRow } from "./legacy-record-kit.ts";
 
 const HTTP_FORBIDDEN = /HTTP 403/u;
 const HTTP_OK = /HTTP 200/u;
@@ -105,10 +107,11 @@ test("the cross-deployment aggregate can be contradicted but a sample cannot pas
       ],
     });
     const aggregate = report.records.find(({ record: candidate }) => candidate.id === AGGREGATE);
-    assert.equal(aggregate?.basis, "aggregate");
-    assert.equal(aggregate.outcome, outcome === "pass" ? "not-verified" : "fail");
+    // A sample cannot pass the aggregate, so it stays Uncovered; an observed failure contradicts it, so it Fails.
+    assert.equal(aggregate?.state, outcome === "pass" ? "uncovered" : "selected");
+    assert.equal(legacyRecord(aggregate).outcome, outcome === "pass" ? "not-verified" : "fail");
     if (outcome === "fail") {
-      assert.match(aggregate.reason ?? "", INTROSPECTION_RECORD);
+      assert.match(selectedRow(aggregate).reasons[0]?.text ?? "", INTROSPECTION_RECORD);
     }
   }
 });
@@ -157,7 +160,7 @@ test("an expired old page does not prevent observing newly visible data from the
     const own = (record: string) => results.find(({ caseId }) => caseId.endsWith(`@${record}`));
     assert.equal(oldPageExpired, true);
     assert.equal(h0ResumeObserved, true);
-    assert.equal(own("8.L2255b")?.outcome, "not-verified", JSON.stringify(results));
+    assert.equal(legacyOutcomeName(own("8.L2255b")?.outcome), "not-verified", JSON.stringify(results));
     assert.match(JSON.stringify(own("8.L2255b")), CURSOR_EXPIRED);
     assert.equal(own("8.L2251a")?.outcome, "pass", JSON.stringify(results));
   } finally {

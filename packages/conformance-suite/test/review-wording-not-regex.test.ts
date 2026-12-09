@@ -6,8 +6,8 @@ import { test } from "node:test";
 import type { AuthorizationReview } from "../src/harness/families/authorization.ts";
 import type { DisclosureStatement } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
-import type { AssertionResult } from "../src/report/result.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
@@ -28,7 +28,7 @@ function editRows(edit: RowEdit): EditReview {
   };
 }
 
-function resultFor(results: readonly AssertionResult[], recordId: string) {
+function resultFor(results: readonly LegacyAssertionResult[], recordId: string) {
   const result = results.find(
     ({ caseId }) => caseId.endsWith(`@${recordId}`) || (!caseId.includes("@") && caseId.startsWith(`${recordId}/`))
   );
@@ -52,7 +52,7 @@ function observe(prefix: string, edit: EditReview = (review) => review) {
   return runLegacyFamilyAssertions(probe, { families: { authorization } });
 }
 
-function needsReview(result: AssertionResult, rawText: string) {
+function needsReview(result: LegacyAssertionResult, rawText: string) {
   assert.equal(result.outcome, "not-verified", result.caseId);
   assert.match(result.missingInput, NEEDS_REVIEW);
   assert.ok(!JSON.stringify(result).includes(rawText), "the outcome must not retain the captured wording");

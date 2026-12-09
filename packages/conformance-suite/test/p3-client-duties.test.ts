@@ -4,8 +4,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionResult } from "../src/report/result.ts";
+import { reason } from "../src/report/verdict.ts";
 import { CORE_CLIENT_DUTIES } from "../src/requirements/other-party.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { assessedPartOf, dutyOf, failedCaseOutcome, legacyRecord } from "./legacy-record-kit.ts";
 
 // Core line 2669 (case P3, Narrowing): "G answers `erase`, and the client deletes its G copy." The first half is the
 // authorization server's and the narrowing case observes it; the deletion, and "Relabeling an old G acquisition never
@@ -36,28 +39,32 @@ test("P3-2, P3-4 and P3-5 each have a stated place under the authorization-serve
 
 test("the authorization server's half of P3-2 stays observed and the client's half is named, not passed", () => {
   const passing = row(assess([{ caseId: NARROWING, outcome: "pass", evidence }]), "P3-2");
-  assert.equal(passing.outcome, "pass");
-  assert.equal(passing.otherParty?.coreLines[0], "2669");
-  assert.match(passing.assessedPart ?? "", ANSWERS_ERASE);
+  assert.equal(legacyRecord(passing).outcome, "pass");
+  assert.equal(dutyOf(passing)?.coreLines[0], "2669");
+  assert.match(assessedPartOf(passing) ?? "", ANSWERS_ERASE);
   const failing = row(assess([{ caseId: NARROWING, outcome: "fail", detail: "G still permitted.", evidence }]), "P3-2");
-  assert.equal(failing.outcome, "fail");
+  assert.equal(legacyRecord(failing).outcome, failedCaseOutcome("P3-2"));
   const unobserved = row(
     assess([
-      { caseId: NARROWING, outcome: "not-verified", missingInput: "A normal owner narrowing flow", cause: "target" },
+      {
+        caseId: NARROWING,
+        outcome: "not-run",
+        reason: reason.fixture("normal-owner-narrowing-flow", "A normal owner narrowing flow"),
+      },
     ]),
     "P3-2"
   );
-  assert.equal(unobserved.outcome, "not-verified");
-  assert.equal(unobserved.cause, "target");
+  assert.equal(legacyOutcomeName(legacyRecord(unobserved).outcome), "not-verified");
+  assert.equal(legacyRecord(unobserved).cause, "target");
 });
 
 test("P3-4 is the client's duty: other party, never a pass, never a suite gap", () => {
   const report = assess([]);
   const p34 = row(report, "P3-4");
-  assert.equal(p34.outcome, "other-party");
-  assert.equal(p34.otherParty?.coreLines[0], "2669");
-  assert.equal(p34.otherParty?.dataHolder, "the client that holds the data");
-  assert.equal(row(report, "P3-5").outcome, "not-tested");
+  assert.equal(legacyRecord(p34).outcome, "other-party");
+  assert.equal(dutyOf(p34)?.coreLines[0], "2669");
+  assert.equal(dutyOf(p34)?.dataHolder, "the client that holds the data");
+  assert.equal(legacyRecord(row(report, "P3-5")).outcome, "not-tested");
 });
 
 test("a client under test is unaffected: the client's own P3 record keeps its case", () => {

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssertionPlanItem, AssertionResult } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
+import { legacyRecord } from "./legacy-record-kit.ts";
 
 const requirement: AssertionPlanItem["requirement"] = {
   id: "AS-9",
@@ -32,9 +33,9 @@ test("a record whose planned case has no assessed result is Not verified, never 
     inventory: { entries: [{ kind: "cases", record: requirement, cases: [caseA, caseB] }], outOfScope: [] },
   });
   const [record] = report.records;
-  assert.equal(record?.outcome, "not-verified", JSON.stringify(record));
-  assert.equal(record?.cause, "suite");
-  assert.ok(record?.missingInputs.some((input) => input.includes(caseB.caseId)));
+  assert.equal(legacyRecord(record).outcome, "not-verified", JSON.stringify(record));
+  assert.equal(legacyRecord(record).cause, "suite");
+  assert.ok(legacyRecord(record).missingInputs.some((input) => input.includes(caseB.caseId)));
   assert.notEqual(report.exitCode, 0);
 });
 
@@ -51,6 +52,6 @@ test("a planned case that is missing does not hide a fail already observed on th
     results: [failA],
     inventory: { entries: [{ kind: "cases", record: requirement, cases: [caseA, caseB] }], outOfScope: [] },
   });
-  assert.equal(report.records[0]?.outcome, "fail");
+  assert.equal(legacyRecord(report.records[0]).outcome, "fail");
   assert.equal(report.exitCode, 1);
 });

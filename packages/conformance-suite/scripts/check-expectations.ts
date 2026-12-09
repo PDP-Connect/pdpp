@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RequirementsReport } from "../src/report/requirements.ts";
-import type { CaseResult } from "../src/report/result.ts";
+import type { AssessmentReport, CaseResult, RecordResult } from "../src/report/result.ts";
 import type { shareableReport } from "../src/report/shareable.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { SUITE_SHA256 } from "../src/suite-identity.ts";
@@ -19,6 +19,7 @@ if (!(runDir && expectedPath) || (option && option !== "--update")) {
 
 const requirements: RequirementsReport = JSON.parse(readFileSync(join(runDir, "requirements.json"), "utf8"));
 const report: ReturnType<typeof shareableReport> = JSON.parse(readFileSync(join(runDir, "report.json"), "utf8"));
+const assessment: AssessmentReport = JSON.parse(readFileSync(join(runDir, "assessment.json"), "utf8"));
 const { header } = requirements;
 const safeIdentity = /^sha256:[a-f0-9]{64}$/u;
 const scopeDigest = /^[a-f0-9]{64}$/u;
@@ -79,6 +80,19 @@ function results(entries: readonly (readonly [string, string])[]): Record<string
   return values;
 }
 const byCase = (c: CaseResult): [string, string] => [c.caseId, c.outcome];
+/** `<verdict>|<first reason code>`, `n/a|<basis code>` or `uncovered|<why>`: pinning the code catches a reason that changes class. */
+function recordKey(row: RecordResult): [string, string] {
+  switch (row.state) {
+    case "selected":
+      return [row.record.id, `${row.verdict}|${row.reasons[0]?.code ?? "-"}`];
+    case "not-applicable":
+      return [row.record.id, `n/a|${row.basis.code}`];
+    case "uncovered":
+      return [row.record.id, `uncovered|${row.why}`];
+    default:
+      throw new Error("Unknown record state.");
+  }
+}
 const clauses = [...requirements.must, ...requirements.should];
 const actual = {
   identity: {
@@ -91,6 +105,7 @@ const actual = {
     suiteVersion: header.suiteVersion,
     suiteSha256: header.suiteSha256,
     reportVersion: header.reportVersion,
+    assessmentVersion: assessment.assessmentVersion,
   },
   numbered: results(report.requirements.map(({ requirement, outcome }) => [requirement.id, outcome])),
   numberedCaseEvidence: results(
@@ -108,9 +123,17 @@ const actual = {
   byRole: results(
     clauses.flatMap((row) => row.applicableByRole.map((r) => [`${r.role}/${row.clauseId}`, r.result] as const))
   ),
+  records: results(assessment.records.map(recordKey)),
 };
-if (!(Object.keys(actual.cases).length && Object.keys(actual.must).length && Object.keys(actual.byRole).length)) {
-  throw new Error("The run produced empty case, MUST or role results.");
+if (
+  !(
+    Object.keys(actual.cases).length &&
+    Object.keys(actual.must).length &&
+    Object.keys(actual.byRole).length &&
+    Object.keys(actual.records).length
+  )
+) {
+  throw new Error("The run produced empty case, MUST, role or record results.");
 }
 const json = `${JSON.stringify(actual, null, 2)}\n`;
 if (option === "--update") {

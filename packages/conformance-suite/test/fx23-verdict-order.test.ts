@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { behind, byId } from "./fixtures/resource-front.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const LIST_ROUTE = /\/streams\/[^/]+\/records$/u;
@@ -40,7 +41,7 @@ test("an unavailable resource list cannot supply the URL of a fixture blob", asy
     },
     async (resources) => {
       const result = await runFamilyCase(byId("RS-1"), { families: { resources } });
-      assert.equal(result.outcome, "not-verified");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified");
       assert.equal(blobRequests, 0);
     }
   );
@@ -54,7 +55,7 @@ test("an unavailable blob reply does not decide whether the server delivered the
     },
     async (resources) => {
       const result = await runFamilyCase(byId("RS-1"), { families: { resources } });
-      assert.equal(result.outcome, "not-verified");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified");
     }
   );
 });

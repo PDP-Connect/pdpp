@@ -103,7 +103,7 @@ function observationReceiver(node: Node) {
 }
 
 const BARE_REFUSAL_STATUSES = new Set(["400", "401", "403", "404"]);
-const THROWING_ARRANGEMENTS = new Set(["arrange", "grantOf", "input"]);
+const THROWING_ARRANGEMENTS = new Set(["arrange", "grantOf", "needed", "established"]);
 const THROWING_ARRANGEMENT_PREFIX = /^(?:arrange|setup)[A-Z]/u;
 const LIFETIME_NAMES = /expir|lifetime|deadline/iu;
 const WEAK_BYTE_FIELDS = new Set(["matches", "decoded", "decodedDecision"]);
@@ -160,7 +160,16 @@ function weakByteDecision(node: Node): boolean {
 
 function canDiscardByThrow(node: Node): boolean {
   if (isThrowStatement(node) && isNewExpression(node.expression) && isIdentifier(node.expression.expression)) {
-    return ["MissingFamilyInput", "PreconditionFailed", "IncompleteExchange"].includes(node.expression.expression.text);
+    return node.expression.expression.text === "CaseStop";
+  }
+  // `throw stop.control(...)`, `stop.fixture(...)`, `stop.input(...)`, `stop.rerun(...)` and the rest of the typed stops.
+  if (
+    isThrowStatement(node) &&
+    isCallExpression(node.expression) &&
+    isPropertyAccessExpression(node.expression.expression) &&
+    isIdentifier(node.expression.expression.expression)
+  ) {
+    return node.expression.expression.expression.text === "stop";
   }
   return (
     isCallExpression(node) &&
@@ -314,7 +323,7 @@ test("Observation keeps failure and never promotes ambiguous input in any order"
         observed.expectDecision(
           kind === "failure" || kind === "pass"
             ? { decision: "decoded", matches: kind === "pass" }
-            : { decision: kind, missingInput: "fixture protocol body" },
+            : { decision: kind, undecided: "fixture protocol body" },
           "verified",
           "specific failure"
         );
@@ -324,7 +333,7 @@ test("Observation keeps failure and never promotes ambiguous input in any order"
       if (input.includes("failure")) {
         expected = "fail";
       } else if (input.includes("missing") || input.includes("non-decision")) {
-        expected = "not-verified";
+        expected = "inconclusive";
       }
       assert.equal(outcome.outcome, expected);
     };
@@ -358,7 +367,7 @@ test("new direct verdict bypasses and status-only controls cannot enter the sour
     const withRead = () => {
       const seen = new Observation("fixture");
       seen.expect(false, "ok", "bad");
-      if (missing) throw new MissingFamilyInput("named input");
+      if (missing) throw stop.input("named", "named input");
       const grant = grantOf(family, []);
       return seen.outcome();
     };
@@ -432,7 +441,7 @@ test("resource decoder never credits a purported control outside its protocol de
         "resource control",
         true
       ),
-      { decision: "non-decision", missingInput: "resource control" }
+      { decision: "non-decision", undecided: "resource control" }
     );
     assert.equal(matched, false);
   }
@@ -442,14 +451,14 @@ test("resource decoder never credits a purported control outside its protocol de
     resourceDecision(unsupported, () => false, "resource refusal"),
     {
       decision: "missing",
-      missingInput: "resource refusal",
+      undecided: "resource refusal",
     }
   );
   assert.deepEqual(
     resourceDecision({ status: 403, json: undefined }, () => true, "resource refusal", true),
     {
       decision: "missing",
-      missingInput: "resource refusal",
+      undecided: "resource refusal",
     }
   );
   assert.deepEqual(

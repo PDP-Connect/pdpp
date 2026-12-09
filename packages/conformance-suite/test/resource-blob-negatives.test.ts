@@ -10,6 +10,7 @@ import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
 import { resourceFront } from "./fixtures/resource-front.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const BLOB_TEXT = "PDPP resource blob\n";
 const BLOB_PATH = /\/blobs\//u;
@@ -92,7 +93,7 @@ test("RS-18a is not verified when the fixture holds no known bytes to compare", 
       fixture: { ...peer.fixture, blobs: peer.fixture.blobs.map(({ bytes: _bytes, ...rest }) => rest) },
     };
     const result = await collapsedFamilyCase(byId("RS-18a"), { families: { resources: blind } });
-    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
   } finally {
     await peer.close();
   }
@@ -153,7 +154,7 @@ for (const [surface, path] of [["stream metadata", STREAM_PATH]] as const) {
 
 for (const [label, status, body, expected] of [
   ["status-only refusal", 401, null, "fail"],
-  ["transient control", 503, { error: { code: "unavailable" } }, "not-verified"],
+  ["transient control", 503, { error: { code: "unavailable" } }, "inconclusive"],
   ["wrong-shaped success", 200, { fallback: "not a blob" }, "fail"],
 ] as const) {
   test(`RS-18a reports ${expected} for a ${label}`, async () => {

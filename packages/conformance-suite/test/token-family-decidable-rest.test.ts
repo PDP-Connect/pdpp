@@ -14,6 +14,7 @@ import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
 import * as tokens from "../src/tests/token-family.ts";
 import { lacking } from "./fixtures/lacking.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const EXPIRY_CASE = "8.15-10/positive-client-context-includes-known-expiry";
 const LOCAL_INPUT = /local[- ]equivalent/iu;
@@ -93,7 +94,7 @@ test("a present or unsourced absent optional path, and unobserved core issuance,
         []
       )
     );
-    assert.equal(run.outcome, "not-verified", path);
+    assert.equal(legacyOutcomeName(run.outcome), "not-verified", path);
   }
 });
 
@@ -119,7 +120,7 @@ test("co-location evidence never excuses the local-equivalent duties and names t
     const result = await runCase(separatedCase(caseId), makeContext(target, []));
     // Core 2006 and 2008 admit a local equivalent in a co-located deployment, so topology alone is neither a pass nor
     // an exemption. A case that does not cite the expressly separated condition is Not verified, naming that input.
-    assert.equal(result.outcome, "not-verified", record);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", record);
     const judgment = resultAtRecord(result, record);
     assert.equal(judgment.outcome, "not-run", record);
     assert.match(lacking(judgment), LOCAL_INPUT);
@@ -128,7 +129,7 @@ test("co-location evidence never excuses the local-equivalent duties and names t
 
 test("a bare topology flag tells the operator exactly where the declaration belongs", async () => {
   const result = await runCase(separatedCase(EXPIRY_CASE), makeContext(new SelfTestAdapter(), []));
-  assert.equal(result.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   assert.match(result.detail ?? "", TOPOLOGY_INPUT);
 });
 
@@ -172,7 +173,7 @@ test("an already captured non-decision cannot decide the expiry requirement", as
     });
     // biome-ignore lint/performance/noAwaitInLoops: no exchange is sent; each synthetic status is classified alone.
     const result = await runCase(probe, makeContext(target, []));
-    assert.equal(result.outcome, "not-verified", String(status));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", String(status));
   }
 });
 
@@ -205,7 +206,7 @@ test("the existing historical query's observed records are planned separately fr
   const clean = classify(observed, denied, noChange);
   assert.equal(clean.byRecord["7.21-6"].outcome, "pass");
   assert.equal(clean.byRecord["7-1714-3"].outcome, "pass");
-  assert.equal(clean.byRecord["AS-39"].outcome, "not-verified");
+  assert.equal(legacyOutcomeName(clean.byRecord["AS-39"].outcome), "not-verified");
   const changed = {
     outcome: "fail",
     detail: "A synthetic captured state read contradicted refusal.",

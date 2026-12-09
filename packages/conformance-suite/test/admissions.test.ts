@@ -19,9 +19,11 @@ import {
   subjectSha256,
 } from "../src/report/attestation.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
+import { reason as typedReason } from "../src/report/verdict.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { declarationFor } from "../src/requirements/declared-outcomes.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { legacyCounts, legacyRecord } from "./legacy-record-kit.ts";
 
 const UNKNOWN_OPTION = /Unknown option/u;
 
@@ -308,7 +310,7 @@ test("every necessary planned observation must be unique, decided, and correctly
         evidence: [{ source: "fixture", observation: "Wrong result" }],
       },
     ],
-    [{ ...row, outcome: "not-verified", missingInput: "missing fixture control" }],
+    [{ ...row, outcome: "not-run", reason: typedReason.fixture("missing-fixture-control", "missing fixture control") }],
     [
       {
         ...row,
@@ -501,7 +503,7 @@ test("unsigned intake, altered signed facts and forged aggregate values cannot a
     false
   );
   for (const variant of [
-    { ...report, counts: { ...report.counts, pass: report.counts.pass + 1 } },
+    { ...report, counts: { ...report.counts, pass: legacyCounts(report).pass + 1 } },
     { ...report, exitCode: 2 as const },
   ]) {
     const decision = fixtureAdmissions(variant, intake, { plan });
@@ -570,7 +572,10 @@ test("level by report kind: one observed failure blocks Registered and is cited"
 
 test("level by report kind: another party's duty neither blocks Registered nor counts as a pass, and is listed", () => {
   const withOwn = otherPartyPacket(true);
-  assert.equal(withOwn.report.records.find(({ record }) => record.id === HOLDER_RECORD.id)?.outcome, "other-party");
+  assert.equal(
+    legacyRecord(withOwn.report.records.find(({ record }) => record.id === HOLDER_RECORD.id)).outcome,
+    "other-party"
+  );
   const decision = fixtureAdmissions(withOwn.report, intake, { plan: withOwn.plan });
   assert.equal(decision.roles[0]?.registered.eligible, true);
   assert.deepEqual(decision.roles[0]?.otherPartyRecords, [HOLDER_RECORD.id]);
@@ -640,15 +645,15 @@ const declaredPacket = (
 };
 const unresolvedConditional = {
   caseId: "conditional",
-  outcome: "not-verified" as const,
-  missingInput: "An input only the app holds",
-  cause: "target" as const,
+  outcome: "not-run" as const,
+  reason: typedReason.fixture("app-input", "An input only the app holds"),
 };
 
 test("a declared Not applicable that cites the record's Core condition completes it for Registered", () => {
   const packet = declaredPacket(inapplicableDeclaration(), [unresolvedConditional]);
   const row = packet.report.records.find(({ record }) => record.id === CONDITIONAL_RECORD.id);
-  assert.equal(row?.basis, "declared-inapplicable");
+  assert.equal(row?.state, "not-applicable");
+  assert.ok(row?.state === "not-applicable" && "shownBy" in row.basis && row.basis.shownBy === "declaration");
   const decision = fixtureAdmissions(packet.report, intake, { plan: packet.plan });
   assert.equal(decision.roles[0]?.registered.eligible, true);
   assert.equal(decision.roles[0]?.verified.eligible, false);

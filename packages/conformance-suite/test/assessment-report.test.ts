@@ -6,6 +6,8 @@ import { test } from "node:test";
 import type { AssertionPlanItem, AssertionResult } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import type { CoreCondition } from "../src/requirements/catalog.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyRecord } from "./legacy-record-kit.ts";
 
 test("an unconditional Core duty cannot be assessed as not applicable", () => {
   const item: AssertionPlanItem = {
@@ -31,8 +33,8 @@ test("an unconditional Core duty cannot be assessed as not applicable", () => {
     plan: [item],
     results: [result],
   });
-  assert.equal(report.records[0]?.outcome, "not-verified");
-  assert.ok(report.records[0]?.missingInputs.some((input) => input.includes(item.caseId)));
+  assert.equal(legacyOutcomeName(legacyRecord(report.records[0]).outcome), "not-verified");
+  assert.ok(legacyRecord(report.records[0]).missingInputs.some((input) => input.includes(item.caseId)));
 });
 
 const NAMES_EVIDENCE = /evidence/iu;
@@ -66,13 +68,13 @@ test("not-applicable needs a sourced, nonblank observation; blank evidence leave
     [{ source: "metadata", observation: "   " }],
   ]) {
     const [record] = assessConditional(notApplicableWith(evidence)).records;
-    assert.equal(record?.outcome, "not-verified", JSON.stringify(evidence));
-    assert.match(record?.missingInputs.join(" ") ?? "", NAMES_EVIDENCE);
+    assert.equal(legacyOutcomeName(legacyRecord(record).outcome), "not-verified", JSON.stringify(evidence));
+    assert.match(legacyRecord(record).missingInputs.join(" ") ?? "", NAMES_EVIDENCE);
   }
   const accepted = assessConditional(
     notApplicableWith([{ source: "metadata", observation: "No pushed_authorization_request_endpoint is advertised." }])
   );
-  assert.equal(accepted.records.at(0)?.outcome, "not-applicable");
+  assert.equal(legacyRecord(accepted.records.at(0)).outcome, "not-applicable");
 });
 
 const ordinary: AssertionPlanItem = {
@@ -105,20 +107,20 @@ test("a blank pass stays unverified and detail-backed failure stays visible", ()
     for (const evidence of blank) {
       const report = assessOrdinary(judged(outcome, evidence));
       const [record] = report.records;
-      assert.equal(record?.outcome, outcome === "pass" ? "not-verified" : "fail");
+      assert.equal(legacyRecord(record).outcome, outcome === "pass" ? "not-verified" : "fail");
       if (outcome === "pass") {
-        assert.match(record?.missingInputs.join(" ") ?? "", NAMES_EVIDENCE);
+        assert.match(legacyRecord(record).missingInputs.join(" ") ?? "", NAMES_EVIDENCE);
       }
 
       assert.notEqual(report.exitCode, 0);
     }
   }
   const sourced: Evidence = [{ source: "response", observation: "Status 400." }];
-  assert.equal(assessOrdinary(judged("pass", sourced)).records.at(0)?.outcome, "pass");
-  assert.equal(assessOrdinary(judged("fail", sourced)).records.at(0)?.outcome, "fail");
+  assert.equal(legacyRecord(assessOrdinary(judged("pass", sourced)).records.at(0)).outcome, "pass");
+  assert.equal(legacyRecord(assessOrdinary(judged("fail", sourced)).records.at(0)).outcome, "fail");
   // One blank item beside a sourced one is still sourced evidence.
   const mixed: Evidence = [{ source: "", observation: " " }, ...sourced];
-  assert.equal(assessOrdinary(judged("fail", mixed)).records.at(0)?.outcome, "fail");
+  assert.equal(legacyRecord(assessOrdinary(judged("fail", mixed)).records.at(0)).outcome, "fail");
 });
 
 test("an empty-evidence pass is downgraded without hiding another case's observed failure", () => {
@@ -134,7 +136,10 @@ test("an empty-evidence pass is downgraded without hiding another case's observe
     plan: [ordinary, { ...ordinary, caseId: "AS-10/other" }],
     results: [emptyPass, observedFailure],
   });
-  assert.equal(report.required.find(({ caseId }) => caseId === ordinary.caseId)?.outcome, "not-verified");
+  assert.equal(
+    legacyOutcomeName(report.required.find(({ caseId }) => caseId === ordinary.caseId)?.outcome),
+    "not-verified"
+  );
   assert.equal(report.required.find(({ caseId }) => caseId === "AS-10/other")?.outcome, "fail");
 });
 
@@ -153,6 +158,9 @@ test("detail-backed failures survive while malformed signed and conditional asse
     ],
   });
   assert.equal(report.required.find(({ caseId }) => caseId === ordinary.caseId)?.outcome, "fail");
-  assert.equal(report.required.find(({ caseId }) => caseId === signed.caseId)?.outcome, "not-verified");
+  assert.equal(
+    legacyOutcomeName(report.required.find(({ caseId }) => caseId === signed.caseId)?.outcome),
+    "not-verified"
+  );
   assert.equal(report.exitCode, 1);
 });

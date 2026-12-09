@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RepresentativeRefusalTrace } from "../src/harness/representative-approval.ts";
-import { legacyOutcomeName } from "../src/harness/runner.ts";
 import { evaluateRefusal } from "../src/tests/representative-approval.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const trace = (change: Partial<RepresentativeRefusalTrace>): RepresentativeRefusalTrace => ({
   authenticated: true,

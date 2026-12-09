@@ -10,9 +10,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
-import type { AssertionResult } from "../src/report/result.ts";
+import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const CASE_ID = "8.L1995a/token-family-introspection-response-members";
 const CLIENT_CHANNEL_INPUT = /introspection answer to the client's own credential/u;
@@ -23,7 +23,7 @@ type Channels = Pick<TokenLifecycleFamily, "introspect" | "introspectAsClient">;
 async function as18b(
   channels: (family: TokenLifecycleFamily) => Partial<Channels>,
   record = "AS-18b"
-): Promise<AssertionResult> {
+): Promise<LegacyAssertionResult> {
   const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId === CASE_ID);
   assert.ok(testCase);
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
@@ -32,7 +32,7 @@ async function as18b(
   try {
     const { introspectAsClient: _clientChannel, ...base } = peer.tokenLifecycle;
     const family: TokenLifecycleFamily = { ...base, ...channels(peer.tokenLifecycle) };
-    const results = await runFamilyAssertions(testCase, { families: { tokens: family } });
+    const results = await runLegacyFamilyAssertions(testCase, { families: { tokens: family } });
     const result = results.find(({ caseId }) => caseId === `${CASE_ID}@${record}`);
     assert.ok(result, JSON.stringify(results));
     return result;

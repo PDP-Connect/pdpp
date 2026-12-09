@@ -14,14 +14,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import Ajv2020 from "ajv/dist/2020.js";
 import type { AttestedStatement } from "../src/report/attestation.ts";
 import { statementPayload, subjectSha256 } from "../src/report/attestation.ts";
 import type { AssessmentReport } from "../src/report/result.ts";
 import type { SubjectPins } from "../src/report/subject.ts";
 import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
 import startStandIn from "./fixtures/run-report-target.ts";
+import { legacyCounts, legacyRecord } from "./legacy-record-kit.ts";
 
-const NOT_VERIFIED = /Not verified/u;
+const NOT_VERIFIED = /\b\d+ not run\b/u;
 const NO_ASSESSMENT = /one-case run has no assessment/u;
 const TRUST_ROOT_FLAG = /--trust-root/u;
 const DIGEST = /^sha256:[a-f0-9]{64}$/u;
@@ -69,10 +71,18 @@ describe("a normal run writes the four-outcome assessment next to the legacy rep
     const expected = await direct();
     const written = read<AssessmentReport>(json);
     assert.deepEqual(written.counts, expected.counts);
+    assert.equal((written as { assessmentVersion?: string }).assessmentVersion, "3");
+    const validate = new Ajv2020({ allErrors: true, strict: true }).compile(
+      JSON.parse(readFileSync(new URL("../schema/assessment-3.schema.json", import.meta.url), "utf8"))
+    );
+    assert.equal(validate(written), true, JSON.stringify(validate.errors?.slice(0, 3)));
     assert.match(written.subject.id, DIGEST);
     assert.equal(written.exitCode, 2);
     assert.equal(run.status, 2, run.stderr);
-    assert.ok(written.counts.pass > 0 && written.counts.notVerified.suite + written.counts.notVerified.target > 0);
+    assert.ok(
+      legacyCounts(written).pass > 0 &&
+        legacyCounts(written).notVerified.suite + legacyCounts(written).notVerified.target > 0
+    );
     assert.equal(read<{ summary: unknown }>(legacy).summary !== undefined, true, "legacy report is still written");
     assert.match(readFileSync(md, "utf8"), NOT_VERIFIED);
     assert.match(run.stdout, NOT_VERIFIED, "the run prints the assessment");
@@ -84,7 +94,7 @@ describe("a normal run writes the four-outcome assessment next to the legacy rep
     const expected = await direct("AS-8");
     const written = read<AssessmentReport>(json);
     assert.deepEqual(written.counts, expected.counts);
-    assert.ok(written.counts.fail > 0);
+    assert.ok(legacyCounts(written).fail > 0);
     assert.equal(written.exitCode, 1);
     assert.equal(run.status, 1, run.stderr);
   });
@@ -133,7 +143,7 @@ describe("signed statements through the CLI entry point", () => {
   it("closes its slot when valid; unsigned, revoked, wrong-subject and stale ones are refused with reasons", async () => {
     const plain = await direct();
     const slots = plain.records.filter(
-      ({ record, outcome }) => record.evidenceMethod === "signed-statement" && outcome === "not-verified"
+      (row) => row.record.evidenceMethod === "signed-statement" && legacyRecord(row).outcome === "not-verified"
     );
     assert.ok(slots.length >= 5, "the stand-in leaves several statement slots open");
     const ids = slots.map(({ record }) => record.id);
@@ -181,7 +191,7 @@ describe("signed statements through the CLI entry point", () => {
       written.slots?.map(({ requirementId }) => requirementId),
       [good]
     );
-    assert.equal(written.counts.attested, 1);
+    assert.equal(written.slots?.length ?? 0, 1);
     assert.equal(written.exitCode, 2, "a statement never changes the exit code");
     const reasons = (written.refused ?? []).flatMap(({ refusals }) => refusals.map(({ reason }) => reason)).sort();
     assert.deepEqual(reasons, ["revoked", "stale", "unsigned", "wrong-subject"]);

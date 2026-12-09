@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
-import { PreconditionFailed } from "../src/harness/adapter.ts";
+import { stop } from "../src/harness/case-stop.ts";
 import type { ClientDefect, ClientUnderTest, CoreClientFixture } from "../src/harness/client-adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
@@ -352,7 +352,7 @@ it("CL-32 passes a client that retries its seeded read with PDPP-Version 0.1 on 
 });
 
 describe("a client with no sync session is judged on the pagination it can run", () => {
-  const WITHOUT_SYNC = new PreconditionFailed("A Stream Sync client: this client forwards its caller's cursor.");
+  const WITHOUT_SYNC = stop.control("syncOnce", "A Stream Sync client: this client forwards its caller's cursor.");
   const noSync = (client: ClientUnderTest): ClientUnderTest => ({
     ...client,
     syncAgain: () => Promise.reject(WITHOUT_SYNC),

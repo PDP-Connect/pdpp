@@ -19,6 +19,8 @@ import { HOSTED_CLIENT_PROTOCOL_CASES } from "../src/tests/hosted-client-protoco
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
 import { behind, json, parsed, rowsOf } from "./fixtures/resource-front.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyRecord, selectedRow } from "./legacy-record-kit.ts";
 
 const byRecord = (results: readonly AssertionResult[]) =>
   Object.fromEntries(results.map((result) => [result.caseId.split("@").at(-1) ?? result.caseId, result]));
@@ -81,7 +83,7 @@ for (const [name, { caseId, records, hit }] of Object.entries(CASES)) {
       edit: (exchange, answer) => (hit(exchange) ? expired(answer) : answer),
     });
     for (const id of records) {
-      assert.equal(outcome(results[id]), "not-verified", `${id}: ${detail(results[id])}`);
+      assert.equal(legacyOutcomeName(outcome(results[id])), "not-verified", `${id}: ${detail(results[id])}`);
     }
   });
 
@@ -131,7 +133,7 @@ test("a 410 cursor_expired continuation leaves 8.12-17 Not verified with the oth
       continues(exchange) && exchange.url.searchParams.has("changes_since") ? expired(answer) : answer,
   });
   for (const id of ["8.12-17", "8.L2255e", "RS-21b"]) {
-    assert.equal(outcome(results[id]), "not-verified", `${id}: ${detail(results[id])}`);
+    assert.equal(legacyOutcomeName(outcome(results[id])), "not-verified", `${id}: ${detail(results[id])}`);
   }
 });
 
@@ -181,8 +183,8 @@ test("RS-22c: a valid record the server withholds fails RS-22a, and leaves the e
     };
   });
   assert.equal(outcome(results["RS-22a"]), "fail", detail(results["RS-22a"]));
-  assert.equal(outcome(results["RS-22c"]), "not-verified", detail(results["RS-22c"]));
-  assert.equal(outcome(results["RS-22b"]), "not-verified", detail(results["RS-22b"]));
+  assert.equal(legacyOutcomeName(outcome(results["RS-22c"])), "not-verified", detail(results["RS-22c"]));
+  assert.equal(legacyOutcomeName(outcome(results["RS-22b"])), "not-verified", detail(results["RS-22b"]));
 });
 
 // ------------------------------------------------------------ S12-extensions-3 on the suite's model of Account ---
@@ -239,11 +241,12 @@ test("S12-extensions-3: in that mode the record is conditional on the deployed A
   // The stand-in's resource-metadata half needs an isolated application, so the record is never a pass here; what the
   // model changes is its basis: the suite's model of Account stands in for the deployed one.
   const direct = await recordUnder(undefined);
-  assert.notEqual(direct?.outcome, "pass", JSON.stringify(direct));
-  assert.equal(direct?.basis, "cases", JSON.stringify(direct));
+  assert.notEqual(legacyRecord(direct).outcome, "pass", JSON.stringify(direct));
+  assert.equal(direct?.state, "selected", JSON.stringify(direct));
+  assert.equal(selectedRow(direct).accountModel, undefined, JSON.stringify(direct));
   const modelled = await recordUnder(MODEL);
-  assert.notEqual(modelled?.outcome, "pass", JSON.stringify(modelled));
-  assert.equal(modelled?.basis, "account-model", JSON.stringify(modelled));
+  assert.notEqual(legacyRecord(modelled).outcome, "pass", JSON.stringify(modelled));
+  assert.ok(selectedRow(modelled).accountModel, JSON.stringify(modelled));
 });
 
 // -------------------------------------------------------------------------------------------------- 7.18-13b ---

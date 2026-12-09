@@ -14,6 +14,7 @@ import { clauseById } from "../src/requirements/matrix.ts";
 import { CORE_RECORDS, requirementRecord } from "../src/requirements/records/index.ts";
 import { normalizeSpecText } from "../src/requirements/spec-scan.ts";
 import { PROFILE_EVIDENCE_CASE } from "../src/tests/resource-family-evidence-profile.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const CORE = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8").split("\n");
 const REPLY_EQUALITY_NOTE = /reply-equality duty, RS-32a, not the lookup-order duty, RS-32b/u;
@@ -116,20 +117,20 @@ test("no item and an empty independent inventory establish the Core 466 conditio
 
 test("no item and no independent inventory leave 4.7-29a Not verified, never a pass or an excuse", async (t) => {
   const result = await read(fixture(t));
-  assert.equal(issue(result, "4.7-29a").outcome, "not-verified");
+  assert.equal(legacyOutcomeName(issue(result, "4.7-29a").outcome), "not-verified");
 });
 
 test("an unexplained fixture item is unresolved without its profile, not absent or sampled", async (t) => {
   const result = await read(fixture(t, { unknownItem: true }));
-  assert.equal(issue(result, "4.7-29a").outcome, "not-verified");
-  assert.equal(issue(result, "RS-28c").outcome, "not-verified");
+  assert.equal(legacyOutcomeName(issue(result, "4.7-29a").outcome), "not-verified");
+  assert.equal(legacyOutcomeName(issue(result, "RS-28c").outcome), "not-verified");
 });
 
 test("with no delivered item only the tombstone sample passes; the ordinary read gives no credit", async (t) => {
   const result = await read(fixture(t));
   const ordinary = issue(result, "RS-28c");
   const tombstone = issue(result, "RS-28d");
-  assert.equal(ordinary.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(ordinary.outcome), "not-verified");
   assert.ok(tombstone.outcome === "pass");
   assert.ok(tombstone.testedOn?.[0].assertion.includes("evidence-only change eligibility was not exercised"));
 });

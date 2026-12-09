@@ -10,6 +10,7 @@ import type { FamilyCase } from "../src/harness/runner.ts";
 import { familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import { legacyAssertion } from "./legacy-outcome-kit.ts";
 import {
   CONFIDENTIAL,
   expectedCleanOutcome,
@@ -43,7 +44,9 @@ async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) 
 }
 
 test("each token and lifecycle case passes on the clean stand-in without PAR", async () => {
-  const results = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase)))).flat();
+  const results = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase))))
+    .flat()
+    .map(legacyAssertion);
   for (const result of results) {
     assert.equal(result.outcome, expectedCleanOutcome(result.caseId), JSON.stringify(result));
   }
@@ -62,7 +65,7 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
       expectedFailingCaseIds(fault, TOKEN_LIFECYCLE_CASES),
       JSON.stringify(results)
     );
-    for (const result of results) {
+    for (const result of results.map(legacyAssertion)) {
       assert.ok(isAllowedFaultOutcome(result, fault), JSON.stringify(result));
     }
   });

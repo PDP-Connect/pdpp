@@ -8,6 +8,7 @@ import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { registeredFamilyCases } from "../src/tests/family-registry.ts";
 import { APPEND_ONLY_CONFLICT_CASE } from "../src/tests/resource-family-append-only-conflict.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const exchange = (method: string, status: number) => ({
   request: { method, url: "https://fixture.invalid/observed", headers: {} },
@@ -59,8 +60,8 @@ test("append-only conflict judges producer and owner separately, with shape-only
     assert.doesNotMatch(JSON.stringify(result), FIXTURE_VALUES);
   }
   const missing = await outcomes({} as ResourcesFamily);
-  assert.equal(missing["4.2-2a"]?.outcome, "not-verified");
-  assert.equal(missing["4.2-2b"]?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(missing["4.2-2a"]?.outcome), "not-verified");
+  assert.equal(legacyOutcomeName(missing["4.2-2b"]?.outcome), "not-verified");
   const noOwner = await outcomes({
     observeAppendOnlyConflict: async () => ({
       producerReportedConflict: false,
@@ -70,7 +71,7 @@ test("append-only conflict judges producer and owner separately, with shape-only
     }),
   } as ResourcesFamily);
   assert.equal(noOwner["4.2-2a"]?.outcome, "fail");
-  assert.equal(noOwner["4.2-2b"]?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(noOwner["4.2-2b"]?.outcome), "not-verified");
 });
 
 test("an assessed collection runtime receives two independently attributed plan entries", () => {
@@ -99,6 +100,6 @@ test("append-only attestation booleans cannot decide producer or owner evidence"
   const noCaptures = await outcomes({
     observeAppendOnlyConflict: async () => ({ producerReportedConflict: true, ownerBefore: false, ownerAfter: true }),
   } as ResourcesFamily);
-  assert.equal(noCaptures["4.2-2a"]?.outcome, "not-verified");
-  assert.equal(noCaptures["4.2-2b"]?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(noCaptures["4.2-2a"]?.outcome), "not-verified");
+  assert.equal(legacyOutcomeName(noCaptures["4.2-2b"]?.outcome), "not-verified");
 });

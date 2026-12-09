@@ -10,6 +10,7 @@ import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
 import { makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
 import { GRANT_LIFECYCLE_CASES } from "../src/tests/grant-lifecycle.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const at = Date.parse("2026-12-01T00:00:00Z");
 const object = (value: unknown): Record<string, unknown> =>
@@ -58,7 +59,7 @@ test("a malformed same-grant detail does not become a token binding failure", as
     "AS-9",
     introspection((raw) => ({ ...raw, authorization_details: [{ type: core, grant: {} }] }))
   );
-  assert.equal(result["AS-9"]?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result["AS-9"]?.outcome), "not-verified");
 });
 
 test("a positively wrong grant binding still fails AS-9", async () => {
@@ -135,8 +136,8 @@ test("a finite initial expiry survives a missing refresh proof, but renewal is n
   const result = await verdicts("AS-35");
   assert.equal(result["AS-35"]?.outcome, "pass");
   assert.equal(result["7-1484-4"]?.outcome, "pass");
-  assert.equal(result["AS-35b"]?.outcome, "not-verified");
-  assert.equal(result["7-1484-4b"]?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result["AS-35b"]?.outcome), "not-verified");
+  assert.equal(legacyOutcomeName(result["7-1484-4b"]?.outcome), "not-verified");
 });
 
 test("a deployed adapter cannot pass an exchange assertion based on a bare in-process refusal", async () => {
@@ -157,5 +158,5 @@ test("a deployed adapter cannot pass an exchange assertion based on a bare in-pr
     semantics: "mutable_state",
   };
   const result = await runCase(probe, makeContext(adapter, [stream]));
-  assert.equal(result.outcome, "not-verified", result.detail ?? result.outcome);
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? result.outcome);
 });

@@ -11,6 +11,7 @@ import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 import type { Reply } from "./fixtures/query-surface-loopback.ts";
 import { drive, R1, stream } from "./fixtures/query-surface-loopback.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const VERSION_CASE = "RS-11a/version-selection-and-rejection";
 const ERRORS_CASE = "RS-6/structured-errors";
@@ -67,7 +68,7 @@ test("an ungranted request answered by the version validator does not decide con
     const results = await observe(VERSION_CASE, (request, answer, related) =>
       new URL(request.url).pathname.endsWith(`/streams/${related}`) ? reply(code) : answer
     );
-    assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.17-12"))?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@8.17-12"))?.outcome), "not-verified");
   }
 });
 

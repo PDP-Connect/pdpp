@@ -12,6 +12,7 @@ import { describe, it } from "node:test";
 
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { ownerOf, reason } from "../src/report/verdict.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
 import { LEGACY_RECORD_CASES } from "../src/tests/case-judgements.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
@@ -36,8 +37,8 @@ describe("target inputs", () => {
           testCase.requirements.some(({ id }) => id === recordId),
           `${caseId} does not cite ${recordId}`
         );
-        assert.equal(testCase.unjudged?.[recordId], input, `${caseId} must keep ${recordId} unjudged`);
-        assert.equal(testCase.targetInputs?.[recordId], input);
+        assert.equal(testCase.unjudged?.[recordId], input.text, `${caseId} must keep ${recordId} unjudged`);
+        assert.equal(testCase.recordNeeds?.[recordId], input);
       }
     }
   });
@@ -51,14 +52,14 @@ describe("target inputs", () => {
       verdict: "every-record",
       run: async () => ({ outcome: "pass", observed: "x" }) as never,
       unjudged: { [target]: "needs a fixture", [suite]: "not yet observed" },
-      targetInputs: { [target]: "needs a fixture" },
+      recordNeeds: { [target]: reason.fixture("synthetic-fixture", "needs a fixture") },
     };
     const results = await runFamilyAssertions(testCase, { families: { authorization: {} } } as never);
     const cause = (id: string) => {
       const result = results.find(({ caseId }) => caseId.endsWith(id));
-      return result?.outcome === "not-verified" ? result.cause : undefined;
+      return result && "reason" in result ? ownerOf(result.reason.code) : undefined;
     };
-    assert.equal(cause(target), "target");
+    assert.equal(cause(target), "developer");
     assert.equal(cause(suite), "suite");
   });
 
@@ -80,11 +81,12 @@ describe("target inputs", () => {
       "8.L2006a",
       "AS-18a",
     ];
-    const inputs = new Map(
-      [...Object.values(TARGET_INPUTS), ...Object.values(SUITE_INPUT_GAPS)].flatMap((entries) =>
-        Object.entries(entries)
-      )
-    );
+    const inputs = new Map([
+      ...Object.values(TARGET_INPUTS).flatMap((entries) =>
+        Object.entries(entries).map(([id, need]) => [id, need.text] as const)
+      ),
+      ...Object.values(SUITE_INPUT_GAPS).flatMap((entries) => Object.entries(entries)),
+    ]);
     for (const id of observed) {
       assert.match(inputs.get(id) ?? "", NAMES_MEMBER, id);
       assert.doesNotMatch(inputs.get(id) ?? "", CORE_2658, id);
@@ -95,7 +97,7 @@ describe("target inputs", () => {
     // No real target can supply an input the adapter has no way to accept, so the gap is the suite's.
     for (const [caseId, inputs] of Object.entries(TARGET_INPUTS)) {
       for (const [recordId, input] of Object.entries(inputs)) {
-        assert.doesNotMatch(input, NO_MEMBER, `${caseId} blames the target for ${recordId}`);
+        assert.doesNotMatch(input.text, NO_MEMBER, `${caseId} blames the target for ${recordId}`);
       }
     }
     for (const [caseId, gaps] of Object.entries(SUITE_INPUT_GAPS)) {
@@ -108,20 +110,26 @@ describe("target inputs", () => {
         );
         assert.match(gap, NO_MEMBER, recordId);
         assert.equal(testCase.unjudged?.[recordId], gap, `${caseId} must keep ${recordId} unjudged`);
-        assert.equal(testCase.targetInputs?.[recordId], undefined, `${caseId} blames the target for ${recordId}`);
+        assert.equal(testCase.recordNeeds?.[recordId], undefined, `${caseId} blames the target for ${recordId}`);
       }
     }
   });
 
   it("names the lifecycle upgrade seam and the case that reads it for the pre-upgrade records", () => {
-    const inputs = new Map(Object.values(TARGET_INPUTS).flatMap((entries) => Object.entries(entries)));
+    const inputs = new Map(
+      Object.values(TARGET_INPUTS).flatMap((entries) =>
+        Object.entries(entries).map(([id, need]) => [id, need.text] as const)
+      )
+    );
     for (const id of ["S10-token-security-20", "S10-token-security-21a", "S10-token-security-21b"]) {
       assert.match(inputs.get(id) ?? "", UPGRADE_SEAM, id);
     }
   });
 
   it("leaves no processing-profile input on a record the target cannot supply it for", () => {
-    const named = Object.values(TARGET_INPUTS).flatMap((entries) => Object.entries(entries));
+    const named = Object.values(TARGET_INPUTS).flatMap((entries) =>
+      Object.entries(entries).map(([id, need]) => [id, need.text] as const)
+    );
     for (const [id, text] of named) {
       assert.doesNotMatch(text, REGISTERED_PROFILE, `${id} asks the target for a profile none can register`);
     }

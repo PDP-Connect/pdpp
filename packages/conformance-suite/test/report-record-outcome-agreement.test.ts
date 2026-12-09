@@ -11,9 +11,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
-import type { AssertionResult, AssessmentReport } from "../src/report/result.ts";
+import type { AssertionResult, AssessmentReport, RecordResult } from "../src/report/result.ts";
+import { reason } from "../src/report/verdict.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { FIXTURE_AUDITED_REVISION, hostedClientFixtureDeclarations } from "./fixtures/hosted-client-target.ts";
+import { isUnclaimedRole, legacyCounts, legacyRecord } from "./legacy-record-kit.ts";
 
 const subject = { id: "hosted service", version: "0", limits: [] };
 const evidence = [{ source: "stand-in", observation: "observed" }] as const;
@@ -25,7 +27,8 @@ const UNRECOGNIZED_LABEL = /Unrecognized record label for 5\.R868-1/u;
 const MISSING_ROW = /5\.R868-1 is missing from the Markdown/u;
 const OPTIONAL_ROW = /^OPTIONAL · (?<role>[a-z-]+) · (?<id>\S+) · Core line \d+$/u;
 const SHARED_ROW = /^(?<id>\S+) · Core line \d+ · (?<label>[^·]+)$/u;
-const OUTCOME = /^(?:PASS|FAIL|ADVISORY|OTHER PARTY|NOT APPLICABLE|NOT VERIFIED|NOT TESTED|OPTIONAL)$/u;
+const OUTCOME =
+  /^(?:PASS|WARNING|FAIL|INCONCLUSIVE|NOT RUN|ERROR|OTHER PARTY|NOT APPLICABLE|NOT TESTED|OPTIONAL|UNCOVERED)$/u;
 const STATEMENT_LABELS = new Set([
   "Needs the implementer's signed statement",
   "Attested, not reviewed",
@@ -35,10 +38,30 @@ const CASE_ROW = /^CASE (?<seen>[A-Z -]+) \(record: (?<record>[A-Z -]+)\)$/u;
 const QUALIFIER = / \((?:service part|conditional on Account change|Account model)\)$/u;
 const TWO_CASES = [
   { caseId: "case-a", outcome: "pass", evidence },
-  { caseId: "case-b", outcome: "not-verified", missingInput: "An input only the app holds", cause: "target" },
+  {
+    caseId: "case-b",
+    outcome: "not-run",
+    reason: reason.fixture("input-only-app-holds", "An input only the app holds"),
+  },
 ] satisfies AssertionResult[];
 
 const words = (outcome: string) => outcome.replaceAll("-", " ").toUpperCase();
+
+const UNCOVERED_WORDS: Readonly<Record<string, string>> = { "no-duty": "not-tested", permission: "optional" };
+
+/** What the Markdown prints for a record: its verdict, or the reason it has none. */
+function printed(row: RecordResult): string {
+  switch (row.state) {
+    case "selected":
+      return row.verdict;
+    case "not-applicable":
+      return row.basis.code === "role:data-holder" ? "other-party" : "not-applicable";
+    case "uncovered":
+      return UNCOVERED_WORDS[row.why] ?? "uncovered";
+    default:
+      throw new Error("Unknown record state.");
+  }
+}
 
 /** Every row that declares a Core-line record is parsed, or fails with its line. */
 interface PrintedRow {
@@ -67,7 +90,7 @@ function printedRows(markdown: string): PrintedRow[] {
       assert.match(normalized(caseMatch.seen), OUTCOME, `Unrecognized case label for ${id}: ${label}`);
     }
     const stated = STATEMENT_LABELS.has(label)
-      ? "NOT VERIFIED"
+      ? "NOT RUN"
       : normalized(caseMatch?.record ?? label.replace(QUALIFIER, ""));
     assert.match(stated, OUTCOME, `Unrecognized record label for ${id}: ${label}`);
     rows.push({ id, label, stated, ...(optional?.role && { optionalRole: optional.role }) });
@@ -80,7 +103,7 @@ function assertEveryPrintedOutcomeIsTheJsonOutcome(
   markdown = renderAssessmentMarkdown(report)
 ) {
   const json = JSON.parse(JSON.stringify(report)) as AssessmentReport;
-  const outcomes = new Map(json.records.map((row) => [row.record.id, words(row.outcome)]));
+  const outcomes = new Map(json.records.map((row) => [row.record.id, words(printed(row))]));
   const roles = new Map(json.records.map(({ record }) => [record.id, record.role]));
   const rows = printedRows(markdown);
   assert.ok(rows.length > 0, "the Markdown prints rows");
@@ -95,8 +118,10 @@ function assertEveryPrintedOutcomeIsTheJsonOutcome(
     }
   }
   const shown = new Set(rows.map(({ id }) => id));
-  for (const { record, outcome } of json.records) {
-    if (outcome !== "optional") {
+  for (const row of json.records) {
+    const { record } = row;
+    // A record of a role the subject does not claim is counted, not listed.
+    if (printed(row) !== "optional" && !isUnclaimedRole(row)) {
       assert.ok(shown.has(record.id), `${record.id} is missing from the Markdown`);
     }
   }
@@ -119,8 +144,8 @@ test("a pass case under a record that is another party's is never printed as a P
     },
   });
   const report = assessPlan({ subject, plan, results: TWO_CASES });
-  assert.equal(report.records[0]?.outcome, "other-party");
-  assert.equal(report.counts.pass, 0);
+  assert.equal(legacyRecord(report.records[0]).outcome, "other-party");
+  assert.equal(legacyCounts(report).pass, 0);
   const markdown = renderAssessmentMarkdown(report);
   assert.ok(!markdown.split("\n").some((line) => line.startsWith("PASS")), "no row begins with PASS");
   assert.ok(!markdown.includes("PASS · 4.4-8"));
@@ -144,26 +169,24 @@ test("for every record of a full hosted-client report, the printed outcome is th
       case 3:
         return { caseId, outcome: "fail", detail: "The duty was broken.", evidence };
       case 5:
-        return { caseId, outcome: "not-verified", missingInput: "An input", cause: "target" };
+        return { caseId, outcome: "not-run", reason: reason.fixture("input-only-app-holds", "An input") };
       default:
         return { caseId, outcome: "pass", evidence };
     }
   });
   const report = assessPlan({ subject, plan, results });
-  const outcomes = new Set(report.records.map(({ outcome }) => outcome));
-  for (const wanted of ["pass", "fail", "other-party", "not-applicable", "not-verified"] as const) {
+  const outcomes = new Set(report.records.map(printed));
+  for (const wanted of ["pass", "fail", "other-party", "not-applicable", "not-run"] as const) {
     assert.ok(outcomes.has(wanted), `the fixture report holds a ${wanted} record`);
   }
   const { rows } = assertEveryPrintedOutcomeIsTheJsonOutcome(report);
   // Other-party duties stay apart: none prints a PASS row, and they are not counted as passes.
-  const apart = new Set(
-    report.records.filter(({ outcome }) => outcome === "other-party").map(({ record }) => record.id)
-  );
+  const apart = new Set(report.records.filter((row) => printed(row) === "other-party").map(({ record }) => record.id));
   assert.ok(apart.size > 0);
   for (const { id, label } of rows) {
     assert.ok(!(apart.has(id) && label.startsWith("PASS")), `${id} prints ${label}`);
   }
-  assert.equal(report.counts.otherParty, apart.size);
+  assert.equal(legacyCounts(report).otherParty, apart.size);
 });
 
 test("a stale hosted statement prints its passing case as a case result, not as the record's PASS", () => {
@@ -171,7 +194,12 @@ test("a stale hosted statement prints its passing case as a case result, not as 
   const plan = buildAssessmentPlan({ roles: ["client"], declarations: hostedClientFixtureDeclarations(revision) });
   const results: AssertionResult[] = plan.cases.map(({ caseId }) => ({ caseId, outcome: "pass", evidence }));
   const report = assessPlan({ subject, plan, results });
-  assert.ok(report.records.some(({ outcome, basis }) => outcome === "not-verified" && basis === "stale-declaration"));
+  assert.ok(
+    report.records.some(
+      (row) =>
+        row.state === "selected" && row.reasons.some(({ code }) => code.startsWith("input:implementation-statement"))
+    )
+  );
   assertEveryPrintedOutcomeIsTheJsonOutcome(report);
 });
 

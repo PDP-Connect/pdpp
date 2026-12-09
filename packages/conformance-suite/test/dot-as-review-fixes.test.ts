@@ -8,9 +8,9 @@ import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import type { TokenFamilyCapture, TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { legacyOutcomeName } from "../src/harness/runner.ts";
 import type { DisclosureFacet, DisclosureStatement } from "../src/harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../src/report/result.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 // Compile the actual case with its transport replaced, not a copy of its oracle.
 // The injected closures can only return local observations: no Request is built,

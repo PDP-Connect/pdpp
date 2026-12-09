@@ -22,7 +22,8 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { SeededStream } from "../src/harness/adapter.ts";
-import { CoreContractUnavailable, requestCoreBytes } from "../src/harness/http.ts";
+import { CaseStop } from "../src/harness/case-stop.ts";
+import { requestCoreBytes } from "../src/harness/http.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
@@ -193,10 +194,7 @@ describe("ordinary RS behavior must be observed under the locked Core HTTP contr
       if (confirmation === "selected") {
         assert.equal((await requestCoreBytes(adapter.baseUrl, context.path("/blobs/fixture"))).status, 200);
       } else {
-        await assert.rejects(
-          requestCoreBytes(adapter.baseUrl, context.path("/blobs/fixture")),
-          CoreContractUnavailable
-        );
+        await assert.rejects(requestCoreBytes(adapter.baseUrl, context.path("/blobs/fixture")), CaseStop);
       }
       const negotiation = await runCase(version, context);
       assert.equal(negotiation.outcome, "fail");

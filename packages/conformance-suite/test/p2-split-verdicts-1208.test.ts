@@ -14,7 +14,7 @@ import type {
   AuthorizationReviewTerms,
 } from "../src/harness/families/authorization.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
-import type { AssertionResult } from "../src/report/result.ts";
+import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
@@ -41,7 +41,7 @@ function reviewing(
 }
 
 /** Every record of the case with its outcome. */
-async function judged(caseId: string, family: AuthorizationFamily): Promise<Record<string, AssertionResult>> {
+async function judged(caseId: string, family: AuthorizationFamily): Promise<Record<string, LegacyAssertionResult>> {
   const testCase = AUTHORIZATION_CASES.find((candidate) => candidate.caseId === caseId);
   assert.ok(testCase, caseId);
   const results = await runLegacyFamilyAssertions(testCase, { families: { authorization: family } });
@@ -50,7 +50,7 @@ async function judged(caseId: string, family: AuthorizationFamily): Promise<Reco
 
 const byCode = (left: string, right: string) => left.localeCompare(right);
 const RETAINED_EVIDENCE = /retained consent evidence/u;
-const withOutcome = (found: Record<string, AssertionResult>, outcome: AssertionResult["outcome"]) =>
+const withOutcome = (found: Record<string, LegacyAssertionResult>, outcome: LegacyAssertionResult["outcome"]) =>
   Object.entries(found)
     .filter(([, result]) => result.outcome === outcome)
     .map(([id]) => id);

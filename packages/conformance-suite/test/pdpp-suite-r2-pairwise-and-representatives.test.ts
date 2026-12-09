@@ -12,6 +12,7 @@ import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 type Rewrite = (request: Request, response: Response) => Promise<Response> | Response;
 
@@ -45,7 +46,7 @@ async function outcome(id: string, family: AuthorizationFamily, recordId = id) {
   const results = await runFamilyAssertions(testCase, { families: { authorization: family } });
   const own = results.length === 1 ? results[0] : results.find(({ caseId }) => caseId.endsWith(`@${recordId}`));
   assert.ok(own, `${id} ${recordId}`);
-  return own.outcome;
+  return legacyOutcomeName(own.outcome);
 }
 
 const CLOSED_BY_CASE = ["7.4-2b", "7-1398-5", "7-1390-4", "7-1390-10"] as const;
@@ -70,8 +71,8 @@ test("the plan cites each group record in the pairwise case, or names it a state
 test("the honest stand-in passes the representative grantor records and leaves the others unverified", async () => {
   assert.equal(await outcome("AS-29a", standIn(), "7-1390-4"), "pass");
   assert.equal(await outcome("AS-29a", standIn(), "7-1390-10"), "pass");
-  assert.equal(await outcome("AS-29a", standIn(), "7.4-2b"), "not-verified");
-  assert.equal(await outcome("AS-29a", standIn(), "7-1398-5"), "not-verified");
+  assert.equal(legacyOutcomeName(await outcome("AS-29a", standIn(), "7.4-2b")), "not-verified");
+  assert.equal(legacyOutcomeName(await outcome("AS-29a", standIn(), "7-1398-5")), "not-verified");
 });
 
 test("7.4-2b: a client whose subject.id changes between its two grants fails the record", async () => {

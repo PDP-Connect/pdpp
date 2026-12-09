@@ -10,6 +10,7 @@ import type { ApplicabilityDeclarations } from "../src/requirements/applicabilit
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { object, rows } from "../src/tests/resource-family-kit.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 async function result(family: ResourcesFamily, id: string, applicability?: ApplicabilityDeclarations) {
   const probe = FAMILY_CASES.resources?.find(({ requirements }) =>
@@ -58,8 +59,8 @@ test("one empty evidence response does not decide an item duty or establish abse
   const peer = await startResourceStandIn();
   try {
     const { openEvidenceProfile: _open, ...family } = peer;
-    assert.equal((await result(family, "4.7-28.1")).outcome, "not-verified");
-    assert.equal((await result(family, "4.7-8a")).outcome, "not-verified");
+    assert.equal(legacyOutcomeName((await result(family, "4.7-28.1")).outcome), "not-verified");
+    assert.equal(legacyOutcomeName((await result(family, "4.7-8a")).outcome), "not-verified");
   } finally {
     await peer.close();
   }
@@ -85,7 +86,7 @@ test("only independently evidenced co-location removes the specific separated du
     };
     for (const id of ["8.L2006b", "8.L2006c", "RS-3a", "RS-24a"]) {
       // biome-ignore lint/performance/noAwaitInLoops: assertions share one disposable peer.
-      assert.equal((await result(family, id)).outcome, "not-verified", id);
+      assert.equal(legacyOutcomeName((await result(family, id)).outcome), "not-verified", id);
       const evidenced = await result(family, id, applicability);
       assert.equal(evidenced.outcome, "not-applicable", id);
       assert.ok(JSON.stringify(evidenced).includes("fixture role manifest"), id);

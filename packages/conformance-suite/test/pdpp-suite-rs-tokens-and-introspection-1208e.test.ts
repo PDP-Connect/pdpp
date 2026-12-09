@@ -4,16 +4,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import type { SeparatedResourceFault } from "../src/harness/standins/resources-separated.ts";
+import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
-import type { AssertionResult } from "../src/report/result.ts";
 import type { ApplicabilityDeclarations } from "../src/requirements/applicability.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { AUTHENTICATED_SCOPE_CASES } from "../src/tests/resource-family-authenticated-scope.ts";
 import { SEPARATED_RESOURCE_CASES } from "../src/tests/resource-family-separated.ts";
 import { bearer, behind, json, parsed, rowsOf } from "./fixtures/resource-front.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const ID = "8.L2014c";
 const CASE = "8.L2014c/owner-list-follows-remaining-bindings";
@@ -64,7 +64,7 @@ for (const fault of [false, true]) {
         },
       }),
       async (family) => {
-        const [result] = await runFamilyAssertions(probe, { families: { resources: family } });
+        const [result] = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
         assert.equal(result?.outcome, fault ? "fail" : "pass", JSON.stringify(result));
         assert.equal(changed, fault ? 1 : 0);
         if (result?.outcome === "pass") {
@@ -73,7 +73,7 @@ for (const fault of [false, true]) {
           assert.match(evidence, HTTP_REPLY);
           assert.ok(!evidence.includes(family.fixture.cast.records.shared));
         }
-        const [other] = await runFamilyAssertions(sibling, { families: { resources: family } });
+        const [other] = await runLegacyFamilyAssertions(sibling, { families: { resources: family } });
         assert.equal(other?.outcome, "pass", JSON.stringify(other));
       }
     );
@@ -98,12 +98,12 @@ async function runSeparated(
   cases = SEPARATED_RESOURCE_CASES,
   applicability?: ApplicabilityDeclarations
 ) {
-  const decisions: AssertionResult[] = [];
+  const decisions: LegacyAssertionResult[] = [];
   for (const probe of cases) {
     assert.ok(FAMILY_CASES.resources?.includes(probe));
     const adapter = { families: { resources: family }, ...(applicability && { applicability }) };
     // biome-ignore lint/performance/noAwaitInLoops: each case owns the clock and captures in turn.
-    decisions.push(...(await runFamilyAssertions(probe, adapter)));
+    decisions.push(...(await runLegacyFamilyAssertions(probe, adapter)));
   }
   return decisions;
 }
@@ -173,7 +173,7 @@ test("a target without separated controls names the missing input and a known co
   }
 });
 
-function resultFor(results: readonly AssertionResult[], id: string) {
+function resultFor(results: readonly LegacyAssertionResult[], id: string) {
   const result = results.find(
     ({ caseId }) => caseId.endsWith(`@${id}`) || (!caseId.includes("@") && caseId.startsWith(`${id}/`))
   );
@@ -307,7 +307,7 @@ for (const fault of [undefined, "accept-late-held-answer-for-record", "accept-la
     );
     if (!fault) {
       const { openSeparatedResources: _open, ...absent } = fixture;
-      const [missing] = await runFamilyAssertions(scenario, { families: { resources: absent } });
+      const [missing] = await runLegacyFamilyAssertions(scenario, { families: { resources: absent } });
       assert.equal(missing?.outcome, "not-verified");
       assert.equal(missing.cause, "target");
       assert.match(missing.missingInput, MISSING_SEPARATED);
@@ -362,7 +362,7 @@ test("an opaque declaration cannot exclude an observed signed JWT", async (t) =>
   );
   const verdict = resultFor(replies, "8.L2018c");
   assert.equal(verdict.outcome, "not-verified");
-  assert.ok(verdict.missingInput.includes("issued bearer has a signed JWT shape"));
+  assert.ok(verdict.missingInput.includes("issued token has a signed JWT shape"));
 });
 
 test("an owner comparison needs a seeded body outside the granted required fields", async (t) => {
@@ -486,7 +486,7 @@ test("the held-answer case requires a captured revocation of the tested grant", 
   assert.ok(open && scenario);
   const { streams, instances } = fixture.fixture.cast;
   const stream = fixture.fixture.streams.find(({ name }) => name === streams.primary);
-  const [result] = await runFamilyAssertions(scenario, {
+  const [result] = await runLegacyFamilyAssertions(scenario, {
     families: {
       resources: {
         ...fixture,

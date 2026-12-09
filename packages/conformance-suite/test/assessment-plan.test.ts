@@ -20,6 +20,15 @@ import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import { FIXTURE_AUDITED_REVISION, hostedClientFixtureDeclarations } from "./fixtures/hosted-client-target.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import {
+  failedCaseOutcome,
+  failedCaseVerdict,
+  inScopeRecords,
+  legacyCounts,
+  legacyRecord,
+  selectedRow,
+} from "./legacy-record-kit.ts";
 
 // The plan now types its stops; these tests assert the report label, which the interim projection keeps unchanged.
 const legacyAssertionResults = (...args: Parameters<typeof typedAssertionResults>) =>
@@ -66,8 +75,10 @@ test("a plan gives every in-scope record exactly one outcome and the counts add 
   // client items are decided by the same run's legacy results, not by a family.
   assert.equal(results.length, plan.cases.filter((item) => !item.legacy).length);
   const report = assessPlan({ subject, plan, results });
-  assert.equal(report.records.length, inScope.length);
-  const { counts } = report;
+  // The report lists every record, the unclaimed roles as Not applicable; the in-scope ones are the plan's entries.
+  assert.equal(inScopeRecords(report).length, inScope.length);
+  assert.equal(report.records.length, CORE_RECORDS.length);
+  const counts = legacyCounts(report);
   assert.equal(counts.inScope, inScope.length);
   assert.equal(counts.outOfScope, CORE_RECORDS.length - inScope.length);
   assert.equal(
@@ -97,7 +108,7 @@ test("a record with no case is Not verified for a suite gap, and a signed-statem
   const gap = orphaned.entries.find(({ kind }) => kind === "gap");
   assert.ok(gap && gap.kind === "gap");
   assert.equal(gap.cause, "suite");
-  assert.match(gap.missingInput, SUITE_CASE);
+  assert.match(gap.text, SUITE_CASE);
   assert.ok(!tokenIds.has(gap.record.id));
   for (const entry of plan.entries) {
     if (tokenIds.has(entry.record.id)) {
@@ -131,8 +142,11 @@ test("a record with several cases takes the worst outcome of its cases", () => {
       { caseId: second.caseId, outcome: "fail", detail: "d", evidence },
     ],
   });
-  assert.equal(report.records.find(({ record }) => record.id === firstRecord.id)?.outcome, "fail");
-  assert.equal(report.exitCode, 1);
+  assert.equal(
+    legacyRecord(report.records.find(({ record }) => record.id === firstRecord.id)).outcome,
+    failedCaseOutcome(firstRecord.id)
+  );
+  assert.equal(report.exitCode, failedCaseVerdict(firstRecord.id) === "fail" ? 1 : 2);
 });
 
 test("roles the subject does not claim are out of scope, and external actors need their artifact", () => {
@@ -144,7 +158,7 @@ test("roles the subject does not claim are out of scope, and external actors nee
   assert.ok(noArtifact.entries.length > 0);
   for (const entry of noArtifact.entries) {
     assert.equal(entry.kind, "gap");
-    assert.ok(entry.kind === "gap" && entry.cause === "target" && ARTIFACT.test(entry.missingInput));
+    assert.ok(entry.kind === "gap" && entry.cause === "target" && ARTIFACT.test(entry.text));
   }
   const supplied = buildAssessmentPlan({ roles: ["source-declaration"], artifacts: ["source-declaration"] });
   assert.ok(
@@ -171,8 +185,12 @@ test("a signed statement is counted as attested but does not score a record", ()
   };
   const report = assessPlan({ subject, plan, results: [], signedStatements: [statement] });
   const row = report.records.find(({ record }) => record.id === slot.record.id);
-  assert.equal(row?.outcome, "not-verified");
-  assert.equal(report.counts.attested, 1);
+  // A statement slot waits for a screened statement: not run, decided by attestation.
+  const slotRow = selectedRow(row);
+  assert.equal(slotRow.verdict, "not-run");
+  assert.equal(slotRow.evidenceMode, "attested");
+  assert.equal(slotRow.reasons[0]?.code, "input:statement-list");
+  assert.equal(report.signedStatements.length, 1);
   assert.equal(claimed("client").length > 0, true);
 });
 
@@ -202,19 +220,21 @@ test("matrix-linked legacy cases decide client records for the role the case obs
   // Partial row 7.3-7: a passing legacy case stays Not verified naming the
   // uncovered part; a failing one fails the record.
   const partialPass = recordFor(resultsFor("7.3-7", "pass"), "7.3-7");
-  assert.equal(partialPass?.outcome, "not-verified");
-  assert.ok(partialPass?.missingInputs.some((input) => input.includes("Recorded examples")));
-  assert.equal(recordFor(resultsFor("7.3-7", "fail"), "7.3-7")?.outcome, "fail");
+  assert.equal(legacyOutcomeName(legacyRecord(partialPass).outcome), "not-verified");
+  assert.ok(legacyRecord(partialPass).missingInputs.some((input) => input.includes("Recorded examples")));
+  assert.equal(legacyRecord(recordFor(resultsFor("7.3-7", "fail"), "7.3-7")).outcome, "fail");
 
   // Full row 7.17-6 links one legacy case: it passes when that case passed, stays Not verified
   // without a result, and fails when the case failed. (Server rows below cover several cases.)
   assert.equal(entryFor("7.17-6").cases.length, 1);
-  assert.equal(recordFor(resultsFor("7.17-6", "pass"), "7.17-6")?.outcome, "pass");
+  assert.equal(legacyRecord(recordFor(resultsFor("7.17-6", "pass"), "7.17-6")).outcome, "pass");
   const [firstPass, ...restPass] = resultsFor("7.17-6", "pass");
   assert.ok(firstPass);
-  assert.equal(recordFor(restPass, "7.17-6")?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(legacyRecord(recordFor(restPass, "7.17-6")).outcome), "not-verified");
   assert.equal(
-    recordFor([...restPass, { caseId: firstPass.caseId, outcome: "fail", detail: "d", evidence }], "7.17-6")?.outcome,
+    legacyRecord(
+      recordFor([...restPass, { caseId: firstPass.caseId, outcome: "fail", detail: "d", evidence }], "7.17-6")
+    ).outcome,
     "fail"
   );
 
@@ -225,9 +245,9 @@ test("matrix-linked legacy cases decide client records for the role the case obs
     ["CL-21/observed-client-dpop-proof-claims"]
   );
   const ownRole = recordFor(resultsFor("7.21-8", "pass"), "7.21-8");
-  assert.equal(ownRole?.outcome, "not-verified");
-  assert.ok(ownRole?.missingInputs.every((input) => !input.includes("AS-39")));
-  assert.equal(recordFor(resultsFor("7.21-8", "fail"), "7.21-8")?.outcome, "fail");
+  assert.equal(legacyOutcomeName(legacyRecord(ownRole).outcome), "not-verified");
+  assert.ok(legacyRecord(ownRole).missingInputs.every((input) => !input.includes("AS-39")));
+  assert.equal(legacyRecord(recordFor(resultsFor("7.21-8", "fail"), "7.21-8")).outcome, "fail");
 
   // The same-run adapter keys results by record id and names a legacy case
   // that did not run instead of dropping it.
@@ -253,7 +273,7 @@ test("matrix-linked legacy cases decide client records for the role the case obs
   );
   assert.ok(otherCase?.legacy);
   const omitted = adapted.find(({ caseId }) => caseId === otherCase.caseId);
-  assert.equal(omitted?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(omitted?.outcome), "not-verified");
   assert.ok(omitted?.outcome === "not-verified" && omitted.missingInput.includes(otherCase.legacy.caseId));
 });
 
@@ -288,23 +308,25 @@ for (const { role, full, partial } of SERVER_ROWS) {
 
   test(`${role}: a full link passes only when every linked case passed`, () => {
     assert.equal(entryFor(full).cases.length > 1, true);
-    assert.equal(recordFor(resultsFor(full, "pass"), full)?.outcome, "pass");
+    assert.equal(legacyRecord(recordFor(resultsFor(full, "pass"), full)).outcome, "pass");
     const [first, ...rest] = resultsFor(full, "pass");
     assert.ok(first);
     // One linked case with no result stays Not verified; it is never skipped over.
-    assert.equal(recordFor(rest, full)?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(legacyRecord(recordFor(rest, full)).outcome), "not-verified");
     // An observed failure wins over the passing cases beside it.
     assert.equal(
-      recordFor([...rest, { caseId: first.caseId, outcome: "fail", detail: "d", evidence: recorded }], full)?.outcome,
-      "fail"
+      legacyRecord(
+        recordFor([...rest, { caseId: first.caseId, outcome: "fail", detail: "d", evidence: recorded }], full)
+      ).outcome,
+      failedCaseOutcome(full)
     );
   });
 
   test(`${role}: a partial link without recorded examples is Not verified and can still fail`, () => {
     const passed = recordFor(resultsFor(partial, "pass"), partial);
-    assert.equal(passed?.outcome, "not-verified");
-    assert.ok(passed?.missingInputs.some((input) => input.trim().length > 0));
-    assert.equal(recordFor(resultsFor(partial, "fail"), partial)?.outcome, "fail");
+    assert.equal(legacyOutcomeName(legacyRecord(passed).outcome), "not-verified");
+    assert.ok(legacyRecord(passed).missingInputs.some((input) => input.trim().length > 0));
+    assert.equal(legacyRecord(recordFor(resultsFor(partial, "fail"), partial)).outcome, "fail");
   });
 
   test(`${role}: a link to another role's case gives no credit`, () => {
@@ -315,17 +337,20 @@ for (const { role, full, partial } of SERVER_ROWS) {
       legacy: { caseId: "CL-1/other-role", otherRole: "client" },
     };
     const wrongRole = { entries: [{ kind: "cases" as const, record, cases: [item] }], outOfScope: [], cases: [item] };
-    const results = legacyAssertionResults(wrongRole, [
+    const results = typedAssertionResults(wrongRole, [
       { caseId: "CL-1/other-role", requirementId: "CL-1", assertion: "a", outcome: "pass", evidence: [exchange] },
     ]);
-    assert.equal(results[0]?.outcome, "not-verified");
+    assert.equal(results[0]?.outcome, "error");
     const report = assessPlan({ subject, plan: wrongRole, results });
-    assert.equal(report.records.find((entry) => entry.record.id === record.id)?.outcome, "not-verified");
+    assert.equal(
+      legacyOutcomeName(legacyRecord(report.records.find((entry) => entry.record.id === record.id)).outcome),
+      "not-verified"
+    );
     // Credit is withheld whichever way that case went.
     const failed = legacyAssertionResults(wrongRole, [
       { caseId: "CL-1/other-role", requirementId: "CL-1", assertion: "a", outcome: "fail", detail: "d" },
     ]);
-    assert.equal(failed[0]?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(failed[0]?.outcome), "not-verified");
   });
 
   test(`${role}: a legacy case with no same-run result stays Not verified and names itself`, () => {
@@ -333,7 +358,7 @@ for (const { role, full, partial } of SERVER_ROWS) {
     const [item] = entryFor(full).cases;
     assert.ok(item?.legacy);
     const missing = adapted.find(({ caseId }) => caseId === item.caseId);
-    assert.equal(missing?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(missing?.outcome), "not-verified");
     assert.ok(missing?.outcome === "not-verified" && missing.missingInput.includes(item.legacy.caseId));
   });
 
@@ -344,14 +369,14 @@ for (const { role, full, partial } of SERVER_ROWS) {
     const bare = legacyAssertionResults(plan, [{ ...base, outcome: "pass" }]).find(
       ({ caseId }) => caseId === item.caseId
     );
-    assert.equal(bare?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(bare?.outcome), "not-verified");
     assert.ok(bare?.outcome === "not-verified" && bare.missingInput.includes("recorded exchange"));
     assert.equal(bare.cause, "suite");
     // A target that answers in its own process sent nothing to record: the input it lacks is a target reached over HTTP.
     const inProcess = legacyAssertionResults(plan, [{ ...base, outcome: "pass" }], { answersInProcess: true }).find(
       ({ caseId }) => caseId === item.caseId
     );
-    assert.equal(inProcess?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(inProcess?.outcome), "not-verified");
     assert.ok(inProcess?.outcome === "not-verified" && inProcess.missingInput.includes("reached over HTTP"));
     assert.equal(inProcess.cause, "target");
     const withExchange = legacyAssertionResults(plan, [{ ...base, outcome: "pass", evidence: [exchange] }]).find(
@@ -383,13 +408,13 @@ test("distinct observations and maker statements cannot be established by cases 
         evidence: [exchange],
       };
     });
-    const report = assessPlan({ subject, plan, results: legacyAssertionResults(plan, cases) });
+    const report = assessPlan({ subject, plan, results: typedAssertionResults(plan, cases) });
     const record = report.records.find(({ record: saved }) => saved.id === id);
-    assert.equal(record?.outcome, "not-verified");
-    assert.ok(record.missingInputs.length > 0);
-    assert.equal(record.testedOn, undefined);
+    assert.equal(legacyOutcomeName(legacyRecord(record).outcome), "not-verified");
+    assert.ok((legacyRecord(record).missingInputs.length ?? 0) > 0);
+    assert.equal(selectedRow(record).testedOn, undefined);
     // A maker statement is the target's to supply; a distinct observation is one this suite could still make.
-    assert.equal(record.cause, scope === "statement" ? "target" : "suite");
+    assert.equal(legacyRecord(record).cause, scope === "statement" ? "target" : "suite");
   }
 });
 
@@ -399,7 +424,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
   assert.ok(entry?.kind === "cases");
   const [item] = entry.cases;
   assert.equal(item?.legacy?.partial?.scope, "sample");
-  const results = legacyAssertionResults(plan, [
+  const results = typedAssertionResults(plan, [
     {
       caseId: item.legacy.caseId,
       requirementId: "CL-13",
@@ -409,11 +434,11 @@ test("a sampled client case with no recorded examples cannot pass the record", (
   ]);
   const report = assessPlan({ subject, plan, results });
   const record = report.records.find(({ record: saved }) => saved.id === "7.3-7");
-  assert.equal(record?.outcome, "not-verified");
-  assert.ok(record.missingInputs.some((input) => input.includes("Recorded examples")));
-  assert.equal(record.testedOn, undefined);
+  assert.equal(legacyOutcomeName(legacyRecord(record).outcome), "not-verified");
+  assert.ok(legacyRecord(record).missingInputs.some((input) => input.includes("Recorded examples")));
+  assert.equal(selectedRow(record).testedOn, undefined);
 
-  const observed = legacyAssertionResults(plan, [
+  const observed = typedAssertionResults(plan, [
     {
       caseId: item.legacy.caseId,
       requirementId: "CL-13",
@@ -424,8 +449,8 @@ test("a sampled client case with no recorded examples cannot pass the record", (
   ]);
   const passing = assessPlan({ subject, plan, results: observed });
   const verified = passing.records.find(({ record: saved }) => saved.id === "7.3-7");
-  assert.equal(verified?.outcome, "pass");
-  assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+  assert.equal(legacyRecord(verified).outcome, "pass");
+  assert.equal(selectedRow(verified).testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
 });
 
 test("the assessment plan pins the records without cases by role", () => {
@@ -517,10 +542,11 @@ test("the hosted retention verdict names the sampled delivery gate and the app's
     assert.equal(assertions.length, 1, id);
     assert.equal(assertions[0]?.legacy, undefined, id);
     const row = report.records.find(({ record }) => record.id === id);
-    assert.equal(row?.outcome, "pass", id);
-    assert.ok(row.testedOn?.[0].exchanges.length, id);
-    assert.ok(row.assessedPart?.includes("refuses delivery"), id);
-    assert.ok(row.otherParty?.basis.includes("derivatives"), id);
+    assert.equal(legacyRecord(row).outcome, "pass", id);
+    const selected = selectedRow(row);
+    assert.ok(selected.testedOn?.[0].exchanges.length, id);
+    assert.ok(selected.scope?.assessedPart.includes("refuses delivery"), id);
+    assert.ok(selected.scope?.remainder.duty?.basis.includes("derivatives"), id);
   }
 
   fixture.families.heldData.fault("CL-6a");

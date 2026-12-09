@@ -16,6 +16,7 @@ import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { FAMILY_AUDIT_PROOFS } from "./fixtures/proof-registry.ts";
 import { bearer, behind, json, parsed } from "./fixtures/resource-front.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const CASES = [
   "8.10-1/freshness-lists-each-authorized-instance-once",
@@ -91,8 +92,8 @@ test("a client freshness failure counter is not a failure timestamp", async () =
 
 test("a sync page without optional freshness leaves its snapshot unverified", async () => {
   const optional = await outcomes("8.L2197a");
-  assert.equal(optional["8.L2197a"], "not-verified");
-  assert.equal(optional["8.L2197b"], "not-verified");
+  assert.equal(legacyOutcomeName(optional["8.L2197a"]), "not-verified");
+  assert.equal(legacyOutcomeName(optional["8.L2197b"]), "not-verified");
 });
 
 test("client stream metadata follows the declared UTC freshness boundary", async () => {
@@ -199,8 +200,9 @@ test("the clean stand-in passes every judged freshness record", async () => {
     assert.equal(seen[record], "pass", record);
   }
   for (const record of UNJUDGED) {
-    // 8.L2184a and 8.10-8 are decided through the shared observation kit, whose stops are still untyped (A7).
-    assert.equal(seen[record], record === "8.L2195d" ? "not-run" : "not-verified", record);
+    // 8.L2195d needs a collection timeline the target can supply (Not run); the others no wire observation can decide,
+    // which is the suite's written gap (Error).
+    assert.equal(seen[record], record === "8.L2195d" ? "not-run" : "error", record);
   }
 });
 

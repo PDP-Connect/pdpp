@@ -7,13 +7,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { stop } from "../src/harness/case-stop.ts";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
-import { assertionId, MissingFamilyInput, makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
+import { assertionId, makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { PROFILE_EVIDENCE_CASE } from "../src/tests/resource-family-evidence-profile.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const OLD_CLAIM = /No evidence was delivered\./u;
 const EMPTY_INVENTORY = /Complete empty evidence-type inventory/u;
@@ -42,7 +44,7 @@ async function oneInstanceRun(caseId: string, tamper?: (url: URL, response: Resp
   }
   const grant: ResourcesFamily["grant"] = (selections) => {
     if (selections.some(({ instanceIds }) => instanceIds.includes(second))) {
-      return Promise.reject(new MissingFamilyInput("A second stored instance of the source", { owner: "target" }));
+      return Promise.reject(stop.fixture("second-stored-instance", "A second stored instance of the source"));
     }
     return peer.grant(selections);
   };
@@ -69,7 +71,7 @@ test("without a second stored instance only RS-2a's instance leg is unobserved; 
   assert.equal(result("8.L1959b").outcome, "pass", JSON.stringify(result("8.L1959b")));
   assert.equal(result("8.L1962a").outcome, "pass", JSON.stringify(result("8.L1962a")));
   const instance = result("RS-2a");
-  assert.equal(instance.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(instance.outcome), "not-verified");
   assert.match(JSON.stringify(instance), SECOND_INSTANCE);
 });
 
@@ -123,7 +125,7 @@ test("without an evidence profile the item duties are Not verified and the condi
       "4.7-29a",
       "RS-28b",
     ]) {
-      assert.equal(without(id).outcome, "not-verified", id);
+      assert.equal(legacyOutcomeName(without(id).outcome), "not-verified", id);
     }
     const inventory = { types: [], source: "Independent evidence-type inventory", sha256: "b".repeat(64) } as const;
     const empty = await run({
@@ -138,7 +140,7 @@ test("without an evidence profile the item duties are Not verified and the condi
       assert.doesNotMatch(text, OLD_CLAIM, id);
     }
     for (const id of ["4.7-28.1", "RS-28a"]) {
-      assert.equal(empty(id).outcome, "not-verified", id);
+      assert.equal(legacyOutcomeName(empty(id).outcome), "not-verified", id);
     }
   } finally {
     await peer.close();
@@ -187,5 +189,5 @@ test("8.3-10 stays Not verified when the co-located claim has no topology eviden
   assert.ok(separated);
   const adapter = { capabilities: { separatedDeployment: false } } as unknown as TargetAdapter;
   const legacy = await runCase(separated, makeContext(adapter, []));
-  assert.equal(legacy.outcome, "not-verified", JSON.stringify(legacy));
+  assert.equal(legacyOutcomeName(legacy.outcome), "not-verified", JSON.stringify(legacy));
 });
