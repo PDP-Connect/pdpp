@@ -619,7 +619,9 @@ function writeRunOutputs(
   const heading = candidate ? candidate490Heading(candidate) : "";
   const markdown = renderMarkdown(report);
   // Built before any file is written, so a failure here leaves no partial output.
-  const requirements = values["requirements-json"] ? buildRequirementsReport(report, spec) : undefined;
+  const requirements = values["requirements-json"]
+    ? buildRequirementsReport(report, spec, undefined, assessment?.records)
+    : undefined;
   const assessmentOptions = { public: values["assessment-public"] === true };
 
   writeDiagnosticReports(values, report, diagnostics, requirements, candidate, heading, markdown);

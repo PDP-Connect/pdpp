@@ -31,7 +31,7 @@ import type { ClauseEntry, ClauseRole, ExternalClauseActor, Observable } from ".
 import { CLAUSE_MATRIX, clauseById, clauseSection } from "../requirements/matrix.ts";
 import { makeSpecLocator } from "../requirements/spec-scan.ts";
 import { sourceDeclarationCheckId } from "../source/declaration-evidence.ts";
-import type { CaseObservation, CaseResult, ConformanceReport, Outcome } from "./result.ts";
+import type { CaseObservation, CaseResult, ConformanceReport, Outcome, RecordAssessment } from "./result.ts";
 import type { ReportView } from "./shareable.ts";
 import type { SampledPass } from "./tested-example.ts";
 import { recordedExample, sampledPass } from "./tested-example.ts";
@@ -350,13 +350,40 @@ function decidingDetail(
   return undefined;
 }
 
+const FINDING_OUTCOMES: ReadonlySet<string> = new Set(["pass", "fail", "not-verified", "not-applicable"]);
+
+/**
+ * A clause linked to a family case that judges several records takes the outcome of its own record, never the case's joined
+ * verdict. The clause view runs only the legacy cases, so the family case has no finding of its own; the assessment holds the
+ * per-record outcomes, and the record that shares the clause's id is the one the clause states.
+ */
+function withRecordFindings(
+  clause: ClauseEntry,
+  results: ReadonlyMap<string, CaseFinding>,
+  records: ReadonlyMap<string, RecordAssessment>
+): ReadonlyMap<string, CaseFinding> {
+  const own = records.get(clause.clauseId);
+  if (!(own && FINDING_OUTCOMES.has(own.outcome))) {
+    return results;
+  }
+  const merged = new Map(results);
+  for (const caseId of clause.caseIds) {
+    if (!merged.has(caseId) && own.caseIds.some((id) => id.startsWith(`${caseId}@`))) {
+      merged.set(caseId, { outcome: own.outcome as CaseFinding["outcome"] });
+    }
+  }
+  return merged;
+}
+
 function entryFor(
   clause: ClauseEntry,
   locate: ReturnType<typeof makeSpecLocator>,
-  results: ReadonlyMap<string, CaseFinding>,
+  allResults: ReadonlyMap<string, CaseFinding>,
   scopedRoles: ReadonlySet<Role>,
-  reviews: ReviewFindings
+  reviews: ReviewFindings,
+  records: ReadonlyMap<string, RecordAssessment>
 ): RequirementEntry {
+  const results = withRecordFindings(clause, allResults, records);
   const section = sectionOf(clause);
   const specLine = locate(clause.text, section, clause.specAnchor);
   if (specLine === undefined) {
@@ -415,8 +442,11 @@ function countResults(entries: readonly RequirementEntry[]): Record<ClauseResult
 export function buildRequirementsReport(
   report: ReportView,
   specText: string,
-  clauses: readonly ClauseEntry[] = CLAUSE_MATRIX
+  clauses: readonly ClauseEntry[] = CLAUSE_MATRIX,
+  /** The assessment's per-record outcomes, when the run made them. Without them a family case has no finding here. */
+  assessedRecords: readonly RecordAssessment[] = []
 ): RequirementsReport {
+  const records = new Map(assessedRecords.map((assessed) => [assessed.record.id, assessed] as const));
   const specSha256 = createHash("sha256").update(specText).digest("hex");
   if (report.spec.sha256 !== specSha256) {
     throw new Error("The requirements report requires the same Core snapshot as the run.");
@@ -438,10 +468,12 @@ export function buildRequirementsReport(
       reviews.set(key, outcome);
     }
   }
-  const must = clauses.filter((c) => c.level === "must").map((c) => entryFor(c, locate, results, scopedRoles, reviews));
+  const must = clauses
+    .filter((c) => c.level === "must")
+    .map((c) => entryFor(c, locate, results, scopedRoles, reviews, records));
   const should = clauses
     .filter((c) => c.level === "should")
-    .map((c) => entryFor(c, locate, results, scopedRoles, reviews));
+    .map((c) => entryFor(c, locate, results, scopedRoles, reviews, records));
   const evidenceProcedureIds = new Set(
     must.flatMap(({ applicableByRole, externalActorEvidence }) => [
       ...applicableByRole.map(({ evidenceProcedureId }) => evidenceProcedureId),
