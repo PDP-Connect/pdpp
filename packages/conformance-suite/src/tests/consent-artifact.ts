@@ -608,62 +608,38 @@ function sameTemporalBound(actual: unknown, expected: string): boolean {
   return expectedEpoch !== null && ISO_TIMESTAMP.test(actual) && epochOf(actual) === expectedEpoch;
 }
 
-/** The row for the selected stream that states its temporal bounds, wherever the artifact nests its streams. */
-function streamRowWithBounds(artifact: unknown, streamName: string): Readonly<Record<string, unknown>> | undefined {
-  for (const candidate of deepObjects(artifact)) {
-    if (candidate.name !== streamName) {
-      continue;
-    }
-    const constraint = reviewObject(candidate.time_constraint) ?? reviewObject(candidate.timeConstraint) ?? candidate;
-    if (typeof constraint.since === "string" && typeof constraint.until === "string") {
-      return candidate;
-    }
+/**
+ * The product's documented review record, read at fixed paths: `requester` (client_id, display_name),
+ * `data.streams[]`, `policy.retention`, `client_claims` and `review_digest`, all members of ONE record.
+ * A body that is not this shape returns undefined, so the case is not-run; nothing is searched for by
+ * value or by key across unrelated parts of the body.
+ */
+function productReview(artifact: unknown) {
+  const root = reviewObject(artifact);
+  const requester = reviewObject(root?.requester);
+  const data = reviewObject(root?.data);
+  const policy = reviewObject(root?.policy);
+  if (
+    !(root && requester && typeof requester.client_id === "string" && data && Array.isArray(data.streams) && policy)
+  ) {
+    return undefined;
   }
-  return undefined;
+  return { root, requester, data, policy };
 }
 
-/** Every object at any depth. */
-function* deepObjects(value: unknown): Generator<Readonly<Record<string, unknown>>> {
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      yield* deepObjects(item);
-    }
-    return;
-  }
-  const record = reviewObject(value);
-  if (record) {
-    yield record;
-    for (const item of Object.values(record)) {
-      yield* deepObjects(item);
-    }
-  }
-}
-
-/** Display names the artifact itself binds to a client id: objects carrying that `client_id` with a name. */
-function boundClientNames(artifact: unknown, clientId: string): readonly string[] {
-  const names: string[] = [];
-  for (const candidate of deepObjects(artifact)) {
-    if (candidate.client_id !== clientId) {
-      continue;
-    }
-    for (const key of ["display_name", "client_name", "name"]) {
-      const value = candidate[key];
-      if (typeof value === "string" && value !== "") {
-        names.push(value);
-      }
-    }
-  }
-  return names;
-}
-
-/** Retention and the selected stream's temporal terms as the artifact states them, in a known or unknown envelope. */
-function heldLifecycleTerms(review: Readonly<Record<string, unknown>>, strictFormat: boolean, streamName: string) {
-  const heldRetention = reviewObject(strictFormat ? review.retention : findKey(review, "retention")?.value);
-  const streams = Array.isArray(review.streams) ? review.streams.map(reviewObject) : [];
-  const row = strictFormat
-    ? streams.find((candidate) => candidate?.name === streamName)
-    : streamRowWithBounds(review, streamName);
-  const constraint = reviewObject(row?.time_constraint) ?? reviewObject(row?.timeConstraint) ?? row;
+/** Retention and the selected stream's temporal terms as the artifact states them. */
+function heldLifecycleTerms(
+  review: Readonly<Record<string, unknown>>,
+  product: ReturnType<typeof productReview>,
+  streamName: string
+) {
+  const heldRetention = reviewObject(product ? product.policy.retention : review.retention);
+  const streams = (
+    product ? (product.data.streams as unknown[]) : Array.isArray(review.streams) ? review.streams : []
+  ).map(reviewObject);
+  const row = streams.find((candidate) => candidate?.name === streamName);
+  const constraint =
+    reviewObject(row?.time_constraint) ?? (product ? undefined : (reviewObject(row?.timeConstraint) ?? row));
   return {
     heldDuration: heldRetention?.max_duration ?? heldRetention?.maxDuration,
     heldExpiry: heldRetention?.on_expiry ?? heldRetention?.onExpiry,
@@ -688,24 +664,34 @@ function reviewLifecycleTerms(
   const unobserved =
     "A semantically decoded final approval artifact to compare retention and named time bounds; unmatched renderings are not evidence that the terms were omitted.";
   // Core Section 7.2 requires the artifact to carry retention and the temporal bounds but defines no member
-  // names or envelope. The two formats the suite itself knows keep their strict reading. Any other envelope
-  // is read by shape: a retention object with a duration and a disposition, and the selected stream's row
-  // with a temporal field, since and until. A term that cannot be located is not-run, never fail.
-  const review = reference ? reviewObject(root?.approval_review) : root;
+  // names or envelope. The two formats the suite itself knows keep their strict reading. Any other body is
+  // read only as the product's documented review record (see productReview), with retention and the selected
+  // stream's row taken from that one record and its requester bound to the client the request named. A term
+  // that cannot be located there is not-run, never fail.
+  const strictFormat = synthetic || reference;
+  const product = strictFormat ? undefined : productReview(artifact);
+  const review = reference
+    ? reviewObject(root?.approval_review)
+    : product
+      ? product.root
+      : synthetic
+        ? root
+        : undefined;
   if (
     !(
       review &&
       (synthetic ||
-        !reference ||
-        (review.version === REFERENCE_APPROVAL_REVIEW_VERSION &&
+        (!reference &&
+          (staged.requestClientId === undefined || product?.requester.client_id === staged.requestClientId)) ||
+        (reference &&
+          review.version === REFERENCE_APPROVAL_REVIEW_VERSION &&
           root?.batch === false &&
           root.request_uri === staged.handle))
     )
   ) {
     return notRun(reason.control("stageApproval.approvalArtifact", unobserved), evidence);
   }
-  const strictFormat = synthetic || reference;
-  const { heldDuration, heldExpiry, field, since, until } = heldLifecycleTerms(review, strictFormat, streamName);
+  const { heldDuration, heldExpiry, field, since, until } = heldLifecycleTerms(review, product, streamName);
   if (
     !synthetic &&
     (typeof heldDuration !== "string" ||
@@ -1026,19 +1012,20 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         return checkReferenceClaimBinding(staged.artifact, handle, requestClientId, evidence);
       }
 
-      // Core Section 6 defines no envelope for the artifact. The two formats the suite knows keep their strict
-      // reading; any other body is read by shape: a `client_claims` object, the issued review revision
-      // carried somewhere in the body, and the client identity the body itself binds to the client id.
+      // Core Section 6 defines no envelope for the artifact. The synthetic format the suite knows keeps its
+      // strict reading; any other body is read only as the product's documented review record (productReview):
+      // `client_claims`, the issued revision in `review_digest`, and the display name in the `requester` record
+      // whose client_id is the one the request named. Anything else is not-run.
       const synthetic = approvalArtifactFormat === "synthetic-approval-review";
-      const response = staged.artifact as { review_revision?: unknown };
-      const bound = (
-        synthetic
-          ? (staged.artifact as { client_claims?: unknown }).client_claims
-          : findKey(staged.artifact, "client_claims")?.value
-      ) as { attributed_to?: unknown; commitments?: unknown } | null | undefined;
+      const product = synthetic ? undefined : productReview(staged.artifact);
+      const response = staged.artifact as { review_revision?: unknown; client_claims?: unknown };
+      const bound = (synthetic ? response.client_claims : product?.root.client_claims) as
+        | { attributed_to?: unknown; commitments?: unknown }
+        | null
+        | undefined;
       const revisionIssued =
         reviewRevision !== undefined &&
-        (synthetic ? response.review_revision === reviewRevision : carriesValue(staged.artifact, reviewRevision));
+        (synthetic ? response.review_revision === reviewRevision : product?.root.review_digest === reviewRevision);
       if (!(bound && typeof bound === "object" && revisionIssued)) {
         return notRun(
           reason.control(
@@ -1049,17 +1036,20 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         );
       }
       // Core renders attribution as "[client name] says:", so it names the client by display name, not by id.
-      // It is right when it is the request's client id or the display name the artifact itself binds to that id.
-      const names = boundClientNames(staged.artifact, requestClientId);
+      // It is right when it is the request's client id or the display name of the requester record bound to it.
+      const requesterName =
+        product?.requester.client_id === requestClientId && typeof product.requester.display_name === "string"
+          ? product.requester.display_name
+          : undefined;
       if (
         bound.attributed_to !== requestClientId &&
-        !(typeof bound.attributed_to === "string" && names.includes(bound.attributed_to))
+        !(requesterName !== undefined && requesterName !== "" && bound.attributed_to === requesterName)
       ) {
-        if (!synthetic && names.length === 0) {
+        if (!synthetic && requesterName === undefined) {
           return notRun(
             reason.control(
               "stageApproval.approvalArtifact",
-              "The artifact binds no display name for the requesting client, so the claims' attribution cannot be compared with it."
+              "The artifact's requester record is not bound to the requesting client's id, so the claims' attribution cannot be compared with its display name."
             ),
             evidence
           );

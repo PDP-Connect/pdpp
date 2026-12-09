@@ -118,6 +118,34 @@ describe("AS-15 final approval artifact in a product's own envelope", () => {
     }));
     assert.equal(result.outcome, "not-run", result.detail ?? "");
   });
+  it("is not run when retention appears only in a record outside the policy", async () => {
+    const result = await run(TERMS_CASE, (body) => ({
+      ...body,
+      policy: { purpose_code: policyOf(body).purpose_code },
+      unrelated: { notes: { retention: policyOf(body).retention } },
+    }));
+    assert.equal(result.outcome, "not-run", result.detail ?? "");
+  });
+  it("is not run when the stream's time bounds appear only in a record outside data.streams", async () => {
+    const result = await run(TERMS_CASE, (body) => {
+      const data = body.data as { streams: Record<string, unknown>[] };
+      const [row] = data.streams;
+      const { time_constraint: constraint, ...bare } = row as Record<string, unknown>;
+      return {
+        ...body,
+        data: { ...data, streams: [bare, ...data.streams.slice(1)] },
+        unrelated: { history: [{ name: row?.name, time_constraint: constraint }] },
+      };
+    });
+    assert.equal(result.outcome, "not-run", result.detail ?? "");
+  });
+  it("is not run when the requester record names a different client than the request", async () => {
+    const result = await run(TERMS_CASE, (body) => ({
+      ...body,
+      requester: { ...(body.requester as object), client_id: "some-other-client" },
+    }));
+    assert.equal(result.outcome, "not-run", result.detail ?? "");
+  });
 });
 
 describe("AS-15 client claims attribution in a product's own envelope", () => {
@@ -141,6 +169,38 @@ describe("AS-15 client claims attribution in a product's own envelope", () => {
   });
   it("is not run when the artifact binds no name for the client", async () => {
     const result = await run(CLAIMS_CASE, (body) => ({ ...body, requester: undefined }));
+    assert.equal(result.outcome, "not-run", result.detail ?? "");
+  });
+  it("is not run when the revision is carried in an unrelated member and not by review_digest", async () => {
+    const result = await run(CLAIMS_CASE, (body) => {
+      const { review_digest: digest, ...rest } = body;
+      return { ...rest, unrelated: { token: digest } };
+    });
+    assert.equal(result.outcome, "not-run", result.detail ?? "");
+  });
+  it("is not run when the name sits in an unrelated nested record, not the requester record", async () => {
+    const result = await run(CLAIMS_CASE, (body) => {
+      const requester = body.requester as { client_id: string };
+      return {
+        ...body,
+        requester: { client_id: requester.client_id },
+        unrelated: { other: { client_id: requester.client_id, display_name: DISPLAY_NAME } },
+      };
+    });
+    assert.equal(result.outcome, "not-run", result.detail ?? "");
+  });
+  it("is not run when the requester record is bound to a different client id", async () => {
+    const result = await run(CLAIMS_CASE, (body) => ({
+      ...body,
+      requester: { ...(body.requester as object), client_id: "some-other-client" },
+    }));
+    assert.equal(result.outcome, "not-run", result.detail ?? "");
+  });
+  it("is not run when claims sit in an unrelated nested record, not at the top of the review", async () => {
+    const result = await run(CLAIMS_CASE, (body) => {
+      const { client_claims: claims, ...rest } = body;
+      return { ...rest, unrelated: { client_claims: claims } };
+    });
     assert.equal(result.outcome, "not-run", result.detail ?? "");
   });
   it("is not run when the target supplies no client id", async () => {
