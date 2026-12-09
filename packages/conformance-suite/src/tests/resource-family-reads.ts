@@ -12,6 +12,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
+import { CLIENT_ORDER_CASE } from "./resource-family-client-order.ts";
 import {
   clientInstanceQuery,
   dataOf,
@@ -32,7 +33,6 @@ import {
   observeBlobDelivery,
   observeLeg,
   servedHandle,
-  worst,
 } from "./resource-family-kit.ts";
 
 /** Equal as multisets: a value listed twice is not the same as two different values. */
@@ -827,92 +827,6 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
   return seen.outcome();
 });
 
-// Three observations: the default key order decides RS-33a, 8.L2245d and 8.L2220a (its direction
-// judged with the explicit `order=asc`); the frozen sort field decides 8.L2245b.
-const defaultOrder: FamilyCase<"resources"> = {
-  ...defineCase(
-    "list-order-follows-the-frozen-sort-field",
-    ["RS-33a", "8.L2245d", "8.L2220a", "8.L2245b", "8.L2245c", "8.L2245h", "7-1401-5", "RS-33b"],
-    async (family) => {
-      const { instances, streams: names, orders } = family.fixture.cast;
-      const keyed = new Observation("List order without the cursor field", true);
-      const direction = new Observation("List order under order=asc without the cursor field", true);
-      const dated = new Observation("List order with the cursor field granted", true);
-      const byKey = await grantOf(family, [
-        { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first, instances.second] },
-      ]);
-      const byDate = await grantOf(family, [
-        {
-          name: names.primary,
-          fields: ["id", "title", "created_at"],
-          instanceIds: [instances.first, instances.second],
-        },
-      ]);
-      const order = (response: PdppResponse) => idsOf(response).join(" ");
-      const withoutField = await keyed.get(family, `/streams/${names.primary}/records`, {
-        token: byKey.token,
-        query: { limit: "100" },
-      });
-      const keyDesc = orders.key.join(" ");
-      keyed.expectResponse(
-        withoutField,
-        withoutField.status === 200 && order(withoutField) === keyDesc,
-        "Without the cursor field the list followed descending instance and key.",
-        "The list did not fall back to descending record-key order.",
-        "A protocol decision for the withoutField resource-server reply"
-      );
-      const ascending = await direction.get(family, `/streams/${names.primary}/records`, {
-        token: byKey.token,
-        query: { limit: "100", order: "asc" },
-      });
-      direction.expectResponse(
-        ascending,
-        ascending.status === 200 && order(ascending) === keyDesc.split(" ").reverse().join(" "),
-        "order=asc reversed the key order.",
-        "Ascending order did not follow the expected key order.",
-        "A protocol decision for the ascending resource-server reply"
-      );
-      const descending = await direction.get(family, `/streams/${names.primary}/records`, {
-        token: byKey.token,
-        query: { limit: "100", order: "desc" },
-      });
-      direction.expectResponse(
-        descending,
-        descending.status === 200 && order(descending) === keyDesc,
-        "Explicit order=desc used the same key order as the default.",
-        "Explicit order=desc did not follow descending record-key order.",
-        "A protocol response to explicit order=desc"
-      );
-      const withField = await dated.get(family, `/streams/${names.primary}/records`, {
-        token: byDate.token,
-        query: { limit: "100" },
-      });
-      const dateDesc = orders.time.join(" ");
-      dated.expectResponse(
-        withField,
-        withField.status === 200 && order(withField) === dateDesc,
-        "With the cursor field granted the list followed the frozen sort field, invalid values last.",
-        "The list did not follow the expected time order when the sort field was granted.",
-        "A protocol decision for the withField resource-server reply"
-      );
-      const defaultDirection = worst(keyed.outcome(), direction.outcome());
-      return {
-        byRecord: {
-          "RS-33a": keyed.outcome(),
-          "8.L2245d": defaultDirection,
-          "8.L2220a": defaultDirection,
-          "8.L2245b": dated.outcome(),
-          "8.L2245c": dated.outcome(),
-          "8.L2245h": dated.outcome(),
-          "7-1401-5": keyed.outcome(),
-          "RS-33b": dated.outcome(),
-        },
-      };
-    }
-  ),
-  verdict: "per-record",
-};
-
 // A list without `limit` is one page of 25; a `limit` above 100 is bounded to 100 with a limit_clamped warning.
 // The store is filled past 100 records for the probe and emptied again, so the page sizes are observable.
 const FILL_COUNT = 101;
@@ -1102,7 +1016,7 @@ export const READ_CASES: readonly FamilyCase<"resources">[] = [
   requiredFloor,
   mixedFields,
   sameRefusal,
-  defaultOrder,
+  CLIENT_ORDER_CASE,
   pageSize,
   topLevelFields,
   grantAndRequestedProjection,

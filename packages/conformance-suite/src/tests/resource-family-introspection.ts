@@ -11,6 +11,7 @@ import type {
   IntrospectionAnswerChange,
   ResourceIntrospectionCall,
   ResourceIntrospectionFacet,
+  ResourceProtectedRequest,
   ResourcesFamily,
 } from "../harness/families/resources.ts";
 import { unavailableMember } from "../harness/family.ts";
@@ -34,6 +35,7 @@ import {
 } from "./resource-family-kit.ts";
 import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
 
+const TRAILING_SLASH = /\/$/u;
 const FORM = "application/x-www-form-urlencoded";
 const CACHE_SECONDS = 60;
 const CAPTURE = "The resource server's RS-to-AS introspection capture, with a cooperating authorization server";
@@ -73,6 +75,7 @@ export function describeIntrospectionCall(call: ResourceIntrospectionCall): stri
 
 interface Read {
   readonly calls: readonly ResourceIntrospectionCall[];
+  readonly protectedRequest?: ResourceProtectedRequest;
   readonly response: PdppResponse;
 }
 
@@ -86,11 +89,10 @@ async function readIntrospected(
   const facet = facetOf(family);
   const before = facet.calls().length;
   const handled = facet.requests().length;
-  const response = await seen.get(family, `/streams/${encodeURIComponent(stream)}/records`, {
-    token,
-    query: { limit: "1" },
-  });
-  const inbound = facet.requests().slice(handled).at(-1)?.inbound;
+  const path = `/streams/${encodeURIComponent(stream)}/records`;
+  const response = await seen.get(family, path, { token, query: { limit: "1" } });
+  const trace = facet.requests().slice(handled);
+  const inbound = trace.at(-1)?.inbound;
   const calls =
     inbound === undefined
       ? []
@@ -98,7 +100,11 @@ async function readIntrospected(
           .calls()
           .slice(before)
           .filter((call) => call.inbound === inbound);
-  return { calls, response };
+  const [request] = trace;
+  const expectedPath = new URL(family.queryBase).pathname.replace(TRAILING_SLASH, "") + path;
+  const protectedRequest =
+    trace.length === 1 && request?.path === expectedPath && request.status === response.status ? request : undefined;
+  return { calls, response, ...(protectedRequest && { protectedRequest }) };
 }
 
 /** A fresh client grant over the primary stream's first instance, with the fields the stream requires. */
@@ -243,7 +249,7 @@ async function agesOut(
   family: ResourcesFamily,
   seen: Observation,
   change: IntrospectionAnswerChange,
-  wait: (first: ResourceIntrospectionCall | undefined) => number | undefined,
+  wait: (first: { readonly expiresIn?: number }) => number | undefined,
   rule: string
 ): Promise<void> {
   const facet = facetOf(family);
@@ -259,12 +265,17 @@ async function agesOut(
     seen.cite(describeIntrospectionCall(each));
   }
   const call = first.calls.find((each) => each.active);
-  if (!servedFixtureData(first.response) || (!call && first.calls.length > 0)) {
-    throw new MissingFamilyInput("A first read that served granted fixture data from an active authorization", {
-      owner: "target",
-    });
+  const local = first.calls.length === 0 ? first.protectedRequest?.localAuthorization : undefined;
+  const initial = call ?? local;
+  if (!(servedFixtureData(first.response) && initial?.active)) {
+    throw new MissingFamilyInput(
+      "A first read that served granted fixture data with an observed active authorization",
+      {
+        owner: "target",
+      }
+    );
   }
-  const seconds = wait(call);
+  const seconds = wait(initial);
   if (seconds === undefined) {
     throw new MissingFamilyInput(`An active answer whose exp lets the ${rule} be told apart`, { owner: "target" });
   }
@@ -280,6 +291,19 @@ async function agesOut(
   const later = await readIntrospected(family, seen, token, primary);
   for (const each of later.calls) {
     seen.cite(describeIntrospectionCall(each));
+  }
+  if (local) {
+    const firstAt = first.protectedRequest?.at;
+    const laterAt = later.protectedRequest?.at;
+    if (firstAt === undefined || laterAt === undefined || laterAt - firstAt < seconds || later.calls.length > 0) {
+      seen.unresolved(
+        "Correlated local protected-read observations across the required clock advance, with no external introspection call"
+      );
+      return;
+    }
+    seen.cite(
+      "The fixture recorded local active resolution before revocation and a protected reply after the clock bound."
+    );
   }
   const decision = inactiveReadDecision(later.response);
   if (decision === undefined || later.calls.some((each) => each.active)) {
@@ -314,7 +338,13 @@ const cacheAgesOut = defineCase(
     const expiry = new Observation("Cached introspection after exp");
     // No exp: only the 60-second bound applies.
     const boundedAge = await observeLeg(sixty, () =>
-      agesOut(family, sixty, "exp-absent", () => CACHE_SECONDS + 1, "60-second bound")
+      agesOut(
+        family,
+        sixty,
+        "exp-absent",
+        ({ expiresIn }) => (expiresIn === undefined || expiresIn > CACHE_SECONDS + 1 ? CACHE_SECONDS + 1 : undefined),
+        "60-second bound"
+      )
     );
     // exp a few seconds out: the exp bound applies well inside 60 seconds.
     const boundedExpiry = await observeLeg(expiry, () =>
@@ -323,7 +353,7 @@ const cacheAgesOut = defineCase(
         expiry,
         "exp-soon",
         (first) => {
-          const expiresIn = first?.expiresIn;
+          const { expiresIn } = first;
           return expiresIn !== undefined && expiresIn >= 0 && expiresIn + 1 < CACHE_SECONDS ? expiresIn + 1 : undefined;
         },
         "exp bound"

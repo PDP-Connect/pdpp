@@ -25,6 +25,7 @@ import {
 
 /** The least granularity Core allows a server to declare (8.L2048a). */
 const LEAST_GRANULARITY = 3600;
+const FRESHNESS_INSTANCE_CASE = "8.10-1/freshness-lists-each-authorized-instance-once";
 const UTC = /(?:Z|\+00:00)$/iu;
 const ZERO_FRACTION = /^0*$/u;
 const FAILURE_MEMBER = /(?:^|[_-])(?:fail(?:ed|ure)?|error|outage|unavailable|down)(?:$|[_-])/iu;
@@ -223,7 +224,13 @@ const instancesCase: FamilyCase<"resources"> = {
       const responses = carried.map(({ response }) => response);
       const listed = arraysOf(carried);
       const ids = (entries: readonly Entry[]) => entries.map(({ instance_id }) => instance_id);
-      const each = (label: string, holds: (entries: readonly Entry[]) => boolean, success: string, failure: string) => {
+      const each = (
+        label: string,
+        holds: (entries: readonly Entry[]) => boolean,
+        success: string,
+        failure: string,
+        sample?: string
+      ) => {
         const seen = judge(label, fetched, responses);
         if (listed.length < carried.length) {
           seen.unresolved("A freshness array on each client response that carries freshness");
@@ -233,7 +240,7 @@ const instancesCase: FamilyCase<"resources"> = {
             surface.response,
           ]);
         }
-        return seen.outcome();
+        return sample ? seen.sampledOutcome(FRESHNESS_INSTANCE_CASE, sample) : seen.outcome();
       };
       const kind = judge("The type of each freshness member", fetched, responses);
       for (const surface of carried) {
@@ -251,9 +258,9 @@ const instancesCase: FamilyCase<"resources"> = {
         named.unresolved("A client records page that carries a record and a freshness array");
       } else {
         named.expect(
-          ids(pageEntries).includes(pageInstance),
-          "Freshness on the records page named the instance_id its records carry.",
-          "Freshness on the records page did not name the instance_id its records carry.",
+          authorizedHandles.includes(pageInstance) && ids(pageEntries).includes(pageInstance),
+          "The record and freshness named the same independently issued client handle.",
+          "The record or freshness did not use the independently issued client handle.",
           [page]
         );
       }
@@ -268,13 +275,15 @@ const instancesCase: FamilyCase<"resources"> = {
               return entries.length === authorizedHandles.length && authorizedHandles.every((id) => actual.has(id));
             },
             "Freshness named exactly the instances the grant authorizes, once each",
-            "Freshness omitted, repeated or added an instance outside the authorized inventory"
+            "Freshness omitted, repeated or added an instance outside the authorized inventory",
+            "Authorized handles on the sampled client freshness surfaces."
           ),
           "8.L2179b": each(
             "Authorized instances freshness leaves out",
             (entries) => authorizedHandles.every((id) => ids(entries).includes(id)),
             "Freshness named every authorized instance",
-            "Freshness left out an authorized instance"
+            "Freshness left out an authorized instance",
+            "The sampled client freshness arrays list the authorized handles even on a page that holds one record."
           ),
           "8.L2179c": each(
             "Instances freshness repeats",
@@ -300,7 +309,13 @@ const instancesCase: FamilyCase<"resources"> = {
             "No recognized failure-time member was found in the observed client freshness",
             "A client freshness entry carried a failure timestamp"
           ),
-          "8.L2183a": worst(named.outcome(), owned.sameIds),
+          "8.L2183a": worst(
+            named.sampledOutcome(
+              FRESHNESS_INSTANCE_CASE,
+              "Pairwise handle equality on the sampled client record and freshness."
+            ),
+            owned.sameIds
+          ),
           "8.10-10": owned.failure,
         },
       };

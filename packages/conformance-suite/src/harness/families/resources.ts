@@ -302,8 +302,11 @@ export interface ResourceIntrospectionCall {
 
 /** One protected request the resource server answered. */
 export interface ResourceProtectedRequest {
+  /** Resource clock in seconds at the protected request. */
   readonly at: number;
   readonly inbound: number;
+  /** Local resolution of the bearer on this exact request, observed independently of its HTTP response. */
+  readonly localAuthorization?: { readonly active: boolean; readonly expiresIn?: number };
   /** An actual authorization-path trace for an owner request, including grant synthesis if performed. */
   readonly ownerAuthorization?: { readonly clientGrantConstructed: boolean };
   readonly path: string;

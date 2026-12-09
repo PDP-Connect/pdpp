@@ -181,11 +181,11 @@ test("RS-32a does not pass two identical lists that served the ungranted field a
 
 // ---- RS-33a needs a 200
 
-test("RS-33a does not pass lists answered 500 whose body is in the expected order", async () => {
+test("RS-33a leaves a list answered 500 Not verified even with a correctly ordered body", async () => {
   const outcome = await verdict("RS-33a", {
     edit: (exchange, answer) => (isList(exchange) ? { ...answer, status: 500 } : answer),
   });
-  assert.equal(outcome, "fail");
+  assert.equal(outcome, "not-verified");
 });
 
 for (const status of [429, 503]) {
