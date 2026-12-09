@@ -91,6 +91,16 @@ export type PlannedRecord =
 /** A planned record a declaration can sit over: one a case, a slot or a missing suite case would have decided. */
 export type PlannedCaseRecord = Extract<PlannedRecord, { readonly kind: "cases" | "statement-slot" | "gap" }>;
 
+/** Exact existing legacy assertion links; callers keep unlinked and shared cases unless all their records are opted out. */
+export function legacyLinkedRecords(roles: readonly ClauseRole[]): ReadonlyMap<string, readonly RequirementRecord[]> {
+  const links = CORE_RECORDS.filter((record) => roles.includes(record.role)).flatMap(legacyPlanItems);
+  return new Map(
+    [...Map.groupBy(links, (item) => item.legacy?.caseId)].flatMap(([caseId, items]) =>
+      caseId === undefined ? [] : [[caseId, items.map(({ requirement }) => requirement)] as const]
+    )
+  );
+}
+
 /** The cases a planned entry runs, including those under a declaration. */
 function entryCases(entry: PlannedRecord): readonly AssertionPlanItem[] {
   if (entry.kind === "declared") {

@@ -19,6 +19,7 @@ import {
 } from "./guided-start-input.ts";
 
 export { GuidedStartError } from "./guided-start-input.ts";
+export { readRunWorksheets } from "./worksheets.ts";
 
 const USAGE = `pdpp-conformance init [--answers FILE]
 Create pics.yaml and pixit.yaml in the current directory and preview the plan.
@@ -218,7 +219,7 @@ function preview(answers: GuidedAnswers) {
         ),
       ...recommendationNotes(answers, selections),
       "Deselecting a record here does not establish Not applicable or alter any suite verdict.",
-      "The runner does not read these worksheets automatically. Fill in the testing inputs before preparing a separate target configuration.",
+      "Run with --target from this directory to use these worksheets, or choose them with --pics and --pixit.",
       "",
     ].join("\n"),
   };

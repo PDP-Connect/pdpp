@@ -55,6 +55,16 @@ rather than a server fix. A Not applicable result needs its cited condition and
 observed evidence of absence; unknown capability support is not absence.
 Keep `--private-diagnostics` output separate from the shareable reports.
 
+### Use the worksheets you made with `init`
+
+1. Run `pdpp-conformance init` and answer the questions for the roles you are testing. It writes `pics.yaml` and `pixit.yaml` without contacting the product.
+2. Choose the same disposable target in `--target`. Optionally fill the target name, version, address, or declared paths in `pixit.yaml` to catch a mismatch. The worksheet cannot retarget the run or supply credentials. Its fixture notes are for configuring your adapter, not evidence.
+3. Run from the worksheet directory, or pass `--pics <path> --pixit <path>`. Missing default files leave a run unchanged. If either supplied file is invalid, the runner lists the worksheet problems before starting the target.
+4. A **No** skips only cases that check duties conditional on that exact capability. A shared case still runs for any other selected duty. A blank answer, an unconditional duty, and a recommendation stay in the plan. A skipped check stays unverified; it is not a pass or proof the duty does not apply.
+5. A **Capability answers** report row compares your answers with evidence already captured in the adapter's isolated setup (`capabilityObservations`). Look for a contradiction, missing evidence, or a temporary HTTP error without changing Core coverage. Do not put credentials or record data in the worksheets. To run just this diagnostic, use `--case capability-consistency`.
+
+The check reads the scoped signs named in Core: the revocation endpoint (2541/2779), review language metadata (49/1075), freshness (2040/2175), and an observed view's frozen fields (914/916/918). RFC 8414 defines the refresh-token grant and client-authentication metadata; RFC 9126 defines the PAR endpoint metadata. These are signs of support, not proof that a feature works. An adapter with no captured observation cannot settle that answer.
+
 To retry one case, add `--case <case-id>`. The runner still sets up and tears down the target normally. It writes a new report with `run.selectedCaseId` and keeps the full plan visible so every other case remains unobserved. The terminal prints the selected case verdict. A successful case rerun exits 2 because the run is incomplete. Exit 1 can also mean a setup failure. Check whether the runner wrote a report before treating it as an observed case failure. Attach review evidence to a full run.
 
 The [resource server exercise](examples/projection-server.mjs) has one synthetic record and a grant limited to its ID. Start it with `node packages/conformance-suite/examples/projection-server.mjs`, then run this case from another terminal at the checkout root:

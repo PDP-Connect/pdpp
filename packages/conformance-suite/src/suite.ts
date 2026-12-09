@@ -3,22 +3,27 @@
 //
 // The suite: the set of cases, and the run that turns a target into a report.
 
+import type { GuidedCapabilityAnswers, GuidedItem } from "./cli/guided-start-catalog.ts";
+import { guidedDeselection } from "./cli/guided-start-catalog.ts";
 import type { TargetAdapter } from "./harness/adapter.ts";
 import type { FamilyAdapters } from "./harness/family.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
 import { assertionId, makeContext, notRun, runCases, runFamilyAssertions } from "./harness/runner.ts";
-import { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "./report/plan.ts";
+import { interimLegacyCaseVerdict } from "./report/interim-legacy.ts";
+import { assessPlan, buildAssessmentPlan, legacyAssertionResults, legacyLinkedRecords } from "./report/plan.ts";
 import type { AssertionResult, AssessmentReport, CaseResult, ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, buildReport, validateTargetRoles, withAssessedRecords } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { readTargetReviewIdentity } from "./report/review-evidence.ts";
 import { shareableAssessmentSubject } from "./report/shareable.ts";
 import { byCode } from "./report/subject.ts";
-import { reason } from "./report/verdict.ts";
+import { INPUT, reason } from "./report/verdict.ts";
 import { DEFAULT_SPEC_VERSION } from "./requirements/matrix.ts";
+import { CORE_RECORDS } from "./requirements/records/index.ts";
 import { readSuiteRevision } from "./suite-revision.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "./tests/authorization-review-privacy.ts";
 import { AUTHORIZATION_SERVER_CASES } from "./tests/authorization-server.ts";
+import { capabilityConsistencyReport } from "./tests/capability-consistency.ts";
 import { CLIENT_CASES } from "./tests/client.ts";
 import { CLIENT_CLAIMS_ENFORCEMENT_CASES } from "./tests/client-claims-enforcement.ts";
 import { CLIENT_IDENTITY_CASES } from "./tests/client-identity.ts";
@@ -274,6 +279,7 @@ export async function assessFamilies(
   options: {
     /** This run's legacy case results, deciding the client records the matrix links to them. */
     readonly legacyResults?: readonly CaseResult[];
+    readonly capabilityAnswers?: GuidedCapabilityAnswers | undefined;
   } = {}
 ): Promise<AssessmentReport> {
   // A supplied declaration puts the source-declaration records in scope, assessed against it.
@@ -283,7 +289,13 @@ export async function assessFamilies(
     artifacts,
     declarations: adapter.declarations,
   });
-  const planned = new Set(plan.cases.map(({ caseId }) => caseId));
+  const deselected = new Map(
+    plan.cases.flatMap(({ caseId, requirement }) => {
+      const item = options.capabilityAnswers && guidedDeselection(requirement, options.capabilityAnswers);
+      return item ? [[caseId, item] as const] : [];
+    })
+  );
+  const planned = new Set(plan.cases.filter(({ caseId }) => !deselected.has(caseId)).map(({ caseId }) => caseId));
   // One case at a time: a target holds one set of retained state (grants, declarations) the cases share.
   const groups: (readonly AssertionResult[])[] = [];
   for (const testCase of registeredFamilyCaseList()) {
@@ -297,7 +309,8 @@ export async function assessFamilies(
     ...groups.flat().filter(({ caseId }) => planned.has(caseId)),
     ...legacyAssertionResults(plan, options.legacyResults ?? [], {
       answersInProcess: adapter.answersInProcess === true,
-    }),
+    }).filter(({ caseId }) => !deselected.has(caseId)),
+    ...[...deselected].map(([caseId, item]) => ({ caseId, outcome: "not-run" as const, reason: worksheetHold(item) })),
   ];
   const limits = [
     ...(adapter.limits ?? []),
@@ -331,10 +344,78 @@ export async function runSuite(
 }
 
 export interface SuiteOptions {
+  readonly capabilityAnswers?: GuidedCapabilityAnswers;
   readonly createClientTarget?: ClientTargetFactory;
   readonly reviewEvidence?: ReviewEvidenceInput;
   readonly selectedCaseId?: string;
   readonly verifyTarget?: (target: ConformanceReport["target"]) => void;
+}
+
+const worksheetHold = (item: GuidedItem) =>
+  reason.control(
+    INPUT.capability(item),
+    `PICS answered No for ${item}; this conditional record was not run. A worksheet answer does not prove inapplicability.`
+  );
+
+/** Do not skip a shared case when any linked record still needs to run. Unmapped cases remain selected. */
+function legacyWorksheetHolds(
+  cases: readonly ConformanceCase[],
+  roles: ConformanceReport["target"]["roles"],
+  answers: GuidedCapabilityAnswers
+): ReadonlyMap<string, GuidedItem> {
+  const linked = legacyLinkedRecords(roles);
+  const records = new Map(CORE_RECORDS.map((record) => [record.id, record]));
+  return new Map(
+    cases.flatMap((entry) => {
+      const direct = records.get(entry.requirementId ?? entry.clauseId);
+      const scoped = [...(linked.get(entry.caseId) ?? []), ...(direct ? [direct] : [])];
+      const items = scoped.map((record) => guidedDeselection(record, answers));
+      const [first] = items;
+      return first && items.every(Boolean) ? [[entry.caseId, first] as const] : [];
+    })
+  );
+}
+
+function legacyWorksheetResult(entry: ConformanceCase, item: GuidedItem): CaseResult {
+  return {
+    ...(entry.requirementId === undefined ? { clauseId: entry.clauseId } : { requirementId: entry.requirementId }),
+    ...interimLegacyCaseVerdict({ outcome: "not-run", reason: worksheetHold(item) }),
+    caseId: entry.caseId,
+    assertion: entry.assertion,
+    ...(entry.observation && { observation: entry.observation }),
+    durationMs: 0,
+  };
+}
+
+async function observeCapabilities(adapter: TargetAdapter) {
+  try {
+    return (await adapter.capabilityObservations?.()) ?? {};
+  } catch {
+    // An absent capture is not a negative product observation or a run-wide setup failure.
+    return {};
+  }
+}
+
+/**
+ * Run the planned cases. Cases a worksheet No holds back are reported as not run, and the worksheet answers are compared
+ * with what setup observed before any case runs. With no worksheet answers this is a plain run.
+ */
+async function runWithWorksheets(
+  adapter: TargetAdapter,
+  planned: readonly ConformanceCase[],
+  roles: ConformanceReport["target"]["roles"],
+  answers: GuidedCapabilityAnswers | undefined,
+  context: Parameters<typeof runCases>[1]
+) {
+  const capabilityConsistency =
+    answers === undefined ? undefined : capabilityConsistencyReport(answers, await observeCapabilities(adapter));
+  const held = answers && legacyWorksheetHolds(planned, roles, answers);
+  const ran = await runCases(held ? planned.filter(({ caseId }) => !held.has(caseId)) : planned, context);
+  const holds = planned.flatMap((entry) => {
+    const item = held?.get(entry.caseId);
+    return item ? [legacyWorksheetResult(entry, item)] : [];
+  });
+  return { capabilityConsistency, results: [...ran, ...holds] };
 }
 
 /**
@@ -372,7 +453,13 @@ export async function runAssessedSuite(
     const planned = roles.includes("client")
       ? isolateAccessorCases(scopedCases, adapter, target, options.createClientTarget)
       : scopedCases;
-    const results = await runCases(planned, client ? { ...context, client } : context);
+    const { capabilityConsistency, results } = await runWithWorksheets(
+      adapter,
+      planned,
+      roles,
+      options.capabilityAnswers,
+      client ? { ...context, client } : context
+    );
     const report = buildReport({
       suite: { ...SUITE, ...readSuiteRevision() },
       specVersion: DEFAULT_SPEC_VERSION,
@@ -388,8 +475,14 @@ export async function runAssessedSuite(
       },
       cases: results,
     });
-    const assessment = withAssessment ? await assessFamilies(adapter, roles, { legacyResults: results }) : undefined;
-    return { report: withAssessedRecords(report, assessment), ...(assessment && { assessment }) };
+    const assessment = withAssessment
+      ? await assessFamilies(adapter, roles, { legacyResults: results, capabilityAnswers: options.capabilityAnswers })
+      : undefined;
+    const assessedReport = withAssessedRecords(report, assessment);
+    return {
+      report: capabilityConsistency ? { ...assessedReport, capabilityConsistency } : assessedReport,
+      ...(assessment && { assessment }),
+    };
   } catch (error) {
     failed = true;
     throw error;

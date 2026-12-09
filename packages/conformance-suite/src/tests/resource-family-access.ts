@@ -1970,7 +1970,7 @@ const metadataTruth = defineCase(
         [metadata, owner]
       );
     } else if (isAuthorizationRefusal(owner)) {
-      selfExport.unresolved("An owner credential independently authorized for this stream and read operation");
+      selfExport.unresolved("An owner bearer independently authorized for this stream and read operation");
       // Self-export is optional, so use the owner-scoped stream listing as a separate witness.
       const ownerListing = await kinds.get(family, "/streams", { token: ownerToken });
       if (decodedStreamListReply(ownerListing)) {

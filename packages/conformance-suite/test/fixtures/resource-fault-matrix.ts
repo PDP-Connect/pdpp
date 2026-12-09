@@ -134,13 +134,17 @@ export const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[
   // Stripping an error's type fails the duties that are the error-table row itself (Core 2413 to 2434): the table sweep and
   // the explicit-type refusals of Core 2416 and 2417. Core 2234, 2247, 2257 and 2580 name a status and a code only, and
   // Core 2402 to 2403 make an absent type opaque, so the cases that judge those sentences stay green.
-  "RS-6": ["8.L2416a", "8.L2416b", "RS-11a"],
+  // The new cursor case judges the whole invalid_cursor table row (Core 2413), type included.
+  "RS-6": ["8.L2416a", "8.L2416b", "RS-11a", "8.16-8"],
   // Ignoring `view` skips the syntax check that Core 2223 and 2414 put before the stream decision.
   "RS-10": ["4.7-14a"],
   "RS-31a": ["RS-32a", "8.L2416b"],
   "RS-32a": ["8.L2416b"],
   // The composite stand-in fault also permits expansion under Core 2600.
-  "RS-21a": ["RS-21b", "8.L2255a"],
+  // It also honors another grant's cursor, which the 8.16-8 refusals send as well.
+  "RS-21a": ["RS-21b", "8.L2255a", "8.16-8"],
+  // Ignoring request filters also lets a cursor issued for one owner filter be read under another.
+  "RS-5b": ["8.16-8"],
   // Replaying a full snapshot can expose the write on a continuation page.
   "RS-7b": ["8.L2255b", "8.L2255a"],
   // Suppressing the newly visible row hides the late insertion from the next session.
@@ -208,7 +212,8 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
   "8.L2380a": [["8.L2368a/direct-blob-replies-name-known-byte-length", "decoded deciding resource exchange"]],
   "RS-14": [["RS-20d/owner-tombstones-say-why", "A current owner query declaring a range over created_at"]],
   "RS-13": [
-    ["8.L2045a/metadata-token-kinds-and-self-export-match-reads", "An owner credential independently authorized"],
+    ["8.16-8/invalid-cursor-refusals", "A first page of the owner's read with a continuation"],
+    ["8.L2045a/metadata-token-kinds-and-self-export-match-reads", "An owner bearer independently authorized"],
     ["8.L2416a/owner-current-field-error", "A successful owner-current read"],
     ["8.L2345c/owner-delete-obeys-instance-selector", "A record in the single-instance owner stream"],
     ["RS-23a/instance-handles-on-records-and-reads", "An independent owner read with the shared key"],

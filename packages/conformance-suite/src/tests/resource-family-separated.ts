@@ -830,7 +830,7 @@ const jwt = defineCase("separated-jwt-read-honors-introspection-revocation", ["8
       facet.clientTokenFormat !== "opaque",
       reason.fixture(
         "consistent-token-format-evidence-facet",
-        "Consistent token-format evidence: the facet declares opaque tokens but the issued token has a signed JWT shape"
+        "Consistent token-format evidence: the facet declares opaque tokens but the issued bearer has a signed JWT shape"
       )
     );
     const revoke = needed(

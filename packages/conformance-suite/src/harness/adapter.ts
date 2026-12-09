@@ -24,6 +24,7 @@ import type { ProductionRelease, SubjectPins } from "../report/subject.ts";
 import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { TargetDeclarations } from "../requirements/declared-outcomes.ts";
+import type { CapabilityObservations } from "../tests/capability-consistency.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
 import type { DetailExpansionTranscript } from "./detail-expansion-transcript.ts";
 import type { FamilyAdapters } from "./family.ts";
@@ -80,7 +81,26 @@ export interface PassiveOperatorEvidence {
 }
 
 /** `Bearer <value>`, and `<name>[": =]<value>` for any name that mentions a token, secret, password or key. */
-const BEARER_VALUE = /\bBearer\s+[^\s"',;]+/giu;
+const BEARER_VALUE = /\bBearer\s+(?<value>[^\s"',;]+)/giu;
+const TOKEN_CHARACTERS = /^[\w\-.~+/]+=*$/u;
+const TOKEN_SIGNS = /[\d\-._~+/=]/u;
+const TRAILING_PUNCTUATION = /[.:)\]]+$/u;
+const INNER_CAPITAL = /[A-Z]/u;
+const LONG_WORD = 16;
+/**
+ * Whether the text after "bearer" is shaped like a credential (RFC 6750 b64token) rather than the next word of a
+ * sentence ("The bearer for this operation is optional"). A lone lowercase or capitalised word is prose; a value with a
+ * digit, a token punctuation mark, a capital inside it or sixteen letters is not, and is redacted.
+ */
+function bearerCredential(value: string): boolean {
+  const body = value.replace(TRAILING_PUNCTUATION, "");
+  if (!TOKEN_CHARACTERS.test(body)) {
+    return false;
+  }
+  return TOKEN_SIGNS.test(body) || body.length >= LONG_WORD || INNER_CAPITAL.test(body.slice(1));
+}
+const redactBearer = (match: string, value: string) =>
+  bearerCredential(value) ? `Bearer [redacted]${value.slice(value.replace(TRAILING_PUNCTUATION, "").length)}` : match;
 const AUTHORIZATION_VALUE = /\bAuthorization\s*:\s*(?:Basic\s+[A-Za-z0-9+/=]+|Bearer\s+[^\s"',;]+|[^\s"',;]+)/giu;
 // Match names and separators only. An ordinary key must not swallow a
 // nested credential assignment in its value or in an embedded callback URL.
@@ -148,7 +168,7 @@ export function unavailableHook(
 export function redactCredentials(text: string): string {
   const redactText = (value: string) =>
     redactNamedValues(
-      value.replace(AUTHORIZATION_VALUE, "Authorization: [redacted]").replace(BEARER_VALUE, "Bearer [redacted]")
+      value.replace(AUTHORIZATION_VALUE, "Authorization: [redacted]").replace(BEARER_VALUE, redactBearer)
     )
       .replace(JWT_VALUE, "[redacted]")
       .replace(URL_USERINFO, "$<scheme>[redacted]@");
@@ -1193,6 +1213,8 @@ export interface TargetAdapter {
    */
   blobFixture?: () => Promise<BlobFixture | null>;
   readonly capabilities: TargetCapabilities;
+  /** Bounded wire observations already captured by the target's normal isolated setup. Never infer support from PICS. */
+  capabilityObservations?: () => Promise<CapabilityObservations>;
 
   /** Instrumented client under test when this adapter claims the client role. */
   readonly clientUnderTest?: ClientUnderTest;

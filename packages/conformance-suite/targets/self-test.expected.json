@@ -2904,7 +2904,7 @@
     "8.16-5": "n/a|role:client",
     "8.16-6": "uncovered|permission",
     "8.16-7": "pass|-",
-    "8.16-8": "not-run|fixture:completed-observation",
+    "8.16-8": "pass|-",
     "8.17-1": "pass|-",
     "8.17-10": "pass|-",
     "8.17-11": "pass|-",

@@ -21,6 +21,7 @@ import {
   attestationScreening,
 } from "./cli/assessment-options.ts";
 import { GuidedStartError, runGuidedStart } from "./cli/guided-start.ts";
+import { readRunWorksheets, verifyWorksheetTarget, WorksheetError } from "./cli/worksheets.ts";
 import type { TargetAdapter } from "./harness/adapter.ts";
 import { rolePlan } from "./plan.ts";
 import { renderAssessmentMarkdown } from "./report/assessment-markdown.ts";
@@ -43,6 +44,7 @@ import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { ReviewEvidenceError } from "./report/review-evidence.ts";
 import { assertRerunTarget, SuitePublicationIdentityError, shareableReport } from "./report/shareable.ts";
 import { parseApplicabilityDeclarations } from "./requirements/applicability.ts";
+import { CAPABILITY_CONSISTENCY } from "./requirements/capability-consistency.ts";
 import { isCoreRole, SPEC_SOURCE } from "./requirements/catalog.ts";
 import { ALL_CASES, runAssessedSuite } from "./suite.ts";
 import { SUITE_SHA256 } from "./suite-identity.ts";
@@ -67,6 +69,8 @@ Options:
                      Validate local target configuration and role before running cases.
                      Requires --target. A module factory can start resources when loaded.
   --case <id>        Rerun one case against the selected target. Other evidence stays incomplete.
+  --pics <path>      Read capability answers; defaults to pics.yaml when present.
+  --pixit <path>     Read deployment checks; defaults to pixit.yaml when present.
   --core-candidate 490
                      Include an applicability preview alongside the unchanged locked Core report.
                      Pending editor wording, never a conformance classification.
@@ -346,6 +350,9 @@ function renderRunOutput(report: ReturnType<typeof shareableReport>, markdown: s
   if (!report.run.selectedCaseId) {
     return markdown;
   }
+  if (report.run.selectedCaseId === CAPABILITY_CONSISTENCY.id && report.capabilityConsistency) {
+    return `${report.capabilityConsistency.outcome.toUpperCase()} ${CAPABILITY_CONSISTENCY.id}\n`;
+  }
   const [result] = report.requirements.flatMap((row) => row.cases).concat(report.clauseCases);
   if (!result) {
     return markdown;
@@ -383,6 +390,28 @@ function selectCase(caseId: string | undefined, reviewEvidencePath: string | und
   return selectedCase;
 }
 
+/** `--case capability-consistency` runs only the worksheet diagnostic: no Core case, no assessment. */
+function runScope(values: ReturnType<typeof parseCli>["values"]) {
+  if (values.case === CAPABILITY_CONSISTENCY.id) {
+    if (values["review-evidence"]) {
+      throw new CliError("Use a full run to attach review evidence.");
+    }
+    return {
+      cases: [] as typeof ALL_CASES,
+      diagnosticOnly: true,
+      selectedCase: undefined,
+      selectedCaseId: CAPABILITY_CONSISTENCY.id as string,
+    };
+  }
+  const selectedCase = selectCase(values.case, values["review-evidence"]);
+  return {
+    cases: selectedCase ? [selectedCase] : ALL_CASES,
+    diagnosticOnly: false,
+    selectedCase,
+    selectedCaseId: selectedCase?.caseId,
+  };
+}
+
 function verifyRerunTarget(original: unknown, target: ConformanceReport["target"]): void {
   try {
     const { fixturePinned } = assertRerunTarget(original, {
@@ -408,6 +437,8 @@ function parseCli() {
   return parseArgs({
     options: {
       target: { type: "string" },
+      pics: { type: "string" },
+      pixit: { type: "string" },
       case: { type: "string" },
       "core-candidate": { type: "string" },
       "match-report": { type: "string" },
@@ -470,12 +501,16 @@ async function main(): Promise<number> {
 }
 
 async function runTarget(values: ReturnType<typeof parseCli>["values"] & { target: string }): Promise<number> {
-  const selectedCase = selectCase(values.case, values["review-evidence"]);
+  const { cases, diagnosticOnly, selectedCase, selectedCaseId } = runScope(values);
+  const worksheets = readRunWorksheets({
+    ...(values.pics !== undefined && { pics: values.pics }),
+    ...(values.pixit !== undefined && { pixit: values.pixit }),
+  });
   const originalPath = values["match-report"];
   const original =
     originalPath === undefined ? undefined : readJsonFile(originalPath, "Original shareable Core report");
 
-  const { screen, assessmentPaths } = assessmentInputs(values, selectedCase !== undefined);
+  const { screen, assessmentPaths } = assessmentInputs(values, selectedCaseId !== undefined);
   const paths = [
     values.json,
     values.markdown,
@@ -485,6 +520,7 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
   ].filter((path) => path !== undefined);
   checkDestinations(paths, [
     values.target,
+    ...worksheets.files,
     ...[values.statements, values["trust-root"], values.revocations, values.subject].filter(
       (path) => path !== undefined
     ),
@@ -494,10 +530,13 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
   const spec = readSpecText();
   const targetPath = values.target;
   const adapter = await loadPreparedTarget(targetPath, (candidate) => {
+    verifyWorksheetTarget(worksheets, candidate);
     if (selectedCase && !candidate.roles.includes(assertCaseScope(selectedCase))) {
       throw new CliError("The selected case does not match a role in this target configuration.");
     }
   });
+  // The diagnostic alone still compares an empty answer set with what the target's setup observed.
+  const capabilityAnswers = worksheets.pics?.answers ?? (diagnosticOnly ? {} : undefined);
   const manifest = values["review-evidence"];
   const reviewEvidence: ReviewEvidenceInput | undefined =
     manifest === undefined
@@ -508,9 +547,10 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
         };
   const { report: diagnostics, assessment: observed } = await runAssessedSuite(
     adapter,
-    selectedCase ? [selectedCase] : ALL_CASES,
+    cases,
     {
-      ...(selectedCase ? { selectedCaseId: selectedCase.caseId } : {}),
+      ...(selectedCaseId && { selectedCaseId }),
+      ...(capabilityAnswers && { capabilityAnswers }),
       ...(reviewEvidence ? { reviewEvidence } : {}),
       ...(originalPath === undefined ? {} : { verifyTarget: (target) => verifyRerunTarget(original, target) }),
       ...(adapter.roles.length === 1 && adapter.roles.includes("client")
@@ -518,7 +558,7 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
           { createClientTarget: adapter.createClientTarget?.bind(adapter) ?? (() => loadAdapter(targetPath)) }
         : {}),
     },
-    !selectedCase
+    selectedCaseId === undefined
   ).catch((error: unknown) => executionFailure(error, values["private-diagnostics"]));
   const assessment = observed && screen ? screen(observed) : observed;
   if (reviewEvidence) {
@@ -649,6 +689,7 @@ main().then(
     const reason =
       error instanceof CliError ||
       error instanceof GuidedStartError ||
+      error instanceof WorksheetError ||
       error instanceof ReviewEvidenceError ||
       error instanceof ReportPathError ||
       error instanceof SuitePublicationIdentityError

@@ -840,6 +840,7 @@ export type ResourceFault =
   | "RS-8"
   | "RS-20c"
   | "RS-21a"
+  | "8.16-8"
   | "RS-12b"
   | "RS-13"
   | "RS-18a"
@@ -1007,6 +1008,7 @@ export const RESOURCE_FAULTS = [
   "RS-8",
   "RS-20c",
   "RS-21a",
+  "8.16-8",
   "RS-12b",
   "RS-13",
   "RS-18a",

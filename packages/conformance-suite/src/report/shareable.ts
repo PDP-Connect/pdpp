@@ -184,6 +184,7 @@ export function shareableReport(report: ConformanceReport): ShareableReport {
     reportVersion: report.reportVersion,
     suite: report.suite,
     processingProfileClaim: report.processingProfileClaim,
+    ...(report.capabilityConsistency && { capabilityConsistency: report.capabilityConsistency }),
     spec: report.spec,
     specVersion: report.specVersion,
     clauseCoverage: report.clauseCoverage,
