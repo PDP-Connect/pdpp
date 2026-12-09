@@ -50,7 +50,7 @@ export const NOT_VERIFIED_CLEAN = [
   "7-1822-0/",
 ] as const;
 /** Cases whose every assertion is Not verified in a clean run, by design. */
-export const UNVERIFIED_PREFIXES = ["AS-39/", ...NOT_VERIFIED_CLEAN] as const;
+export const UNVERIFIED_PREFIXES = [...NOT_VERIFIED_CLEAN] as const;
 /**
  * The AS-10 record stays Not verified on a clean run; its sibling 8.L2000a is observed and passes.
  * AS-8 (Core 2521) also needs the expiry, refresh-token and companion endings; the stand-in supplies no
@@ -59,6 +59,9 @@ export const UNVERIFIED_PREFIXES = ["AS-39/", ...NOT_VERIFIED_CLEAN] as const;
 export const UNVERIFIED_RECORDS = [
   "AS-10/token-family-first-single-use-window@AS-10",
   "AS-8/token-family-immediate-introspection-revocation@AS-8",
+  // AS-39 also needs digest storage, disablement and the per-client retry interval; the narrower query and write records
+  // (7.21-6, 7-1714-0, 7-1714-3; Core 1713, 1714) are judged from what the case observes.
+  "AS-39/token-family-retired-public-query-only@AS-39",
 ] as const;
 /** Assertions a case leaves Not verified by a reasoned judgement: the stand-in cannot show the duty it names. */
 export const UNJUDGED_BY_DESIGN = [
@@ -87,6 +90,8 @@ const unverifiedInCleanRun = (caseId: string) =>
 /** The records a seeded fault fails, where the case records more than the one the fault is named for. */
 const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "AS-20": ["AS-20", "S10-token-security-18"],
+  // A refused retired-token query breaks the aggregate duty and its own record (Core 1713).
+  "AS-39": ["AS-39", "7.21-6"],
   // An access token that survives its revocation also fails the revocation cases that revoke and then introspect.
   "AS-8": ["AS-8", "S10-revocation-20", "S10-revocation-4", "S10-revocation-5"],
   "AS-25": ["AS-25", "P4-2", "P4-6", "P4-8", "P4-9"],

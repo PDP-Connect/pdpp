@@ -52,17 +52,13 @@ function exchangeVerdict(after: CapturedExchange, issued: string): CaseVerdict {
     : unverified("The exchange after the restore returned no decoded refusal, so no decision was observed.");
 }
 
-const restoredIssuance = (path: IssuancePath) =>
-  lifecycleCase(
+function restoredIssuance(path: IssuancePath) {
+  const probe = lifecycleCase(
     "AS-44",
     `D1a-no-${path}-issuance-from-restored-history`,
     `D1a. A correctly staged ${path} cannot issue or re-deliver credentials from a pre-revocation snapshot.`,
     "protocol-visible",
-    async (fixture, _query, deployment) => {
-      const absent = path !== "authorization-code" && capabilityAbsent(deployment, path);
-      if (absent) {
-        return absent;
-      }
+    async (fixture) => {
       if (!(fixture.stageIssuance && fixture.captureMain && fixture.restoreMain)) {
         return unverified("No staged issuance and declared snapshot controls for this path.");
       }
@@ -89,6 +85,19 @@ const restoredIssuance = (path: IssuancePath) =>
       return exchangeVerdict(after, "A staged exchange issued a credential from the restored pre-revocation snapshot.");
     }
   );
+  if (path === "authorization-code") {
+    return probe;
+  }
+  return {
+    ...probe,
+    run(context) {
+      const { lifecycleDeployment } = context.adapter;
+      const absent = lifecycleDeployment?.adapterId && capabilityAbsent(lifecycleDeployment, path);
+      // Configuration evidence decides the optional subcase before opening the fixture or discovery.
+      return absent ? Promise.resolve(absent) : probe.run(context);
+    },
+  } satisfies typeof probe;
+}
 
 const restoredRefresh = lifecycleCase(
   "AS-44",

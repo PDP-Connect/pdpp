@@ -47,7 +47,7 @@ test("each token and lifecycle case passes on the clean stand-in without PAR", a
   for (const result of results) {
     assert.equal(result.outcome, expectedCleanOutcome(result.caseId), JSON.stringify(result));
   }
-  assert.equal(results.filter(({ outcome }) => outcome === "pass").length, 76);
+  assert.equal(results.filter(({ outcome }) => outcome === "pass").length, 79);
   // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
   assert.equal(results.filter(({ outcome }) => outcome === "not-verified").length, 53);
 });

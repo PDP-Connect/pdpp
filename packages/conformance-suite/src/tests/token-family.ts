@@ -1782,53 +1782,131 @@ const finiteExpiration = defineCase(
   "per-record"
 );
 
-const historicalQuery = defineCase("AS-39", "token-family-retired-public-query-only", async (family) => {
-  input(family.client.authentication === "public", "Public client for historical lifecycle query");
-  const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
-  const as = await oauth(family);
-  const first = await issue(family, as);
-  await end(first.id, "keep");
-  const queryResponse = await as.lifecycle(first.id, first.token).catch(() => undefined);
-  const writeResponse = await as
-    .lifecycle(first.id, first.token, { pdpp_disposition: "delete" })
-    .catch(() => undefined);
-  const query = queryResponse ? lifecycleObservation(queryResponse, first.id) : undefined;
-  const write = writeResponse ? lifecycleObservation(writeResponse, first.id) : undefined;
-  const writeOutcome = write ? lifecycleWriteOutcome(write) : "not-verified";
-  if (writeOutcome === "fail") {
-    return observed(
-      "Retired-token query, disposition write and authenticated held-data query",
-      false,
-      "",
-      "The retired public client successfully changed held-data disposition."
+/** These existing observations can decide narrower records, not the whole historical-token duty. */
+export function retiredPublicLifecycleOutcomes(
+  query: AssertionOutcome,
+  write: AssertionOutcome,
+  held: AssertionOutcome,
+  queryState: AssertionOutcome = query
+) {
+  const writeContradiction = [write, held].find(({ outcome }) => outcome === "fail");
+  const writeRecord: AssertionOutcome =
+    writeContradiction ??
+    (write.outcome === "pass" && held.outcome === "pass"
+      ? { outcome: "pass", evidence: [...write.evidence, ...held.evidence] }
+      : unresolved("Retired-token write", "Decoded current-authentication refusal and unchanged held-data readback"));
+  const aggregateContradiction = [query, queryState, writeRecord].find(({ outcome }) => outcome === "fail");
+  return {
+    byRecord: {
+      "AS-39":
+        aggregateContradiction ??
+        unresolved(
+          "Retired-token query, disposition write and authenticated held-data query",
+          "Complete lifecycle decisions and separate digest-storage, disablement and per-client retry interval evidence"
+        ),
+      "7.21-6": query,
+      "7-1714-0": writeRecord,
+      "7-1714-3": writeRecord,
+    },
+  };
+}
+
+function capturedHistoricalDecision(
+  capture: TokenFamilyCapture,
+  decision: Decision,
+  source: string,
+  affirmative: string,
+  contradiction: string
+): AssertionOutcome {
+  return decision === "not-verified"
+    ? unresolved(source, "Decoded grant-bound reply for this observation")
+    : capture.attach(observed(source, decision === "pass", affirmative, contradiction), "late-lifecycle");
+}
+
+const historicalQuery = defineCase(
+  "AS-39",
+  "token-family-retired-public-query-only",
+  async (family) => {
+    input(family.client.authentication === "public", "Public client for historical lifecycle query");
+    const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
+    const as = await oauth(family);
+    const first = await issue(family, as);
+    await end(first.id, "keep");
+    const queryResponse = await as.lifecycle(first.id, first.token).catch(() => undefined);
+    const query = queryResponse ? lifecycleObservation(queryResponse, first.id) : undefined;
+    const state =
+      query?.status === 200 ? lifecycleFieldOutcome(query, "read_state", "revoked", "active") : "not-verified";
+    const acceptedQuery = query?.bound && query.status === 200 && query.answer?.read_state === "active";
+    let acceptance: Decision = "not-verified";
+    // Core 1713: a decoded refusal of a retired token the client was issued for this grant breaks the duty to accept it.
+    if (
+      query?.decodedRefusal ||
+      (query?.bound && query.answer?.error === "invalid_grant" && (query.status === 200 || query.status === 400))
+    ) {
+      acceptance = "fail";
+    } else if (state === "pass" || acceptedQuery) {
+      acceptance = "pass";
+    }
+    const queryRecord = capturedHistoricalDecision(
+      family.capture,
+      acceptance,
+      "Retired-token own-grant query",
+      "The public client's covering retired token was accepted for its own grant.",
+      "The grant-bound query refused the public client's covering retired token."
     );
-  }
-  const heldResponse = await as
-    .lifecycle(first.id, input(first.refresh, "Current refresh credential"))
-    .catch(() => undefined);
-  const held = heldResponse ? lifecycleObservation(heldResponse, first.id) : undefined;
-  const queryOutcome = query ? lifecycleFieldOutcome(query, "read_state", "revoked", "active") : "not-verified";
-  const heldOutcome = held ? lifecycleFieldOutcome(held, "held_data", "permitted", "erase") : "not-verified";
-  const outcome = combines([queryOutcome, writeOutcome, heldOutcome]);
-  if (outcome === "not-verified") {
-    return unresolved(
-      "Retired-token query, disposition write and authenticated held-data query",
-      "Decoded query, write and held-data decisions; a rate-limited or unavailable write remains open"
+    const queryState = capturedHistoricalDecision(
+      family.capture,
+      state,
+      "Retired-token query state",
+      "The queried grant reported revoked read state.",
+      "The retired-token query did not preserve the expected grant binding and revoked state."
     );
-  }
-  if (outcome === "fail") {
-    return observed(
-      "Retired-token query, disposition write and authenticated held-data query",
-      false,
-      "",
-      "The retired token was refused for its own query, its disposition write was accepted, or held data changed."
+    const writeResponse = await as
+      .lifecycle(first.id, first.token, { pdpp_disposition: "delete" })
+      .catch(() => undefined);
+    const write = writeResponse ? lifecycleObservation(writeResponse, first.id) : undefined;
+    const writeDecision = write ? lifecycleWriteOutcome(write) : "not-verified";
+    const acceptedWrite =
+      write?.status === 200 &&
+      write.bound &&
+      write.answer?.error === undefined &&
+      (write.answer?.held_data === "erase" || write.answer?.held_data === "permitted");
+    const nonAcceptance: Decision = writeDecision === "pass" ? "pass" : "not-verified";
+    const writeRecord = capturedHistoricalDecision(
+      family.capture,
+      acceptedWrite ? "fail" : nonAcceptance,
+      "Retired-token disposition write",
+      "The grant-bound write required current authentication.",
+      "The retired token received a successful disposition-write decision."
     );
-  }
-  return unresolved(
-    "Retired-token query, disposition write and authenticated held-data query",
-    "Adapter evidence that lifecycle tokens are stored as digests, can be disabled, and meet the per-client retry interval"
-  );
-});
+    if (writeDecision === "fail") {
+      return retiredPublicLifecycleOutcomes(
+        queryRecord,
+        writeRecord,
+        unresolved("Held-data readback", "Not observed after a contradictory write decision"),
+        queryState
+      );
+    }
+    const heldResponse = await as
+      .lifecycle(first.id, input(first.refresh, "Current refresh credential"))
+      .catch(() => undefined);
+    const held = heldResponse ? lifecycleObservation(heldResponse, first.id) : undefined;
+    const heldState =
+      held?.status === 200 && held.bound
+        ? lifecycleFieldOutcome(held, "held_data", "permitted", "erase")
+        : "not-verified";
+    const heldRecord = capturedHistoricalDecision(
+      family.capture,
+      heldState,
+      "Authenticated held-data readback",
+      "Held-data disposition stayed permitted.",
+      "Authenticated readback contradicted the expected unchanged held-data disposition."
+    );
+    return retiredPublicLifecycleOutcomes(queryRecord, writeRecord, heldRecord, queryState);
+  },
+  ["7.21-6", "7-1714-0", "7-1714-3"],
+  "per-record"
+);
 
 const orderedAssessment = defineCase(
   "AS-40",

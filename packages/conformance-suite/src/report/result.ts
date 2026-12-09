@@ -877,6 +877,8 @@ export interface CaseApplicability {
   readonly condition?: CoreCondition;
   readonly contradiction?: string;
   readonly evidence?: readonly AssertionEvidence[];
+  /** A narrower case was inapplicable; name the independent observation still needed for the wider record. */
+  readonly recordEvidenceGap?: string;
 }
 
 /** A private legacy result for a single duty, apart from the case's aggregate verdict. */

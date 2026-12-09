@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { unavailableHook } from "../harness/adapter.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
-import { capturedExchanges } from "../harness/http.ts";
+import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type {
@@ -42,10 +42,19 @@ function separatedGate(adapter: Parameters<typeof topologyDecision>[1], cite?: C
       return {
         outcome: "not-applicable",
         detail: `Core line ${decision.condition.coreLine}: ${decision.condition.condition}. Not applicable on this evidence.`,
-        applicability: { condition: decision.condition, evidence: decision.evidence },
+        applicability: {
+          condition: decision.condition,
+          evidence: decision.evidence,
+          recordEvidenceGap:
+            "A correlated local-equivalent observation of this Core duty; topology only excludes the separated exchange.",
+        },
       };
     default:
-      return { outcome: "not-verified", detail: `Missing input: ${decision.missingInput}`, cause: "target" };
+      return {
+        outcome: "not-verified",
+        detail: `Missing input: ${decision.missingInput} Set applicability.topology with the observed topology evidence, or expose a separatedIntrospectionFixture when the separated boundary exists.`,
+        cause: "target",
+      };
   }
 }
 
@@ -638,6 +647,11 @@ export const SEPARATED_INTROSPECTION_CASES = [
         return unverified("Requires the independently recorded Unix expiry of the same issued client token.");
       }
       const { introspection } = client;
+      if (isNonDecision(introspection.status)) {
+        return unverified(
+          "A deciding authenticated introspection response for the independently identified expiring token."
+        );
+      }
       const context = object(introspection.body);
       return introspection.status === 200 && context?.active === true && context.exp === tokenExpiry
         ? pass(capturedExchanges(introspection))
