@@ -38,6 +38,13 @@ import { declarationFor } from "../requirements/declared-outcomes.ts";
 import type { SeededStream, TargetAdapter } from "./adapter.ts";
 import { redactCredentials } from "./adapter.ts";
 import { attributeProductAnswer } from "./answer-attribution.ts";
+import {
+  familyResultWithExchanges,
+  installExchangeRecorder,
+  replayExchanges,
+  withExchangeLog,
+  withRecordedExchanges,
+} from "./case-exchanges.ts";
 import type { StopOutcome } from "./case-stop.ts";
 import { CaseStop, isStop, stop, stopEvidence, stopOutcomeOf } from "./case-stop.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
@@ -162,6 +169,9 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
   return run();
 }
 
+// Adapters read `fetch` when they are built; wrap it before any of them is.
+installExchangeRecorder();
+
 /** The one record a case speaks for; a case that states several records apart gives each its own result instead. */
 const onlyRecordId = (testCase: { readonly requirements: readonly { readonly id: string }[] }): string | undefined =>
   testCase.requirements.length === 1 ? testCase.requirements[0]?.id : undefined;
@@ -187,6 +197,15 @@ function observedFailure(error: ObservedConformanceFailure) {
 }
 
 export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
+  testCase: FamilyCase<Kind>,
+  adapter: Pick<TargetAdapter, "families" | "applicability">
+): Promise<AssertionResult> {
+  installExchangeRecorder();
+  const { value, exchanges } = await withExchangeLog(() => runFamilyCaseUnrecorded(testCase, adapter));
+  return familyResultWithExchanges(value, exchanges);
+}
+
+async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   adapter: Pick<TargetAdapter, "families" | "applicability">
 ): Promise<AssertionResult> {
@@ -238,6 +257,15 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
  * other record the case cites is a suite error, naming the condition it still needs.
  */
 export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
+  testCase: FamilyCase<Kind>,
+  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability">
+): Promise<readonly AssertionResult[]> {
+  installExchangeRecorder();
+  const { value, exchanges } = await withExchangeLog(() => runFamilyAssertionsUnrecorded(testCase, adapter));
+  return value.map((result) => familyResultWithExchanges(result, exchanges));
+}
+
+async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability">
 ): Promise<readonly AssertionResult[]> {
@@ -751,6 +779,16 @@ function caseApplies(conformanceCase: ConformanceCase, context: CaseContext): bo
  * rather than a case that silently contributes to no requirement's coverage.
  */
 export async function runCase(conformanceCase: ConformanceCase, rawContext: CaseContext): Promise<CaseResult> {
+  installExchangeRecorder();
+  const { value, exchanges } = await withExchangeLog(() => runCaseUnrecorded(conformanceCase, rawContext));
+  return value.outcome === "pass" || value.outcome === "fail"
+    ? { ...value, ...optionalEvidence(withRecordedExchanges(value.evidence, exchanges)) }
+    : value;
+}
+
+const optionalEvidence = (evidence: readonly Evidence[] | undefined) => (evidence ? { evidence } : {});
+
+async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: CaseContext): Promise<CaseResult> {
   const context: CaseContext = { ...rawContext, adapter: guardArrangement(rawContext.adapter) };
   assertCaseScope(conformanceCase);
   const startedAt = Date.now();
@@ -895,18 +933,21 @@ function resultOf(verdict: CaseVerdict) {
 export function shareObservation<T>(
   capture: (context: CaseContext) => Promise<T>
 ): (context: CaseContext) => Promise<T> {
-  const observations = new WeakMap<object, Promise<T>>();
-  return (context) => {
+  const observations = new WeakMap<object, Promise<{ exchanges: Evidence[]; value: T }>>();
+  return async (context) => {
     const scope = context.observationScope;
     if (!scope) {
       return capture(context);
     }
     let observation = observations.get(scope);
     if (!observation) {
-      observation = capture(context);
+      observation = withExchangeLog(() => capture(context));
       observations.set(scope, observation);
     }
-    return observation;
+    // Every case that reads the shared observation cites the exchanges that produced it.
+    const shared = await observation;
+    replayExchanges(shared.exchanges);
+    return shared.value;
   };
 }
 
