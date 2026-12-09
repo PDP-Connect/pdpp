@@ -15,6 +15,16 @@ export type PublicRefusalDecision =
 
 const ERROR_CODE = /^[a-z_]+$/u;
 
+/**
+ * RFC 6749 §4.1.2.1 defines these as the redirect form of HTTP 503 and 500. They describe the server's state, not the
+ * request, so an answer that carries one neither accepts nor refuses it.
+ */
+const TEMPORARY_ERRORS: ReadonlySet<string> = new Set(["server_error", "temporarily_unavailable"]);
+
+export function isTemporaryError(code: string): boolean {
+  return TEMPORARY_ERRORS.has(code);
+}
+
 /** An OAuth error code as the protocol spells it: lower case words joined by underscores. */
 export function isErrorCode(code: string): boolean {
   return ERROR_CODE.test(code);
@@ -25,6 +35,12 @@ export function classifyPublicRefusalAnswer(answer: PublicRefusalAnswer): Public
     case "issued":
       return { kind: "accepted", detail: `the terminal answer issued a correlated ${answer.artifact}` };
     case "terminal-error":
+      if (isTemporaryError(answer.code)) {
+        return {
+          kind: "unanswered",
+          detail: `the answer was ${answer.code}, a temporary condition that decides nothing (RFC 6749 §4.1.2.1)`,
+        };
+      }
       return answer.code === "invalid_authorization_details"
         ? { kind: "refused" }
         : { kind: "wrong-refusal", detail: `the terminal answer was ${answer.code}` };

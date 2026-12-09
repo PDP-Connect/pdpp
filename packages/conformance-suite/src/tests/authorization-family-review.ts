@@ -13,24 +13,25 @@ import type {
   OwnerEligibility,
 } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
-import { isNonDecision } from "../harness/http.ts";
 import type { IdentityNames } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import {
-  accepted,
   affirmsDisclosure,
   callback,
+  decideSentRefusals,
   defineAuthorizationCase,
   discovery,
+  entryPointsOf,
   exchangeEvidence,
   input,
   oauth,
   observed,
-  publicRefusal,
   record,
+  refusalOutcome,
   reviewFrom,
   selection,
+  sendOn,
   text,
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
@@ -45,6 +46,22 @@ const variants = ["declaration-acceptance", "temporal-capability", "view-availab
 const matchDetail = selection({
   streams: [{ name: FIXTURE.stream, view: "summary", time_range: DATE_RANGE, necessity: "required" }],
 });
+
+/** Name the closed rules (Core 1126) and the control a refusal must be tied to, in the words this record's duty uses. */
+function closedRulesVerdict(verdict: AssertionOutcome): AssertionOutcome {
+  if (verdict.outcome === "fail") {
+    return {
+      ...verdict,
+      detail: `${verdict.detail} Core 1126 makes an unsupported permission end in a refusal, with no ordinary grant or substitute in its place.`,
+    };
+  }
+  return verdict.outcome === "not-verified"
+    ? {
+        ...verdict,
+        missingInput: `An accepted ordinary control, to tie the refusal of the independent-recipient permission request to the permission. ${verdict.missingInput}`,
+      }
+    : verdict;
+}
 
 async function capture(family: AuthorizationFamily, response: Response, normalize?: "par" | "interaction") {
   const responseCorrelation = family.authorizationPrivacyCorrelation?.(response);
@@ -1048,46 +1065,25 @@ export const AUTHORIZATION_REVIEW_CASES = [
         // disclosure, so a request for one is an unsupported permission. The closed rules (Core 1126) refuse it with
         // invalid_authorization_details and issue no ordinary grant in its place. That holds whatever the AS advertises,
         // so it is judged here, not reported Not applicable.
-        const control = await client.submit([selection({ processing_permissions: [] })]);
-        const probe = await client.submit([selection({ processing_permissions: [INDEPENDENT_RECIPIENT_PERMISSION] })]);
-        const exchanges = await exchangeEvidence(control, probe);
-        const source = "Authorization request for a processing permission that covers independent-recipient disclosure";
-        let closedRules: AssertionOutcome;
-        if (isNonDecision(control.status) || isNonDecision(probe.status)) {
-          closedRules = {
-            outcome: "not-verified",
-            missingInput: `A decoded decision for the ordinary control and the independent-recipient permission request (HTTP ${control.status} and ${probe.status})`,
-            cause: "target",
-          };
-        } else if (await accepted(probe.clone())) {
-          closedRules = observed(
-            source,
-            false,
-            "",
-            "The AS accepted the independent-recipient permission request, which it must refuse as an unsupported permission (Core 1126), so an ordinary grant or a substitute can stand in its place."
-          );
-        } else if (!(await publicRefusal(probe.clone()))) {
-          closedRules = observed(
-            source,
-            false,
-            "",
-            `The AS refused the independent-recipient permission request with HTTP ${probe.status} but not with the closed-rules refusal: a 400 invalid_authorization_details with no redirect, code or credential (Core 1126).`
-          );
-        } else if (await accepted(control.clone())) {
-          closedRules = observed(
-            source,
-            true,
-            "The ordinary control was accepted, and the request for an independent-recipient permission was refused as an unsupported permission, with no ordinary grant or substitution in its place.",
-            ""
-          );
-        } else {
-          // A refused control is a Core 1116 question, not item 56's: without it, the refusal cannot be tied to the permission.
-          closedRules = {
-            outcome: "not-verified",
-            cause: "target",
-            missingInput: `An accepted ordinary control, to tie the refusal of the independent-recipient permission request to the permission (the control answered HTTP ${control.status})`,
-          };
-        }
+        const entries = entryPointsOf(client);
+        const sendEach = (details: readonly unknown[]) =>
+          Promise.all(entries.map((entry) => sendOn(client, entry, details)));
+        const sentControl = await sendEach([selection({ processing_permissions: [] })]);
+        const sentProbe = await sendEach([selection({ processing_permissions: [INDEPENDENT_RECIPIENT_PERMISSION] })]);
+        // Each request is judged by its final answer, once the owner has approved it (Core 1218): a code is an acceptance,
+        // invalid_authorization_details is the closed-rules refusal, and a receipt or a sign-in redirect decides nothing.
+        // A refused control is a Core 1116 question, not item 56's: without it the refusal cannot be tied to the permission.
+        const { decisions, controlResponses, probeResponses } = await decideSentRefusals(family, sentControl, [
+          sentProbe,
+        ]);
+        const exchanges = await exchangeEvidence(...controlResponses, ...(probeResponses[0] ?? []));
+        const closedRules = closedRulesVerdict(
+          refusalOutcome(
+            decisions,
+            [0],
+            "Authorization request for a processing permission that covers independent-recipient disclosure"
+          )
+        );
         // The closed-rules probe runs first, so a review the target cannot show leaves AS-56d judged.
         const rows = family.review
           ? (await reviewFrom(family, await client.direct([selection()]))).shown?.disclosureStatements

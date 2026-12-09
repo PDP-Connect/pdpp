@@ -47,14 +47,32 @@ test("AS-6c is not cited: a MAY leaves acceptance and refusal both conformant, s
   assert.equal(Object.hasOwn(await records(createAuthorizationStandIn()), "AS-6c"), false);
 });
 
+/** A review the owner can finish but whose terms and page the run cannot read. */
+const unreadable = (observed: AuthorizationReview | null) => {
+  if (!observed) {
+    return observed;
+  }
+  const { renderedHtml: _page, ...rest } = observed;
+  return { ...rest, shown: null };
+};
+
 test("a final review that cannot be read leaves the display unverified but keeps acceptance judged", async () => {
-  const unread = await records(reviewing(() => null));
+  const unread = await records(reviewing(unreadable));
   assert.equal(unread["AS-6a"], "pass", JSON.stringify(unread));
   assert.equal(unread["AS-6b"], "not-verified", JSON.stringify(unread));
 });
 
+// Core 1218 lets an AS check a request after the owner signs in, and Core 2519 makes rejecting a complete purpose a
+// violation. A push receipt or a sign-in redirect shows neither, so without a review the suite can finish no acceptance.
+test("a review that cannot be obtained leaves acceptance Not verified: a receipt alone is no acceptance", async () => {
+  const none = await records(reviewing(() => null));
+  for (const id of ["AS-6a", "6.R1090-4", "6.R1090-6", "SA-1", "SA-1b"]) {
+    assert.equal(none[id], "not-verified", `${id}: ${JSON.stringify(none)}`);
+  }
+});
+
 test("an unattributed refusal remains unverified when the final review cannot be read", async () => {
-  const refused = await records(reviewing(() => null, "AS-6a"));
+  const refused = await records(reviewing(unreadable, "AS-6a"));
   assert.equal(refused["AS-6a"], "not-verified", JSON.stringify(refused));
 });
 
@@ -63,7 +81,7 @@ test("a refusal observed wrong still fails AS-6b when the final review cannot be
   let complete: { body: string; headers: Headers } | undefined;
   const lenient: AuthorizationFamily = {
     ...standIn,
-    review: async () => null,
+    review: async (location, choice) => unreadable(await standIn.review?.(location, choice ?? {}) ?? null),
     async request(request) {
       if (request.method !== "POST") {
         return await standIn.request(request);
@@ -75,10 +93,16 @@ test("a refusal observed wrong still fails AS-6b when the final review cannot be
       if (complete === undefined && body.includes("Organize")) {
         complete = { body, headers: request.headers };
       }
-      // Answer the incomplete requests as if their description were present.
+      // Answer the incomplete requests as if their description were present. The answer stays bound to the request that
+      // was sent, so it carries that request's own state.
       const replay = complete && !body.includes("Organize") ? complete : undefined;
+      if (!replay) {
+        return await standIn.request(request);
+      }
+      const replayed = new URLSearchParams(replay.body);
+      replayed.set("state", new URLSearchParams(body).get("state") ?? "");
       return await standIn.request(
-        replay ? new Request(request.url, { method: "POST", headers: replay.headers, body: replay.body }) : request
+        new Request(request.url, { method: "POST", headers: replay.headers, body: replayed.toString() })
       );
     },
   };

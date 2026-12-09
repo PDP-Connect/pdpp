@@ -440,6 +440,16 @@ function tolerateStreamShape(streams: readonly unknown[], fault: AuthorizationFa
   });
 }
 
+/**
+ * The 6.12-25 fault answers a publicly invalid pushed request with the owner's sign-in, an owner-interaction answer that
+ * belongs at the authorization endpoint (Core 1232).
+ */
+function pushedBindingFault(fault: AuthorizationFault | undefined, form: URLSearchParams): Response | undefined {
+  return fault === "6.12-25" && form.get("authorization_details")?.includes("pushed-binding-probe")
+    ? new Response(null, { status: 302, headers: { Location: `${ORIGIN}/owner/sign-in` } })
+    : undefined;
+}
+
 function json(status: number, value: unknown): Response {
   return Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
 }
@@ -1161,6 +1171,19 @@ export function createAuthorizationStandIn(
           if (!interactions.delete(handle)) {
             return json(400, { error: "invalid_request" });
           }
+          // Core 1806: the owner's approval of a recovery ends in a code only for grants this AS issued to this client; any other
+          // named grant is refused as invalid_authorization_details.
+          if (decision === "approve" && detail.type === RECOVERY) {
+            const held =
+              grants
+                .get(clientId)
+                ?.owner.knownGrants()
+                .map(({ grant }) => grant.grant_id) ?? [];
+            const named = Array.isArray(detail.grant_ids) ? detail.grant_ids : [];
+            return named.length > 0 && named.every((id) => held.includes(String(id)))
+              ? redirect(params, { code: randomUUID() })
+              : redirect(params, { error: "invalid_authorization_details" });
+          }
           if (
             decision === "approve" &&
             artifact &&
@@ -1424,7 +1447,7 @@ export function createAuthorizationStandIn(
       }
       const form = new URLSearchParams(await request.text());
       if (url.pathname === P.par && offersPushedRequests()) {
-        return push(form);
+        return pushedBindingFault(fault, form) ?? push(form);
       }
       if (url.pathname === P.token) {
         return redeem(form);

@@ -20,8 +20,8 @@ import {
 } from "../harness/selection-fixture.ts";
 import type { AssertionEvidence, AssertionOutcome, NotVerifiedCause } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
-import type { PublicRefusalAnswer } from "./public-refusal-answer.ts";
-import { classifyPublicRefusalAnswer, isErrorCode } from "./public-refusal-answer.ts";
+import type { PublicRefusalAnswer, PublicRefusalDecision } from "./public-refusal-answer.ts";
+import { classifyPublicRefusalAnswer, isErrorCode, isTemporaryError } from "./public-refusal-answer.ts";
 import { PURPOSE_CODE } from "./selection-request-shape.ts";
 
 export const plain = { name: FIXTURE.stream, fields: [FIXTURE.minimum] };
@@ -68,6 +68,10 @@ export interface CapturedAuthorizationExchange extends AssertionEvidence {
 const exchanges = new WeakMap<Response, Promise<CapturedAuthorizationExchange>>();
 const AUTHORIZATION_ENTRY_CASE = "AS-1/authorization-family-rar-envelope";
 
+/** A registered-shape OAuth error code short enough to be a protocol word, never prose the target chose. */
+const reportableCode = (code: unknown): code is string =>
+  typeof code === "string" && code.length <= 48 && isErrorCode(code);
+
 function redirectFacts(response: Response, client: AuthorizationFamily["client"]): string[] {
   const location = response.headers.get("location");
   if (location === null) {
@@ -86,6 +90,9 @@ function redirectFacts(response: Response, client: AuthorizationFamily["client"]
       "registered callback",
       `callback code ${redirect.searchParams.has("code") ? "present" : "absent"}`,
       `callback error ${redirect.searchParams.has("error") ? "present" : "absent"}`,
+      ...(reportableCode(redirect.searchParams.get("error"))
+        ? [`callback error code ${redirect.searchParams.get("error")}`]
+        : []),
       ...(redirect.searchParams.get("error") === "invalid_authorization_details"
         ? ["callback error classified as invalid_authorization_details"]
         : []),
@@ -112,6 +119,8 @@ async function jsonFacts(response: Response): Promise<string[]> {
     ...(body.error === "invalid_authorization_details"
       ? ["body error classified as invalid_authorization_details"]
       : []),
+    // A registered OAuth error code is a fixed suite-known word, so a server maker sees which refusal the target gave.
+    ...(reportableCode(body.error) ? [`body error code ${body.error}`] : []),
     ...members.map((member) => `${member} ${Object.hasOwn(body, member) ? "present" : "absent"}`),
   ];
 }
@@ -154,6 +163,9 @@ function observeExchange(
   return response;
 }
 
+/** The authorization-endpoint URL each direct request was sent to, so an inline sign-in page can be followed. */
+const authorizationUrls = new WeakMap<Response, string>();
+
 export function exchangeEvidence(
   ...responses: readonly (Response | undefined)[]
 ): Promise<CapturedAuthorizationExchange[]> {
@@ -175,7 +187,7 @@ export function withExchangeEvidence(
   evidence: readonly CapturedAuthorizationExchange[],
   judgeEntryAvailability = false
 ): AssertionOutcome {
-  if (verdict.outcome !== "pass" && verdict.outcome !== "fail") {
+  if (verdict.outcome !== "pass" && verdict.outcome !== "fail" && verdict.outcome !== "not-verified") {
     return verdict;
   }
   // An unavailable route decides whether the entry point works. It cannot
@@ -199,6 +211,9 @@ export function withExchangeEvidence(
       missingInput: "Decoded authorization exchange bound to this record",
       cause: "suite",
     };
+  }
+  if (verdict.outcome === "not-verified") {
+    return verdict;
   }
   return {
     ...verdict,
@@ -255,13 +270,15 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
   const authorize = async (query: URLSearchParams) => {
     const location = endpoint("authorization_endpoint");
     location.search = query.toString();
-    return observeExchange(
+    const response = observeExchange(
       await family.request(new Request(location, { redirect: "manual" })),
       "authorization",
       "GET",
       client,
       family.playedEntry
     );
+    authorizationUrls.set(response, location.href);
+    return response;
   };
   const push = (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) =>
     post("pushed_authorization_request_endpoint", fields(details, changes));
@@ -284,7 +301,7 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
     if (usePar) {
       const response = await push(details, changes);
       const uri = response.status === 201 ? text(record(await response.clone().json()).request_uri) : undefined;
-      return { response, open: () => follow(input(uri, "PAR request URI")) };
+      return { response, open: () => follow(input(uri, "PAR request URI")), url: undefined };
     }
     const response = await direct(details, changes);
     const shaped = pushedShape(response, client);
@@ -292,7 +309,7 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
     if (capture) {
       exchanges.set(shaped, capture);
     }
-    return { response: shaped, open: async () => response };
+    return { response: shaped, open: async () => response, url: authorizationUrls.get(response) };
   };
   return {
     pushedRequests: advertisesPar,
@@ -440,6 +457,11 @@ export async function publicRefusal(response: Response): Promise<boolean> {
 /** What each valid control and each invalid request decided, across every entry point it was sent to. */
 export interface RefusalDecisions {
   readonly controlsAccepted: readonly boolean[];
+  /**
+   * A valid control a direct entry answered with something that is no authorization response (RFC 6749 §3.1, §4.1.2): an
+   * HTTP 204, or a 302 with no Location. Only the record whose duty is to accept the controls fails on it.
+   */
+  readonly controlsMalformed?: readonly (string | undefined)[];
   readonly controlsUnanswered?: readonly (string | undefined)[];
   /** An invalid request any entry point accepted. */
   readonly probesAccepted: readonly boolean[];
@@ -449,6 +471,15 @@ export interface RefusalDecisions {
   readonly probesUnanswered: readonly (boolean | string | undefined)[];
   /** Terminal or pending evidence, by invalid request and entry. Does not open or finish a review. */
   readonly publicAnswers?: readonly (readonly PublicRefusalAnswer[])[];
+}
+
+/** The answer a direct entry gave that is not an authorization response: no redirect to follow and no page for the owner. */
+function malformedEntry(sent: Sent, evidence: Early): string | undefined {
+  const first = sent.entry.viaPar ? undefined : evidence.responses[0];
+  if (first?.status === 204 || (first?.status === 302 && !first.headers.has("location"))) {
+    return `the ${sent.entry.name} answered HTTP ${first.status}${first.status === 204 ? "" : " with no Location"}, which is neither a redirect to follow nor the page the owner sees (RFC 6749 §3.1, §4.1.2)`;
+  }
+  return undefined;
 }
 
 function unobservedEntry(evidence: Early, entry: EntryPoint) {
@@ -534,7 +565,10 @@ async function observedPublicResponse(response: Response): Promise<PublicRefusal
       .catch(() => undefined)
   );
   const code = result.error;
-  return typeof code === "string" && code !== "invalid_authorization_details" && isErrorCode(code)
+  return typeof code === "string" &&
+    code !== "invalid_authorization_details" &&
+    isErrorCode(code) &&
+    !isTemporaryError(code)
     ? { kind: "terminal-error", code }
     : pending;
 }
@@ -568,7 +602,14 @@ function observedPublicAnswer(family: AuthorizationFamily, sent: Sent, evidence:
       code &&
       isErrorCode(code)
     ) {
-      return settled({ kind: "terminal-error", code });
+      return settled(
+        isTemporaryError(code)
+          ? {
+              kind: "pending",
+              detail: `${sent.entry.name}: the callback carried ${code}, a temporary condition that decides nothing (RFC 6749 §4.1.2.1)`,
+            }
+          : { kind: "terminal-error", code }
+      );
     }
   }
   return observedPublicResponse(response);
@@ -630,6 +671,10 @@ export async function decideSentRefusals(
       const sent = controls[index];
       return sent && unobservedEntry(decision, sent.entry);
     }),
+    controlsMalformed: controlDecisions.map((decision, index) => {
+      const sent = controls[index];
+      return sent && malformedEntry(sent, decision);
+    }),
     ...summarizePublicAnswers(publicAnswers),
     publicAnswers,
   };
@@ -637,6 +682,116 @@ export async function decideSentRefusals(
     decisions,
     controlResponses: controlDecisions.flatMap(({ responses }) => responses),
     probeResponses: probeDecisions.map((row) => row.flatMap(({ responses }) => responses)),
+  };
+}
+
+/** What one request finally got: the terminal answer after the owner approved it, its decision, and what was exchanged. */
+export interface FinalAnswer {
+  readonly answer: PublicRefusalAnswer;
+  readonly decision: PublicRefusalDecision;
+  readonly responses: readonly Response[];
+  readonly sent: Sent;
+}
+
+/**
+ * The one rule every authorization case judges a request by (Core 1218, 1222; RFC 9126 §2.1; RFC 6749 §4.1.2.1): finish the
+ * transaction with the owner approving, then judge only the final answer. A code or grant correlated to this attempt is an
+ * acceptance; `invalid_authorization_details` is the required refusal; another final error is a refusal of the wrong kind;
+ * a temporary error, a transaction that cannot be finished, or any receipt or redirect on the way decides nothing.
+ */
+export async function finalAnswerOf(family: AuthorizationFamily, sent: Sent): Promise<FinalAnswer> {
+  const evidence = await finishedOf(family, sent);
+  const answer = await observedPublicAnswer(family, sent, evidence);
+  return { answer, decision: classifyPublicRefusalAnswer(answer), responses: evidence.responses, sent };
+}
+
+/**
+ * What opening the transaction showed: the owner review it reached, if any, why not otherwise, and the responses that
+ * opened it (without the pushed-request receipt, which says nothing about what the owner was shown).
+ */
+export async function openedOf(
+  family: AuthorizationFamily,
+  sent: Sent
+): Promise<{ readonly responses: readonly Response[]; readonly review?: AuthorizationReview; readonly said: string }> {
+  const { responses, review, said } = await earlyOf(family, sent);
+  const opened = sent.entry.viaPar ? responses.slice(1) : responses;
+  return review ? { responses: opened, review, said } : { responses: opened, said };
+}
+
+/** What the AS said about why it refused: the error_description of the final callback or error body. */
+export async function refusalDescription(final: FinalAnswer, redirectUri: string): Promise<string | undefined> {
+  const response = final.responses.at(-1);
+  if (!response) {
+    return undefined;
+  }
+  const location = response.headers.get("location");
+  const returned = location === null ? null : URL.parse(location, redirectUri);
+  const description =
+    returned?.searchParams.get("error_description") ??
+    record(
+      await response
+        .clone()
+        .json()
+        .catch(() => undefined)
+    ).error_description;
+  return typeof description === "string" ? description : undefined;
+}
+
+/**
+ * The verdict of an acceptance duty over valid requests. Pass requires every request to be finished, with the owner
+ * approving, into a code correlated to it. A final refusal is the AS refusing a valid request: Fail, unless `attributable`
+ * says the refusal cannot be tied to the duty (local policy, say), which leaves it Not verified. A request that cannot be
+ * finished, or whose answer decides nothing, is Not verified and the target's to supply.
+ */
+export async function acceptanceOutcome(
+  family: AuthorizationFamily,
+  requests: readonly Sent[],
+  source: string,
+  subject: string,
+  attributable: (final: FinalAnswer) => boolean | Promise<boolean> = () => true
+): Promise<{ readonly outcome: AssertionOutcome; readonly responses: readonly Response[] }> {
+  const finals = await Promise.all(requests.map((sent) => finalAnswerOf(family, sent)));
+  const responses = finals.flatMap((final) => final.responses);
+  const refusals = finals.filter(({ decision }) => decision.kind === "refused" || decision.kind === "wrong-refusal");
+  const attributed = await Promise.all(refusals.map((final) => attributable(final)));
+  const named = ({ decision, sent }: FinalAnswer) =>
+    `the ${sent.entry.name} ended in ${decision.kind === "wrong-refusal" ? decision.detail.replace("the terminal answer was ", "") : "invalid_authorization_details"}`;
+  const faults = refusals.filter((_, index) => attributed[index]);
+  if (faults.length > 0) {
+    return {
+      outcome: observed(
+        source,
+        false,
+        "",
+        `The AS refused ${subject} after the owner approved it: ${faults.map(named).join("; ")}.`
+      ),
+      responses,
+    };
+  }
+  const undecided = [
+    ...refusals.map(
+      (final) => `${named(final)}, for a reason the suite cannot attribute to this duty (local policy, say)`
+    ),
+    ...finals.flatMap(({ decision }) => (decision.kind === "unanswered" ? [decision.detail] : [])),
+  ];
+  if (undecided.length > 0) {
+    return {
+      outcome: {
+        outcome: "not-verified",
+        missingInput: `The target's final answer to ${subject}, with the owner approving it (a correlated authorization code): ${undecided.join("; ")}`,
+        cause: "target",
+      },
+      responses,
+    };
+  }
+  return {
+    outcome: observed(
+      source,
+      true,
+      `${subject[0]?.toUpperCase() ?? ""}${subject.slice(1)} was finished with the owner approving it, and ended in a correlated authorization code.`,
+      ""
+    ),
+    responses,
   };
 }
 
@@ -676,6 +831,15 @@ export function refusalOutcome(
       false,
       "",
       `The AS accepted invalid request ${numbered(acceptedProbes)} (of ${probes.probesAccepted.length}) instead of refusing it${detail ? `: ${detail}` : ""}.`
+    );
+  }
+  const malformedControls = decisions.controlsMalformed?.filter((detail) => detail !== undefined) ?? [];
+  if (acceptance && malformedControls.length > 0) {
+    return observed(
+      source,
+      false,
+      "",
+      `The AS did not answer a valid control as an authorization request: ${malformedControls.join("; ")}.`
     );
   }
   const refusedControls = decisions.controlsAccepted.flatMap((ok, index) =>
@@ -762,6 +926,8 @@ export interface Sent {
   /** In the shape every entry point answers with: 201 and a handle when accepted, 400 and an error when refused. */
   readonly response: Response;
   readonly state: string;
+  /** The authorization request's own URL, for a direct request: where an answer that shows sign-in inline can be followed. */
+  readonly url?: string | undefined;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -785,6 +951,7 @@ export async function sendOn(client: Oauth, entry: EntryPoint, details: readonly
     entry,
     response: staged.response,
     state,
+    url: staged.url,
     open: () => {
       opened ??= staged.open();
       return opened;
@@ -815,15 +982,26 @@ async function hopOf(response: Response, client: AuthorizationFamily["client"], 
     if (params.get("code")) {
       return correlated && params.getAll("code").length === 1 && !params.has("error") ? "issued" : "ambiguous-code";
     }
-    if (params.has("error") && !correlated) {
+    const error = params.get("error");
+    // RFC 6749 §4.1.2.1: temporarily_unavailable and server_error are the redirect form of 503 and 500. They decide nothing.
+    if ((params.has("error") && !correlated) || (error !== null && isTemporaryError(error))) {
       return "unanswered";
     }
-    return params.get("error") === "invalid_authorization_details" ? "refused" : "other";
+    return error === "invalid_authorization_details" ? "refused" : "other";
   }
   if (await accepted(response.clone()).catch(() => false)) {
     return "accepted";
   }
-  return (await publicRefusal(response.clone()).catch(() => false)) ? "refused" : "other";
+  if (await publicRefusal(response.clone()).catch(() => false)) {
+    return "refused";
+  }
+  const bodyError = record(
+    await response
+      .clone()
+      .json()
+      .catch(() => undefined)
+  ).error;
+  return typeof bodyError === "string" && isTemporaryError(bodyError) ? "unanswered" : "other";
 }
 
 /** The outcome of opening a request, and the evidence actually observed for this transaction. */
@@ -841,7 +1019,49 @@ function unanswered(responses: readonly Response[], said: string, cause?: NotVer
   return { hop: "unanswered", responses, said, ...(cause === undefined ? {} : { cause }) };
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one redirect is followed to exactly one of review, terminal refusal or no observation, in order.
+/**
+ * Follow an entry answer that shows sign-in or review instead of deciding: a redirect to its Location, or a direct 200 that
+ * renders sign-in inline, by re-requesting the authorization request's own URL. It ends in exactly one of review, a
+ * terminal answer, or no observation (Not verified, the target's to supply).
+ */
+async function followToOwner(
+  family: AuthorizationFamily,
+  sent: Sent,
+  responses: readonly Response[],
+  location: string | null,
+  shown: string
+): Promise<Early> {
+  const unfollowed = `no observed owner review or terminal authorization refusal after ${shown}`;
+  try {
+    const next = location
+      ? await (family.observeReviewEntry ? family.observeReviewEntry(location) : family.review?.(location))
+      : undefined;
+    if (next instanceof Response) {
+      const terminal = observeExchange(next, "authorization", undefined, family.client);
+      const result = await hopOf(terminal, family.client, sent.state);
+      const all = [...responses, terminal];
+      if (result === "redirect" || result === "accepted" || result === "unanswered") {
+        return unanswered(all, unfollowed);
+      }
+      if (result === "ambiguous-code") {
+        return unanswered(all, "a callback code without correlation to this request");
+      }
+      return { hop: result, responses: all, followedEntry: true, said: `HTTP ${terminal.status} after sign-in` };
+    }
+    if (next?.revision && typeof next.finish === "function") {
+      return { hop: "review", responses, review: next, said: "authenticated owner review" };
+    }
+  } catch (error) {
+    const missing = error instanceof MissingFamilyInput ? error : undefined;
+    return unanswered(
+      responses,
+      `${unfollowed}: ${missing?.message ?? "the review adapter could not follow it"}`,
+      missing?.owner
+    );
+  }
+  return unanswered(responses, unfollowed);
+}
+
 async function resolvedHop(family: AuthorizationFamily, sent: Sent, responses: readonly Response[]): Promise<Early> {
   const response = responses.at(-1);
   if (!response) {
@@ -849,44 +1069,27 @@ async function resolvedHop(family: AuthorizationFamily, sent: Sent, responses: r
   }
   const hop = await hopOf(response, family.client, sent.state);
   switch (hop) {
-    case "redirect": {
-      const location = response.headers.get("location");
-      try {
-        const next = location
-          ? await (family.observeReviewEntry ? family.observeReviewEntry(location) : family.review?.(location))
-          : undefined;
-        if (next instanceof Response) {
-          const terminal = observeExchange(next, "authorization", undefined, family.client);
-          const result = await hopOf(terminal, family.client, sent.state);
-          const all = [...responses, terminal];
-          if (result === "redirect" || result === "accepted" || result === "unanswered") {
-            return unanswered(all, "no observed owner review or terminal authorization refusal after the redirect");
-          }
-          if (result === "ambiguous-code") {
-            return unanswered(all, "a callback code without correlation to this request");
-          }
-          return { hop: result, responses: all, followedEntry: true, said: `HTTP ${terminal.status} after sign-in` };
-        }
-        if (next?.revision && typeof next.finish === "function") {
-          return { hop: "review", responses, review: next, said: "authenticated owner review" };
-        }
-      } catch (error) {
-        const missing = error instanceof MissingFamilyInput ? error : undefined;
-        return unanswered(
-          responses,
-          `no observed owner review or terminal authorization refusal after the redirect: ${missing?.message ?? "the review adapter could not follow it"}`,
-          missing?.owner
-        );
-      }
-      return unanswered(responses, "no observed owner review or terminal authorization refusal after the redirect");
-    }
+    case "redirect":
+      return followToOwner(family, sent, responses, response.headers.get("location"), "the redirect");
     case "ambiguous-code":
       return unanswered(responses, "a callback code without correlation to this request");
     case "accepted":
       return { hop: "other", responses, said: `HTTP ${response.status} without observed owner review` };
+    case "other":
+      // A 200 to a direct request renders sign-in or review inline (Core 1218). The owner's session re-requests the same URL.
+      return response.status === 200 && !sent.entry.viaPar && sent.url
+        ? followToOwner(family, sent, responses, sent.url, "the page the request was answered with")
+        : { hop, responses, said: `HTTP ${response.status}` };
     default:
-      return { hop, responses, said: `HTTP ${response.status}` };
+      return { hop, responses, said: `HTTP ${response.status}${temporaryErrorNote(response, family)}` };
   }
+}
+
+/** The RFC 6749 §4.1.2.1 error a callback carried, when it is a temporary one: the reason an answer decides nothing. */
+function temporaryErrorNote(response: Response, family: AuthorizationFamily): string {
+  const location = response.headers.get("location");
+  const error = (location === null ? null : URL.parse(location, family.client.redirectUri))?.searchParams.get("error");
+  return error && isTemporaryError(error) ? ` with callback error ${error}, a temporary condition` : "";
 }
 
 const openings = new WeakMap<Sent, Promise<Early>>();
@@ -1200,7 +1403,7 @@ export function deferralOutcome(
 }
 
 /** One verdict from the parts that decide a record: any Fail stands, then any Not verified, else the parts' passes together. */
-function combineOutcomes(parts: readonly AssertionOutcome[]): AssertionOutcome {
+export function combineOutcomes(parts: readonly AssertionOutcome[]): AssertionOutcome {
   const failed = parts.find((part) => part.outcome === "fail");
   if (failed) {
     return failed;

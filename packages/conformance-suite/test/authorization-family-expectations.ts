@@ -57,6 +57,11 @@ export const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
   "6.5-2": ["6.R1057-1/authorization-family-server-access-mode-prose-and-language"],
 };
 
+// A server that offers no pushed requests has no pushed endpoint whose answers the 6.12-25 case could judge (Core 1232).
+export const NOT_APPLICABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
+  "S10-grant-integrity-2": ["6.12-25/authorization-family-pushed-request-binding-answers"],
+};
+
 // A fault that drops the minimum leaves a below-minimum selection accepted, so the case that watches the
 // refusal of such a selection also sees the wrong decision. Other shared observations are listed below.
 export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {

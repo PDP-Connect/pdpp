@@ -5,26 +5,30 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
-import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { DeclarationFetchTrace } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { issue, stage } from "./authorization-family-grants.ts";
 import {
-  accepted,
+  acceptanceOutcome,
   affirmsDisclosure,
   callback,
+  combineOutcomes,
+  decideSentRefusals,
   defineAuthorizationCase,
   discovery,
+  entryPointsOf,
   exchangeEvidence,
+  finalAnswerOf,
   input,
   oauth,
   observed,
-  publicRefusal,
   record,
+  refusalOutcome,
   reviewFrom,
   selection,
+  sendOn,
   text,
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
@@ -263,37 +267,34 @@ function withPermissionVerdict(control: AssertionOutcome, permission: AssertionO
  */
 async function unsupportedPermissionVerdict(family: AuthorizationFamily): Promise<AssertionOutcome> {
   const client = await oauth(family);
-  const probe = await client.submit([selection({ processing_permissions: [UNREGISTERED_PROCESSING_PERMISSION] })]);
-  if (isNonDecision(probe.status)) {
-    return {
-      outcome: "not-verified",
-      cause: "target",
-      missingInput: `A decoded decision for a detail carrying an unsupported processing permission (HTTP ${probe.status})`,
-    };
-  }
   const scope = "Authorization request for a detail carrying an unregistered processing permission";
-  if (await accepted(probe.clone())) {
-    return observed(
-      scope,
-      false,
-      "",
-      `The AS accepted a detail carrying ${UNREGISTERED_PROCESSING_PERMISSION}, which no registration defines. It must refuse that detail (Core 1126); accepting it leads to a grant without its permission or with one the AS does not implement.`
+  const probes = await Promise.all(
+    entryPointsOf(client).map((entry) =>
+      sendOn(client, entry, [selection({ processing_permissions: [UNREGISTERED_PROCESSING_PERMISSION] })])
+    )
+  );
+  // The detail is judged by its final answer, once the owner has approved it (Core 1218): a code is an acceptance, any
+  // structured terminal OAuth denial is the refusal Core permits, and a receipt or a sign-in redirect decides nothing.
+  const finals = await Promise.all(probes.map((sent) => finalAnswerOf(family, sent)));
+  const responses = finals.flatMap((final) => final.responses);
+  const issued = finals.filter(({ decision }) => decision.kind === "accepted");
+  if (issued.length > 0) {
+    return withExchangeEvidence(
+      observed(
+        scope,
+        false,
+        "",
+        `The AS accepted a detail carrying ${UNREGISTERED_PROCESSING_PERMISSION}, which no registration defines, and issued a code for it after the owner approved. It must refuse that detail (Core 1126); accepting it leads to a grant without its permission or with one the AS does not implement.`
+      ),
+      await exchangeEvidence(...responses)
     );
   }
-  const body =
-    probe.status >= 400 && probe.status < 500
-      ? record(
-          await probe
-            .clone()
-            .json()
-            .catch(() => ({}))
-        )
-      : {};
-  if (!(denial(body.error) && !("code" in body) && !("access_token" in body))) {
+  const undecided = finals.flatMap(({ decision }) => (decision.kind === "unanswered" ? [decision.detail] : []));
+  if (undecided.length > 0) {
     return {
       outcome: "not-verified",
       cause: "target",
-      missingInput: `A structured OAuth refusal or an acceptance for a detail carrying an unsupported processing permission (HTTP ${probe.status})`,
+      missingInput: `A structured OAuth refusal or a final acceptance for a detail carrying an unsupported processing permission: ${undecided.join("; ")}`,
     };
   }
   return withExchangeEvidence(
@@ -303,7 +304,7 @@ async function unsupportedPermissionVerdict(family: AuthorizationFamily): Promis
       "The detail carrying an unsupported processing permission was refused, so its grant was issued not at all, and never without its permission.",
       ""
     ),
-    await exchangeEvidence(probe)
+    await exchangeEvidence(...responses)
   );
 }
 
@@ -784,20 +785,35 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     ];
     const publiclyInvalid = timed({ since: INSTANT_RANGE.until, until: INSTANT_RANGE.since });
     const publiclyValid = timed(INSTANT_RANGE);
-    const observe = async () => ({
-      invalid: await publicRefusal(await client.submit(publiclyInvalid)),
-      valid: await accepted(await client.submit(publiclyValid)),
-    });
-    const eligible = await observe();
+    const entries = entryPointsOf(client);
+    const sendEach = (details: readonly unknown[]) =>
+      Promise.all(entries.map((entry) => sendOn(client, entry, details)));
+    // Each state is judged by the final answers, once the owner has approved them (Core 1218, 1222): the publicly invalid
+    // bound ends in the required refusal, and the publicly valid request is not refused, whoever owns the declaration.
+    const observe = async (state: string) => {
+      const sentValid = await sendEach(publiclyValid);
+      const sentInvalid = await sendEach(publiclyInvalid);
+      const { decisions, controlResponses, probeResponses } = await decideSentRefusals(family, sentValid, [
+        sentInvalid,
+      ]);
+      return {
+        outcome: refusalOutcome(
+          decisions,
+          [0],
+          `Authorization requests that differ only in public validity, ${state}`,
+          true
+        ),
+        responses: [...controlResponses, ...probeResponses.flat()],
+      };
+    };
+    const eligible = await observe("while the owner is eligible");
     await setEligibility("temporal-capability");
     try {
       // The owner's privately accepted declaration lacks the date-time stream's consent-time field.
-      const ownerDependent = await observe();
-      return observed(
-        "Pushed requests that differ only in public validity, before and after the owner's eligibility changes",
-        eligible.invalid && eligible.valid && ownerDependent.invalid && ownerDependent.valid,
-        "The public validation error answered the publicly invalid bound under both owner states and never the owner-dependent request.",
-        `Public invalidity refused: ${eligible.invalid}, then ${ownerDependent.invalid} after the owner state changed. Valid request accepted: ${eligible.valid}, then ${ownerDependent.valid}.`
+      const ownerDependent = await observe("after the owner's eligibility changed");
+      return withExchangeEvidence(
+        combineOutcomes([eligible.outcome, ownerDependent.outcome]),
+        await exchangeEvidence(...eligible.responses, ...ownerDependent.responses)
       );
     } finally {
       await setEligibility("eligible");
@@ -909,48 +925,46 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   }),
 
   // Core 6.R1023-1: the valid unregistered identity is accepted, which is the one observation this case makes of it.
-  defineAuthorizationCase(["AS-50a", "AS-50b", "6.R1023-1"], "hosted-identity-and-policy", async (family) => {
-    const identities = input(family.hostedClients, "Synthetic valid, malformed and policy-denied hosted client IDs");
-    const valid = await oauth(family, identities.valid);
-    const mismatch = await oauth(family, identities.invalid);
-    const denied = await oauth(family, identities.policyDenied);
-    // Without PAR, a 302 alone proves nothing: any redirect, even to an unrelated error page, has that
-    // shape. Admission is shown only by the owner-interaction handoff of this same transaction.
-    const staged = await valid.stage([selection()]);
-    const control =
-      (await accepted(staged.response)) && (valid.stagesViaPar || !!(await reviewFrom(family, await staged.open())));
-    const invalid = await mismatch.submit([selection()]);
-    const policy = await denied.direct([selection()]);
-    const evidenceSource = "Client ID metadata document, PAR and direct policy decisions";
-    // Acceptance of the valid identity decides AS-50a and 6.R1023-1 alone. A refusal answered with the wrong status or a
-    // policy denial that is not access_denied is AS-50b's: whether identity-form refusal stays apart from policy denial.
-    const distinct =
-      invalid.status === (valid.stagesViaPar ? 401 : 400) &&
-      record(await invalid.json()).error === "invalid_client" &&
-      callback(policy, identities.policyDenied)?.get("error") === "access_denied";
-    return {
-      byRecord: {
-        "AS-50a": observed(
-          evidenceSource,
-          control,
-          "An unregistered valid hosted identity is accepted.",
-          "The AS rejected the valid hosted identity as such."
-        ),
-        "6.R1023-1": observed(
-          evidenceSource,
-          control,
-          "The valid client ID metadata document was not rejected for lack of preregistration.",
-          "The AS rejected a valid client ID metadata document for lack of preregistration."
-        ),
-        "AS-50b": observed(
-          evidenceSource,
-          distinct,
-          "An ID mismatch is refused as an identity failure, and policy denial remains a distinct decision.",
-          "The AS misclassified an identity refusal or a policy denial."
-        ),
-      },
-    };
-  }),
+  {
+    ...defineAuthorizationCase(["AS-50a", "AS-50b", "6.R1023-1"], "hosted-identity-and-policy", async (family) => {
+      const identities = input(family.hostedClients, "Synthetic valid, malformed and policy-denied hosted client IDs");
+      const valid = await oauth(family, identities.valid);
+      const mismatch = await oauth(family, identities.invalid);
+      const denied = await oauth(family, identities.policyDenied);
+      // Without PAR, a 302 alone proves nothing: any redirect, even to an unrelated error page, has that
+      // shape. Admission is shown only by the owner-interaction handoff of this same transaction.
+      // The valid identity is accepted only when its request is finished with the owner approving it and a code correlated to
+      // it is issued: a push receipt or a redirect on its own shows no admission (Core 1218).
+      const admitted = await acceptanceOutcome(
+        family,
+        await Promise.all(entryPointsOf(valid).map((entry) => sendOn(valid, entry, [selection()]))),
+        "Client ID metadata document, PAR and direct policy decisions",
+        "a request from the valid hosted identity"
+      );
+      const invalid = await mismatch.submit([selection()]);
+      const policy = await denied.direct([selection()]);
+      const evidenceSource = "Client ID metadata document, PAR and direct policy decisions";
+      // Acceptance of the valid identity decides AS-50a and 6.R1023-1 alone. A refusal answered with the wrong status or a
+      // policy denial that is not access_denied is AS-50b's: whether identity-form refusal stays apart from policy denial.
+      const distinct =
+        invalid.status === (valid.stagesViaPar ? 401 : 400) &&
+        record(await invalid.json()).error === "invalid_client" &&
+        callback(policy, identities.policyDenied)?.get("error") === "access_denied";
+      return {
+        byRecord: {
+          "AS-50a": admitted.outcome,
+          "6.R1023-1": admitted.outcome,
+          "AS-50b": observed(
+            evidenceSource,
+            distinct,
+            "An ID mismatch is refused as an identity failure, and policy denial remains a distinct decision.",
+            "The AS misclassified an identity refusal or a policy denial."
+          ),
+        },
+      };
+    }),
+    verdict: "per-record" as const,
+  },
 
   defineAuthorizationCase(["5.R936-2"], "provider-native-resource-binding", async (family) => {
     const registry = input(family.declarations, "Provider-native declaration admission");

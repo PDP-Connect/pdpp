@@ -22,8 +22,10 @@ const PRODUCTION_DEPLOYMENT = /production deployment/u;
 const OWNER_REVIEW = /owner review/u;
 const SOURCE_PATTERN = /source/u;
 const PAR_RECOMMENDATION = "S10-grant-integrity-2";
-const mustCases = AUTHORIZATION_CASES.filter(({ requirements }) =>
-  requirements.every(({ id }) => id !== PAR_RECOMMENDATION)
+// The pushed-request answers case has no endpoint to judge here: it is Not applicable, checked in its own test below.
+const PUSHED_ANSWERS = "6.12-25/authorization-family-pushed-request-binding-answers";
+const mustCases = AUTHORIZATION_CASES.filter(
+  ({ requirements, caseId }) => caseId !== PUSHED_ANSWERS && requirements.every(({ id }) => id !== PAR_RECOMMENDATION)
 );
 const cites = (testCase: FamilyCase<"authorization">, fault: string) =>
   testCase.requirements.some(({ id }) => id === fault);
@@ -71,6 +73,12 @@ test("every authorization MUST case passes on the clean stand-in without PAR", a
     const judgesNone = selected.requirements.every(({ id }) => selected.unjudged?.[id] !== undefined);
     assert.equal(result.outcome, judgesNone ? "not-verified" : "pass", JSON.stringify(result));
   }
+});
+
+test("the pushed-request answers case is not applicable without a pushed-request endpoint", async () => {
+  const pushed = AUTHORIZATION_CASES.find(({ caseId }) => caseId === PUSHED_ANSWERS);
+  assert.ok(pushed);
+  assert.equal((await run(pushed)).outcome, "not-applicable");
 });
 
 test("the PAR recommendation fails without PAR and passes with it", async () => {
@@ -156,9 +164,12 @@ test("without PAR, an arbitrary redirect for the valid hosted identity is not an
         : stand.request(request);
     },
   };
-  const result = await runFamilyCase(hostedCase(), { families: { authorization } });
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
-  assert.match(JSON.stringify(result), OWNER_REVIEW);
+  const results = await runFamilyAssertions(hostedCase(), { families: { authorization } });
+  for (const id of ["AS-50a", "6.R1023-1"]) {
+    const result = results.find(({ caseId }) => caseId.endsWith(`@${id}`));
+    assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
+    assert.match(JSON.stringify(result), OWNER_REVIEW);
+  }
 });
 
 test("without PAR, the accepted valid-identity redirect is the one the owner review is read from", async () => {
@@ -179,8 +190,9 @@ test("without PAR, the accepted valid-identity redirect is the one the owner rev
       return stand.request(request);
     },
   };
-  const result = await runFamilyCase(hostedCase(), { families: { authorization } });
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  const results = await runFamilyAssertions(hostedCase(), { families: { authorization } });
+  const result = results.find(({ caseId }) => caseId.endsWith("@AS-50a"));
+  assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
 });
 
 for (const advertised of ["", "   ", "not a url", "/par", "ftp://as.example/par"]) {
