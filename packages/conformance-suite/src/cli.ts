@@ -20,6 +20,7 @@ import {
   ATTESTATION_USAGE,
   attestationScreening,
 } from "./cli/assessment-options.ts";
+import { GuidedStartError, runGuidedStart } from "./cli/guided-start.ts";
 import type { TargetAdapter } from "./harness/adapter.ts";
 import { rolePlan } from "./plan.ts";
 import { renderAssessmentMarkdown } from "./report/assessment-markdown.ts";
@@ -58,6 +59,8 @@ Options:
                      Use --json and --markdown for output. Exit 1 on a failure, else 2.
   --check-classification <report.json>
                      Check the publisher's §9.4 and §9.5 assertion classifications offline.
+  init [--answers FILE]
+                     Create the capability and deployment worksheets and preview the plan offline.
   --plan <role>      Print the case and obligation inventory without opening a target.
                      Use client, authorization-server or resource-server.
   --check-target <role>
@@ -428,6 +431,9 @@ function parseCli() {
 }
 
 async function main(): Promise<number> {
+  if (process.argv[2] === "init") {
+    return await runGuidedStart(process.argv.slice(3));
+  }
   if (process.argv[2] === "admissions") {
     return runAdmissions(process.argv.slice(3));
   }
@@ -642,6 +648,7 @@ main().then(
   (error: unknown) => {
     const reason =
       error instanceof CliError ||
+      error instanceof GuidedStartError ||
       error instanceof ReviewEvidenceError ||
       error instanceof ReportPathError ||
       error instanceof SuitePublicationIdentityError
