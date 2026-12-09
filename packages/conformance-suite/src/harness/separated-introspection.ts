@@ -57,11 +57,22 @@ export type IntrospectionFault =
   | "unknown-detail-type"
   | "unknown-grant-major";
 
+export interface CapturedClientResult {
+  readonly result: IntrospectionExchange & {
+    /** Already captured public response fields only; never include cookies or authorization headers. */
+    readonly headers?: readonly (readonly [string, string])[];
+  };
+  /** An already-observed result for the same synthetic or redacted client context. This is not a request control. */
+  readonly surface: "record detail" | "page continuation";
+}
+
 export interface FrozenReadEvidence {
   /** Opaque instance selector known absent in this synthetic store, observed independently of the RS read. */
   readonly absentStorage?: string;
   /** Same client read and immutable grant, after the current declaration changes. */
   readonly afterDeclarationChange?: IntrospectedRead;
+  /** Other client results already observed with this same fixture grant and independently known private marker. */
+  readonly clientResults?: readonly CapturedClientResult[];
   /** Ordinary read of the immutable grant, before the current declaration changes. */
   readonly control: IntrospectedRead;
   /** Distinct current schema floor independently read through the owner surface after the change. */

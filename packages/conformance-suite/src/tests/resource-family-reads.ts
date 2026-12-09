@@ -12,8 +12,10 @@ import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
+import { refusalHeaders } from "./field-refusal.ts";
 import { CLIENT_ORDER_CASE } from "./resource-family-client-order.ts";
 import {
+  rows as arrayRows,
   clientInstanceQuery,
   dataOf,
   decodedListReply,
@@ -660,19 +662,49 @@ const requiredFloor = defineCase(
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const seen = new Observation("Sparse fieldset under a grant", true);
-    const { token } = await grantOf(family, [
-      { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.first] },
-    ]);
-    const path = `/streams/${names.primary}/records`;
-    const baseline = await seen.get(family, path, { token, query: { limit: "100" } });
-    const originalById = new Map(dataOf(baseline).map((row) => [row.id, object(row.data)]));
-    if (!decodedListReply(baseline) || originalById.size === 0) {
-      return seen.unobservable("A client list showing the stored members before sparse projection");
+    const declared = input(
+      family.fixture.streams.find(({ name }) => name === names.primary),
+      "A source-schema fixture for the sparse client read"
+    );
+    const floor = declared.requiredFields;
+    const requested = input(
+      ["title", "body", ...declared.fields].find((field) => declared.fields.includes(field) && !floor.includes(field)),
+      "One declared client field outside the known schema-required floor"
+    );
+    input(floor.length > 0 || undefined, "A non-empty required floor independently known at grant issuance");
+    const omitted = input(
+      ["body", "created_at", ...declared.fields].find(
+        (field) => declared.fields.includes(field) && field !== requested && !floor.includes(field)
+      ),
+      "An additional declared field that can be granted and narrowed away"
+    );
+    const granted = [...new Set([...floor, requested, omitted])];
+    const grant = await grantOf(family, [{ name: names.primary, fields: granted, instanceIds: [instances.first] }]);
+    const issued = arrayRows(object(grant.issuedGrant).streams)
+      .map(object)
+      .find(({ name }) => name === names.primary);
+    if (issued && !(Array.isArray(issued.required_fields) && sameSet(floor, issued.required_fields))) {
+      return seen.unobservable("An issued grant with the expected fixture-required floor");
     }
-    const list = await seen.get(family, `/streams/${names.primary}/records`, {
-      token,
-      query: { fields: "title", limit: "100" },
+    const projection = new Set([...floor, requested]);
+    const path = `/streams/${names.primary}/records`;
+    const baseline = await seen.get(family, path, { token: grant.token, query: { limit: "100" } });
+    const originalById = new Map(dataOf(baseline).map((row) => [row.id, object(row.data)]));
+    if (
+      !decodedListReply(baseline) ||
+      originalById.size === 0 ||
+      ![...originalById.values()].every((data) => floor.every((field) => Object.hasOwn(data, field))) ||
+      ![...originalById.values()].some((data) => Object.keys(data).some((field) => !projection.has(field)))
+    ) {
+      return seen.unobservable("A client list showing the required members and a populated field to narrow away");
+    }
+    const list = await seen.get(family, path, {
+      token: grant.token,
+      query: { fields: requested, limit: "100" },
     });
+    if (list.status >= 500) {
+      return seen.unobservable("A protocol decision for the sparse client list");
+    }
     seen.expectResponse(
       list,
       list.status === 200 &&
@@ -684,7 +716,7 @@ const requiredFloor = defineCase(
             original !== undefined &&
             isDeepStrictEqual(
               data,
-              Object.fromEntries(Object.entries(original).filter(([name]) => name === "id" || name === "title"))
+              Object.fromEntries(Object.entries(original).filter(([name]) => projection.has(name)))
             )
           );
         }),
@@ -694,7 +726,7 @@ const requiredFloor = defineCase(
     );
     return seen.sampledOutcome(
       "RS-30c/required-fields-survive-narrowing",
-      "Record data in a sparse client list compared with the stored fields visible before narrowing"
+      "Record data in a sparse client list, compared with the fixture-required fields and the stored members visible before narrowing; does not exercise evidence items or declaration changes."
     );
   }
 );
@@ -784,13 +816,14 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
   const shape = (response: PdppResponse) => {
-    const { error, ...body } = object(response.json);
-    const { request_id: _id, message, ...classification } = object(error);
-    // The required field name can change the byte length of an otherwise identical error.
-    const headers = Object.fromEntries(
-      [...response.headers].filter(([header]) => !["date", "request-id", "content-length"].includes(header))
-    );
-    return { status: response.status, headers, body: { ...body, error: classification }, message };
+    const { request_id: _responseId, error, ...body } = object(response.json);
+    const { request_id: _errorId, message, ...classification } = object(error);
+    return {
+      status: response.status,
+      headers: refusalHeaders(response),
+      body: { ...body, error: classification },
+      message,
+    };
   };
   const existing = await seen.get(family, `/streams/${names.primary}/records`, {
     token,
@@ -803,6 +836,10 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
   const refused = (response: PdppResponse) =>
     matchesResourceError(response, "field_not_granted") && noReturnedRecords(response);
   for (const response of [existing, invented]) {
+    if (response.status >= 500) {
+      seen.unresolved("The resource field refusal returned no protocol decision");
+      continue;
+    }
     seen.expectResponse(
       response,
       refused(response),
@@ -824,7 +861,10 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
       [existing, invented]
     );
   }
-  return seen.outcome();
+  return seen.sampledOutcome(
+    "RS-32a/existing-and-invented-names-refused-alike",
+    "Two outside-grant names (one declared and one invented) under the same grant; the case compares stable replies, normalizing only the named field in error.message. It does not stage a change to the current schema."
+  );
 });
 
 // A list without `limit` is one page of 25; a `limit` above 100 is bounded to 100 with a limit_clamped warning.

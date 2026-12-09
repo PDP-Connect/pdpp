@@ -19,12 +19,12 @@ import type {
   FixtureSemantics,
   RecordOperatorFixture,
 } from "../harness/record-operator-fixture.ts";
-import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
+import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, topologyGate, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { introspectByAnyRoute } from "./authorization-server.ts";
 import type { ownerReads } from "./record-operator.ts";
-import { deletion, matchesStored, openEmptyOperator, terminal } from "./record-operator.ts";
+import { deletion, matchesStored, openEmptyOperator, terminal, unavailableOperatorRead } from "./record-operator.ts";
 import { object, rows } from "./record-wire.ts";
 
 // ------------------------------------------------------------------ tokens ---
@@ -508,7 +508,7 @@ async function refuseInvalidWrites(
   original: FixtureRecordWrite,
   checkpoint: string,
   evidence: Evidence[]
-): Promise<string | undefined> {
+): Promise<CaseVerdict | undefined> {
   const key = original.key as string;
   const { label: _label, ...withoutLabel } = original.data;
   const metadata = original.data.metadata as Record<string, unknown>;
@@ -520,27 +520,44 @@ async function refuseInvalidWrites(
       { ...original, data: { ...original.data, metadata: { ...metadata, count: true } } },
     ],
   ];
+  let unresolved = false;
   for (const [what, write] of invalid) {
     // biome-ignore lint/performance/noAwaitInLoops: each refusal is followed by its own durable readback.
-    const outcome = await fixture.write({ ...write, emitted_at: "2034-01-01T00:00:00Z" });
+    const outcome = await arrange("submit the schema-invalid fixture update", () =>
+      fixture.write({ ...write, emitted_at: "2034-01-01T00:00:00Z" })
+    );
     const after = await read.detail(key);
     const delta = await read.sync(checkpoint);
     evidence.push(after.evidence, delta.evidence);
-    if (outcome !== "rejected") {
-      return `The producer observed ${outcome} for an update with ${what}.`;
+    const changed = terminal(delta)?.records;
+    if (outcome === "accepted") {
+      return fail(`The producer accepted an update with ${what}.`, evidence);
     }
-    if (!matchesStored(after, fixture, original) || terminal(delta)?.records.length !== 0) {
-      return `A refused update with ${what} changed the visible record or produced a sync event.`;
+    if (
+      !(unavailableOperatorRead(after) || matchesStored(after, fixture, original)) ||
+      (changed !== undefined && changed.length !== 0)
+    ) {
+      return fail(`An update with ${what} changed the visible record or produced a sync event.`, evidence);
     }
+    unresolved ||= outcome !== "rejected" || unavailableOperatorRead(after) || changed === undefined;
   }
   const ghost = witnessWrite(fixture.stream, WITNESSES[1]);
   const { label: _ghostLabel, ...ghostData } = ghost.data;
-  const refusedInsert = await fixture.write({ ...ghost, data: ghostData });
+  const refusedInsert = await arrange("submit the schema-invalid fixture insert", () =>
+    fixture.write({ ...ghost, data: ghostData })
+  );
   const absent = await read.detail(ghost.key as string);
   const afterInsert = await read.sync(checkpoint);
   evidence.push(absent.evidence, afterInsert.evidence);
-  return refusedInsert !== "rejected" || absent.status !== 404 || terminal(afterInsert)?.records.length !== 0
-    ? "A schema-invalid insert was accepted, readable, or produced a sync event."
+  const delta = terminal(afterInsert)?.records;
+  if (refusedInsert === "accepted" || absent.status === 200 || (delta !== undefined && delta.length !== 0)) {
+    return fail("A schema-invalid insert was accepted, readable, or produced a sync event.", evidence);
+  }
+  return unresolved || refusedInsert !== "rejected" || absent.status !== 404 || delta === undefined
+    ? unverified(
+        "Decided producer refusals and readable detail and sync controls after each invalid instruction.",
+        evidence
+      )
     : undefined;
 }
 
@@ -563,9 +580,9 @@ async function checkAtomicWrite(context: CaseContext) {
   }
   const { history } = fixture;
   const priorHistory = history ? await arrange("read durable counts", () => history(original.key as string)) : null;
-  const failure = await refuseInvalidWrites(fixture, read, original, baseline.checkpoint, evidence);
-  if (failure) {
-    return fail(failure, evidence);
+  const verdict = await refuseInvalidWrites(fixture, read, original, baseline.checkpoint, evidence);
+  if (verdict?.outcome === "fail") {
+    return verdict;
   }
   if (priorHistory && history) {
     const current = await arrange("read durable counts after the refusals", () => history(original.key as string));
@@ -576,16 +593,22 @@ async function checkAtomicWrite(context: CaseContext) {
       return fail("Refused writes created a durable version or change event.", evidence);
     }
   }
+  if (verdict) {
+    return verdict;
+  }
   const replacement = {
     ...original,
     emitted_at: "2034-02-02T00:00:00Z",
     data: { ...original.data, label: "label-updated" },
   };
-  if ((await fixture.write(replacement)) !== "accepted") {
-    return fail("The producer refused a schema-valid replacement of the same record.", evidence);
+  if ((await arrange("submit the valid fixture replacement", () => fixture.write(replacement))) !== "accepted") {
+    return unverified("An accepted schema-valid replacement to demonstrate the producer fixture works.", evidence);
   }
   const updated = await read.detail(original.key as string);
   evidence.push(updated.evidence);
+  if (unavailableOperatorRead(updated)) {
+    return unverified("A decided owner read after the schema-valid replacement.", evidence);
+  }
   return matchesStored(updated, fixture, replacement)
     ? pass(evidence)
     : fail("The accepted replacement was not visible as one complete record under the same key.", evidence);

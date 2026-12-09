@@ -10,15 +10,27 @@ import { object, rows } from "./record-wire.ts";
 
 const FIXTURE_FIELD = /^pdpp_fixture_[a-z0-9_]+$/u;
 const MESSAGE_WORD = /[\p{L}\p{N}_-]+/gu;
-// Only headers that carry the denial's meaning affect whether two denials are equivalent (Core 2402).
-const DENIAL_HEADERS = new Set([
-  "content-type",
-  "pdpp-version",
-  "cache-control",
-  "www-authenticate",
-  "retry-after",
-  "allow",
+// HTTP transport framing and explicitly known intermediary telemetry are not
+// the resource server's refusal. Do not blanket-exempt extensions or their values.
+const VOLATILE_REPLY_HEADERS = new Set([
+  "connection",
+  "content-length",
+  "date",
+  "keep-alive",
+  "proxy-connection",
+  "request-id",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "via",
+  "x-envoy-upstream-service-time",
 ]);
+
+export function refusalHeaders(response: PdppResponse): Record<string, string> {
+  return Object.fromEntries([...response.headers.entries()].filter(([name]) => !VOLATILE_REPLY_HEADERS.has(name)));
+}
+
 const PAYLOAD_MEMBERS = new Set(["data", "records", "record", "items", "results", "evidence"]);
 const PREREQUISITES = ["syntax", "active-grant", "stream-authorized"] as const;
 
@@ -119,9 +131,7 @@ function compareDenials(response: PdppResponse): string {
   const { request_id: _errorId, ...otherError } = object(error) ?? {};
   return JSON.stringify([
     response.status,
-    [...response.headers.entries()]
-      .filter(([name]) => DENIAL_HEADERS.has(name))
-      .sort(([left], [right]) => left.localeCompare(right)),
+    canonical(refusalHeaders(response)),
     canonical({ ...otherBody, error: otherError }),
   ]);
 }

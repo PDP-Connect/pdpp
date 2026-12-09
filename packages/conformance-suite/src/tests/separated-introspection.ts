@@ -148,6 +148,31 @@ function includesPrivate(value: unknown, syntheticInternalId?: string): boolean 
     : syntheticInternalId !== undefined && value === syntheticInternalId;
 }
 
+const PUBLIC_LINK_HEADERS = new Set(["content-location", "link", "location"]);
+
+function capturedDisclosure(evidence: FrozenReadEvidence): boolean {
+  const { control, internalSubject, afterDeclarationChange, clientResults = [] } = evidence;
+  const before = includesPrivate(control.result.body, internalSubject);
+  const later =
+    afterDeclarationChange &&
+    sameFrozenContext(control, afterDeclarationChange) &&
+    includesPrivate(afterDeclarationChange.result.body, internalSubject);
+  return (
+    before ||
+    later === true ||
+    clientResults.some(
+      ({ result }) =>
+        includesPrivate(result.body, internalSubject) ||
+        // Inspect only the supplied, readable pointer against the known fixture marker. Never
+        // decode an opaque cursor or credential, make a subsequent request, or report its value.
+        exposesIdentity(String(object(result.body)?.next_cursor ?? ""), internalSubject) ||
+        result.headers?.some(
+          ([name, value]) => PUBLIC_LINK_HEADERS.has(name.toLowerCase()) && exposesIdentity(value, internalSubject)
+        )
+    )
+  );
+}
+
 /** Check disclosed components against independently observed synthetic identities. */
 function exposesIdentity(disclosed: string, internal: string | undefined): boolean {
   return (
@@ -431,9 +456,19 @@ function frozenProjection(evidence: FrozenReadEvidence, stream: Json): CaseVerdi
         : "The AS did not supply the original grant and bindings after the declaration change."
     );
   }
-  return allowedRead(afterDeclarationChange) &&
-    queryMatches(control, afterDeclarationChange) &&
-    isDeepStrictEqual(projected(afterDeclarationChange), expected)
+  if (
+    !queryMatches(control, afterDeclarationChange) ||
+    isNonDecision(afterDeclarationChange.result.status) ||
+    afterDeclarationChange.result.status >= 500 ||
+    (afterDeclarationChange.result.status === 410 &&
+      object(object(afterDeclarationChange.result.body)?.error)?.code === "cursor_expired")
+  ) {
+    return unverified("A decided post-change sparse list using the same query and frozen grant.", [
+      ...readExchanges(control),
+      ...readExchanges(afterDeclarationChange),
+    ]);
+  }
+  return allowedRead(afterDeclarationChange) && isDeepStrictEqual(projected(afterDeclarationChange), expected)
     ? pass([...readExchanges(control), ...readExchanges(afterDeclarationChange)])
     : fail("The captured sparse read or its authorization context changed the grant's frozen projection.");
 }
@@ -757,12 +792,14 @@ export const SEPARATED_INTROSPECTION_CASES = [
   separatedCase(
     { clauseId: "7.4-6" },
     "separated-client-records-omit-internal-subject",
-    "Ordinary client record results omit the distinct internal subject identifier observed in separated introspection.",
+    "Sample: the observed client list and any already-captured detail or continuation results omit the distinct internal subject; available public location and link headers are checked without replay.",
     ({ frozenRead }) => {
       // A leaked RS-only binding or seeded internal subject is an observed failure whatever else could not be shown,
       // including a refused read whose body carries it.
-      if (frozenRead && includesPrivate(frozenRead.control.result.body, frozenRead.internalSubject)) {
-        return fail("The client record result exposed the internal subject or RS-only bindings.");
+      if (frozenRead && capturedDisclosure(frozenRead)) {
+        return fail(
+          "A captured client record, continuation or public link exposed the internal subject or RS-only bindings."
+        );
       }
       const stream = frozenRead && controlRow(frozenRead);
       if (!(frozenRead && stream)) {
@@ -772,14 +809,23 @@ export const SEPARATED_INTROSPECTION_CASES = [
       const context = object(control.introspection.body);
       const client = object(coreGrant(context)?.subject)?.id;
       return internalSubject && context?.subject_id === internalSubject && client !== internalSubject
-        ? pass(readExchanges(control))
+        ? pass([
+            ...readExchanges(control),
+            ...capturedExchanges(
+              ...(frozenRead.clientResults ?? []).map(({ result }) => ({
+                body: result.body,
+                status: result.status,
+                request: result.request,
+              }))
+            ),
+          ])
         : unverified("Requires a distinct synthetic internal subject observed only in the authenticated context.");
     }
   ),
   capturedRead(
     { requirementId: "RS-30" },
     "separated-sparse-read-follows-frozen-introspected-floor",
-    "Sparse list reads still follow the original required-field floor after an independently observed current declaration change.",
+    "Sample: change the current schema's required-field floor for a sparse separated list only; the same frozen grant still governs the result. Does not test other fallback inputs or read surfaces.",
     frozenProjection,
     separatedFloorCondition()
   ),

@@ -5,7 +5,8 @@
 
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { isCursorExpired } from "../harness/http.ts";
+import { isCursorExpired, isNonDecision } from "../harness/http.ts";
+import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
@@ -711,17 +712,34 @@ const sessionShape: FamilyCase<"resources"> = {
         token,
         query: { changes_since: "beginning", limit: "100" },
       });
-      // The order is judged on a decoded list that holds records; an empty or undecodable answer orders nothing.
-      const listed = idsOf(session);
-      const order = listed.join(" ");
-      const expected = listed.slice().sort().reverse().join(" ");
-      sessionSeen.expectResponse(
-        session,
-        session.status === 200 && listed.length > 0 && order === expected,
-        "The session followed key order, descending.",
-        `The session order was ${order || `empty (${answered(session)})`}.`,
-        "A protocol decision for the session resource-server reply"
+      const recordsInOrder = dataOf(session);
+      const tuples = recordsInOrder.flatMap(({ id, instance_id }) =>
+        typeof id === "string" && typeof instance_id === "string" ? [{ key: id, instance: instance_id }] : []
       );
+      if (
+        isCursorExpired(session) ||
+        isNonDecision(session.status) ||
+        session.status >= 500 ||
+        (isSessionList(session) && tuples.length === recordsInOrder.length && tuples.length < 2)
+      ) {
+        sessionSeen.unresolved("A decided changes_since list with at least two observable record-key tuples");
+      } else {
+        sessionSeen.expectResponse(
+          session,
+          isSessionList(session) &&
+            tuples.length === recordsInOrder.length &&
+            tuples.every((current, index) => {
+              const prior = tuples[index - 1];
+              return (
+                !prior ||
+                (compareCodePoints(prior.instance, current.instance) || compareCodePoints(prior.key, current.key)) >= 0
+              );
+            }),
+          "The session followed descending instance and key order by Unicode code point.",
+          "The session did not follow descending instance and key order.",
+          "A protocol decision for the session order"
+        );
+      }
       for (const query of [{ "expand[]": "folder" }, { "expand_limit[folder]": "1" }]) {
         // biome-ignore lint/performance/noAwaitInLoops: keep each independent exchange in receipt order.
         const expanded = await expansion.get(family, `/streams/${names.primary}/records`, {
@@ -729,6 +747,10 @@ const sessionShape: FamilyCase<"resources"> = {
           query: { changes_since: "beginning", ...query },
         });
         const parameter = Object.keys(query).join("");
+        if (isCursorExpired(expanded) || expanded.status >= 500) {
+          expansion.unresolved(`A protocol decision for ${parameter} on changes_since`);
+          continue;
+        }
         expansion.expectResponse(
           expanded,
           matchesResourceError(expanded, "invalid_request"),

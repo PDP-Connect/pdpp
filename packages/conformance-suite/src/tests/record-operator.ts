@@ -177,6 +177,17 @@ async function duplicateHistoryVerdict(
     : fail("The duplicate created a durable version or change event.", evidence);
 }
 
+/** An interrupted read, lost fixture authority or allowed retention expiry cannot prove a producer mutation. */
+export function unavailableOperatorRead(response: PdppResponse): boolean {
+  return (
+    isNonDecision(response.status) ||
+    response.status >= 500 ||
+    response.status === 401 ||
+    response.status === 403 ||
+    isCursorExpired(response)
+  );
+}
+
 async function checkKeys(context: CaseContext) {
   const arranged = await openEmptyOperator(context, "mutable_state");
   if (!arranged) {
@@ -190,31 +201,37 @@ async function checkKeys(context: CaseContext) {
   const baseline = await read.detail("original");
   const evidence = [baseline.evidence];
   if (!matchesStored(baseline, fixture, original)) {
-    return fail("The accepted control record could not be read back under its original identity.", evidence);
+    return unverified("A readable exact control record under its original owner identity.", evidence);
   }
   const invalid = [
     { ...original, key: "", data: { ...original.data, id: "" } },
     { ...original, key: 42, data: { ...original.data, id: 42 } },
     { ...original, key: "different", data: { ...original.data } },
   ];
+  let incomplete = false;
   for (const record of invalid) {
     // biome-ignore lint/performance/noAwaitInLoops: each rejected input is followed by its own durable readback.
-    const status = await fixture.write(record);
+    const status = await arrange("submit the synthetic invalid key", () => fixture.write(record));
     const after = await read.detail("original");
     const all = await read.sync("beginning");
     evidence.push(after.evidence, all.evidence);
     const current = terminal(all);
     if (
-      status !== "rejected" ||
-      !matchesStored(after, fixture, original) ||
-      current?.records.length !== 1 ||
-      current.records[0]?.id !== "original" ||
-      current.records[0].deleted === true
+      status === "accepted" ||
+      !(unavailableOperatorRead(after) || matchesStored(after, fixture, original)) ||
+      (current !== undefined &&
+        (current.records.length !== 1 || current.records[0]?.id !== "original" || current.records[0].deleted === true))
     ) {
       return fail("A non-string, empty, or mismatched key was accepted or changed the stored record set.", evidence);
     }
+    incomplete ||= status !== "rejected" || unavailableOperatorRead(after) || current === undefined;
   }
-  return pass(evidence);
+  return incomplete
+    ? unverified(
+        "A decided producer refusal and readable owner detail and record set after each invalid key.",
+        evidence
+      )
+    : pass(evidence);
 }
 
 export function deletion(input: FixtureRecordWrite, id: string): FixtureRecordWrite {
@@ -685,7 +702,9 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
       const initial = await sync("beginning");
       const baseline = terminal(initial);
       if (!baseline?.records.some((row) => row.id === write.key)) {
-        return fail("The owner could not establish the original visible horizon.", [initial.evidence]);
+        return unverified("The original independently arranged record in a readable owner horizon.", [
+          initial.evidence,
+        ]);
       }
       if ((await fixture.write(deletion(write, "original"))) !== "accepted") {
         return unverified("The fixture did not commit the original record's deletion.");
@@ -694,7 +713,7 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
       const retained = terminal(before);
       const evidence = [initial.evidence, before.evidence];
       if (!retained?.records.some((row) => row.id === write.key && row.deleted === true)) {
-        return fail("Before history removal the original horizon did not yield the known removal.", evidence);
+        return unverified("A working original checkpoint that yields the known removal before history loss.", evidence);
       }
       if (!(await arrange("remove only the original history", () => removeHistory(baseline.checkpoint)))) {
         return unverified("The fixture could not establish loss of the history needed to determine visibility.");
@@ -702,12 +721,20 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
       const refused = await sync(baseline.checkpoint);
       const fresh = await sync(retained.checkpoint);
       evidence.push(refused.evidence, fresh.evidence);
-      return refused.status === 410 && errorBody(refused)?.code === "cursor_expired" && terminal(fresh)
+      // The exact 410 is the required outcome here, not an allowed gap. Fail a decided old-horizon
+      // reply even if the independent fresh control is unavailable; don't grade a transient response.
+      if (unavailableOperatorRead(refused) && !isCursorExpired(refused)) {
+        return unverified(
+          "A protocol decision for the old checkpoint after independently observed history loss.",
+          evidence
+        );
+      }
+      if (refused.status !== 410 || errorBody(refused)?.code !== "cursor_expired") {
+        return fail("The original checkpoint did not return 410 cursor_expired after observed history loss.", evidence);
+      }
+      return terminal(fresh)
         ? pass(evidence)
-        : fail(
-            "The original checkpoint did not return cursor_expired, or a fresh checkpoint stopped working.",
-            evidence
-          );
+        : unverified("A working fresh checkpoint to distinguish history loss from a general outage.", evidence);
     },
   },
 ];

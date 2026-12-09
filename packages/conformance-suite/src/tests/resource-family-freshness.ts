@@ -26,7 +26,7 @@ import {
 /** The least granularity Core allows a server to declare (8.L2048a). */
 const LEAST_GRANULARITY = 3600;
 const FRESHNESS_INSTANCE_CASE = "8.10-1/freshness-lists-each-authorized-instance-once";
-const UTC = /(?:Z|\+00:00)$/iu;
+const UTC = /(?:Z|[+-]00:00)$/iu;
 const ZERO_FRACTION = /^0*$/u;
 const FAILURE_MEMBER = /(?:^|[_-])(?:fail(?:ed|ure)?|error|outage|unavailable|down)(?:$|[_-])/iu;
 const INSTANT_MEMBER = /(?:^|[_-])(?:at|timestamp|time|since|until)(?:$|[_-])/iu;
@@ -73,6 +73,43 @@ export function usesUtcBoundary(value: unknown, granularity: number): boolean {
     !parsed.leap &&
     ZERO_FRACTION.test(parsed.fraction) &&
     parsed.unixMillis % (granularity * 1000) === 0
+  );
+}
+
+/**
+ * The receiver's observed time and a valid HTTP Date give a conservative interval:
+ * the HTTP timestamp has whole-second precision and either clock can be ahead.
+ * If they do not place the boundary on the same side, do not infer an early value.
+ */
+function intervalHadEnded(end: number, response: PdppResponse, receivedAt: number): boolean | undefined {
+  const field = response.headers.get("date");
+  const date = field ? new Date(field) : undefined;
+  const serverSecond = date && date.toUTCString() === field ? date.getTime() / 1000 : undefined;
+  const earliest = serverSecond === undefined ? receivedAt - 1 : Math.min(receivedAt, serverSecond);
+  const latest = serverSecond === undefined ? receivedAt + 1 : Math.max(receivedAt, serverSecond + 1);
+  if (end <= earliest) {
+    return true;
+  }
+  return end > latest ? false : undefined;
+}
+
+function expectIntervalEnded(
+  seen: Observation,
+  surface: Listed,
+  document: PdppResponse,
+  at: number,
+  receivedAt: number
+): void {
+  const ended = intervalHadEnded(at, surface.response, receivedAt);
+  if (ended === undefined) {
+    seen.unresolved(`An unambiguous publication time for ${surface.label} near the interval boundary.`);
+    return;
+  }
+  seen.expect(
+    ended,
+    `last_success_at on ${surface.label} denoted an interval that had ended.`,
+    `last_success_at on ${surface.label} denoted an interval that had not ended.`,
+    [surface.response, document]
   );
 }
 
@@ -340,9 +377,16 @@ const granularityCase: FamilyCase<"resources"> = {
         { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
       ]);
       const listing = await fetched.get(family, "/streams", { token });
+      const listingAt = Date.now() / 1000;
       const metadata = await fetched.get(family, `/streams/${names.primary}`, { token });
+      const metadataAt = Date.now() / 1000;
       const before = await fetched.get(family, path, { token, query: { limit: "10" } });
       const receivedAt = Date.now() / 1000;
+      const received = new Map([
+        [listing, listingAt],
+        [metadata, metadataAt],
+        [before, receivedAt],
+      ]);
       const carried = carriedOn(listing, names.primary, [
         ["the stream metadata", metadata],
         ["the records page", before],
@@ -430,12 +474,7 @@ const granularityCase: FamilyCase<"resources"> = {
         ended.unresolved("A declared granularity and a readable last_success_at on a client records page");
       } else {
         for (const { surface, at } of pageValues) {
-          ended.expect(
-            at + granularity <= receivedAt,
-            `last_success_at on ${surface.label} began an interval that had ended when it was read.`,
-            `last_success_at on ${surface.label} began an interval that had not ended when it was read.`,
-            [surface.response, document]
-          );
+          expectIntervalEnded(ended, surface, document, at + granularity, receivedAt);
         }
       }
 
@@ -462,11 +501,12 @@ const granularityCase: FamilyCase<"resources"> = {
         } else if (granularity === undefined) {
           stated.unresolved("A declared granularity to place last_success_at in its interval");
         } else {
-          stated.expect(
-            floorTo(at, granularity) + granularity <= receivedAt,
-            `last_success_at on ${surface.label} was an instant in an interval that had ended.`,
-            `last_success_at on ${surface.label} was an instant in an interval that had not ended.`,
-            [surface.response, document]
+          expectIntervalEnded(
+            stated,
+            surface,
+            document,
+            floorTo(at, granularity) + granularity,
+            received.get(surface.response) ?? receivedAt
           );
         }
       }
