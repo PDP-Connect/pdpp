@@ -417,7 +417,10 @@ export interface StagedApproval {
    * Artifact format known independently of the response. The synthetic format
    * is reserved for the suite fixture that models final claims presentation.
    */
-  readonly approvalArtifactFormat?: "reference-approval-review-v1" | "synthetic-approval-review";
+  readonly approvalArtifactFormat?:
+    | "reference-approval-review-v1"
+    | "consent-review-model-v1"
+    | "synthetic-approval-review";
   /** Approve this staged request. Returns null if no usable grant was obtained. */
   readonly approve: (revision?: string) => Promise<IssuedGrant | null>;
   /**
