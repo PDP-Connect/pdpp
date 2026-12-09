@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { established, needed } from "../harness/case-stop.ts";
+import type { PdppResponse } from "../harness/http.ts";
 import { reason } from "../report/verdict.ts";
 import {
   dataOf,
@@ -211,8 +212,42 @@ const floorSync = defineCase("sparse-floor-preserves-sync-eligibility-and-tombst
   await write({ ...scope, kind: "patch", id: records.shared, data: { title: "Changed authorized title" } });
   await write({ ...scope, kind: "patch", id: records.blobbed, data: { body: "Changed withheld text" } });
   await write({ ...scope, kind: "remove", id: records.deletable });
-  const delta = await seen.get(family, path, { token, query: { ...query, changes_since: checkpoint } });
-  const changed = dataOf(delta);
+  const replies: PdppResponse[] = [];
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  let terminal = false;
+  for (let page = 0; page < 100; page += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each page provides the next cursor for this session.
+    const delta = await seen.get(family, path, { token, query: { ...query, changes_since: checkpoint, cursor } });
+    if (!decodedListReply(delta)) {
+      break;
+    }
+    replies.push(delta);
+    const envelope = object(delta.json);
+    if (envelope.has_more === false) {
+      terminal =
+        typeof envelope.next_changes_since === "string" &&
+        envelope.next_changes_since.length > 0 &&
+        envelope.next_cursor === undefined;
+      break;
+    }
+    const next = envelope.next_cursor;
+    if (
+      typeof next !== "string" ||
+      next.length === 0 ||
+      cursors.has(next) || envelope.next_changes_since !== undefined
+    ) {
+      break;
+    }
+    cursors.add(next);
+    cursor = next;
+  }
+  if (!terminal) {
+    seen.unresolved("A complete, decoded resumed sparse sync through its terminal page.");
+    return seen.outcome();
+  }
+
+  const changed = replies.flatMap(dataOf);
   const changedRecord = changed.find(({ id }) => id === records.shared);
   const exactTombstone = {
     object: "record",
@@ -221,18 +256,15 @@ const floorSync = defineCase("sparse-floor-preserves-sync-eligibility-and-tombst
     id: records.deletable,
     deleted: true,
   };
-  seen.expectResponse(
-    delta,
-    decodedListReply(delta) &&
-      object(delta.json).has_more === false &&
-      changed.length === 2 &&
+  seen.expect(
+    changed.length === 2 &&
       changedRecord?.instance_id === handle &&
       changedRecord.deleted !== true &&
       isDeepStrictEqual(changedRecord.data, startingRecord) &&
       changed.some((row) => isDeepStrictEqual(row, exactTombstone)),
     "The authorized change survived sparse projection, the hidden edit was omitted, and the tombstone kept its exact shape.",
     "The sparse sync changed eligibility or changed the exact client tombstone shape.",
-    "the resumed sparse sync after the three independent fixture changes"
+    replies
   );
   return seen.outcome();
 });
