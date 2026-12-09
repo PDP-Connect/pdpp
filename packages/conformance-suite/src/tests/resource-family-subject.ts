@@ -11,8 +11,14 @@ import { reason } from "../report/verdict.ts";
 import { defineCase, grantOf, Observation, object, servedHandle } from "./resource-family-kit.ts";
 
 // Letter case does not make a different identifier: a checksummed hex address is the same address as its lowercase form.
-function mentions(haystack: string, internalId: string): boolean {
-  return haystack.toLowerCase().includes(internalId.toLowerCase());
+// Fold ASCII A-Z only: Unicode lowercasing is context-sensitive (final sigma), so it could hide an exact leak.
+// The exact match is checked too, so this can only widen what counts as a leak.
+function asciiFold(text: string): string {
+  return text.replace(/[A-Z]/gu, (letter) => String.fromCharCode(letter.charCodeAt(0) + 32));
+}
+
+export function mentions(haystack: string, internalId: string): boolean {
+  return haystack.includes(internalId) || asciiFold(haystack).includes(asciiFold(internalId));
 }
 
 function containsSubject(value: unknown, internalId: string): boolean {
