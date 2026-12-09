@@ -110,13 +110,16 @@ test("a public-grammar probe refused in public passes as before", async () => {
   assert.equal(typed["6.11-16"]?.outcome, "pass", reason(typed["6.11-16"]));
 });
 
-test("a 2xx or 3xx answer to a public-grammar probe that is no acceptance handle still fails", async () => {
+// A bare 2xx or 3xx answer to an authorization request is how a server presents sign-in or review (Core 1218 lets it check
+// the request after sign-in). With no request handle or Location to follow, the suite sees no final answer: Not verified.
+test("a 2xx or 3xx answer to a public-grammar probe that is no acceptance handle shows no final answer", async () => {
   for (const status of [200, 204, 302]) {
     // biome-ignore lint/performance/noAwaitInLoops: Each target is its own run; the order does not matter.
     const typed = await recordsOf(
       TYPED,
       answeringProbe(family(), () => new Response(null, { status }), { pushed: true, direct: false })
     );
-    assert.equal(typed["6.11-16"]?.outcome, "fail", `${status}: ${reason(typed["6.11-16"])}`);
+    assert.equal(typed["6.11-16"]?.outcome, "not-verified", `${status}: ${reason(typed["6.11-16"])}`);
+    assert.match(reason(typed["6.11-16"]), TARGET_CAUSE, `${status}`);
   }
 });

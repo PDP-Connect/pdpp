@@ -70,16 +70,30 @@ export function withoutAcceptance(target: AuthorizationFamily): AuthorizationFam
   return rest as AuthorizationFamily;
 }
 
-/** The target, except that a pushed request whose authorization_details match `accepts` is accepted outright. */
+/**
+ * The target, except that a pushed request whose authorization_details match `accepts` is accepted outright: the server
+ * takes it in and, when the client follows its request_uri, issues a code bound to the state the request carried.
+ */
 export function acceptingProbes(base: AuthorizationFamily, accepts: (details: string) => boolean): AuthorizationFamily {
+  const states = new Map<string, string>();
   return {
     ...base,
     request: async (request: Request) => {
-      if (request.method === "POST" && new URL(request.url).pathname === "/par") {
-        const details = String((await request.clone().formData()).get("authorization_details") ?? "");
-        if (accepts(details)) {
-          return Response.json({ request_uri: "urn:synthetic", expires_in: 60 }, { status: 201 });
+      const url = new URL(request.url);
+      if (request.method === "POST" && url.pathname === "/par") {
+        const form = await request.clone().formData();
+        if (accepts(String(form.get("authorization_details") ?? ""))) {
+          const handle = `urn:synthetic:${states.size}`;
+          states.set(handle, String(form.get("state") ?? ""));
+          return Response.json({ request_uri: handle, expires_in: 60 }, { status: 201 });
         }
+      }
+      const handle = url.searchParams.get("request_uri");
+      const state = request.method === "GET" && handle !== null ? states.get(handle) : undefined;
+      if (state !== undefined) {
+        const callback = new URL(base.client.redirectUri);
+        callback.search = new URLSearchParams({ code: "synthetic-issued-code", state }).toString();
+        return new Response(null, { status: 302, headers: { Location: callback.href } });
       }
       return base.request(request);
     },
