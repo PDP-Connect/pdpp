@@ -744,6 +744,7 @@ async function hopOf(response: Response, client: AuthorizationFamily["client"], 
 
 /** The outcome of opening a request, and the evidence actually observed for this transaction. */
 interface Early {
+  readonly cause?: NotVerifiedCause;
   /** These observations occurred after opening the owner's sign-in/entry, not at the public exchange. */
   readonly followedEntry?: true;
   readonly hop: "issued" | "other" | "refused" | "review" | "unanswered";
@@ -752,8 +753,8 @@ interface Early {
   readonly said: string;
 }
 
-function unanswered(responses: readonly Response[], said: string): Early {
-  return { hop: "unanswered", responses, said };
+function unanswered(responses: readonly Response[], said: string, cause?: NotVerifiedCause): Early {
+  return { hop: "unanswered", responses, said, ...(cause === undefined ? {} : { cause }) };
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one redirect is followed to exactly one of review, terminal refusal or no observation, in order.
@@ -786,10 +787,11 @@ async function resolvedHop(family: AuthorizationFamily, sent: Sent, responses: r
           return { hop: "review", responses, review: next, said: "authenticated owner review" };
         }
       } catch (error) {
-        const reason = error instanceof MissingFamilyInput ? error.message : "the review adapter could not follow it";
+        const missing = error instanceof MissingFamilyInput ? error : undefined;
         return unanswered(
           responses,
-          `no observed owner review or terminal authorization refusal after the redirect: ${reason}`
+          `no observed owner review or terminal authorization refusal after the redirect: ${missing?.message ?? "the review adapter could not follow it"}`,
+          missing?.owner
         );
       }
       return unanswered(responses, "no observed owner review or terminal authorization refusal after the redirect");
@@ -921,7 +923,11 @@ async function judgeRefused(
     theirs.hop === "unanswered"
       ? `A decision on the matched valid request of ${label} from the ${name}: it answered ${theirs.said}, which is not a decision`
       : `A matched valid request of ${label} that the ${name} accepts into owner review, to attribute the refusal to the declaration: it was ${theirs.hop === "refused" ? "refused too" : `answered ${theirs.said}`}`;
-  return pair(probe, responses, { kind: "undecided", missingInput });
+  return pair(probe, responses, {
+    kind: "undecided",
+    missingInput,
+    ...(theirs.cause === undefined ? {} : { cause: theirs.cause }),
+  });
 }
 
 /** Core 1228: the owner approves; a code for a selection the declaration cannot support is a violation. */
@@ -992,6 +998,7 @@ async function judgePair(
     default:
       return pair(probe, mine.responses, {
         kind: "undecided",
+        ...(mine.cause === undefined ? {} : { cause: mine.cause }),
         missingInput: `A decision on ${label} from the ${name}: it answered ${mine.said}, ${
           mine.hop === "unanswered" ? "which is not a decision" : "neither a refusal nor an owner interaction"
         }`,
