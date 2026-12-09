@@ -350,7 +350,36 @@ async function oauth(family: CapturingTokenFamily) {
     };
     return lastRedemption;
   }
+  /** What the AS first answers to a request, sent with no owner approval. A refusal of its details comes before any owner step. */
+  async function firstAnswer(
+    details: readonly unknown[]
+  ): Promise<{ readonly status: number; readonly error: string | undefined }> {
+    const parameters = {
+      client_id: client.id,
+      redirect_uri: client.redirectUri,
+      response_type: "code",
+      code_challenge: createHash("sha256").update(randomBytes(32).toString("base64url")).digest("base64url"),
+      code_challenge_method: "S256",
+      state: randomBytes(16).toString("base64url"),
+      authorization_details: JSON.stringify(details),
+    };
+    if (family.authorizationEntry !== "direct" && text(document.pushed_authorization_request_endpoint)) {
+      const pushed = await post("pushed_authorization_request_endpoint", parameters);
+      return { status: pushed.status, error: text(object(pushed.json).error) };
+    }
+    const response = capture.response(
+      "GET authorization endpoint",
+      await request(family.metadataUrl, endpoint("authorization_endpoint"), {
+        query: parameters,
+        redirect: "manual",
+      })
+    );
+    const location = response.headers.get("location");
+    const redirected = location ? URL.parse(location, client.redirectUri)?.searchParams.get("error") : undefined;
+    return { status: response.status, error: text(object(response.json).error) ?? redirected ?? undefined };
+  }
   return {
+    firstAnswer,
     /** Redeem the last authorization code again: a second issuance attempt against the same grant. */
     redeemAgain: () =>
       post(
@@ -676,9 +705,52 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
   ) {
     return unresolved(source, "Two distinguishable grants and decoded active bindings for both issued tokens");
   }
-  return unresolved(
-    "Each observed token was bound to its own grant",
-    "A separately evidenced multi-data-access-detail refusal with invalid_authorization_details, under a verified absence of a companion binding"
+  // Core item 9 binds each client token to one grant. Without a companion credential binding it also rejects more than one
+  // Core data-access detail. Both tokens above are bound; what remains is the companion evidence and the multi-detail answer.
+  const companion = (await family.capturedIntrospectionLifecycle?.())?.companion;
+  const boundEvidence = "Each observed token was bound to its own grant";
+  if (companion?.kind === "declared" && companion.coveredGrants > 1) {
+    // A companion binding covers several grants, so the one-grant duty and the multi-detail refusal do not apply to it.
+    return observed(
+      boundEvidence,
+      true,
+      "Both tokens were bound to their own grant; a declared companion covers several.",
+      ""
+    );
+  }
+  if (companion?.kind !== "known-absent" || !companion.inventoryObserved) {
+    return unresolved(
+      boundEvidence,
+      "An independently observed binding inventory declaring no companion binding, so a multi-detail refusal is owed"
+    );
+  }
+  const answer = await as.firstAnswer([family.ordinaryDetail, family.ordinaryDetail]).catch(() => undefined);
+  if (!answer || isNonDecision(answer.status)) {
+    return unresolved(
+      "A request with two Core data-access details",
+      "A decoded answer to a request with more than one data-access detail"
+    );
+  }
+  if (answer.error === "invalid_authorization_details") {
+    return observed(
+      "A request with two Core data-access details, with no companion binding",
+      true,
+      "Both tokens were bound to their own grant, and two data-access details were refused as invalid_authorization_details.",
+      ""
+    );
+  }
+  if (answer.error === undefined) {
+    // Accepted into its next step with no error named: a refusal could still come later, and is not observed here.
+    return unresolved(
+      "A request with two Core data-access details",
+      "An answer that names a refusal; the target accepted the request into its next step"
+    );
+  }
+  return observed(
+    "A request with two Core data-access details, with no companion binding",
+    false,
+    "",
+    `Two data-access details were answered ${answer.status} ${answer.error}, not refused as invalid_authorization_details.`
   );
 });
 
@@ -3145,9 +3217,12 @@ const lifecycleAnswerAndFirstEnding = defineCase(
       first.id !== second.id,
       reason.fixture("two-independently-issued-grant-identifiers", "Two independently issued grant identifiers")
     );
+    // A public client authenticates a query with `token` (Core 1712). The first grant's token covers the first grant only;
+    // the answer still carries one entry per requested grant, in request order, with the other grant's entry an error.
     const ordered = await as.lifecycleForm([
       ["grant_id", second.id],
       ["grant_id", first.id],
+      ...(family.client.authentication === "public" ? ([["token", first.token]] as [string, string][]) : []),
     ]);
     const body = object(ordered.json);
     const entries = rows(body.grants).map(object);

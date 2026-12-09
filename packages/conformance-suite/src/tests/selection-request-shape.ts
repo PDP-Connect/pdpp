@@ -67,7 +67,8 @@ export const mainStream = {
 const optionalStream = { name: FIXTURE.optional, fields: [FIXTURE.floor] };
 const dateTimeStream = {
   name: FIXTURE.dateTime,
-  fields: [FIXTURE.minimum],
+  // The suite's own fixture declares fixture_events with only id and event_at, so the request names a declared field.
+  fields: [FIXTURE.instantField],
   time_range: INSTANT_RANGE,
   minimum: { time_range: INSTANT_MINIMUM },
 };
