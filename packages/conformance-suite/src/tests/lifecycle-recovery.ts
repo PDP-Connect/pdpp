@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { isStop } from "../harness/case-stop.ts";
 import { capturedExchanges, request } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
@@ -71,13 +72,25 @@ const requestShapes = lifecycleCase(
       );
     }
     const pair = await liveAndEnded(fixture);
-    const otherClient = await fixture.issue({ client: "distinct-fixture-client", ownerId: OWNER });
-    const otherOwner = await fixture.issue({ client: CLIENT, ownerId: "distinct-fixture-owner" });
-    if (!(pair && otherClient && otherOwner)) {
+    // A foreign grant needs a second client or a second owner. A target with one of each cannot supply it, and every
+    // other request below still decides this case: a leak or a wrong refusal there fails it whatever else is missing.
+    const foreign = async (options: Parameters<LifecycleFixture["issue"]>[0]) => {
+      try {
+        return await fixture.issue(options);
+      } catch (error) {
+        if (isStop(error)) {
+          return null;
+        }
+        throw error;
+      }
+    };
+    const otherClient = await foreign({ client: "distinct-fixture-client", ownerId: OWNER });
+    const otherOwner = await foreign({ client: CLIENT, ownerId: "distinct-fixture-owner" });
+    if (!pair) {
       return notRun(
         reason.fixture(
           "active-and-ended-grants-with-distinct-parties",
-          "Could not arrange active and ended grants, a distinct client, and a distinct owner."
+          "Could not arrange an active grant and an ended grant of one client and owner."
         )
       );
     }
@@ -104,8 +117,8 @@ const requestShapes = lifecycleCase(
       [{ type: RECOVERY, grant_ids: live.grantId }],
       [detail([live.grantId]), fixture.ordinaryDetail],
       [{ ...detail([live.grantId]), processing_permissions: ["https://fixture.invalid/processing/unsupported"] }],
-      [detail([live.grantId, otherClient.grantId])],
-      [detail([live.grantId, otherOwner.grantId])],
+      ...(otherClient ? [[detail([live.grantId, otherClient.grantId])]] : []),
+      ...(otherOwner ? [[detail([live.grantId, otherOwner.grantId])]] : []),
       [detail([live.grantId, "unissued-recovery-fixture-id"])],
     ];
     for (const authorizationDetails of invalid) {
@@ -130,9 +143,22 @@ const requestShapes = lifecycleCase(
         return fail("A malformed, mixed, foreign, or unknown recovery request was not refused generically.");
       }
     }
-    return noDecision
-      ? inconclusive("A recovery request got no decision (no status or a service error), so its refusal is not shown.")
-      : pass(capturedExchanges(...staged));
+    if (noDecision) {
+      return inconclusive(
+        "A recovery request got no decision (no status or a service error), so its refusal is not shown."
+      );
+    }
+    // Core 1806: each named grant must have been issued to the requesting client for this owner. Without a
+    // grant of another client and of another owner, refusal of those two cases is unobserved, so the case cannot pass.
+    if (!(otherClient && otherOwner)) {
+      return notRun(
+        reason.fixture(
+          "second-client-and-second-owner",
+          "A grant issued to a second client and a grant issued for a second owner, to show recovery refuses a grant that was not issued to this client for this owner. Every other request was refused as required."
+        )
+      );
+    }
+    return pass(capturedExchanges(...staged));
   }
 );
 

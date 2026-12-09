@@ -488,6 +488,18 @@ interface ArmedTombstone {
   victimInstanceId: string;
 }
 
+/** The DELETE names the record by its encoded key and instance_id; the tombstone that follows shows it was selected. */
+function deleteSelection(deletion: CaseVerdict, emitted: CaseVerdict): CaseVerdict {
+  if (deletion.outcome !== "pass") {
+    return deletion;
+  }
+  return emitted.outcome === "pass"
+    ? emitted
+    : inconclusive(
+        "A tombstone for the exact record and instance the DELETE named, to show the encoded key and instance_id selected it."
+      );
+}
+
 /** The owner DELETE, removal signal and complete tombstone envelope are different observations. */
 function sparseTombstoneResult(overall: CaseVerdict, emitted: CaseVerdict, deletion: CaseVerdict): CaseVerdict {
   return {
@@ -495,9 +507,9 @@ function sparseTombstoneResult(overall: CaseVerdict, emitted: CaseVerdict, delet
     byRecord: {
       "4.4-4": emitted,
       "8.14-1": deletion,
-      "8.14-2": suiteError(
-        "No check in this suite sends the DELETE with an owner instance selector or a canonical-key alternative, so this case cannot judge this record."
-      ),
+      // The DELETE names the record by its percent-encoded key and the record's own instance_id (armTombstone). It is
+      // accepted as that selection only when the tombstone that follows is for exactly that record and instance.
+      "8.14-2": deleteSelection(deletion, emitted),
     },
   };
 }

@@ -759,7 +759,23 @@ function representativeOutcomes(ordinary: Detail, [first, again, other]: readonl
       "The subject-approved grant carries no grantors, and the representative-approved grant lists them.",
       "A grant lists grantors where the subject approved, or omits them where representatives approved."
     );
+  } else if (ordinary.grantors !== undefined) {
+    // Core 1390 lets grantors appear only after representatives approved, so a subject-approved grant that lists
+    // them fails whatever representative grants the target can supply.
+    outcomes["7-1390-4"] = observed(
+      "Subject-approved grant",
+      false,
+      "",
+      "A grant lists grantors where the subject approved."
+    );
   }
+  // Without issued representative grants for both clients, these two records have nothing to compare.
+  const needsRepresentatives = reason.fixture(
+    "representative-grants",
+    "Representative-approved grants issued to two clients, to observe grantors[] and compare them across clients."
+  );
+  outcomes["7-1390-4"] ??= { outcome: "not-run", reason: needsRepresentatives };
+  outcomes["7-1390-10"] ??= { outcome: "not-run", reason: needsRepresentatives };
   return outcomes;
 }
 

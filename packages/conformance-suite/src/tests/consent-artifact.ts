@@ -250,6 +250,15 @@ function matchesDisplayLabel(values: readonly ConsentDisplayValue[], language: s
   );
 }
 
+/** The grant the token response delivered for `grantId`, the one Core 1415 requires it to carry. */
+function tokenResponseGrant(body: unknown, grantId: string): unknown {
+  const details = (body as { authorization_details?: unknown } | null | undefined)?.authorization_details;
+  const element = Array.isArray(details)
+    ? details.find((entry) => (entry as { grant?: { grant_id?: unknown } } | null)?.grant?.grant_id === grantId)
+    : undefined;
+  return (element as { grant?: unknown } | undefined)?.grant;
+}
+
 /**
  * The exchange that returned an artifact: the request the adapter sent and the status that answered it,
  * with the artifact's body kept as shape only. Without a recorded request there is nothing to cite, so
@@ -1018,25 +1027,36 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
           )
         );
       }
-      if (issued.rawGrant === undefined) {
+      // Core 1415 puts the complete grant in the token response, so that is the grant the client holds. An approval
+      // response that carries none is not the duty, so it does not leave the claims unobserved when the token response does.
+      const delivered = tokenResponseGrant(issued.tokenResponseBody, issued.grantId);
+      const rawGrant = issued.rawGrant ?? delivered;
+      if (rawGrant === undefined) {
         return notRun(
           reason.control(
             "issueGrant.rawGrant",
-            "The target's approval surface returned no grant artifact, so whether client claims reached the resolved grant is unobserved. The suite will not treat an unreadable grant as evidence of their absence."
+            "The target's approval surface and token response returned no grant artifact, so whether client claims reached the resolved grant is unobserved. The suite will not treat an unreadable grant as evidence of their absence."
           )
         );
       }
-      const evidence = artifactEvidence(issued.rawGrantExchange, issued.rawGrant);
+      const evidence =
+        issued.rawGrant === undefined
+          ? capturedExchanges(
+              issued.tokenRequest && issued.tokenResponseStatus !== undefined
+                ? { request: issued.tokenRequest, status: issued.tokenResponseStatus, body: rawGrant }
+                : undefined
+            )
+          : artifactEvidence(issued.rawGrantExchange, issued.rawGrant);
 
       // Searched at any depth and by CONTENT rather than by key name: a server
       // that carried the claims under a different key, or nested inside a
       // stream row, has leaked them just as surely as one using the obvious
       // name. The commitments are distinctive sentences, so a match is the
       // client's text and not a coincidence.
-      const leaked = COMMITMENTS.filter((c) => containsText(issued.rawGrant, c));
+      const leaked = COMMITMENTS.filter((c) => containsText(rawGrant, c));
       // A `client_claims` member anywhere in the grant is the leak too, even
       // when its text is truncated or paraphrased so no exact sentence matches.
-      if (leaked.length === 0 && findKey(issued.rawGrant, "client_claims") !== null) {
+      if (leaked.length === 0 && findKey(rawGrant, "client_claims") !== null) {
         return fail(
           "The resolved grant carries a `client_claims` member. Core Section 7.2: client_claims MUST remain outside the resolved grant and RS enforcement, whatever their text.",
           evidence

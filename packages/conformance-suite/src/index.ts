@@ -12,6 +12,7 @@
 // targets do (docs/targets/README.md): the adapter contract's members and records, the HTTP capture
 // helpers its adapter reports through, the family fixtures it seeds, and the case lists its tests run.
 export type {
+  AuthorizationPrivacyFixture,
   BlobFixture,
   ConsumedGrantIssuance,
   DeclarationOutcome,
@@ -270,11 +271,18 @@ export {
 export type {
   DisclosureStatement,
   OwnerSelection,
+  RedirectValidationTrace,
   SelectionDecision,
   SelectionFixture,
 } from "./harness/selection-fixture.ts";
 export { DECLARATION_SELECTION_FIXTURE, SELECTION_FIXTURE } from "./harness/selection-fixture.ts";
-export type { SeparatedIntrospectionFixture } from "./harness/separated-introspection.ts";
+export type {
+  FrozenReadEvidence,
+  IntrospectedIssuance,
+  IntrospectedRead,
+  IntrospectionExchange,
+  SeparatedIntrospectionFixture,
+} from "./harness/separated-introspection.ts";
 export { INTROSPECTION_TIME_VECTORS } from "./harness/separated-introspection.ts";
 export type { SignedTokenStatusEvidence } from "./harness/signed-token-status.ts";
 export { createAuthorizationStandIn } from "./harness/standins/authorization.ts";
