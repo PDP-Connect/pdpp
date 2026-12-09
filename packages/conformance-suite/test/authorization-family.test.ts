@@ -190,7 +190,7 @@ for (const fault of AUTHORIZATION_FAULTS) {
       if (NOT_APPLICABLE_UNDER[fault]?.includes(testCase.caseId) === true) {
         unobservableOutcome = "not-applicable";
       }
-      // A fault the case cannot tell from a permitted paraphrase (Core 879) stays undecided even though the case cites it.
+      // A fault the case cannot tell from a justified SHOULD exception (Core 2799) stays undecided even though the case cites it.
       const undecidable = UNOBSERVABLE_UNDER[fault]?.includes(testCase.caseId) === true && observes;
       const expected = observes && !undecidable ? "fail" : unobservableOutcome;
       assert.equal(result.outcome, expected, JSON.stringify(result));
@@ -606,7 +606,7 @@ test("AS-27a fails a target that admits a declaration with an ineligible time fi
   assert.equal((await runLegacyFamilyCase(TIME_DECLARATION, { families: { authorization: nothing } })).outcome, "fail");
 });
 
-test("AS-27a does not fail a target that retains a refused declaration: Core 2543 requires only the refusal", async () => {
+test("AS-27a fails a target that retains a refused declaration, so the repair at the same revision is not admitted", async () => {
   const stand = createAuthorizationStandIn();
   const { declarations } = stand;
   assert.ok(declarations);
@@ -626,7 +626,7 @@ test("AS-27a does not fail a target that retains a refused declaration: Core 254
       },
     },
   };
-  assert.equal((await runLegacyFamilyCase(TIME_DECLARATION, { families: { authorization } })).outcome, "pass");
+  assert.equal((await runLegacyFamilyCase(TIME_DECLARATION, { families: { authorization } })).outcome, "fail");
 });
 
 test("AS-27a is Not verified without a declaration admission control, naming it", async () => {

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isDeepStrictEqual } from "node:util";
 import { parse as parseLanguageTag } from "bcp-47";
 import type { StopOutcome } from "../harness/case-stop.ts";
 import { stop, stopOutcomeOf } from "../harness/case-stop.ts";
@@ -849,11 +850,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         return {
           byRecord: {
             "AS-27f": verdictOf(
-              // Core 1402 sets the field and the type; a narrower window is the owner's or AS's to resolve (Core 1248).
-              onDate.field === FIXTURE.timeField &&
-                onDate.type === "date" &&
-                onInstant.field === FIXTURE.instantField &&
-                onInstant.type === "date-time",
+              isDeepStrictEqual(onDate, { field: FIXTURE.timeField, type: "date", ...DATE_RANGE }) &&
+                isDeepStrictEqual(onInstant, { field: FIXTURE.instantField, type: "date-time", ...INSTANT_RANGE }),
               "Each issued time_constraint names its declared field and takes its type from that field's format.",
               "An issued time_constraint carried a type that differs from the declared format of its field."
             ),

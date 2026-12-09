@@ -92,8 +92,8 @@ test("each closed record fails with its seeded fault on, and the case names the 
     stand.fault(fault);
     // biome-ignore lint/performance/noAwaitInLoops: each fault is set on a fresh stand-in, run in turn.
     const results = await runFamilyAssertions(caseNamed(caseId), { families: { authorization: stand } });
-    // Core 879 allows any phrasing of the time meaning, so a render without the verbatim meaning is not-run, not a fail; Core 2799 is a SHOULD, so a missing stream or field is not-run too.
-    const expected = record === "5.R879-1" || record === "S11-data-minimization-2" ? "not-run" : "fail";
+    // Core 2799 is a SHOULD with a justified exception, so a missing stream or field is not-run, not a fail.
+    const expected = record === "S11-data-minimization-2" ? "not-run" : "fail";
     assert.equal(resultFor(results, caseId, record).outcome, expected, `${record} under ${fault}`);
   }
 });

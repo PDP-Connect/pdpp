@@ -10,7 +10,6 @@ import type {
   AuthorizationFamily,
   AuthorizationFault,
   AuthorizationOwnerChoice,
-  AuthorizationReviewTerms,
   CompanionAuthorization,
   CompanionDetailOutcome,
 } from "../harness/families/authorization.ts";
@@ -69,24 +68,6 @@ function reviewedDisplayMatches(actual: unknown, shown: Detail | undefined): boo
       display.policy_uri === shown.policy_uri &&
       display.tos_uri === shown.tos_uri)
   );
-}
-
-/**
- * Core 1411 and 1282 bind these terms exactly: instances, streams, fields, resources, time bounds, purpose, retention,
- * client identity and expiry, and the chosen language tag of a language-map value (Core 7.2-12). Other captured members (presentation wording, claim treatment) are not bound terms.
- */
-const BOUND_TERMS = [
-  "clientId",
-  "clientDisplay",
-  "declarationLabel",
-  "streams",
-  "purposeCode",
-  "purposeDescription",
-  "retention",
-  "expiresAt",
-] as const;
-function sameBoundTerms(shown: AuthorizationReviewTerms, other: AuthorizationReviewTerms | null): boolean {
-  return other !== null && BOUND_TERMS.every((key) => isDeepStrictEqual(shown[key], other[key]));
 }
 
 /** Rendered consent text with its HTML entities decoded, so a declared meaning the surface escapes still matches. */
@@ -1931,26 +1912,10 @@ export const AUTHORIZATION_GRANT_CASES = [
           (terms) =>
             terms.streams[0]?.instance_ids.length === 1 && isDeepStrictEqual(terms.streams, control.grant.streams)
         );
-    // Core 1411: client claims shown on the final review are bound too. Shown claims that were not captured are
-    // unobserved, not absent: when the bound copy carries claims they cannot be compared, so the record is not run.
-    const boundClaims = (other: typeof artifact, missing: string): Part => {
-      if (!output) {
-        return shownGap;
-      }
-      if (!other) {
-        return lacks(missing);
-      }
-      if (output.clientClaims === undefined) {
-        return other.clientClaims?.length ? lacks("The client claims the final owner review shows") : held(true);
-      }
-      return held(isDeepStrictEqual(output.clientClaims, other.clientClaims ?? []));
-    };
     const exactlyBound = [
       fromShown((terms) => terms.clientId === family.client.id),
-      fromArtifact((terms) => sameBoundTerms(terms, artifact)),
-      fromRetained((terms) => sameBoundTerms(terms, retained)),
-      boundClaims(artifact, "The approval artifact's client claims"),
-      boundClaims(retained, "The retained consent evidence's client claims"),
+      fromArtifact((terms) => isDeepStrictEqual(terms, artifact)),
+      fromRetained((terms) => isDeepStrictEqual(terms, retained)),
     ];
     const bound = (success: string, failure: string, ...more: Part[]) =>
       decide(source, success, failure, ...exactlyBound, ...more);
@@ -2248,21 +2213,11 @@ export const AUTHORIZATION_GRANT_CASES = [
       review.renderedHtml,
       reason.fixture("rendered-owner-review", "Captured consent output")
     );
-    // Core 879 allows any phrasing that conveys the meaning; only a verbatim match is decidable.
-    if (!decodeEntities(html).includes(SEEDS.period.meaning)) {
-      return {
-        outcome: "not-run" as const,
-        reason: reason.input(
-          "review:rendered-owner-review",
-          "The rendered consent text does not repeat the declared meaning verbatim; Core allows any phrasing, and the suite cannot decide a paraphrase."
-        ),
-      };
-    }
     return observed(
       "Rendered final review for a time-bounded continuous request",
-      true,
+      decodeEntities(html).includes(SEEDS.period.meaning),
       "The rendered consent text states the declared meaning of the time field.",
-      ""
+      "The rendered consent text omits the declared meaning of the time field."
     );
   }),
 
