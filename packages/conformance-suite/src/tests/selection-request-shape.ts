@@ -152,14 +152,18 @@ interface ShapeVariation {
   readonly withChange: readonly unknown[];
 }
 
-async function validateControl(fixture: SelectionFixture, valid: readonly unknown[]): Promise<CaseVerdict | undefined> {
+async function validateControl(
+  fixture: SelectionFixture,
+  valid: readonly unknown[],
+  verifyReview?: (review: Review) => CaseVerdict | undefined
+): Promise<CaseVerdict | undefined> {
   const staged = await fixture.submit(valid);
   if (staged === null) {
     return inconclusive("No target observation for the valid control.");
   }
   const opened = await openSelection(staged, valid);
   if (opened && "review" in opened) {
-    return undefined;
+    return verifyReview?.(opened.review);
   }
   if (isNonDecision(staged.outcome.status)) {
     return inconclusive(
@@ -480,7 +484,7 @@ function requestShape(
   name: string,
   assertion: string,
   validDetail: readonly unknown[],
-  variants: readonly ShapeVariation[],
+  validDetail: readonly unknown[] | ((fixture: SelectionFixture) => Promise<CaseVerdict | undefined>),
   additionalControls: readonly (readonly unknown[])[] = [],
   /** Each record this case decides, with the variants (by position) whose answers decide it. Absent: one verdict. */
   records?: Readonly<Record<string, readonly number[]>>
@@ -508,7 +512,7 @@ function requestShape(
       let control: CaseVerdict | undefined;
       for (const valid of [validDetail, ...additionalControls]) {
         // biome-ignore lint/performance/noAwaitInLoops: Each control uses a separate transaction on the same fixture.
-        control ??= await validateControl(fixture, valid);
+        control ??= typeof valid === "function" ? await valid(fixture) : await validateControl(fixture, valid);
       }
       const verdicts: CaseVerdict[] = [];
       for (const variation of variants) {
@@ -544,6 +548,38 @@ function variant(
 const control = [detail([mainStream])];
 const plain = { name: FIXTURE.stream, fields: [FIXTURE.minimum] };
 const withResource = { ...plain, resources: ["fixture-resource"] };
+
+async function explicitResourceInstanceControl(fixture: SelectionFixture): Promise<CaseVerdict | undefined> {
+  const { instanceId } = fixture;
+  if (!instanceId?.trim()) {
+    return notRun(reason.fixture("resource-selection-instance", "An independently observed eligible instance handle."));
+  }
+  return validateControl(fixture, [detail([{ ...withResource, instance_ids: [instanceId] }])], ({ artifact }) => {
+    const streams = artifact?.streams;
+    const single = (Array.isArray(streams) && streams.length === 1 ? streams[0] : undefined) as
+      | { name?: unknown; instance_ids?: unknown; resources?: unknown }
+      | undefined;
+    const handles = single?.instance_ids;
+    const resources = single?.resources;
+    if (
+      single?.name === FIXTURE.stream &&
+      Array.isArray(handles) &&
+      handles.length === 1 &&
+      handles[0] === instanceId &&
+      Array.isArray(resources) &&
+      resources.length === 1 &&
+      resources[0] === withResource.resources[0]
+    ) {
+      return undefined;
+    }
+    return notRun(
+      reason.fixture(
+        "resource-selection-instance-review",
+        "A captured final approval artifact binding the valid resource selection to its one explicitly requested instance."
+      )
+    );
+  });
+}
 
 export const SELECTION_REQUEST_SHAPE_CASES = [
   requestShape(
@@ -589,8 +625,8 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
   requestShape(
     { clauseId: "6.11-5" },
     "resources-require-single-instance",
-    "A resource selection is valid with omitted instance selection, but not with more than one explicit instance.",
-    [detail([withResource])],
+    "A resource selection with one explicit eligible instance reaches review; one with multiple instance handles is refused.",
+    explicitResourceInstanceControl,
     [
       {
         label: "resources with two explicit instance handles",
