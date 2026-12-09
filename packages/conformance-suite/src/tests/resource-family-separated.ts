@@ -720,20 +720,29 @@ const bindings = defineCase(
   }
 );
 
-function signedJwtExpiry(token: string): number | undefined {
+/** A readable signed representation is separate from the optional expiration claim. */
+function signedJwtClaims(token: string): { expiry?: number } | undefined {
   const [header, payload, signature, extra] = token.split(".");
   if (!(header && payload && signature) || extra !== undefined) {
     return undefined;
   }
   try {
     const { alg } = object(JSON.parse(Buffer.from(header, "base64url").toString()));
-    const { exp } = object(JSON.parse(Buffer.from(payload, "base64url").toString()));
-    return typeof alg === "string" &&
-      alg.toLowerCase() !== "none" &&
-      typeof exp === "number" &&
-      Number.isSafeInteger(exp)
-      ? exp
-      : undefined;
+    const claims: unknown = JSON.parse(Buffer.from(payload, "base64url").toString());
+    if (
+      typeof alg !== "string" ||
+      alg.toLowerCase() === "none" ||
+      !claims ||
+      typeof claims !== "object" ||
+      Array.isArray(claims)
+    ) {
+      return undefined;
+    }
+    const { exp } = object(claims);
+    if (exp === undefined) {
+      return {};
+    }
+    return typeof exp === "number" && Number.isFinite(exp) ? { expiry: exp } : undefined;
   } catch {
     return undefined;
   }
@@ -741,40 +750,34 @@ function signedJwtExpiry(token: string): number | undefined {
 
 const jwt = defineCase("separated-jwt-read-honors-introspection-revocation", ["8.L2018c"], async (family) => {
   const facet = await open(family);
-  if (facet.clientTokenFormat === "opaque") {
-    const grant = await recordGrant(family);
-    if (signedJwtExpiry(grant.token) !== undefined) {
-      return missing(
-        "Consistent token-format evidence: the facet declares opaque tokens but the issued bearer has a signed JWT shape and expiry."
-      );
-    }
-    return observedConditionAbsent("8.L2018c", [
-      {
-        source: "Issued client token format",
-        observation:
-          "The clientTokenFormat declaration is opaque and the sampled issued bearer had no signed JWT shape with expiry.",
-      },
-    ]);
-  }
   const seen = phase("Signed client access token revoked at the authorization server");
-  return observeLeg(seen, async () => {
+  await observeLeg(seen, async () => {
+    const grant = await recordGrant(family);
+    const signed = input(
+      signedJwtClaims(grant.token),
+      "An independently issued readable signed JWT; an opaque declaration or an unreadable token does not establish applicability"
+    );
     input(
-      facet.clientTokenFormat === "self-contained-jwt",
-      "Target declares no self-contained JWT issuance or opaque-only token format."
+      facet.clientTokenFormat !== "opaque",
+      "Consistent token-format evidence: the facet declares opaque tokens but the issued bearer has a signed JWT shape"
     );
     const revoke = input(facet.revoke, "Target exposes no AS revocation control for the issued JWT grant.");
-    const grant = await recordGrant(family);
     const sibling = await recordGrant(family);
     const normal = await read(family, facet, seen, grant.token);
     const original = input(
       normal.calls.find((call) => authenticated(call) && call.active && call.kind === "client"),
       "An authenticated active introspection reply for the issued JWT"
     );
-    const expiresIn = input(original.expiresIn, "The expiration of the issued JWT in introspection");
-    const expiry = input(signedJwtExpiry(grant.token), "An expiry claim in the issued signed JWT");
+    const { expiresIn } = original;
+    const introspectionExpiry = expiresIn === undefined ? undefined : original.at + expiresIn;
+    const expiry = signed.expiry ?? introspectionExpiry;
     input(
-      expiresIn > MAX_AGE + 2 && detail(family, normal.response) && Math.abs(expiry - original.at - expiresIn) <= 1,
-      "A readable issued self-contained JWT with captured expiration beyond the cache lifetime"
+      detail(family, normal.response) &&
+        (expiry === undefined || expiry > original.at + MAX_AGE + 2) &&
+        (signed.expiry === undefined ||
+          introspectionExpiry === undefined ||
+          Math.abs(signed.expiry - introspectionExpiry) <= 1),
+      "A working JWT read with no known expiration before the revocation observation"
     );
     await revoke(grant);
     await facet.advance(MAX_AGE + 1);
@@ -782,8 +785,8 @@ const jwt = defineCase("separated-jwt-read-honors-introspection-revocation", ["8
     const unaffected = await read(family, facet, seen, sibling.token);
     const terminal = revoked.calls.find((call) => authenticated(call) && call.status === 200 && !call.active);
     input(
-      terminal && terminal.at < expiry,
-      "A captured inactive introspection reply after revocation while the JWT remained unexpired"
+      terminal && (expiry === undefined || terminal.at < expiry),
+      "A captured inactive introspection reply after revocation before any known JWT expiration"
     );
     active(unaffected, "client", "an independent still-active grant");
     check(
@@ -791,8 +794,8 @@ const jwt = defineCase("separated-jwt-read-honors-introspection-revocation", ["8
       family,
       revoked,
       denied(revoked.response),
-      "The resource server withheld the record when introspection reported the unexpired JWT inactive.",
-      "The resource server still served an unexpired JWT after the issuer reported it inactive."
+      "The resource server withheld the record when introspection reported the issued JWT inactive.",
+      "The resource server still served the issued JWT after the issuer reported it inactive."
     );
     check(
       seen,
@@ -803,6 +806,10 @@ const jwt = defineCase("separated-jwt-read-honors-introspection-revocation", ["8
       "The independent grant stopped serving the record after revoking the other JWT."
     );
   });
+  return seen.sampledOutcome(
+    "8.L2018c/separated-jwt-read-honors-introspection-revocation",
+    "A separated record-detail read after issuer revocation of a controlled signed client token."
+  );
 });
 
 function delayedAnswer(family: ResourcesFamily, facet: Facet, bound: "60 seconds" | "exp") {

@@ -116,6 +116,7 @@ export async function startResourceStandIn(
     readonly ownerFilter?: OwnerFilterFault;
     readonly evidenceProfile?: EvidenceProfileFault;
     readonly separated?: SeparatedResourceFault;
+    readonly omitSignedTokenExpiry?: boolean;
     readonly alternateResourceContract?: () => FixtureAlternateContract | undefined;
     readonly provenance?: Pick<ResourceProvenanceProbe, "policy" | "streams">;
     readonly sourceId?: string;
@@ -172,7 +173,9 @@ export async function startResourceStandIn(
     );
   }
   let separated: ReturnType<typeof separatedIssuer> | undefined =
-    failureKind && failureKind !== "rate-limit" ? separatedIssuer() : undefined;
+    failureKind && failureKind !== "rate-limit"
+      ? separatedIssuer({ omitExpiry: faults.omitSignedTokenExpiry === true })
+      : undefined;
   let issuerClock = Date.now;
   let signBlobs = false;
   const signed = signedBlobDelivery(seeded.blob);
@@ -1261,7 +1264,7 @@ export async function startResourceStandIn(
     introspection: introspection.facet,
     openSeparatedResources: async (options) => {
       if (!separated) {
-        separated = separatedIssuer();
+        separated = separatedIssuer({ omitExpiry: faults.omitSignedTokenExpiry === true });
         issuerClock = () => introspection.now() * 1000;
         introspection.clearCache();
       }

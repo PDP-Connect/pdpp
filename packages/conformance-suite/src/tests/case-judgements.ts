@@ -35,6 +35,13 @@ export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
 
 /** Legacy cases that make an isolated observation for a Core record. The aggregate verdict never substitutes for it. */
 export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly string[]; sample?: string }>> = {
+  "4.7-23": {
+    caseIds: [
+      "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+      "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+    ],
+    sample: "Independent grants and changed requested fields only; stream, order and opening inputs are separate.",
+  },
   "4.2-1a": {
     caseIds: [
       "4.2-1/append-only-retry-preserves-record-and-history",

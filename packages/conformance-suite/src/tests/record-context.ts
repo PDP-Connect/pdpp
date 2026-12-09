@@ -46,6 +46,7 @@ interface Caller {
 /** One changed part of the context, expressed as what differs from the origin. */
 interface Variant {
   readonly allowed?: (row: Row) => boolean;
+  readonly binding?: true;
   readonly label: string;
   readonly path?: string;
   readonly query?: Query;
@@ -143,8 +144,29 @@ function recordReplay(walk: Walk, reply: PdppResponse, label: string, token: "pa
   }
 }
 
+/** An unchanged read is only a control when deciding one changed binding. */
+function rejectControl(
+  walk: Walk,
+  lacking: (reason: string) => void,
+  controlOnly: boolean,
+  gap: string,
+  failure: string
+): void {
+  if (controlOnly) {
+    lacking(gap);
+  } else {
+    walk.failures.push(failure);
+  }
+}
+
 /** Page cursors: each changed context is tested with a newly issued cursor. */
-async function walkPageCursors(adapter: TargetAdapter, origin: Caller, variants: readonly Variant[], walk: Walk) {
+async function walkPageCursors(
+  adapter: TargetAdapter,
+  origin: Caller,
+  variants: readonly Variant[],
+  walk: Walk,
+  controlOnly = false
+) {
   const lacking = (reason: string) => walk.missing.push(...variants.map((variant) => `${variant.label} (${reason})`));
   const first = await read(adapter, origin, { limit: "1" }, walk);
   const cursor = nextCursor(first);
@@ -161,7 +183,11 @@ async function walkPageCursors(adapter: TargetAdapter, origin: Caller, variants:
     return;
   }
   if (same.status !== 200 || !sameRows?.length || sameRows.some((row) => identity(row) === identity(firstRow))) {
-    walk.failures.push(
+    rejectControl(
+      walk,
+      lacking,
+      controlOnly,
+      "the original cursor did not continue before the binding was changed",
       `Following next_cursor under the unchanged context returned HTTP ${same.status} without the next fixture record.`
     );
     return;
@@ -201,7 +227,13 @@ async function walkPageCursors(adapter: TargetAdapter, origin: Caller, variants:
 }
 
 /** `changes_since` tokens: each changed context is tested with a newly issued checkpoint. */
-async function walkSyncTokens(adapter: TargetAdapter, origin: Caller, variants: readonly Variant[], walk: Walk) {
+async function walkSyncTokens(
+  adapter: TargetAdapter,
+  origin: Caller,
+  variants: readonly Variant[],
+  walk: Walk,
+  controlOnly = false
+) {
   const lacking = (reason: string) => walk.missing.push(...variants.map((variant) => `${variant.label} (${reason})`));
   const opened = await read(adapter, origin, { changes_since: "beginning", limit: "100" }, walk);
   const checkpoint = terminalToken(opened);
@@ -215,7 +247,11 @@ async function walkSyncTokens(adapter: TargetAdapter, origin: Caller, variants: 
     return;
   }
   if (!terminalToken(same)) {
-    walk.failures.push(
+    rejectControl(
+      walk,
+      lacking,
+      controlOnly,
+      "the original checkpoint did not resume before the binding was changed",
       `A changes_since checkpoint was refused (${same.status}) when resumed with the unchanged context that produced it.`
     );
     return;
@@ -251,10 +287,11 @@ async function walkFamily(
   family: Family,
   origin: Caller,
   variants: readonly Variant[],
-  walk: Walk
+  walk: Walk,
+  controlOnly = false
 ) {
   if (variants.length > 0) {
-    await (family === "page" ? walkPageCursors : walkSyncTokens)(adapter, origin, variants, walk);
+    await (family === "page" ? walkPageCursors : walkSyncTokens)(adapter, origin, variants, walk, controlOnly);
   }
 }
 
@@ -317,6 +354,7 @@ async function clientContexts(context: CaseContext, family: Family) {
   const [firstField, secondField] = primary.fields;
   const shape = { streams: [{ name: primary.name, fields: [...primary.fields] }] };
   const notConstructed: string[] = [];
+  const bindingNotConstructed: string[] = [];
   const original = await adapter.issueGrant(shape);
   if (!original) {
     return { unverified: "The target could not issue a grant over the stream." } as const;
@@ -339,17 +377,21 @@ async function clientContexts(context: CaseContext, family: Family) {
     token: original.accessToken,
   };
   const variants: Variant[] = [
-    { label: `the fields selection ${secondField} in place of ${firstField}`, query: { fields: secondField } },
-    { label: "no fields selection in place of one", query: { fields: undefined } },
+    {
+      binding: true,
+      label: `the fields selection ${secondField} in place of ${firstField}`,
+      query: { fields: secondField },
+    },
+    { binding: true, label: "no fields selection in place of one", query: { fields: undefined } },
     { label: "the opposite order", query: { order: "asc" } },
   ];
   if (family === "page") {
     variants.push({ label: "an added changes_since=beginning", query: { changes_since: "beginning" } });
   }
   if (other && other.grantId !== original.grantId && other.accessToken !== original.accessToken) {
-    variants.unshift({ label: "another independently issued grant", token: other.accessToken });
+    variants.unshift({ binding: true, label: "another independently issued grant", token: other.accessToken });
   } else {
-    notConstructed.push("another independently issued grant over the same stream and fields");
+    bindingNotConstructed.push("another independently issued grant over the same stream and fields");
   }
   const crossStream =
     both && secondStream
@@ -372,7 +414,7 @@ async function clientContexts(context: CaseContext, family: Family) {
   if (!crossStream) {
     notConstructed.push("another stream under the same grant (no second stream, or no grant covering both)");
   }
-  return { crossStream, notConstructed, origin, variants } as const;
+  return { bindingNotConstructed, crossStream, notConstructed, origin, variants } as const;
 }
 
 async function clientContextVerdict(context: CaseContext, family: Family): Promise<CaseVerdict> {
@@ -381,13 +423,39 @@ async function clientContextVerdict(context: CaseContext, family: Family): Promi
   if ("unverified" in plan) {
     return unverified(plan.unverified);
   }
-  return await judged(subject, async (walk) => {
-    await walkFamily(context.adapter, family, plan.origin, plan.variants, walk);
+  const bindings = await judged(subject, async (walk) => {
+    await walkFamily(
+      context.adapter,
+      family,
+      plan.origin,
+      plan.variants.filter(({ binding }) => binding),
+      walk,
+      true
+    );
+    return plan.bindingNotConstructed;
+  });
+  const contextVariants = await judged(subject, async (walk) => {
+    await walkFamily(
+      context.adapter,
+      family,
+      plan.origin,
+      plan.variants.filter(({ binding }) => !binding),
+      walk
+    );
     if (plan.crossStream) {
       await walkFamily(context.adapter, family, plan.crossStream.origin, plan.crossStream.variants, walk);
     }
     return plan.notConstructed;
   });
+  const primary =
+    [bindings, contextVariants].find(({ outcome }) => outcome === "fail") ??
+    [bindings, contextVariants].find(({ outcome }) => outcome === "not-verified") ??
+    bindings;
+  return {
+    ...primary,
+    evidence: [...(bindings.evidence ?? []), ...(contextVariants.evidence ?? [])],
+    byRecord: { "4.7-23": bindings },
+  };
 }
 
 /** RS-21 for client tokens: the grant, `fields`, `order` and stream a `changes_since` token is bound to. */

@@ -697,10 +697,10 @@ async function ownerBindingReads(
   }
 }
 
-function ownerHandleDecision(family: ResourcesFamily, path: string): Promise<AssertionOutcome> {
+async function ownerHandleDecision(family: ResourcesFamily, path: string): Promise<AssertionOutcome> {
   const { instances, records } = family.fixture.cast;
   const seen = new Observation("Owner record read with and without an introspected instance binding", true);
-  return observeLeg(seen, async () => {
+  await observeLeg(seen, async () => {
     const detail = `${path}/${encodeURIComponent(records.shared)}`;
     const { before, after } = await ownerBindingReads(family, seen, detail, { instance_id: instances.first });
     const servedTarget = (reply: PdppResponse) =>
@@ -715,14 +715,18 @@ function ownerHandleDecision(family: ResourcesFamily, path: string): Promise<Ass
       "A deciding owner read after withdrawing its binding"
     );
   });
+  return seen.sampledOutcome(
+    "8.3-17a/separated-reads-need-introspected-bindings",
+    "An owner detail request with a missing binding."
+  );
 }
 
 export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
-  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a"], async (family) => {
+  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "8.L2014c"], async (family) => {
     const { instances, streams } = family.fixture.cast;
     const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
     const seen = new Observation("Client read under an introspection answer with an omitted binding", true);
-    const client = await observeLeg(seen, async () => {
+    await observeLeg(seen, async () => {
       await control(family);
       const read = await changedRead(family, "Client read missing an introspected handle", "binding-missing");
       if ("missing" in read) {
@@ -739,38 +743,55 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
       expectRefused(seen, read.response, "a grant missing the target instance binding", GRANT_INVALID);
     });
     const owner = await ownerHandleDecision(family, path);
-    return joinOutcomes([client, owner]);
+    return {
+      byRecord: {
+        "8.3-17a": seen.sampledOutcome(
+          "8.3-17a/separated-reads-need-introspected-bindings",
+          "A client list read with a missing binding."
+        ),
+        "8.L2014c": owner,
+      },
+    };
   }),
+  verdict: "per-record",
 };
 
-export const OWNER_BINDING_LIST_CASE = defineCase("owner-list-follows-remaining-bindings", ["8.L2014c"], (family) => {
-  const { instances, records, streams } = family.fixture.cast;
-  const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
-  const seen = new Observation("Owner record list with one of its bindings omitted", true);
-  const has = (reply: PdppResponse, instance: string) =>
-    dataOf(reply).some((row) => row.instance_id === instance && row.id === records.shared);
-  const complete = (reply: PdppResponse) => decodedListReply(reply) && object(reply.json).has_more === false;
-  return observeLeg(seen, async () => {
-    const { before, after } = await ownerBindingReads(family, seen, path, { limit: "100" });
-    input(
-      complete(before) && has(before, instances.first) && has(before, instances.second),
-      "A complete owner-list response showing both fixture instances before removing a binding"
+export const OWNER_BINDING_LIST_CASE = defineCase(
+  "owner-list-follows-remaining-bindings",
+  ["8.L2014c"],
+  async (family) => {
+    const { instances, records, streams } = family.fixture.cast;
+    const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
+    const seen = new Observation("Owner record list with one of its bindings omitted", true);
+    const has = (reply: PdppResponse, instance: string) =>
+      dataOf(reply).some((row) => row.instance_id === instance && row.id === records.shared);
+    const complete = (reply: PdppResponse) => decodedListReply(reply) && object(reply.json).has_more === false;
+    await observeLeg(seen, async () => {
+      const { before, after } = await ownerBindingReads(family, seen, path, { limit: "100" });
+      input(
+        complete(before) && has(before, instances.first) && has(before, instances.second),
+        "A complete owner-list response showing both fixture instances before removing a binding"
+      );
+      seen.expect(true, "The original owner list showed both bound instances.", "", [before]);
+      const leaked = dataOf(after).some(({ instance_id }) => instance_id === instances.first);
+      if (!leaked && decodedListReply(after) && !complete(after)) {
+        seen.unresolved("the complete owner list after removing one binding");
+        return;
+      }
+      seen.expectResponse(
+        after,
+        decodedListReply(after) && has(after, instances.second) && !leaked,
+        "The unchanged bound sibling remained visible and no row from the unbound instance was returned.",
+        "The owner list included the unbound instance or lost the unchanged bound sibling.",
+        "A deciding owner list after withdrawing one binding"
+      );
+    });
+    return seen.sampledOutcome(
+      "8.L2014c/owner-list-follows-remaining-bindings",
+      "A complete owner list when one of two known bindings is absent."
     );
-    seen.expect(true, "The original owner list showed both bound instances.", "", [before]);
-    const leaked = dataOf(after).some(({ instance_id }) => instance_id === instances.first);
-    if (!leaked && decodedListReply(after) && !complete(after)) {
-      seen.unresolved("the complete owner list after removing one binding");
-      return;
-    }
-    seen.expectResponse(
-      after,
-      decodedListReply(after) && has(after, instances.second) && !leaked,
-      "The unchanged bound sibling remained visible and no row from the unbound instance was returned.",
-      "The owner list included the unbound instance or lost the unchanged bound sibling.",
-      "A deciding owner list after withdrawing one binding"
-    );
-  });
-});
+  }
+);
 
 export const INTROSPECTION_CASES: readonly FamilyCase<"resources">[] = [
   oneAuthenticatedCall,
