@@ -523,22 +523,24 @@ function fieldReferencing(data: unknown, blobId: string): string | undefined {
   return entries.length === 1 ? entries[0]?.[0] : undefined;
 }
 
-/**
- * The projection control: the owner's own read of the grant's streams shows which record and which field reference
- * the excluded blob; a grant that differs from the narrowed request only by adding that field must then read the
- * reference and be served the blob. Only then is the narrowed grant's 404 attributable to its projection, and not to
- * a blob the target does not hold. Every answer comes from the target's ordinary routes in this run.
- */
 /** Why the projection control could not be shown; named in the not-run reason so a reader sees which step stopped. */
 interface ControlMissing {
   readonly missing: string;
 }
 
+/**
+ * The projection control: the owner's own read of the grant's streams shows which record and which field reference
+ * the excluded blob; a grant that differs from the narrowed request only by adding that field must then read the
+ * reference on the narrowed grant's instance and be served the blob. Only then is the narrowed grant's 404
+ * attributable to its projection, and not to a blob the target does not hold. The owner read is not matched on
+ * instance_id: an owner sees stored instance ids and a client its pairwise handle (Core AS item 29), so the reference
+ * must be unique across the owner's whole read, and the same-instance binding is made on the two client reads. Every
+ * answer comes from the target's ordinary routes in this run.
+ */
 async function locateExcludedReference(
   adapter: TargetAdapter,
   path: (suffix: string) => string,
   excluded: NonNullable<BlobFixture["projectionExcluded"]>,
-  instanceId: string,
   evidence: Evidence[]
 ): Promise<
   { readonly stream: GrantRequest["streams"][number]; readonly field: string; readonly id: unknown } | ControlMissing
@@ -557,7 +559,7 @@ async function locateExcludedReference(
     });
     evidence.push(listed.evidence);
     for (const record of listed.status === 200 ? (asList(listed.json)?.data ?? []) : []) {
-      const field = record.instance_id === instanceId ? fieldReferencing(record.data, excluded.blobId) : undefined;
+      const field = fieldReferencing(record.data, excluded.blobId);
       if (field) {
         found.push({ stream: granted, field, id: record.id });
       }
@@ -566,7 +568,7 @@ async function locateExcludedReference(
   const [only] = found;
   if (found.length !== 1 || !only) {
     return {
-      missing: `the owner's read shows ${found.length} records on the instance referencing the excluded blob, not one`,
+      missing: `the owner's read shows ${found.length} records referencing the excluded blob, not one`,
     };
   }
   return only.stream.fields.includes(only.field)
@@ -630,7 +632,7 @@ async function observeProjectionBlobControl(
   evidence: Evidence[],
   priorHandoff: SignedBlobShape | undefined
 ): Promise<{ readonly signedShape?: SignedBlobShape } | ControlMissing> {
-  const located = await locateExcludedReference(adapter, path, excluded, instanceId, evidence);
+  const located = await locateExcludedReference(adapter, path, excluded, evidence);
   const fetched =
     "missing" in located
       ? located

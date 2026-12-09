@@ -91,7 +91,8 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
         has_more: false,
         data: visible.map((blobId) => ({
           id: `r-${blobId}`,
-          instance_id: INSTANCE,
+          // An owner sees the stored instance id; a client sees its pairwise handle (Core AS item 29).
+          instance_id: token === TOKENS.owner ? "stored-instance-id" : INSTANCE,
           data: { id: `r-${blobId}`, ...(!target || showReference ? reference(blobId) : {}) },
         })),
       });
