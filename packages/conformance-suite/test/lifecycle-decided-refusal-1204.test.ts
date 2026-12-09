@@ -21,10 +21,14 @@ const undecidedReplies: readonly Reply[] = [
   { status: 500, body: "Internal Server Error" },
   { status: 200, body: {} },
   { status: 503, body: {} },
-  { status: 503, body: { error: "temporarily_unavailable" } },
+  { status: 503, body: { error: "server_error" } },
   { status: 302, body: {} },
 ];
-const decidedRefusals: readonly Reply[] = [{ status: 400, body: { error: "invalid_grant" } }];
+// A restored store that cannot show its history is current fails closed with a decoded 503 and no credential (Core 1820, 1825).
+const decidedRefusals: readonly Reply[] = [
+  { status: 400, body: { error: "invalid_grant" } },
+  { status: 503, body: { error: "temporarily_unavailable" } },
+];
 const issuedReplies: readonly Reply[] = [
   { status: 200, body: { access_token: "stale" } },
   { status: 500, body: { access_token: "stale" } },
@@ -104,15 +108,17 @@ it("a refresh refusal paired with an undecodable introspection is not verified",
 
 it("a refresh outage or blank refusal beside an inactive introspection is not verified", () =>
   expectOutcomes(
-    [{ status: 500 }, { status: 400 }, { status: 200 }, { status: 500, tokenResponseBody: {} }].map((refresh) =>
+    [{ status: 500 }, { status: 400 }, { status: 200 }, { status: 500, tokenResponseBody: {} }, { status: 503 }].map((refresh) =>
       refreshRow(refresh, { active: false }, "not-verified")
     )
   ));
 
 it("a refresh case passes on a decided refusal and decoded inactive or unavailable introspection", () =>
   expectOutcomes(
-    [{ active: false }, { error: "temporarily_unavailable" }].map((introspection) =>
-      refreshRow(refusedRefresh, introspection, "pass")
+    [{ active: false }, { error: "temporarily_unavailable" }].flatMap((introspection) =>
+      [refusedRefresh, { status: 503, tokenResponseBody: { error: "temporarily_unavailable" } }].map((refresh) =>
+        refreshRow(refresh, introspection, "pass")
+      )
     )
   ));
 

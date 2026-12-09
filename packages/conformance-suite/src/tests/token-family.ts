@@ -3833,10 +3833,14 @@ const changedRetry = defineCase("S10-revocation-19", "token-family-retry-authori
 const restoredHistory = defineCase(
   "AS-44a",
   "token-family-restored-history-fails-closed",
-  async () =>
-    needsInput(
-      "A restore fixture: the terminal-event history restored from a backup or with a lost suffix, through a declared restore path, followed by lifecycle queries, introspection and refresh"
-    ),
+  // The tokens family carries no restore member. The restore checks (captureMain, restoreMain, stageSingleUseCode) sit on
+  // the lifecycle deployment adapter and are read by the D1/D1a cases in lifecycle-issuance.ts, so this case stops with that control.
+  async () => {
+    throw stop.control(
+      "lifecycleDeployment.captureMain",
+      "A restore fixture on the tokens adapter: the terminal-event history restored from a backup or with a lost suffix, through a declared restore path, followed by lifecycle queries, introspection and refresh"
+    );
+  },
   ["AS-44d", "AS-44e", "D4-1", "D4-3", "D4-6", "D4-7", "D4-8", "D4-9", "D4-10"],
   "every-record"
 );
@@ -3855,10 +3859,13 @@ const unavailableHistory = defineCase(
 const restoreAcrossPaths = defineCase(
   "D1-1",
   "token-family-restore-across-issuance-paths",
-  async () =>
-    needsInput(
-      "A restore fixture: a backup in which an acknowledged revocation's grant and tokens are live, restored, then refresh, code and device exchanges, minted-token re-delivery, a package fan-out call, a lifecycle write and introspection"
-    ),
+  // See restoredHistory: the issuance-path restore checks are the D1a cases in lifecycle-issuance.ts.
+  async () => {
+    throw stop.control(
+      "lifecycleDeployment.captureMain",
+      "A restore fixture on the tokens adapter: a backup in which an acknowledged revocation's grant and tokens are live, restored, then refresh, code and device exchanges, minted-token re-delivery, a package fan-out call, a lifecycle write and introspection"
+    );
+  },
   ["D1-2", "D1-4", "D1a-1", "D1a-2", "D1a-3", "D1a-4", "D1a-6", "D1a-8"],
   "every-record"
 );

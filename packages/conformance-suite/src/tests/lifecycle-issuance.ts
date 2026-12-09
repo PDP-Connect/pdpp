@@ -43,12 +43,20 @@ export function tokenDecision(status: number, body: unknown): TokenDecision {
 export const refusedByStatus = (status: number): boolean =>
   status >= 400 && status < 500 && status !== 408 && status !== 429;
 
+/**
+ * A restored store that cannot show its history is current must fail closed (Core 1820, 1825): the answer is HTTP 503
+ * `temporarily_unavailable` with no credential in the body. After a live control exchange succeeded, that stable answer
+ * is the required refusal and decides; a bare 503 without the decoded error still decides nothing.
+ */
+const failedClosed = (status: number, body: unknown): boolean =>
+  status === 503 && object(body).error === "temporarily_unavailable";
+
 function exchangeVerdict(after: CapturedExchange, issued: string): CaseVerdict {
   const decision = tokenDecision(after.status, after.body);
   if (decision === "issued") {
     return fail(issued);
   }
-  return decision === "refused"
+  return decision === "refused" || failedClosed(after.status, after.body)
     ? pass(capturedExchanges(after))
     : inconclusive("The exchange after the restore returned no decoded refusal, so no decision was observed.");
 }
@@ -152,7 +160,10 @@ const restoredRefresh = lifecycleCase(
     }
     // A refusal is a decoded token error; an inactive result or the explicit unavailable answer is the introspection decision.
     const decided = introspection.active === false || introspection.error === "temporarily_unavailable";
-    return tokenDecision(after.status, after.tokenResponseBody) === "refused" && decided
+    const refreshRefused =
+      tokenDecision(after.status, after.tokenResponseBody) === "refused" ||
+      failedClosed(after.status, after.tokenResponseBody);
+    return refreshRefused && decided
       ? pass([...capturedExchanges({ ...after, body: after.tokenResponseBody }), ...introspectionExchange])
       : inconclusive("The refresh refusal or the introspection result was not a decoded decision.");
   }
