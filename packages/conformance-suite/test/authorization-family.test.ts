@@ -718,6 +718,30 @@ test("AS-27f fails a grant whose date field carries the date-time type", async (
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-27f"))?.outcome, "fail");
 });
 
+test("AS-27f accepts a narrower issued date window with the declared type", async () => {
+  const stand = createAuthorizationStandIn();
+  let narrowed = false;
+  const authorization = {
+    ...stand,
+    request: async (request: Request) => {
+      const response = await stand.request(request);
+      const exchange = request.method === "POST" && new URL(request.url).pathname === "/token";
+      const body = exchange && response.status === 200 ? ((await response.clone().json()) as TokenBody) : undefined;
+      const grant = body?.authorization_details?.[0]?.grant;
+      const constraint = grant?.streams?.find((row) => row.time_constraint)?.time_constraint as
+        | { type?: string; since?: string }
+        | undefined;
+      if (constraint?.type !== "date" || constraint.since !== "2026-01-01") return response;
+      constraint.since = "2026-01-02";
+      narrowed = true;
+      return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+    },
+  };
+  const results = await runLegacyFamilyAssertions(TIME_TYPE, { families: { authorization } });
+  assert.equal(narrowed, true);
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-27f"))?.outcome, "pass");
+});
+
 test("AS-51c is Not verified without a control that declares a stream with no required field, naming it", async () => {
   const stand = createAuthorizationStandIn();
   const { declareEmptyRequiredFloor: _omitted, ...controls } = stand.controls;

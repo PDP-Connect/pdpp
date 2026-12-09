@@ -878,8 +878,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         return {
           byRecord: {
             "AS-27f": verdictOf(
-              isDeepStrictEqual(onDate, { field: FIXTURE.timeField, type: "date", ...DATE_RANGE }) &&
-                isDeepStrictEqual(onInstant, { field: FIXTURE.instantField, type: "date-time", ...INSTANT_RANGE }),
+              (onDate.field === FIXTURE.timeField && onDate.type === "date") &&
+                (onInstant.field === FIXTURE.instantField && onInstant.type === "date-time"),
               "Each issued time_constraint names its declared field and takes its type from that field's format.",
               "An issued time_constraint carried a type that differs from the declared format of its field."
             ),
