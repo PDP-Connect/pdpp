@@ -266,9 +266,12 @@ test("extension-purpose refusal keeps explicit cause from the registered direct 
     ...standIn,
     authorizationEntry: "direct",
     request(request) {
-      const details = new URL(request.url).searchParams.get("authorization_details");
+      const { searchParams } = new URL(request.url);
+      const details = searchParams.get("authorization_details");
       if (request.method === "GET" && details?.includes('"purpose_description":')) {
         const location = new URL(standIn.client.redirectUri);
+        // A callback answers the request that was sent, so it carries that request's state (RFC 6749 §4.1.2.1).
+        location.searchParams.set("state", searchParams.get("state") ?? "");
         location.searchParams.set("error", "invalid_authorization_details");
         location.searchParams.set("error_description", "This purpose code is not listed in Appendix A.");
         return Promise.resolve(new Response(null, { status: 302, headers: { location: location.href } }));

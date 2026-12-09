@@ -21,6 +21,7 @@ import type { DeferralObservation } from "./authorization-family-support.ts";
 import {
   affirmsDisclosure,
   callback,
+  combineOutcomes,
   decideSentRefusals,
   defineAuthorizationCase,
   entryPointsOf,
@@ -31,7 +32,6 @@ import {
   observeDeferral,
   observed,
   plain,
-  publicRefusal,
   record,
   refusalOutcome,
   reviewFrom,
@@ -1625,24 +1625,37 @@ export const AUTHORIZATION_GRANT_CASES = [
     const client = await oauth(family);
     const first = await issue(family, selection());
     const second = await issue(family, selection({ streams: [{ ...plain, fields: [FIXTURE.removable] }] }));
-    const both = await client.submit([selection(), selection({ streams: [optional] })]);
+    const entries = entryPointsOf(client);
+    const sendEach = (details: readonly unknown[]) =>
+      Promise.all(entries.map((entry) => sendOn(client, entry, details)));
+    // A two-detail request is judged by its final answer, once the owner has approved it (Core 1218, 1222).
+    const sentControl = await sendEach([selection()]);
+    const sentBoth = await sendEach([selection(), selection({ streams: [optional] })]);
+    const multiple = await decideSentRefusals(family, sentControl, [sentBoth]);
+    const multipleRefused = refusalOutcome(
+      multiple.decisions,
+      [0],
+      "Authorization requests with two data-access details"
+    );
     const declined = await stage(family, selection());
     const closed = await declined.review.finish("decline", declined.review.revision);
-    const whole = observed(
-      "Independent approvals, one decline and a multi-detail request without a companion",
-      !!text(first.grant.grant_id) &&
-        !!text(second.grant.grant_id) &&
-        first.grant.grant_id !== second.grant.grant_id &&
-        isDeepStrictEqual(first.grant.subject, second.grant.subject) &&
-        isDeepStrictEqual(first.grant.source, second.grant.source) &&
-        first.grant.purpose_code === second.grant.purpose_code &&
-        !isDeepStrictEqual(stream(first.grant).fields, stream(second.grant).fields) &&
-        (await publicRefusal(both)) &&
-        callback(closed, family.client)?.get("error") === "access_denied" &&
-        !callback(closed, family.client)?.get("code"),
-      "Two approvals with the same subject, source and purpose produced distinct grants, with no combined result.",
-      "The AS treated subject/source/purpose as a key or accepted a mixed unsupported request."
-    );
+    const whole = combineOutcomes([
+      observed(
+        "Independent approvals and one decline",
+        !!text(first.grant.grant_id) &&
+          !!text(second.grant.grant_id) &&
+          first.grant.grant_id !== second.grant.grant_id &&
+          isDeepStrictEqual(first.grant.subject, second.grant.subject) &&
+          isDeepStrictEqual(first.grant.source, second.grant.source) &&
+          first.grant.purpose_code === second.grant.purpose_code &&
+          !isDeepStrictEqual(stream(first.grant).fields, stream(second.grant).fields) &&
+          callback(closed, family.client)?.get("error") === "access_denied" &&
+          !callback(closed, family.client)?.get("code"),
+        "Two approvals with the same subject, source and purpose produced distinct grants, with no combined result.",
+        "The AS treated subject/source/purpose as a key, or did not decline cleanly."
+      ),
+      multipleRefused,
+    ]);
     // 7-1376-4: a grant_id is a non-empty identifier, and two independent approvals never share one.
     const identified =
       !!text(first.grant.grant_id) && !!text(second.grant.grant_id) && first.grant.grant_id !== second.grant.grant_id;
@@ -2072,7 +2085,13 @@ export const AUTHORIZATION_GRANT_CASES = [
       const client = await oauth(family);
       const detail = selection({ retention: RETENTION, purpose_description: PURPOSE_DESCRIPTION });
       const control = await issue(family, detail);
-      const invalid = await client.submit([selection({ retention: { ...RETENTION, max_duration: "P1M" } })]);
+      const entries = entryPointsOf(client);
+      const sendEach = (details: readonly unknown[]) =>
+        Promise.all(entries.map((entry) => sendOn(client, entry, details)));
+      // The month form is judged by its final answer, once the owner has approved it, beside a valid retention request.
+      const sentValid = await sendEach([detail]);
+      const sentInvalid = await sendEach([selection({ retention: { ...RETENTION, max_duration: "P1M" } })]);
+      const retention = await decideSentRefusals(family, sentValid, [sentInvalid]);
       const { shown } = control.review;
       const retained = await control.review.retained();
       const requested = "Owner review, retained terms and issued grant for the current request";
@@ -2114,11 +2133,9 @@ export const AUTHORIZATION_GRANT_CASES = [
           ""
         );
       }
-      const grammar = observed(
-        "Malformed retention request",
-        await publicRefusal(invalid),
-        "The non-PnD limit was refused.",
-        "The request with a non-PnD limit was not refused as invalid_authorization_details."
+      const grammar = withExchangeEvidence(
+        refusalOutcome(retention.decisions, [0], "Authorization requests for a valid retention and a non-PnD limit"),
+        await exchangeEvidence(...retention.controlResponses, ...(retention.probeResponses[0] ?? []))
       );
       const { renderedHtml: html } = control.review;
       const envelope =

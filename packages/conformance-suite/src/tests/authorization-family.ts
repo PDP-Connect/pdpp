@@ -6,20 +6,22 @@ import { parse as parseLanguageTag } from "bcp-47";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
-import { isNonDecision } from "../harness/http.ts";
+import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
-import { requirementRecords } from "../requirements/records/index.ts";
+import { requirementRecord, requirementRecords } from "../requirements/records/index.ts";
 import { AUTHORIZATION_ADMISSION_CASES } from "./authorization-family-admission.ts";
 import { CLIENT_VIEW_CASE } from "./authorization-family-client-view.ts";
 import { AUTHORIZATION_GRANT_CASES, issue } from "./authorization-family-grants.ts";
 import { AUTHORIZATION_PUSHED_REQUEST_CASES } from "./authorization-family-pushed-requests.ts";
 import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
+import type { Sent } from "./authorization-family-support.ts";
 import {
   ACCEPTANCE_INPUT,
-  accepted,
+  acceptanceOutcome,
+  combineOutcomes,
   decideSentRefusals,
   deferralOutcome,
   defineAuthorizationCase,
@@ -27,14 +29,15 @@ import {
   entryPointsOf,
   exchangeEvidence,
   input,
+  nonDecision,
   oauth,
   observeDeferral,
   observed,
+  openedOf,
   plain,
-  publicRefusal,
   record,
+  refusalDescription,
   refusalOutcome,
-  reviewFrom,
   selection,
   sendOn,
   shapeCase,
@@ -49,6 +52,7 @@ import {
 } from "./authorization-profile-absence.ts";
 import { judged } from "./case-judgements.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
+import { isErrorCode } from "./public-refusal-answer.ts";
 import { DATE_RANGE, INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
 
 import { LEAP_SECOND_RANGE } from "./selection-resolution.ts";
@@ -56,9 +60,9 @@ import { LEAP_SECOND_RANGE } from "./selection-resolution.ts";
 const RENDERED_PURPOSE_REVIEW =
   "The rendered final owner review (the page the owner sees) for the request with a purpose outside Appendix A";
 
-/** A grant the target issued to the client, or what the target did not supply to issue one. */
-async function issuedGrantOf(
-  family: Parameters<typeof issue>[0]
+/** The grant_id of a grant the target issued to this client through owner review, or what it did not supply to issue one. */
+async function heldGrantOf(
+  family: AuthorizationFamily
 ): Promise<{ readonly id: string } | { readonly missing: MissingFamilyInput }> {
   try {
     const id = text((await issue(family, selection())).grant.grant_id);
@@ -71,101 +75,6 @@ async function issuedGrantOf(
     }
     throw error;
   }
-}
-
-/**
- * The verdict a refusal record gets when the valid control it is measured against was refused. The refusal of each invalid
- * request then cannot be attributed to what makes it invalid, so the record is not decided. Whether refusing the control is
- * itself a violation is a separate duty (Core 1093 and 1116 state what an empty set means, and no record carries a duty to accept it).
- */
-function refusedControl(control: Response): AssertionOutcome {
-  return {
-    outcome: "not-verified",
-    missingInput: `A valid control the target accepts: the target refused the ordinary request with processing_permissions [] (HTTP ${control.status}), so a refusal of the invalid requests cannot be attributed to what makes them invalid`,
-    cause: "target",
-  };
-}
-
-type Oauth = Awaited<ReturnType<typeof oauth>>;
-
-/**
- * Core 6.9: the reserved AI-training identifier is unsupported, so the AS neither advertises it nor accepts a request that
- * carries it. Advertising it, or accepting a request that carries it, decides the record whatever the control did; a refused
- * control with no such contradiction leaves the refusal of the identifier unattributed.
- */
-async function reservedIdentifierVerdict(client: Oauth, reserved: unknown): Promise<AssertionOutcome> {
-  const control = await client.submit([selection({ processing_permissions: [] })]);
-  const reply = await client.submit([selection({ processing_permissions: [processing] })]);
-  const advertised = Array.isArray(reserved) && reserved.includes(processing);
-  const controlAccepted = await accepted(control);
-  const observation = observed(
-    "RFC 8414 metadata and pushed requests",
-    !advertised && controlAccepted && (await publicRefusal(reply)),
-    "The advertisement omits the reserved AI-training identifier, and a request carrying it is refused beside an accepted control.",
-    "The AS advertised the reserved AI-training identifier, or accepted a request carrying it."
-  );
-  if (advertised) {
-    return observation;
-  }
-  if (!(controlAccepted || (await accepted(reply)))) {
-    return refusedControl(control);
-  }
-  return withExchangeEvidence(observation, await exchangeEvidence(control, reply));
-}
-
-/**
- * AS-33 and 7.22-1. Core 1804: every AS advertises the lifecycle type. Core 1806: it takes a recovery request for a grant it
- * issued to the client and refuses one that names a grant it never issued, so the acceptance leg names an issued grant.
- * Without one that leg is Not verified, and the advertisement still decides alone.
- */
-async function recoveryVerdicts(
-  family: Parameters<typeof issue>[0],
-  client: Oauth,
-  types: unknown
-): Promise<Record<"7.22-1" | "AS-33", AssertionOutcome>> {
-  const advertisesDataAccess = Array.isArray(types) && types.includes(DATA_ACCESS);
-  const advertisesRecovery = Array.isArray(types) && types.includes(LIFECYCLE_RECOVERY);
-  const issuedGrant = advertisesRecovery ? await issuedGrantOf(family) : undefined;
-  const grantId = issuedGrant && "id" in issuedGrant ? issuedGrant.id : undefined;
-  const recovery =
-    grantId === undefined ? undefined : await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: [grantId] }]);
-  const unknown = await client.submit([{ type: "https://client.conformance.invalid/unregistered" }]);
-  const extra = await client.submit([
-    { type: LIFECYCLE_RECOVERY, grant_ids: [grantId ?? "synthetic-grant"], misplaced: true },
-  ]);
-  const source = "RFC 8414 metadata and authorization requests";
-  const recoveryAccepted = recovery !== undefined && (await accepted(recovery));
-  const detail = observed(
-    source,
-    advertisesDataAccess &&
-      advertisesRecovery &&
-      recoveryAccepted &&
-      (await publicRefusal(unknown)) &&
-      (await publicRefusal(extra)),
-    "Advertises both Core types, accepts a recovery request for a grant it issued, and rejects unknown types.",
-    "The advertised Core types or the corresponding request validation did not match."
-  );
-  const support = observed(
-    source,
-    advertisesRecovery && recoveryAccepted,
-    "The metadata advertises the grant-lifecycle type, and a recovery request of that type for an issued grant is accepted.",
-    "The grant-lifecycle type was not advertised, or a recovery request of that type for an issued grant was refused."
-  );
-  if (issuedGrant && "missing" in issuedGrant) {
-    const unobserved: AssertionOutcome = {
-      outcome: "not-verified",
-      missingInput: `A grant the target issued to the client, to name in a lifecycle recovery request: ${issuedGrant.missing.message}`,
-      cause: issuedGrant.missing.owner,
-    };
-    return { "AS-33": advertisesDataAccess ? unobserved : detail, "7.22-1": unobserved };
-  }
-  return {
-    "AS-33":
-      advertisesDataAccess && advertisesRecovery
-        ? withExchangeEvidence(detail, await exchangeEvidence(recovery, unknown, extra))
-        : detail,
-    "7.22-1": advertisesRecovery ? withExchangeEvidence(support, await exchangeEvidence(recovery)) : support,
-  };
 }
 
 const ordinary = [selection()];
@@ -188,28 +97,230 @@ const boundMatches = (bound: unknown, type: unknown) =>
 const REGISTRY_PURPOSE_REFUSAL =
   /\b(?:purpose(?:_code| code)?\b[^.!?]*\b(?:not listed|not registered|not recognized|not in)\b[^.!?]*\b(?:Appendix A|purpose registry))\b/iu;
 
-async function sampledPurposeDecision(response: Response, allowed: boolean): Promise<AssertionOutcome> {
-  const surface = "Authorization request for a purpose outside Appendix A";
-  if (allowed) {
-    return observed(surface, true, "The sampled purpose outside Appendix A was accepted with its description.", "");
+/**
+ * Core 1806: an AS refuses a recovery that names a grant it never issued to this client, so a recovery request that shows
+ * support names a grant this client holds. It is finished like any request, and a correlated code ends it. Without a held
+ * grant the acceptance leg is Not verified, and the target is the one to supply it.
+ */
+async function recoveryAcceptance(
+  family: AuthorizationFamily,
+  held: Awaited<ReturnType<typeof heldGrantOf>>,
+  sendEach: (details: readonly unknown[]) => Promise<readonly Sent[]>
+): Promise<{ readonly outcome: AssertionOutcome; readonly responses: readonly Response[] }> {
+  if ("missing" in held) {
+    return {
+      outcome: {
+        outcome: "not-verified",
+        missingInput: `A grant the target issued to the client, to name in a lifecycle recovery request: ${held.missing.message}`,
+        cause: held.missing.owner,
+      },
+      responses: [],
+    };
   }
-  if (await publicRefusal(response.clone())) {
-    const body = record(await response.clone().json());
-    if (typeof body.error_description === "string" && REGISTRY_PURPOSE_REFUSAL.test(body.error_description)) {
-      return observed(
-        surface,
+  return await acceptanceOutcome(
+    family,
+    await sendEach([{ type: LIFECYCLE_RECOVERY, grant_ids: [held.id] }]),
+    "RFC 8414 metadata and authorization requests",
+    "a recovery request naming a grant this client holds"
+  );
+}
+
+/**
+ * AS-33 and 7.22-1 (Core 1804, 1806). `recovery` is set exactly when the AS advertises the lifecycle type. Support is the
+ * recovery request for a held grant finishing in a code; AS-33 adds that the data-access type is advertised and that an
+ * unknown type and a misplaced member are each refused. A leg the target left undecided is Not verified; a Fail on another
+ * leg still stands (combineOutcomes).
+ */
+async function recoveryVerdicts(
+  recovery: Awaited<ReturnType<typeof recoveryAcceptance>> | undefined,
+  advertisesDataAccess: boolean,
+  unknownTypes: AssertionOutcome,
+  unknownResponses: readonly Response[]
+): Promise<Record<"7.22-1" | "AS-33", AssertionOutcome>> {
+  const source = "RFC 8414 metadata and authorization requests";
+  if (!recovery) {
+    return {
+      "AS-33": observed(
+        source,
         false,
         "",
-        "The AS expressly declined the purpose because it was absent from the registry."
-      );
-    }
+        "The advertised Core types or the corresponding request validation did not match."
+      ),
+      "7.22-1": observed(
+        source,
+        false,
+        "",
+        "The grant-lifecycle type was not advertised, or a recovery request of that type was refused."
+      ),
+    };
+  }
+  const supported = withExchangeEvidence(recovery.outcome, await exchangeEvidence(...recovery.responses));
+  if (!advertisesDataAccess) {
+    return {
+      "AS-33": observed(
+        source,
+        false,
+        "",
+        "The advertised Core types or the corresponding request validation did not match."
+      ),
+      "7.22-1": supported,
+    };
   }
   return {
-    outcome: "not-verified",
-    missingInput: "Independent evidence of whether local policy or registry membership caused the refusal.",
-    cause: "target",
+    "AS-33": withExchangeEvidence(
+      combineOutcomes([recovery.outcome, unknownTypes]),
+      await exchangeEvidence(...recovery.responses, ...unknownResponses)
+    ),
+    "7.22-1": supported,
   };
 }
+
+/**
+ * Core O7: discovery does not advertise an unsupported release permission. Each advertised value is requested and finished
+ * with the owner approving it; a value the AS finally refuses, or the reserved identifier of 6.9, is an advertised
+ * unsupported value.
+ */
+async function advertisedPermissionOutcome(
+  family: AuthorizationFamily,
+  advertised: readonly string[],
+  sendEach: (details: readonly unknown[]) => Promise<readonly Sent[]>
+): Promise<{ readonly outcome: AssertionOutcome; readonly responses: readonly Response[] }> {
+  const source = "RFC 8414 metadata and authorization requests";
+  if (advertised.includes(processing)) {
+    return {
+      outcome: observed(
+        source,
+        false,
+        "",
+        "The metadata advertises a processing permission that the AS refuses or reserves."
+      ),
+      responses: [],
+    };
+  }
+  if (advertised.length === 0) {
+    return {
+      outcome: observed(source, true, "The metadata advertises no processing permission, so none is unsupported.", ""),
+      responses: [],
+    };
+  }
+  const sent = await Promise.all(
+    advertised.map((permission) => sendEach([selection({ processing_permissions: [permission] })]))
+  );
+  return acceptanceOutcome(family, sent.flat(), source, "a request for an advertised processing permission");
+}
+
+/** An owner-interaction answer: an error that belongs at the authorization endpoint, never at the pushed-request endpoint. */
+const OWNER_INTERACTION_ERRORS: ReadonlySet<string> = new Set([
+  "account_selection_required",
+  "consent_required",
+  "interaction_required",
+  "login_required",
+]);
+
+type PushedAnswer = { readonly kind: "conforms" } | { readonly detail: string; readonly kind: "defect" | "undecided" };
+
+/**
+ * What one answer from the pushed-request endpoint shows (RFC 9126 §2.2, §2.3; Core 1232). The endpoint answers 201 with a
+ * request_uri and expires_in, or with an error: a redirect, a 200 or a 204 is neither, and an owner-interaction error
+ * belongs at the authorization endpoint. A rate limit, a timeout or a server error decides nothing.
+ */
+async function pushedAnswer(response: Response): Promise<PushedAnswer> {
+  const { status } = response;
+  if (nonDecision(response)) {
+    return { kind: "undecided", detail: `HTTP ${status} is not a decision` };
+  }
+  if (status === 201) {
+    const body = record(
+      await response
+        .clone()
+        .json()
+        .catch(() => undefined)
+    );
+    return typeof body.request_uri === "string" &&
+      body.request_uri.length > 0 &&
+      typeof body.expires_in === "number" &&
+      body.expires_in > 0
+      ? { kind: "conforms" }
+      : { kind: "defect", detail: "HTTP 201 without a request_uri and an expires_in, which RFC 9126 §2.2 requires" };
+  }
+  if (status >= 200 && status < 400) {
+    return {
+      kind: "defect",
+      detail: `HTTP ${status}${response.headers.has("location") ? " with a Location" : ""}, where RFC 9126 §2.2 requires 201 with a request_uri, or an error; a redirect to sign-in is an owner-interaction answer at that endpoint (Core 1232)`,
+    };
+  }
+  const { error } = record(
+    await response
+      .clone()
+      .json()
+      .catch(() => undefined)
+  );
+  if (typeof error !== "string" || !isErrorCode(error)) {
+    return { kind: "undecided", detail: `HTTP ${status} without an OAuth error` };
+  }
+  return OWNER_INTERACTION_ERRORS.has(error)
+    ? {
+        kind: "defect",
+        detail: `HTTP ${status} ${error}, an owner-interaction error at the pushed-request endpoint (Core 1232)`,
+      }
+    : { kind: "conforms" };
+}
+
+/**
+ * Core 6.12-25: the pushed-request endpoint answers by the binding's validation and response rules, with no
+ * owner-interaction error. A valid request and a publicly invalid one are each pushed; a pushed request may defer its
+ * checks to the authorization endpoint (RFC 9126 §2.1), so 201 and an error both conform.
+ */
+const pushedRequestBinding = defineAuthorizationCase(["6.12-25"], "pushed-request-binding-answers", async (family) => {
+  const client = await oauth(family);
+  const source = "OAuth pushed authorization request endpoint (POST)";
+  if (!client.pushedRequests) {
+    const { trigger } = requirementRecord("6.12-25");
+    return trigger.kind === "unconditional"
+      ? observed(source, true, "No pushed-request endpoint is advertised.", "")
+      : {
+          outcome: "not-applicable",
+          condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+          evidence: [
+            {
+              source: "RFC 8414 metadata",
+              observation: "The metadata advertises no pushed_authorization_request_endpoint.",
+            },
+          ],
+        };
+  }
+  const entry = { name: "pushed authorization request", viaPar: true };
+  const sent = await Promise.all(
+    [[selection()], [{ type: "https://client.conformance.invalid/pushed-binding-probe" }]].map((details) =>
+      sendOn(client, entry, details)
+    )
+  );
+  const answers = await Promise.all(sent.map(({ response }) => pushedAnswer(response)));
+  const defects = answers.flatMap((answer) => (answer.kind === "defect" ? [answer.detail] : []));
+  const undecided = answers.flatMap((answer) => (answer.kind === "undecided" ? [answer.detail] : []));
+  if (defects.length > 0) {
+    return withExchangeEvidence(
+      observed(source, false, "", `The pushed-request endpoint answered: ${defects.join("; ")}.`),
+      await exchangeEvidence(...sent.map(({ response }) => response))
+    );
+  }
+  if (undecided.length > 0) {
+    return {
+      outcome: "not-verified",
+      missingInput: `A decision from the pushed-request endpoint on a valid and a publicly invalid request: ${undecided.join("; ")}`,
+      cause: "target",
+    };
+  }
+  return withExchangeEvidence(
+    observed(
+      source,
+      true,
+      "A valid and a publicly invalid pushed request were each answered with a 201 and a request_uri or an OAuth error, and none with an owner-interaction answer.",
+      ""
+    ),
+    await exchangeEvidence(...sent.map(({ response }) => response))
+  );
+});
 
 const publicRegistration = defineAuthorizationCase(
   ["6.R1041-1"],
@@ -278,6 +389,7 @@ const publicRegistration = defineAuthorizationCase(
 
 export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   publicRegistration,
+  pushedRequestBinding,
   shapeCase(
     // Core 8.4-3 (unknown detail types are rejected) is the same probe: an unsupported type inside the envelope.
     ["AS-1", "8.4-3"],
@@ -349,43 +461,33 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       "extension-purpose",
       async (family) => {
         const client = await oauth(family);
-        const complete = [selection({ purpose_code: externalPurpose, purpose_description: PURPOSE_DESCRIPTION })];
-        const stagedPurpose = await client.stage(complete);
-        const completeResponse = stagedPurpose.response;
-        const allowed = await accepted(completeResponse);
-        // A review that cannot be obtained limits only what the owner is shown; it does not undo what was observed.
-        let review: Awaited<ReturnType<typeof reviewFrom>> | undefined;
-        let reviewResponse: Response | undefined;
-        let reviewMissing = "Authenticated owner review of the accepted purpose";
-        if (allowed) {
-          try {
-            reviewResponse = await stagedPurpose.open();
-            review = await reviewFrom(family, reviewResponse);
-          } catch (error) {
-            if (!(error instanceof MissingFamilyInput)) {
-              throw error;
-            }
-            reviewMissing = error.message;
-          }
-        }
-        const missingResponse = await client.submit([selection({ purpose_code: externalPurpose })]);
-        const blankResponse = await client.submit([
-          selection({
-            purpose_code: externalPurpose,
-            purpose_description: " ",
-          }),
+        const entries = entryPointsOf(client);
+        const sendEach = (details: readonly unknown[]) =>
+          Promise.all(entries.map((entry) => sendOn(client, entry, details)));
+        const sentComplete = await sendEach([
+          selection({ purpose_code: externalPurpose, purpose_description: PURPOSE_DESCRIPTION }),
         ]);
-        const missing = await publicRefusal(missingResponse);
-        const blank = await publicRefusal(blankResponse);
+        const sentMissing = await sendEach([selection({ purpose_code: externalPurpose })]);
+        const sentBlank = await sendEach([selection({ purpose_code: externalPurpose, purpose_description: " " })]);
+        // The complete purpose is judged by its final answer: the owner approves it and the AS issues a code, or does not.
+        const accepting = await acceptanceOutcome(
+          family,
+          sentComplete,
+          "Authorization request for a purpose outside Appendix A",
+          "the complete request for a purpose outside Appendix A",
+          // Only a refusal that says the registry is why is the defect; any other refusal may be the AS's own policy.
+          async (final) =>
+            REGISTRY_PURPOSE_REFUSAL.test((await refusalDescription(final, family.client.redirectUri)) ?? "")
+        );
+        // A review that cannot be obtained limits only what the owner is shown; it does not undo what was observed.
+        const primary = sentComplete.find(({ entry }) => entry.viaPar === client.stagesViaPar) ?? sentComplete[0];
+        const opened = primary ? await openedOf(family, primary) : undefined;
+        const review = opened?.review;
+        const reviewMissing = `Authenticated owner review of the complete request${opened ? `: ${opened.said}` : ""}`;
+        const { decisions, probeResponses } = await decideSentRefusals(family, sentComplete, [sentMissing, sentBlank]);
+        const refusals = refusalOutcome(decisions, [0, 1], "Authorization requests that omit or blank the description");
         const shownDescription = review?.shown?.purposeDescription;
         const boundCode = review?.shown?.purposeCode;
-        const acceptance = await sampledPurposeDecision(completeResponse, allowed);
-        const refusals = observed(
-          "Authorization requests that omit or blank the description",
-          missing && blank,
-          "Omitted and blank descriptions were refused.",
-          "The AS accepted a purpose outside Appendix A without its required description."
-        );
         const unobserved = (missingInput: string): AssertionOutcome => ({
           outcome: "not-verified",
           missingInput,
@@ -423,7 +525,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         };
         // The accepted complete purpose decides every record that a purpose outside Appendix A must not defeat:
         // support for absolute-URI codes (6.R1090-4), no rejection solely for an unrecognized code (6.R1090-6, SA-1, SA-1b).
-        const acceptedPurpose = withExchangeEvidence(acceptance, await exchangeEvidence(completeResponse));
+        const acceptedPurpose = withExchangeEvidence(accepting.outcome, await exchangeEvidence(...accepting.responses));
         // Core 6.R1091-2: the owner review displays the purpose description the complete request carried.
         const describedDescription = (): AssertionOutcome =>
           shownDescription === PURPOSE_DESCRIPTION
@@ -439,11 +541,11 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         // refusal and its display decide AS-6b and the two Core copies of the same rule (6.R1090-5a, 6.R1090-5b).
         // The owner observation belongs to this exact staged request. A push
         // receipt on its own says nothing about what the owner was shown.
-        const refusedEvidence = await exchangeEvidence(missingResponse, blankResponse);
-        const reviewEvidence = await exchangeEvidence(reviewResponse);
+        const refusedEvidence = await exchangeEvidence(...probeResponses.flat());
+        const reviewEvidence = await exchangeEvidence(...(opened?.responses ?? []));
         const descriptionRefusal = withExchangeEvidence(
-          refusals.outcome === "fail" ? refusals : display(),
-          refusals.outcome === "fail" ? refusedEvidence : [...refusedEvidence, ...reviewEvidence]
+          refusals.outcome === "pass" ? display() : refusals,
+          refusals.outcome === "pass" ? [...refusedEvidence, ...reviewEvidence] : refusedEvidence
         );
         return {
           byRecord: {
@@ -470,34 +572,37 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const metadata = await discovery(family);
         const supported = metadata.pdpp_processing_permissions_supported;
         const client = await oauth(family);
-        const controlResponse = await client.submit([selection({ processing_permissions: [] })]);
-        if (isNonDecision(controlResponse.status)) {
-          throw new MissingFamilyInput(
-            `A decoded decision for the ordinary permission control (HTTP ${controlResponse.status})`,
-            { owner: "target" }
-          );
-        }
-        const control = await accepted(controlResponse);
-        const refused = await Promise.all(
-          [
-            [processing],
-            [processing, processing],
-            [UNREGISTERED_PROCESSING_PERMISSION],
-            ["relative"],
-            [55],
-            processing,
-            null,
-          ].map(async (processing_permissions) => client.submit([selection({ processing_permissions })]))
+        const entries = entryPointsOf(client);
+        const sendEach = (details: readonly unknown[]) =>
+          Promise.all(entries.map((entry) => sendOn(client, entry, details)));
+        const sentControl = await sendEach([selection({ processing_permissions: [] })]);
+        const probes = [
+          [processing],
+          [processing, processing],
+          [UNREGISTERED_PROCESSING_PERMISSION],
+          ["relative"],
+          [55],
+          processing,
+          null,
+        ];
+        const sentProbes = await Promise.all(
+          probes.map((processing_permissions) => sendEach([selection({ processing_permissions })]))
         );
-        // Each probe is its own observation: an accepted probe fails the records it contradicts, while a
-        // refusal counts for a record only when the probe was decided (a 4xx answer), not on its error code.
-        const acceptedUnsupported = (await Promise.all(refused.map(accepted))).some(Boolean);
-        const rejected = await Promise.all(refused.map(publicRefusal));
-        const decodedWrongRefusal = refused.some((response, index) => response.status === 400 && !rejected[index]);
-        const failed = acceptedUnsupported || decodedWrongRefusal;
-        if (!failed && refused.some(({ status }) => isNonDecision(status))) {
-          throw new MissingFamilyInput("A decoded decision for each unsupported-permission probe", { owner: "target" });
-        }
+        // Each probe is its own observation, judged by what the AS finally answers once the owner has approved it: a
+        // probe that ends in a code was accepted, one that ends in the required refusal was refused, and a receipt or a
+        // sign-in redirect on the way decides nothing (Core 1218; RFC 9126 §2.1).
+        const { decisions, controlResponses, probeResponses } = await decideSentRefusals(
+          family,
+          sentControl,
+          sentProbes
+        );
+        const everyProbe = probes.map((_, index) => index);
+        const closed = refusalOutcome(
+          decisions,
+          everyProbe,
+          "Unsupported and malformed processing-permission probes beside an ordinary control"
+        );
+        const acceptedUnsupported = decisions.probesAccepted.some(Boolean);
         const invalidAdvertisement =
           supported !== undefined &&
           (!Array.isArray(supported) ||
@@ -518,44 +623,37 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             cause: "target",
           };
         }
-        const evidence = await exchangeEvidence(controlResponse, ...refused);
-        // An accepted invalid probe contradicts the duty whatever the control did. Otherwise a refused control means no
-        // probe refusal can be attributed to what makes it invalid, so the records are not decided (refusalOutcome).
-        const decidedByProbes = acceptedUnsupported || control;
-        let aggregate = refusedControl(controlResponse);
-        if (decidedByProbes && failed) {
-          aggregate = observed(
-            "Unsupported processing-permission probes",
+        const evidence = await exchangeEvidence(...controlResponses, ...probeResponses.flat());
+        // No probe was accepted, so none was ignored, substituted or narrowed. An unobserved probe is Not verified;
+        // a probe refused with the wrong error does not show a substitution, so it does not decide this record.
+        const undecidedProbes = decisions.probesUnanswered.flatMap((detail) =>
+          typeof detail === "string" ? [detail] : []
+        );
+        let noSubstitution: AssertionOutcome;
+        if (acceptedUnsupported) {
+          noSubstitution = observed(
+            "Unsupported processing-permission probes, as final authorization answers",
             false,
             "",
-            "The AS accepted or misclassified a malformed, duplicate, reserved, or unregistered processing permission."
+            "The AS accepted a malformed or unsupported processing permission, so it ignored, substituted or narrowed the value or stood an ordinary grant in its place."
           );
-        } else if (decidedByProbes) {
-          aggregate = observed(
-            "RFC 8414 metadata and pushed requests",
-            rejected.every(Boolean),
-            "The ordinary control passes, and the sampled unsupported and malformed requests are refused.",
-            "The AS accepted a sampled unsupported or malformed permission."
+        } else if (undecidedProbes.length > 0) {
+          noSubstitution = {
+            outcome: "not-verified",
+            missingInput: `The target's final answer to each unsupported-permission probe, including a terminal refusal or correlated issuance: ${undecidedProbes.join("; ")}`,
+            cause: "target",
+          };
+        } else {
+          noSubstitution = observed(
+            "Unsupported processing-permission probes, as final authorization answers",
+            true,
+            "No malformed or unsupported permission detail was accepted, so none was ignored, substituted or narrowed.",
+            ""
           );
         }
-        const everyProbeDecided = refused.every(({ status }) => status >= 400 && status < 500);
-        const malformedRejected = decidedByProbes
-          ? observed(
-              "Malformed, duplicate, unknown and unsupported processing-permission probes",
-              everyProbeDecided && !acceptedUnsupported,
-              "The ordinary control was accepted, and each malformed, duplicate, unknown or unsupported permission detail was rejected.",
-              "The AS accepted a malformed, duplicate, unknown or unsupported processing permission, or answered a probe without a rejection."
-            )
-          : refusedControl(controlResponse);
-        const noSubstitution = observed(
-          "Unsupported processing-permission probes, as accepted pushed requests",
-          !acceptedUnsupported,
-          "No malformed or unsupported permission detail was accepted, so none was ignored, substituted or narrowed.",
-          "The AS accepted a malformed or unsupported processing permission, so it ignored, substituted or narrowed the value or stood an ordinary grant in its place."
-        );
         return {
           byRecord: {
-            "AS-14a": withExchangeEvidence(aggregate, evidence),
+            "AS-14a": withExchangeEvidence(closed, evidence),
             "AS-14b": advertisement,
             "AS-14c": withExchangeEvidence(
               Array.isArray(supported) && supported.includes(processing)
@@ -565,12 +663,12 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
                     "",
                     "The AS advertised reserved AI training."
                   )
-                : aggregate,
+                : closed,
               evidence
             ),
-            "6.8-1": withExchangeEvidence(malformedRejected, evidence),
+            "6.8-1": withExchangeEvidence(closed, evidence),
             "6.8-2": withExchangeEvidence(noSubstitution, evidence),
-            ...processingAbsenceOutcomes(metadata, control && rejected.every(Boolean), evidence),
+            ...processingAbsenceOutcomes(metadata, closed.outcome === "pass", evidence),
           },
         };
       }
@@ -785,9 +883,40 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const types = metadata.authorization_details_types_supported;
         const reserved = metadata.pdpp_processing_permissions_supported;
         const client = await oauth(family);
+        const entries = entryPointsOf(client);
+        const sendEach = (details: readonly unknown[]) =>
+          Promise.all(entries.map((entry) => sendOn(client, entry, details)));
+        // Core 6.9: a reserved identifier is unsupported, so a permission-free control is accepted and a request carrying it
+        // is refused. Each request is judged by its final answer, once the owner has approved it (Core 1218).
+        const sentControl = await sendEach([selection({ processing_permissions: [] })]);
+        const sentReserved = await sendEach([selection({ processing_permissions: [processing] })]);
+        // Core O7-1: the refusal of an unsupported release permission is invalid_authorization_details, and it issues
+        // no replacement ordinary grant, so the refused answer carries no code, token or grant.
+        const sentRelease = await sendEach([selection({ processing_permissions: [unsupportedRelease] })]);
+        const sentUnknown = await sendEach([{ type: "https://client.conformance.invalid/unregistered" }]);
+        // Core 1806: a recovery names a grant this client holds. Both recovery requests do, so the extra member is the only
+        // reason the second can be refused. Only an AS that advertises the type is asked to take one.
+        const advertisesRecovery = Array.isArray(types) && types.includes(LIFECYCLE_RECOVERY);
+        const held = advertisesRecovery ? await heldGrantOf(family) : undefined;
+        const sentExtra = await sendEach([
+          {
+            type: LIFECYCLE_RECOVERY,
+            grant_ids: [held && "id" in held ? held.id : "synthetic-grant"],
+            misplaced: true,
+          },
+        ]);
+        const { decisions, controlResponses, probeResponses } = await decideSentRefusals(family, sentControl, [
+          sentReserved,
+          sentRelease,
+          sentUnknown,
+          sentExtra,
+        ]);
         const advertisesDataAccess = Array.isArray(types) && types.includes(DATA_ACCESS);
-        const reservedVerdict = await reservedIdentifierVerdict(client, reserved);
-        const recoveryRecords = await recoveryVerdicts(family, client, types);
+        const reservedAdvertised = Array.isArray(reserved) && reserved.includes(processing);
+        const reservedSource = "RFC 8414 metadata and authorization requests";
+        const reservedObservation = reservedAdvertised
+          ? observed(reservedSource, false, "", "The AS advertised the reserved AI-training identifier.")
+          : refusalOutcome(decisions, [0], reservedSource);
         // Core 7.22: every AS MUST advertise the lifecycle operation as pdpp_grant_lifecycle_endpoint, a URL.
         const lifecycleAdvertised =
           typeof metadata.pdpp_grant_lifecycle_endpoint === "string" &&
@@ -817,42 +946,47 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
                 "The metadata publishes ui_locales_supported as a non-empty list of language tags.",
                 "The metadata publishes ui_locales_supported that is empty, not a list, or holds a value that is not a language tag."
               );
-        // Core O7: discovery does not advertise an unsupported release permission. Each advertised value is probed in a
-        // pushed request; a value the AS refuses, or the reserved identifier of 6.9, is an advertised unsupported value.
+        // Core O7: discovery does not advertise an unsupported release permission. Each advertised value is requested and
+        // finished with the owner approving it; a value the AS finally refuses, or the reserved identifier of 6.9, is an
+        // advertised unsupported value.
         const advertisedPermissions = Array.isArray(reserved)
           ? reserved.filter((value): value is string => typeof value === "string")
           : [];
-        const accepts = await Promise.all(
-          advertisedPermissions.map(
-            async (permission) =>
-              permission !== processing &&
-              accepted(await client.submit([selection({ processing_permissions: [permission] })]))
-          )
+        const { outcome: advertisedObservation, responses: advertisedResponses } = await advertisedPermissionOutcome(
+          family,
+          advertisedPermissions,
+          sendEach
         );
-        const unsupportedAdvertised = advertisedPermissions.filter((_, index) => !accepts[index]);
-        const advertisedObservation = observed(
-          "RFC 8414 metadata and pushed requests",
-          unsupportedAdvertised.length === 0,
-          "Every processing permission the metadata advertises is accepted in a pushed request, and none is reserved.",
-          "The metadata advertises a processing permission that the AS refuses or reserves."
-        );
-        // Core O7-1: the refusal of an unsupported release permission is invalid_authorization_details, and it issues
-        // no replacement ordinary grant, so the refused response carries no code, token or grant.
-        const releaseResponse = await client.submit([selection({ processing_permissions: [unsupportedRelease] })]);
         const releaseObservation = withExchangeEvidence(
-          observed(
-            "OAuth pushed authorization request endpoint (POST)",
-            await publicRefusal(releaseResponse),
-            "The unsupported release permission was refused with invalid_authorization_details and no grant.",
-            "The AS did not refuse the unsupported release permission with invalid_authorization_details, or issued a grant in its place."
-          ),
-          await exchangeEvidence(releaseResponse)
+          refusalOutcome(decisions, [1], "OAuth authorization requests for an unsupported release permission"),
+          await exchangeEvidence(...controlResponses, ...(probeResponses[1] ?? []))
         );
+        const reservedVerdict = reservedAdvertised
+          ? reservedObservation
+          : withExchangeEvidence(
+              reservedObservation,
+              await exchangeEvidence(...controlResponses, ...(probeResponses[0] ?? []))
+            );
+        // Core 1806: an AS refuses a recovery that names a grant it never issued to this client, so the recovery request
+        // that shows support names a grant this client really holds. It is finished like any request, and a code ends it.
+        const recovery = held ? await recoveryAcceptance(family, held, sendEach) : undefined;
+        const unknownTypes = refusalOutcome(
+          decisions,
+          [2, 3],
+          "Authorization requests with an unknown type or an extra member"
+        );
+        const recoveryRecords = await recoveryVerdicts(recovery, advertisesDataAccess, unknownTypes, [
+          ...(probeResponses[2] ?? []),
+          ...(probeResponses[3] ?? []),
+        ]);
         return {
           byRecord: {
             "7-1692-0": lifecycleObservation,
             "6.5-2": uiLocalesObservation,
-            "O7-2": advertisedObservation,
+            "O7-2":
+              advertisedResponses.length > 0
+                ? withExchangeEvidence(advertisedObservation, await exchangeEvidence(...advertisedResponses))
+                : advertisedObservation,
             "O7-1": releaseObservation,
             ...recoveryRecords,
             "8.4-1": observed(

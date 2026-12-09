@@ -17,6 +17,7 @@ import {
   ALSO_OBSERVED_BY,
   chooseCaseResult,
   isNotApplicableOnStandIn,
+  NOT_APPLICABLE_UNDER,
   READS_ANOTHER_SURFACE,
   UNOBSERVABLE_UNDER,
 } from "./authorization-family-expectations.ts";
@@ -175,8 +176,11 @@ for (const fault of AUTHORIZATION_FAULTS) {
         ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
       const judgesNone = testCase.requirements.every(({ id }) => expectedUnjudged(testCase).includes(id));
       const baseline = judgesNone ? "not-verified" : "pass";
-      const unobservableOutcome =
+      let unobservableOutcome =
         UNOBSERVABLE_UNDER[fault]?.includes(testCase.caseId) === true ? "not-verified" : baseline;
+      if (NOT_APPLICABLE_UNDER[fault]?.includes(testCase.caseId) === true) {
+        unobservableOutcome = "not-applicable";
+      }
       const expected = observes ? "fail" : unobservableOutcome;
       assert.equal(result.outcome, expected, JSON.stringify(result));
     }

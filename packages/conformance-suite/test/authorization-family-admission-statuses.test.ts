@@ -258,7 +258,11 @@ test("AS-14 leaves a rate-limited reserved-permission probe not-verified", async
     },
   };
   const results = await runFamilyAssertions(found("AS-14a"), { families: { authorization: family } });
-  assert.ok(results.length > 0 && results.every(({ outcome }) => outcome === "not-verified"), JSON.stringify(results));
+  // Every record the rate-limited probes decide reads Not verified. AS-14b is judged on the metadata alone (Core 2527):
+  // the supported stand-in advertises a permission with no registered definition, which a rate limit cannot excuse.
+  const probeJudged = results.filter(({ caseId }) => !caseId.endsWith("@AS-14b"));
+  assert.ok(probeJudged.length > 0 && probeJudged.every(({ outcome }) => outcome === "not-verified"), JSON.stringify(results));
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-14b"))?.outcome, "fail");
 });
 
 for (const status of [400, 429]) {

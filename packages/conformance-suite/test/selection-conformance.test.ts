@@ -1429,7 +1429,7 @@ it("a redirected invalid request fails when the owner's approval issues a grant 
     })
   );
   assert.equal(result.outcome, "fail", result.detail ?? "");
-  assert.ok(result.detail?.includes("issued a correlated grant"), result.detail);
+  assert.ok(result.detail?.includes("issued a correlated grant"), result.detail ?? "");
 });
 
 it("a redirected invalid request passes when the final answer is invalid_authorization_details", async () => {
@@ -1444,9 +1444,20 @@ it("a redirected invalid request refused with a different error fails as a wrong
     refusal: { outcome: { status: 400, errorCode: "access_denied" } },
   }));
   assert.equal(result.outcome, "fail", result.detail ?? "");
-  assert.ok(result.detail?.includes("terminal answer was access_denied"), result.detail);
-  assert.ok(!result.detail?.includes("reached owner review"), result.detail);
+  assert.ok(result.detail?.includes("terminal answer was access_denied"), result.detail ?? "");
+  assert.ok(!result.detail?.includes("reached owner review"), result.detail ?? "");
 });
+
+// RFC 6749 §4.1.2.1: temporarily_unavailable and server_error are the redirect form of 503 and 500. They describe the server's
+// state, not the request, so a final answer that carries one neither accepts nor refuses it.
+for (const error of ["temporarily_unavailable", "server_error"]) {
+  it(`a redirected invalid request whose final answer is ${error} decides nothing`, async () => {
+    const result = await redirectedInvalid(async () => ({
+      refusal: { outcome: { status: 400, errorCode: error } },
+    }));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+}
 
 it("a redirected invalid request that cannot be followed is Not verified", async () => {
   const result = await redirectedInvalid();

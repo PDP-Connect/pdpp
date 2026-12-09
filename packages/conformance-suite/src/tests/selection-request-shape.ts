@@ -19,7 +19,7 @@ import {
 } from "../harness/selection-fixture.ts";
 import type { CaseScope } from "../report/result.ts";
 import type { PublicRefusalAnswer } from "./public-refusal-answer.ts";
-import { classifyPublicRefusalAnswer, isErrorCode } from "./public-refusal-answer.ts";
+import { classifyPublicRefusalAnswer, isErrorCode, isTemporaryError } from "./public-refusal-answer.ts";
 
 export const DATA_ACCESS = "https://pdpp.dev/data-access";
 export const PURPOSE_CODE = "https://pdpp.dev/purpose/personalization";
@@ -348,7 +348,7 @@ function decisionAnswer(decision: SelectionDecision | null): PublicRefusalAnswer
   const body =
     typeof outcome.body === "object" && outcome.body !== null ? (outcome.body as Record<string, unknown>) : {};
   const code = outcome.errorCode ?? (typeof body.error === "string" ? body.error : undefined);
-  if (isNonDecision(outcome.status) || code === undefined || !isErrorCode(code)) {
+  if (isNonDecision(outcome.status) || code === undefined || !isErrorCode(code) || isTemporaryError(code)) {
     return {
       kind: "pending",
       detail: "the owner's approval had no classified terminal answer or transaction-specific grant evidence",
@@ -388,7 +388,8 @@ async function publicVerdict(
         observation.status < 500 &&
         observation.code &&
         observation.code !== "invalid_authorization_details" &&
-        isErrorCode(observation.code)
+        isErrorCode(observation.code) &&
+        !isTemporaryError(observation.code)
           ? { kind: "terminal-error", code: observation.code }
           : { kind: "pending", detail: `HTTP ${observation.status} did not establish a terminal answer` };
       break;
