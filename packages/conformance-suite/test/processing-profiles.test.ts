@@ -348,7 +348,18 @@ test("an empty advertisement in a document not bound to its issuer is not eviden
   const [assertion] = PROCESSING_PROFILE_CASES;
   assert.ok(assertion);
   const deployment = createLifecycleDeployment();
-  for (const body of [{}, { issuer: "https://elsewhere.example", pdpp_processing_permissions_supported: [] }]) {
+  const bodies: ((port: number) => object)[] = [
+    () => ({}),
+    () => ({ issuer: "https://elsewhere.example", pdpp_processing_permissions_supported: [] }),
+    // Same origin but another AS path, and a well-known path that is not this issuer's RFC 8414 location.
+    (port) => ({ issuer: `http://127.0.0.1:${port}/other`, pdpp_processing_permissions_supported: [] }),
+    (port) => ({
+      issuer: `http://127.0.0.1:${port}/.well-known/oauth-authorization-server`,
+      pdpp_processing_permissions_supported: [],
+    }),
+  ];
+  for (const makeBody of bodies) {
+    let body: object = {};
     const server = (await import("node:http")).createServer((_request, response) => {
       response.setHeader("content-type", "application/json");
       response.end(JSON.stringify(body));
@@ -357,6 +368,7 @@ test("an empty advertisement in a document not bound to its issuer is not eviden
     try {
       const address = server.address();
       assert.ok(address && typeof address === "object");
+      body = makeBody(address.port);
       const adapter = {
         lifecycleDeployment: {
           ...deployment,

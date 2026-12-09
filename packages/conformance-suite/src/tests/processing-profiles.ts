@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, randomUUID } from "node:crypto";
+import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { request } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
@@ -177,22 +178,18 @@ export const PROCESSING_PROFILE_CASES = PROFILE_ASSERTIONS.map((assertion) =>
  * Core 1144: absent or empty means the AS supports no processing permission; Core 2660: processing subcases are then
  * Not applicable, with metadata evidence. The observed advertisement settles this without a kit inventory.
  */
+const TRAILING_SLASH = /\/$/u;
+
 function issuerBoundTo(metadataUrl: string, issuer: unknown): boolean {
-  if (typeof issuer !== "string" || !issuer.trim()) {
-    return false;
-  }
-  try {
-    const document = new URL(metadataUrl);
-    const claimed = new URL(issuer);
-    return (
-      claimed.origin === document.origin &&
-      !claimed.search &&
-      !claimed.hash &&
-      document.pathname.includes(".well-known/")
-    );
-  } catch {
-    return false;
-  }
+  // RFC 8414 §3: the metadata URL is the issuer with the well-known segment inserted between host and path. It must be
+  // exactly the independently configured URL, so another AS path on the same origin does not bind.
+  const claimed = typeof issuer === "string" ? URL.parse(issuer) : null;
+  return (
+    claimed !== null &&
+    !claimed.search &&
+    !claimed.hash &&
+    new URL(FIXTURE_AS_PATHS.metadata + claimed.pathname.replace(TRAILING_SLASH, ""), claimed).href === metadataUrl
+  );
 }
 
 function unsupportedByAdvertisement(
