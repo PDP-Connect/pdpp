@@ -9,9 +9,14 @@ import type { AssessmentReport, RecordAssessment } from "../src/report/result.ts
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 
 const must = CORE_RECORDS.filter((record) => record.level === "must" && !(record.id in PENDING_SUITE_DECISIONS));
+const pick = (index: number) => {
+  const found = must[index];
+  assert.ok(found, `catalog has MUST record ${index}`);
+  return found;
+};
 const row = (index: number, rest: Partial<RecordAssessment>): RecordAssessment =>
   ({
-    record: must[index],
+    record: pick(index),
     basis: "cases",
     caseIds: [],
     missingInputs: [],
@@ -40,8 +45,8 @@ test("a record the suite has no case for, or whose harness failed, is a suite ga
   assert.deepEqual(
     gaps.map(({ recordId, reason }) => [recordId, reason]),
     [
-      [must[0].id, "suite-gap"],
-      [must[1].id, "suite-gap"],
+      [pick(0).id, "suite-gap"],
+      [pick(1).id, "suite-gap"],
     ]
   );
   assert.equal(gaps[0]?.detail, "No case decides this record.");
@@ -66,7 +71,7 @@ test("in the self-test the stand-in target is the suite's, so a missing input is
   );
   assert.deepEqual(
     gaps.map(({ recordId, reason }) => [recordId, reason]),
-    [[must[0].id, "suite-fixture"]]
+    [[pick(0).id, "suite-fixture"]]
   );
 });
 
