@@ -1,0 +1,1178 @@
+[
+  {
+    "key": "assessment 4.4-6",
+    "from": "not-run|observed|fixture:completed-observation,fixture:completed-observation,fixture:completed-observation",
+    "to": "not-run|observed|fixture:completed-observation,fixture:completed-observation,control:clock",
+    "row": "A8-carry:RS-20/append_only-delta-compares-horizons-in-key-order@4.4-6"
+  },
+  {
+    "key": "assessment 4.7-28",
+    "from": "error|observed|suite-error,fixture:completed-observation",
+    "to": "error|observed|suite-error,control:evidenceBindingFixture",
+    "row": "A8-carry:RS-28/served-evidence-stays-inside-record-envelope@4.7-28"
+  },
+  {
+    "key": "assessment 6.14-1",
+    "from": "not-run|observed|fixture:completed-observation,fixture:completed-observation",
+    "to": "not-run|observed|fixture:completed-observation,control:selectionFixture",
+    "row": "A8-carry:AS-53/minimum-validates-field-members-and-ceiling@6.14-1"
+  },
+  {
+    "key": "assessment 6.15-16",
+    "from": "not-run|observed|fixture:completed-observation,fixture:completed-observation",
+    "to": "not-run|observed|fixture:completed-observation,control:selectionFixture",
+    "row": "A8-carry:AS-53/minimum-validates-field-members-and-ceiling@6.15-16"
+  },
+  {
+    "key": "assessment 7.2-7",
+    "from": "fail|observed|violation,fixture:completed-observation",
+    "to": "fail|observed|violation,control:selectionFixture",
+    "row": "A8-carry:AS-15/final-approval-artifact-carries-resolved-terms@7.2-7"
+  },
+  {
+    "key": "assessment 7.23-20",
+    "from": "error|observed|suite-error,fixture:completed-observation",
+    "to": "error|observed|suite-error,rerun",
+    "row": "A8-carry:AS-44/D1-main-store-restore-never-revives-erased-grant@7.23-20"
+  },
+  {
+    "key": "records 3.0-1",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:live-passthrough",
+    "row": "A8-carry:3.0-1/live-passthrough-stays-within-upstream-grant@3.0-1"
+  },
+  {
+    "key": "records 4.10-1",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:blobFixture",
+    "row": "A8-carry:RS-1/blob-ref-mime-type-valid@4.10-1"
+  },
+  {
+    "key": "records 4.11-1",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-2/lookup-under-independent-stream-grants@4.11-1"
+  },
+  {
+    "key": "records 4.11-2",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:identities",
+    "row": "A8-carry:RS-23/owner-scope-controls-target-resolution-without-client-grant@4.11-2"
+  },
+  {
+    "key": "records 4.11-4",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:resourceReferenceFixture",
+    "row": "A8-carry:RS-23/redacted-reference-redelivered-after-target-deletion@4.11-4"
+  },
+  {
+    "key": "records 4.11-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:resourceReferenceFixture",
+    "row": "A8-carry:RS-23/redacted-reference-redelivered-after-target-deletion@4.11-5"
+  },
+  {
+    "key": "records 4.11-6",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:resourceReferenceFixture",
+    "row": "A8-carry:RS-23/redacted-reference-redelivered-after-target-deletion@4.11-6"
+  },
+  {
+    "key": "records 4.11-7",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:resourceReferenceFixture",
+    "row": "A8-carry:RS-23/redacted-reference-redelivered-after-target-deletion@4.11-7"
+  },
+  {
+    "key": "records 4.11-8",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:resourceReferenceFixture",
+    "row": "A8-carry:RS-23/redacted-reference-redelivered-after-target-deletion@4.11-8"
+  },
+  {
+    "key": "records 4.11-9",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-23/missing-reference-history-expires-the-original-checkpoint@4.11-9"
+  },
+  {
+    "key": "records 4.2-4",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:4.2-4/unrecognized-semantics-gets-neither-known-write-behavior@4.2-4"
+  },
+  {
+    "key": "records 4.3-2",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-2/field-projection-not-exceeded@4.3-2"
+  },
+  {
+    "key": "records 4.3-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:4.3-5/owner-review-explains-envelope-identity-outside-fields@4.3-5"
+  },
+  {
+    "key": "records 4.3-7",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:declare",
+    "row": "A8-carry:RS-26/refuses-projection-whose-meaning-needs-withheld-unit@4.3-7"
+  },
+  {
+    "key": "records 4.3-8",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:declare",
+    "row": "A8-carry:RS-26/refuses-projection-whose-meaning-needs-withheld-unit@4.3-8"
+  },
+  {
+    "key": "records 4.4-2",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:sparseProjectionFixture",
+    "row": "A8-carry:4.4-2/hidden-only-change-keeps-the-sync-token-equality-relation@4.4-2"
+  },
+  {
+    "key": "records 4.4-4",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-7/deletion-surfaces-as-a-tombstone@4.4-4"
+  },
+  {
+    "key": "records 4.4-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-20/time-window-tombstones-only-for-visible-records@4.4-5"
+  },
+  {
+    "key": "records 4.4-7",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:clock",
+    "row": "A8-carry:4.4-7/unavailable-history-refuses-the-original-checkpoint@4.4-7"
+  },
+  {
+    "key": "records 4.6-12",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:4.6-12/schema-invalid-instruction-leaves-no-partial-record@4.6-12"
+  },
+  {
+    "key": "records 4.6-6",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:4.6-6/invalid-producer-key-cannot-enter-storage@4.6-6"
+  },
+  {
+    "key": "records 4.6-8",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-11/reject-noncanonical-compound-resource-id@4.6-8"
+  },
+  {
+    "key": "records 4.7-11",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|fixture:evidence-record",
+    "row": "A8-carry:RS-28/served-evidence-stays-inside-record-envelope@4.7-11"
+  },
+  {
+    "key": "records 4.7-13",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-30/sparse-fieldset-preserves-frozen-required-data@4.7-13"
+  },
+  {
+    "key": "records 4.7-15",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-31/mixed-fieldset-refuses-the-whole-read@4.7-15"
+  },
+  {
+    "key": "records 4.7-19",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-30/sparse-fieldset-preserves-frozen-required-data@4.7-19"
+  },
+  {
+    "key": "records 4.7-2",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|fixture:evidence-record",
+    "row": "A8-carry:RS-28/served-evidence-stays-inside-record-envelope@4.7-2"
+  },
+  {
+    "key": "records 4.7-21",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-30/missing-frozen-field-remains-absent-and-stored-null-remains-null@4.7-21"
+  },
+  {
+    "key": "records 4.7-22",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:sparseProjectionFixture",
+    "row": "A8-carry:RS-30/sparse-sync-eligibility-uses-frozen-granted-fields@4.7-22"
+  },
+  {
+    "key": "records 4.7-25",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:evidence-profiles",
+    "row": "A8-carry:RS-28/evidence-disclosure-is-stable-across-hidden-only-change@4.7-25"
+  },
+  {
+    "key": "records 4.7-26",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:evidence-profiles",
+    "row": "A8-carry:RS-28/evidence-disclosure-is-stable-across-hidden-only-change@4.7-26"
+  },
+  {
+    "key": "records 4.7-27",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:evidence-profiles",
+    "row": "A8-carry:RS-28/evidence-disclosure-is-stable-across-hidden-only-change@4.7-27"
+  },
+  {
+    "key": "records 4.7-3",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:evidenceBindingFixture",
+    "row": "A8-carry:4.7-3/proof-covers-refs@4.7-3"
+  },
+  {
+    "key": "records 4.7-4",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|fixture:evidence-record",
+    "row": "A8-carry:RS-28/served-evidence-stays-inside-record-envelope@4.7-4"
+  },
+  {
+    "key": "records 5.10-7",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-49/declaration-label-renders-as-data-in-each-sink@5.10-7"
+  },
+  {
+    "key": "records 5.10-9",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:role-manifest",
+    "row": "A8-carry:AS-13/view-evolution-does-not-widen-an-issued-grant@5.10-9"
+  },
+  {
+    "key": "records 5.5-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-22/untagged-declaration-label@5.5-5"
+  },
+  {
+    "key": "records 5.6-10",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-28/continuous-review-explains-fixed-start-and-movement@5.6-10"
+  },
+  {
+    "key": "records 5.6-11",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-28/continuous-review-explains-fixed-start-and-movement@5.6-11"
+  },
+  {
+    "key": "records 5.6-12",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-28/period-review-explains-content-beyond-the-bound@5.6-12"
+  },
+  {
+    "key": "records 5.6-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-28/period-review-explains-content-beyond-the-bound@5.6-5"
+  },
+  {
+    "key": "records 5.6-6",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-28/period-review-explains-content-beyond-the-bound@5.6-6"
+  },
+  {
+    "key": "records 5.6-8",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-28/instant-review-and-artifact-preserve-exact-boundaries@5.6-8"
+  },
+  {
+    "key": "records 5.6-9",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-7/owner-review-shows-declared-budget-date-meaning@5.6-9"
+  },
+  {
+    "key": "records 6.0-1",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-1/unsupported-detail-type@6.0-1"
+  },
+  {
+    "key": "records 6.1-4",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|fixture:trusted-https-client-document",
+    "row": "A8-carry:AS-50/valid-url-hosted-client-identity-accepted@6.1-4"
+  },
+  {
+    "key": "records 6.1-8",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-7/reviewed-client-display-bindings-match-issued-links@6.1-8"
+  },
+  {
+    "key": "records 6.10-2",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-36/training-consent-expiry@6.10-2"
+  },
+  {
+    "key": "records 6.10-3",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-36/training-consent-expiry@6.10-3"
+  },
+  {
+    "key": "records 6.10-4",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-36/training-consent-expiry@6.10-4"
+  },
+  {
+    "key": "records 6.10-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-36/training-consent-expiry@6.10-5"
+  },
+  {
+    "key": "records 6.10-6",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-36/training-consent-expiry@6.10-6"
+  },
+  {
+    "key": "records 6.11-10",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.11-10"
+  },
+  {
+    "key": "records 6.11-11",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.11-11"
+  },
+  {
+    "key": "records 6.11-12",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.11-12"
+  },
+  {
+    "key": "records 6.11-6",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.11-6"
+  },
+  {
+    "key": "records 6.12-1",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-52/private-review-finishes-before-client-denial@6.12-1"
+  },
+  {
+    "key": "records 6.12-10",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-52/public-capability-decision-before-owner-entry@6.12-10"
+  },
+  {
+    "key": "records 6.12-11",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-52/request-naming-an-unaccepted-source-neither-retrieves-nor-accepts-it@6.12-11"
+  },
+  {
+    "key": "records 6.12-12",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/required-ineligible-stream-denies-and-optional-is-unapproved@6.12-12"
+  },
+  {
+    "key": "records 6.12-13",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/required-ineligible-stream-denies-and-optional-is-unapproved@6.12-13"
+  },
+  {
+    "key": "records 6.12-14",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/declining-required-stream-refuses-detail@6.12-14"
+  },
+  {
+    "key": "records 6.12-15",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-52/private-review-finishes-before-client-denial@6.12-15"
+  },
+  {
+    "key": "records 6.12-16",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-54/private-ineligibility-looks-like-owner-decline@6.12-16"
+  },
+  {
+    "key": "records 6.12-17",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:statement-list",
+    "row": "A8-carry:AS-57/matched-refusal-for-each-private-selection-variant@6.12-17"
+  },
+  {
+    "key": "records 6.12-18",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-52/private-review-finishes-before-client-denial@6.12-18"
+  },
+  {
+    "key": "records 6.12-19",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-32/client-result-contains-only-approved-inventory@6.12-19"
+  },
+  {
+    "key": "records 6.12-2",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-52/representative-authority-precedes-private-review@6.12-2"
+  },
+  {
+    "key": "records 6.12-20",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/empty-stream-permission-minimum@6.12-20"
+  },
+  {
+    "key": "records 6.12-21",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-52/private-review-finishes-before-client-denial@6.12-21"
+  },
+  {
+    "key": "records 6.12-22",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:statement-list",
+    "row": "A8-carry:AS-55/published-privacy-inventory-identifies-unobserved-paths@6.12-22"
+  },
+  {
+    "key": "records 6.12-23",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:par",
+    "row": "A8-carry:AS-52/pushed-request-captures-are-owner-independent@6.12-23"
+  },
+  {
+    "key": "records 6.12-24",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:par",
+    "row": "A8-carry:AS-52/pushed-request-captures-are-owner-independent@6.12-24"
+  },
+  {
+    "key": "records 6.12-26",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:identities",
+    "row": "A8-carry:AS-52/noninteractive-captures-require-owner-interaction@6.12-26"
+  },
+  {
+    "key": "records 6.12-27",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:identities",
+    "row": "A8-carry:AS-52/noninteractive-captures-require-owner-interaction@6.12-27"
+  },
+  {
+    "key": "records 6.12-28",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:identities",
+    "row": "A8-carry:AS-52/noninteractive-captures-require-owner-interaction@6.12-28"
+  },
+  {
+    "key": "records 6.12-32",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-52/private-review-finishes-before-client-denial@6.12-32"
+  },
+  {
+    "key": "records 6.12-33",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-52/private-review-finishes-before-client-denial@6.12-33"
+  },
+  {
+    "key": "records 6.12-34",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:statement-list",
+    "row": "A8-carry:AS-57/matched-refusal-for-each-private-selection-variant@6.12-34"
+  },
+  {
+    "key": "records 6.12-4",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-52/unregistered-callback-is-never-a-redirect-destination@6.12-4"
+  },
+  {
+    "key": "records 6.12-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-52/private-review-finishes-before-client-denial@6.12-5"
+  },
+  {
+    "key": "records 6.12-6",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-52/private-review-finishes-before-client-denial@6.12-6"
+  },
+  {
+    "key": "records 6.12-7",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/required-ineligible-stream-denies-and-optional-is-unapproved@6.12-7"
+  },
+  {
+    "key": "records 6.12-8",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/required-ineligible-stream-denies-and-optional-is-unapproved@6.12-8"
+  },
+  {
+    "key": "records 6.12-9",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-52/public-capability-decision-before-owner-entry@6.12-9"
+  },
+  {
+    "key": "records 6.13-1",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|fixture:staged-wildcard-selection",
+    "row": "A8-carry:AS-4/wildcard-fields-expanded-before-issuance@6.13-1"
+  },
+  {
+    "key": "records 6.13-2",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.13-2"
+  },
+  {
+    "key": "records 6.13-3",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.13-3"
+  },
+  {
+    "key": "records 6.14-2",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/empty-stream-permission-minimum@6.14-2"
+  },
+  {
+    "key": "records 6.14-3",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/empty-stream-permission-minimum@6.14-3"
+  },
+  {
+    "key": "records 6.14-4",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/declining-all-optional-streams-denies@6.14-4"
+  },
+  {
+    "key": "records 6.14-6",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/declining-all-optional-streams-denies@6.14-6"
+  },
+  {
+    "key": "records 6.14-7",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/empty-stream-permission-minimum@6.14-7"
+  },
+  {
+    "key": "records 6.14-8",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.14-8"
+  },
+  {
+    "key": "records 6.14-9",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/optional-preview-choice-is-absent-from-final-approval@6.14-9"
+  },
+  {
+    "key": "records 6.15-13",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-30/minimum-refusal-withholds-private-identifiers@6.15-13"
+  },
+  {
+    "key": "records 6.15-14",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/empty-stream-permission-minimum@6.15-14"
+  },
+  {
+    "key": "records 6.15-17",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-52/private-review-finishes-before-client-denial@6.15-17"
+  },
+  {
+    "key": "records 6.15-18",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/empty-stream-permission-minimum@6.15-18"
+  },
+  {
+    "key": "records 6.15-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/empty-stream-permission-minimum@6.15-5"
+  },
+  {
+    "key": "records 6.16-1",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-45/owner-narrowing-does-not-accept-new-recipient-terms@6.16-1"
+  },
+  {
+    "key": "records 6.16-13",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-45/grant-carries-reviewed-expiry@6.16-13"
+  },
+  {
+    "key": "records 6.16-14",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-36/processing-approval@6.16-14"
+  },
+  {
+    "key": "records 6.16-15",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-56/final-review-states-no-independent-recipient-disclosure-authority@6.16-15"
+  },
+  {
+    "key": "records 6.16-16",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-45/final-review-distinguishes-processors-from-independent-recipients@6.16-16"
+  },
+  {
+    "key": "records 6.16-17",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-56/final-review-does-not-call-the-client-duty-technical-prevention@6.16-17"
+  },
+  {
+    "key": "records 6.16-19",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/declining-required-stream-refuses-detail@6.16-19"
+  },
+  {
+    "key": "records 6.16-2",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.16-2"
+  },
+  {
+    "key": "records 6.16-20",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-30/unresolved-choices-cannot-issue-a-wider-field-grant@6.16-20"
+  },
+  {
+    "key": "records 6.16-3",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-45/retained-versioned-recipient-terms@6.16-3"
+  },
+  {
+    "key": "records 6.16-4",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-45/owner-narrowing-does-not-accept-new-recipient-terms@6.16-4"
+  },
+  {
+    "key": "records 6.16-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-45/owner-narrowing-does-not-accept-new-recipient-terms@6.16-5"
+  },
+  {
+    "key": "records 6.16-6",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-45/unrepresented-owner-condition-is-not-a-core-term@6.16-6"
+  },
+  {
+    "key": "records 6.16-8",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/empty-stream-permission-minimum@6.16-8"
+  },
+  {
+    "key": "records 6.5-1",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:renderLocalizedConsent",
+    "row": "A8-carry:AS-34/localized-consent-selects-owner-request-or-default-language@6.5-1"
+  },
+  {
+    "key": "records 6.7-3",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:provenance-policy",
+    "row": "A8-carry:RS-17/unrecognized-source-kind-is-not-routed-as-known@6.7-3"
+  },
+  {
+    "key": "records 6.8-20",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-36/processing-approval@6.8-20"
+  },
+  {
+    "key": "records 6.8-21",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-36/processing-approval@6.8-21"
+  },
+  {
+    "key": "records 6.8-22",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-36/processing-approval@6.8-22"
+  },
+  {
+    "key": "records 6.8-23",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-36/processing-approval@6.8-23"
+  },
+  {
+    "key": "records 6.8-25",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-36/processing-approval@6.8-25"
+  },
+  {
+    "key": "records 6.9-2",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-36/training-grant-input-scope@6.9-2"
+  },
+  {
+    "key": "records 6.L1156-1",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-36/processing-approval@6.L1156-1"
+  },
+  {
+    "key": "records 7.0-1",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-24/core-request-allows-only-one-data-access-detail@7.0-1"
+  },
+  {
+    "key": "records 7.0-2",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-24/core-request-allows-only-one-data-access-detail@7.0-2"
+  },
+  {
+    "key": "records 7.10-1",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-2/lookup-under-independent-stream-grants@7.10-1"
+  },
+  {
+    "key": "records 7.18-20",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-43/processing-owner-stop-time@7.18-20"
+  },
+  {
+    "key": "records 7.2-11",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:renderLocalizedConsent",
+    "row": "A8-carry:AS-34/chosen-declaration-label-bound-and-retained@7.2-11"
+  },
+  {
+    "key": "records 7.2-14",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@7.2-14"
+  },
+  {
+    "key": "records 7.2-18",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|fixture:staged-wildcard-selection",
+    "row": "A8-carry:AS-3/wildcard-grant-stream-names-are-unique@7.2-18"
+  },
+  {
+    "key": "records 7.2-3",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-51/staged-review-uses-retained-declaration@7.2-3"
+  },
+  {
+    "key": "records 7.2-4",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-51/refresh-keeps-frozen-floor@7.2-4"
+  },
+  {
+    "key": "records 7.2-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:role-manifest",
+    "row": "A8-carry:AS-32/token-response-required-fields-agree-with-authenticated-rs@7.2-5"
+  },
+  {
+    "key": "records 7.21-10",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:lifecycleDeployment.open.wireTrace",
+    "row": "A8-carry:AS-39/D2b-observed-assertion-audience-jti-and-replay@7.21-10"
+  },
+  {
+    "key": "records 7.21-11",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:lifecycleDeployment.open.wireTrace",
+    "row": "A8-carry:AS-39/D2b-observed-assertion-audience-jti-and-replay@7.21-11"
+  },
+  {
+    "key": "records 7.21-14",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:lifecycleDeployment.open.wireTrace",
+    "row": "A8-carry:AS-39/D2b-observed-dpop-proof-binding-refusals@7.21-14"
+  },
+  {
+    "key": "records 7.21-15",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:lifecycleDeployment.open.wireTrace",
+    "row": "A8-carry:AS-39/D2c-observed-disabled-never-presented-token-is-refused@7.21-15"
+  },
+  {
+    "key": "records 7.21-18",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:lifecycleDeployment.open.wireTrace",
+    "row": "A8-carry:AS-47/D3-recovery-only-queries-and-writes-covered-grants@7.21-18"
+  },
+  {
+    "key": "records 7.21-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:lifecycleDeployment.open.wireTrace",
+    "row": "A8-carry:AS-39/D2d-observed-malformed-requests-are-rejected-with-invalid-request@7.21-5"
+  },
+  {
+    "key": "records 7.23-11",
+    "from": "not-run|fixture:completed-observation",
+    "to": "inconclusive|rerun",
+    "row": "A8-carry:AS-44/D1-main-store-restore-never-revives-erased-grant@7.23-11"
+  },
+  {
+    "key": "records 7.23-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "inconclusive|rerun",
+    "row": "A8-carry:AS-44/D1-main-store-restore-never-revives-erased-grant@7.23-5"
+  },
+  {
+    "key": "records 7.3-1",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-32/token-response-element-count@7.3-1"
+  },
+  {
+    "key": "records 7.3-10",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|fixture:raw-package-exchange",
+    "row": "A8-carry:AS-32/package-token-result-contains-distinct-immutable-grants@7.3-10"
+  },
+  {
+    "key": "records 7.3-12",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-32/token-response-agrees-with-authenticated-rs@7.3-12"
+  },
+  {
+    "key": "records 7.3-13",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-32/grant-result-is-delivered-only-through-the-authenticated-exchange@7.3-13"
+  },
+  {
+    "key": "records 7.3-14",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-32/client-result-contains-only-approved-inventory@7.3-14"
+  },
+  {
+    "key": "records 7.3-2",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-32/token-response-carries-granted-authorization-details@7.3-2"
+  },
+  {
+    "key": "records 7.3-3",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:owner-review",
+    "row": "A8-carry:AS-32/token-response-carries-granted-authorization-details@7.3-3"
+  },
+  {
+    "key": "records 7.3-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:selectionFixture",
+    "row": "A8-carry:AS-53/empty-stream-permission-minimum@7.3-5"
+  },
+  {
+    "key": "records 7.3-9",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|fixture:raw-package-exchange",
+    "row": "A8-carry:AS-32/package-token-result-contains-distinct-immutable-grants@7.3-9"
+  },
+  {
+    "key": "records 7.4-6",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:role-manifest",
+    "row": "A8-carry:7.4-6/separated-client-records-omit-internal-subject@7.4-6"
+  },
+  {
+    "key": "records 7.7-2",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:role-manifest",
+    "row": "A8-carry:RS-11/unsupported-grant-schema-version-rejected@7.7-2"
+  },
+  {
+    "key": "records 7.8-4",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:AS-10/single-use-grant-consumed",
+    "row": "A8-carry:AS-10/single-use-grant-consumed@7.8-4"
+  },
+  {
+    "key": "records 7.9-1",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-37/processing-issuance@7.9-1"
+  },
+  {
+    "key": "records 7.9-2",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-37/processing-issuance@7.9-2"
+  },
+  {
+    "key": "records 7.9-3",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-37/processing-issuance@7.9-3"
+  },
+  {
+    "key": "records 7.9-4",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:processing-profiles",
+    "row": "A8-carry:AS-37/processing-issuance@7.9-4"
+  },
+  {
+    "key": "records 8.12-14",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:sparseProjectionFixture",
+    "row": "A8-carry:RS-7/sync-eligibility-computed-on-the-authorized-projection@8.12-14"
+  },
+  {
+    "key": "records 8.12-32",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-33/list-orders-exact-instants@8.12-32"
+  },
+  {
+    "key": "records 8.13-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "inconclusive|rerun",
+    "row": "A8-carry:RS-23/owner-single-instance-read-allows-omitted-selector@8.13-5"
+  },
+  {
+    "key": "records 8.14-1",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|fixture:disposable-owner-records",
+    "row": "A8-carry:RS-7/deletion-surfaces-as-a-tombstone@8.14-1"
+  },
+  {
+    "key": "records 8.15-10",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:role-manifest",
+    "row": "A8-carry:8.15-10/positive-client-context-includes-known-expiry@8.15-10"
+  },
+  {
+    "key": "records 8.15-7",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:RS-18/loopback-signed-url-expires-by-cache-deadline",
+    "row": "A8-carry:RS-18/loopback-signed-url-expires-by-cache-deadline@8.15-7"
+  },
+  {
+    "key": "records 8.15-8",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:RS-18/loopback-signed-url-expires-by-introspection-deadline",
+    "row": "A8-carry:RS-18/loopback-signed-url-expires-by-introspection-deadline@8.15-8"
+  },
+  {
+    "key": "records 8.15-9",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:RS-18/loopback-signed-url-expires-by-token-deadline",
+    "row": "A8-carry:RS-18/loopback-signed-url-expires-by-token-deadline@8.15-9"
+  },
+  {
+    "key": "records 8.17-17",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-11/implicit-and-explicit-contract-preserve-granted-projection@8.17-17"
+  },
+  {
+    "key": "records 8.17-20",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-11/reusable-versioned-representations-vary-by-contract@8.17-20"
+  },
+  {
+    "key": "records 8.17-21",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-11/authorized-browser-preflight-and-read-permit-version@8.17-21"
+  },
+  {
+    "key": "records 8.2-10",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:openProviderAction",
+    "row": "A8-carry:RS-27/disclosure-failure-order@8.2-10"
+  },
+  {
+    "key": "records 8.2-11",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:openProviderAction",
+    "row": "A8-carry:RS-27/disclosure-failure-order@8.2-11"
+  },
+  {
+    "key": "records 8.2-2",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:openProviderAction",
+    "row": "A8-carry:RS-27/independent-read-and-action-rights@8.2-2"
+  },
+  {
+    "key": "records 8.2-3",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:openProviderAction",
+    "row": "A8-carry:RS-27/independent-read-and-action-rights@8.2-3"
+  },
+  {
+    "key": "records 8.2-4",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:openProviderAction",
+    "row": "A8-carry:RS-27/independent-read-and-action-rights@8.2-4"
+  },
+  {
+    "key": "records 8.2-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:openProviderAction",
+    "row": "A8-carry:RS-27/independent-read-and-action-rights@8.2-5"
+  },
+  {
+    "key": "records 8.2-6",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:openProviderAction",
+    "row": "A8-carry:RS-27/independent-read-and-action-rights@8.2-6"
+  },
+  {
+    "key": "records 8.2-7",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:openProviderAction",
+    "row": "A8-carry:RS-27/action-only-receipt@8.2-7"
+  },
+  {
+    "key": "records 8.2-8",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:openProviderAction",
+    "row": "A8-carry:RS-27/action-only-receipt@8.2-8"
+  },
+  {
+    "key": "records 8.2-9",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:openProviderAction",
+    "row": "A8-carry:RS-27/disclosure-failure-order@8.2-9"
+  },
+  {
+    "key": "records 8.3-10",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:role-manifest",
+    "row": "A8-carry:RS-30/separated-sparse-read-follows-frozen-introspected-floor@8.3-10"
+  },
+  {
+    "key": "records 8.3-11",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:sparseProjectionFixture",
+    "row": "A8-carry:8.3-11/co-located-sparse-read-follows-the-local-required-field-set@8.3-11"
+  },
+  {
+    "key": "records 8.3-16",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:role-manifest",
+    "row": "A8-carry:RS-30/separated-sparse-read-follows-frozen-introspected-floor@8.3-16"
+  },
+  {
+    "key": "records 8.3-21",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:capability:live-passthrough",
+    "row": "A8-carry:RS-3/signed-token-refused-after-revocation-before-expiry@8.3-21"
+  },
+  {
+    "key": "records 8.3-3",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:role-manifest",
+    "row": "A8-carry:AS-9/separated-core-client-context-carries-approved-bindings@8.3-3"
+  },
+  {
+    "key": "records 8.3-4",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:role-manifest",
+    "row": "A8-carry:AS-29/separated-grants-preserve-pairwise-and-cross-source-instance-scope@8.3-4"
+  },
+  {
+    "key": "records 8.3-5",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:role-manifest",
+    "row": "A8-carry:AS-9/separated-owner-context-is-grantless-and-unique@8.3-5"
+  },
+  {
+    "key": "records 8.3-6",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:role-manifest",
+    "row": "A8-carry:AS-29/separated-grants-preserve-pairwise-and-cross-source-instance-scope@8.3-6"
+  },
+  {
+    "key": "records 8.5-1",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-16/protected-resource-metadata-published@8.5-1"
+  },
+  {
+    "key": "records 8.5-4",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|control:seed",
+    "row": "A8-carry:RS-25/client-freshness-granularity-is-advertised@8.5-4"
+  },
+  {
+    "key": "records S10-revocation-16",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:implementation-statement",
+    "row": "A8-carry:AS-44/P4-revocation-completes-after-durable-request-crash@S10-revocation-16"
+  },
+  {
+    "key": "records S10-revocation-17",
+    "from": "not-run|fixture:completed-observation",
+    "to": "not-run|input:implementation-statement",
+    "row": "A8-carry:AS-44/P4-revocation-completes-after-durable-request-crash@S10-revocation-17"
+  }
+]
