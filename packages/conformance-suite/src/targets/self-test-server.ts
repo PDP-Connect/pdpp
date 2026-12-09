@@ -814,7 +814,7 @@ export class SelfTestServer {
   private counter = 0;
   private readonly streams: readonly StreamFixture[];
   private readonly defects: ReadonlySet<Defect>;
-  /** Streams provisioned on demand (multi-instance): served, but not part of the seeded inventory or the owner stream list. */
+  /** Streams provisioned on demand: served, but not part of the seeded inventory or the owner stream list. */
   private readonly provisionedStreams: StreamFixture[] = [];
 
   /**
@@ -1061,6 +1061,37 @@ export class SelfTestServer {
   /** A seeded or provisioned stream by name. */
   private findStream(name: string): StreamFixture | undefined {
     return this.streams.find((s) => s.name === name) ?? this.provisionedStreams.find((s) => s.name === name);
+  }
+
+  /** A fresh disposable record whose seed does not share storage with earlier legacy cases. */
+  provisionSingleInstanceOwnerRead(): {
+    readonly expectedData: Readonly<Record<string, unknown>>;
+    readonly id: string;
+    readonly instanceId: string;
+    readonly stream: string;
+  } {
+    const prefix = "single_instance_owner_read";
+    let name = prefix;
+    for (let suffix = 1; this.findStream(name); suffix += 1) {
+      name = `${prefix}_${suffix}`;
+    }
+    const expectedData = { id: "control", label: "Independent single-instance owner read" };
+    const record = { ...expectedData };
+    const fixture: StreamFixture = {
+      name,
+      fields: ["id", "label"],
+      fieldTypes: { id: "string", label: "string" },
+      primaryKey: ["id"],
+      semantics: "append_only",
+      records: [record],
+    };
+    this.provisionedStreams.push(fixture);
+    this.versionClock += 1;
+    const key = this.instanceKey(fixture, record);
+    this.recordVersions.set(key, this.versionClock);
+    this.recordSnapshots.set(key, [{ version: this.versionClock, record: { ...record } }]);
+    this.changedFields.set(key, [{ version: this.versionClock, fields: new Set(fixture.fields) }]);
+    return { stream: name, id: expectedData.id, instanceId: SEEDED_INSTANCE, expectedData };
   }
 
   /**
