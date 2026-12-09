@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { attributeProductAnswer } from "../src/harness/answer-attribution.ts";
-import { ProductAnswer, type AnswerAttributionReceipt } from "../src/harness/product-answer.ts";
+import type { AnswerAttributionReceipt } from "../src/harness/product-answer.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 
 function refused(
   request?: AnswerAttributionReceipt["request"],

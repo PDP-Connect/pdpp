@@ -334,10 +334,10 @@ export interface IdentityNames {
 }
 
 export interface SelectionSubmission {
+  readonly choose?: (choice: OwnerSelection) => Promise<OwnerSelectionResult | null>;
   readonly outcome: SelectionOutcome;
   /** The request actually observed at submission, when captured. Never include request header values. */
   readonly sent?: CapturedRequest;
-  readonly choose?: (choice: OwnerSelection) => Promise<OwnerSelectionResult | null>;
   /** Label text as shown, including any visible group label applying to each stream. */
   readonly streamChoices?: StreamChoices;
 }

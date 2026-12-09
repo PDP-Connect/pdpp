@@ -7,11 +7,12 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type ReleaseCoverage, renderReleaseArtifacts, writeReleaseArtifacts } from "../scripts/release-artifacts.ts";
-import { buildStatementList } from "../src/requirements/statements.ts";
-import { SUITE } from "../src/suite.ts";
+import type { ReleaseCoverage } from "../scripts/release-artifacts.ts";
+import { renderReleaseArtifacts, writeReleaseArtifacts } from "../scripts/release-artifacts.ts";
 import { PENDING_ERRATA } from "../src/requirements/pending-errata.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { buildStatementList } from "../src/requirements/statements.ts";
+import { SUITE } from "../src/suite.ts";
 
 const ARTIFACTS = [
   ["coverage.md", "coverage.json"],
@@ -51,18 +52,29 @@ test("five catalog-only artifact pairs stage deterministically with an exact-fil
 test("coverage lists every selected Core MUST and excludes pending errata from eligibility", () => {
   const rendered = renderReleaseArtifacts();
   const coverage = JSON.parse(rendered["coverage.json"]) as ReleaseCoverage;
-  assert.deepEqual(coverage.profiles.map(({ topology }) => topology), ["co-located", "separated", "client"]);
+  assert.deepEqual(
+    coverage.profiles.map(({ topology }) => topology),
+    ["co-located", "separated", "client"]
+  );
   assert.deepEqual(
     coverage.warnings.map(({ verdict, recordId, coreLine, issue }) => ({ verdict, recordId, coreLine, issue })),
-    PENDING_ERRATA.map(({ recordId, citation, issue }) => ({ verdict: "Warning", recordId, coreLine: citation.coreLine, issue }))
+    PENDING_ERRATA.map(({ recordId, citation, issue }) => ({
+      verdict: "Warning",
+      recordId,
+      coreLine: citation.coreLine,
+      issue,
+    }))
   );
   for (const profile of coverage.profiles) {
     const selected = CORE_RECORDS.filter((record) => {
       const roleMatches = profile.roles.some((role) => role === record.role);
       const condition = record.trigger.kind === "unconditional" ? "" : record.trigger.condition;
-      return record.level === "must" && roleMatches &&
+      return (
+        record.level === "must" &&
+        roleMatches &&
         !(profile.topology === "co-located" && SEPARATED.test(condition)) &&
-        !(profile.topology === "separated" && CO_LOCATED.test(condition));
+        !(profile.topology === "separated" && CO_LOCATED.test(condition))
+      );
     });
     assert.deepEqual(
       profile.records.map(({ id, coreLine, coreText }) => ({ id, coreLine, coreText })),
@@ -99,9 +111,18 @@ test("statements contain every signed-statement record, with empty product answe
 
 test("the challenge asks for each required fact in both formats and starts blank", () => {
   const files: Record<ReleaseFile, string> = renderReleaseArtifacts();
-  const challenge = JSON.parse(files["challenge.json"]) as { fields: Array<{ id: string; label: string; value: null }> };
+  const challenge = JSON.parse(files["challenge.json"]) as {
+    fields: Array<{ id: string; label: string; value: null }>;
+  };
   for (const id of [
-    "recordId", "testId", "coreLine", "coreText", "observedRequest", "observedResponse", "whyTestMisreadsCore", "proposedFix",
+    "recordId",
+    "testId",
+    "coreLine",
+    "coreText",
+    "observedRequest",
+    "observedResponse",
+    "whyTestMisreadsCore",
+    "proposedFix",
   ]) {
     assert.equal(challenge.fields.filter((field) => field.id === id).length, 1, id);
     const field = challenge.fields.find((candidate) => candidate.id === id);
@@ -119,7 +140,12 @@ test("the statements bundle presents the one generated statement list, digest in
   const list = buildStatementList(SUITE.version);
   assert.equal(statements.listDigest, list.listDigest);
   assert.deepEqual(
-    statements.records.map(({ id, coreLine, coreText, statement }) => ({ recordId: id, coreLine, coreText, statement })),
+    statements.records.map(({ id, coreLine, coreText, statement }) => ({
+      recordId: id,
+      coreLine,
+      coreText,
+      statement,
+    })),
     list.statements
   );
   assert.ok(renderReleaseArtifacts()["statements.md"].includes(list.listDigest));

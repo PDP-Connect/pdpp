@@ -30,8 +30,8 @@ import type { EvidenceMode, Reason, Verdict } from "./verdict.ts";
 
 interface RecordResultBase {
   readonly caseIds: readonly string[];
-  readonly record: RequirementRecord;
   readonly declaredAnswer?: StatementAnswer;
+  readonly record: RequirementRecord;
 }
 
 /** A violation of this record's duty, observed by `caseId`. It may come from another record's case (a blocked-by fold). */

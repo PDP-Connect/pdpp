@@ -37,7 +37,8 @@ import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import { CLIENT_RECORD_COMPONENTS } from "../requirements/other-party.ts";
 import { pendingErratumFor } from "../requirements/pending-errata.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
-import { isStatementRecommendation, statementInapplicability, type StatementAnswer, type StatementAnswers } from "../requirements/statements.ts";
+import type { StatementAnswer, StatementAnswers } from "../requirements/statements.ts";
+import { isStatementRecommendation, statementInapplicability } from "../requirements/statements.ts";
 import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import type { capabilityConsistencyReport } from "../tests/capability-consistency.ts";
@@ -852,8 +853,13 @@ export function withStatementAnswers(report: AssessmentReport, file: StatementAn
   const byRecord = new Map(file.answers.map((answer) => [answer.recordId, answer]));
   const observedCases = new Set(
     [...report.required, ...report.should, ...report.may].flatMap((entry) =>
-      entry.outcome === "pass" || entry.outcome === "fail" || entry.outcome === "not-applicable" ||
-      ("evidence" in entry && entry.evidence?.length) || "violation" in entry ? [entry.caseId] : []
+      entry.outcome === "pass" ||
+      entry.outcome === "fail" ||
+      entry.outcome === "not-applicable" ||
+      ("evidence" in entry && entry.evidence?.length) ||
+      "violation" in entry
+        ? [entry.caseId]
+        : []
     )
   );
   const records = report.records.map((row) => {
@@ -865,9 +871,10 @@ export function withStatementAnswers(report: AssessmentReport, file: StatementAn
     records,
     counts: countRecords(records),
     // Unsigned answers can report a failure, but cannot elevate an incomplete run into a successful assessment.
-    exitCode: report.exitCode === 2 && records.some((row) => row.state === "selected" && row.verdict === "fail")
-      ? 1
-      : report.exitCode,
+    exitCode:
+      report.exitCode === 2 && records.some((row) => row.state === "selected" && row.verdict === "fail")
+        ? 1
+        : report.exitCode,
   };
 }
 

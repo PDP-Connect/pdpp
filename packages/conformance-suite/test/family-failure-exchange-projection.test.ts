@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { writeEvidencePack } from "../src/report/evidence-pack.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
 import { publicAssessmentReport } from "../src/report/publish.ts";
@@ -15,6 +14,7 @@ import { exchangesByRecord, failureExchanges, privateFamilyResults, receiptsForR
 import type { AssertionResult, Evidence, EvidenceOfCondition } from "../src/report/result.ts";
 import { buildAssessmentReport, buildReport, withAssessedRecords } from "../src/report/result.ts";
 import { shareableReport } from "../src/report/shareable.ts";
+import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import type { SuiteObservations } from "../src/suite.ts";
 
 const MARKER = "harmless-private-projection-probe";
@@ -57,10 +57,13 @@ test("only private pack files keep a case's already observed Fail exchange", () 
     plan: results.map(({ caseId }) => ({ caseId, requirement })),
     results,
   });
-  assert.deepEqual(assessment.required.map(({ caseId, outcome }) => [caseId, outcome]), [
-    [failing.caseId, "fail"],
-    [passing.caseId, "pass"],
-  ]);
+  assert.deepEqual(
+    assessment.required.map(({ caseId, outcome }) => [caseId, outcome]),
+    [
+      [failing.caseId, "fail"],
+      [passing.caseId, "pass"],
+    ]
+  );
   assert.ok(assessment.required.every((assertion) => !Object.hasOwn(assertion, "exchanges")));
   const unchecked = {
     ...assessment,
@@ -90,7 +93,12 @@ test("only private pack files keep a case's already observed Fail exchange", () 
 
   const diagnostics = buildReport({
     suite: { name: "fixture", version: "0.0.0", revision: "fixture-revision", dirty: false },
-    target: { id: subject.id, version: subject.version, roles: ["resource-server"], baseUrl: "https://fixture.invalid" },
+    target: {
+      id: subject.id,
+      version: subject.version,
+      roles: ["resource-server"],
+      baseUrl: "https://fixture.invalid",
+    },
     cases: [],
     run,
   });
@@ -121,7 +129,7 @@ test("only private pack files keep a case's already observed Fail exchange", () 
     assert.deepEqual(files, ["assessment.json", "report.json", "report.md", "requirements.json"]);
     for (const name of files) {
       const output = readFileSync(join(pack, "public", name), "utf8");
-      assert.ok(!output.includes(MARKER) && !output.includes(HIDDEN_URL), `${name} exposes capture content`);
+      assert.ok(!(output.includes(MARKER) || output.includes(HIDDEN_URL)), `${name} exposes capture content`);
     }
     const savedExchanges = readFileSync(join(pack, "private", "exchanges.json"), "utf8");
     assert.ok(!savedExchanges.includes(MARKER));

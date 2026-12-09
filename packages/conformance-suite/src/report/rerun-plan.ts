@@ -101,7 +101,9 @@ function selectedCases(rows: readonly RerunCaseReceipt[]): Set<string> {
   const selected = new Set(rows.filter(({ outcome }) => reruns.has(outcome)).map(({ caseId }) => caseId));
   const dependents = new Map<string, string[]>();
   for (const row of rows) {
-    if (row.outcome !== "not-run") continue;
+    if (row.outcome !== "not-run") {
+      continue;
+    }
     for (const blocker of row.blockedByCaseIds ?? []) {
       const tail = dependents.get(blocker) ?? [];
       tail.push(row.caseId);
@@ -110,7 +112,9 @@ function selectedCases(rows: readonly RerunCaseReceipt[]): Set<string> {
   }
   // Set iteration sees new entries, but each key is added at most once.
   for (const id of selected) {
-    for (const dependent of dependents.get(id) ?? []) selected.add(dependent);
+    for (const dependent of dependents.get(id) ?? []) {
+      selected.add(dependent);
+    }
   }
   return selected;
 }
@@ -121,10 +125,13 @@ function indexCases<T extends RerunCaseReceipt>(rows: readonly T[]): Map<string,
     if (
       !(
         row != null &&
-        typeof row.caseId === "string" && row.caseId.trim() &&
-        typeof row.runId === "string" && row.runId.trim() &&
+        typeof row.caseId === "string" &&
+        row.caseId.trim() &&
+        typeof row.runId === "string" &&
+        row.runId.trim() &&
         outcomes.has(row.outcome) &&
-        typeof row.finishedAt === "string" && Number.isFinite(Date.parse(row.finishedAt)) &&
+        typeof row.finishedAt === "string" &&
+        Number.isFinite(Date.parse(row.finishedAt)) &&
         (row.blockedByCaseIds === undefined ||
           (Array.isArray(row.blockedByCaseIds) &&
             row.blockedByCaseIds.every((id) => typeof id === "string" && id.trim())))

@@ -7,9 +7,9 @@ import { registerHooks, stripTypeScriptTypes } from "node:module";
 import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import type { TokenFamilyCapture, TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
-import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import type { DisclosureFacet, DisclosureStatement } from "../src/harness/selection-fixture.ts";
+import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import type { AssertionOutcome } from "../src/report/result.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 

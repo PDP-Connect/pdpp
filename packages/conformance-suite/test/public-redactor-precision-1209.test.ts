@@ -6,7 +6,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { type EvidencePackIdentity, writeEvidencePack } from "../src/report/evidence-pack.ts";
+import type { EvidencePackIdentity } from "../src/report/evidence-pack.ts";
+import { writeEvidencePack } from "../src/report/evidence-pack.ts";
 
 test("public packs retain a standard Bearer error without making raw credential assignments public", () => {
   const root = mkdtempSync(join(tmpdir(), "pdpp-public-redactor-"));
@@ -48,13 +49,12 @@ test("public packs retain a standard Bearer error without making raw credential 
     const privateReport = read("private/results.json");
     const view = JSON.parse(publicReport);
     assert.equal(view.challenge, report.challenge);
-    assert.equal(
-      view.headers["WWW-Authenticate"],
-      'Bearer error="insufficient_scope", error_description="[redacted]"'
-    );
+    assert.equal(view.headers["WWW-Authenticate"], 'Bearer error="insufficient_scope", error_description="[redacted]"');
     assert.equal(view.headers.Authorization, "[redacted]");
     assert.deepEqual(view.body, {
-      access_token: "[redacted]", authorization_code: "[redacted]", signed_assertion: "[redacted]",
+      access_token: "[redacted]",
+      authorization_code: "[redacted]",
+      signed_assertion: "[redacted]",
     });
     assert.equal(view.note, 'Owner token="[redacted]" metadata is not included.');
     assert.equal(view.copied, "Synthetic header value: [redacted]");
@@ -63,8 +63,12 @@ test("public packs retain a standard Bearer error without making raw credential 
     // The private view retains the current, stricter rendering.
     assert.equal(JSON.parse(privateReport).challenge, 'Bearer [redacted]"invalid_token"');
     for (const fixture of [
-      syntheticJwt, "fixture-description-value", "synthetic-private-value",
-      "fixture-private-value", "fixture-code-value", "fixture-assertion-value",
+      syntheticJwt,
+      "fixture-description-value",
+      "synthetic-private-value",
+      "fixture-private-value",
+      "fixture-code-value",
+      "fixture-assertion-value",
     ]) {
       assert.ok(!publicReport.includes(fixture), "a synthetic credential was kept in the public pack");
     }

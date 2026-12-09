@@ -12,6 +12,8 @@ export class ObservedConformanceFailure extends Error {
   constructor(message: string, evidence: readonly Evidence[], recordId?: string) {
     super(message);
     this.evidence = evidence;
-    if (recordId !== undefined) this.recordId = recordId;
+    if (recordId !== undefined) {
+      this.recordId = recordId;
+    }
   }
 }

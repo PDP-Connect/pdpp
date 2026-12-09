@@ -54,14 +54,25 @@ import {
 import type { RecordedRerunIdentity } from "./report/rerun-plan.ts";
 import { mergeRerunCaseReceipts, rerunIdentityMismatches, selectCasesForRerun } from "./report/rerun-plan.ts";
 import type { AssessmentReport, ConformanceReport } from "./report/result.ts";
-import { assertCaseScope, exitCodeFor, validateTargetRoles, withAssessedRecords, withStatementAnswers } from "./report/result.ts";
+import {
+  assertCaseScope,
+  exitCodeFor,
+  validateTargetRoles,
+  withAssessedRecords,
+  withStatementAnswers,
+} from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { ReviewEvidenceError } from "./report/review-evidence.ts";
 import { assertRerunTarget, SuitePublicationIdentityError, shareableReport } from "./report/shareable.ts";
 import { parseApplicabilityDeclarations } from "./requirements/applicability.ts";
 import { CAPABILITY_CONSISTENCY } from "./requirements/capability-consistency.ts";
 import { isCoreRole, SPEC_SOURCE } from "./requirements/catalog.ts";
-import { assertStatementSubject, buildStatementList, readStatementAnswers, StatementAnswersError } from "./requirements/statements.ts";
+import {
+  assertStatementSubject,
+  buildStatementList,
+  readStatementAnswers,
+  StatementAnswersError,
+} from "./requirements/statements.ts";
 import type { RerunSelection, SuiteObservations } from "./suite.ts";
 import { ALL_CASES, runAssessedSuite, SUITE } from "./suite.ts";
 import { SUITE_SHA256 } from "./suite-identity.ts";
@@ -399,11 +410,14 @@ function screeningFor(values: ReturnType<typeof parseCli>["values"]) {
 
 function assessmentInputs(values: RunValues, oneCase: boolean) {
   // Trust options keep selecting the separate signed-statement workflow.
-  const signed = [values["trust-root"], values.subject, values.revocations, values.now].some((path) => path !== undefined);
+  const signed = [values["trust-root"], values.subject, values.revocations, values.now].some(
+    (path) => path !== undefined
+  );
   const screen = signed ? screeningFor(values) : undefined;
-  const answers = !signed && values.statements !== undefined
-    ? readStatementAnswers(readJsonFile(values.statements, "The statement answers"), SUITE.version)
-    : undefined;
+  const answers =
+    !signed && values.statements !== undefined
+      ? readStatementAnswers(readJsonFile(values.statements, "The statement answers"), SUITE.version)
+      : undefined;
   const assessmentPaths = [values["assessment-json"], values["assessment-markdown"]];
   if (oneCase && (screen || answers || assessmentPaths.some((path) => path !== undefined))) {
     throw new CliError("A one-case run has no assessment. Run the whole suite to assess and attest.");
@@ -726,7 +740,11 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
   const adapter = await loadPreparedTarget(targetPath, (candidate) => {
     verifyWorksheetTarget(worksheets, candidate);
     if (answers) {
-      assertStatementSubject(answers, candidate.targetId, candidate.declarations?.subjectRevision ?? candidate.targetVersion);
+      assertStatementSubject(
+        answers,
+        candidate.targetId,
+        candidate.declarations?.subjectRevision ?? candidate.targetVersion
+      );
     }
     if (selectedCase && !candidate.roles.includes(assertCaseScope(selectedCase))) {
       throw new CliError("The selected case does not match a role in this target configuration.");

@@ -2,41 +2,43 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
-import { type RequirementRecord, SPEC_SOURCE } from "./catalog.ts";
-import { type DeclaredInapplicability, inapplicabilityProblem } from "./declared-outcomes.ts";
+import type { RequirementRecord } from "./catalog.ts";
+import { SPEC_SOURCE } from "./catalog.ts";
+import type { DeclaredInapplicability } from "./declared-outcomes.ts";
+import { inapplicabilityProblem } from "./declared-outcomes.ts";
 import { CORE_RECORDS } from "./records/index.ts";
 
 export interface StatementItem {
-  readonly recordId: string;
   readonly coreLine: number;
   readonly coreText: string;
+  readonly recordId: string;
   readonly statement: string;
 }
 
 export interface StatementList {
-  readonly schemaVersion: 1;
-  readonly suiteRelease: string;
   readonly coreRevision: string;
   readonly listDigest: string;
+  readonly schemaVersion: 1;
   readonly statements: readonly StatementItem[];
+  readonly suiteRelease: string;
 }
 
 export type StatementAnswerStatus = "meets" | "does-not-meet" | "not-applicable";
 
 export interface StatementAnswer {
+  readonly evidenceUrl?: string;
+  readonly reason?: string;
   readonly recordId: string;
   readonly status: StatementAnswerStatus;
-  readonly reason?: string;
-  readonly evidenceUrl?: string;
 }
 
 export interface StatementAnswers {
-  readonly schemaVersion: 1;
-  readonly suiteRelease: string;
+  readonly answers: readonly StatementAnswer[];
   readonly listDigest: string;
   readonly product: string;
   readonly revision: string;
-  readonly answers: readonly StatementAnswer[];
+  readonly schemaVersion: 1;
+  readonly suiteRelease: string;
 }
 
 const statementRecords = CORE_RECORDS.filter(({ evidenceMethod }) => evidenceMethod === "signed-statement");
@@ -46,14 +48,19 @@ export class StatementAnswersError extends Error {}
 
 /** Catalog order and fixed-position fields make the digest independent of object key order and JSON indentation. */
 export function buildStatementList(suiteRelease: string): StatementList {
-  const statements = statementRecords.map(({ id, coreLine, text }): StatementItem => ({
-    recordId: id,
-    coreLine,
-    coreText: text,
-    statement: `This product revision meets the Core duty ${id}: ${text}`,
-  }));
+  const statements = statementRecords.map(
+    ({ id, coreLine, text }): StatementItem => ({
+      recordId: id,
+      coreLine,
+      coreText: text,
+      statement: `This product revision meets the Core duty ${id}: ${text}`,
+    })
+  );
   const canonical = statements.map(({ recordId, coreLine, coreText, statement }) => [
-    recordId, coreLine, coreText, statement,
+    recordId,
+    coreLine,
+    coreText,
+    statement,
   ]);
   return {
     schemaVersion: 1,
@@ -85,14 +92,12 @@ export function isStatementRecommendation(record: RequirementRecord): boolean {
 }
 
 /** The author gives the reason, not an independent observation. The Core condition always comes from the catalog. */
-export function statementInapplicability(
-  record: RequirementRecord,
-  answer: StatementAnswer
-): DeclaredInapplicability {
+export function statementInapplicability(record: RequirementRecord, answer: StatementAnswer): DeclaredInapplicability {
   const { trigger } = record;
-  const condition = trigger.kind === "unconditional"
-    ? { condition: "", coreLine: record.coreLine }
-    : { condition: trigger.condition, coreLine: trigger.coreLine };
+  const condition =
+    trigger.kind === "unconditional"
+      ? { condition: "", coreLine: record.coreLine }
+      : { condition: trigger.condition, coreLine: trigger.coreLine };
   return {
     recordId: record.id,
     condition,
@@ -111,11 +116,12 @@ function parseAnswer(value: unknown, seen: Set<string>): StatementAnswer {
   }
   seen.add(record.id);
   const status = answerStatus(rawStatus);
-  const requiresReason = status === "not-applicable" || (status === "does-not-meet" && isStatementRecommendation(record));
+  const requiresReason =
+    status === "not-applicable" || (status === "does-not-meet" && isStatementRecommendation(record));
   if ((reason !== undefined || requiresReason) && !textValue(reason)) {
     throw new StatementAnswersError(`A nonblank reason is required for this answer to ${record.id}.`);
   }
-  if (evidenceUrl !== undefined && (!textValue(evidenceUrl) || !URL.canParse(evidenceUrl))) {
+  if (evidenceUrl !== undefined && !(textValue(evidenceUrl) && URL.canParse(evidenceUrl))) {
     throw new StatementAnswersError(`Evidence URL for ${record.id} must be absolute.`);
   }
   const answer: StatementAnswer = {
@@ -141,10 +147,12 @@ export function readStatementAnswers(value: unknown, suiteRelease: string): Stat
     throw new StatementAnswersError("The statement answer schemaVersion must be 1.");
   }
   if (input.suiteRelease !== list.suiteRelease || input.listDigest !== list.listDigest) {
-    throw new StatementAnswersError("Statement answers do not match this suite release and list digest. Generate a new list.");
+    throw new StatementAnswersError(
+      "Statement answers do not match this suite release and list digest. Generate a new list."
+    );
   }
   const { product, revision, answers } = input;
-  if (!textValue(product) || !textValue(revision) || !Array.isArray(answers)) {
+  if (!(textValue(product) && textValue(revision) && Array.isArray(answers))) {
     throw new StatementAnswersError("Statement answers must name a product and revision and contain an answers array.");
   }
   const seen = new Set<string>();

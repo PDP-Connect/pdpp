@@ -4,12 +4,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { attributeProductAnswer } from "../src/harness/answer-attribution.ts";
-import { ProductAnswer, type AnswerAttributionReceipt } from "../src/harness/product-answer.ts";
-import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
+import type { AnswerAttributionReceipt } from "../src/harness/product-answer.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
-import { caseNamed, family } from "./declaration-deferral-kit.ts";
+import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { attributedReview } from "../src/tests/authorization-family-support.ts";
 import { declaredSelectionRequest } from "../src/tests/retained-selection-names.ts";
+import { caseNamed, family } from "./declaration-deferral-kit.ts";
 
 const declaration = {
   source: { id: FIXTURE.source, kind: "connector" },
@@ -58,8 +59,9 @@ const refused = () =>
 
 test("a bare owner-review 400 gets the built request's provenance and keeps its exchange and code", async () => {
   const bare = refused();
-  const thrown = await attributedReview(async () => { throw bare; }, receipt("declared-selection"))
-    .catch((error: unknown) => error);
+  const thrown = await attributedReview(async () => {
+    throw bare;
+  }, receipt("declared-selection")).catch((error: unknown) => error);
   assert.ok(thrown instanceof ProductAnswer);
   assert.equal(thrown.errorCode, "invalid_authorization_details");
   assert.equal(thrown.exchange, bare.exchange);
@@ -69,18 +71,35 @@ test("a bare owner-review 400 gets the built request's provenance and keeps its 
 });
 
 test("an unmarked request, no receipt, another status or member is passed through unchanged", async () => {
-  const unmarked = await attributedReview(async () => { throw refused(); }, receipt()).catch((error: unknown) => error);
+  const unmarked = await attributedReview(async () => {
+    throw refused();
+  }, receipt()).catch((error: unknown) => error);
   assert.ok(unmarked instanceof ProductAnswer);
   const unmarkedOutcome = attributeProductAnswer(unmarked);
   assert.ok(unmarkedOutcome && "outcome" in unmarkedOutcome);
   assert.equal(unmarkedOutcome.outcome, "not-run");
 
   const probe = refused();
-  assert.equal(await attributedReview(async () => { throw probe; }, undefined).catch((error: unknown) => error), probe);
+  assert.equal(
+    await attributedReview(async () => {
+      throw probe;
+    }, undefined).catch((error: unknown) => error),
+    probe
+  );
   const other = new ProductAnswer("authorization.review", { status: 403 });
-  assert.equal(await attributedReview(async () => { throw other; }, receipt()).catch((error: unknown) => error), other);
+  assert.equal(
+    await attributedReview(async () => {
+      throw other;
+    }, receipt()).catch((error: unknown) => error),
+    other
+  );
   const member = new ProductAnswer("authorization.approve", { status: 400 });
-  assert.equal(await attributedReview(async () => { throw member; }, receipt()).catch((error: unknown) => error), member);
+  assert.equal(
+    await attributedReview(async () => {
+      throw member;
+    }, receipt()).catch((error: unknown) => error),
+    member
+  );
 });
 
 // The whole path: a case builds a request, the adapter's review answers HTTP 400, and the report says what Core makes of it.

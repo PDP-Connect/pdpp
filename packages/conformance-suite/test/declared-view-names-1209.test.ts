@@ -3,8 +3,11 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  SELECTION_FIXTURE as FIXTURE,
+  DECLARATION_SELECTION_FIXTURE as SEEDS,
+} from "../src/harness/selection-fixture.ts";
 import { CaseStop } from "../src/harness/stop.ts";
-import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../src/harness/selection-fixture.ts";
 import { retainedPresetName, retainedViewName } from "../src/tests/retained-selection-names.ts";
 
 const declaration = {
@@ -51,25 +54,38 @@ test("ordinary selection drafts use exact view and preset IDs from the retained 
 });
 
 test("a missing, stale or mismatched declaration is a typed Not run", async () => {
-  for (const value of [undefined, { ...declaration, declaration_version: "other" }, {
-    ...declaration,
-    source: { ...declaration.source, id: "urn:fixture:other-source" },
-  }]) {
-    await assert.rejects(retainedPresetName(familyFor(value)), (error: unknown) =>
-      error instanceof CaseStop && error.outcome.outcome === "not-run" &&
-      error.outcome.reason.code === "fixture:retained-selection-declaration"
+  for (const value of [
+    undefined,
+    { ...declaration, declaration_version: "other" },
+    {
+      ...declaration,
+      source: { ...declaration.source, id: "urn:fixture:other-source" },
+    },
+  ]) {
+    await assert.rejects(
+      retainedPresetName(familyFor(value)),
+      (error: unknown) =>
+        error instanceof CaseStop &&
+        error.outcome.outcome === "not-run" &&
+        error.outcome.reason.code === "fixture:retained-selection-declaration"
     );
   }
 });
 
 test("a declaration without the requested stream projection cannot substitute a wider view or preset", async () => {
-  await assert.rejects(retainedViewName(familyFor(declaration), FIXTURE.stream, [FIXTURE.removable]), (error: unknown) =>
-    error instanceof CaseStop && error.outcome.outcome === "not-run" &&
-    error.outcome.reason.code === "fixture:retained-selection-view"
+  await assert.rejects(
+    retainedViewName(familyFor(declaration), FIXTURE.stream, [FIXTURE.removable]),
+    (error: unknown) =>
+      error instanceof CaseStop &&
+      error.outcome.outcome === "not-run" &&
+      error.outcome.reason.code === "fixture:retained-selection-view"
   );
   const onlyWide = { ...declaration, selection_presets: declaration.selection_presets.slice(0, 1) };
-  await assert.rejects(retainedPresetName(familyFor(onlyWide)), (error: unknown) =>
-    error instanceof CaseStop && error.outcome.outcome === "not-run" &&
-    error.outcome.reason.code === "fixture:retained-selection-preset"
+  await assert.rejects(
+    retainedPresetName(familyFor(onlyWide)),
+    (error: unknown) =>
+      error instanceof CaseStop &&
+      error.outcome.outcome === "not-run" &&
+      error.outcome.reason.code === "fixture:retained-selection-preset"
   );
 });

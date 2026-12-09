@@ -561,7 +561,10 @@ function playedMismatch(translation: AnswerAttributionReceipt["translation"], st
  * provenance so Core, not the adapter, decides what the refusal means. A request the suite did not build as expected-valid
  * has no receipt, and its answer is passed through unchanged.
  */
-export async function attributedReview<T>(call: () => Promise<T>, receipt: AnswerAttributionReceipt | undefined): Promise<T> {
+export async function attributedReview<T>(
+  call: () => Promise<T>,
+  receipt: AnswerAttributionReceipt | undefined
+): Promise<T> {
   try {
     return await call();
   } catch (error) {

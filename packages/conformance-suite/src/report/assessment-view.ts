@@ -405,9 +405,12 @@ function gapView(row: Selected | Uncovered, attestation?: string) {
     uncovered: undefined,
     statementSlot:
       statement && row.evidenceMode === "attested"
-        ? { label: row.declaredAnswer?.status === "meets"
-          ? "Attested (product answer, not signed or reviewed)"
-          : (attestation ?? "Needs the implementer's signed statement") }
+        ? {
+            label:
+              row.declaredAnswer?.status === "meets"
+                ? "Attested (product answer, not signed or reviewed)"
+                : (attestation ?? "Needs the implementer's signed statement"),
+          }
         : undefined,
     blockedBy: row.reasons.flatMap(({ code }) =>
       kindOf(code) === "blocked-by" ? [assessmentText(keyOf(code) ?? "")] : []
@@ -585,17 +588,23 @@ export function assessmentView(report: AssessmentReport) {
           ]
         : []
     ),
-    productStatementAnswers: report.records.flatMap(({ record, declaredAnswer }) => declaredAnswer
-      ? [{
-          recordId: assessmentText(record.id),
-          answer: declaredAnswer.status === "meets"
-            ? "Attested (product answer, not signed or reviewed)"
-            : declaredAnswer.status === "not-applicable"
-              ? "Declared Not applicable"
-              : isShould(record.level) ? "Declared Warning" : "Declared Fail",
-          reason: declaredAnswer.reason === undefined ? undefined : assessmentText(declaredAnswer.reason),
-        }]
-      : []
+    productStatementAnswers: report.records.flatMap(({ record, declaredAnswer }) =>
+      declaredAnswer
+        ? [
+            {
+              recordId: assessmentText(record.id),
+              answer:
+                declaredAnswer.status === "meets"
+                  ? "Attested (product answer, not signed or reviewed)"
+                  : declaredAnswer.status === "not-applicable"
+                    ? "Declared Not applicable"
+                    : isShould(record.level)
+                      ? "Declared Warning"
+                      : "Declared Fail",
+              reason: declaredAnswer.reason === undefined ? undefined : assessmentText(declaredAnswer.reason),
+            },
+          ]
+        : []
     ),
     scope: {
       records: report.counts.records,

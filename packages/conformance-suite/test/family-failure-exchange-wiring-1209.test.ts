@@ -6,9 +6,9 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
-import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { writeEvidencePack } from "../src/report/evidence-pack.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
@@ -47,7 +47,12 @@ function throughPack(failing: AssertionResult, recordId: string, caseId: string)
   const exchanges = failureExchanges({ family, legacy: [], receipts: receiptsForRun(observations, "fixture-run") });
   const diagnostics = buildReport({
     suite: { name: "fixture", version: "0.0.0", revision: "fixture-revision", dirty: false },
-    target: { id: subject.id, version: subject.version, roles: [requirement.role as "authorization-server" | "client" | "resource-server"], baseUrl: "https://fixture.invalid" },
+    target: {
+      id: subject.id,
+      version: subject.version,
+      roles: [requirement.role as "authorization-server" | "client" | "resource-server"],
+      baseUrl: "https://fixture.invalid",
+    },
     cases: [],
     run,
   });
@@ -74,7 +79,9 @@ function throughPack(failing: AssertionResult, recordId: string, caseId: string)
       },
       { results: { family: privateFamilyResults(family) }, assessment, exchanges }
     );
-    const publicFiles = readdirSync(join(pack, "public")).map((name) => readFileSync(join(pack, "public", name), "utf8"));
+    const publicFiles = readdirSync(join(pack, "public")).map((name) =>
+      readFileSync(join(pack, "public", name), "utf8")
+    );
     const saved = JSON.parse(readFileSync(join(pack, "private", "exchanges.json"), "utf8")) as Record<
       string,
       { failures: { exchanges?: Evidence[] }[] }
@@ -115,7 +122,7 @@ test("authorization family: a product answer that proves a Fail keeps its exchan
   assert.equal(result.exchanges[0]?.response.status, 400);
   const { saved, publicFiles } = throughPack(result, "AS-1", caseId);
   assert.equal(saved?.[0]?.response.status, 400);
-  assert.ok(publicFiles.every((text) => !text.includes(URL_MARKER) && !text.includes('"exchanges"')));
+  assert.ok(publicFiles.every((text) => !(text.includes(URL_MARKER) || text.includes('"exchanges"'))));
 });
 
 test("resource family: a Fail on a defective server keeps the failing exchange in the private pack only", async () => {
@@ -123,7 +130,9 @@ test("resource family: a Fail on a defective server keeps the failing exchange i
   try {
     peer.fault("RS-1");
     const results = (
-      await Promise.all(RESOURCE_CASES.map((testCase) => runFamilyAssertions(testCase, { families: { resources: peer } })))
+      await Promise.all(
+        RESOURCE_CASES.map((testCase) => runFamilyAssertions(testCase, { families: { resources: peer } }))
+      )
     ).flat();
     const failing = results.find(
       (result): result is Extract<AssertionResult, { outcome: "fail" }> =>
@@ -140,7 +149,7 @@ test("resource family: a Fail on a defective server keeps the failing exchange i
     assert.ok(saved && saved.length > 0, "the private pack keeps the exchange");
     const url = failing.exchanges?.[0]?.request.url ?? "";
     assert.ok(url.length > 0);
-    assert.ok(publicFiles.every((text) => !text.includes(url) && !text.includes('"exchanges"')));
+    assert.ok(publicFiles.every((text) => !(text.includes(url) || text.includes('"exchanges"'))));
   } finally {
     await peer.close();
   }

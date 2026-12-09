@@ -167,7 +167,10 @@ const codes = (values: readonly string[]): string => values.map((value) => `\`${
 const document = (lines: readonly string[]): string => `${lines.join("\n")}\n`;
 const VERSION = `${SUITE.name} ${SUITE.version} · ${SPEC_SOURCE.document} ${SPEC_SOURCE.version}`;
 
-function coverageMarkdown(profiles: readonly ReturnType<typeof profileCoverage>[], warnings: ReturnType<typeof pendingWarnings>): string {
+function coverageMarkdown(
+  profiles: readonly ReturnType<typeof profileCoverage>[],
+  warnings: ReturnType<typeof pendingWarnings>
+): string {
   return document([
     "# Release coverage",
     "",
@@ -201,7 +204,17 @@ function coverageMarkdown(profiles: readonly ReturnType<typeof profileCoverage>[
       "| Core record | Role | Core line | Core text | Condition | Coverage | Eligible case | Stable case IDs | Limited case IDs |",
       "| --- | --- | ---: | --- | --- | --- | --- | --- | --- |",
       ...records.map(
-        ({ id: recordId, role, coreLine, coreText, condition, status, hasEligibleCase, stableCaseIds, limitedCaseIds }) =>
+        ({
+          id: recordId,
+          role,
+          coreLine,
+          coreText,
+          condition,
+          status,
+          hasEligibleCase,
+          stableCaseIds,
+          limitedCaseIds,
+        }) =>
           `| \`${recordId}\` | ${role} | ${coreLine} | ${cell(coreText)} | ${cell(condition?.condition ?? "Unconditional")} | ${status} | ${hasEligibleCase ? "Yes" : "No"} | ${codes(stableCaseIds)} | ${codes(limitedCaseIds)} |`
       ),
       "",
@@ -278,11 +291,16 @@ function statementsMarkdown({ listDigest, records }: ReturnType<typeof statement
     "",
     "| Core record | Role | Core line | Core text | Status | Evidence link |",
     "| --- | --- | ---: | --- | --- | --- |",
-    ...records.map(({ id, role, coreLine, coreText }) => `| \`${id}\` | ${role} | ${coreLine} | ${cell(coreText)} |  |  |`),
+    ...records.map(
+      ({ id, role, coreLine, coreText }) => `| \`${id}\` | ${role} | ${coreLine} | ${cell(coreText)} |  |  |`
+    ),
   ]);
 }
 
-function controlsMarkdown(controls: { readonly id: string; readonly operations: readonly ControlOperationRow[] }): string {
+function controlsMarkdown(controls: {
+  readonly id: string;
+  readonly operations: readonly ControlOperationRow[];
+}): string {
   return document([
     "# Control list version",
     "",
@@ -347,7 +365,9 @@ function capabilitiesMarkdown(
     "",
     "| Core record | Role | Core line | Capability |",
     "| --- | --- | ---: | --- |",
-    ...unguided.map(({ id, role, coreLine, capability }) => `| \`${id}\` | ${role} | ${coreLine} | \`${cell(capability)}\` |`),
+    ...unguided.map(
+      ({ id, role, coreLine, capability }) => `| \`${id}\` | ${role} | ${coreLine} | \`${cell(capability)}\` |`
+    ),
   ]);
 }
 
@@ -430,8 +450,8 @@ export function renderReleaseArtifacts() {
       suite: coverage.suite,
       spec: coverage.spec,
       files: Object.fromEntries(
-        Object.entries(artifacts).map(([name, content]) =>
-          [name, { sha256: createHash("sha256").update(content).digest("hex") }] as const
+        Object.entries(artifacts).map(
+          ([name, content]) => [name, { sha256: createHash("sha256").update(content).digest("hex") }] as const
         )
       ),
     }),

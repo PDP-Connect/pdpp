@@ -1118,7 +1118,10 @@ export function withWithdrawalRecordOutcomes(verdict: CaseVerdict): CaseVerdict 
   return withUnobservedRecordOutcomes(
     verdict,
     ["P2-1", "P2-2"],
-    reason.fixture("package-child-observation", "The run did not observe this package child's read or lifecycle answer.")
+    reason.fixture(
+      "package-child-observation",
+      "The run did not observe this package child's read or lifecycle answer."
+    )
   );
 }
 

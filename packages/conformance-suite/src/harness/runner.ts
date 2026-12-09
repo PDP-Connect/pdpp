@@ -166,18 +166,22 @@ const onlyRecordId = (testCase: { readonly requirements: readonly { readonly id:
   testCase.requirements.length === 1 ? testCase.requirements[0]?.id : undefined;
 
 function observedFailure(error: ObservedConformanceFailure) {
-  const proof = error.evidence.find(({ response }) =>
-    Number.isInteger(response.status) && response.status >= 100 && response.status <= 599
+  const proof = error.evidence.find(
+    ({ response }) => Number.isInteger(response.status) && response.status >= 100 && response.status <= 599
   );
-  if (!proof || !error.message.trim()) return undefined;
+  if (!(proof && error.message.trim())) {
+    return;
+  }
   const detail = redactCredentials(error.message);
   return {
     outcome: "fail" as const,
     detail,
-    evidence: [{
-      source: redactCredentials(proof.request.url) || "wire response",
-      observation: detail,
-    }] as const,
+    evidence: [
+      {
+        source: redactCredentials(proof.request.url) || "wire response",
+        observation: detail,
+      },
+    ] as const,
   };
 }
 
@@ -218,7 +222,8 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
   } catch (error) {
     if (error instanceof ObservedConformanceFailure) {
       const witnessed = observedFailure(error);
-      return witnessed && (error.recordId === undefined || testCase.requirements.some(({ id }) => id === error.recordId))
+      return witnessed &&
+        (error.recordId === undefined || testCase.requirements.some(({ id }) => id === error.recordId))
         ? { caseId, ...witnessed }
         : suiteGap(caseId, "A captured response and cited Core record for the observed failure");
     }
@@ -257,11 +262,16 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
       if (attributedId !== undefined) {
         return testCase.requirements.map((record) => {
           const caseId = assertionId(testCase, record);
-          if (record.id === attributedId) return recordOutcome(record, caseId, witnessed);
+          if (record.id === attributedId) {
+            return recordOutcome(record, caseId, witnessed);
+          }
           return {
             caseId,
             ...(leftUnobserved(testCase, record.id) ??
-              stop.input("separate-record-observation", "The probe stopped after a different record was judged; this duty still needs its own observation.").outcome),
+              stop.input(
+                "separate-record-observation",
+                "The probe stopped after a different record was judged; this duty still needs its own observation."
+              ).outcome),
           };
         });
       }

@@ -172,9 +172,15 @@ export function publicAssessmentReport(report: AssessmentReport): AssessmentRepo
             "evidence" in row.basis
               ? {
                   ...row.basis,
-                  evidence: mapEvidence(row.basis.evidence, row.declaredAnswer
-                    ? ({ source }) => ({ source, observation: "Product's stated reason withheld in this public report." })
-                    : projectEvidence),
+                  evidence: mapEvidence(
+                    row.basis.evidence,
+                    row.declaredAnswer
+                      ? ({ source }) => ({
+                          source,
+                          observation: "Product's stated reason withheld in this public report.",
+                        })
+                      : projectEvidence
+                  ),
                 }
               : projectRole(row.basis),
         };

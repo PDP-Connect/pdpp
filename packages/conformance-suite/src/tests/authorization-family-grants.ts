@@ -2116,145 +2116,139 @@ export const AUTHORIZATION_GRANT_CASES = [
   }),
 
   {
-    ...defineAuthorizationCase(
-      PAIRWISE_IDENTIFIER_RECORDS,
-      "pairwise-identifiers",
-      async (family) => {
-        const { otherClient: other, introspect } = family;
-        if (!other || !introspect) {
-          const missing: AssertionOutcome = {
-            outcome: "not-run",
-            reason: !other
-              ? reason.control("otherClient", "A second synthetic client for the same owner and instance")
-              : reason.control("introspect", "Authenticated RS grant observation"),
-          };
-          return {
-            byRecord: Object.fromEntries(PAIRWISE_IDENTIFIER_RECORDS.map((id) => [id, missing])),
-          };
-        }
-        const first = await attempt(family, selection());
-        const again = await attempt(family, selection());
-        const separate = await attempt(family, selection(), undefined, other);
-        [first, again, separate].forEach(requireGrantForDetails);
-        // An identifier two clients share is a failure on the grants that were issued, whatever else is missing.
-        const sharedWithOther = (grant: Detail) =>
-          !!text(record(grant.subject).id) &&
-          (record(grant.subject).id === record(separate.grant.subject).id ||
-            (Array.isArray(stream(grant).instance_ids) &&
-              isDeepStrictEqual(stream(grant).instance_ids, stream(separate.grant).instance_ids)));
-        const subjectSharedWithOther = (grant: Detail) =>
-          !!text(record(grant.subject).id) && record(grant.subject).id === record(separate.grant.subject).id;
-        const instanceSharedWithOther = (grant: Detail) =>
-          Array.isArray(stream(grant).instance_ids) &&
-          isDeepStrictEqual(stream(grant).instance_ids, stream(separate.grant).instance_ids);
-        if (separate.issued && [first, again].some((result) => result.issued && sharedWithOther(result.grant))) {
-          const failure =
-            "A client identifier changed, was shared with another client, or revealed the internal subject.";
-          const subjectShared = [first, again].some((result) => result.issued && subjectSharedWithOther(result.grant));
-          const instanceShared = [first, again].some(
-            (result) => result.issued && instanceSharedWithOther(result.grant)
-          );
-          return {
-            byRecord: {
-              "AS-29a": observed("Two client-facing grant series", false, "", failure),
-              "7.4-1": observed(
-                "Two client-facing grant series",
-                false,
-                "",
-                [subjectShared && SUBJECT_SHARED, instanceShared && HANDLE_SHARED].filter(Boolean).join(" ")
-              ),
-              ...(subjectShared
-                ? {
-                    "7-1378-6": observed("Two client-facing grant series", false, "", SUBJECT_SHARED),
-                  }
-                : {}),
-              ...(instanceShared
-                ? {
-                    "7-1398-5": observed("Two client-facing grant series", false, "", HANDLE_SHARED),
-                  }
-                : {}),
-            },
-          };
-        }
-        requireIssued([first, again, separate]);
-        const token = requiredObservation(
-          text(first.body.access_token),
-          reason.fixture("issued-grant-observation", "First client's OAuth access token")
-        );
-        const resourceResult = record(await introspect(token));
-        const subjectId = record(first.grant.subject).id;
-        const stableForOneClient =
-          !!text(subjectId) &&
-          subjectId === record(again.grant.subject).id &&
-          isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids);
-        const internalHiding = internalIdentifierHidden(first.body, subjectId, text(resourceResult.subject_id));
-        // The representative grants: one for each client, and a second for the first client to show its grantors[] are
-        // stable. Absent when the family holds no representative sessions, so those records are not observed.
-        const representatives: RepresentativeGrant[] = family.representativeSessions
-          ? [
-              await tryRepresentativeGrant(family, family.client),
-              await tryRepresentativeGrant(family, family.client),
-              await tryRepresentativeGrant(family, other),
-            ]
-          : [];
-        const representedRecords = representativeOutcomes(first.grant, representatives);
-        const distinct = distinctAcrossClients(first.grant, separate.grant, representatives);
-        const grantorStability = representativeStability(representatives);
-        // Stable for one client and different for a second client, with the handle of the first grant in each.
-        const instancePairwise =
-          Array.isArray(stream(first.grant).instance_ids) &&
-          isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids) &&
-          !isDeepStrictEqual(stream(first.grant).instance_ids, stream(separate.grant).instance_ids);
+    ...defineAuthorizationCase(PAIRWISE_IDENTIFIER_RECORDS, "pairwise-identifiers", async (family) => {
+      const { otherClient: other, introspect } = family;
+      if (!(other && introspect)) {
+        const missing: AssertionOutcome = {
+          outcome: "not-run",
+          reason: other
+            ? reason.control("introspect", "Authenticated RS grant observation")
+            : reason.control("otherClient", "A second synthetic client for the same owner and instance"),
+        };
+        return {
+          byRecord: Object.fromEntries(PAIRWISE_IDENTIFIER_RECORDS.map((id) => [id, missing])),
+        };
+      }
+      const first = await attempt(family, selection());
+      const again = await attempt(family, selection());
+      const separate = await attempt(family, selection(), undefined, other);
+      [first, again, separate].forEach(requireGrantForDetails);
+      // An identifier two clients share is a failure on the grants that were issued, whatever else is missing.
+      const sharedWithOther = (grant: Detail) =>
+        !!text(record(grant.subject).id) &&
+        (record(grant.subject).id === record(separate.grant.subject).id ||
+          (Array.isArray(stream(grant).instance_ids) &&
+            isDeepStrictEqual(stream(grant).instance_ids, stream(separate.grant).instance_ids)));
+      const subjectSharedWithOther = (grant: Detail) =>
+        !!text(record(grant.subject).id) && record(grant.subject).id === record(separate.grant.subject).id;
+      const instanceSharedWithOther = (grant: Detail) =>
+        Array.isArray(stream(grant).instance_ids) &&
+        isDeepStrictEqual(stream(grant).instance_ids, stream(separate.grant).instance_ids);
+      if (separate.issued && [first, again].some((result) => result.issued && sharedWithOther(result.grant))) {
+        const failure =
+          "A client identifier changed, was shared with another client, or revealed the internal subject.";
+        const subjectShared = [first, again].some((result) => result.issued && subjectSharedWithOther(result.grant));
+        const instanceShared = [first, again].some((result) => result.issued && instanceSharedWithOther(result.grant));
         return {
           byRecord: {
-            "7.4-1": distinct,
-            "7.4-2": stableForOneClient
-              ? (grantorStability ?? {
-                  outcome: "not-run" as const,
-                  reason: reason.fixture(
-                    "repeat-representative-grants",
-                    "Stable subject and instance identifiers were observed; repeated representative grants are needed to observe grantor stability."
-                  ),
-                })
-              : observed(
-                  "Two grants for one client",
-                  false,
-                  "",
-                  "A client's subject or instance identifier changed between its two grants."
-                ),
-            "7.4-2b": observed(
+            "AS-29a": observed("Two client-facing grant series", false, "", failure),
+            "7.4-1": observed(
               "Two client-facing grant series",
-              stableForOneClient,
-              "The subject and instance identifiers of one client are the same in its two grants.",
-              "A client's subject or instance identifier changed between its two grants."
+              false,
+              "",
+              [subjectShared && SUBJECT_SHARED, instanceShared && HANDLE_SHARED].filter(Boolean).join(" ")
             ),
-            "7-1398-5": observed(
-              "Two client-facing grant series",
-              instancePairwise,
-              "A client's instance handles are the same in its two grants and differ for a second client.",
-              "An instance handle is not pairwise for the grant's client."
-            ),
-            "AS-29a": pairwiseIdToken(distinct, representatives),
-            "AS-29b": observed(
-              "Two client-facing grant series",
-              stableForOneClient,
-              "The subject and instance identifiers of one client are the same in its two grants.",
-              "A client's subject or instance identifier changed between its two grants."
-            ),
-            "7-1378-6": observed(
-              "Two client-facing grant series",
-              !!text(subjectId) &&
-                subjectId === record(again.grant.subject).id &&
-                subjectId !== record(separate.grant.subject).id,
-              "The subject.id is the same for one client and differs for a second client.",
-              "The subject.id is not pairwise for the grant's client."
-            ),
-            ...representedRecords,
-            "AS-29e": internalHiding,
+            ...(subjectShared
+              ? {
+                  "7-1378-6": observed("Two client-facing grant series", false, "", SUBJECT_SHARED),
+                }
+              : {}),
+            ...(instanceShared
+              ? {
+                  "7-1398-5": observed("Two client-facing grant series", false, "", HANDLE_SHARED),
+                }
+              : {}),
           },
         };
       }
-    ),
+      requireIssued([first, again, separate]);
+      const token = requiredObservation(
+        text(first.body.access_token),
+        reason.fixture("issued-grant-observation", "First client's OAuth access token")
+      );
+      const resourceResult = record(await introspect(token));
+      const subjectId = record(first.grant.subject).id;
+      const stableForOneClient =
+        !!text(subjectId) &&
+        subjectId === record(again.grant.subject).id &&
+        isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids);
+      const internalHiding = internalIdentifierHidden(first.body, subjectId, text(resourceResult.subject_id));
+      // The representative grants: one for each client, and a second for the first client to show its grantors[] are
+      // stable. Absent when the family holds no representative sessions, so those records are not observed.
+      const representatives: RepresentativeGrant[] = family.representativeSessions
+        ? [
+            await tryRepresentativeGrant(family, family.client),
+            await tryRepresentativeGrant(family, family.client),
+            await tryRepresentativeGrant(family, other),
+          ]
+        : [];
+      const representedRecords = representativeOutcomes(first.grant, representatives);
+      const distinct = distinctAcrossClients(first.grant, separate.grant, representatives);
+      const grantorStability = representativeStability(representatives);
+      // Stable for one client and different for a second client, with the handle of the first grant in each.
+      const instancePairwise =
+        Array.isArray(stream(first.grant).instance_ids) &&
+        isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids) &&
+        !isDeepStrictEqual(stream(first.grant).instance_ids, stream(separate.grant).instance_ids);
+      return {
+        byRecord: {
+          "7.4-1": distinct,
+          "7.4-2": stableForOneClient
+            ? (grantorStability ?? {
+                outcome: "not-run" as const,
+                reason: reason.fixture(
+                  "repeat-representative-grants",
+                  "Stable subject and instance identifiers were observed; repeated representative grants are needed to observe grantor stability."
+                ),
+              })
+            : observed(
+                "Two grants for one client",
+                false,
+                "",
+                "A client's subject or instance identifier changed between its two grants."
+              ),
+          "7.4-2b": observed(
+            "Two client-facing grant series",
+            stableForOneClient,
+            "The subject and instance identifiers of one client are the same in its two grants.",
+            "A client's subject or instance identifier changed between its two grants."
+          ),
+          "7-1398-5": observed(
+            "Two client-facing grant series",
+            instancePairwise,
+            "A client's instance handles are the same in its two grants and differ for a second client.",
+            "An instance handle is not pairwise for the grant's client."
+          ),
+          "AS-29a": pairwiseIdToken(distinct, representatives),
+          "AS-29b": observed(
+            "Two client-facing grant series",
+            stableForOneClient,
+            "The subject and instance identifiers of one client are the same in its two grants.",
+            "A client's subject or instance identifier changed between its two grants."
+          ),
+          "7-1378-6": observed(
+            "Two client-facing grant series",
+            !!text(subjectId) &&
+              subjectId === record(again.grant.subject).id &&
+              subjectId !== record(separate.grant.subject).id,
+            "The subject.id is the same for one client and differs for a second client.",
+            "The subject.id is not pairwise for the grant's client."
+          ),
+          ...representedRecords,
+          "AS-29e": internalHiding,
+        },
+      };
+    }),
     verdict: "per-record" as const,
   },
 

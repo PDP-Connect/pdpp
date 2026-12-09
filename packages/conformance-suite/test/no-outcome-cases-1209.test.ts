@@ -17,7 +17,9 @@ import { RESOURCE_SERVER_CASES, withBlobRedirectCacheOutcome } from "../src/test
 const noControls = { adapter: {} as TargetAdapter } as CaseContext;
 
 test("AS-29a has its own typed outcome when the pairwise control is unavailable", async () => {
-  const probe = AUTHORIZATION_GRANT_CASES.find(({ caseId }) => caseId === "AS-29a/authorization-family-pairwise-identifiers");
+  const probe = AUTHORIZATION_GRANT_CASES.find(
+    ({ caseId }) => caseId === "AS-29a/authorization-family-pairwise-identifiers"
+  );
   assert.ok(probe);
   const result = await probe.run({} as AuthorizationFamily);
   assert.ok("byRecord" in result);
@@ -39,8 +41,9 @@ test("a direct blob pass does not become a redirect pass, and an observed redire
   assert.equal(withBlobRedirectCacheOutcome(pass()).byRecord?.["8.L2374a"]?.outcome, "not-run");
   const known = fail("A recorded redirect lacked the required directive.");
   assert.equal(
-    withBlobRedirectCacheOutcome({ ...fail("Redirect check failed."), byRecord: { "8.L2374a": known } })
-      .byRecord?.["8.L2374a"],
+    withBlobRedirectCacheOutcome({ ...fail("Redirect check failed."), byRecord: { "8.L2374a": known } }).byRecord?.[
+      "8.L2374a"
+    ],
     known
   );
 });
@@ -53,7 +56,10 @@ test("AS-26 always names both P2 records and keeps a previously decided sibling 
   assert.equal(verdict.byRecord?.["P2-2"]?.outcome, "not-run");
 
   const earlier = fail("The recorded withdrawn child did not answer erase.");
-  const completed = withWithdrawalRecordOutcomes({ ...suiteError("Missing sibling observation."), byRecord: { "P2-1": earlier } });
+  const completed = withWithdrawalRecordOutcomes({
+    ...suiteError("Missing sibling observation."),
+    byRecord: { "P2-1": earlier },
+  });
   assert.equal(completed.byRecord?.["P2-1"], earlier);
   assert.deepEqual(completed.byRecord?.["P2-2"], suiteError("Missing sibling observation."));
 

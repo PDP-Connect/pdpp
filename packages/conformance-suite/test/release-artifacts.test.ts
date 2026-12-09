@@ -176,7 +176,19 @@ test("release controls reference only the canonical version; challenge retains s
   assert.equal(contract.id, "pdpp-conformance-controls/1");
   assert.deepEqual(
     contract.operations.map(({ name }) => name),
-    ["deployment", "clients", "identities", "declare", "seed", "owner-review", "lifecycle", "clock", "restart", "peers", "app-driver"]
+    [
+      "deployment",
+      "clients",
+      "identities",
+      "declare",
+      "seed",
+      "owner-review",
+      "lifecycle",
+      "clock",
+      "restart",
+      "peers",
+      "app-driver",
+    ]
   );
   for (const { name, availability } of contract.operations) {
     assert.equal(availability, "binding or tester step", name);

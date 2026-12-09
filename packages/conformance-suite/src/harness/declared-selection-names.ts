@@ -16,13 +16,17 @@ function fieldsOf(value: unknown): readonly string[] | undefined {
 }
 
 function sameFields(actual: readonly string[], expected: readonly string[]): boolean {
-  return new Set(actual).size === actual.length &&
+  return (
+    new Set(actual).size === actual.length &&
     actual.length === expected.length &&
-    expected.every((field) => actual.includes(field));
+    expected.every((field) => actual.includes(field))
+  );
 }
 
 function viewOn(declaration: unknown, streamName: string) {
-  const stream = entries(object(declaration)?.streams).map(object).find((member) => member?.name === streamName);
+  const stream = entries(object(declaration)?.streams)
+    .map(object)
+    .find((member) => member?.name === streamName);
   return entries(stream?.views).map(object);
 }
 
@@ -37,15 +41,21 @@ export function declaredViewName(
   for (const view of viewOn(declaration, stream)) {
     const fields = fieldsOf(view?.fields);
     const id = view?.id;
-    if (typeof id !== "string" || id.length === 0 || !fields) continue;
-    if (!projection || sameFields([...new Set([...required, ...fields])], projection)) return id;
+    if (typeof id !== "string" || id.length === 0 || !fields) {
+      continue;
+    }
+    if (!projection || sameFields([...new Set([...required, ...fields])], projection)) {
+      return id;
+    }
   }
   return undefined;
 }
 
 function presetStreamFields(declaration: unknown, stream: Record<string, unknown>, streamName: string) {
   if (typeof stream.view === "string") {
-    if (stream.fields !== undefined) return undefined;
+    if (stream.fields !== undefined) {
+      return;
+    }
     return fieldsOf(viewOn(declaration, streamName).find((view) => view?.id === stream.view)?.fields);
   }
   return fieldsOf(stream.fields);
@@ -64,9 +74,13 @@ export function declaredPresetName(
     const id = preset?.id;
     const streams = entries(preset?.streams);
     const selection = streams.length === 1 ? object(streams[0]) : undefined;
-    if (typeof id !== "string" || id.length === 0 || selection?.name !== streamName) continue;
+    if (typeof id !== "string" || id.length === 0 || selection?.name !== streamName) {
+      continue;
+    }
     const fields = presetStreamFields(declaration, selection, streamName);
-    if (fields && sameFields([...new Set([...required, ...fields])], expected)) return id;
+    if (fields && sameFields([...new Set([...required, ...fields])], expected)) {
+      return id;
+    }
   }
   return undefined;
 }
@@ -84,7 +98,9 @@ export function isRetainedDeclaration(declaration: unknown, sourceId: string, re
  */
 export function namesOnlyDeclaredSelections(declaration: unknown, request: unknown): boolean {
   const detail = object(request);
-  if (!detail) return false;
+  if (!detail) {
+    return false;
+  }
   const preset = detail.selection_preset;
   const presets = entries(object(declaration)?.selection_presets).map(object);
   if (preset !== undefined && !(typeof preset === "string" && presets.some((member) => member?.id === preset))) {
