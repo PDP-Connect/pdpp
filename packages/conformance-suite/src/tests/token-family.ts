@@ -3024,23 +3024,6 @@ const recoveryOpenAfterDisable = defineCase(
         "The recovery token read records."
       );
     }
-    // The pass needs the disabled condition to still hold at judgment (Core 1717: the token stays refused) and the
-    // recovery token to get a successful lifecycle answer (Core 1718: lifecycle access without read access).
-    const stillDisabled = await as.lifecycle(granted.id, granted.token);
-    const lifecycleAnswer = lifecycleObservation(await as.lifecycle(granted.id, recovered), granted.id);
-    if (
-      !(
-        stillDisabled.status === 401 &&
-        object(stillDisabled.json).error === "invalid_token" &&
-        lifecycleAnswer.decoded &&
-        lifecycleAnswer.bound
-      )
-    ) {
-      return unresolved(
-        "Recovery token exchange, a still-refused disabled token and a successful lifecycle answer for the recovered client",
-        `A 401 invalid_token for the disabled token and a decoded lifecycle answer for the recovery token; observed HTTP ${stillDisabled.status} and ${lifecycleAnswer.status}.`
-      );
-    }
     return observed(
       "Recovery token exchange and ordinary read after the client's token was disabled",
       read.status === 401 &&

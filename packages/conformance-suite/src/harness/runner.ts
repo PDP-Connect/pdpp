@@ -32,7 +32,7 @@ import { assertCaseScope } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, isUndecidedOutcome, ownerOf, parseReasonCode, reason } from "../report/verdict.ts";
 import type { ApplicabilityDecision, TopologyCondition } from "../requirements/applicability.ts";
-import { topologyDecision, validTopologyEvidence } from "../requirements/applicability.ts";
+import { topologyDecision } from "../requirements/applicability.ts";
 import type { RequirementRecord } from "../requirements/catalog.ts";
 import { declarationFor } from "../requirements/declared-outcomes.ts";
 import type { SeededStream, TargetAdapter } from "./adapter.ts";
@@ -239,8 +239,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
  */
 export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability"> &
-    Partial<Pick<TargetAdapter, "capabilities" | "separatedIntrospectionFixture" | "authorizationServerUrl" | "baseUrl">>
+  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability">
 ): Promise<readonly AssertionResult[]> {
   const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
   if (!family) {
@@ -284,13 +283,6 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
     }
   }
   return testCase.requirements.map((record): AssertionResult => {
-    const judged = judgeRecord(record);
-    // Not applicable only fills a record the case left unjudged; it never replaces a captured pass or failure.
-    return judged.outcome === "not-run" || judged.outcome === "error"
-      ? (separatedDutyExcused(record, assertionId(testCase, record), adapter) ?? judged)
-      : judged;
-  });
-  function judgeRecord(record: RequirementRecord): AssertionResult {
     const caseId = assertionId(testCase, record);
     if (isPerRecord(outcome)) {
       return perRecordAssertion(
@@ -336,70 +328,7 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
       return recordOutcome(record, caseId, testCase.scopePass(record, outcome, sharedPart));
     }
     return recordOutcome(record, caseId, outcome);
-  }
-}
-
-/**
- * A record whose own trigger is Core's separated-deployment condition is Not applicable on a co-located target with
- * topology evidence, whatever input the case would otherwise wait for (the separated exchange does not exist).
- */
-function separatedDutyExcused(
-  record: RequirementRecord,
-  caseId: string,
-  adapter: Pick<TargetAdapter, "applicability"> &
-    Partial<Pick<TargetAdapter, "capabilities" | "separatedIntrospectionFixture" | "authorizationServerUrl" | "baseUrl">>
-): AssertionResult | undefined {
-  const { trigger } = record;
-  if (trigger.kind === "unconditional" || trigger.coreLine !== 2534 || trigger.condition !== "For a separated AS and RS") {
-    return;
-  }
-  if (!topologyEvidenceBoundToRun(adapter)) {
-    return;
-  }
-  const target = {
-    ...(adapter.applicability ? { applicability: adapter.applicability } : {}),
-    capabilities: { separatedDeployment: adapter.capabilities?.separatedDeployment === true },
-    ...(adapter.separatedIntrospectionFixture ? { separatedIntrospectionFixture: adapter.separatedIntrospectionFixture } : {}),
-  };
-  const decision = topologyDecision("separated-deployment", target, {
-    coreLine: trigger.coreLine,
-    condition: trigger.condition,
   });
-  if (decision.outcome !== "not-applicable") {
-    return;
-  }
-  return {
-    caseId,
-    outcome: "not-applicable",
-    condition: decision.condition,
-    evidence: decision.evidence,
-  };
-}
-
-/**
- * The co-located answer is trusted only when every evidence entry is a well-formed co-located observation (a
- * stray separated or malformed entry disqualifies it) and the target's own addresses agree: a separate
- * authorization server on another origin contradicts a co-located answer.
- */
-function topologyEvidenceBoundToRun(
-  adapter: Pick<TargetAdapter, "applicability"> & Partial<Pick<TargetAdapter, "authorizationServerUrl" | "baseUrl">>
-): boolean {
-  const declaration = adapter.applicability?.topology;
-  if (declaration?.state !== "co-located" || declaration.evidence.length === 0) {
-    return false;
-  }
-  if (validTopologyEvidence(declaration.evidence, "co-located")?.length !== declaration.evidence.length) {
-    return false;
-  }
-  const asUrl = adapter.authorizationServerUrl;
-  if (asUrl === undefined) {
-    return true;
-  }
-  try {
-    return adapter.baseUrl !== undefined && new URL(asUrl).origin === new URL(adapter.baseUrl).origin;
-  } catch {
-    return false;
-  }
 }
 
 /**

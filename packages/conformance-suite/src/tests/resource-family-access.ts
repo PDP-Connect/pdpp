@@ -1417,7 +1417,8 @@ const ownerMetadata = defineCase(
     const scope = new Observation("Owner stream metadata access within the fixture's store", true);
     const contents = new Observation("Owner stream metadata versus independently arranged current capabilities", true);
     const owner = needed(family.ownerToken, reason.control("resources.ownerToken", "Owner token for the store"));
-        for (const name of [names.primary, names.related]) {
+    let populatedQuery = false;
+    for (const name of [names.primary, names.related]) {
       // biome-ignore lint/performance/noAwaitInLoops: each observation binds its response to its own seeded stream.
       const response = await scope.get(family, `/streams/${encodeURIComponent(name)}`, { token: owner });
       const body = object(response.json);
@@ -1463,6 +1464,7 @@ const ownerMetadata = defineCase(
         );
         continue;
       }
+      populatedQuery ||= Object.keys(expected.query).length > 0;
       contents.expectResponse(
         response,
         readable &&
@@ -1475,8 +1477,11 @@ const ownerMetadata = defineCase(
         "A deciding owner metadata reply to compare with the seeded capabilities"
       );
     }
-    // Query, view and relationship capabilities are optional in Core, so an independent seed that declares none is a
-    // stable answer: the comparison above already checks that the response adds none, and no positive seed is needed.
+    if (!populatedQuery) {
+      contents.unresolved(
+        "An independent positive seed of current owner query capabilities, rather than empty container shape only"
+      );
+    }
     const caseId = "RS-14/owner-stream-metadata-is-whole";
     const full = contents.sampledOutcome(
       caseId,
