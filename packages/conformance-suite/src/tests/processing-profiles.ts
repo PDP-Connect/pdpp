@@ -177,12 +177,35 @@ export const PROCESSING_PROFILE_CASES = PROFILE_ASSERTIONS.map((assertion) =>
  * Core 1144: absent or empty means the AS supports no processing permission; Core 2660: processing subcases are then
  * Not applicable, with metadata evidence. The observed advertisement settles this without a kit inventory.
  */
+function issuerBoundTo(metadataUrl: string, issuer: unknown): boolean {
+  if (typeof issuer !== "string" || !issuer.trim()) {
+    return false;
+  }
+  try {
+    const document = new URL(metadataUrl);
+    const claimed = new URL(issuer);
+    return (
+      claimed.origin === document.origin &&
+      !claimed.search &&
+      !claimed.hash &&
+      document.pathname.includes(".well-known/")
+    );
+  } catch {
+    return false;
+  }
+}
+
 function unsupportedByAdvertisement(
   metadataUrl: string,
   metadata: object,
   claims: ProcessingSupportEvidence | undefined
 ): CaseVerdict | undefined {
-  const advertisement = (metadata as Record<string, unknown>).pdpp_processing_permissions_supported;
+  const document = metadata as Record<string, unknown>;
+  // Absence only counts in an RFC 8414 document bound to the fixture's own issuer, not in any 200 JSON object.
+  if (!issuerBoundTo(metadataUrl, document.issuer)) {
+    return;
+  }
+  const advertisement = document.pdpp_processing_permissions_supported;
   const advertisesNone = advertisement === undefined || (Array.isArray(advertisement) && advertisement.length === 0);
   if (!advertisesNone || claims?.profiles.length || hasRegisteredProcessingPermissions()) {
     return;

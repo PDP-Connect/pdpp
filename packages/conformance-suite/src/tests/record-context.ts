@@ -26,7 +26,7 @@ import { isStop } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { sample } from "./record-operator.ts";
@@ -770,19 +770,8 @@ async function checkExactFilterControl(
   const first = await readPage(exactFilterStart(family, 100));
   const error = errorBody(first);
   if (filtered && first.status === 400 && error?.code === "invalid_request" && error.type === "invalid_request_error") {
-    // Core 2888: owner-token filters are a MAY, so a stable refusal of the exact filter leaves no binding to test.
-    return notApplicable(
-      "Core line 2888: the target refuses the optional owner exact filter, so there is no filter cursor to bind.",
-      {
-        condition: { coreLine: 2888, condition: "the target accepts an owner-token exact filter on the read" },
-        evidence: [
-          {
-            source: "owner exact-filter opening",
-            observation:
-              "HTTP 400 invalid_request (invalid_request_error) answered the filtered opening; the unfiltered opening succeeded.",
-          },
-        ],
-      },
+    return notRun(
+      reason.productAnswered("owner-exact-filter-opening", "The target refuses this optional owner exact filter."),
       evidence
     );
   }
@@ -1012,13 +1001,11 @@ async function ownerSyncEligibility(context: CaseContext): Promise<CaseVerdict> 
       outside: outOfView,
       query: { view: view.id },
     });
-  } else if ((stream.expectedOwnerMetadata?.views?.length ?? 0) > 0) {
+  } else {
     notConstructed.push(
       "an owner view (no strict published view with a writable field inside it and another outside it)"
     );
   }
-  // A stream whose retained declaration publishes no view has no view variant: Core 1210 makes a view optional,
-  // so the fields variant alone decides.
   return await judged("Owner changes_since eligibility", async (walk) => {
     for (const projection of projections) {
       // biome-ignore lint/performance/noAwaitInLoops: each projection changes and reads the same disposable record.

@@ -343,3 +343,38 @@ test("reviewed training expiry distinguishes missing surfaces from observed cont
     }
   }
 });
+
+test("an empty advertisement in a document not bound to its issuer is not evidence of absence", async () => {
+  const [assertion] = PROCESSING_PROFILE_CASES;
+  assert.ok(assertion);
+  const deployment = createLifecycleDeployment();
+  for (const body of [{}, { issuer: "https://elsewhere.example", pdpp_processing_permissions_supported: [] }]) {
+    const server = (await import("node:http")).createServer((_request, response) => {
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify(body));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address === "object");
+      const adapter = {
+        lifecycleDeployment: {
+          ...deployment,
+          open: async (now: number) => {
+            const fixture = await deployment.open(now);
+            assert.ok(fixture);
+            return {
+              ...fixture,
+              metadataUrl: `http://127.0.0.1:${address.port}/.well-known/oauth-authorization-server`,
+            };
+          },
+        },
+        processingSupport: { source: "normal metadata and configuration", profiles: [] },
+      } as unknown as TargetAdapter;
+      const result = await runCase(assertion, makeContext(adapter, []));
+      assert.notEqual(legacyOutcomeName(result.outcome), "not-applicable", legacyDetail(result));
+    } finally {
+      server.close();
+    }
+  }
+});
