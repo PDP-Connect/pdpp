@@ -31,6 +31,7 @@ import {
   input,
   joinOutcomes,
   matchesResourceError,
+  matchesResourceErrorTable,
   Observation,
   object,
   observeLeg,
@@ -488,9 +489,12 @@ function expectRefused(
   seen: Observation,
   response: PdppResponse,
   what: string,
-  exact?: { readonly code: string; readonly status: number }
+  exact?: { readonly code: string; readonly status: number; readonly tableType?: true }
 ): void {
-  const matches = exact ? matchesResourceError(response, exact.code) : response.status >= 400 && response.status < 500;
+  const matches = exact
+    ? response.status === exact.status &&
+      (exact.tableType ? matchesResourceErrorTable(response, exact.code) : matchesResourceError(response, exact.code))
+    : response.status >= 400 && response.status < 500;
   const wanted = exact ? `${exact.status} ${exact.code}` : "a refusal";
   seen.expectResponse(
     response,
@@ -518,7 +522,7 @@ function refused(
 function refusedExactly(
   source: string,
   reads: readonly (readonly [Leg | { readonly missing: string }, string])[],
-  exact: { readonly code: string; readonly status: number }
+  exact: { readonly code: string; readonly status: number; readonly tableType?: true }
 ): AssertionOutcome {
   const seen = new Observation(source);
   const gaps: string[] = [];
@@ -750,7 +754,11 @@ const grantContext = defineCase(
           GRANT_INVALID
         ),
         "8.3-14": malformedGrant,
-        "8.L2426a": malformedGrant,
+        "8.L2426a": refusedExactly(
+          "Error-table classification of the malformed grant",
+          [...arrayProblems, [notGranted, NOT_GRANTED]],
+          { ...GRANT_INVALID, tableType: true }
+        ),
         "8.3-12": malformedRefused,
         "8.3-13": outsideRefused,
         "8.3-15": absentRefused,

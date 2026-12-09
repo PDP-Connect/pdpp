@@ -244,7 +244,8 @@ export function decodedRecordReply(reply: Pick<PdppResponse, "status" | "json">,
   );
 }
 
-// Core's resource error table fixes both the status and the type for each code.
+// The status/code pairing is authoritative for code-only duties. A duty about a
+// full error-table entry also checks that entry's type.
 const CORE_RESOURCE_REFUSALS = new Map<string, number>([
   ["invalid_cursor", 400],
   ["invalid_request", 400],
@@ -278,18 +279,29 @@ const CORE_RESOURCE_ERROR_TYPES = new Map<number, string>([
   [500, "api_error"],
 ]);
 
-function coreResourceErrorCode(response: Pick<PdppResponse, "status" | "json">): string | undefined {
+function coreResourceErrorCode(
+  response: Pick<PdppResponse, "status" | "json">,
+  requireTableType = false
+): string | undefined {
   const { code, type } = object(object(response.json).error);
-  return typeof code === "string" &&
-    CORE_RESOURCE_REFUSALS.get(code) === response.status &&
-    CORE_RESOURCE_ERROR_TYPES.get(response.status) === type
-    ? code
-    : undefined;
+  if (typeof code !== "string" || CORE_RESOURCE_REFUSALS.get(code) !== response.status) {
+    return undefined;
+  }
+  // Core 2417 expressly defines the unsupported-version type. Do not turn
+  // omission of that type into a protocol decision for version validation.
+  return (requireTableType || code === "unsupported_version") && CORE_RESOURCE_ERROR_TYPES.get(response.status) !== type
+    ? undefined
+    : code;
 }
 
-/** Judge a named Core error on a probe whose arrangement is already established. */
+/** Judge the status/code duty, not a type introduced by a different Core sentence. */
 export function matchesResourceError(response: PdppResponse, expected = coreResourceErrorCode(response)): boolean {
   return expected !== undefined && coreResourceErrorCode(response) === expected;
+}
+
+/** A Core error-table assertion, where the cited table row specifies the type as well. */
+export function matchesResourceErrorTable(response: PdppResponse, expected: string): boolean {
+  return coreResourceErrorCode(response, true) === expected;
 }
 
 /** Admit only a decoded protocol refusal or an operation-specific decoded success. */

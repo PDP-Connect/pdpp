@@ -159,12 +159,16 @@ function judge(label: string, from: Observation, responses: readonly PdppRespons
 }
 
 /**
- * The owner's view: its freshness names the instance identifiers its records carry (8.L2183a), and last_failure_at
- * is null or an instant (8.10-10).
+ * The owner's view: freshness names the owner instance handles (8.L2183a). When last_failure_at is
+ * used, the conditional table shape under Core 2185 is separate from permission to include it (8.10-10).
  */
 async function ownerFreshness(
   family: ResourcesFamily
-): Promise<{ readonly sameIds: AssertionOutcome; readonly failure: AssertionOutcome }> {
+): Promise<{
+  readonly sameIds: AssertionOutcome;
+  readonly failure: AssertionOutcome;
+  readonly failureShape?: AssertionOutcome;
+}> {
   const { streams: names } = family.fixture.cast;
   const fetched = new Observation("Owner stream metadata and sync page", true);
   const got: { metadata?: PdppResponse; page?: PdppResponse } = {};
@@ -219,7 +223,14 @@ async function ownerFreshness(
       [surface.response]
     );
   }
-  return { sameIds: same.outcome(), failure: failure.outcome() };
+  const shape = failure.outcome();
+  return {
+    sameIds: same.outcome(),
+    failure: shape.outcome === "fail"
+      ? { outcome: "not-verified", missingInput: "A decoded optional owner failure timestamp (Core 2193)" }
+      : shape,
+    ...(stated.length > 0 && { failureShape: shape }),
+  };
 }
 
 // One grant over two instances, read on the listing, the stream metadata and a records page: what each freshness
@@ -302,10 +313,21 @@ const instancesCase: FamilyCase<"resources"> = {
         );
       }
       const owned = await ownerFreshness(family);
+      const shape = kind.outcome();
+      const clientFailureTime = each(
+        "last_failure_at in client freshness",
+        (entries) => entries.every((entry) => !("last_failure_at" in entry)),
+        "No client freshness entry carried last_failure_at",
+        "A client freshness entry carried last_failure_at"
+      );
       return {
         byRecord: {
-          "8.10-1": kind.outcome(),
-          "8.L2179a": each(
+          // Core 2175 permits attaching the array. A malformed array is judged by the
+          // separate conditional instance-entry contract (Core 2179), not by permission to attach.
+          "8.10-1": shape.outcome === "fail"
+            ? { outcome: "not-verified", missingInput: "A decoded optional freshness array (Core 2175)" }
+            : shape,
+          "8.L2179a": worst(shape, each(
             "Instances freshness names",
             (entries) => {
               const actual = new Set(ids(entries));
@@ -314,7 +336,7 @@ const instancesCase: FamilyCase<"resources"> = {
             "Freshness named exactly the instances the grant authorizes, once each",
             "Freshness omitted, repeated or added an instance outside the authorized inventory",
             "Authorized handles on the sampled client freshness surfaces."
-          ),
+          )),
           "8.L2179b": each(
             "Authorized instances freshness leaves out",
             (entries) => authorizedHandles.every((id) => ids(entries).includes(id)),
@@ -334,12 +356,7 @@ const instancesCase: FamilyCase<"resources"> = {
             "No freshness entry carried a stream member",
             "A freshness entry carried a stream member"
           ),
-          "8.L2185a": each(
-            "last_failure_at in client freshness",
-            (entries) => entries.every((entry) => !("last_failure_at" in entry)),
-            "No client freshness entry carried last_failure_at",
-            "A client freshness entry carried last_failure_at"
-          ),
+          "8.L2185a": owned.failureShape ? worst(clientFailureTime, owned.failureShape) : clientFailureTime,
           "8.L2193a": each(
             "Failure timestamps in client freshness",
             (entries) => entries.every((entry) => !carriesFailureTime(entry)),

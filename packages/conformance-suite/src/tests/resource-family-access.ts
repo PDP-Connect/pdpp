@@ -33,6 +33,7 @@ import {
   instanceQuery,
   joinOutcomes,
   matchesResourceError,
+  matchesResourceErrorTable,
   Observation,
   object,
   observeBlobDelivery,
@@ -557,6 +558,7 @@ const errors = defineCase(
       },
     ];
     const structured = new Map<string, AssertionOutcome>();
+    const inactiveCode = new Observation("The inactive-token code under Core 2434", true);
     const requestIds = new Observation("Request-Id on sampled success and error replies", true);
     for (const probe of probes) {
       const seen = new Observation(`Error from the ${probe.label} read`, true);
@@ -575,6 +577,16 @@ const errors = defineCase(
         probe.label,
         seen.sampledOutcome("RS-6/structured-errors", `The ${probe.label} probe, refused ${probe.status} ${probe.code}`)
       );
+      if (probe.label === "missing token" || probe.label === "invalid token") {
+        inactiveCode.adopt(seen, response);
+        inactiveCode.expectResponse(
+          response,
+          matchesResourceError(response, "authentication_error"),
+          "The refusal uses the required authentication_error code with HTTP 401.",
+          "The refusal did not return HTTP 401 authentication_error.",
+          "A deciding authentication refusal"
+        );
+      }
       requestIds.adopt(seen, response);
       requestIds.expectResponse(
         response,
@@ -611,7 +623,7 @@ const errors = defineCase(
         "8.L2384a": every,
         "8.L2414a": outcomeOf("malformed limit"),
         "8.L2418a": auth,
-        "8.L2434b": auth,
+        "8.L2434b": inactiveCode.outcome(),
         "8.L2422a": outcomeOf("stream outside the grant"),
         "8.L2429a": outcomeOf("unknown record"),
         "8.L2500a": requestIds.sampledOutcome(
@@ -657,7 +669,7 @@ const ownerCurrentFieldError = defineCase("owner-current-field-error", ["8.L2416
   });
   seen.expectResponse(
     reply,
-    matchesResourceError(reply, "unknown_field"),
+    matchesResourceErrorTable(reply, "unknown_field"),
     "An unknown field on an owner-current read returned 400 unknown_field.",
     "An unknown field on an owner-current read did not return 400 unknown_field.",
     "A deciding owner-current reply after the title control"
@@ -694,7 +706,7 @@ const clientFieldErrors = {
       }
       coreError.expectResponse(
         reply,
-        matchesResourceError(reply, "field_not_granted"),
+        matchesResourceErrorTable(reply, "field_not_granted"),
         "The well-formed ungranted field returned 403 field_not_granted.",
         "The well-formed ungranted field did not return 403 field_not_granted.",
         "A resource response to the ungranted field"

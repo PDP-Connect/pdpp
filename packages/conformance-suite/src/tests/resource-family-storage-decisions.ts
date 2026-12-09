@@ -18,6 +18,7 @@ import {
   grantOf,
   input,
   matchesResourceError,
+  matchesResourceErrorTable,
   Observation,
   object,
   servedHandle,
@@ -65,10 +66,10 @@ function readGrant(probe: Probe, fields: readonly string[] = ["id", "title"]) {
   return grantOf(probe, [{ name: streams.primary, fields, instanceIds: [instances.first] }]);
 }
 
-function fullError(reply: PdppResponse, code: string): boolean {
+function fullError(reply: PdppResponse, code: string, tableType = true): boolean {
   const { request_id, message, param } = errorOf(reply);
   return (
-    matchesResourceError(reply, code) &&
+    (tableType ? matchesResourceErrorTable(reply, code) : matchesResourceError(reply, code)) &&
     typeof request_id === "string" &&
     request_id.trim() !== "" &&
     typeof message === "string" &&
@@ -294,7 +295,7 @@ const mixedFields = storageCase(
     seen.cite(describeResourceExchange(reply));
     seen.cite(`Correlated lookup trace: ${schemaLookups} source-schema and ${recordLookups} record-data lookups.`);
     seen.expect(
-      fullError(reply, "field_not_granted") &&
+      fullError(reply, "field_not_granted", false) &&
         param === "fields" &&
         isDeepStrictEqual(named, requested.slice(1).sort(compareCodePoints)) &&
         schemaLookups === 0 &&
