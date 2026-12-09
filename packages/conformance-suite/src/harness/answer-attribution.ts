@@ -3,7 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { BlockingViolation, Evidence, EvidenceOfCondition } from "../report/result.ts";
-import { parseReasonCode } from "../report/verdict.ts";
+import { parseReasonCode, reason } from "../report/verdict.ts";
 import type { AcceptanceDuty, RequestClass } from "../requirements/acceptance-duties.ts";
 import { dutyFor, PUBLIC_OWNER_ELIGIBILITY_RECORD_ID } from "../requirements/acceptance-duties.ts";
 import type { PublicRefusalAnswer } from "../tests/public-refusal-answer.ts";
@@ -12,6 +12,7 @@ import { adapterMember } from "./adapter-members.ts";
 import type { StopOutcome } from "./case-stop.ts";
 import { stop } from "./case-stop.ts";
 import type { ProductAnswer, SentParameters } from "./product-answer.ts";
+import { decisionInput, unresolvedDecision } from "./stop.ts";
 import { decodeWireDecision } from "./verdict-policy.ts";
 
 type AnswerKind = "accepted" | "refused-public" | "refused-in-review" | "non-decision" | "malformed";
@@ -164,7 +165,7 @@ export function compareSentParameters(member: string, asked: SentParameters, sen
 }
 
 export type ProbeControl =
-  | { readonly kind: "accepted" | "non-decision" }
+  | { readonly kind: "accepted" | "non-decision"; readonly status?: number; readonly code?: string }
   | { readonly kind: "refused"; readonly violation: BlockingViolation };
 
 export type SentRequest =
@@ -251,11 +252,24 @@ function mismatchText(translation: Extract<Translation, { kind: "mismatch" }>): 
   return `${member} sent ${parameter} as ${shape(translation.sent)}; the suite asked for ${shape(translation.asked)}. The values did not match.`;
 }
 
-function inconclusive(input: AttributionInput): StopOutcome {
-  return stop.rerun(
-    `The product answered ${answerText(input.answer)}, which does not decide the request. Run the case again.`,
+function undecided(input: AttributionInput): StopOutcome {
+  const receipt = input.answer;
+  const answered = answerText(receipt);
+  const need =
+    "control" in input
+      ? reason.control(input.control, `The setup control ${input.control} needs a deciding answer; it got ${answered}.`)
+      : reason.input(
+          decisionInput(`${input.requestClass}:${input.stage}`, receipt.status),
+          `A deciding answer for ${input.requestClass} at ${input.stage}; the product answered ${answered}.`
+        );
+  // Only an observed authorization response can supply a registered protocol retry code.
+  const code = receipt.status >= 300 && receipt.status < 400 ? receipt.code : undefined;
+  return unresolvedDecision(
+    { status: receipt.status, ...(code !== undefined && { code }) },
+    need,
+    `The product answered ${answered}, which does not decide the request. Run the case again.`,
     requestEvidence(input)
-  ).outcome;
+  );
 }
 
 function attributeControl(input: ControlExchange): Attribution {
@@ -263,7 +277,7 @@ function attributeControl(input: ControlExchange): Attribution {
     return stop.suiteError("The suite did not register this operation as a setup control.").outcome;
   }
   if (transportOnly(input.answer.status) || input.answer.kind === "non-decision") {
-    return inconclusive(input);
+    return undecided(input);
   }
   if (input.answer.kind === "accepted") {
     return { proceed: true };
@@ -290,7 +304,12 @@ function attributeProbe(
     return stop.blockedBy(sent.control.violation, "The valid control did not reach the operation under test.").outcome;
   }
   if (sent.control.kind === "non-decision") {
-    return stop.rerun("The valid control did not decide the operation. Run the case again.", evidence).outcome;
+    return unresolvedDecision(
+      sent.control,
+      reason.fixture(`valid-control:${sent.recordId}`, "The refusal probe needs an independently deciding valid control."),
+      "The valid control did not decide the operation. Run the case again.",
+      evidence
+    );
   }
   if (answer.kind === "malformed" || answer.form === "wrong") {
     return violation(sent.recordId, "The product did not return the required refusal form.", evidence, false);
@@ -316,7 +335,7 @@ export function attributeAnswer(input: AttributionInput): Attribution {
     return stop.adapterError(mismatchText(translation)).outcome;
   }
   if (transportOnly(answer.status) || answer.kind === "non-decision") {
-    return inconclusive(input);
+    return undecided(input);
   }
   if (translation.kind === "unreported") {
     if (answer.kind === "accepted") {

@@ -126,11 +126,20 @@ test("adapterStep returns a success unread and throws any other answer unchanged
   );
 });
 
-test("an answer that decides nothing is Inconclusive; any other answer to an adapter call is Not run for that member", () => {
-  for (const status of [0, 408, 429, 500, 502, 503, 504]) {
+test("only a transient unanswered adapter call is retried; stable non-decisions name the input", () => {
+  for (const status of [0, 408, 429, 502, 503, 504]) {
     const outcome = stopOutcomeOf(new ProductAnswer("m", { status }));
     assert.equal(outcome.outcome, "inconclusive", String(status));
     assert.equal(outcome.reason.code, "rerun");
+  }
+  for (const [status, code] of [
+    [500, "input:decision:m"],
+    [501, "input:capability:m"],
+    [505, "input:supported-http-version"],
+  ] as const) {
+    const outcome = stopOutcomeOf(new ProductAnswer("m", { status }));
+    assert.equal(outcome.outcome, "not-run", String(status));
+    assert.equal(outcome.reason.code, code);
   }
   // A redirect is a product answer (Core 1218, 1236, 2372-2384), never a non-decision.
   for (const status of [302, 400, 401, 403, 404, 409, 422]) {
@@ -234,6 +243,43 @@ test("a legacy case that throws a stop, or returns a typed outcome, reads as the
   );
   assert.deepEqual(perRecord.byRecord?.["AS-1"], { outcome: "inconclusive", reason: reason.rerun("503") });
   assert.deepEqual(perRecord.byRecord?.["AS-2a"], { outcome: "pass" });
+});
+
+test("synthetic case outcomes distinguish missing controls and fixtures from a case bug and a 503", async () => {
+  const missing = await runCase(
+    legacyCase(async ({ adapter }) => {
+      await adapter.ownerToken();
+      assert.fail("the control is absent");
+    }),
+    legacyContext()
+  );
+  assert.deepEqual([missing.outcome, missing.reason?.code], ["not-run", "control:ownerToken"]);
+
+  const unsupported = await runCase(
+    legacyCase(async ({ adapter }) => {
+      await adapter.ownerToken();
+      assert.fail("the fixture reports no control");
+    }),
+    legacyContext({ ownerToken: () => Promise.reject(new DOMException("fixture-only", "NotSupportedError")) })
+  );
+  assert.deepEqual([unsupported.outcome, unsupported.reason?.code], ["not-run", "control:ownerToken"]);
+
+  const fixture = await runFamilyAssertions(familyCase(() => Promise.reject(stop.fixture("synthetic", "no fixture"))), adapter);
+  assert.ok(fixture[0]?.outcome === "not-run");
+  assert.equal(fixture[0].reason.code, "fixture:synthetic");
+
+  const bug = await runCase(
+    legacyCase(() => Promise.reject(new TypeError("ownerToken is not a function"))),
+    legacyContext()
+  );
+  assert.deepEqual([bug.outcome, bug.reason?.code], ["error", "suite-error"]);
+
+  const timeout = await runCase(
+    legacyCase(() => Promise.reject(new ProductAnswer("ownerToken", { status: 503 }))),
+    legacyContext()
+  );
+  assert.deepEqual([timeout.outcome, timeout.reason?.code], ["inconclusive", "rerun"]);
+  assert.equal(timeout.evidence?.[0]?.response.status, 503);
 });
 
 test("a stop thrown inside an arrangement hook is not rewrapped as a failed precondition", async () => {

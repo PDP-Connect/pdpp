@@ -13,7 +13,7 @@ import { parseReasonCode, reason } from "../report/verdict.ts";
 import type { SentParameters } from "./product-answer.ts";
 import { isProductAnswerNonDecision, ProductAnswer, validProductMember } from "./product-answer.ts";
 import type { StopOutcome } from "./stop.ts";
-import { CaseStop, stop } from "./stop.ts";
+import { CaseStop, decisionInput, stop, unresolvedDecision } from "./stop.ts";
 
 export type { StopOutcome } from "./stop.ts";
 export { CaseStop, established, needed, stop } from "./stop.ts";
@@ -73,9 +73,9 @@ export async function adapterStep(
 }
 
 /**
- * What a thrown stop or product answer reaches, or undefined for any other error. A product answer that decides
- * nothing (no response, 408, 429 or 5xx) is Inconclusive. Any other answer, including a redirect, is a product
- * answer. With no acceptance duty registered the suite cannot say the product was wrong to refuse.
+ * What a thrown stop or product answer reaches, or undefined for any other error. An undecided answer is a rerun
+ * only on transient evidence; otherwise name the input the observation lacks. With no acceptance duty registered
+ * the suite cannot say the product was wrong to refuse.
  */
 export function stopOutcomeOf(error: CaseStop | ProductAnswer): StopOutcome;
 export function stopOutcomeOf(error: unknown): StopOutcome | undefined;
@@ -92,11 +92,15 @@ export function stopOutcomeOf(error: unknown): StopOutcome | undefined {
     return stop.suiteError("The adapter member key is malformed.").outcome;
   }
   if (isProductAnswerNonDecision(error.status)) {
-    return {
-      outcome: "inconclusive",
-      reason: reason.rerun(`${error.message}, which decides nothing; run the case again.`),
-      evidence: [{ source: error.member, observation: error.message }],
-    };
+    return unresolvedDecision(
+      { status: error.status },
+      reason.input(
+        decisionInput(error.member, error.status),
+        `A deciding response to ${error.member} is required; HTTP ${error.status} did not provide one.`
+      ),
+      `${error.message}, which decides nothing; run the case again.`,
+      [{ source: error.member, observation: error.message }]
+    );
   }
   return {
     outcome: "not-run",

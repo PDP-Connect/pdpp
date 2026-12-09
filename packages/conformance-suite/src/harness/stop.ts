@@ -6,7 +6,7 @@
 
 import type { AssertionEvidence, AssertionOutcome, BlockingViolation, Evidence } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
-import { parseReasonCode, reason } from "../report/verdict.ts";
+import { INPUT, parseReasonCode, reason } from "../report/verdict.ts";
 
 /** The outcomes a case reaches when it stops. */
 export type StopOutcome = Extract<AssertionOutcome, { outcome: "not-run" | "inconclusive" | "error" }>;
@@ -27,15 +27,52 @@ export class CaseStop extends Error {
   }
 }
 
+/** A missing prerequisite is never an Error or a rerun. The caller supplies its stable suite-owned key. */
+export function missingPrerequisite(need: Reason<NeedCode>) {
+  return { outcome: "not-run" as const, reason: need };
+}
+
+/** The named observation or capability a non-decision did not establish. */
+export function decisionInput(operation: string, status: number): string {
+  if (status === 501) {
+    return INPUT.capability(operation);
+  }
+  return status === 505 ? "supported-http-version" : `decision:${operation}`;
+}
+
+/** Receipts, not reason-text guesses, decide when another attempt could settle the same question. */
+export function unresolvedDecision(
+  receipt: { readonly status?: number; readonly code?: string },
+  need: Reason<NeedCode>,
+  retry: string,
+  evidence?: readonly AssertionEvidence[]
+): StopOutcome {
+  const observed = evidence === undefined ? {} : { evidence };
+  const { status, code } = receipt;
+  if (
+    status === 0 ||
+    status === 408 ||
+    status === 429 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    code === "temporarily_unavailable" ||
+    code === "server_error"
+  ) {
+    return { outcome: "inconclusive", reason: reason.rerun(retry), ...observed };
+  }
+  return { ...missingPrerequisite(need), ...observed };
+}
+
 /** The one way to build a stop. `throw stop.control("owner-review.approve", "...")`. */
 export const stop = {
   control: (op: string, text: string, cause?: unknown) =>
-    new CaseStop({ outcome: "not-run", reason: reason.control(op, text) }, cause === undefined ? undefined : { cause }),
+    new CaseStop(missingPrerequisite(reason.control(op, text)), cause === undefined ? undefined : { cause }),
   input: (name: string, text: string, cause?: unknown) =>
-    new CaseStop({ outcome: "not-run", reason: reason.input(name, text) }, cause === undefined ? undefined : { cause }),
+    new CaseStop(missingPrerequisite(reason.input(name, text)), cause === undefined ? undefined : { cause }),
   fixture: (name: string, text: string, cause?: unknown) =>
     new CaseStop(
-      { outcome: "not-run", reason: reason.fixture(name, text) },
+      missingPrerequisite(reason.fixture(name, text)),
       cause === undefined ? undefined : { cause }
     ),
   rerun: (text: string, evidence?: readonly AssertionEvidence[], cause?: unknown) =>
@@ -75,7 +112,7 @@ export const stop = {
 /** A value the case needs. Absent means the adapter has not bound the operation, or the run lacks the input. */
 export function needed<T>(value: T | null | undefined, need: Reason<NeedCode>): T {
   if (value === null || value === undefined) {
-    throw new CaseStop({ outcome: "not-run", reason: need });
+    throw new CaseStop(missingPrerequisite(need));
   }
   return value;
 }
@@ -86,7 +123,7 @@ export function needed<T>(value: T | null | undefined, need: Reason<NeedCode>): 
  */
 export function established<T>(value: T | null | undefined | false, need: Reason<NeedCode>): T {
   if (value === null || value === undefined || value === false) {
-    throw new CaseStop({ outcome: "not-run", reason: need });
+    throw new CaseStop(missingPrerequisite(need));
   }
   return value;
 }
