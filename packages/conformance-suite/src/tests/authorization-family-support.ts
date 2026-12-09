@@ -20,6 +20,7 @@ import {
 } from "../harness/selection-fixture.ts";
 import type { AssertionEvidence, AssertionOutcome, NotVerifiedCause } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
+import { classifyPublicRefusalAnswer, type PublicRefusalAnswer } from "./public-refusal-answer.ts";
 import { PURPOSE_CODE } from "./selection-request-shape.ts";
 
 export const plain = { name: FIXTURE.stream, fields: [FIXTURE.minimum] };
@@ -445,13 +446,15 @@ export interface RefusalDecisions {
   readonly probesRefused: readonly boolean[];
   /** A missing decision when every observed answer otherwise refused the request as public invalidity. */
   readonly probesUnanswered: readonly (boolean | string | undefined)[];
+  /** Terminal or pending evidence, by invalid request and entry. Does not open or finish a review. */
+  readonly publicAnswers?: readonly (readonly PublicRefusalAnswer[])[];
 }
 
 function unobservedEntry(evidence: Early, entry: EntryPoint) {
   return evidence.hop === "unanswered" ? `${entry.name}: ${evidence.said}` : undefined;
 }
 
-/** A valid PAR receipt is itself evidence for PAR validation; the direct path must show what follows a redirect. */
+/** A PAR receipt is an accepted opening for valid controls, but not a terminal answer to an invalid probe. */
 async function publicDecision(family: AuthorizationFamily, sent: Sent): Promise<Early> {
   if (sent.entry.viaPar && (await hopOf(sent.response, family.client, sent.state)) === "accepted") {
     return { hop: "review", responses: [sent.response], said: "accepted pushed authorization request" };
@@ -459,27 +462,65 @@ async function publicDecision(family: AuthorizationFamily, sent: Sent): Promise<
   return earlyOf(family, sent);
 }
 
+async function observedPublicResponse(response: Response): Promise<PublicRefusalAnswer> {
+  const pending = { kind: "pending", detail: `HTTP ${response.status} did not establish a terminal answer` } as const;
+  if (nonDecision(response) || response.status < 400 || response.status >= 500) {
+    return pending;
+  }
+  if (await publicRefusal(response.clone()).catch(() => false)) {
+    return { kind: "terminal-error", code: "invalid_authorization_details" };
+  }
+  const result = record(await response.clone().json().catch(() => undefined));
+  const code = result.error;
+  return typeof code === "string" && code !== "invalid_authorization_details" && /^[a-z_]+$/.test(code)
+    ? { kind: "terminal-error", code }
+    : pending;
+}
+
+async function observedPublicAnswer(family: AuthorizationFamily, sent: Sent, evidence: Early): Promise<PublicRefusalAnswer> {
+  switch (evidence.hop) {
+    case "issued":
+      return { kind: "issued", artifact: "authorization code" };
+    case "review":
+    case "unanswered":
+      return { kind: "pending", detail: `${sent.entry.name}: ${evidence.said}; no terminal answer was observed` };
+    case "refused":
+    case "other": {
+      const response = evidence.responses.at(-1);
+      if (!response) return { kind: "pending", detail: evidence.said };
+      const location = response.headers.get("location");
+      const callback = new URL(family.client.redirectUri);
+      const url = location === null ? null : URL.parse(location, callback);
+      if (response.status === 302 && url?.origin === callback.origin && url.pathname === callback.pathname) {
+        const params = url.searchParams;
+        const code = params.get("error");
+        if (params.getAll("state").length === 1 && params.get("state") === sent.state &&
+            params.getAll("error").length === 1 && !params.has("code") && code && /^[a-z_]+$/.test(code)) {
+          return { kind: "terminal-error", code };
+        }
+      }
+      return observedPublicResponse(response);
+    }
+  }
+}
+
 export async function decideRefusals(
   controls: readonly Response[],
   probes: readonly (readonly Response[])[]
 ): Promise<RefusalDecisions> {
+  const publicAnswers = await Promise.all(probes.map((responses) => Promise.all(responses.map(observedPublicResponse))));
+  return { controlsAccepted: await Promise.all(controls.map(accepted)), ...summarizePublicAnswers(publicAnswers), publicAnswers };
+}
+
+function summarizePublicAnswers(publicAnswers: readonly (readonly PublicRefusalAnswer[])[]) {
+  const rows = publicAnswers.map((row) => row.map(classifyPublicRefusalAnswer));
   return {
-    controlsAccepted: await Promise.all(controls.map(accepted)),
-    probesAccepted: await Promise.all(
-      probes.map(async (responses) => (await Promise.all(responses.map((r) => accepted(r.clone())))).some(Boolean))
-    ),
-    probesRefused: await Promise.all(
-      probes.map(async (responses) =>
-        (await Promise.all(responses.map((r) => publicRefusal(r.clone())))).every(Boolean)
-      )
-    ),
-    probesUnanswered: await Promise.all(
-      probes.map(async (responses) => {
-        const answers = responses.map((response) => response.clone());
-        const decided = answers.filter((answer) => !nonDecision(answer));
-        return decided.length < answers.length && (await Promise.all(decided.map(publicRefusal))).every(Boolean);
-      })
-    ),
+    probesAccepted: rows.map((row) => row.some(({ kind }) => kind === "accepted")),
+    probesRefused: rows.map((row) => row.length > 0 && row.every(({ kind }) => kind === "refused")),
+    probesUnanswered: rows.map((row) => row.some(({ kind }) => kind === "accepted" || kind === "wrong-refusal")
+      ? undefined
+      : row.flatMap((decision) => decision.kind === "unanswered" ? [decision.detail] : []).join("; ") ||
+        (row.length === 0 ? "no entry point supplied a terminal answer" : undefined)),
   };
 }
 
@@ -493,26 +534,22 @@ export async function decideSentRefusals(
     probes.map((row) => Promise.all(row.map((sent) => publicDecision(family, sent))))
   );
   const wasAccepted = ({ hop }: Early) => hop === "review" || hop === "issued";
-  const refused = ({ hop }: Early) => hop === "refused";
+  const publicAnswers = await Promise.all(probeDecisions.map((row, index) =>
+    Promise.all(row.map((evidence, column) => {
+      const sent = probes[index]?.[column];
+      return sent
+        ? observedPublicAnswer(family, sent, evidence)
+        : { kind: "pending", detail: "no request matched the observation" } as const;
+    }))
+  ));
   const decisions: RefusalDecisions = {
     controlsAccepted: controlDecisions.map(wasAccepted),
     controlsUnanswered: controlDecisions.map((decision, index) => {
       const sent = controls[index];
       return sent && unobservedEntry(decision, sent.entry);
     }),
-    probesAccepted: probeDecisions.map((row) => row.some(wasAccepted)),
-    probesRefused: probeDecisions.map((row) => row.length > 0 && row.every(refused)),
-    probesUnanswered: probeDecisions.map((row, index) =>
-      row.some(({ hop }) => hop !== "unanswered" && hop !== "refused")
-        ? undefined
-        : row
-            .flatMap((decision, column) => {
-              const sent = probes[index]?.[column];
-              const gap = sent && unobservedEntry(decision, sent.entry);
-              return gap ? [gap] : [];
-            })
-            .join("; ") || undefined
-    ),
+    ...summarizePublicAnswers(publicAnswers),
+    publicAnswers,
   };
   return {
     decisions,
@@ -535,13 +572,24 @@ export function refusalOutcome(
   source: string,
   acceptance = false
 ): AssertionOutcome {
-  const acceptedProbes = indexes.filter((index) => decisions.probesAccepted[index]);
+  const { publicAnswers } = decisions;
+  const probes = publicAnswers ? summarizePublicAnswers(publicAnswers) : decisions;
+  const detailsFor = (selected: readonly number[], kind: "accepted" | "wrong-refusal") =>
+    selected.flatMap((index) =>
+      (publicAnswers?.[index] ?? []).map(classifyPublicRefusalAnswer).flatMap((answer) =>
+        answer.kind === kind ? [`invalid request ${index + 1}: ${answer.detail}`] : []
+      )
+    ).join("; ");
+  const acceptedProbes = indexes.filter((index) => probes.probesAccepted[index]);
   if (acceptedProbes.length > 0) {
+    const detail = detailsFor(acceptedProbes, "accepted");
     return observed(
       source,
       false,
       "",
-      `The AS accepted invalid request ${numbered(acceptedProbes)} (of ${decisions.probesAccepted.length}) instead of refusing it.`
+      detail
+        ? `The AS accepted an invalid request: ${detail}.`
+        : `The AS accepted invalid request ${numbered(acceptedProbes)} (of ${probes.probesAccepted.length}) instead of refusing it.`
     );
   }
   const refusedControls = decisions.controlsAccepted.flatMap((ok, index) =>
@@ -570,28 +618,31 @@ export function refusalOutcome(
     };
   }
   const misclassified = indexes.filter(
-    (index) => !(decisions.probesRefused[index] || decisions.probesUnanswered[index])
+    (index) => !(probes.probesRefused[index] || probes.probesUnanswered[index])
   );
-  const undecided = indexes.filter((index) => decisions.probesUnanswered[index]);
+  const undecided = indexes.filter((index) => probes.probesUnanswered[index]);
   if (misclassified.length === 0 && undecided.length > 0) {
     const details = undecided.flatMap((index) => {
-      const detail = decisions.probesUnanswered[index];
+      const detail = probes.probesUnanswered[index];
       return typeof detail === "string" ? [detail] : [];
     });
     return {
       outcome: "not-verified",
       missingInput:
         details.length > 0
-          ? `The target's decision on invalid request ${numbered(undecided)} (of ${decisions.probesUnanswered.length}), including authenticated owner review or a terminal refusal: ${details.join("; ")}`
+          ? `The target's decision on invalid request ${numbered(undecided)} (of ${decisions.probesUnanswered.length}), including a terminal refusal or correlated issuance: ${details.join("; ")}`
           : `A decision from the AS on invalid request ${numbered(undecided)} (of ${decisions.probesUnanswered.length}): it answered with a rate limit, a timeout, a server error or no status, which neither accepts nor refuses the request`,
       cause: "target",
     };
   }
+  const wrongDetails = detailsFor(misclassified, "wrong-refusal");
   return observed(
     source,
     misclassified.length === 0,
     "The valid controls were accepted and the selected invalid requests were refused as invalid_authorization_details.",
-    `Invalid request ${numbered(misclassified)} (of ${decisions.probesRefused.length}) was not refused as invalid_authorization_details, though the valid controls were accepted.`
+    wrongDetails
+      ? `The valid controls were accepted, but ${wrongDetails}; expected invalid_authorization_details.`
+      : `Invalid request ${numbered(misclassified)} (of ${probes.probesRefused.length}) was not refused as invalid_authorization_details, though the valid controls were accepted.`
   );
 }
 
