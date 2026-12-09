@@ -26,12 +26,11 @@ import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, evidenceOf, isNonDecision, request } from "../harness/http.ts";
-import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import {
   arrange,
   fail,
   inconclusive,
-  notApplicable,
   notRun,
   pass,
   shareObservation,
@@ -40,7 +39,6 @@ import {
 } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
-import { requirementRecord } from "../requirements/records/index.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 import { reachedReview } from "./selection-validation.ts";
 
