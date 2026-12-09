@@ -119,6 +119,16 @@ export interface AuthorizationPrivacyStatusInventory {
   readonly source: string;
 }
 
+/** Captured client-visible status for this transaction, with optional evidence from the already-open owner review. */
+export interface AuthorizationPrivacyStatusCapture {
+  readonly samples: readonly unknown[];
+  /**
+   * A capture already made while this exact transaction awaited the owner's decision. An adapter reports it
+   * with the after-review read; the suite neither starts a new status request nor infers the phase from timestamps.
+   */
+  readonly whileReviewPending?: { readonly phase: "review-pending"; readonly samples: readonly unknown[] };
+}
+
 export type AuthorizationPrivacyStatusRead = {
   readonly entryPoint: "direct" | "pushed";
   readonly pending: Response;
@@ -175,12 +185,14 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
    * Observe the named channel for this exact client transaction and phase. Return an ordered JSON-compatible capture
    * including all client-visible output in that phase; retain the semantics of any terminal response or observed
    * absence. Match only independently established, owner-independent transaction correlation. Return null when no
-   * comparable capture is available. An empty array is not evidence that the channel was observed.
+   * comparable capture is available. An empty array is not evidence that the channel was observed. A raw array
+   * records only the named before/after phase, never the pending review. The optional capture in
+   * `AuthorizationPrivacyStatusCapture` records that separately, without any additional suite read.
    */
   readonly observePrivacyStatus?: (
     channel: string,
     read: AuthorizationPrivacyStatusRead
-  ) => Promise<readonly unknown[] | null>;
+  ) => Promise<AuthorizationPrivacyStatusCapture | readonly unknown[] | null>;
   /**
    * Follow an authorization entry through the adapter's isolated owner session. Return that transaction's
    * authenticated review, its terminal refusal response, or null if neither could be observed.

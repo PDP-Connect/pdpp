@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Detail } from "../harness/client-selection.ts";
 import type {
   AuthorizationFamily,
+  AuthorizationPrivacyStatusCapture,
   AuthorizationPrivacyStatusInventory,
   AuthorizationPrivacyStatusRead,
   AuthorizationReviewTerms,
@@ -81,7 +82,31 @@ async function capture(family: AuthorizationFamily, response: Response, normaliz
   return { headers, body, size, status: response.status, unprovenCorrelation };
 }
 
-type StatusSamples = ReadonlyMap<string, readonly unknown[]>;
+interface StatusSnapshot {
+  readonly samples: readonly unknown[];
+  readonly duringReview?: readonly unknown[];
+}
+
+type StatusSamples = ReadonlyMap<string, StatusSnapshot>;
+
+function isSampleList(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value) && value.length > 0;
+}
+
+function snapshotStatus(
+  capture: AuthorizationPrivacyStatusCapture | readonly unknown[] | null,
+  read: AuthorizationPrivacyStatusRead
+): StatusSnapshot | null {
+  if (!capture) return null;
+  const record = "samples" in capture ? capture : { samples: capture };
+  if (!isSampleList(record.samples)) return null;
+  const pending = "whileReviewPending" in record ? record.whileReviewPending : undefined;
+  const during = read.phase === "after-review" && pending?.phase === "review-pending" ? pending.samples : null;
+  // Retain an immutable snapshot if the adapter reuses a capture buffer.
+  const result = structuredClone({ samples: record.samples, ...(isSampleList(during) && { duringReview: during }) });
+  JSON.stringify(result);
+  return result;
+}
 
 async function observeStatus(
   family: AuthorizationFamily,
@@ -103,13 +128,8 @@ async function observeStatus(
             ? { ...read, pending, receipt, decision: read.decision.clone() }
             : { ...read, pending, receipt }
         );
-        if (!(sample && Array.isArray(sample) && sample.length > 0)) {
-          return null;
-        }
-        // Keep a snapshot even if the adapter reuses its capture buffer for a later transaction.
-        const snapshot = structuredClone<readonly unknown[]>(sample);
-        JSON.stringify(snapshot);
-        return [name, snapshot] as const;
+        const snapshot = snapshotStatus(sample, read);
+        return snapshot ? ([name, snapshot] as const) : null;
       } catch {
         // Missing a channel must not erase observations of the remaining channels.
         return null;
@@ -204,49 +224,73 @@ type MatchedStatusTrials = readonly [
   variant: Awaited<ReturnType<typeof comparison>>,
 ];
 
-function statusContainsDiagnostic(samples: readonly unknown[] | undefined, explanation: string | undefined): boolean {
-  return (
-    samples !== undefined &&
-    explanation !== undefined &&
-    explanation.length > 0 &&
-    JSON.stringify(samples).includes(JSON.stringify(explanation).slice(1, -1))
+/** A diagnostic is client-visible text, not a matching object key or an untyped structural difference. */
+function statusContainsDiagnostic(samples: readonly unknown[] | undefined, diagnostic: string): boolean {
+  const remaining = [...(samples ?? [])];
+  while (remaining.length) {
+    const next = remaining.pop();
+    if (typeof next === "string" && next.includes(diagnostic)) return true;
+    if (next && typeof next === "object") {
+      for (const value of Object.values(next)) remaining.push(value);
+    }
+  }
+  return false;
+}
+
+type StatusTrial = MatchedStatusTrials[number];
+
+function diagnosticWithheldByPublicExchange(trial: StatusTrial, diagnostic: string): boolean {
+  if (reliedOnAdapterCorrelation(trial)) return false;
+  const encoded = new URLSearchParams({ value: diagnostic }).toString().slice("value=".length);
+  const shapes = [diagnostic, JSON.stringify(diagnostic).slice(1, -1), encodeURIComponent(diagnostic), encoded];
+  return [...Object.values(trial.pre), trial.terminal].every(
+    (exchange) =>
+      exchange === undefined ||
+      shapes.every((shape) => !statusContainsDiagnostic([exchange.body, exchange.headers], shape))
   );
 }
 
-/**
- * What one channel showed across the matched trials. Only a released owner diagnostic is decisive: other differences
- * may be owner-independent per-attempt values that Core 1236 lets differ, which the suite cannot yet separate.
- */
-function checkStatusChannel(
-  name: string,
-  trials: readonly MatchedStatusTrials[]
-): "leaked" | "different" | "missing" | "equivalent" {
-  let missing = false;
-  let different = false;
-  for (const [decline, variant] of trials) {
-    for (const phase of ["statusBefore", "statusAfter"] as const) {
-      const control = decline[phase]?.get(name);
-      const observedVariant = variant[phase]?.get(name);
-      if (
-        statusContainsDiagnostic(control, variant.ownerExplanation) ||
-        statusContainsDiagnostic(observedVariant, variant.ownerExplanation)
-      ) {
-        return "leaked";
-      }
-      different ||=
-        control !== undefined && observedVariant !== undefined && !isDeepStrictEqual(control, observedVariant);
-      missing ||= control === undefined || observedVariant === undefined;
-    }
-  }
-  if (different) {
-    return "different";
-  }
-  return missing ? "missing" : "equivalent";
+function samplesFor(trial: StatusTrial, name: string) {
+  return {
+    before: trial.statusBefore?.get(name)?.samples,
+    during: trial.statusAfter?.get(name)?.duringReview,
+    after: trial.statusAfter?.get(name)?.samples,
+  };
 }
 
-/** Why matched status samples never pass AS-57b on their own (Core 1228, 1230, 1236, 2573). */
-const STATUS_SAMPLING_GAP =
-  "Transaction-status observations taken while the owner review is open, compared on owner-dependent values only: the suite samples each channel before review starts and after it ends (Core 1228, 1230, 2573) and cannot yet tell owner-independent per-attempt values, which Core 1236 lets differ, from owner state";
+/** Only the observed release of known owner-only text is decisive; raw differences can be per-attempt values. */
+function checkStatusChannel(name: string, trials: readonly MatchedStatusTrials[]) {
+  let missingEndpoints = false;
+  let missingPending = trials.length === 0;
+  let different = false;
+  for (const [decline, variant] of trials) {
+    const control = samplesFor(decline, name);
+    const changed = samplesFor(variant, name);
+    const diagnostic = variant.ownerExplanation?.trim();
+    const withheld =
+      diagnostic &&
+      diagnosticWithheldByPublicExchange(decline, diagnostic) &&
+      diagnosticWithheldByPublicExchange(variant, diagnostic);
+    if (
+      diagnostic &&
+      withheld &&
+      [...Object.values(control), ...Object.values(changed)].some((samples) =>
+        statusContainsDiagnostic(samples, diagnostic)
+      )
+    ) {
+      return { leaked: true, missingEndpoints, missingPending, different };
+    }
+    const bracketed = control.before && changed.before && control.after && changed.after;
+    missingEndpoints ||= !bracketed;
+    missingPending ||= Boolean(bracketed && !(control.during && changed.during));
+    different ||= (["before", "during", "after"] as const).some((phase) => {
+      const a = control[phase];
+      const b = changed[phase];
+      return a !== undefined && b !== undefined && !isDeepStrictEqual(a, b);
+    });
+  }
+  return { leaked: false, missingEndpoints, missingPending, different };
+}
 
 function statusChannelVerdict(
   inventory: AuthorizationPrivacyStatusInventory | undefined,
@@ -260,31 +304,51 @@ function statusChannelVerdict(
       cause: "target",
     };
   }
+  if (names.length === 0) {
+    return observed(
+      "Client transaction-status observation and independent channel inventory",
+      true,
+      "The independent inventory lists no additional channels.",
+      ""
+    );
+  }
   const missing: (typeof inventory.channels)[number][] = [];
+  const pending: string[] = [];
+  const differences: string[] = [];
   for (const channel of inventory.channels) {
-    const result = checkStatusChannel(channel.name, trials);
-    if (result === "leaked") {
+    const { leaked, missingEndpoints, missingPending, different } = checkStatusChannel(channel.name, trials);
+    if (leaked) {
       const failure = `Transaction-status channel "${channel.name}" released the owner's unapproved diagnostic.`;
       return observed("Client transaction-status observation", false, "", failure);
     }
-    if (result === "missing") {
-      missing.push(channel);
-    }
+    if (missingEndpoints) missing.push(channel);
+    if (missingPending) pending.push(`"${channel.name}"`);
+    if (different) differences.push(`"${channel.name}"`);
   }
-  if (missing.length) {
-    return {
-      outcome: "not-verified",
-      missingInput: `Comparable transaction-status observations before and after review for ${missing
+  const gaps = [
+    missing.length &&
+      `Comparable transaction-status observations before and after review for ${missing
         .map(({ name, missingObservationOwner }) => `"${name}" (${missingObservationOwner})`)
         .join(", ")}`,
-      cause: missing.some(({ missingObservationOwner }) => missingObservationOwner === "target") ? "target" : "suite",
+    pending.length && `Transaction-status observations while the owner review was pending for ${pending.join(", ")}`,
+    differences.length &&
+      `Evidence that different transaction-status samples were owner-dependent for ${differences.join(", ")}`,
+  ].filter(Boolean);
+  if (gaps.length) {
+    return {
+      outcome: "not-verified",
+      missingInput: gaps.join("; "),
+      cause: pending.length || differences.length || missing.every(({ missingObservationOwner }) => missingObservationOwner === "suite")
+        ? "suite"
+        : "target",
     };
   }
-  if (names.length === 0) {
-    const none = "The independent inventory lists no additional channels.";
-    return observed("Client transaction-status observation and independent channel inventory", true, none, "");
-  }
-  return { outcome: "not-verified", missingInput: STATUS_SAMPLING_GAP, cause: "suite" };
+  return observed(
+    "Client transaction-status observation and independent channel inventory",
+    true,
+    `Equivalent observations before, during and after review on every inventoried channel: ${names.join(", ")}.`,
+    ""
+  );
 }
 
 function withStatusChannelVerdict(exchanges: AssertionOutcome, status: AssertionOutcome): AssertionOutcome {
