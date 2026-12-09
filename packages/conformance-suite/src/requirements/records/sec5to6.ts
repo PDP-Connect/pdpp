@@ -445,7 +445,12 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "authorization-server",
     text: "The AS MUST NOT define a view that includes fields absent from the retained SourceDeclaration schema for the relevant stream.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 914,
+      condition: "that the authorization server may define for a stream",
+      capability: "authorization-server-views",
+    },
   },
   {
     coreLine: 920,

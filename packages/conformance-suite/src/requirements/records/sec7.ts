@@ -280,11 +280,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The AS MUST NOT change the set when it refreshes a token or returns a later authorization result.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1405,
-      condition: "when it refreshes a token or returns a later authorization result",
-    },
+    trigger: { kind: "unconditional" },
   },
   {
     id: "7.2-5",
@@ -1248,7 +1244,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Multiple handles authorize fan-in only when explicitly listed.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1398,
+      condition: "Multiple handles authorize fan-in only when explicitly listed.",
+    },
   },
   {
     id: "7-1399-4",
@@ -1398,7 +1398,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "Present only when `instance_ids` has exactly one handle.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1403,
+      condition: "Present only when `instance_ids` has exactly one handle.",
+    },
   },
   {
     id: "7-1403-6",

@@ -288,9 +288,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "An action response containing existing PDPP-governed records or facts derived from them MUST satisfy the applicable data grant.",
     trigger: {
       kind: "core-condition",
-      coreLine: 1975,
-      condition:
-        "Provider-defined permissions continue to govern actions such as posting, sending, editing, and deleting",
+      coreLine: 1981,
+      condition: "An action response containing existing PDPP-governed records or facts derived from them",
     },
   },
   {
@@ -356,9 +355,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "The server MUST resolve a predictable disclosure failure before performing the side effect.",
     trigger: {
       kind: "core-condition",
-      coreLine: 1975,
-      condition:
-        "Provider-defined permissions continue to govern actions such as posting, sending, editing, and deleting",
+      coreLine: 1985,
+      condition: "predictable disclosure failure before performing the side effect",
     },
   },
   {
@@ -368,12 +366,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "An unexpected post-action failure MUST NOT cause broader disclosure; the provider's action protocol governs retry and recovery.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1975,
-      condition:
-        "Provider-defined permissions continue to govern actions such as posting, sending, editing, and deleting",
-    },
+    trigger: { kind: "core-condition", coreLine: 1985, condition: "An unexpected post-action failure" },
   },
   {
     id: "8.3-1",
@@ -474,7 +467,12 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "Omitted when the token has no expiration.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2000,
+      condition: "when the token has no expiration",
+      capability: "non-expiring-tokens",
+    },
   },
   {
     id: "8.L2001a",
@@ -958,7 +956,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "A resource server that serves several sources publishes one metadata document per resource identifier rather than one document listing them.",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2038, condition: "A resource server that serves several sources" },
   },
   {
     id: "8.5-3",
@@ -2437,7 +2435,11 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "It is REQUIRED when the query context covers more than one instance of the stream.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2336,
+      condition: "It is REQUIRED when the query context covers more than one instance of the stream.",
+    },
   },
   {
     id: "8.13-5",
@@ -2456,7 +2458,11 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "The requirement depends only on the query context, not on whether two instances hold the key.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2336,
+      condition: "It is REQUIRED when the query context covers more than one instance of the stream",
+    },
   },
   {
     id: "8.13-3",
@@ -2465,7 +2471,11 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "The resource server MUST reject a missing required `instance_id` with 400 `invalid_request` before it looks up the record.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2336,
+      condition: "It is REQUIRED when the query context covers more than one instance of the stream.",
+    },
   },
   {
     id: "8.13-6",
@@ -3212,7 +3222,12 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "It MUST NOT change that selection merely because a later document or another HTTP contract becomes available.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2482,
+      condition: "merely because a later document or another HTTP contract becomes available",
+      capability: "multiple-http-contracts",
+    },
   },
   {
     id: "8.L2482c",
@@ -3340,7 +3355,12 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "An RS MUST reject use under another contract with HTTP 400 and error code `invalid_cursor`.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2492,
+      condition: "use under another contract",
+      capability: "multiple-http-contracts",
+    },
   },
   {
     id: "8.17-19",
