@@ -15,6 +15,7 @@ import {
   rewriteGrants,
   runWithWireEdit,
   unchanged,
+  wallClockLifecycleTarget,
 } from "./fixtures/lifecycle-target.ts";
 
 const scenario = (suffix: string) => {
@@ -23,13 +24,40 @@ const scenario = (suffix: string) => {
   return found;
 };
 const WRITE = "pending-lifecycle-write-rechecks-ordered-authority";
+const REOPEN = "acknowledged-instruction-survives-disposable-service-reopen";
 
 it("passes the ordinary run of every ordering case", async () => {
   for (const testCase of LIFECYCLE_ORDERING_CASES) {
+    const target = lifecycleTarget();
+    const fixture = testCase.caseId.endsWith(`/${REOPEN}`) ? wallClockLifecycleTarget(target, Date.now()) : target;
     // biome-ignore lint/performance/noAwaitInLoops: Each run opens and closes its own test service.
-    const result = await runWithWireEdit(testCase, lifecycleTarget(), unchanged);
+    const result = await runWithWireEdit(testCase, fixture, unchanged);
     assert.equal(result.outcome, "pass", `${testCase.caseId}: ${result.detail ?? ""}`);
   }
+});
+
+// The real-clock unit fixture rejects any attempt to move time.
+it("reopen compares the ended time with the original acknowledgement", async () => {
+  const result = await runWithWireEdit(
+    scenario(REOPEN),
+    wallClockLifecycleTarget(lifecycleTarget(), Date.now()),
+    async (_request, forward) => {
+      const real = await forward();
+      const body = (await real
+        .clone()
+        .json()
+        .catch(() => undefined)) as { grants?: unknown } | undefined;
+      if (!Array.isArray(body?.grants)) {
+        return real;
+      }
+      return rewriteGrants(real, (grant) => {
+        if (typeof grant.ended_at === "string") {
+          grant.ended_at = new Date(Date.parse(grant.ended_at) + 1000).toISOString();
+        }
+      });
+    }
+  );
+  expectFail(result);
 });
 
 for (const [label, reply] of [

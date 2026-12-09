@@ -8,11 +8,9 @@ import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { reason } from "../report/verdict.ts";
-import { HOUR, T0 } from "./held-data.ts";
 import { capabilityAbsent, entry, lifecycleCase, lifecycleControlGap, object, recorded } from "./lifecycle-case.ts";
 
 async function revokeForRestore(fixture: LifecycleFixture, grant: LifecycleGrantFixture): Promise<boolean> {
-  await fixture.advanceTo(T0 + 2 * HOUR);
   return (await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged;
 }
 

@@ -10,6 +10,7 @@ import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployme
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
+import { inRequestWindow } from "../src/tests/lifecycle-case.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
 import { LIFECYCLE_ELECTION_CASES } from "../src/tests/lifecycle-election.ts";
 import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure-evidence.ts";
@@ -21,6 +22,12 @@ import { LIFECYCLE_RETENTION_REPORT_CASES } from "../src/tests/lifecycle-retenti
 import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
+import {
+  lifecycleTarget,
+  rewriteGrants,
+  runWithWireEdit,
+  wallClockLifecycleTarget,
+} from "./fixtures/lifecycle-target.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyOutcome } from "./legacy-view.ts";
 
@@ -30,6 +37,12 @@ const RETENTION_STATEMENT = /statement of the complete grant scope/u;
 const ORDERING_STATEMENT = /statement of the transaction ordering/u;
 const POSITIVE_LIFETIME = /cache lifetime of 600000 ms/u;
 const CLOCK_ROLLBACK = "D1a-clock-rollback-keeps-original-cache-lifetime";
+const CONVEYED = "AS-39/D5-conveyed-delete-records-owner-choice-time";
+const NO_RECEIPT = "AS-39/D5-conveyed-delete-without-receipt-date";
+const NORMAL_REOPEN = "AS-44/acknowledged-instruction-survives-disposable-service-reopen";
+const MAIN_STORE_RESTORE = "AS-44/D1-main-store-restore-never-revives-erased-grant";
+const AUTHENTICATED_RECEIPT = "AS-43/D5-deletion-date-only-after-authenticated-receipt";
+const REAL_CLOCK_ROWS = new Set([CONVEYED, NO_RECEIPT, NORMAL_REOPEN, MAIN_STORE_RESTORE, AUTHENTICATED_RECEIPT]);
 
 const createTarget = (defect?: LifecycleDefect): TargetAdapter => ({
   baseUrl: "https://fixture.invalid",
@@ -70,15 +83,24 @@ for (const scenario of [
   ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
   ...LIFECYCLE_RECORDED_EVENT_CASES,
 ]) {
-  it(`${scenario.caseId} observes a passing fixture and catches the controlled lifecycle defect`, async () => {
+  it(`${scenario.caseId} observes a passing fixture and catches the controlled lifecycle defect`, async (t) => {
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
     assert.ok(proof, "missing targeted defect");
-    const normal = await runCase(scenario, makeContext(createTarget(), []));
+    const withRealClock = REAL_CLOCK_ROWS.has(scenario.caseId);
+    const now = Date.now();
+    if (withRealClock) {
+      t.mock.method(Date, "now", () => now);
+    }
+    const targetFor = (defect?: LifecycleDefect) => {
+      const target = createTarget(defect);
+      return withRealClock ? wallClockLifecycleTarget(target, now) : target;
+    };
+    const normal = await runCase(scenario, makeContext(targetFor(), []));
     // After a restore this fixture cannot establish currency and fails closed with 503 temporarily_unavailable and
     // Retry-After: the refusal Core requires (Core 1739, 1820, 1823, 1825), so D1a passes like the others.
     assert.equal(legacyOutcomeName(normal.outcome), "pass", legacyDetail(normal));
     assert.ok(normal.observation?.deployment?.failureDomains.length);
-    const defective = await runCase(scenario, makeContext(createTarget(proof[1]), []));
+    const defective = await runCase(scenario, makeContext(targetFor(proof[1]), []));
     const localExpiryIsIndependentOfRfcExp =
       scenario.caseId.endsWith("/first-single-use-token-has-bounded-expiry") && proof[1] === "omit-single-use-expiry";
     assert.equal(
@@ -87,6 +109,42 @@ for (const scenario of [
       legacyDetail(defective)
     );
     assert.doesNotMatch(legacyDetail(defective), CASE_THREW);
+  });
+}
+
+it("request windows tolerate whole-second wire precision but reject an invalid or out-of-window time", () => {
+  assert.ok(inRequestWindow("1970-01-01T00:00:05.000Z", 5123, 5888));
+  assert.ok(inRequestWindow("1970-01-01T00:00:06.000Z", 5123, 5888));
+  assert.equal(inRequestWindow("1970-01-01T00:00:06.001Z", 5123, 5888), false);
+  assert.equal(inRequestWindow("not a timestamp", 5123, 5888), false);
+});
+
+for (const id of [CONVEYED, NO_RECEIPT]) {
+  it(`${id} reports no verdict when a valid ending is outside the request window`, async (t) => {
+    const now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const scenario = LIFECYCLE_DURABILITY_CASES.find((item) => item.caseId === id);
+    assert.ok(scenario);
+    let observedWrite = false;
+    const result = await runWithWireEdit(
+      scenario,
+      wallClockLifecycleTarget(lifecycleTarget(), now),
+      async (request, forward) => {
+        const fields = new URLSearchParams(request.body);
+        if (fields.get("pdpp_disposition") !== "delete") {
+          return null;
+        }
+        observedWrite = true;
+        const expected = new Date((Math.floor(now / 1000) - 1) * 1000).toISOString();
+        assert.equal(fields.get("reported_at"), id === CONVEYED ? expected : null);
+        return rewriteGrants(await forward(), (grant) => {
+          grant.ended_at = new Date(now - 60_000).toISOString();
+        });
+      }
+    );
+    assert.ok(observedWrite);
+    assert.equal(result.outcome, "not-run");
+    assert.equal(result.reason?.code, "fixture:product-clock-window");
   });
 }
 

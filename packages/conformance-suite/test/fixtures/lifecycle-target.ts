@@ -6,6 +6,7 @@
 
 import assert from "node:assert/strict";
 import type { TargetAdapter } from "../../src/harness/adapter.ts";
+import { stop } from "../../src/harness/case-stop.ts";
 import type { LifecycleFixture } from "../../src/harness/lifecycle-deployment.ts";
 import type { ConformanceCase } from "../../src/harness/runner.ts";
 import { makeContext, runCase } from "../../src/harness/runner.ts";
@@ -47,6 +48,29 @@ export const lifecycleTarget = (
     teardown: () => Promise.resolve(),
   };
 };
+
+// Only the real-clock unit rows opt in. All other stand-in rows still get their fixture clock.
+export function wallClockLifecycleTarget(target: TargetAdapter, now: number): TargetAdapter {
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  return {
+    ...target,
+    lifecycleDeployment: {
+      ...deployment,
+      async open() {
+        const fixture = await deployment.open(now);
+        if (!fixture) {
+          return fixture;
+        }
+        return {
+          ...fixture,
+          advanceTo: () =>
+            Promise.reject(stop.control("lifecycleDeployment.open.advanceTo", "Fixture time is not movable.")),
+        };
+      },
+    },
+  };
+}
 
 export interface WireRequest {
   readonly body: string;

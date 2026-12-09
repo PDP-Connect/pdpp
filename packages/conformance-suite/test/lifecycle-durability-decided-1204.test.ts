@@ -16,6 +16,7 @@ import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts
 import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 import type { Patch } from "./fixtures/lifecycle-decided.ts";
 import { expectOutcomes, targetWith } from "./fixtures/lifecycle-decided.ts";
+import { wallClockLifecycleTarget } from "./fixtures/lifecycle-target.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const durability = (suffix: string) => LIFECYCLE_DURABILITY_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
@@ -38,36 +39,50 @@ const afterRestore =
     exchangeRefresh: (token) => (restored() ? Promise.resolve(refresh) : (fixture.exchangeRefresh?.(token) as never)),
     introspect: (token) => (restored() ? Promise.resolve(introspection) : (fixture.introspect?.(token) as never)),
   });
-const restoreRow = (refresh: Refresh, introspection: unknown, expected: string) =>
-  row(
+// The restore case places the product's ending in the real request window, so its rows run on a frozen wall clock.
+const frozenNow = (t: TestContext) => {
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  return now;
+};
+const restoreRow = (refresh: Refresh, introspection: unknown, expected: string, now: number) => {
+  const [label, scenario, target, outcome] = row(
     RESTORE,
     `${JSON.stringify(refresh)} ${JSON.stringify(introspection)}`,
     afterRestore(refresh, introspection),
     expected
   );
+  return [label, scenario, wallClockLifecycleTarget(target, now), outcome] as const;
+};
 
-it("restore safety is not verified when introspection is undecodable or the refresh is not a decided refusal", () =>
-  expectOutcomes([
+it("restore safety is not verified when introspection is undecodable or the refresh is not a decided refusal", (t) => {
+  const now = frozenNow(t);
+  return expectOutcomes([
     ...[undefined, null, "not json", {}, { error: "server_error" }].map((introspection) =>
-      restoreRow(refusedRefresh, introspection, "not-verified")
+      restoreRow(refusedRefresh, introspection, "not-verified", now)
     ),
     ...[{ status: 500 }, { status: 400 }, { status: 200 }, { status: 500, tokenResponseBody: {} }].map((refresh) =>
-      restoreRow(refresh, { active: false }, "not-verified")
+      restoreRow(refresh, { active: false }, "not-verified", now)
     ),
-  ]));
+  ]);
+});
 
-it("restore safety passes on a decided refusal and decoded inactive or unavailable introspection", () =>
-  expectOutcomes([
-    restoreRow(refusedRefresh, { active: false }, "pass"),
-    restoreRow(refusedRefresh, { error: "temporarily_unavailable" }, "pass"),
-  ]));
+it("restore safety passes on a decided refusal and decoded inactive or unavailable introspection", (t) => {
+  const now = frozenNow(t);
+  return expectOutcomes([
+    restoreRow(refusedRefresh, { active: false }, "pass", now),
+    restoreRow(refusedRefresh, { error: "temporarily_unavailable" }, "pass", now),
+  ]);
+});
 
-it("restore safety fails on a revived credential even when the other half is undecided", () =>
-  expectOutcomes([
-    restoreRow({ status: 500 }, { active: true }, "fail"),
-    restoreRow({ status: 200, accessToken: "a", refreshToken: "r" }, "not json", "fail"),
-    restoreRow({ status: 500, accessToken: "a" }, undefined, "fail"),
-  ]));
+it("restore safety fails on a revived credential even when the other half is undecided", (t) => {
+  const now = frozenNow(t);
+  return expectOutcomes([
+    restoreRow({ status: 500 }, { active: true }, "fail", now),
+    restoreRow({ status: 200, accessToken: "a", refreshToken: "r" }, "not json", "fail", now),
+    restoreRow({ status: 500, accessToken: "a" }, undefined, "fail", now),
+  ]);
+});
 
 // --- O7: unsupported release permission ---
 const RELEASE = "O7-unknown-release-permission-has-no-ordinary-fallback";
@@ -293,10 +308,11 @@ it("history loss fails on a served credential even when the other half is undeci
     lossRow(refusedRefresh, null, "fail", "forget-pending-delete"),
   ]));
 
-const lifecycleRecord = async (suffix: string, patch: Patch = () => ({})) => {
+const lifecycleRecord = async (suffix: string, patch: Patch = () => ({}), now?: number) => {
   const scenario = durability(suffix);
   assert.ok(scenario);
-  return await runCase(scenario, makeContext(targetWith(patch), []));
+  const target = targetWith(patch);
+  return await runCase(scenario, makeContext(now === undefined ? target : wallClockLifecycleTarget(target, now), []));
 };
 
 const fixtureRequest = (method: string, route: string) => ({
@@ -431,6 +447,7 @@ it("a later exchange failure keeps a previously observed lifecycle record failur
 });
 
 it("D5 instruction delivery and temporary history loss are reported independently", async (t) => {
+  const now = frozenNow(t);
   let fault = "instruction";
   editLifecycle(t, (response, body) => {
     const answer = body.grants?.[0];
@@ -446,10 +463,16 @@ it("D5 instruction delivery and temporary history loss are reported independentl
   });
   const reports = "D5-deletion-date-only-after-authenticated-receipt";
   const history = "D4-history-loss-pends-owner-action-and-fails-closed";
-  assert.equal(legacyOutcomeName(outcomeForRecord(await lifecycleRecord(reports), "D5-1")?.outcome), "fail");
+  assert.equal(
+    legacyOutcomeName(outcomeForRecord(await lifecycleRecord(reports, undefined, now), "D5-1")?.outcome),
+    "fail"
+  );
   assert.equal(legacyOutcomeName(outcomeForRecord(await lifecycleRecord(history), "7-1739-3")?.outcome), "pass");
   fault = "retry";
-  assert.equal(legacyOutcomeName(outcomeForRecord(await lifecycleRecord(reports), "D5-1")?.outcome), "pass");
+  assert.equal(
+    legacyOutcomeName(outcomeForRecord(await lifecycleRecord(reports, undefined, now), "D5-1")?.outcome),
+    "pass"
+  );
   assert.equal(legacyOutcomeName(outcomeForRecord(await lifecycleRecord(history), "7-1739-3")?.outcome), "fail");
 });
 

@@ -18,6 +18,7 @@ import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
 import {
   entry,
+  inRequestWindow,
   iso,
   lifecycleCase,
   lifecycleControlGap,
@@ -468,17 +469,27 @@ const restoreSafety = lifecycleCase(
       );
     }
     const snapshot = await fixture.captureMain();
-    const erasedAt = T0 + HOUR;
-    await fixture.advanceTo(erasedAt);
-    if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
+    const before = Date.now();
+    const owner = await fixture.ownerErase(grant.grantId, "now");
+    const after = Date.now();
+    if (!owner.acknowledged) {
       return notRun(reason.fixture("acknowledged-terminal-event", "No acknowledged terminal event before restore."));
     }
     const authoritative = entry(await query(grant), grant);
+    // The ending the product answered before the restore is the reference for every later answer.
+    const erasedAt = time(authoritative.ended_at);
     if (!matches(authoritative, "revoked", "erase", erasedAt)) {
       return fail("The acknowledged instruction was not returned by the authoritative endpoint.");
     }
+    if (!inRequestWindow(authoritative.ended_at, before, after)) {
+      return notRun(
+        reason.fixture(
+          "product-clock-window",
+          "The product's grant ending cannot be placed in the real request window."
+        )
+      );
+    }
     await fixture.restoreMain(snapshot);
-    await fixture.advanceTo(erasedAt + HOUR);
     const restored = await query(grant);
     const answer = entry(restored, grant);
     const preserved =
@@ -530,16 +541,28 @@ const reportsAfterRevocation = lifecycleCase(
     if (!grant) {
       return notRun(reason.fixture("public-client-grant", "No public client's grant."));
     }
-    const receiptAt = T0 + HOUR;
-    if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
+    const erasureSent = Date.now();
+    const erasure = await fixture.ownerErase(grant.grantId, "now");
+    const erasureAnswered = Date.now();
+    if (!erasure.acknowledged) {
       return notRun(reason.fixture("acknowledged-owner-erasure", "Owner erasure request could not be arranged."));
     }
-    await fixture.advanceTo(receiptAt);
     const queried = await query(grant);
     const erased = entry(queried, grant);
     const instructionId = object(erased.erasure).instruction_id;
+    // The ending the product answered first is the reference for the later report answers.
+    const endedAt = time(erased.ended_at);
+    if (Number.isFinite(endedAt) && !inRequestWindow(erased.ended_at, erasureSent, erasureAnswered)) {
+      return notRun(
+        reason.fixture(
+          "product-clock-window",
+          "The product's grant ending cannot be placed in the real request window."
+        ),
+        [queried.evidence]
+      );
+    }
     const delivered =
-      matches(erased, "revoked", "erase", T0) && typeof instructionId === "string"
+      matches(erased, "revoked", "erase", endedAt) && typeof instructionId === "string"
         ? pass([queried.evidence])
         : fail("A revoked public credential did not receive the instruction through a query.", [queried.evidence]);
     const byRecord = { "D5-1": delivered };
@@ -547,6 +570,12 @@ const reportsAfterRevocation = lifecycleCase(
       return { ...delivered, byRecord };
     }
     return await completeLifecycleVerdicts(byRecord, async () => {
+      // The receipt time the client reports: a whole second in the past, and not before the product's ending.
+      const receiptAt = Math.max(Math.ceil(endedAt / 1000) * 1000, (Math.floor(Date.now() / 1000) - 1) * 1000);
+      const ahead = receiptAt - Date.now();
+      if (ahead > 0) {
+        await new Promise((resolve) => setTimeout(resolve, ahead));
+      }
       const fields = { instruction_id: instructionId, reported_at: iso(receiptAt) };
       for (const report of ["received", "completed"]) {
         // biome-ignore lint/performance/noAwaitInLoops: these writes intentionally target one instruction.
@@ -558,7 +587,6 @@ const reportsAfterRevocation = lifecycleCase(
       if (shown?.stage !== "sent" || shown.receipt !== undefined || shown.deletionDate !== undefined) {
         return fail("Owner display showed a deletion date or reported receipt before receiving a valid report.");
       }
-      await fixture.advanceTo(receiptAt + HOUR);
       const recoveryResult = await recover(grant.clientId, [grant.grantId]);
       const recoveryToken = object(recoveryResult.body).access_token;
       if (typeof recoveryToken !== "string") {
@@ -570,13 +598,13 @@ const reportsAfterRevocation = lifecycleCase(
             entry(await query(grant, { ...fields, report: "received" }, recoveryToken), grant),
             "revoked",
             "erase",
-            T0
+            endedAt
           ) &&
           matches(
             entry(await query(grant, { ...fields, report: "completed" }, recoveryToken), grant),
             "revoked",
             "erase",
-            T0
+            endedAt
           )
         )
       ) {
@@ -890,25 +918,26 @@ const conveyDelete = (sendReceipt: boolean) =>
       if (!grant) {
         return notRun(reason.fixture("current-covering-credential", "No current covering token."));
       }
-      // Core 1714: a write needs current client authentication, and an expired token never authenticates one.
-      // The case holds no refresh token, so the write is sent while the access token is still unexpired.
-      const submitted = Math.min(T0 + DAY, grant.tokenExpiresAt - HOUR / 60);
-      const received = T0 + Math.floor((submitted - T0) / 2000) * 1000;
-      if (!(submitted > T0 && received > T0 && received <= submitted)) {
-        return notRun(
-          reason.fixture("current-covering-credential", "The covering token is not current long enough to write.")
-        );
+      // Core 1714: a write needs current client authentication. Send it at once with the token just issued.
+      const before = Date.now();
+      const received = (Math.floor(before / 1000) - 1) * 1000;
+      const written = await query(grant, {
+        pdpp_disposition: "delete",
+        ...(sendReceipt && { reported_at: iso(received) }),
+      });
+      const after = Date.now();
+      const response = entry(written, grant);
+      if (!matches(response, "revoked", "erase", time(response.ended_at))) {
+        return fail("A current covering token did not convey the erasure and revoke its grant.", [written.evidence]);
       }
-      await fixture.advanceTo(submitted);
-      const response = entry(
-        await query(grant, {
-          pdpp_disposition: "delete",
-          ...(sendReceipt && { reported_at: iso(received) }),
-        }),
-        grant
-      );
-      if (!matches(response, "revoked", "erase", submitted)) {
-        return fail("A current covering token did not convey the erasure and revoke its grant.");
+      if (!inRequestWindow(response.ended_at, before, after)) {
+        return notRun(
+          reason.fixture(
+            "product-clock-window",
+            "The product's grant ending cannot be placed in the real request window."
+          ),
+          [written.evidence]
+        );
       }
       const shown = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
         (row) => row.grantId === grant.grantId

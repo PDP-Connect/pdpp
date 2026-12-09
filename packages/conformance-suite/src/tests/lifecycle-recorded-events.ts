@@ -54,7 +54,6 @@ const orderedComputation = lifecycleCase(
       );
     }
     const snapshot = await fixture.captureMain();
-    await fixture.advanceTo(T0 + 1);
     if (!(await fixture.ownerEnd([revoked.grantId], { [revoked.grantId]: "keep" })).acknowledged) {
       return notRun(
         reason.fixture("acknowledged-pre-restore-revocation", "No acknowledged revocation before the restore.")

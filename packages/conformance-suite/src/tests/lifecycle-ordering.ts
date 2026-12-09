@@ -214,8 +214,6 @@ const survivesReopen = lifecycleCase(
     if (!(erased && unaffected && matches(entry(await query(unaffected), unaffected), "active", "permitted"))) {
       return notRun(reason.fixture("unaffected-pre-restart-control", "No unaffected positive control before restart."));
     }
-    const acceptedAt = T0 + HOUR;
-    await fixture.advanceTo(acceptedAt);
     const owner = await fixture.ownerErase(erased.grantId, "now");
     if (!(owner.acknowledged && owner.instruction)) {
       return notRun(
@@ -226,11 +224,10 @@ const survivesReopen = lifecycleCase(
       );
     }
     await fixture.restartFromDurableHistory();
-    await fixture.advanceTo(T0 + 3 * HOUR);
     const observed = entry(await query(erased), erased);
     const instruction = object(observed.erasure);
     if (
-      !matches(observed, "revoked", "erase", acceptedAt) ||
+      !matches(observed, "revoked", "erase", owner.instruction.acceptedAt) ||
       instruction.instruction_id !== owner.instruction.id ||
       time(instruction.accepted_at) !== owner.instruction.acceptedAt ||
       !matches(entry(await query(unaffected), unaffected), "active", "permitted")

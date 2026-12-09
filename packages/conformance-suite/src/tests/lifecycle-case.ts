@@ -24,6 +24,16 @@ export const object = (value: unknown): WireObject =>
 export const iso = (millis: number): string => new Date(millis).toISOString();
 export const time = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : Number.NaN);
 
+/** Check a product timestamp against a real request, allowing whole-second precision. */
+export function inRequestWindow(value: unknown, before: number, after: number): boolean {
+  const observed = time(value);
+  return (
+    Number.isFinite(observed) &&
+    observed >= Math.floor(before / 1000) * 1000 &&
+    observed <= Math.ceil(after / 1000) * 1000
+  );
+}
+
 export type LifecycleClient = (
   grant: LifecycleGrantFixture,
   fields?: Readonly<Record<string, string>>,
