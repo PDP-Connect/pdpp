@@ -109,6 +109,10 @@ function validDocument(documentUrl: string, redirectUri: string): string {
 
 const REDIRECT_URI = "http://127.0.0.1/conformance-url-hosted-callback";
 
+// Only codes that name the client. A generic `invalid_request` or `unauthorized_client` can come from any other
+// refusal (route, auth, policy), so it does not attribute the refusal to the identity mismatch.
+const IDENTITY_REFUSAL_CODES: ReadonlySet<string> = new Set(["invalid_client", "invalid_client_metadata"]);
+
 export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
   // ------------------------------------------------------- 6.1-2 / 6.1-4 ---
   {
@@ -218,13 +222,13 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         }
 
         // Valid JSON, well-formed redirect_uris, and it claims to be a
-        // DIFFERENT client. Every part of it is individually plausible — only
-        // the identity binding is wrong, which is the check that stops one host
-        // from speaking for another.
+        // DIFFERENT client. Every other field is identical to the control
+        // document (including client_name), so the refusal can only be about
+        // the identity binding, which is the check that stops one host from
+        // speaking for another.
         const impostor = JSON.stringify({
+          ...JSON.parse(document),
           client_id: "https://someone-else.example/client-metadata.json",
-          client_name: "PDPP conformance impostor document",
-          redirect_uris: [REDIRECT_URI],
         });
         await hosted.setBody(impostor);
         const outcome = await adapter.offerUrlHostedClientIdentity({
@@ -248,19 +252,28 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
             evidence
           );
         }
-        if (
+        // Core names no error code for a refused identity document (6.1-2, Core 1021-1023), so more than one 4xx
+        // code is legitimate. A pass still needs an attributable product decision: the exchange the product answered
+        // is captured, and the refusal carries an OAuth error code naming the request or client. A bare status
+        // (route failure, auth failure, adapter-only reply) is not an identity decision.
+        const identityRefusal =
           isHttps(hosted) &&
           !outcome.accepted &&
           outcome.documentFetched === true &&
           !outcome.policyDenied &&
+          outcome.request !== undefined &&
           outcome.status >= 400 &&
-          outcome.errorCode === "invalid_client"
-        ) {
+          outcome.status < 500 &&
+          typeof outcome.errorCode === "string" &&
+          IDENTITY_REFUSAL_CODES.has(outcome.errorCode);
+        if (identityRefusal) {
           return pass(evidence);
         }
-        return inconclusive(
-          "An HTTPS identity validation control and an observed refusal specifically for the mismatched client_id.",
-          evidence
+        return notRun(
+          reason.input(
+            "product-answer:identity-refusal",
+            "The mismatched client document was fetched and not accepted, but the answer carried no captured, attributable identity refusal (an HTTP exchange with an OAuth error code such as invalid_client or invalid_request)."
+          )
         );
       } finally {
         await hosted.close();

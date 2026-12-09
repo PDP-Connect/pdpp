@@ -399,10 +399,12 @@ function checkTemporalWording(
     return fail("The owner review explicitly misstated the temporal scope of the approved grant.");
   }
   if (lines.some((line) => !(expected.includes(line) || additionalWording.includes(line)))) {
+    // Core 5.R879 lets the AS use any phrasing. Wording the suite does not recognise is never a failure:
+    // only an exact known misstatement (above) fails; everything else needs a person to read it.
     return notRun(
       reason.input(
         "review:owner-temporal-explanation",
-        "Human review must judge the complete alternative temporal wording."
+        "The owner temporal wording needs a human judgement of the wording: Human review must judge the complete alternative temporal wording."
       )
     );
   }
@@ -750,7 +752,8 @@ export const SELECTION_RESOLUTION_CASES = [
             review.text,
             decisive(review.outcome),
             [DECLARATION.period.meaning, PERIOD_CONTENT, BOUNDED_PERIOD, CAN_LEAVE],
-            [STRICT_PERIOD, `Includes statements posted at or after ${SINCE} and through ${PERIOD_END}.`]
+            [STRICT_PERIOD, `Includes statements posted at or after ${SINCE} and through ${PERIOD_END}.`],
+            []
           );
     }
   ),
@@ -766,7 +769,8 @@ export const SELECTION_RESOLUTION_CASES = [
             review.text,
             decisive(review.outcome),
             [DECLARATION.period.meaning, PERIOD_CONTENT, OPEN_FUTURE, CAN_LEAVE],
-            [ROLLING_WINDOW, STRICT_PERIOD]
+            [ROLLING_WINDOW, STRICT_PERIOD],
+            []
           );
     }
   ),
@@ -827,7 +831,13 @@ export const SELECTION_RESOLUTION_CASES = [
       const { timeExplanation } = review.review.shown;
       const witness = decisive(review.submitted);
       return meaning === null
-        ? checkTemporalWording(timeExplanation, witness, ["The date the source records."], [ownerEntered])
+        ? checkTemporalWording(
+            timeExplanation,
+            witness,
+            ["The date the source records."],
+            [ownerEntered],
+            []
+          )
         : checkTemporalWording(timeExplanation, witness, [meaning], []);
     }
   ),

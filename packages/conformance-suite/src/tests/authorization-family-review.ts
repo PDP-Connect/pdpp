@@ -543,9 +543,12 @@ function heldFacet(rows: ReviewRows, check: (typeof HELD_WORDING)[number]): Revi
   if (selected.absent) {
     return "missing";
   }
-  return !selected.unresolved && wording.length > 0 && wording.every((statement) => check.affirmation.test(statement))
-    ? "affirmative"
-    : "review";
+  if (!selected.unresolved && wording.length > 0 && wording.every((statement) => check.affirmation.test(statement))) {
+    return "affirmative";
+  }
+  // Core 7 lets the AS word these facts freely, so unrecognised wording is never a failure or a missing fact:
+  // it goes to a person. Only a recognised contradiction or a structurally empty section is decided here.
+  return "review";
 }
 
 const RETENTION_BOUND =
@@ -619,12 +622,8 @@ function unlimitedRetentionWording(rows: ReviewRows) {
   const decline = classifyReviewWording({
     contradiction: sentences.some((line) => DECLINE_DENIED.test(line)),
     affirmative: complete && sentences.some((line) => DECLINE.test(line)),
-    missing:
-      absent ||
-      (!unresolved &&
-        announced &&
-        until &&
-        sentences.every((line) => NO_LIMIT.test(line) || UNTIL_DELETION.test(line))),
+    // Decline wording may sit in a row this slice does not hold, so not matching DECLINE is never "missing".
+    missing: absent,
   });
   return { stated, decline };
 }

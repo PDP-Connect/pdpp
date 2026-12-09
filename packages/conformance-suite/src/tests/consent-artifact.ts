@@ -794,9 +794,18 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         },
         { label: "unsupported language fallback", language: "FR", preferences: { uiLocales: "eo" } },
       ];
+      let ownerPrecedenceUnverified = false;
       for (const scenario of scenarios) {
         // biome-ignore lint/performance/noAwaitInLoops: owner language is target state which the adapter changes between renders.
         const review = await adapter.renderLocalizedConsent({ ...LOCALIZED_LABEL, ...scenario.preferences });
+        // Core 5 (Display language): the owner's own preference leads the list "when one exists". When the adapter
+        // says it cannot set one, the product's effective owner preference is unknown, so whatever label it
+        // rendered is not judged (any language may be a conforming answer). The isolated request-language and
+        // default scenarios are still judged; owner precedence is left unverified (not run).
+        if ("ownerLanguage" in scenario.preferences && review?.ownerLanguagePreference === "unsupported") {
+          ownerPrecedenceUnverified = true;
+          continue;
+        }
         // The rendered label is read from the adapter's own consent surface, which no request returns,
         // so these verdicts cite no request.
         if (!(review && matchesDisplayLabel(review.rendered, scenario.language))) {
@@ -804,6 +813,14 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
             `With ${scenario.label}, expected exactly the ${scenario.language} declaration label on final review.`
           );
         }
+      }
+      if (ownerPrecedenceUnverified) {
+        return notRun(
+          reason.control(
+            "renderLocalizedConsent",
+            "Owner language precedence was not verified: the adapter reported no owner preference, which the suite cannot confirm from the product."
+          )
+        );
       }
       return pass();
     },

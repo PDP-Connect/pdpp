@@ -148,6 +148,37 @@ describe("localized approval oracles use render and retained evidence independen
     });
   }
 
+  it("an adapter's own no-owner-preference claim never yields a pass; the request preference is still judged", async () => {
+    const conformanceCase = ALL_CASES.find(
+      ({ caseId }) => caseId === "AS-34/localized-consent-selects-owner-request-or-default-language"
+    );
+    assert.ok(conformanceCase);
+    const withoutPreference = (declare: boolean, language: keyof typeof DISPLAY_BY_LANGUAGE) => {
+      const adapter = new SelfTestAdapter() as TargetAdapter;
+      adapter.renderLocalizedConsent = (input) => {
+        const review = consentObservation(input);
+        return Promise.resolve(
+          input.ownerLanguage
+            ? {
+                ...review,
+                rendered: [DISPLAY_BY_LANGUAGE[language]],
+                ...(declare && { ownerLanguagePreference: "unsupported" as const }),
+              }
+            : review
+        );
+      };
+      return adapter;
+    };
+    // Request preference honoured, owner precedence unverifiable: not run, never an unqualified pass.
+    const honoured = await runCase(conformanceCase, makeContext(withoutPreference(true, "es"), []));
+    assert.equal(legacyOutcomeName(honoured.outcome), "not-verified", legacyDetail(honoured));
+    // The effective owner preference is unknown, so any label in that scenario (even French) is not a violation.
+    const otherLabel = await runCase(conformanceCase, makeContext(withoutPreference(true, "fr"), []));
+    assert.equal(legacyOutcomeName(otherLabel.outcome), "not-verified", legacyDetail(otherLabel));
+    const silent = await runCase(conformanceCase, makeContext(withoutPreference(false, "fr"), []));
+    assert.equal(legacyOutcomeName(silent.outcome), "fail", legacyDetail(silent));
+  });
+
   it("fails when a malformed locale is shortened to a supported language", async () => {
     const conformanceCase = ALL_CASES.find(
       ({ caseId }) => caseId === "AS-34/localized-consent-selects-owner-request-or-default-language"

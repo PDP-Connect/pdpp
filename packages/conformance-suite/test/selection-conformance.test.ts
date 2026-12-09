@@ -618,6 +618,29 @@ function instantExplanation(defect?: string): string {
 }
 
 function statementExplanation(bounded: boolean, defect?: string): string {
+  if (defect === "generic-english-wording") {
+    return "Statements dated from 1 April 2026 (the date the source records).";
+  }
+  if (defect === "reviewer-either-side-wording") {
+    return [
+      "The statement's posted day.",
+      "A matched statement can include entries dated on either side of the selected interval.",
+    ].join("\n");
+  }
+  if (defect === "reviewer-date-may-change-wording") {
+    return [
+      "The statement's posted day.",
+      "Includes statements posted since the start date, including new arrivals.",
+      "If a record's date changes, the client may lose access to it.",
+    ].join("\n");
+  }
+  if (defect === "paraphrased-english-wording") {
+    return [
+      "Each statement is matched by the day it was posted.",
+      "Statements you approve may also hold figures from other periods, beyond the dates chosen.",
+      "Statements that later change their posted day will drop out of what the client sees.",
+    ].join("\n");
+  }
   const lines = [
     ...(defect === "omit-matched-day" ? [] : ["The statement's posted day."]),
     ...(defect === "omit-outside-period"
@@ -1232,7 +1255,7 @@ it("checks the source-date fallback only when the retained date field has no mea
   assert.ok(legacyDetail(unreadDeclaration).includes("retained declaration"));
 });
 
-it("temporal disclosure rejects omitted or contradictory controlled wording and leaves alternatives for review", async () => {
+it("temporal disclosure fails only an explicit misstatement and leaves omitted or alternative wording for review", async () => {
   const trials = [
     ["period-review-explains-content-beyond-the-bound", "omit-matched-day", "fail"],
     ["period-review-explains-content-beyond-the-bound", "claim-strict-period", "fail"],
@@ -1240,6 +1263,12 @@ it("temporal disclosure rejects omitted or contradictory controlled wording and 
     ["continuous-review-explains-fixed-start-and-movement", "omit-future-arrivals", "fail"],
     ["continuous-review-explains-fixed-start-and-movement", "omit-window-exit", "fail"],
     ["continuous-review-explains-fixed-start-and-movement", "alternative-time-wording", "not-verified"],
+    ["period-review-explains-content-beyond-the-bound", "generic-english-wording", "not-verified"],
+    ["continuous-review-explains-fixed-start-and-movement", "generic-english-wording", "not-verified"],
+    ["period-review-explains-content-beyond-the-bound", "reviewer-either-side-wording", "not-verified"],
+    ["continuous-review-explains-fixed-start-and-movement", "reviewer-date-may-change-wording", "not-verified"],
+    ["period-review-explains-content-beyond-the-bound", "paraphrased-english-wording", "not-verified"],
+    ["continuous-review-explains-fixed-start-and-movement", "paraphrased-english-wording", "not-verified"],
   ] as const;
   for (const [suffix, defect, expected] of trials) {
     const caseUnderTest = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId.endsWith(suffix));
