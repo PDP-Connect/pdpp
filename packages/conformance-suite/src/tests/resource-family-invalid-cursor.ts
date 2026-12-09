@@ -127,11 +127,20 @@ export const INVALID_CURSOR_CASE = defineCase("invalid-cursor-refusals", ["8.16-
     const ownerRead: Context = { path: original.path, query: {}, token: owner };
     const ownerCursor = await issuedCursor(read, ownerRead, "the owner's read");
     changed.push(["another owner order", { ...ownerRead, query: { order: "asc" } }, ownerCursor]);
-    // Exact filters are optional owner reads (Core 2221, 2228). A target that refuses one with a 400 has no filter
-    // context to vary; the order leg above still decides, so the filter leg runs only where the owner serves a filter.
+    // Exact filters are optional owner reads (Core 2221, 2228) and no document publishes which servers offer them. The
+    // filter leg therefore runs only once the owner's filtered read itself returned the independently seeded record;
+    // a 400 or any other reply establishes nothing either way. The order leg above decides on its own first reply.
     const filtered: Context = { ...ownerRead, query: { "filter[title]": cast.titles.sharedFirst } };
-    if ((await read(filtered, { limit: "1" })).status !== 400) {
+    const served = await read(filtered, { limit: "100" });
+    if (decodedListReply(served) && dataOf(served).length === 1 && dataOf(served)[0]?.id === cast.records.shared) {
       changed.push(["an owner filter", filtered, ownerCursor]);
+    } else {
+      seen.lacks(
+        reason.fixture(
+          "owner-exact-filter-served",
+          "An owner exact filter read that returned the seeded matching record, so a cursor can be reused under a changed filter."
+        )
+      );
     }
   }
   const restarts = await settleResourceRequests(

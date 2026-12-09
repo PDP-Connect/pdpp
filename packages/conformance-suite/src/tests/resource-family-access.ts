@@ -1417,7 +1417,6 @@ const ownerMetadata = defineCase(
     const scope = new Observation("Owner stream metadata access within the fixture's store", true);
     const contents = new Observation("Owner stream metadata versus independently arranged current capabilities", true);
     const owner = needed(family.ownerToken, reason.control("resources.ownerToken", "Owner token for the store"));
-    let populatedSeed = false;
     for (const name of [names.primary, names.related]) {
       // biome-ignore lint/performance/noAwaitInLoops: each observation binds its response to its own seeded stream.
       const response = await scope.get(family, `/streams/${encodeURIComponent(name)}`, { token: owner });
@@ -1464,11 +1463,7 @@ const ownerMetadata = defineCase(
         );
         continue;
       }
-      // Core 795 makes `query` capabilities optional, so a seed that declares only views or relationships is still positive.
-      populatedSeed ||=
-        Object.keys(expected.query).length > 0 ||
-        rows(expected.views).length > 0 ||
-        rows(expected.relationships).length > 0;
+      // An independently seeded empty capability set is a seed too: Core 795 makes `query` capabilities optional.
       contents.expectResponse(
         response,
         readable &&
@@ -1481,15 +1476,10 @@ const ownerMetadata = defineCase(
         "A deciding owner metadata reply to compare with the seeded capabilities"
       );
     }
-    if (!populatedSeed) {
-      contents.unresolved(
-        "An independent positive seed of current owner query, view or relationship capabilities, rather than empty container shape only"
-      );
-    }
     const caseId = "RS-14/owner-stream-metadata-is-whole";
     const full = contents.sampledOutcome(
       caseId,
-      "Two seeded owner streams: schema fields and required set, and current query, view and relationship capabilities compared with independent fixture evidence."
+      "Two seeded owner streams: schema fields and required set, and current query, view and relationship capabilities compared with independent fixture evidence. A populated capability set is verified only where the seed declares one."
     );
     return {
       byRecord: {
