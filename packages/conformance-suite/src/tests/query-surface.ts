@@ -286,11 +286,17 @@ async function checkStreamBeginningSync(
   }
   if ("refused" in walk) {
     // RS-7 (record-enumeration) covers a correct continuation being served, so a stable refusal fails it. RS-8
-    // judges early checkpoint issuance, and every delivered page was already checked: none carried one, so the
-    // refusal is reported against the walk and is not an early-token failure.
+    // judges early checkpoint issuance, and every delivered page was already checked: none carried one. The walk
+    // cannot go further because the product refused a correct continuation, which RS-7 judges, so RS-8 is not run.
     return obligation === "record-enumeration"
       ? fail(walk.refused, evidence)
-      : incomplete(`${walk.refused} The pages delivered before it carried no early checkpoint.`);
+      : notRun(
+          reason.productAnswered(
+            "records.next_cursor-continuation-refused",
+            `The walk was blocked by the product's refusal of a correct continuation, which RS-7 beginning-sync judges. ${walk.refused} The delivered pages carried no early checkpoint.`
+          ),
+          evidence
+        );
   }
   if ("fail" in walk) {
     return walk.violatedCheck ? fail(walk.fail, evidence) : incomplete(walk.fail);

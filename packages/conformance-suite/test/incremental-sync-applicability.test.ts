@@ -143,8 +143,8 @@ it("an empty fixture inventory is missing evidence, not append-only inapplicabil
 // The existing first-page defect cannot detect a walk that misses page two.
 // The continuation requests repeat changes_since=beginning with the cursor
 // (Core §8: a page cursor is bound to the first page's context), and a refused
-// continuation under that full context fails RS-7 (serving a correct continuation) but is reported against the
-// RS-8 walk, not scored as early checkpoint issuance, because no delivered page carried one.
+// continuation under that full context fails RS-7 (serving a correct continuation) but is not run for RS-8
+// (blocked by the product's answer, judged by RS-7), because no delivered page carried an early checkpoint.
 // This loopback server serves the same pages in both runs, with one field
 // added on page two in the defective run. A null value still exposes the field.
 for (const [scenario, pageCount, outcome, observedPages] of [
@@ -298,7 +298,10 @@ for (const [scenario, pageCount, outcome, observedPages] of [
       // No delivered page carried an early checkpoint, so RS-8 does not score the refusal as early issuance. RS-7
       // covers a correct continuation being served, so the same stable refusal fails it.
       assert.ok(legacyDetail(result).includes("returned 400"), legacyDetail(result));
-      assert.ok(legacyDetail(result).includes("carried no early checkpoint"), legacyDetail(result));
+      assert.ok(legacyDetail(result).includes("delivered pages carried no early checkpoint"), legacyDetail(result));
+      assert.ok(legacyDetail(result).includes("RS-7 beginning-sync judges"), legacyDetail(result));
+      assert.equal(result.outcome, "not-run");
+      assert.equal(result.reason?.code, "product-answered:records.next_cursor-continuation-refused");
       const enumeration = await runCase(
         caseById("RS-7/beginning-sync-returns-known-visible-records"),
         makeContext(adapter, [stream])
