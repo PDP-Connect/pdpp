@@ -367,15 +367,17 @@ const granularityCase: FamilyCase<"resources"> = {
         integer.unresolved("A declared pdpp_freshness_granularity_seconds");
       }
       const least = judge("The granularity client freshness is coarsened to", fetched, [document]);
-      if (granularity === undefined) {
-        least.unresolved("A declared granularity in whole seconds");
-      } else {
+      // The minimum is independently decidable for a numeric declaration, even when it is outside
+      // the integer range usable for the alignment checks (for example zero or a fractional value).
+      if (decodedDocument && typeof declared === "number") {
         least.expect(
-          granularity >= LEAST_GRANULARITY,
-          "The declared granularity was at least one hour.",
-          "The declared granularity was under one hour.",
+          Number.isFinite(declared) && declared >= LEAST_GRANULARITY,
+          "The declared numeric granularity was at least one hour.",
+          "The declared numeric granularity was not at least one hour.",
           [document]
         );
+      } else {
+        least.unresolved("A declared numeric granularity");
       }
 
       const readable = (surfaces: readonly Listed[]) =>

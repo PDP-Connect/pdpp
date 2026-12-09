@@ -706,6 +706,14 @@ const unknownParameters = defineCase(
     const { token } = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
+    const path = `/streams/${names.primary}/records`;
+    const control = new Observation("The same granted record list without unsupported parameters", true);
+    const ordinary = await control.get(family, path, { token });
+    if (!decodedListReply(ordinary) || dataOf(ordinary).length === 0) {
+      return control.unobservable(
+        "A populated list for the same grant, path and supported request before judging query rejection"
+      );
+    }
     for (const query of [
       { bogus: "1" },
       { view: "basic" },
@@ -714,16 +722,15 @@ const unknownParameters = defineCase(
     ]) {
       const name = Object.keys(query)[0] ?? "";
       const seen = probeFor(name);
+      seen.adopt(control, ordinary);
+      seen.expect(true, "The same grant returned an ordinary populated list before the probe.", "", [ordinary]);
       // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-      const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
-      const matches =
-        name === "bogus" || name === "view"
-          ? response.status === 400
-          : matchesResourceError(response, "invalid_request");
+      const response = await seen.get(family, path, { token, query });
+      const matches = name === "view" ? response.status === 400 : matchesResourceError(response, "invalid_request");
       seen.expectResponse(
         response,
         matches,
-        `${name} was rejected with 400.`,
+        `${name} was rejected with the required 400.`,
         `${name} returned ${response.status} without the required refusal.`,
         "A resource response to the unsupported parameter"
       );

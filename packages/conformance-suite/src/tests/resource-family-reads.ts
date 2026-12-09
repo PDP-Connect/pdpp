@@ -976,7 +976,7 @@ const pageSize: FamilyCase<"resources"> = {
       const clampOutcome = joinOutcomes([clampPage.outcome(), clampWarning.outcome()]);
       return {
         byRecord: {
-          "8.L2218a": defaults.outcome(),
+          "8.L2218a": joinOutcomes([defaults.outcome(), clampPage.outcome()]),
           "8.L2218b": clampOutcome,
           "8.L2232c": clampOutcome,
         },

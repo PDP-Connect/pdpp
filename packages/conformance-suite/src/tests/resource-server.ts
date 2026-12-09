@@ -29,6 +29,7 @@ import { noteCandidate490OwnerViews } from "../report/candidate-490.ts";
 import type { Evidence } from "../report/result.ts";
 import { object, rows } from "./record-wire.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
+import { matchesResourceError } from "./resource-family-kit.ts";
 
 /**
  * The field names a stream's owner-metadata schema declares, or null when the
@@ -2370,25 +2371,25 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return unverified("The target could not issue a grant for a seeded stream.");
       }
-      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+      const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+      const control = await verifyPositiveRecordsRead(adapter, recordsPath, grant.accessToken);
+      if (control.outcome !== "pass") {
+        return unverified(
+          "A populated list on the same granted path before judging an unknown parameter",
+          control.evidence
+        );
+      }
+      const response = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
         query: { pdpp_conformance_unknown_param: "1" },
       });
+      const evidence = [...(control.evidence ?? []), response.evidence];
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, evidence);
       }
-      if (response.status === 200) {
-        return fail("An unknown query parameter was silently ignored and the request served. Section 8 requires 400.", [
-          response.evidence,
-        ]);
-      }
-      if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
-      }
-      if (response.status !== 400) {
-        return fail(`Expected 400 for an unknown query parameter, got ${response.status}.`, [response.evidence]);
-      }
-      return pass([response.evidence]);
+      return matchesResourceError(response, "invalid_request")
+        ? pass(evidence)
+        : fail("An unknown query parameter did not return a structured 400 invalid_request.", evidence);
     },
   },
 
