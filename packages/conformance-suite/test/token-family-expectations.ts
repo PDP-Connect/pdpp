@@ -252,6 +252,8 @@ export function expectedFailingCaseIds(fault: string, cases: readonly FamilyCase
 const LEFT_OPEN: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "7-1748-6": ["7-1714-0/"], // A stale write echo hides the positive authenticated disposition control.
   "AS-25": ["AS-25/token-family-retired-refresh-disposition-after-interruption@S10-revocation-12b"],
+  // The recovery case reads Not run unless the lifecycle route was seen refusing the disabled token (Core 1736).
+  "D3-1": ["7-1717-0/"],
   "AS-39": ["S10-revocation-4/", "S10-revocation-5/", "P4-5/"],
   "P5-2": ["AS-25/"],
   "P8-3": ["AS-40/"],

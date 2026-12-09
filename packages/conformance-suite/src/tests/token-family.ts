@@ -2995,7 +2995,18 @@ const recoveryOpenAfterDisable = defineCase(
     const granted = await issue(family, as);
     // The owner's disable route finds the grant and client by introspecting the token, which answers inactive once
     // the grant has ended; disable first, then end the grant so the recovery request names an ended grant.
+    established(
+      tokenObservation(await family.introspect(granted.token)).active === true,
+      reason.fixture("initially-active-token-status", "Initially active token status")
+    );
     await disable(granted.token);
+    // The disable is attributable only if the lifecycle route now refuses the token (Core 1736); the end only if the
+    // token then introspects inactive (Core 2521: a token is inactive when no grant it covers is active).
+    const afterDisable = await as.lifecycle(granted.id, granted.token);
+    established(
+      afterDisable.status === 401 && object(afterDisable.json).error === "invalid_token",
+      reason.fixture("observed-lifecycle-token-disable", "A lifecycle token observed refused as disabled")
+    );
     await end(granted.id, "keep");
     const recoveryReply = await as.exchange([{ type: RECOVERY, grant_ids: [granted.id] }]);
     const recovered = text(object(recoveryReply.json).access_token);
@@ -3013,6 +3024,13 @@ const recoveryOpenAfterDisable = defineCase(
         "The AS refused lifecycle recovery for a client whose lifecycle token was disabled."
       );
     }
+    // The recovery token authenticates lifecycle queries (Core 1808), so it shows whether the grant ended; a disabled
+    // token cannot, and the token's own introspection cannot tell a disable from an ending.
+    const ended = lifecycleObservation(await as.lifecycle(granted.id, recovered), granted.id);
+    established(
+      ended.decoded && ended.bound && ended.answer?.read_state === "revoked",
+      reason.fixture("observed-grant-ended", "The grant observed ended through the recovery token's lifecycle answer")
+    );
     const read = await family.read(recovered);
     const body = await family.capture.readBody(read);
     const challenge = read.headers.get("WWW-Authenticate") ?? "";
@@ -3226,17 +3244,20 @@ const lifecycleAnswerAndFirstEnding = defineCase(
     const { capture } = family;
     const as = await oauth(family);
     const first = await issue(family, as);
-    const second = await issue(family, as);
-    established(
-      first.id !== second.id,
-      reason.fixture("two-independently-issued-grant-identifiers", "Two independently issued grant identifiers")
-    );
+    const isPublic = family.client.authentication === "public";
+    // Only the request-order record asks about two grants, so only it needs a second independently issued grant.
+    const second = isPublic ? undefined : await issue(family, as);
+    if (second) {
+      established(
+        first.id !== second.id,
+        reason.fixture("two-independently-issued-grant-identifiers", "Two independently issued grant identifiers")
+      );
+    }
     // Core 1698: a confidential client MAY repeat grant_id; a public client MUST send it once, so a request with two
     // grant_ids from a public client is itself malformed and its refusal says nothing about the answer shape.
     // A public client authenticates with `token` (Core 1712) and is asked about the one grant that token covers.
-    const isPublic = family.client.authentication === "public";
     const ordered = await as.lifecycleForm(
-      isPublic
+      !second
         ? [
             ["grant_id", first.id],
             ["token", first.token],
@@ -3269,7 +3290,7 @@ const lifecycleAnswerAndFirstEnding = defineCase(
       ),
       "lifecycle"
     );
-    const order = isPublic
+    const order = !second
       ? stoppedOutcome(
           stop.fixture(
             "confidential-client-for-several-grant-ids",
