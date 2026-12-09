@@ -62,7 +62,7 @@ function formatPercent(numerator: number, denominator: number): string {
   return `${((numerator / denominator) * 100).toFixed(1)}%`;
 }
 
-function renderHeader(report: ReportView): string {
+function renderHeader(report: ReportView, failedRecords: readonly string[] | undefined): string {
   const totalApplicable = report.coverage.reduce((sum, c) => sum + c.applicable, 0);
   const totalTested = report.coverage.reduce((sum, c) => sum + testedCount(c), 0);
   const totalPassed = report.coverage.reduce((sum, c) => sum + c.verdicts.pass + c.verdicts.warning, 0);
@@ -90,13 +90,17 @@ function renderHeader(report: ReportView): string {
     `Run: started ${report.run.startedAt}, finished ${report.run.finishedAt}` +
       (report.run.timestampsFixed ? " (timestamps fixed)" : ""),
     "",
-    `Technical result: ${["every applicable MUST passed executable cases", "failed MUST finding", "incomplete evidence or target identity"][exitCodeFor(report)]}`,
+    failedRecords === undefined
+      ? `Technical result: ${["every applicable MUST passed executable cases", "failed MUST finding", "incomplete evidence or target identity"][exitCodeFor(report)]}`
+      : failedRecords.length > 0
+        ? "Technical result: failed Core record finding"
+        : "Technical result: no failed Core records; check the selected records for incomplete evidence.",
     "",
-    "## Coverage",
+    failedRecords === undefined ? "## Coverage" : "## Legacy case coverage (diagnostic only)",
     "",
     `Coverage (tested/applicable): ${totalTested}/${totalApplicable} (${formatPercent(totalTested, totalApplicable)})`,
     `Passed/tested: ${totalPassed}/${totalTested}`,
-    `Failed: ${totalFailed}`,
+    failedRecords === undefined ? `Failed: ${totalFailed}` : `Core records failed: ${failedRecords.length}`,
     "",
     "A pass count alone does not describe this run. Read coverage first: a " +
       "suite that tested a third of applicable requirements and passed all " +
@@ -199,7 +203,13 @@ function renderFailureEntry(result: RequirementResult): string {
   return lines.join("\n");
 }
 
-function renderFailures(report: ReportView): string {
+function renderFailures(report: ReportView, failedRecords: readonly string[] | undefined): string {
+  if (failedRecords !== undefined) {
+    const summary = failedRecords.length
+      ? `Failed Core records: ${failedRecords.map((id) => `\`${markdownText(id)}\``).join(", ")}`
+      : "No selected Core record failed in this run. This is not a complete-pass claim.";
+    return ["## Failures", "", summary, ""].join("\n");
+  }
   const failed = report.requirements.filter((r) => r.outcome === "fail");
 
   const lines = ["## Failures", ""];
@@ -236,11 +246,11 @@ function renderWarningEntry(result: RequirementResult): string {
   return lines.join("\n");
 }
 
-function renderWarnings(requirements: readonly RequirementResult[]): string {
+function renderWarnings(requirements: readonly RequirementResult[], assessed: boolean): string {
   const warned = requirements.filter((r) => r.outcome === "warning" || r.cases.some((c) => c.outcome === "warning"));
 
   const lines = [
-    "## Warnings",
+    assessed ? "## Legacy case warnings (diagnostic only)" : "## Warnings",
     "",
     "These cases record SHOULD-level departures. A Warning never blocks a claim. Other cases for the same " +
       "requirement may fail; those appear under Failures.",
@@ -260,10 +270,10 @@ function renderWarnings(requirements: readonly RequirementResult[]): string {
 }
 
 /** The requirements no case could decide: still undecided, or with no case in this suite release. */
-function renderUndecided(requirements: readonly RequirementResult[]): string {
+function renderUndecided(requirements: readonly RequirementResult[], assessed: boolean): string {
   const undecided = requirements.filter((r) => isUndecidedRollUp(r.outcome));
   const lines = [
-    "## Not decided",
+    assessed ? "## Legacy case gaps (diagnostic only)" : "## Not decided",
     "",
     "These requirements are Inconclusive, Not run, Error or Uncovered. Each reason code says who acts.",
     "",
@@ -285,11 +295,13 @@ function renderUndecided(requirements: readonly RequirementResult[]): string {
   return lines.join("\n");
 }
 
-function renderAllResults(requirements: readonly RequirementResult[]): string {
+function renderAllResults(requirements: readonly RequirementResult[], assessed: boolean): string {
   const lines = [
-    "## All requirements",
+    assessed ? "## Legacy Section 9 diagnostics (not Core record verdicts)" : "## All requirements",
     "",
-    "Case evidence summarizes the registered cases. The requirement outcome also includes this role’s mapped MUST clauses.",
+    assessed
+      ? "These historical case and clause rollups are diagnostic only. The Full record ledger is the source for verdicts."
+      : "Case evidence summarizes the registered cases. The requirement outcome also includes this role’s mapped MUST clauses.",
     "",
     "| Requirement | Role | Level | Case evidence | Outcome | Spec anchor |",
     "| --- | --- | --- | --- | --- | --- |",
@@ -314,11 +326,11 @@ function clauseCaseLines(result: CaseResult): readonly string[] {
 }
 
 /** List the clause inventory and the cases omitted from each numbered item's run. */
-function renderClauseInventory(report: ReportView): string {
+function renderClauseInventory(report: ReportView, assessed: boolean): string {
   const { requirements } = report;
   const inventoryFile = "conformance-normative-matrix.md";
   const lines = [
-    "## Clause coverage",
+    assessed ? "## Legacy clause inventory (diagnostic only)" : "## Clause coverage",
     "",
     "Each item lists its mapped normative clauses, the evidence gaps for MUSTs with no cases, " +
       "and any registered cases missing from the run. See `requirements.json` for each clause’s result by role.",
@@ -327,7 +339,7 @@ function renderClauseInventory(report: ReportView): string {
     "",
   ];
   for (const r of requirements) {
-    lines.push(`### ${r.requirement.id} (${OUTCOME_MARKER[r.outcome]})`, "");
+    lines.push(assessed ? `### ${r.requirement.id}` : `### ${r.requirement.id} (${OUTCOME_MARKER[r.outcome]})`, "");
     if (r.missingCaseIds.length > 0) {
       lines.push(`Missing cases: ${r.missingCaseIds.map((id) => `\`${markdownText(id)}\``).join(", ")}`, "");
     }
@@ -624,20 +636,26 @@ function renderRecordLedger(report: ReportView): string {
 }
 
 export function renderMarkdown(report: ReportView, options: MarkdownOptions = {}): string {
+  // An assessed run has exactly one source for a Core record's verdict. The old
+  // case and Section 9 rollups still help diagnose evidence, but cannot add a Fail.
+  const failedRecords = report.records?.flatMap((row) =>
+    row.state === "selected" && row.verdict === "fail" ? [row.id] : []
+  );
+  const assessed = failedRecords !== undefined;
   const sections = [
     renderWorklist(report, options),
-    renderHeader(report),
+    renderHeader(report, failedRecords),
     renderDisclaimer(),
     renderLegend(),
     renderCoverageTable(report.coverage),
     renderRecords(report),
     renderRecordLedger(report),
-    renderFailures(report),
+    renderFailures(report, failedRecords),
     renderCapabilityConsistency(report),
-    renderWarnings(report.requirements),
-    renderUndecided(report.requirements),
-    renderAllResults(report.requirements),
-    renderClauseInventory(report),
+    renderWarnings(report.requirements, assessed),
+    renderUndecided(report.requirements, assessed),
+    renderAllResults(report.requirements, assessed),
+    renderClauseInventory(report, assessed),
     renderSampledPasses(report),
     renderReviewEvidence(report),
     renderSection9Scenarios(report),
