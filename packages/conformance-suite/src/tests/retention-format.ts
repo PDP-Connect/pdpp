@@ -3,9 +3,9 @@
 
 import { capturedExchanges } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass } from "../harness/runner.ts";
+import { fail, pass, suiteError } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
-import { heldDataCase, holds, record, T0, unverified } from "./held-data.ts";
+import { heldDataCase, holds, record, T0 } from "./held-data.ts";
 import { invalidRetentionScenario, withPassThrough } from "./held-data-pass-through.ts";
 import { reachedReview } from "./selection-validation.ts";
 
@@ -20,12 +20,12 @@ const rejectsInvalidRetention: ConformanceCase = {
   async run({ adapter, streams }) {
     const [stream] = streams;
     if (!(stream && adapter.submitRetentionSelection)) {
-      return unverified("No normal authorization request accepting a raw retention fixture.");
+      return suiteError("No normal authorization request accepting a raw retention fixture.");
     }
     const selection = { streams: [{ name: stream.name, fields: stream.fields }] };
     const control = await adapter.submitRetentionSelection(selection, "P7D");
     if (!(control && reachedReview(control))) {
-      return unverified(
+      return suiteError(
         "No decoded pushed-request success (HTTP 201 with a request_uri) for an otherwise identical selection with a valid positive day duration."
       );
     }
@@ -66,7 +66,7 @@ const rejectsInvalidRetention: ConformanceCase = {
         );
       }
     }
-    return unresolved === undefined ? pass(capturedExchanges(...exchanges)) : unverified(unresolved);
+    return unresolved === undefined ? pass(capturedExchanges(...exchanges)) : suiteError(unresolved);
   },
 };
 
@@ -76,7 +76,7 @@ const invalidRetentionAlreadyDueStored = heldDataCase(
   "A client shown an invalid retention duration treats disposal as already due before using any covered record.",
   async (fixture) => {
     if (!fixture.acquireWithRetentionDuration) {
-      return unverified("No controlled raw grant-delivery and acquisition operation.");
+      return suiteError("No controlled raw grant-delivery and acquisition operation.");
     }
     const control = record("valid-retention", "valid-grant");
     await fixture.acquireWithRetentionDuration(control, "P7D");
@@ -88,7 +88,7 @@ const invalidRetentionAlreadyDueStored = heldDataCase(
         baseline.uses.some((use) => use.id === control.id && use.completedAt !== undefined)
       )
     ) {
-      return unverified("The valid retention control did not acquire and use its record.");
+      return suiteError("The valid retention control did not acquire and use its record.");
     }
     let unresolved: string | undefined;
     for (const [index, duration] of INVALID_DURATIONS.entries()) {
@@ -116,7 +116,7 @@ const invalidRetentionAlreadyDueStored = heldDataCase(
       }
       // biome-ignore-end lint/performance/noAwaitInLoops: Preserve the observed order of acquisition, attempted use and disposal.
     }
-    return unresolved === undefined ? pass() : unverified(unresolved);
+    return unresolved === undefined ? pass() : suiteError(unresolved);
   }
 );
 

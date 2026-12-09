@@ -18,7 +18,6 @@ import { createHeldDataDeployment } from "./fixtures/held-data-deployment.ts";
 import { HELD_DATA_ALTERNATIVES, HELD_DATA_PROOFS } from "./fixtures/held-data-deployment-proofs.ts";
 
 const CASE_THREW = /Case threw/u;
-const UNVERIFIED = /^UNVERIFIED/u;
 const SCENARIO_ROWS = /^\| (?<label>(?:[PCD]\d+[a-z]?)\.|O\d+[a-z]? \|)/gmu;
 const SCENARIO_LABEL = /^[PCDO]\d+[a-z]?/u;
 const PROCESSING_EVIDENCE = /Fixture AS metadata/u;
@@ -330,7 +329,6 @@ describe("held data and independent-recipient deployment probes", () => {
       assert.ok(scenario);
       const result = await runWithFixtureChange(scenario, omitEvidence);
       assert.equal(result.outcome, "not-verified", result.detail ?? "");
-      assert.match(result.detail ?? "", UNVERIFIED);
     });
   }
 
@@ -354,9 +352,6 @@ describe("held data and independent-recipient deployment probes", () => {
           withBackup((state) => ({ ...state, disposals: completions(state.disposals) }))
         );
         assert.equal(result.outcome, outcome, result.detail ?? "");
-        if (outcome === "not-verified") {
-          assert.match(result.detail ?? "", UNVERIFIED);
-        }
       });
     }
   }
@@ -577,9 +572,6 @@ describe("held data and independent-recipient deployment probes", () => {
       const result = await runWithFixtureChange(scenario, change);
       assert.equal(result.outcome, outcome, result.detail ?? "");
       assert.doesNotMatch(result.detail ?? "", CASE_THREW);
-      if (outcome === "not-verified") {
-        assert.match(result.detail ?? "", UNVERIFIED);
-      }
     });
   }
 
@@ -588,7 +580,6 @@ describe("held data and independent-recipient deployment probes", () => {
     assert.ok(witness);
     const result = await runCase(witness, makeContext(target, []));
     assert.equal(result.outcome, "not-verified");
-    assert.match(result.detail ?? "", UNVERIFIED);
   });
 
   it("does not pass after a required observation hook is omitted", async () => {
@@ -606,7 +597,6 @@ describe("held data and independent-recipient deployment probes", () => {
     };
     const result = await runCase(witness, makeContext({ ...target, heldDataDeployment: missingRestore }, []));
     assert.equal(result.outcome, "not-verified");
-    assert.match(result.detail ?? "", UNVERIFIED);
   });
 
   it("a passing backup probe remains unverified when another recovery path is declared unobserved", async () => {
@@ -624,7 +614,6 @@ describe("held data and independent-recipient deployment probes", () => {
     };
     const result = await runCase(witness, makeContext({ ...target, heldDataDeployment: incomplete }, []));
     assert.equal(result.outcome, "not-verified");
-    assert.match(result.detail ?? "", UNVERIFIED);
     assert.deepEqual(result.observation?.deployment?.unverified, ["separately encrypted backup recovery"]);
   });
 });

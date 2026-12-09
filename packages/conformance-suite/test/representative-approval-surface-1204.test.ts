@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { RepresentativeApprovalTrace } from "../src/harness/representative-approval.ts";
+import { legacyOutcomeName } from "../src/harness/runner.ts";
 import { evaluateApprovalSurface, evaluateRefusal } from "../src/tests/representative-approval.ts";
 
 const surface = (text: string) => ({ subjectLabel: "Alex Example", capacityLabel: "parent", text });
@@ -45,7 +46,9 @@ it("a plain statement of the relationship and capacity passes", () => {
 
 it("clear wording without a structured relationship stays not verified", () => {
   assert.equal(
-    evaluateApprovalSurface(traceWith("You approve on behalf of Alex Example, as their parent.")).outcome,
+    legacyOutcomeName(
+      evaluateApprovalSurface(traceWith("You approve on behalf of Alex Example, as their parent.")).outcome
+    ),
     "not-verified"
   );
 });
@@ -58,7 +61,7 @@ for (const text of [
   "Whether you act on behalf of Alex Example as a parent is not decided by this page.",
 ]) {
   it(`does not pass: ${text}`, () => {
-    assert.equal(evaluateApprovalSurface(traceWith(text)).outcome, "not-verified");
+    assert.equal(legacyOutcomeName(evaluateApprovalSurface(traceWith(text)).outcome), "not-verified");
   });
 }
 
@@ -75,7 +78,10 @@ it("subject information shown without verified authority fails even when authent
 });
 
 it("a refusal that showed nothing and was not authenticated is still not verified", () => {
-  assert.equal(evaluateRefusal({ ...refusal, authenticated: false, shownCanaries: [] }).outcome, "not-verified");
+  assert.equal(
+    legacyOutcomeName(evaluateRefusal({ ...refusal, authenticated: false, shownCanaries: [] }).outcome),
+    "not-verified"
+  );
 });
 
 it("a refusal that showed nothing to an authenticated grantor passes", () => {

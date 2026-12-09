@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
-import { fail, pass } from "../harness/runner.ts";
-import { DAY, HOUR, T0, unverified } from "./held-data.ts";
+import { fail, pass, suiteError } from "../harness/runner.ts";
+import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { entry, iso, lifecycleCase, matches, object } from "./lifecycle-case.ts";
 
@@ -52,7 +52,7 @@ const retainedUntilValidation = lifecycleCase(
   async (fixture, query) => {
     const staged = await arrangeRetention(fixture, query);
     if (!staged) {
-      return unverified("No erasure instruction and current recovery credential.");
+      return suiteError("No erasure instruction and current recovery credential.");
     }
     const { grant, fields, token } = staged;
     const reportedAt = T0 + 2 * HOUR;
@@ -98,11 +98,11 @@ const retainedDisplay = lifecycleCase(
   "adapter-observed",
   async (fixture, query) => {
     if (!fixture.ownerReview) {
-      return unverified("No owner lifecycle stages and retained reports probe.");
+      return suiteError("No owner lifecycle stages and retained reports probe.");
     }
     const staged = await arrangeRetention(fixture, query);
     if (!staged) {
-      return unverified("No erasure instruction and current recovery credential.");
+      return suiteError("No erasure instruction and current recovery credential.");
     }
     const { grant, fields, token } = staged;
     const legalEnds = [EVENT, END_DATE, "unknown"];
@@ -125,7 +125,7 @@ const retainedDisplay = lifecycleCase(
         return fail("Owner display conflated legal retention with completion or changed the reported end.");
       }
       if (!displayed.retainedHistory) {
-        return unverified("No adapter observation of persisted correction history.");
+        return suiteError("No adapter observation of persisted correction history.");
       }
       const expectedHistory = legalEnds.slice(0, index + 1);
       if (

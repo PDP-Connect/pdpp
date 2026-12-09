@@ -5,7 +5,8 @@ import type { FieldRefusalFixture } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, unverified } from "../harness/runner.ts";
+import { arrange, fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 
 const FIXTURE_FIELD = /^pdpp_fixture_[a-z0-9_]+$/u;
@@ -130,8 +131,11 @@ async function prepare({ adapter, path }: CaseContext) {
   const fixture = await adapter.fieldRefusalFixture?.();
   if (!isFixtureReady(fixture)) {
     return {
-      verdict: unverified(
-        "Requires fieldRefusalFixture with a frozen same-client grant and three distinct generated pdpp_fixture_ field names."
+      verdict: notRun(
+        reason.control(
+          "seed",
+          "Requires fieldRefusalFixture with a frozen same-client grant and three distinct generated pdpp_fixture_ field names."
+        )
       ),
     };
   }
@@ -194,7 +198,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
         return fail(firstFault, [control.evidence, first.evidence]);
       }
       if (!absent || fixture.deniedFields.some((field) => absent.includes(field))) {
-        return unverified("The staged declaration did not establish both fixture fields as absent.", [
+        return suiteError("The staged declaration did not establish both fixture fields as absent.", [
           control.evidence,
           first.evidence,
         ]);
@@ -211,7 +215,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
         const seen = [control.evidence, first.evidence, unconfirmed.evidence];
         return unconfirmedFault
           ? fail(unconfirmedFault, seen)
-          : unverified(
+          : suiteError(
               "The staged declaration readback did not confirm an isolated addition of the chosen fixture field.",
               seen
             );
@@ -247,7 +251,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
       }
       const { readTrace } = fixture;
       if (!readTrace) {
-        return unverified(
+        return suiteError(
           "Requires independently instrumented schema and record-data boundaries on the fixture deployment.",
           evidence
         );
@@ -255,7 +259,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
       const controlId = control.headers.get("request-id");
       const denialId = response.headers.get("request-id");
       if (!(controlId && denialId) || controlId === denialId) {
-        return unverified("The two requests did not produce distinct trace correlations.", evidence);
+        return suiteError("The two requests did not produce distinct trace correlations.", evidence);
       }
       const positiveTrace = await arrange("read the granted-only lookup trace", () => readTrace(controlId));
       const denialTrace = await arrange("read the correlated denial trace", () => readTrace(denialId));
@@ -273,7 +277,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(positiveTrace?.includes("record-data") && denialTrace)) {
-        return unverified(
+        return suiteError(
           "Independent traces did not establish the control record lookup and a correlated refusal.",
           evidence
         );

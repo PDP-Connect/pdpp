@@ -590,6 +590,30 @@ export const suiteError = (text: string, evidence?: readonly Evidence[]): CaseVe
   ...(evidence && { evidence }),
 });
 
+/** The outcomes that decide nothing: the legacy `not-verified` and every typed stop. */
+export type UndecidedOutcome = "not-verified" | "inconclusive" | "not-run" | "error";
+
+/**
+ * True when a verdict decided nothing, whether it is the legacy `not-verified` or a typed stop. Code that combines or
+ * forwards case verdicts asks this, so a call site that moved to a typed outcome keeps its old meaning. Temporary: it is
+ * deleted with `not-verified` (step A7).
+ */
+export const isUndecided = <T extends { readonly outcome: string }>(
+  verdict: T
+): verdict is Extract<T, { readonly outcome: UndecidedOutcome }> =>
+  verdict.outcome === "not-verified" ||
+  verdict.outcome === "inconclusive" ||
+  verdict.outcome === "not-run" ||
+  verdict.outcome === "error";
+
+/** A verdict's outcome as the old report names it: every typed stop reads `not-verified`. Temporary: deleted with it (step A7). */
+export const legacyOutcomeName = (outcome: string): string => (isUndecided({ outcome }) ? "not-verified" : outcome);
+
+/** What an undecided verdict says is missing: the legacy `detail` or `missingInput`, or the typed reason's text. */
+export function undecidedText(verdict: Extract<CaseVerdict, { readonly outcome: UndecidedOutcome }>): string {
+  return verdict.outcome === "not-verified" ? verdict.detail : verdict.reason.text;
+}
+
 /** The duty's trigger is absent. Needs the Core condition and the evidence that it is absent. */
 export const notApplicable = (
   detail: string,

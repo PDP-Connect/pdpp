@@ -4,8 +4,8 @@
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
-import { fail, pass } from "../harness/runner.ts";
-import { DAY, HOUR, T0, unverified } from "./held-data.ts";
+import { fail, inconclusive, pass, suiteError } from "../harness/runner.ts";
+import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { entry, iso, lifecycleCase, matches, object, time } from "./lifecycle-case.ts";
 
@@ -69,7 +69,7 @@ function writeRefusal(wire: PdppResponse, actual: Readonly<Record<string, unknow
     return fail("The pending write succeeded using authority ended before its decision.");
   }
   const structured = wire.status < 500 && typeof object(wire.json).error === "string";
-  return refused || structured ? undefined : unverified("The pending write returned no structured authority decision.");
+  return refused || structured ? undefined : suiteError("The pending write returned no structured authority decision.");
 }
 
 /** An observed assessment that is not the ended, erasing state. A missing assessment is not observed. */
@@ -87,15 +87,15 @@ const inFlight = (operation: "query" | "write") =>
     async (fixture, query) => {
       const grant = await fixture.issue({});
       if (!(grant && matches(entry(await query(grant), grant), "active", "permitted"))) {
-        return unverified("No valid positive assessment before the ordered terminal event.");
+        return suiteError("No valid positive assessment before the ordered terminal event.");
       }
       if (operation === "write" && !(await acceptsCurrentWrite(fixture, query, grant.clientId))) {
-        return unverified("No successful write with the same kind of still-current credential.");
+        return suiteError("No successful write with the same kind of still-current credential.");
       }
       const endedAt = T0 + 3 * HOUR;
       const delayed = await holdUntilAcknowledged(fixture, query, operation, grant, endedAt);
       if ("detail" in delayed) {
-        return unverified(delayed.detail);
+        return suiteError(delayed.detail);
       }
       const { response: wire } = delayed;
       const actual = entry(wire, grant);
@@ -122,12 +122,12 @@ const staleReplica = lifecycleCase(
   "protocol-visible",
   async (fixture, query) => {
     if (!fixture.freezeLifecycleReplica) {
-      return unverified("No independent replica with a controlled stale history.");
+      return suiteError("No independent replica with a controlled stale history.");
     }
     const expiresAt = T0 + 2 * DAY;
     const grant = await fixture.issue({ expiresAt });
     if (!(grant && (await fixture.ownerErase(grant.grantId, "at-end")).acknowledged)) {
-      return unverified("No accepted advance election to capture in the replica.");
+      return suiteError("No accepted advance election to capture in the replica.");
     }
     const replica = await fixture.freezeLifecycleReplica();
     const replicaQuery = () =>
@@ -137,12 +137,12 @@ const staleReplica = lifecycleCase(
         body: new URLSearchParams({ grant_id: grant.grantId, token: grant.accessToken }).toString(),
       });
     if (!matches(entry(await replicaQuery(), grant), "active", "permitted")) {
-      return unverified("No current positive assessment was observed at the replica before its history became stale.");
+      return suiteError("No current positive assessment was observed at the replica before its history became stale.");
     }
     const effectiveAt = T0 + HOUR;
     await fixture.advanceTo(effectiveAt);
     if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
-      return unverified("No authoritative effective instruction after freezing the replica.");
+      return suiteError("No authoritative effective instruction after freezing the replica.");
     }
     const authority = entry(await query(grant), grant);
     if (!matches(authority, "revoked", "erase", effectiveAt)) {
@@ -172,18 +172,18 @@ const survivesReopen = lifecycleCase(
   "adapter-observed",
   async (fixture, query) => {
     if (!fixture.restartFromDurableHistory) {
-      return unverified("No controlled restart that discards volatile state and opens the normal durable store.");
+      return suiteError("No controlled restart that discards volatile state and opens the normal durable store.");
     }
     const erased = await fixture.issue({});
     const unaffected = await fixture.issue({});
     if (!(erased && unaffected && matches(entry(await query(unaffected), unaffected), "active", "permitted"))) {
-      return unverified("No unaffected positive control before restart.");
+      return suiteError("No unaffected positive control before restart.");
     }
     const acceptedAt = T0 + HOUR;
     await fixture.advanceTo(acceptedAt);
     const owner = await fixture.ownerErase(erased.grantId, "now");
     if (!(owner.acknowledged && owner.instruction)) {
-      return unverified("No acknowledged original instruction identity from the owner operation.");
+      return suiteError("No acknowledged original instruction identity from the owner operation.");
     }
     await fixture.restartFromDurableHistory();
     await fixture.advanceTo(T0 + 3 * HOUR);
@@ -208,12 +208,12 @@ const faultBeforeAck = lifecycleCase(
   "adapter-observed",
   async (fixture, query) => {
     if (!fixture.failNextTerminalEvidenceWrite) {
-      return unverified("No bounded fault at the actual persistence point for terminal-event currency evidence.");
+      return suiteError("No bounded fault at the actual persistence point for terminal-event currency evidence.");
     }
     const failed = await fixture.issue({});
     const control = await fixture.issue({});
     if (!(failed && control && (await fixture.ownerErase(control.grantId, "now")).acknowledged)) {
-      return unverified("No normal owner erasure acceptance before fault injection.");
+      return suiteError("No normal owner erasure acceptance before fault injection.");
     }
     await fixture.advanceTo(T0 + HOUR);
     await fixture.failNextTerminalEvidenceWrite();
@@ -230,7 +230,7 @@ const faultBeforeAck = lifecycleCase(
     }
     const applied = entry(await query(failed), failed);
     if (applied.read_state === undefined) {
-      return unverified("No assessment of the retried erasure after its acknowledgement.");
+      return suiteError("No assessment of the retried erasure after its acknowledgement.");
     }
     return matches(applied, "revoked", "erase", time(applied.ended_at)) &&
       (retry.instruction === undefined || object(applied.erasure).instruction_id === retry.instruction.id)
@@ -247,12 +247,12 @@ const historyRetention = lifecycleCase(
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The compaction narrative keeps original and recovered grants adjacent to their independently observed lifecycle answers.
   async (fixture, query) => {
     if (!(fixture.compactLifecycleHistory && fixture.recover && fixture.ownerReview)) {
-      return unverified("No normal lifecycle compaction, owner reporting and recovery probes.");
+      return suiteError("No normal lifecycle compaction, owner reporting and recovery probes.");
     }
     const target = await fixture.issue({ tokenExpiresAt: T0 + HOUR });
     const control = await fixture.issue({ expiresAt: T0 + 180 * DAY, tokenExpiresAt: T0 + 180 * DAY });
     if (!(target && control && (await fixture.ownerErase(target.grantId, "now")).acknowledged)) {
-      return unverified("No ended unresolved grant with an independent long-lived control.");
+      return suiteError("No ended unresolved grant with an independent long-lived control.");
     }
     await fixture.advanceTo(T0 + 2 * HOUR);
     const original = entry(await query(target), target);
@@ -263,7 +263,7 @@ const historyRetention = lifecycleCase(
     const recovery = await fixture.recover(target.clientId, [target.grantId]);
     const token = object(recovery.body).access_token;
     if (typeof instructionId !== "string" || typeof token !== "string") {
-      return unverified("No observed erasure instruction or current recovery token.");
+      return suiteError("No observed erasure instruction or current recovery token.");
     }
     const retainedUntil = "event: synthetic audit closes";
     const report = {
@@ -279,13 +279,13 @@ const historyRetention = lifecycleCase(
       return fail("A retained-duty report brought the erased grant back to a readable state.");
     }
     if (!matches(retained, "revoked", "erase", T0)) {
-      return unverified("Could not establish a legally retained unresolved duty before compaction.");
+      return suiteError("Could not establish a legally retained unresolved duty before compaction.");
     }
     await fixture.advanceTo(T0 + 60 * DAY);
     await fixture.compactLifecycleHistory();
     const afterReply = await query(target);
     if (isNonDecision(afterReply.status)) {
-      return unverified(`Post-compaction lifecycle query returned no answer (${afterReply.status}).`);
+      return inconclusive(`Post-compaction lifecycle query returned no answer (${afterReply.status}).`);
     }
     const afterEntry = entry(afterReply, target);
     const hasAnswer = (answer: ReturnType<typeof entry>) =>
@@ -295,26 +295,26 @@ const historyRetention = lifecycleCase(
     if (afterReply.status !== 200) {
       return typeof object(afterReply.json).error === "string"
         ? fail("Compaction recovery was denied by a decoded lifecycle refusal.")
-        : unverified("Post-compaction lifecycle reply had no decoded decision.");
+        : suiteError("Post-compaction lifecycle reply had no decoded decision.");
     }
     if (hasAnswer(afterEntry) && notEnded(afterEntry)) {
       return fail("Compaction recovery reported an ended grant as readable.");
     }
     if (!hasAnswer(afterEntry)) {
-      return unverified("Post-compaction lifecycle reply had no decoded grant answer.");
+      return suiteError("Post-compaction lifecycle reply had no decoded grant answer.");
     }
     const controlReply = await query(control);
     if (isNonDecision(controlReply.status)) {
-      return unverified(`Post-compaction control query returned no answer (${controlReply.status}).`);
+      return inconclusive(`Post-compaction control query returned no answer (${controlReply.status}).`);
     }
     const controlEntry = entry(controlReply, control);
     if (controlReply.status !== 200) {
       return typeof object(controlReply.json).error === "string"
         ? fail("Compaction recovery was denied by a decoded lifecycle refusal.")
-        : unverified("Post-compaction control reply had no decoded decision.");
+        : suiteError("Post-compaction control reply had no decoded decision.");
     }
     if (!hasAnswer(controlEntry)) {
-      return unverified("Post-compaction control reply had no decoded grant answer.");
+      return suiteError("Post-compaction control reply had no decoded grant answer.");
     }
     const after = entry(afterReply, target);
     const view = await fixture.ownerReview("erasure", [target.grantId]);
@@ -332,21 +332,21 @@ const historyRetention = lifecycleCase(
     const repaired = await fixture.recover(target.clientId, [target.grantId]);
     const newToken = object(repaired.body).access_token;
     if (isNonDecision(repaired.status)) {
-      return unverified(`Recovery returned non-decision status ${repaired.status}.`);
+      return inconclusive(`Recovery returned non-decision status ${repaired.status}.`);
     }
     if (repaired.status !== 200) {
       return fail("Compaction prevented recovery of current authentication for the retained grant.");
     }
     if (typeof newToken !== "string" || !newToken) {
-      return unverified("Recovery returned no decoded credential.");
+      return suiteError("Recovery returned no decoded credential.");
     }
     const corrected = { ...report, reported_at: iso(T0 + 60 * DAY), retained_until: "unknown" };
     const updated = await query(target, corrected, newToken);
     if (isNonDecision(updated.status)) {
-      return unverified(`Correction report returned non-decision status ${updated.status}.`);
+      return inconclusive(`Correction report returned non-decision status ${updated.status}.`);
     }
     if (updated.status === 200 && !hasAnswer(entry(updated, target))) {
-      return unverified("Correction report returned no decoded lifecycle answer.");
+      return suiteError("Correction report returned no decoded lifecycle answer.");
     }
     const owner = await fixture.ownerReview("erasure", [target.grantId]);
     const correctedRow = owner.grants.find(({ grantId }) => grantId === target.grantId);

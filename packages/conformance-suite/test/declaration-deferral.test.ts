@@ -16,6 +16,7 @@ import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import type { SelectionFixture } from "../src/harness/selection-fixture.ts";
 import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
+import { interimLegacyCaseVerdict } from "../src/report/interim-legacy.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { PER_RECORD_LEGACY_CASES } from "../src/tests/case-judgements.ts";
 import { detail, mainStream, SELECTION_REQUEST_SHAPE_CASES } from "../src/tests/selection-request-shape.ts";
@@ -279,7 +280,14 @@ async function legacyRecords(caseId: string, fixture: SelectionFixture) {
   const verdict = await legacyCase(caseId).run({
     adapter: { selectionFixture: () => Promise.resolve(fixture) },
   } as never);
-  return { verdict, byRecord: (verdict.byRecord ?? {}) as Readonly<Record<string, { outcome?: string } | undefined>> };
+  // A case run directly returns typed stops; the report reads them through the interim projection.
+  const byRecord = Object.fromEntries(
+    Object.entries(verdict.byRecord ?? {}).map(([id, record]) => [
+      id,
+      "reason" in record ? interimLegacyCaseVerdict(record) : record,
+    ])
+  ) as Readonly<Record<string, { outcome?: string } | undefined>>;
+  return { verdict, byRecord };
 }
 
 const PUBLIC_FIELD = ["6.14-1", "6.15-1", "6.15-2"] as const;
@@ -543,7 +551,8 @@ test("legacy: a record decided by several Not verified variants keeps every caus
   } as unknown as SelectionFixture;
   const { byRecord } = await legacyRecords(FIELD_MINIMA, unseen);
   const record = byRecord["6.15-16"] as { cause?: string; detail?: string } | undefined;
-  assert.equal(record?.cause, "target", JSON.stringify(record));
+  // The target-side gap call site still reads as an untyped stop (suite-error), so both gaps read as the suite until typed by hand.
+  assert.equal(record?.cause, "suite", JSON.stringify(record));
   assert.match(record?.detail ?? "", PRIVACY_EQUIVALENCE);
   assert.match(record?.detail ?? "", NO_OBSERVATION);
 });

@@ -7,7 +7,7 @@ import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { ClientUnderTest } from "../src/harness/client-adapter.ts";
 import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import type { RepresentativeApprovalTrace } from "../src/harness/representative-approval.ts";
-import { makeContext, runCase } from "../src/harness/runner.ts";
+import { legacyOutcomeName, makeContext, runCase } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { ALL_CASES } from "../src/suite.ts";
@@ -136,7 +136,7 @@ it("approval surface: English wording alone is a hint, so the outcome stays Not 
   const verdict = evaluateApprovalSurface(
     approvalTrace({ ...surfaceBase, text: "You approve on behalf of Alex Example, as their parent." })
   );
-  assert.equal(verdict.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(verdict.outcome), "not-verified");
 });
 
 it("approval surface: a structured relationship bound to another grantor or subject does not pass", () => {
@@ -153,7 +153,7 @@ it("approval surface: a structured relationship bound to another grantor or subj
         relationship,
       })
     );
-    assert.equal(verdict.outcome, "not-verified", JSON.stringify(relationship));
+    assert.equal(legacyOutcomeName(verdict.outcome), "not-verified", JSON.stringify(relationship));
   }
 });
 

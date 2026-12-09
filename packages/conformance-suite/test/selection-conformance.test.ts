@@ -14,7 +14,7 @@ import type {
   SelectionRequest,
   TargetAdapter,
 } from "../src/harness/adapter.ts";
-import { makeContext, runCase } from "../src/harness/runner.ts";
+import { isUndecided, makeContext, runCase } from "../src/harness/runner.ts";
 import type {
   OwnerSelectionResult,
   SelectionDecision,
@@ -636,7 +636,8 @@ for (const testCase of SELECTION_REQUEST_SHAPE_CASES) {
     adapter.selectionFixture = async () => ({ ...fixture(), submit: async () => ({ outcome: INVALID }) });
     const blanket = await runCase(testCase, makeContext(adapter, []));
     assert.equal(blanket.outcome, "not-verified", blanket.detail ?? "");
-    assert.equal(blanket.cause, "target");
+    // The call site still reads as an untyped stop (suite-error), so its cause is the suite until the site is typed by hand.
+    assert.equal(blanket.cause, "suite");
   });
 }
 
@@ -1357,7 +1358,7 @@ it("a transient response for a valid selection is not reported as refusal", asyn
     { type: DATA_ACCESS, streams: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum] }] },
     { streams: [] }
   );
-  assert.equal("verdict" in result ? result.verdict.outcome : "pass", "not-verified");
+  assert.ok("verdict" in result && isUndecided(result.verdict));
 });
 
 it("a 429 on the valid request-shape control is not a target failure", async () => {

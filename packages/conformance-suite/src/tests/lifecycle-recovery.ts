@@ -4,9 +4,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { capturedExchanges, request } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
-import { fail, pass } from "../harness/runner.ts";
+import { fail, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
-import { HOUR, T0, unverified } from "./held-data.ts";
+import { HOUR, T0 } from "./held-data.ts";
 import { entry, lifecycleCase, matches, object, readExchange, recorded } from "./lifecycle-case.ts";
 
 const RECOVERY = "https://pdpp.dev/grant-lifecycle";
@@ -55,19 +55,19 @@ const requestShapes = lifecycleCase(
   async (fixture) => {
     const probe = fixture.recoveryProbe;
     if (!(probe && fixture.ordinaryDetail)) {
-      return unverified("No ordinary staged recovery and mixed-selection request probes.");
+      return suiteError("No ordinary staged recovery and mixed-selection request probes.");
     }
     const pair = await liveAndEnded(fixture);
     const otherClient = await fixture.issue({ client: "distinct-fixture-client", ownerId: OWNER });
     const otherOwner = await fixture.issue({ client: CLIENT, ownerId: "distinct-fixture-owner" });
     if (!(pair && otherClient && otherOwner)) {
-      return unverified("Could not arrange active and ended grants, a distinct client, and a distinct owner.");
+      return suiteError("Could not arrange active and ended grants, a distinct client, and a distinct owner.");
     }
     const [live, ended] = pair;
     const control = await probe.stage(live.clientId, OWNER, [detail([live.grantId, ended.grantId])]);
     if (!(control.approve && control.review)) {
       return undecided(control.status)
-        ? unverified("The valid recovery request got no decision, so it cannot show what recovery refuses.")
+        ? suiteError("The valid recovery request got no decision, so it cannot show what recovery refuses.")
         : fail("Recovery did not accept the active and ended grants of the same authenticated owner and client.");
     }
     // An observed leak fails the case; a request that got no decision is only left unverified at the end.
@@ -113,7 +113,7 @@ const requestShapes = lifecycleCase(
       }
     }
     return noDecision
-      ? unverified("A recovery request got no decision (no status or a service error), so its refusal is not shown.")
+      ? suiteError("A recovery request got no decision (no status or a service error), so its refusal is not shown.")
       : pass(capturedExchanges(...staged));
   }
 );
@@ -138,7 +138,7 @@ const reviewBinding = lifecycleCase(
     const probe = fixture.recoveryProbe;
     const pair = probe && (await liveAndEnded(fixture));
     if (!(probe && pair) || pair.some(({ issuedGrant }) => issuedGrant === undefined)) {
-      return unverified("No staged recovery review and independently observed issued grant facts.");
+      return suiteError("No staged recovery review and independently observed issued grant facts.");
     }
     const [live] = pair;
     const ids = pair.map(({ grantId }) => grantId);
@@ -167,16 +167,16 @@ const reviewBinding = lifecycleCase(
       return fail("The approved revision or retained consent changed the recovery client or granted set.");
     }
     if (!operations) {
-      return unverified(
+      return suiteError(
         "This adapter does not capture structured recovery operation statements on the review surface."
       );
     }
     if (!(approval.approved && approval.retained)) {
-      return unverified("No observation of both the immutable approval and retained consent bindings.");
+      return suiteError("No observation of both the immutable approval and retained consent bindings.");
     }
     return approval.status === 200
       ? pass(capturedExchanges(staged, approval))
-      : unverified(
+      : suiteError(
           "No successful approval with observation of both the immutable approval and retained consent bindings."
         );
   }
@@ -209,7 +209,7 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
   async (fixture, query) => {
     const probe = fixture.recoveryProbe;
     if (!(probe?.inventory && fixture.recover && fixture.introspect && fixture.readObservation)) {
-      return unverified("No data-grant inventory and ordinary read/introspection controls.");
+      return suiteError("No data-grant inventory and ordinary read/introspection controls.");
     }
     const read = fixture.readObservation.bind(fixture);
     const canRead = async (credential: string) => {
@@ -218,26 +218,26 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
     };
     const pair = await liveAndEnded(fixture);
     if (!pair) {
-      return unverified("No active and revoked same-client grants.");
+      return suiteError("No active and revoked same-client grants.");
     }
     const [live, ended] = pair;
     const spent = await fixture.issue({ client: live.clientId, ownerId: OWNER, accessMode: "single_use" });
     if (!spent || spent.expiresAt <= spent.tokenExpiresAt || !(await canRead(spent.accessToken))) {
-      return unverified("No observed single-use window with a later underlying grant expiry.");
+      return suiteError("No observed single-use window with a later underlying grant expiry.");
     }
     await fixture.advanceTo(spent.tokenExpiresAt);
     if (!matches(entry(await query(spent), spent), "window_closed", "permitted")) {
-      return unverified("The single-use read window was not closed while its underlying grant remained in force.");
+      return suiteError("The single-use read window was not closed while its underlying grant remained in force.");
     }
     const before = await probe.inventory(OWNER, live.clientId);
     if (!([live, ended, spent].every(({ grantId }) => before.includes(grantId)) && (await canRead(live.accessToken)))) {
-      return unverified("The data-grant inventory or positive read control is missing.");
+      return suiteError("The data-grant inventory or positive read control is missing.");
     }
     const result = await fixture.recover(live.clientId, [live.grantId, ended.grantId, spent.grantId]);
     const token = object(result.body).access_token;
     if (result.status !== 200 || typeof token !== "string") {
       return undecided(result.status)
-        ? unverified("The valid recovery request got no decision, so what it opens cannot be judged.")
+        ? suiteError("The valid recovery request got no decision, so what it opens cannot be judged.")
         : fail("The valid recovery request did not yield a credential.");
     }
     const after = await probe.inventory(OWNER, live.clientId);
@@ -277,12 +277,12 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
     }
     // The denials only isolate recovery if the same read surface still works and answers with a refusal.
     if (!(await canRead(live.accessToken))) {
-      return unverified("No healthy read of the unchanged live grant after recovery to show the denials are specific.");
+      return suiteError("No healthy read of the unchanged live grant after recovery to show the denials are specific.");
     }
     if (
       !(matches(endedAnswer, "revoked", "permitted", T0 + HOUR) && matches(spentAnswer, "window_closed", "permitted"))
     ) {
-      return unverified(
+      return suiteError(
         "The lifecycle answer for the ended or spent grant after recovery was missing or undecodable, so its state is unknown."
       );
     }
@@ -294,7 +294,7 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
           endedResponse.evidence,
           spentResponse.evidence,
         ])
-      : unverified(
+      : suiteError(
           "A read or introspection after recovery gave no authorization refusal or inactive answer (redirect or no decodable response)."
         );
   }

@@ -23,8 +23,9 @@ import { isDeepStrictEqual } from "node:util";
 import { errorBody, requestCore } from "../harness/http.ts";
 import type { ProvenancePolicyFixture, ProvenanceSibling } from "../harness/record-operator-fixture.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, unverified } from "../harness/runner.ts";
+import { arrange, fail, notRun, pass, suiteError } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
+import { reason } from "../report/verdict.ts";
 import { digestFault } from "./evidence-binding.ts";
 import { object } from "./record-wire.ts";
 
@@ -84,13 +85,16 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const fixture = await context.adapter.provenancePolicyFixture?.();
       if (!fixture) {
-        return unverified(
-          "Requires provenancePolicyFixture: a deployment that configures a provenance-dependent RS decision, with independent evidence of the rule and the RS's own routing record. Without a policy the clause is unverified."
+        return notRun(
+          reason.input(
+            "capability:provenance-policy",
+            "Requires provenancePolicyFixture: a deployment that configures a provenance-dependent RS decision, with independent evidence of the rule and the RS's own routing record. Without a policy the clause is unverified."
+          )
         );
       }
       const unpinned = policyFault(fixture, context.adapter.independentPins?.provenancePolicySha256);
       if (unpinned) {
-        return unverified(`${unpinned} Unevidenced policy earns no credit.`);
+        return suiteError(`${unpinned} Unevidenced policy earns no credit.`);
       }
       const known = await readAs(context, fixture, fixture.siblings.known);
       const knownPath = `${KNOWN_PREFIX}${fixture.knownPath}`;
@@ -103,19 +107,19 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
         return fail("The grant with an unrecognized source kind was routed as a known provenance class.", evidence);
       }
       if (known.response.status !== 200 || known.row?.id !== fixture.recordId || known.routing !== knownPath) {
-        return unverified(
+        return suiteError(
           "The known sibling did not read the record on the named known path, so there is no positive control.",
           evidence
         );
       }
       if (!(routing && UNKNOWN_OUTCOMES.has(routing))) {
-        return unverified(
+        return suiteError(
           "The RS reported no classified routing for the unrecognized sibling, so its handling is unverified.",
           evidence
         );
       }
       if (routing === "refused" && unknown.response.status === 200) {
-        return unverified(
+        return suiteError(
           "The RS recorded a refusal but served the record, so the routing label is inconsistent.",
           evidence
         );
@@ -134,17 +138,17 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
           "The captured response did not establish an authorization refusal."
         );
         if (decision.decision !== "refused") {
-          return unverified("The captured response did not establish an authorization refusal.", evidence);
+          return suiteError("The captured response did not establish an authorization refusal.", evidence);
         }
       }
       if (routing === "unknown-class" && unknown.response.status !== 200) {
-        return unverified("The fixture did not observe the unknown-class read complete.", evidence);
+        return suiteError("The fixture did not observe the unknown-class read complete.", evidence);
       }
       if (
         unknown.response.status === 200 &&
         (unknown.row?.id !== fixture.recordId || !isDeepStrictEqual(unknown.row?.data, known.row?.data))
       ) {
-        return unverified(
+        return suiteError(
           "The sibling rows differ in data as well as source.kind, so the pair does not isolate the kind.",
           evidence
         );

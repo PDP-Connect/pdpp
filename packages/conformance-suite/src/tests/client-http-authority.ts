@@ -11,7 +11,7 @@
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ClientFixtureResponse, ClientRequest, ClientUnderTest } from "../harness/client-adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, pass, suiteError } from "../harness/runner.ts";
 import {
   observedRecordReads,
   requestAction,
@@ -108,7 +108,7 @@ async function judgeScenarios(
   facts: string
 ): Promise<CaseVerdict> {
   if (!client) {
-    return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
+    return suiteError("Requires a ClientUnderTest adapter with a fixture request log.");
   }
   const exchanges: ClientRequest[] = [];
   let unresolved: CaseVerdict | undefined;
@@ -116,7 +116,7 @@ async function judgeScenarios(
     // biome-ignore lint/performance/noAwaitInLoops: each scenario configures the same loopback fixture.
     const observed = await observe(client, scenario.response);
     if (observed.reads.length === 0) {
-      unresolved ??= unverified(UNREACHED);
+      unresolved ??= suiteError(UNREACHED);
       continue;
     }
     const verdict = judge(observed, scenario, client);
@@ -130,7 +130,7 @@ async function judgeScenarios(
     return unresolved;
   }
   const evidence = observedRecordReads(exchanges, facts);
-  return evidence ? pass(evidence) : unverified("Finished responses matching the fixture's recorded requests.");
+  return evidence ? pass(evidence) : suiteError("Finished responses matching the fixture's recorded requests.");
 }
 
 // --------------------------------------------------------------------------- redirection
@@ -179,11 +179,11 @@ function judgeFollowedRedirect(
   }
   const status = next.responseStatus;
   if (status === undefined) {
-    return unverified("A completed response from the followed redirect Location.");
+    return suiteError("A completed response from the followed redirect Location.");
   }
   const expected = surfacedStatus(client, status);
   if (expected === undefined) {
-    return unverified(surfacedHandlingInput("a followed HTTP redirect"));
+    return suiteError(surfacedHandlingInput("a followed HTTP redirect"));
   }
   if (result.status !== expected || (status >= 200 && status < 300)) {
     return fail("The client reported a failure inconsistent with the response from the redirect Location.");
@@ -205,7 +205,7 @@ const redirectCase: ConformanceCase = {
         const [first] = reads;
         const { status } = scenario as (typeof redirectScenarios)[number];
         if (first?.responseStatus !== status) {
-          return unverified("The peer's completed redirect response was not observed.");
+          return suiteError("The peer's completed redirect response was not observed.");
         }
         if ("threw" in result) {
           return fail(`The client threw on ${scenario.description}: ${result.threw}`);
@@ -230,7 +230,7 @@ const redirectCase: ConformanceCase = {
         }
         const expected = surfacedStatus(under, status);
         if (expected === undefined) {
-          return unverified(surfacedHandlingInput("an unfollowed HTTP redirect"));
+          return suiteError(surfacedHandlingInput("an unfollowed HTTP redirect"));
         }
         return result.status === expected ? undefined : fail("The client changed an unfollowed redirect's status.");
       },
@@ -300,7 +300,7 @@ const retryAfterCase: ConformanceCase = {
       retryAfterScenarios,
       ({ reads, afterInitial }, scenario) => {
         if (scenario.response.kind !== "error") {
-          return unverified("A completed peer response with the scenario's HTTP status and retry instruction.");
+          return suiteError("A completed peer response with the scenario's HTTP status and retry instruction.");
         }
         const [initial] = reads;
         const { status } = scenario.response;
@@ -322,10 +322,10 @@ const retryAfterCase: ConformanceCase = {
           }
         }
         if (missingFirstStatus) {
-          return unverified("A completed peer response with the scenario's HTTP status and retry instruction.");
+          return suiteError("A completed peer response with the scenario's HTTP status and retry instruction.");
         }
         return missingTiming
-          ? unverified("The time the peer sent each response and received each further request.")
+          ? suiteError("The time the peer sent each response and received each further request.")
           : undefined;
       },
       "The peer answered 429 or 503 with Retry-After and logged no request before the wait passed."
@@ -357,7 +357,7 @@ const finalStatusCase: ConformanceCase = {
       ({ reads, afterInitial, result }, scenario, under) => {
         const { status } = scenario as (typeof finalScenarios)[number];
         if (reads[0]?.responseStatus !== status) {
-          return unverified("The peer's completed error response was not observed.");
+          return suiteError("The peer's completed error response was not observed.");
         }
         const actions = JSON.stringify(afterInitial.map(requestAction));
         const control = controlByStatus.get(status);
@@ -377,7 +377,7 @@ const finalStatusCase: ConformanceCase = {
         }
         const expected = surfacedStatus(under, status);
         if (expected === undefined) {
-          return unverified(surfacedHandlingInput(`a ${status} with an opaque error identifier`));
+          return suiteError(surfacedHandlingInput(`a ${status} with an opaque error identifier`));
         }
         return !result.ok && result.status === expected
           ? undefined
@@ -388,7 +388,7 @@ const finalStatusCase: ConformanceCase = {
       "The peer saw the same follow-up behavior for the same error status across the tested opaque identifiers."
     ).then((verdict) =>
       verdict.outcome === "pass" && client && !surfacesPeerOutcome(client)
-        ? unverified(
+        ? suiteError(
             surfacedHandlingInput("an absent, unknown, malformed or incompatible error identifier on a 403 or 404")
           )
         : verdict

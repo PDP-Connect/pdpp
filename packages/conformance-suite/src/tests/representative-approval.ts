@@ -20,7 +20,7 @@ import type {
   RepresentativeRefusalTrace,
 } from "../harness/representative-approval.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, pass, suiteError } from "../harness/runner.ts";
 import { object, selectionCase } from "./selection-resolution.ts";
 
 const SENTENCE = /[.!?;\n]+/u;
@@ -69,11 +69,11 @@ function approvalCase(
   return selectionCase("AS-23", slug, assertion, async (fixture) => {
     const trace = await fixture.representativeApproval?.();
     if (!trace?.approvals.length) {
-      return unverified("Requires a completed ordinary representative approval and the AS's own approval records.");
+      return suiteError("Requires a completed ordinary representative approval and the AS's own approval records.");
     }
     const listed = bindings(trace.grant.grantors);
     if (!listed) {
-      return unverified("The observed grant listed no `grantors`, so it is not a representative approval.");
+      return suiteError("The observed grant listed no `grantors`, so it is not a representative approval.");
     }
     const verdict = check(trace, listed);
     return decidedByGrant && verdict.outcome === "pass" ? pass(capturedExchanges(trace.exchange)) : verdict;
@@ -123,7 +123,7 @@ export function evaluateAuthorityOrder(trace: Trace): CaseVerdict {
     ({ authorityVerifiedAt, subjectInformationShownAt }) =>
       authorityVerifiedAt === null || subjectInformationShownAt === null
   )
-    ? unverified("The trace omitted when authority was verified or subject-specific information was first shown.")
+    ? suiteError("The trace omitted when authority was verified or subject-specific information was first shown.")
     : pass();
 }
 
@@ -157,7 +157,7 @@ export function evaluateApprovalSurface(trace: Trace): CaseVerdict {
     return fail("A grantor's approval surface carried no statement.");
   }
   if (surfaces.some((surface) => surface === undefined)) {
-    return unverified("The approval surface could not be captured for every grantor.");
+    return suiteError("The approval surface could not be captured for every grantor.");
   }
   // Wording is a hint. A pass needs the surface's own structured relationship, bound to this grantor,
   // capacity, subject and revision, together with wording that names both labels and does not negate it.
@@ -178,7 +178,7 @@ export function evaluateApprovalSurface(trace: Trace): CaseVerdict {
   });
   return states.every(Boolean)
     ? pass()
-    : unverified(
+    : suiteError(
         "Human review must determine whether alternative wording tells each grantor they approve on the subject's behalf and in which capacity; wording alone, or a relationship not bound to this approval, does not show it."
       );
 }
@@ -194,7 +194,7 @@ export function evaluateSubjectSeparation(trace: Trace, listed: readonly Grantor
   }
   return typeof subject?.id === "string"
     ? pass()
-    : unverified("The observed grant carried no `subject.id` to compare with the grantors.");
+    : suiteError("The observed grant carried no `subject.id` to compare with the grantors.");
 }
 
 export function evaluateRefusal(trace: RepresentativeRefusalTrace): CaseVerdict {
@@ -212,7 +212,7 @@ export function evaluateRefusal(trace: RepresentativeRefusalTrace): CaseVerdict 
     trace.authorityDecision !== "refused" ||
     !trace.canaries.length
   ) {
-    return unverified(
+    return suiteError(
       "Requires an authenticated grantor, a recorded completed authority refusal, and seeded subject-specific markers."
     );
   }
@@ -255,7 +255,7 @@ export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = [
     async (fixture) => {
       const trace = await fixture.representativeRefusal?.();
       if (!trace) {
-        return unverified("Requires an authenticated grantor outside the authority policy.");
+        return suiteError("Requires an authenticated grantor outside the authority policy.");
       }
       const verdict = evaluateRefusal(trace);
       return verdict.outcome === "pass" ? pass(capturedExchanges(trace.exchange)) : verdict;

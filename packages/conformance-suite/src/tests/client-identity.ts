@@ -37,8 +37,9 @@ import type { TargetAdapter, UrlHostedClientDocument, UrlHostedClientOutcome } f
 import { capturedExchanges, isNonDecision, outcomeExchange } from "../harness/http.ts";
 import { closeLoopback, listenLoopback } from "../harness/loopback.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 
 const NO_HOOK =
   "The adapter has no offerUrlHostedClientIdentity hook, so no client identity document can be presented to this AS and the unregistered-client interoperability obligation is unobservable.";
@@ -117,11 +118,11 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
       "The adapter observes a valid client identity document fetched from its HTTPS URL and the resulting admission decision.",
     async run({ adapter }) {
       if (!adapter.offerUrlHostedClientIdentity) {
-        return unverified(NO_HOOK);
+        return notRun(reason.control("offerUrlHostedClientIdentity", NO_HOOK));
       }
       const hosted = await identityFixture(adapter);
       if (!hosted) {
-        return unverified("A trusted HTTPS host that can serve a controlled client identity document.");
+        return suiteError("A trusted HTTPS host that can serve a controlled client identity document.");
       }
       try {
         const document = validDocument(hosted.url, REDIRECT_URI);
@@ -132,12 +133,12 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           redirectUri: REDIRECT_URI,
         });
         if (!outcome) {
-          return unverified(NO_HOOK);
+          return notRun(reason.control("hook", NO_HOOK));
         }
         const evidence = outcomeEvidence(outcome);
 
         if (!isHttps(hosted) || outcome.documentFetched !== true) {
-          return unverified("A valid client identity document fetched over HTTPS from its client_id URL.", evidence);
+          return suiteError("A valid client identity document fetched over HTTPS from its client_id URL.", evidence);
         }
         if (
           outcome.policyDenied ||
@@ -145,7 +146,7 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           outcome.status >= 500 ||
           isNonDecision(outcome.status)
         ) {
-          return unverified(
+          return inconclusive(
             "An identity decision independent of authorization policy or a transport failure.",
             evidence
           );
@@ -155,7 +156,7 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         }
         return outcome.errorCode === "unregistered_client"
           ? fail("The server refused the valid HTTPS identity solely because it was unregistered.", evidence)
-          : unverified("The reason for refusal of the valid HTTPS identity.", evidence);
+          : suiteError("The reason for refusal of the valid HTTPS identity.", evidence);
       } finally {
         await hosted.close();
       }
@@ -174,11 +175,11 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
       "A document that does not assert the URL it was retrieved from is refused, while a valid document from the same host is accepted.",
     async run({ adapter }) {
       if (!adapter.offerUrlHostedClientIdentity) {
-        return unverified(NO_HOOK);
+        return notRun(reason.control("offerUrlHostedClientIdentity", NO_HOOK));
       }
       const hosted = await identityFixture(adapter);
       if (!hosted) {
-        return unverified("A trusted HTTPS host that can serve the valid and mismatched identities.");
+        return suiteError("A trusted HTTPS host that can serve the valid and mismatched identities.");
       }
       try {
         const document = validDocument(hosted.url, REDIRECT_URI);
@@ -192,10 +193,10 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           redirectUri: REDIRECT_URI,
         });
         if (!control) {
-          return unverified(NO_HOOK);
+          return notRun(reason.control("hook", NO_HOOK));
         }
         if (!(control.accepted && control.documentFetched === true) || control.policyDenied) {
-          return unverified(
+          return suiteError(
             "Acceptance of the matching client identity after a completed document fetch on the same host."
           );
         }
@@ -216,7 +217,7 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           redirectUri: REDIRECT_URI,
         });
         if (!outcome) {
-          return unverified(NO_HOOK);
+          return notRun(reason.control("hook", NO_HOOK));
         }
         const evidence = outcomeEvidence(control, outcome);
         if (outcome.accepted && outcome.documentFetched === true) {
@@ -226,7 +227,7 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           );
         }
         if (outcome.status === undefined || outcome.status >= 500 || isNonDecision(outcome.status)) {
-          return unverified(
+          return inconclusive(
             `The AS returned ${outcome.status ?? "no status"} while checking the mismatched client document; no identity decision was observed.`,
             evidence
           );
@@ -241,7 +242,7 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         ) {
           return pass(evidence);
         }
-        return unverified(
+        return suiteError(
           "An HTTPS identity validation control and an observed refusal specifically for the mismatched client_id.",
           evidence
         );

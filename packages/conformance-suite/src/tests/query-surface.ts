@@ -18,9 +18,10 @@ import { PreconditionFailed } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { CoreContractUnavailable, errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, inconclusive, isUndecided, notRun, pass, suiteError, undecidedText } from "../harness/runner.ts";
 import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
 import type { Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import type { ConsentTimeFormat } from "../source/consent-time.ts";
 import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
 import { clientSyncCheckpointContext } from "./record-context.ts";
@@ -283,7 +284,7 @@ async function checkStreamBeginningSync(
 async function checkCheckpointPlacement(context: Parameters<ConformanceCase["run"]>[0]): Promise<CaseVerdict> {
   const first = await grantForFirstStream(context.adapter, context.streams);
   return "unverified" in first
-    ? unverified(first.unverified)
+    ? suiteError(first.unverified)
     : checkStreamBeginningSync(context, first, "checkpoint-placement");
 }
 
@@ -295,10 +296,10 @@ async function checkStreamEnumeration(
     const grant = await issueStreamGrant(context.adapter, stream);
     return grant
       ? await checkStreamBeginningSync(context, { grant, stream }, "record-enumeration")
-      : unverified("The target could not issue a grant for this stream.");
+      : suiteError("The target could not issue a grant for this stream.");
   } catch (error) {
     if (error instanceof PreconditionFailed) {
-      return unverified(error.message);
+      return suiteError(error.message);
     }
     throw error;
   }
@@ -306,7 +307,7 @@ async function checkStreamEnumeration(
 
 async function checkRecordEnumeration(context: Parameters<ConformanceCase["run"]>[0]): Promise<CaseVerdict> {
   if (!context.streams.length) {
-    return unverified("The adapter seeded no streams.");
+    return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
   }
   const evidence: Evidence[] = [];
   let failure: string | undefined;
@@ -317,8 +318,8 @@ async function checkRecordEnumeration(context: Parameters<ConformanceCase["run"]
     evidence.push(...(result.evidence ?? []));
     if (result.outcome === "fail") {
       failure ??= `Stream "${stream.name}": ${result.detail}`;
-    } else if (result.outcome === "not-verified") {
-      incomplete ??= `Stream "${stream.name}": ${result.detail}`;
+    } else if (isUndecided(result)) {
+      incomplete ??= `Stream "${stream.name}": ${undecidedText(result)}`;
     }
   }
   if (failure) {
@@ -383,7 +384,7 @@ function judgeOwnerDelete(
         );
   }
   if (isNonDecision(response.status)) {
-    return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+    return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
   }
   if (response.status >= 200 && response.status < 300) {
     return fail(
@@ -391,7 +392,7 @@ function judgeOwnerDelete(
       evidence
     );
   }
-  return unverified(
+  return suiteError(
     `Deleting ${what} returned ${response.status}, so this deployment gave this case no working owner delete to observe.`
   );
 }
@@ -420,7 +421,7 @@ async function judgeRecordGone(
     );
   }
   if (detail.status !== 404) {
-    return unverified(`HTTP ${detail.status} did not decide whether the deleted record is still readable.`, [
+    return inconclusive(`HTTP ${detail.status} did not decide whether the deleted record is still readable.`, [
       detail.evidence,
     ]);
   }
@@ -433,7 +434,7 @@ async function judgeRecordGone(
     });
     const body = asList(listed.json);
     if (listed.status !== 200 || !body) {
-      return unverified(`HTTP ${listed.status} did not decide whether the deleted record is still listed.`, [
+      return inconclusive(`HTTP ${listed.status} did not decide whether the deleted record is still listed.`, [
         listed.evidence,
       ]);
     }
@@ -448,12 +449,12 @@ async function judgeRecordGone(
     }
     cursor = typeof body.next_cursor === "string" ? body.next_cursor : undefined;
     if (!cursor) {
-      return unverified("A list page reported more records but carried no next_cursor to read them.", [
+      return suiteError("A list page reported more records but carried no next_cursor to read them.", [
         listed.evidence,
       ]);
     }
   }
-  return unverified(
+  return suiteError(
     `The stream lists more than ${MAX_SYNC_HOPS} pages, so absence of the deleted record is not shown.`
   );
 }
@@ -488,22 +489,25 @@ async function armTombstone(
   // as the same principal so the two cursors share a scope.
   const owner = await adapter.ownerToken();
   if (!owner) {
-    return unverified("The target issues no owner token, so no record can be deleted to observe.");
+    return suiteError("The target issues no owner token, so no record can be deleted to observe.");
   }
   // Only a record the adapter itself declared disposable may be deleted:
   // visibility to the owner token says nothing about who else depends on a record.
   // Prefer a later stream so deletions do not disturb the other cases' controls.
   const stream = streams.findLast((entry) => entry.recordCount > 0 && (entry.disposableOwnerRecords?.length ?? 0) > 0);
   if (!stream?.disposableOwnerRecords) {
-    return unverified(
-      "No seeded stream declares disposableOwnerRecords, and a record is never deleted just because the owner token can see it."
+    return notRun(
+      reason.fixture(
+        "seeded-streams",
+        "No seeded stream declares disposableOwnerRecords, and a record is never deleted just because the owner token can see it."
+      )
     );
   }
   const { disposableOwnerRecords } = stream;
   const ownerQuery = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
   const narrow = stream.fields.find((field) => !stream.primaryKey.includes(field));
   if (sparseFields && !narrow) {
-    return unverified("The stream has no non-key field for an owner sparse projection.");
+    return suiteError("The stream has no non-key field for an owner sparse projection.");
   }
   const syncQuery = { ...ownerQuery, ...(sparseFields && narrow ? { fields: narrow } : {}) };
   const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
@@ -514,7 +518,7 @@ async function armTombstone(
     query: { ...syncQuery, changes_since: "beginning" },
   });
   if (isNonDecision(opened.status)) {
-    return unverified(`HTTP ${opened.status} did not decide this resource-server check.`, [opened.evidence]);
+    return inconclusive(`HTTP ${opened.status} did not decide this resource-server check.`, [opened.evidence]);
   }
   if (opened.status !== 200) {
     return fail(
@@ -524,13 +528,13 @@ async function armTombstone(
   }
   const openedBody = asList(opened.json);
   if (openedBody?.has_more === true) {
-    return unverified(
+    return suiteError(
       "The first sync page was not terminal, and this case does not page to the end; the resume token is only defined on the terminal page."
     );
   }
   const resumeToken = openedBody?.next_changes_since;
   if (typeof resumeToken !== "string" || resumeToken.length === 0) {
-    return unverified(
+    return suiteError(
       "The terminal page carried no next_changes_since, so there is no cursor to resume from. RS-8 covers that requirement directly."
     );
   }
@@ -540,7 +544,7 @@ async function armTombstone(
       disposableOwnerRecords.some((entry) => entry.id === record.id && entry.instanceId === record.instance_id)
   );
   if (!(victim?.id && victim.instance_id)) {
-    return unverified(
+    return suiteError(
       "The sync session returned no live record matching a declared disposableOwnerRecords id and instance."
     );
   }
@@ -617,7 +621,7 @@ function inspectHiddenWriteDelta(
     );
   }
   if (hiddenBody.has_more !== false) {
-    return unverified("The hidden-write delta was not terminal.");
+    return suiteError("The hidden-write delta was not terminal.");
   }
   return undefined;
 }
@@ -645,7 +649,7 @@ function verifyResumedProjection(
   if (!updated) {
     return visibleBody.has_more === false
       ? fail(`The terminal delta omitted the expected record after an authorized write to '${changedField}'.`, evidence)
-      : unverified("The visible-write delta was not terminal.");
+      : suiteError("The visible-write delta was not terminal.");
   }
   const projection = object(updated.data);
   if (duplicates.length > 0 || !projection || updated.deleted === true) {
@@ -654,7 +658,7 @@ function verifyResumedProjection(
   if (projection[changedField] !== expectedValue) {
     return fail("The resumed record did not contain the exact committed value of the granted field.", evidence);
   }
-  return visibleBody.has_more === false ? pass(evidence) : unverified("The visible-write delta was not terminal.");
+  return visibleBody.has_more === false ? pass(evidence) : suiteError("The visible-write delta was not terminal.");
 }
 
 export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
@@ -672,7 +676,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const got = await grantForFirstStream(adapter, streams);
       if ("unverified" in got) {
-        return unverified(got.unverified);
+        return suiteError(got.unverified);
       }
       const response = await requestCore(
         adapter.baseUrl,
@@ -683,7 +687,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         }
       );
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 200) {
         return fail(
@@ -727,7 +731,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const got = await grantForFirstStream(adapter, streams);
       if ("unverified" in got) {
-        return unverified(got.unverified);
+        return suiteError(got.unverified);
       }
       const response = await requestCore(
         adapter.baseUrl,
@@ -740,7 +744,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         }
       );
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status === 200) {
         return fail(
@@ -749,7 +753,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         );
       }
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status >= 500) {
         return fail(
@@ -758,7 +762,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         );
       }
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 400) {
         return fail(`Expected 400 for a malformed cursor, got ${response.status}.`, [response.evidence]);
@@ -794,11 +798,14 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const stream = streams.find((s) => s.semantics === "mutable_state");
       if (!stream) {
-        return unverified("The adapter seeded no mutable_state stream.");
+        return suiteError("The adapter seeded no mutable_state stream.");
       }
       if (!adapter.writeRecordField) {
-        return unverified(
-          "The adapter has no writeRecordField hook, so no change can be confined to a single field and the projection/unprojected distinction this clause turns on cannot be constructed."
+        return notRun(
+          reason.control(
+            "writeRecordField",
+            "The adapter has no writeRecordField hook, so no change can be confined to a single field and the projection/unprojected distinction this clause turns on cannot be constructed."
+          )
         );
       }
       // A narrowed grant: at least one field in, at least one field out. With
@@ -818,13 +825,13 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const fieldType = (field: string) => metadata?.schemaFieldTypes?.[field] ?? "string";
       const inProjection = writable.find((field) => fieldType(field) === "string");
       if (!inProjection || writable.length < 2) {
-        return unverified(
+        return suiteError(
           `Stream '${stream.name}' declares fewer than two non-primary-key fields, so no grant can both include and exclude one and the clause has nothing to act on.`
         );
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [inProjection] }] });
       if (!grant) {
-        return unverified(`The target issued no narrowed grant over '${stream.name}'.`);
+        return suiteError(`The target issued no narrowed grant over '${stream.name}'.`);
       }
       // The hidden field comes from the complement of the RESOLVED allowlist,
       // not of the request. Schema-required fields are added to every resolved
@@ -833,7 +840,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       // delta and would be reported as a leak.
       const allowlist = await resolvedFieldAllowlist(adapter, grant, stream.name);
       if (!allowlist) {
-        return unverified(
+        return suiteError(
           "The resolved field allowlist is not observable (no grant body and no introspection route), so a field outside it cannot be chosen."
         );
       }
@@ -842,7 +849,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         hidden.find((field) => fieldType(field) === "string") ??
         hidden.find((field) => fieldType(field) === "array" && metadata?.schemaFieldItemTypes?.[field] === "string");
       if (!(outOfProjection && allowlist.includes(inProjection))) {
-        return unverified(
+        return suiteError(
           `The resolved field list (${allowlist.join(", ")}) leaves no suitable writable field pair for the projection controls.`
         );
       }
@@ -853,7 +860,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { changes_since: "beginning" },
       });
       if (isNonDecision(opened.status)) {
-        return unverified(`HTTP ${opened.status} did not decide this resource-server check.`, [opened.evidence]);
+        return inconclusive(`HTTP ${opened.status} did not decide this resource-server check.`, [opened.evidence]);
       }
       if (opened.status !== 200) {
         return fail(`Opening a changes_since session on a mutable_state stream returned ${opened.status}.`, [
@@ -862,17 +869,17 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const openedBody = asList(opened.json);
       if (openedBody?.has_more !== false || !Array.isArray(openedBody.data)) {
-        return unverified("Requires a complete, terminal opening sync page to select an unambiguous writable record.");
+        return suiteError("Requires a complete, terminal opening sync page to select an unambiguous writable record.");
       }
       const resumeToken = openedBody.next_changes_since;
       if (typeof resumeToken !== "string" || resumeToken.length === 0) {
-        return unverified(
+        return suiteError(
           "The terminal page carried no next_changes_since, so no delta can be taken. RS-8 covers that."
         );
       }
       const subject = findUnambiguousWritableRecord(openedBody.data);
       if (!subject?.id) {
-        return unverified(
+        return suiteError(
           "The opening sync session returned no live record with an observed instance and unique writable ID."
         );
       }
@@ -888,7 +895,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         fieldType(outOfProjection) === "array" ? [hiddenMarker] : hiddenMarker
       );
       if (!wroteHidden) {
-        return unverified(`The target could not write field '${outOfProjection}' of record '${subject.id}'.`);
+        return suiteError(`The target could not write field '${outOfProjection}' of record '${subject.id}'.`);
       }
       const afterHidden = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
@@ -914,7 +921,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const visibleValue = `pdpp-conformance-visible-${Date.now()}`;
       const wroteVisible = await adapter.writeRecordField(stream.name, subject.id, inProjection, visibleValue);
       if (!wroteVisible) {
-        return unverified(`The target could not write field '${inProjection}', so there is no positive control.`);
+        return suiteError(`The target could not write field '${inProjection}', so there is no positive control.`);
       }
       const afterVisible = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
@@ -947,26 +954,29 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const stream = streams.find((s) => s.semantics === "mutable_state");
       if (!stream) {
-        return unverified("The adapter seeded no mutable_state stream.");
+        return suiteError("The adapter seeded no mutable_state stream.");
       }
       if (!adapter.writeRecordField) {
-        return unverified(
-          "The adapter has no writeRecordField hook, so no write can be made to arrive mid-session and the anchoring rule has nothing to act on."
+        return notRun(
+          reason.control(
+            "writeRecordField",
+            "The adapter has no writeRecordField hook, so no write can be made to arrive mid-session and the anchoring rule has nothing to act on."
+          )
         );
       }
       if (stream.recordCount < 2) {
-        return unverified(
+        return suiteError(
           `Stream '${stream.name}' seeds ${stream.recordCount} record(s); a session must paginate for this clause to bind, which needs at least two.`
         );
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
-        return unverified(`The target issued no grant over '${stream.name}'.`);
+        return suiteError(`The target issued no grant over '${stream.name}'.`);
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const field = stream.fields.find((f) => f !== "id") ?? stream.fields[0];
       if (!field) {
-        return unverified(`Stream '${stream.name}' declares no writable field.`);
+        return suiteError(`Stream '${stream.name}' declares no writable field.`);
       }
 
       // Page 1 of a sync session, deliberately short so the session paginates.
@@ -975,7 +985,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { changes_since: "beginning", limit: "1" },
       });
       if (isNonDecision(page1.status)) {
-        return unverified(`HTTP ${page1.status} did not decide this resource-server check.`, [page1.evidence]);
+        return inconclusive(`HTTP ${page1.status} did not decide this resource-server check.`, [page1.evidence]);
       }
       if (page1.status !== 200) {
         return fail(`Opening a paginated changes_since session returned ${page1.status}.`, [page1.evidence]);
@@ -983,7 +993,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const page1Body = asList(page1.json);
       const nextCursor = page1Body?.next_cursor;
       if (page1Body?.has_more !== true || typeof nextCursor !== "string" || nextCursor.length === 0) {
-        return unverified(
+        return suiteError(
           "The opening sync page was already terminal, so this session never paginates and the anchoring rule does not bind it."
         );
       }
@@ -1007,7 +1017,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       // can appear again within this session is a re-read clock.
       const [writtenRecordId] = [...onPage1];
       if (writtenRecordId === undefined) {
-        return unverified("The opening sync page returned no identifiable record to write to.");
+        return suiteError("The opening sync page returned no identifiable record to write to.");
       }
       const wrote = await adapter.writeRecordField(
         stream.name,
@@ -1016,7 +1026,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         `pdpp-conformance-midsession-${Date.now()}`
       );
       if (!wrote) {
-        return unverified(`The target could not write field '${field}' of record '${writtenRecordId}'.`);
+        return suiteError(`The target could not write field '${field}' of record '${writtenRecordId}'.`);
       }
 
       const evidence = [page1.evidence];
@@ -1033,14 +1043,14 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
             : undefined,
       });
       if ("unavailable" in drained) {
-        return unverified(drained.unavailable, evidence);
+        return suiteError(drained.unavailable, evidence);
       }
       if ("fail" in drained) {
         return fail(drained.fail, evidence);
       }
       const { terminalToken } = drained;
       if (typeof terminalToken !== "string" || terminalToken.length === 0) {
-        return unverified(
+        return suiteError(
           "The session's terminal page carried no next_changes_since, so the next session cannot be opened."
         );
       }
@@ -1054,7 +1064,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       });
       evidence.push(nextSession.evidence);
       if (isCursorExpired(nextSession) || cannotDecideFromWire(nextSession.status)) {
-        return unverified(`HTTP ${nextSession.status} did not decide the resumed resource-server check.`, evidence);
+        return inconclusive(`HTTP ${nextSession.status} did not decide the resumed resource-server check.`, evidence);
       }
       if (nextSession.status !== 200) {
         return fail(`Opening the next changes_since session returned ${nextSession.status}.`, evidence);
@@ -1082,19 +1092,22 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const stream = streams.find((s) => s.primaryKey.length > 1);
       if (!stream) {
-        return unverified(
-          "No seeded stream declares a compound primary key, so the array encoding this clause governs has nothing to act on."
+        return notRun(
+          reason.fixture(
+            "seeded-streams",
+            "No seeded stream declares a compound primary key, so the array encoding this clause governs has nothing to act on."
+          )
         );
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
-        return unverified(`The target issued no grant over '${stream.name}'.`);
+        return suiteError(`The target issued no grant over '${stream.name}'.`);
       }
       const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: grant.accessToken,
       });
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 200) {
         return fail(`Reading '${stream.name}' returned ${response.status}.`, [response.evidence]);
@@ -1105,7 +1118,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const records = asList(response.json)?.data ?? [];
       const [record] = records;
       if (!record?.data) {
-        return unverified(`The read of '${stream.name}' returned no record carrying data to derive a key from.`);
+        return suiteError(`The read of '${stream.name}' returned no record carrying data to derive a key from.`);
       }
 
       const components = stream.primaryKey.map((field) => record.data?.[field]);
@@ -1160,11 +1173,14 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const got = await grantForMutableStream(adapter, streams);
       if ("unverified" in got) {
-        return unverified(got.unverified);
+        return suiteError(got.unverified);
       }
       if (!adapter.expireSyncCursor) {
-        return unverified(
-          "The adapter has no expireSyncCursor hook, so no cursor can be aged. Sleeping out a real retention period is not a test, and faking the clock tests the fake — so the target has to be asked to retire a token it issued."
+        return notRun(
+          reason.control(
+            "expireSyncCursor",
+            "The adapter has no expireSyncCursor hook, so no cursor can be aged. Sleeping out a real retention period is not a test, and faking the clock tests the fake — so the target has to be asked to retire a token it issued."
+          )
         );
       }
       const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
@@ -1184,7 +1200,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       // damaging the rest of the run.
       const writable = got.stream.fields.find((f) => !got.stream.primaryKey.includes(f));
       if (!(adapter.writeRecordField && writable)) {
-        return unverified(
+        return suiteError(
           "This case needs writeRecordField and a non-primary-key field, so it can open a sync session at a position no other case shares. Without that, expiring its cursor would retire the identical token a later case obtains, and this case would corrupt the run rather than test it."
         );
       }
@@ -1198,7 +1214,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const seed = asList(opening.json)?.data?.find((r) => typeof r.id === "string" && !r.deleted)?.id;
       if (seed === undefined) {
-        return unverified("The opening sync session returned no record to advance the stream with.");
+        return suiteError("The opening sync session returned no record to advance the stream with.");
       }
       const advanced = await adapter.writeRecordField(
         got.stream.name,
@@ -1207,7 +1223,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         `pdpp-conformance-expiry-${Date.now()}`
       );
       if (!advanced) {
-        return unverified(
+        return suiteError(
           `The target could not write field '${writable}', so this case cannot isolate its own cursor.`
         );
       }
@@ -1217,18 +1233,18 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { changes_since: "beginning" },
       });
       if (isNonDecision(opened.status)) {
-        return unverified(`HTTP ${opened.status} did not decide this resource-server check.`, [opened.evidence]);
+        return inconclusive(`HTTP ${opened.status} did not decide this resource-server check.`, [opened.evidence]);
       }
       if (opened.status !== 200) {
         return fail(`Opening a changes_since session returned ${opened.status}.`, [opened.evidence]);
       }
       const openedBody = asList(opened.json);
       if (openedBody?.has_more === true) {
-        return unverified("The opening sync page was not terminal, and this case does not page to the end.");
+        return suiteError("The opening sync page was not terminal, and this case does not page to the end.");
       }
       const resumeToken = openedBody?.next_changes_since;
       if (typeof resumeToken !== "string" || resumeToken.length === 0) {
-        return unverified(
+        return suiteError(
           "The terminal page carried no next_changes_since, so there is no cursor to expire. RS-8 covers that."
         );
       }
@@ -1243,7 +1259,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       // A control passes only on a decoded list page: a 200 with a malformed body is not a resumed
       // session, and a later 410 could not then be attributed to expiry.
       if (isNonDecision(live.status)) {
-        return unverified(`HTTP ${live.status} did not decide this resource-server check.`, [live.evidence]);
+        return inconclusive(`HTTP ${live.status} did not decide this resource-server check.`, [live.evidence]);
       }
       if (live.status !== 200 || !isSyncList(asList(live.json))) {
         return fail(
@@ -1256,7 +1272,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
 
       const expired = await adapter.expireSyncCursor(got.stream.name, resumeToken);
       if (!expired) {
-        return unverified(
+        return suiteError(
           "This deployment does not expire sync cursors. Core makes expiry a MAY, so declining to retire historical version data is conforming and there is no obligation to observe."
         );
       }
@@ -1267,7 +1283,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const evidence = [opened.evidence, live.evidence, response.evidence];
 
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       const expiration =
         response.status === 410 && errorBody(response)?.code === "cursor_expired"
@@ -1307,7 +1323,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const got = await grantForFirstStream(adapter, streams);
       if ("unverified" in got) {
-        return unverified(got.unverified);
+        return suiteError(got.unverified);
       }
       const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
       const token = got.grant.accessToken;
@@ -1317,7 +1333,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       });
       const evidence = [response.evidence];
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 200) {
         return fail(
@@ -1336,7 +1352,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         }
         const drained = await drainSyncSession({ adapter, recordsPath, token, cursor: body.next_cursor, evidence });
         if ("unavailable" in drained) {
-          return unverified(drained.unavailable, evidence);
+          return suiteError(drained.unavailable, evidence);
         }
         if ("fail" in drained) {
           return fail(drained.fail, evidence);
@@ -1391,7 +1407,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const got = await grantForFirstStream(adapter, streams);
       if ("unverified" in got) {
-        return unverified(got.unverified);
+        return suiteError(got.unverified);
       }
       const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
 
@@ -1403,7 +1419,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { limit: "1", order: "desc" },
       });
       if (isNonDecision(first.status)) {
-        return unverified(`HTTP ${first.status} did not decide this resource-server check.`, [first.evidence]);
+        return inconclusive(`HTTP ${first.status} did not decide this resource-server check.`, [first.evidence]);
       }
       if (first.status !== 200) {
         return fail(`Paging a granted stream with order=desc returned ${first.status}.`, [first.evidence]);
@@ -1413,7 +1429,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const cursor = asList(first.json)?.next_cursor;
       if (typeof cursor !== "string" || cursor.length === 0) {
-        return unverified(
+        return suiteError(
           "The seeded stream is too short to produce a page cursor, so there is no valid cursor to replay under the opposite order."
         );
       }
@@ -1427,7 +1443,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { limit: "1", order: "desc", cursor },
       });
       if (isNonDecision(sameOrder.status)) {
-        return unverified(`HTTP ${sameOrder.status} did not decide this resource-server check.`, [sameOrder.evidence]);
+        return inconclusive(`HTTP ${sameOrder.status} did not decide this resource-server check.`, [
+          sameOrder.evidence,
+        ]);
       }
       if (sameOrder.status !== 200) {
         return fail(
@@ -1455,7 +1473,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { limit: "1", order: "asc", cursor },
       });
       if (isNonDecision(flipped.status)) {
-        return unverified(`HTTP ${flipped.status} did not decide this resource-server check.`, [flipped.evidence]);
+        return inconclusive(`HTTP ${flipped.status} did not decide this resource-server check.`, [flipped.evidence]);
       }
       if (flipped.status === 200) {
         return fail(
@@ -1464,7 +1482,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         );
       }
       if (isNonDecision(flipped.status)) {
-        return unverified(`HTTP ${flipped.status} did not decide this resource-server check.`, [flipped.evidence]);
+        return inconclusive(`HTTP ${flipped.status} did not decide this resource-server check.`, [flipped.evidence]);
       }
       if (flipped.status !== 400) {
         return fail(
@@ -1497,7 +1515,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const got = await grantForFirstStream(adapter, streams);
       if ("unverified" in got) {
-        return unverified(got.unverified);
+        return suiteError(got.unverified);
       }
       const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
 
@@ -1507,7 +1525,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { limit: "1" },
       });
       if (isNonDecision(first.status)) {
-        return unverified(`HTTP ${first.status} did not decide this resource-server check.`, [first.evidence]);
+        return inconclusive(`HTTP ${first.status} did not decide this resource-server check.`, [first.evidence]);
       }
       if (first.status !== 200) {
         return fail(`Reading a granted stream at limit 1 returned ${first.status}.`, [first.evidence]);
@@ -1517,7 +1535,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const pageCursor = asList(first.json)?.next_cursor;
       if (typeof pageCursor !== "string" || pageCursor.length === 0) {
-        return unverified(
+        return suiteError(
           "The seeded stream is too short to produce a page cursor, so the two token spaces cannot be confused in this run."
         );
       }
@@ -1527,7 +1545,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { changes_since: pageCursor },
       });
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 400 || errorBody(response)?.code !== "invalid_cursor") {
         return fail(
@@ -1551,7 +1569,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const got = await grantForFirstStream(adapter, streams);
       if ("unverified" in got) {
-        return unverified(got.unverified);
+        return suiteError(got.unverified);
       }
       const base = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
 
@@ -1560,7 +1578,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { limit: "1" },
       });
       if (isNonDecision(list.status)) {
-        return unverified(`HTTP ${list.status} did not decide this resource-server check.`, [list.evidence]);
+        return inconclusive(`HTTP ${list.status} did not decide this resource-server check.`, [list.evidence]);
       }
       if (list.status !== 200) {
         return fail(`Reading a granted stream at limit 1 returned ${list.status}.`, [list.evidence]);
@@ -1570,7 +1588,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const [record] = asList(list.json)?.data ?? [];
       if (!record?.id) {
-        return unverified("The seeded stream returned no record to fetch by id.");
+        return suiteError("The seeded stream returned no record to fetch by id.");
       }
 
       if (typeof record.instance_id !== "string" || record.instance_id.length === 0) {
@@ -1582,7 +1600,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query,
       });
       if (isNonDecision(single.status)) {
-        return unverified(`HTTP ${single.status} did not decide this resource-server check.`, [single.evidence]);
+        return inconclusive(`HTTP ${single.status} did not decide this resource-server check.`, [single.evidence]);
       }
       if (single.status !== 200) {
         return fail(
@@ -1614,7 +1632,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query,
       });
       if (isNonDecision(missing.status)) {
-        return unverified(`HTTP ${missing.status} did not decide this resource-server check.`, [missing.evidence]);
+        return inconclusive(`HTTP ${missing.status} did not decide this resource-server check.`, [missing.evidence]);
       }
       if (missing.status !== 404 || errorBody(missing)?.code !== "not_found") {
         return fail(
@@ -1639,18 +1657,23 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const field = stream?.consentTimeField;
       const format = stream?.consentTimeFieldFormat;
       if (!(stream && field && format)) {
-        return unverified("No seeded stream declares a consent_time_field with a known temporal format.");
+        return notRun(
+          reason.fixture(
+            "seeded-streams",
+            "No seeded stream declares a consent_time_field with a known temporal format."
+          )
+        );
       }
       const requested = { streams: [{ name: stream.name, fields: [...stream.fields] }] };
       const control = await adapter.issueGrant(requested);
       if (!control) {
-        return unverified("No comparable unrestricted grant could be arranged.");
+        return suiteError("No comparable unrestricted grant could be arranged.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const before = await requestCore(adapter.baseUrl, recordsPath, { token: control.accessToken });
       const visible = asList(before.json)?.data ?? [];
       if (before.status !== 200) {
-        return unverified(`The unrestricted read returned ${before.status}.`);
+        return suiteError(`The unrestricted read returned ${before.status}.`);
       }
       // The exclusive bound is one a visible record sits on, so the unrestricted
       // read shows a record before it and a record at or after it. A fixed
@@ -1667,7 +1690,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         })
       );
       if (bound === undefined) {
-        return unverified(
+        return suiteError(
           `The seeded ${stream.name} records show no two distinct ${field} values, so no exclusive time bound has a visible record before it and one at or after it.`
         );
       }
@@ -1675,17 +1698,17 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const timeConstraint = { field, to: bound };
       const grant = await adapter.issueGrant({ ...requested, timeConstraint });
       if (!grant) {
-        return unverified("The target could not issue a grant with the requested frozen time constraint.");
+        return suiteError("The target could not issue a grant with the requested frozen time constraint.");
       }
       if (!(await observedFrozenWindow(adapter, grant, stream.name, format, timeConstraint))) {
-        return unverified(
+        return suiteError(
           "Issued grant or active introspection did not confirm the requested frozen field, type and time bounds."
         );
       }
       const response = await requestCore(adapter.baseUrl, recordsPath, { token: grant.accessToken });
       const evidence = [before.evidence, response.evidence];
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 200) {
         return fail(`A time-constrained grant did not permit reading its stream: got ${response.status}.`, evidence);
@@ -1705,7 +1728,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (records.length === 0) {
         // A record before the bound is visible to the unrestricted read, so the window is not empty.
         return asList(response.json)?.has_more === true
-          ? unverified("The bounded first page was empty but declared more pages; its window was not read to the end.")
+          ? suiteError("The bounded first page was empty but declared more pages; its window was not read to the end.")
           : fail(
               `The bounded read returned no record, though a record with ${field} before the exclusive bound ${bound} is visible to an unrestricted read.`,
               evidence
@@ -1748,7 +1771,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { ...syncQuery, changes_since: resumeToken },
       });
       if (isNonDecision(resumed.status)) {
-        return unverified(`HTTP ${resumed.status} did not decide this resource-server check.`, [resumed.evidence]);
+        return inconclusive(`HTTP ${resumed.status} did not decide this resource-server check.`, [resumed.evidence]);
       }
       if (resumed.status !== 200) {
         return fail(`Resuming a sync from a valid next_changes_since returned ${resumed.status}.`, [resumed.evidence]);
@@ -1800,7 +1823,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       });
       const evidence = [deleted, resumed.evidence];
       if (isNonDecision(resumed.status)) {
-        return unverified(`HTTP ${resumed.status} did not decide this resource-server check.`, [resumed.evidence]);
+        return inconclusive(`HTTP ${resumed.status} did not decide this resource-server check.`, [resumed.evidence]);
       }
       if (resumed.status !== 200) {
         return fail(`Resuming the sparse owner sync returned ${resumed.status}.`, evidence);
@@ -1843,7 +1866,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const owner = await adapter.ownerToken();
       if (!owner) {
-        return unverified("The target issues no owner token.");
+        return suiteError("The target issues no owner token.");
       }
       const stream = streams.find((s) => {
         const required = s.expectedOwnerMetadata?.schemaRequired ?? [];
@@ -1851,8 +1874,11 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       });
       const required = stream?.expectedOwnerMetadata?.schemaRequired;
       if (!(stream && required)) {
-        return unverified(
-          "No seeded stream declares schemaRequired alongside a non-required field and a record, so there is nothing a sparse read could wrongly drop."
+        return notRun(
+          reason.fixture(
+            "seeded-streams",
+            "No seeded stream declares schemaRequired alongside a non-required field and a record, so there is nothing a sparse read could wrongly drop."
+          )
         );
       }
       const narrow = stream.fields.find((field) => !required.includes(field));
@@ -1883,7 +1909,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       );
       const carried = required.filter((field) => control?.data && field in control.data);
       if (!control || carried.length === 0) {
-        return unverified("The unrestricted owner read returned no record carrying a schema-required field.");
+        return suiteError("The unrestricted owner read returned no record carrying a schema-required field.");
       }
       if (!sameRecord?.data) {
         return fail(`The sparse read did not return record "${control.id}" with data.`, evidence);
@@ -1914,7 +1940,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const got = await grantForFirstStream(adapter, streams);
       if ("unverified" in got) {
-        return unverified(got.unverified);
+        return suiteError(got.unverified);
       }
       const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
       const evidence: Evidence[] = [];
@@ -1940,7 +1966,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         );
       }
       return missing.length > 0
-        ? unverified(`No deciding malformed-limit response for: ${missing.join("; ")}.`, evidence)
+        ? suiteError(`No deciding malformed-limit response for: ${missing.join("; ")}.`, evidence)
         : pass(evidence);
     },
   },
@@ -1994,7 +2020,7 @@ function judgeWindowTombstones(
   evidence.push(delta.evidence);
   const changed = rows(delta.json);
   if (isNonDecision(delta.status) || delta.status !== 200 || !changed || object(delta.json)?.has_more !== false) {
-    const unknown = unverified("A terminal changes list after the two deletions", [delta.evidence]);
+    const unknown = inconclusive("A terminal changes list after the two deletions", [delta.evidence]);
     const overall = isNonDecision(delta.status)
       ? unknown
       : fail("Resuming from the valid checkpoint did not return a terminal changes list.", evidence);
@@ -2019,7 +2045,7 @@ function judgeWindowTombstones(
     Object.entries(expected).every(([key, value]) => row[key] === value);
   let shape: CaseVerdict;
   if (tombstones.length === 0) {
-    shape = unverified("An emitted client tombstone whose shape can be checked", evidence);
+    shape = suiteError("An emitted client tombstone whose shape can be checked", evidence);
   } else {
     shape = tombstones.every(closed)
       ? pass(evidence)
@@ -2066,8 +2092,11 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
       const owner = await adapter.ownerToken();
       const disposable = stream?.disposableOwnerRecords;
       if (!(stream && field && format && owner && disposable)) {
-        return unverified(
-          "Requires an owner token and two independently provisioned disposableOwnerRecords with a known consent-time format."
+        return notRun(
+          reason.control(
+            "seed",
+            "Requires an owner token and two independently provisioned disposableOwnerRecords with a known consent-time format."
+          )
         );
       }
       const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
@@ -2077,14 +2106,14 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
         query: { ...ownerQuery, limit: "100" },
       });
       if (inventory.status !== 200 || object(inventory.json)?.has_more !== false) {
-        return unverified("The owner control could not read the complete disposable stream on one page.");
+        return suiteError("The owner control could not read the complete disposable stream on one page.");
       }
       const seededRows = rows(inventory.json)?.filter((row) =>
         disposable.some((record) => row.id === record.id && row.instance_id === record.instanceId)
       );
       const pair = recordsStraddlingWindow(seededRows ?? [], field, format);
       if (!pair) {
-        return unverified("Requires two records in one instance with different valid consent-time values.");
+        return suiteError("Requires two records in one instance with different valid consent-time values.");
       }
       const { outside, inside } = pair;
       const timeConstraint = { field, from: inside.value };
@@ -2093,12 +2122,12 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
         timeConstraint,
       });
       if (!grant) {
-        return unverified(
+        return suiteError(
           "The adapter could not issue a disposable grant starting between the two seeded record times."
         );
       }
       if (!(await observedFrozenWindow(adapter, grant, stream.name, format, timeConstraint))) {
-        return unverified(
+        return suiteError(
           "Issued grant or active introspection did not confirm the requested frozen field, type and time bounds."
         );
       }
@@ -2112,32 +2141,32 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
       const baseline = object(opened.json);
       const checkpoint = baseline?.next_changes_since;
       if (isNonDecision(opened.status)) {
-        return unverified(`HTTP ${opened.status} did not decide this resource-server check.`, [opened.evidence]);
+        return inconclusive(`HTTP ${opened.status} did not decide this resource-server check.`, [opened.evidence]);
       }
       if (opened.status !== 200) {
         const stopped = fail(
           `Opening a changes_since session on the time-bounded grant returned ${opened.status}.`,
           evidence
         );
-        const unobserved = unverified("An opening client checkpoint and two owner deletions", evidence);
+        const unobserved = suiteError("An opening client checkpoint and two owner deletions", evidence);
         return windowTombstoneResult(stopped, unobserved, unobserved, unobserved, unobserved);
       }
       const initial = rows(opened.json) ?? [];
       // A disclosed outside record is an observed failure whatever else the opening page lacks.
       if (initial.some((row) => row.id === outside.id)) {
         const stopped = fail("The exclusive outside record was already disclosed before deletion.", evidence);
-        const unobserved = unverified(
+        const unobserved = suiteError(
           "Deletion and a resumed session after a correctly bounded initial read",
           evidence
         );
         return windowTombstoneResult(stopped, unobserved, unobserved, unobserved, unobserved);
       }
       if (baseline?.has_more !== false || typeof checkpoint !== "string") {
-        return unverified("The opening client session did not produce a terminal checkpoint.");
+        return suiteError("The opening client session did not produce a terminal checkpoint.");
       }
       const visible = initial.find((row) => row.id === inside.id && row.deleted !== true);
       if (!visible || typeof visible.instance_id !== "string") {
-        return unverified("The time-bounded grant did not expose the in-window control record.");
+        return suiteError("The time-bounded grant did not expose the in-window control record.");
       }
       const deleteEvidence: Evidence[] = [];
       for (const row of [outside, inside]) {
@@ -2151,7 +2180,7 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
         deleteEvidence.push(erased.evidence);
         const refusedDelete = judgeOwnerDelete(erased, `disposable record ${row.id}`, deleteEvidence);
         if (refusedDelete) {
-          const unobserved = unverified("Successful owner deletions before the resumed client session", evidence);
+          const unobserved = suiteError("Successful owner deletions before the resumed client session", evidence);
           return windowTombstoneResult(refusedDelete, refusedDelete, unobserved, unobserved, unobserved);
         }
       }

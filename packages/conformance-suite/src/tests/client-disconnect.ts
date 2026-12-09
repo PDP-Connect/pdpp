@@ -3,7 +3,7 @@
 
 import type { ClientDisconnectCapture, ClientUnderTest } from "../harness/client-adapter.ts";
 import type { CaseRecords, ConformanceCase, FamilyCase } from "../harness/runner.ts";
-import { fail, unverified } from "../harness/runner.ts";
+import { fail, suiteError } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { finishHeldDataScenario } from "./held-data.ts";
@@ -102,7 +102,7 @@ export const CLIENT_DISCONNECT_CASES: readonly ConformanceCase[] = ORACLES.map((
     }
     // Legacy evidence is HTTP-shaped. The atomic family below can preserve the
     // actual captured control as evidence without inventing a peer exchange.
-    return unverified(
+    return suiteError(
       observed.outcome === "not-verified"
         ? observed.missingInput
         : "The atomic held-data assessment records the non-HTTP disconnect capture."

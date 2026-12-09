@@ -23,10 +23,11 @@ import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isNonDecision, request, requestCore, requestCoreBytes } from "../harness/http.ts";
 import { isValidMediaType } from "../harness/media-type.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, inconclusive, isUndecided, notRun, pass, suiteError } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { noteCandidate490OwnerViews } from "../report/candidate-490.ts";
 import type { Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
 
@@ -195,7 +196,7 @@ function redirectHeaderFailure(evidence: Evidence, headers: Headers): CaseVerdic
 function verifyBlobRedirect(evidence: Evidence, headers: Headers): CaseVerdict {
   const verdict =
     redirectHeaderFailure(evidence, headers) ??
-    unverified(
+    suiteError(
       "The blob-fetch endpoint redirected to a signed URL (valid Location and Cache-Control: no-store). Byte fidelity and signed-URL expiry are not checked: the suite does not follow the redirect."
     );
   const noStore = cacheControlDirectives(headers.get("cache-control")).has("no-store")
@@ -270,7 +271,7 @@ function verifyBlobBytes(evidence: Evidence, body: Uint8Array, fixture: BlobFixt
     }
     return pass([evidence]);
   }
-  return unverified("The blobFixture hook supplied neither rawBytes nor an independent digest to verify against.");
+  return suiteError("The blobFixture hook supplied neither rawBytes nor an independent digest to verify against.");
 }
 
 function unsupportedShapeVerdict(
@@ -299,7 +300,7 @@ function unsupportedShapeVerdict(
     `No decoded ${role}-token refusal or served record page for the unsupported bracketed parameter.`
   );
   if ("missingInput" in decision) {
-    return unverified(decision.missingInput, evidence);
+    return suiteError(decision.missingInput, evidence);
   }
   if (decision.decision === "accepted") {
     return fail(`A ${role}-token request with limit[x] was served (${response.status}) instead of rejected.`, evidence);
@@ -324,7 +325,7 @@ async function verifyPositiveRecordsRead(
 ): Promise<CaseVerdict> {
   const response = await requestCore(adapter.baseUrl, recordsPath, { token, ...(query ? { query } : {}) });
   if (isNonDecision(response.status)) {
-    return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+    return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
   }
   if (response.status !== 200) {
     return fail(
@@ -377,7 +378,7 @@ async function discoverBlobInstance(
       token,
     });
     if (isNonDecision(response.status)) {
-      return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
     }
     if (response.status !== 200) {
       return fail(`The grant could not read the blob fixture's stream (HTTP ${response.status}).`, [response.evidence]);
@@ -393,7 +394,7 @@ async function discoverBlobInstance(
         : fail("The record referencing the known blob omitted its instance_id.", [response.evidence]);
     }
   }
-  return unverified("The issued grant did not reveal a record referencing the seeded blob on the observed page.");
+  return suiteError("The issued grant did not reveal a record referencing the seeded blob on the observed page.");
 }
 
 /**
@@ -423,12 +424,12 @@ async function verifyAuthorizedBlobFetch(
     const signedShape = signedBlobShape(response.headers.get("location"), fixture.blobId);
     return signedShape
       ? { ...pass([response.evidence]), signedShape }
-      : unverified("The positive blob redirected without credible signed-storage evidence; no access was proved.", [
+      : suiteError("The positive blob redirected without credible signed-storage evidence; no access was proved.", [
           response.evidence,
         ]);
   }
   if (isNonDecision(response.status)) {
-    return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+    return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
   }
   if (response.status !== 200) {
     return fail(`Expected 200 (or a 302 to a signed URL) reading the fixture blob itself, got ${response.status}.`, [
@@ -469,10 +470,10 @@ async function confirmExclusion(
     evidence.push(listed.evidence);
     const page = asList(listed.json);
     if (listed.status !== 200 || !page || page.has_more !== false) {
-      return unverified("The grant's records could not be read as one complete page to confirm the exclusion.");
+      return suiteError("The grant's records could not be read as one complete page to confirm the exclusion.");
     }
     if ((page.data ?? []).some((record) => referencesBlob(record.data, excluded.blobId))) {
-      return unverified(
+      return suiteError(
         "A record the grant can read references the excluded blob, so the fixture does not exclude it."
       );
     }
@@ -493,15 +494,15 @@ async function excludedReferenceCase(
 ): Promise<CaseVerdict> {
   const fixture = await adapter.blobFixture?.();
   if (!fixture) {
-    return unverified("Requires a blobFixture with a seeded blob.");
+    return suiteError("Requires a blobFixture with a seeded blob.");
   }
   const excluded = fixture[key];
   if (!excluded) {
-    return unverified(`The adapter's blobFixture supplied no ${key}, so no real blob has its reference excluded.`);
+    return suiteError(`The adapter's blobFixture supplied no ${key}, so no real blob has its reference excluded.`);
   }
   const grant = await adapter.issueGrant(excluded.grantRequest);
   if (!grant) {
-    return unverified("The target could not issue the grant the excluded-reference blob case needs.");
+    return suiteError("The target could not issue the grant the excluded-reference blob case needs.");
   }
   const instanceId = await discoverBlobInstance(
     adapter,
@@ -534,7 +535,7 @@ async function excludedReferenceCase(
     );
   }
   if (isNonDecision(response.status)) {
-    return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+    return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
   }
   return response.status === 404 && errorBody(response)?.code === "blob_not_found"
     ? pass(evidence)
@@ -548,14 +549,16 @@ async function excludedReferenceCase(
 async function checkRangeAdvertisement({ adapter, path }: CaseContext): Promise<CaseVerdict> {
   const fixture = await adapter.blobFixture?.();
   if (!fixture) {
-    return unverified("Requires a blobFixture with a seeded blob.");
+    return suiteError("Requires a blobFixture with a seeded blob.");
   }
   if (!fixture.rawBytes || fixture.rawBytes.length < 2) {
-    return unverified("Requires the exact stored bytes (at least two) to prove a ranged response independently.");
+    return notRun(
+      reason.control("seed", "Requires the exact stored bytes (at least two) to prove a ranged response independently.")
+    );
   }
   const grant = await adapter.issueGrant(fixture.grantRequest);
   if (!grant) {
-    return unverified("The target could not issue the grant needed to read the blob's referencing record.");
+    return suiteError("The target could not issue the grant needed to read the blob's referencing record.");
   }
   const instanceId = await discoverBlobInstance(adapter, path, fixture, grant.accessToken);
   if (typeof instanceId !== "string") {
@@ -567,7 +570,7 @@ async function checkRangeAdvertisement({ adapter, path }: CaseContext): Promise<
     query: { instance_id: instanceId },
   });
   if (full.status !== 200) {
-    return unverified(
+    return suiteError(
       `The blob answered ${full.status} rather than a direct 200, so there is no direct response to check.`
     );
   }
@@ -579,7 +582,7 @@ async function checkRangeAdvertisement({ adapter, path }: CaseContext): Promise<
   });
   const evidence = [full.evidence, ranged.evidence];
   if (ranged.status !== 206) {
-    return unverified(
+    return suiteError(
       `The target answered a Range request with ${ranged.status}, so it does not demonstrate range support and the Accept-Ranges obligation does not arise.`
     );
   }
@@ -769,7 +772,7 @@ async function judgeForeignRecords(
   // Absent hook and a null answer both mean "unknown" (the hook's documented
   // contract), never "the foreign store is empty".
   if (!ownIdList) {
-    return unverified(
+    return suiteError(
       "The foreign owner token was served records identical to the seeded subject's, but the adapter cannot say what the foreign subject's own store holds, so a disclosure cannot be told from two identically seeded stores."
     );
   }
@@ -816,24 +819,26 @@ function sameMembers(a: readonly (string | undefined)[], b: readonly (string | u
 async function checkOwnerFilterNarrows({ adapter, streams, path }: CaseContext): Promise<CaseVerdict> {
   const owner = await adapter.ownerToken();
   if (!owner) {
-    return unverified("The target declares owner tokens but the adapter produced none.");
+    return suiteError("The target declares owner tokens but the adapter produced none.");
   }
   const stream = streams.find((candidate) => candidate.recordCount >= 2);
   if (!stream) {
-    return unverified("No seeded stream has two records, so a filter cannot be shown to narrow.");
+    return notRun(
+      reason.fixture("seeded-streams", "No seeded stream has two records, so a filter cannot be shown to narrow.")
+    );
   }
   const ownerQuery = { ...(adapter.ownerReadParams ?? {}), limit: "100" };
   const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
   const control = await requestCore(adapter.baseUrl, recordsPath, { token: owner, query: ownerQuery });
   const records = asList(control.json)?.data;
   if (control.status !== 200 || !records || asList(control.json)?.has_more) {
-    return unverified(
+    return suiteError(
       "The unfiltered owner read was not a single served page, so the expected filter result is unknown."
     );
   }
   const choice = pickDiscriminatingFilter(records);
   if (!choice) {
-    return unverified("No string field separates the stream's records, so a filter cannot be shown to narrow.");
+    return suiteError("No string field separates the stream's records, so a filter cannot be shown to narrow.");
   }
   const expected = records.filter((r) => r.data?.[choice.field] === choice.value).map((r) => r.id);
   const filterKey = `filter[${choice.field}]`;
@@ -842,7 +847,7 @@ async function checkOwnerFilterNarrows({ adapter, streams, path }: CaseContext):
     query: { ...ownerQuery, [filterKey]: choice.value },
   });
   if (filtered.status === 400) {
-    return unverified(
+    return suiteError(
       `The target rejects an owner exact filter on declared field "${choice.field}" (400). Owner filters are optional in v0.1, so the narrowing property does not apply.`
     );
   }
@@ -879,7 +884,7 @@ function versionErrorOnProbe(response: PdppResponse): boolean {
 
 function versionErrorParam(response: PdppResponse, evidence: readonly Evidence[]): CaseVerdict {
   if (!versionErrorOnProbe(response)) {
-    return unverified("A version-field error for the version probe", evidence);
+    return suiteError("A version-field error for the version probe", evidence);
   }
   return errorBody(response)?.param === "PDPP-Version"
     ? pass(evidence)
@@ -888,7 +893,7 @@ function versionErrorParam(response: PdppResponse, evidence: readonly Evidence[]
 
 function versionSelection(responses: readonly PdppResponse[], evidence: readonly Evidence[]): CaseVerdict {
   if (responses.some((read) => isNonDecision(read.status))) {
-    return unverified("Deciding responses to the implicit and explicit 0.1 controls", evidence);
+    return inconclusive("Deciding responses to the implicit and explicit 0.1 controls", evidence);
   }
   return responses.every((read) => read.status === 200 && read.headers.get("pdpp-version") === "0.1")
     ? pass(evidence)
@@ -897,7 +902,7 @@ function versionSelection(responses: readonly PdppResponse[], evidence: readonly
 
 function quotedVersionStatus(response: PdppResponse, evidence: readonly Evidence[]): CaseVerdict {
   if (isNonDecision(response.status)) {
-    return unverified("A deciding response to the quoted version", evidence);
+    return inconclusive("A deciding response to the quoted version", evidence);
   }
   return response.status === 400 && errorBody(response)?.code === "invalid_request"
     ? pass(evidence)
@@ -906,7 +911,7 @@ function quotedVersionStatus(response: PdppResponse, evidence: readonly Evidence
 
 function rejectedVersionHeader(response: PdppResponse, evidence: readonly Evidence[]): CaseVerdict {
   if (!versionErrorOnProbe(response)) {
-    return unverified("A failed version validation without contract selection", evidence);
+    return suiteError("A failed version validation without contract selection", evidence);
   }
   return response.headers.has("pdpp-version")
     ? fail("The version error included PDPP-Version without selecting a contract.", evidence)
@@ -922,8 +927,11 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const fixture = await adapter.sparseProjectionFixture?.();
       if (!fixture) {
-        return unverified(
-          "Requires sparseProjectionFixture with a stored record, a nonempty frozen floor, and two granted optional fields."
+        return notRun(
+          reason.control(
+            "seed",
+            "Requires sparseProjectionFixture with a stored record, a nonempty frozen floor, and two granted optional fields."
+          )
         );
       }
       const { record, requiredFields, requestedField, omittedField } = fixture;
@@ -935,7 +943,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         !Object.hasOwn(record.data, omittedField) ||
         !requiredFields.some((key) => Object.hasOwn(record.data, key))
       ) {
-        return unverified(
+        return suiteError(
           "The sparse projection fixture did not distinguish required, requested, and withheld stored data."
         );
       }
@@ -982,19 +990,19 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return unverified("The adapter seeded no streams.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return unverified("The target could not issue a grant for a seeded stream.");
+        return suiteError("The target could not issue a grant for a seeded stream.");
       }
       const response = await requestCore(adapter.baseUrl, path("/streams"), {
         token: grant.accessToken,
       });
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 200) {
         return fail(`Expected 200 from the list-streams endpoint, got ${response.status}.`, [response.evidence]);
@@ -1025,17 +1033,20 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       "GET {queryBase}/blobs/:blobId returns the exact stored bytes, mimeType, and length under a grant that can read the referencing record.",
     async run({ adapter, path }) {
       if (!adapter.blobFixture) {
-        return unverified(
-          "The adapter implements no blobFixture hook, so RS-1's blob-fetch endpoint has no known blob to check."
+        return notRun(
+          reason.control(
+            "blobFixture",
+            "The adapter implements no blobFixture hook, so RS-1's blob-fetch endpoint has no known blob to check."
+          )
         );
       }
       const fixture = await adapter.blobFixture();
       if (!fixture) {
-        return unverified("The target reported no seeded blob to check RS-1's blob-fetch endpoint against.");
+        return suiteError("The target reported no seeded blob to check RS-1's blob-fetch endpoint against.");
       }
       const grant = await adapter.issueGrant(fixture.grantRequest);
       if (!grant) {
-        return unverified("The target could not issue the grant needed to read the blob's referencing record.");
+        return suiteError("The target could not issue the grant needed to read the blob's referencing record.");
       }
 
       const instanceId = await discoverBlobInstance(adapter, path, fixture, grant.accessToken);
@@ -1057,7 +1068,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
 
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 200) {
         return fail(`Expected 200 (or a 302 to a signed URL) from the blob-fetch endpoint, got ${response.status}.`, [
@@ -1090,17 +1101,20 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     assertion: "Every blob_ref.mime_type on the records served for the blob fixture's grant is a valid media type.",
     async run({ adapter, path }) {
       if (!adapter.blobFixture) {
-        return unverified(
-          "The adapter implements no blobFixture hook, so there is no record known to carry a blob_ref to check."
+        return notRun(
+          reason.control(
+            "blobFixture",
+            "The adapter implements no blobFixture hook, so there is no record known to carry a blob_ref to check."
+          )
         );
       }
       const fixture = await adapter.blobFixture();
       if (!fixture) {
-        return unverified("The target reported no seeded blob, so no record is known to carry a blob_ref.");
+        return suiteError("The target reported no seeded blob, so no record is known to carry a blob_ref.");
       }
       const grant = await adapter.issueGrant(fixture.grantRequest);
       if (!grant) {
-        return unverified("The target could not issue the grant needed to read the blob's referencing record.");
+        return suiteError("The target could not issue the grant needed to read the blob's referencing record.");
       }
       const observed: { readonly stream: string; readonly mimeType: unknown }[] = [];
       const evidence: Evidence[] = [];
@@ -1114,7 +1128,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           }
         );
         if (response.status !== 200) {
-          return unverified(
+          return suiteError(
             `Reading the blob fixture's records returned ${response.status}, so no blob_ref could be observed.`
           );
         }
@@ -1126,7 +1140,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         }
       }
       if (observed.length === 0) {
-        return unverified(
+        return suiteError(
           "No record served for the blob fixture's grant carried a blob_ref.mime_type, so clause 4.8-1 was not observed."
         );
       }
@@ -1154,17 +1168,20 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       "When the blob-fetch endpoint answers with a 302, the response carries a Location header and Cache-Control: no-store. A direct response is not applicable.",
     async run({ adapter, path }) {
       if (!adapter.blobFixture) {
-        return unverified(
-          "The adapter implements no blobFixture hook, so RS-1's blob-fetch endpoint has no known blob to check."
+        return notRun(
+          reason.control(
+            "blobFixture",
+            "The adapter implements no blobFixture hook, so RS-1's blob-fetch endpoint has no known blob to check."
+          )
         );
       }
       const fixture = await adapter.blobFixture();
       if (!fixture) {
-        return unverified("The target reported no seeded blob to check RS-1's blob-fetch endpoint against.");
+        return suiteError("The target reported no seeded blob to check RS-1's blob-fetch endpoint against.");
       }
       const grant = await adapter.issueGrant(fixture.grantRequest);
       if (!grant) {
-        return unverified("The target could not issue the grant needed to read the blob's referencing record.");
+        return suiteError("The target could not issue the grant needed to read the blob's referencing record.");
       }
       const instanceId = await discoverBlobInstance(adapter, path, fixture, grant.accessToken);
       if (typeof instanceId !== "string") {
@@ -1175,12 +1192,12 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { instance_id: instanceId },
       });
       if (response.status === 200) {
-        return unverified(
+        return suiteError(
           "The target served the blob directly (200), so the redirect-only obligations of Section 8 do not apply; RS-1/get-blob-bytes covers the direct response."
         );
       }
       if (response.status !== 302) {
-        return unverified(
+        return suiteError(
           `The blob-fetch endpoint answered ${response.status}, neither a direct response nor a redirect, so there is no redirect to check; RS-1/get-blob-bytes reports the unexpected status.`
         );
       }
@@ -1202,22 +1219,25 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       "A grant that can read one blob's referencing record is still refused a second, real blob id no record in the grant references (Section 8: 'a blob_id alone does not grant access').",
     async run({ adapter, path }) {
       if (!adapter.blobFixture) {
-        return unverified(
-          "The adapter implements no blobFixture hook, so RS-1's blob-authorization boundary has no known blob to check."
+        return notRun(
+          reason.control(
+            "blobFixture",
+            "The adapter implements no blobFixture hook, so RS-1's blob-authorization boundary has no known blob to check."
+          )
         );
       }
       const fixture = await adapter.blobFixture();
       if (!fixture) {
-        return unverified("The target reported no seeded blob to check RS-1's blob-authorization boundary against.");
+        return suiteError("The target reported no seeded blob to check RS-1's blob-authorization boundary against.");
       }
       if (!fixture.outOfGrantBlobId) {
-        return unverified(
+        return suiteError(
           "The adapter's blobFixture supplied no outOfGrantBlobId, so there is no second, real blob known to exist outside the grant to prove the boundary against."
         );
       }
       const grant = await adapter.issueGrant(fixture.grantRequest);
       if (!grant) {
-        return unverified("The target could not issue the grant needed to read the fixture blob's referencing record.");
+        return suiteError("The target could not issue the grant needed to read the fixture blob's referencing record.");
       }
 
       const instanceId = await discoverBlobInstance(adapter, path, fixture, grant.accessToken);
@@ -1243,7 +1263,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         return fail("Overbroad access: a blob outside the grant was served.", [...positiveEvidence, response.evidence]);
       }
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 404 || errorBody(response)?.code !== "blob_not_found") {
         return fail(
@@ -1296,17 +1316,20 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     assertion: "A blob fetch with no access token is refused rather than served, mirroring RS-16 for record reads.",
     async run({ adapter, path }) {
       if (!adapter.blobFixture) {
-        return unverified(
-          "The adapter implements no blobFixture hook, so RS-1's blob-authorization boundary has no known blob to check."
+        return notRun(
+          reason.control(
+            "blobFixture",
+            "The adapter implements no blobFixture hook, so RS-1's blob-authorization boundary has no known blob to check."
+          )
         );
       }
       const fixture = await adapter.blobFixture();
       if (!fixture) {
-        return unverified("The target reported no seeded blob to check RS-1's blob-authorization boundary against.");
+        return suiteError("The target reported no seeded blob to check RS-1's blob-authorization boundary against.");
       }
       const grant = await adapter.issueGrant(fixture.grantRequest);
       if (!grant) {
-        return unverified("The target could not issue the grant needed to read the fixture blob's referencing record.");
+        return suiteError("The target could not issue the grant needed to read the fixture blob's referencing record.");
       }
 
       const instanceId = await discoverBlobInstance(adapter, path, fixture, grant.accessToken);
@@ -1339,7 +1362,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         ]);
       }
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 401) {
         return fail(`Expected 401 for a blob fetch carrying no token, got ${response.status}.`, [
@@ -1363,19 +1386,19 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return unverified("The adapter seeded no streams.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return unverified("The target could not issue a grant for a seeded stream.");
+        return suiteError("The target could not issue a grant for a seeded stream.");
       }
       const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: grant.accessToken,
       });
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 200) {
         return fail(`A grant naming stream "${stream.name}" did not permit reading it: got ${response.status}.`, [
@@ -1394,13 +1417,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const granted = streams.find((stream) => stream.recordCount > 0);
       const ungranted = streams.find((s) => s.name !== granted?.name);
       if (!(granted && ungranted)) {
-        return unverified("Stream-membership enforcement needs a populated granted stream and a second seeded stream.");
+        return suiteError("Stream-membership enforcement needs a populated granted stream and a second seeded stream.");
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: granted.name, fields: [...granted.fields] }],
       });
       if (!grant) {
-        return unverified("The target could not issue a single-stream grant.");
+        return suiteError("The target could not issue a single-stream grant.");
       }
       const records = (stream: string) => path(`/streams/${encodeURIComponent(stream)}/records`);
       const control = await verifyPositiveRecordsRead(adapter, records(granted.name), grant.accessToken);
@@ -1411,7 +1434,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const evidence = [...(control.evidence ?? []), response.evidence];
       const error = errorBody(response);
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 403 || error?.type !== "permission_error" || error.code !== "grant_stream_not_allowed") {
         return fail(
@@ -1429,7 +1452,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const stream = streams.find((s) => s.fields.length >= 2);
       if (!stream) {
-        return unverified("A stream with at least two declared fields is required to narrow a projection.");
+        return suiteError("A stream with at least two declared fields is required to narrow a projection.");
       }
       // Narrow to the primary key plus one field, leaving at least one out.
       const keep = [...new Set([...stream.primaryKey, stream.fields[0]])].filter(
@@ -1437,13 +1460,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       );
       const omitted = stream.fields.filter((f) => !keep.includes(f));
       if (omitted.length === 0) {
-        return unverified("Narrowing left no omitted field to check for leakage.");
+        return suiteError("Narrowing left no omitted field to check for leakage.");
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: keep }],
       });
       if (!grant) {
-        return unverified("The target could not issue a field-narrowed grant.");
+        return suiteError("The target could not issue a field-narrowed grant.");
       }
 
       // Judge against the fields the AS RESOLVED, not the ones requested.
@@ -1454,7 +1477,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       // beyond what the grant actually froze.
       const granted = await resolvedFieldAllowlist(adapter, grant, stream.name);
       if (!granted) {
-        return unverified(
+        return suiteError(
           "The resolved field allowlist is not observable (no grant body and no introspection route), so records cannot be judged against what the AS froze."
         );
       }
@@ -1463,7 +1486,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         token: grant.accessToken,
       });
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 200) {
         return fail(`A field-narrowed grant did not permit reading its stream: got ${response.status}.`, [
@@ -1480,7 +1503,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const populated = body.data.filter((record) => record.data && Object.keys(record.data).length > 0);
       if (populated.length === 0) {
-        return unverified(
+        return suiteError(
           "The read under a field-narrowed grant returned no record with data, so projection enforcement was not observed."
         );
       }
@@ -1503,7 +1526,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       // Nothing leaked, but if the AS resolved every declared field there was
       // nothing to withhold either, so no projection was observed.
       if (stream.fields.every((f) => granted.includes(f))) {
-        return unverified(
+        return suiteError(
           `The authorization server resolved the narrowed request to every declared field (${granted.join(", ")}), so no declared field was withheld and projection enforcement is not observable on this stream.`
         );
       }
@@ -1524,11 +1547,11 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return unverified("The adapter seeded no streams.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`));
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 401) {
         return fail(`Expected 401 for a request carrying no token, got ${response.status}.`, [response.evidence]);
@@ -1552,13 +1575,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const [granted] = streams;
       const ungranted = streams.find((s) => s.name !== granted?.name);
       if (!(granted && ungranted)) {
-        return unverified("Two seeded streams are required to test error classification.");
+        return suiteError("Two seeded streams are required to test error classification.");
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: granted.name, fields: [...granted.fields] }],
       });
       if (!grant) {
-        return unverified("The target could not issue a single-stream grant.");
+        return suiteError("The target could not issue a single-stream grant.");
       }
       const response = await requestCore(
         adapter.baseUrl,
@@ -1568,13 +1591,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         }
       );
       if (response.status === 200) {
-        return unverified(
+        return suiteError(
           "The request was served rather than refused, so there is no error to classify. RS-2 reports that as the enforcement failure it is."
         );
       }
       const error = errorBody(response);
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 403) {
         return fail(
@@ -1610,11 +1633,11 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return unverified("The adapter seeded no streams.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       const realOwner = await adapter.ownerToken();
       if (!realOwner) {
-        return unverified("The adapter produced no owner token, so its syntactic shape is unknown.");
+        return suiteError("The adapter produced no owner token, so its syntactic shape is unknown.");
       }
 
       // Derive a forgery from the real token's own shape, so the probe tracks
@@ -1626,7 +1649,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const response = await requestCore(adapter.baseUrl, recordsPath, { token: forged });
 
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status === 200) {
         return fail(
@@ -1635,7 +1658,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 401 && response.status !== 403) {
         return fail(`Expected 401 or 403 for an unissued token, got ${response.status}.`, [response.evidence]);
@@ -1650,7 +1673,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       // The control counts only as a decoded page that serves the seeded records: a 5xx, a redirect or an
       // empty or undecodable 200 shows no owner read that works, so the refusal above shows nothing.
       if (!hasSeededRecordPage(control, stream.name)) {
-        return unverified(
+        return suiteError(
           `The genuine owner token did not read a page of the seeded stream (${control.status}), so this run cannot distinguish syntax-based token handling from a target that rejects all owner reads.`
         );
       }
@@ -1682,11 +1705,14 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return unverified("The adapter seeded no streams.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       if (!adapter.tokenWithIntrospectedKind) {
-        return unverified(
-          "The adapter has no tokenWithIntrospectedKind hook, so no token can be made to introspect as an unrecognized kind. The suite will not forge a token instead: Section 8 makes token format opaque to the RS, so a fabricated string is a token of NO kind — rejected at authentication for a different reason — and the case would pass against a server that never implemented this rule."
+        return notRun(
+          reason.control(
+            "tokenWithIntrospectedKind",
+            "The adapter has no tokenWithIntrospectedKind hook, so no token can be made to introspect as an unrecognized kind. The suite will not forge a token instead: Section 8 makes token format opaque to the RS, so a fabricated string is a token of NO kind — rejected at authentication for a different reason — and the case would pass against a server that never implemented this rule."
+          )
         );
       }
       const grantRequest = { streams: [{ name: stream.name, fields: [...stream.fields] }] };
@@ -1695,12 +1721,12 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       // Without it, a server that refuses everything satisfies the negative.
       const ordinary = await adapter.issueGrant(grantRequest);
       if (!ordinary) {
-        return unverified("The target issued no ordinary grant, so there is no positive control for this surface.");
+        return suiteError("The target issued no ordinary grant, so there is no positive control for this surface.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const control = await requestCore(adapter.baseUrl, recordsPath, { token: ordinary.accessToken });
       if (!hasSeededRecordPage(control, stream.name)) {
-        return unverified(
+        return suiteError(
           `The positive control read with an ordinary client token returned ${control.status} without a page of the seeded stream, so a refusal of an unrecognized-kind token could not be attributed to its kind.`
         );
       }
@@ -1708,7 +1734,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       // A kind Core does not define and no companion profile plausibly claims.
       const probe = await adapter.tokenWithIntrospectedKind("pdpp-conformance-unknown-kind", grantRequest);
       if (!probe) {
-        return unverified(
+        return suiteError(
           "The target minted no token reporting an unrecognized kind, so clause 8.2-3 has nothing to act on."
         );
       }
@@ -1751,20 +1777,20 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const [stream] = streams;
       const field = stream?.fields[0];
       if (!(stream && field)) {
-        return unverified("A seeded stream with at least one field is required.");
+        return suiteError("A seeded stream with at least one field is required.");
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return unverified("The target could not issue a grant for a seeded stream.");
+        return suiteError("The target could not issue a grant for a seeded stream.");
       }
       const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: grant.accessToken,
         query: { [`filter[${field}]`]: "any-value" },
       });
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status === 200) {
         return fail(
@@ -1773,7 +1799,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 400) {
         return fail(`Expected 400 for a client-token filter parameter, got ${response.status}.`, [response.evidence]);
@@ -1795,23 +1821,23 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const range = declaredRangeFilter(streams);
       if (!range) {
-        return unverified("Requires a seeded stream with a range filter in the adapter's retained declaration.");
+        return suiteError("Requires a seeded stream with a range filter in the adapter's retained declaration.");
       }
       const { stream, field, operator } = range;
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
-        return unverified("The target issued no ordinary client grant for the seeded stream.");
+        return suiteError("The target issued no ordinary client grant for the seeded stream.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const control = await requestCore(adapter.baseUrl, recordsPath, { token: grant.accessToken });
       if (!hasSeededRecordPage(control, stream.name)) {
-        return unverified(`The unfiltered client read did not return a populated record list (${control.status}).`);
+        return suiteError(`The unfiltered client read did not return a populated record list (${control.status}).`);
       }
       const value = rows(control.json)
         ?.map((row) => object(row.data)?.[field])
         .find((candidate) => typeof candidate === "string" || typeof candidate === "number");
       if (value === undefined) {
-        return unverified(`The unfiltered client read gave no scalar value for the declared range field '${field}'.`);
+        return suiteError(`The unfiltered client read gave no scalar value for the declared range field '${field}'.`);
       }
 
       let absent = "pdpp_conformance_absent_field";
@@ -1834,7 +1860,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         evidence.push(response.evidence);
         const code = errorBody(response)?.code;
         if (isNonDecision(response.status)) {
-          return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+          return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [
+            response.evidence,
+          ]);
         }
         if (response.status !== 400 || code !== "invalid_request") {
           return fail(
@@ -1853,20 +1881,20 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return unverified("The adapter seeded no streams.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return unverified("The target could not issue a grant for a seeded stream.");
+        return suiteError("The target could not issue a grant for a seeded stream.");
       }
       const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: grant.accessToken,
         query: { "expand[]": "anything" },
       });
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 400) {
         return fail(`Expected 400 for a client-token expand[] parameter, got ${response.status}.`, [response.evidence]);
@@ -1899,13 +1927,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return unverified("The adapter seeded no streams.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return unverified("The target could not issue a grant for a seeded stream.");
+        return suiteError("The target could not issue a grant for a seeded stream.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
 
@@ -1914,7 +1942,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { view: "pdpp_conformance_any_view" },
       });
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status === 200) {
         return fail(
@@ -1923,7 +1951,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 400) {
         return fail(`Expected 400 for a client-token view parameter, got ${response.status}.`, [response.evidence]);
@@ -1939,7 +1967,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       // blanket refusal of client-token reads cannot masquerade as enforcement.
       const control = await requestCore(adapter.baseUrl, recordsPath, { token: grant.accessToken });
       if (!hasSeededRecordPage(control, stream.name)) {
-        return unverified(
+        return suiteError(
           `The control read without \`view\` returned ${control.status} without a page of the seeded stream, so this run cannot distinguish rejection of the parameter from a target that refuses every client-token read.`
         );
       }
@@ -1968,11 +1996,11 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       );
       const field = view?.fields[0];
       if (!(owner && view && field)) {
-        return unverified("Requires an owner token and a declaredViews entry with a field in a seeded stream.");
+        return suiteError("Requires an owner token and a declaredViews entry with a field in a seeded stream.");
       }
       const query = { ...adapter.ownerReadParams };
       if ("view" in query || "fields" in query) {
-        return unverified("The adapter's ownerReadParams already select a view or fields.");
+        return suiteError("The adapter's ownerReadParams already select a view or fields.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(view.stream)}/records`);
       const viewOnly = await requestCore(adapter.baseUrl, recordsPath, {
@@ -1984,7 +2012,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { ...query, fields: field },
       });
       if (!(hasSeededRecordPage(viewOnly, view.stream) && hasSeededRecordPage(fieldsOnly, view.stream))) {
-        return unverified(
+        return suiteError(
           `Each owner selector must return a populated record list (view status ${viewOnly.status}, fields status ${fieldsOnly.status}).`
         );
       }
@@ -2023,13 +2051,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return unverified("The adapter seeded no streams.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return unverified("The target could not issue a grant for a seeded stream.");
+        return suiteError("The target could not issue a grant for a seeded stream.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
 
@@ -2038,7 +2066,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { "expand_limit[pdpp_conformance_relation]": "5" },
       });
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status === 200) {
         return fail(
@@ -2047,7 +2075,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 400) {
         return fail(`Expected 400 for a client-token expand_limit[...] parameter, got ${response.status}.`, [
@@ -2063,7 +2091,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
 
       const control = await requestCore(adapter.baseUrl, recordsPath, { token: grant.accessToken });
       if (!hasSeededRecordPage(control, stream.name)) {
-        return unverified(
+        return suiteError(
           `The control read without expand_limit[...] returned ${control.status} without a page of the seeded stream, so this run cannot distinguish rejection of the parameter from a target that refuses every client-token read.`
         );
       }
@@ -2084,11 +2112,11 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream || stream.recordCount < 1) {
-        return unverified("A seeded stream with at least one record is required.");
+        return suiteError("A seeded stream with at least one record is required.");
       }
       const owner = await adapter.ownerToken();
       if (!owner) {
-        return unverified("The target declares owner tokens but the adapter produced none.");
+        return suiteError("The target declares owner tokens but the adapter produced none.");
       }
       const ownerQuery = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
 
@@ -2097,7 +2125,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { ...ownerQuery },
       });
       if (isNonDecision(metadata.status)) {
-        return unverified(`HTTP ${metadata.status} did not decide this resource-server check.`, [metadata.evidence]);
+        return inconclusive(`HTTP ${metadata.status} did not decide this resource-server check.`, [metadata.evidence]);
       }
       if (metadata.status !== 200) {
         return fail(`An owner token could not read stream metadata for "${stream.name}": got ${metadata.status}.`, [
@@ -2114,7 +2142,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const control = await requestCore(adapter.baseUrl, recordsPath, { token: owner, query: { ...ownerQuery } });
       if (isNonDecision(control.status)) {
-        return unverified(`HTTP ${control.status} did not decide this resource-server check.`, [control.evidence]);
+        return inconclusive(`HTTP ${control.status} did not decide this resource-server check.`, [control.evidence]);
       }
       if (control.status !== 200) {
         return fail(
@@ -2140,7 +2168,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { ...ownerQuery, [`filter[${absentField}]`]: "any-value" },
       });
       if (isNonDecision(exactFiltered.status)) {
-        return unverified(`HTTP ${exactFiltered.status} did not decide this resource-server check.`, [
+        return inconclusive(`HTTP ${exactFiltered.status} did not decide this resource-server check.`, [
           exactFiltered.evidence,
         ]);
       }
@@ -2151,7 +2179,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
       if (isNonDecision(exactFiltered.status)) {
-        return unverified(`HTTP ${exactFiltered.status} did not decide this resource-server check.`, [
+        return inconclusive(`HTTP ${exactFiltered.status} did not decide this resource-server check.`, [
           exactFiltered.evidence,
         ]);
       }
@@ -2173,7 +2201,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { ...ownerQuery, [`filter[${absentField}][gte]`]: "0" },
       });
       if (isNonDecision(rangeFiltered.status)) {
-        return unverified(`HTTP ${rangeFiltered.status} did not decide this resource-server check.`, [
+        return inconclusive(`HTTP ${rangeFiltered.status} did not decide this resource-server check.`, [
           rangeFiltered.evidence,
         ]);
       }
@@ -2184,7 +2212,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
       if (isNonDecision(rangeFiltered.status)) {
-        return unverified(`HTTP ${rangeFiltered.status} did not decide this resource-server check.`, [
+        return inconclusive(`HTTP ${rangeFiltered.status} did not decide this resource-server check.`, [
           rangeFiltered.evidence,
         ]);
       }
@@ -2214,13 +2242,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream || stream.recordCount < 1) {
-        return unverified("A seeded stream with at least one record is required.");
+        return suiteError("A seeded stream with at least one record is required.");
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return unverified("The target could not issue a grant for a seeded stream.");
+        return suiteError("The target could not issue a grant for a seeded stream.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
 
@@ -2249,7 +2277,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       // evidence, not grounds to pass on the client leg alone.
       const owner = await adapter.ownerToken();
       if (!owner) {
-        return unverified(
+        return suiteError(
           "The target declares owner tokens but the adapter produced none, so owner-token coverage of this requirement is incomplete. The client-token leg passed: see evidence."
         );
       }
@@ -2280,11 +2308,11 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream || stream.recordCount < 1) {
-        return unverified("A seeded stream with at least one record is required.");
+        return suiteError("A seeded stream with at least one record is required.");
       }
       const owner = await adapter.ownerToken();
       if (!owner) {
-        return unverified("The target declares owner tokens but the adapter produced none.");
+        return suiteError("The target declares owner tokens but the adapter produced none.");
       }
       const ownerQuery = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
@@ -2302,7 +2330,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       });
       evidence.push(metadataResponse.evidence);
       if (isNonDecision(metadataResponse.status)) {
-        return unverified(`HTTP ${metadataResponse.status} did not decide this resource-server check.`, [
+        return inconclusive(`HTTP ${metadataResponse.status} did not decide this resource-server check.`, [
           metadataResponse.evidence,
         ]);
       }
@@ -2328,7 +2356,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       });
       evidence.push(expanded.evidence);
       if (isNonDecision(expanded.status)) {
-        return unverified(`HTTP ${expanded.status} did not decide this resource-server check.`, [expanded.evidence]);
+        return inconclusive(`HTTP ${expanded.status} did not decide this resource-server check.`, [expanded.evidence]);
       }
       if (expanded.status === 200) {
         return fail(
@@ -2337,7 +2365,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
       if (isNonDecision(expanded.status)) {
-        return unverified(`HTTP ${expanded.status} did not decide this resource-server check.`, [expanded.evidence]);
+        return inconclusive(`HTTP ${expanded.status} did not decide this resource-server check.`, [expanded.evidence]);
       }
       if (expanded.status !== 400) {
         return fail(
@@ -2362,18 +2390,18 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return unverified("The adapter seeded no streams.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return unverified("The target could not issue a grant for a seeded stream.");
+        return suiteError("The target could not issue a grant for a seeded stream.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const control = await verifyPositiveRecordsRead(adapter, recordsPath, grant.accessToken);
       if (control.outcome !== "pass") {
-        return unverified(
+        return suiteError(
           "A populated list on the same granted path before judging an unknown parameter",
           control.evidence
         );
@@ -2384,7 +2412,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       });
       const evidence = [...(control.evidence ?? []), response.evidence];
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, evidence);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, evidence);
       }
       if (response.status !== 400) {
         return fail(`Expected 400 for an unknown query parameter, got ${response.status}.`, evidence);
@@ -2401,13 +2429,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return unverified("The adapter seeded no streams.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return unverified("The target could not issue a grant for a seeded stream.");
+        return suiteError("The target could not issue a grant for a seeded stream.");
       }
       const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const control = await request(adapter.baseUrl, endpoint, {
@@ -2415,7 +2443,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         headers: { "PDPP-Version": "0.1" },
       });
       if (isNonDecision(control.status)) {
-        return unverified(`HTTP ${control.status} did not decide this resource-server check.`, [control.evidence]);
+        return inconclusive(`HTTP ${control.status} did not decide this resource-server check.`, [control.evidence]);
       }
       if (control.status !== 200) {
         return fail(`The supported 0.1 control read returned ${control.status}.`, [control.evidence]);
@@ -2425,14 +2453,14 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         headers: { "PDPP-Version": "0.1.0" },
       });
       if (response.status === 200 && response.headers.get("pdpp-version") === "0.1.0") {
-        return unverified(
+        return suiteError(
           "This target serves 0.1.0 as a distinct contract, so the request did not exercise an unsupported identifier."
         );
       }
       const evidence = [control.evidence, response.evidence];
       const error = errorBody(response);
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       const unsupported =
         response.status === 400 && error?.code === "unsupported_version"
@@ -2452,11 +2480,11 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return unverified("The adapter seeded no streams.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
-        return unverified("The target could not issue a grant for a seeded stream.");
+        return suiteError("The target could not issue a grant for a seeded stream.");
       }
       const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const token = grant.accessToken;
@@ -2472,7 +2500,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const outcomes = [selected, status, param, omission];
       const result =
         outcomes.find(({ outcome }) => outcome === "fail") ??
-        outcomes.find(({ outcome }) => outcome === "not-verified") ??
+        outcomes.find(isUndecided) ??
         pass([...selectionEvidence, ...evidence]);
       return {
         ...result,
@@ -2502,10 +2530,15 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return unverified("The adapter seeded no streams.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       if (!adapter.grantWithSchemaVersion) {
-        return unverified("The adapter cannot arrange an enforcement context at a chosen grant schema version.");
+        return notRun(
+          reason.control(
+            "grantWithSchemaVersion",
+            "The adapter cannot arrange an enforcement context at a chosen grant schema version."
+          )
+        );
       }
       const supportedVersion = REQUIRED_GRANT_VERSION;
       const unsupportedVersion = "9000.1.0";
@@ -2518,28 +2551,31 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       // the only difference between the two tokens is the schema version.
       const supported = await adapter.grantWithSchemaVersion(supportedVersion, grantRequest);
       if (!supported) {
-        return unverified(
+        return suiteError(
           `The target minted no grant at the Core grant schema version '${supportedVersion}', so there is no positive control and a refusal of the unsupported version could not be attributed to the version.`
         );
       }
       const control = await requestCore(adapter.baseUrl, recordsPath, { token: supported.accessToken });
       if (!hasSeededRecordPage(control, stream.name)) {
-        return unverified(
+        return suiteError(
           `The positive control read returned ${control.status} without a page of the seeded stream: this target does not serve a grant minted at schema version '${supportedVersion}' at all, so a refusal of an unsupported version proves nothing about version checking.`
         );
       }
 
       const unsupported_ = await adapter.grantWithSchemaVersion(unsupportedVersion, grantRequest);
       if (!unsupported_) {
-        return unverified(
-          `The target declined to mint a grant at schema version '${unsupportedVersion}'. Refusing to ISSUE such a grant is not the obligation clause 7.4-2 states, which is on the RS refusing to ENFORCE one, so this is recorded as missing evidence rather than as compliance.`
+        return notRun(
+          reason.input(
+            "capability:separated-topology",
+            `The target declined to mint a grant at schema version '${unsupportedVersion}'. Refusing to ISSUE such a grant is not the obligation clause 7.4-2 states, which is on the RS refusing to ENFORCE one, so this is recorded as missing evidence rather than as compliance.`
+          )
         );
       }
       const response = await requestCore(adapter.baseUrl, recordsPath, { token: unsupported_.accessToken });
       const evidence = [control.evidence, response.evidence];
 
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status === 200) {
         return fail(
@@ -2548,7 +2584,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 400) {
         return fail(
@@ -2579,16 +2615,19 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return unverified("The adapter seeded no streams.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       if (!adapter.foreignSubjectOwnerToken) {
-        return unverified(
-          "The adapter cannot mint a second subject's owner token, so subject scoping is not demonstrable."
+        return notRun(
+          reason.control(
+            "foreignSubjectOwnerToken",
+            "The adapter cannot mint a second subject's owner token, so subject scoping is not demonstrable."
+          )
         );
       }
       const foreign = await adapter.foreignSubjectOwnerToken();
       if (!foreign) {
-        return unverified("The adapter returned no foreign-subject owner token.");
+        return suiteError("The adapter returned no foreign-subject owner token.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const readParams = adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {};
@@ -2599,15 +2638,18 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       // owns, appearing under the foreign token, is a disclosure.
       const ownerToken = await adapter.ownerToken();
       if (!ownerToken) {
-        return unverified(
+        return suiteError(
           "The adapter returned no seeded-subject owner token to establish what the seeded store holds."
         );
       }
       const seeded = await requestCore(adapter.baseUrl, recordsPath, { token: ownerToken, ...readParams });
       const seededRecords = seeded.status === 200 ? (asList(seeded.json)?.data ?? []) : [];
       if (seededRecords.length === 0) {
-        return unverified(
-          `The seeded subject's own owner read returned ${seeded.status === 200 ? "no records" : seeded.status}, so there is no record whose disclosure could be detected.`
+        return notRun(
+          reason.fixture(
+            "seeded-streams",
+            `The seeded subject's own owner read returned ${seeded.status === 200 ? "no records" : seeded.status}, so there is no record whose disclosure could be detected.`
+          )
         );
       }
 
@@ -2616,7 +2658,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         return await judgeForeignRecords(adapter, stream.name, seeded, response, seededRecords);
       }
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 403 && response.status !== 404) {
         return fail(`Expected the foreign-subject read to be refused with 403 or 404, got ${response.status}.`, [
@@ -2637,18 +2679,18 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return unverified("The adapter seeded no streams.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       const owner = await adapter.ownerToken();
       if (!owner) {
-        return unverified("The target declares self-export but the adapter produced no owner token.");
+        return suiteError("The target declares self-export but the adapter produced no owner token.");
       }
       const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: owner,
         ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
       });
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 200) {
         return fail(
@@ -2678,15 +2720,15 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const stream = streams.find((s) => s.fields.length >= 2);
       if (!stream) {
-        return unverified("A stream with at least two declared fields is required to detect schema truncation.");
+        return suiteError("A stream with at least two declared fields is required to detect schema truncation.");
       }
       const owner = await adapter.ownerToken();
       if (!owner) {
-        return unverified("The target declares owner tokens but the adapter produced none.");
+        return suiteError("The target declares owner tokens but the adapter produced none.");
       }
       const expected = stream.expectedOwnerMetadata;
       if (!expected) {
-        return unverified(
+        return suiteError(
           `The adapter supplied no retained declaration of "${stream.name}"'s query/view/relationship capabilities to check against.`
         );
       }
@@ -2705,7 +2747,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
       });
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 200) {
         return fail(`An owner token could not read stream metadata for "${stream.name}": got ${response.status}.`, [
@@ -2777,10 +2819,12 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       // Core 2228 (8.12-7): advanced query power MUST be declared under `query`. With no query power in the target's
       // retained declaration, the comparison above never ran, so the run shows nothing about the declaration.
       if (!hasDeclaredCapability(expected.query)) {
-        return unverified(
-          `The query power "${stream.name}" serves, as the target's expectedOwnerMetadata.query declares it, to compare with the owner metadata's query member. With none declared, the run cannot tell whether the resource server serves query power it does not declare.`,
-          [response.evidence],
-          { cause: "target" }
+        return notRun(
+          reason.control(
+            "declare",
+            `The query power "${stream.name}" serves, as the target's expectedOwnerMetadata.query declares it, to compare with the owner metadata's query member. With none declared, the run cannot tell whether the resource server serves query power it does not declare.`
+          ),
+          [response.evidence]
         );
       }
       return pass([response.evidence]);
@@ -2800,31 +2844,31 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const stream = streams.find((s) => s.fields.length >= 2);
       if (!stream) {
-        return unverified("A stream with at least two declared fields is required to narrow a projection.");
+        return suiteError("A stream with at least two declared fields is required to narrow a projection.");
       }
       const keep = [...new Set([...stream.primaryKey, stream.fields[0]])].filter(
         (f): f is string => typeof f === "string"
       );
       const omitted = stream.fields.filter((f) => !keep.includes(f));
       if (omitted.length === 0) {
-        return unverified("Narrowing left no omitted field to check for disclosure.");
+        return suiteError("Narrowing left no omitted field to check for disclosure.");
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: keep }],
       });
       if (!grant) {
-        return unverified("The target could not issue a field-narrowed grant.");
+        return suiteError("The target could not issue a field-narrowed grant.");
       }
 
       // As in the records case: the resolved allowlist is the oracle, because a
       // conforming AS adds schema-required fields to a narrow request.
       const granted = await resolvedFieldAllowlist(adapter, grant, stream.name);
       if (!granted) {
-        return unverified("The grant's resolved field allowlist could not be observed.");
+        return suiteError("The grant's resolved field allowlist could not be observed.");
       }
       const stillOmitted = stream.fields.filter((f) => !granted.includes(f));
       if (stillOmitted.length === 0) {
-        return unverified(
+        return suiteError(
           `The authorization server resolved the narrowed request to every declared field (${granted.join(", ")}), so metadata projection is not observable on this stream.`
         );
       }
@@ -2833,7 +2877,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         token: grant.accessToken,
       });
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 200) {
         return fail(
@@ -2902,7 +2946,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, wellKnownPath }) {
       const response = await request(adapter.baseUrl, wellKnownPath());
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 200) {
         return fail(`Expected 200 at the RFC 9728 metadata location, got ${response.status}.`, [response.evidence]);
@@ -2931,13 +2975,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return unverified("The adapter seeded no streams.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: "pdpp-conformance-invalid-token",
       });
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 401) {
         return fail(`Expected 401 for a rejected token, got ${response.status}.`, [response.evidence]);

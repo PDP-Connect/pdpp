@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { ClientUnderTest } from "../harness/client-adapter.ts";
 import type { AuthorizationResultSource } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, pass, suiteError } from "../harness/runner.ts";
 import type { ReadSession } from "./client-records.ts";
 import { controlOutcome, details, grant, ROW, readRow, withReader } from "./client-records.ts";
 
@@ -44,19 +44,19 @@ async function refreshAndRead(
     async (session) => {
       const { reader, fixture, bearer } = session;
       if (!reader.refresh) {
-        return unverified("Requires the application's ordinary credential refresh.");
+        return suiteError("Requires the application's ordinary credential refresh.");
       }
       const control = controlOutcome(await readRow(session, ROW), ROW);
       if (control.outcome !== "pass") {
         return control;
       }
       if (fixture.issuedRefresh?.()) {
-        return unverified("The application refreshed before the controlled refresh action.");
+        return suiteError("The application refreshed before the controlled refresh action.");
       }
       const before = fixture.requestLog().length;
       await reader.refresh();
       if (!fixture.issuedRefresh?.()) {
-        return unverified("The fixture did not deliver the controlled refresh response for the original credential.");
+        return suiteError("The fixture did not deliver the controlled refresh response for the original credential.");
       }
 
       const freshRow = freshRecord(ROW);
@@ -142,7 +142,7 @@ async function readSourcePair(
 async function readSeparateSources(client: ClientUnderTest, refresh: boolean): Promise<CaseVerdict> {
   const [first, second] = client.authorizationResultSources ?? [];
   if (!(first && second && first.sourceId !== second.sourceId)) {
-    return unverified("Two independently authorizable sources in the same client, each with its own Core credential.");
+    return suiteError("Two independently authorizable sources in the same client, each with its own Core credential.");
   }
   const firstRow = { ...ROW, instance_id: first.instanceId };
   const secondRow = { ...OTHER_ROW, instance_id: second.instanceId };
@@ -176,12 +176,12 @@ async function readSeparateSources(client: ClientUnderTest, refresh: boolean): P
             return control;
           }
           if (!(a.reader.refresh && b.reader.refresh) || a.fixture.issuedRefresh?.() || b.fixture.issuedRefresh?.()) {
-            return unverified("A controlled ordinary refresh action for each separately authorized source.");
+            return suiteError("A controlled ordinary refresh action for each separately authorized source.");
           }
           await a.reader.refresh();
           await b.reader.refresh();
           if (!(a.fixture.issuedRefresh?.() && b.fixture.issuedRefresh?.())) {
-            return unverified("The two per-source refresh responses were not both delivered.");
+            return suiteError("The two per-source refresh responses were not both delivered.");
           }
           return readSourcePair(
             { ...a, bearer: `Bearer ${firstRefresh.access_token}` },
@@ -242,7 +242,7 @@ async function refreshMultiGrantResult(client: ClientUnderTest | undefined, vari
     async (session) => {
       const { reader, fixture } = session;
       if (!reader.refresh) {
-        return unverified("Requires the application's ordinary credential refresh.");
+        return suiteError("Requires the application's ordinary credential refresh.");
       }
       const initialFirst = controlOutcome(await readRow(session, ROW), ROW);
       if (initialFirst.outcome !== "pass") {
@@ -253,12 +253,12 @@ async function refreshMultiGrantResult(client: ClientUnderTest | undefined, vari
         return initialSecond;
       }
       if (fixture.issuedRefresh?.()) {
-        return unverified("The application refreshed before the controlled refresh action.");
+        return suiteError("The application refreshed before the controlled refresh action.");
       }
       const beforeRefresh = fixture.requestLog().length;
       await reader.refresh();
       if (!fixture.issuedRefresh?.()) {
-        return unverified("The fixture did not deliver the controlled refresh response for the original credential.");
+        return suiteError("The fixture did not deliver the controlled refresh response for the original credential.");
       }
 
       const refreshed = { ...session, bearer: `Bearer ${accessToken}` };
@@ -317,7 +317,7 @@ export const CLIENT_AUTHORIZATION_RESULT_CASES: readonly ConformanceCase[] = [
     observation: { kind: "adapter-observed" },
     async run({ client }) {
       if (!client) {
-        return unverified("An application reader accepting fixture token responses.");
+        return suiteError("An application reader accepting fixture token responses.");
       }
       const companion = companionReader(client);
       if (!companion) {
@@ -342,7 +342,7 @@ export const CLIENT_AUTHORIZATION_RESULT_CASES: readonly ConformanceCase[] = [
     observation: { kind: "adapter-observed" },
     async run({ client }) {
       if (!client) {
-        return unverified("An application reader accepting fixture token responses.");
+        return suiteError("An application reader accepting fixture token responses.");
       }
       const companion = companionReader(client);
       if (companion) {

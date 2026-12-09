@@ -40,8 +40,9 @@
 import type { DeclarationOutcome, SourceDeclarationSubmission, TargetAdapter } from "../harness/adapter.ts";
 import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { hasDecision } from "./declaration-admission.ts";
 
 const NOT_A_DECISION =
@@ -127,22 +128,22 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return unverified("No seeded stream to build a declaration from.");
+        return notRun(reason.fixture("seeded-streams", "No seeded stream to build a declaration from."));
       }
       const [firstField] = seeded.fields;
       if (firstField === undefined) {
-        return unverified(`Stream '${seeded.name}' declares no fields, so no key reference can be built.`);
+        return suiteError(`Stream '${seeded.name}' declares no fields, so no key reference can be built.`);
       }
       const version = `key-ref-${Date.now()}`;
       const base = validDeclaration(seeded.name, seeded.fields, version);
       const [stream] = base.streams;
       if (!stream) {
-        return unverified("The baseline declaration carries no stream.");
+        return suiteError("The baseline declaration carries no stream.");
       }
 
       const control = await acceptedControl(adapter, base);
       if ("reason" in control) {
-        return unverified(control.reason);
+        return suiteError(control.reason);
       }
 
       // Identical to the control except that cursor_field names a field the
@@ -154,11 +155,11 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         streams: [{ ...stream, cursorField: "field_the_schema_does_not_declare" }],
       });
       if (!outcome) {
-        return unverified(NO_HOOK);
+        return notRun(reason.control("hook", NO_HOOK));
       }
       const evidence = outcomeEvidence(control.outcome, outcome);
       if (!hasDecision(outcome)) {
-        return unverified(NOT_A_DECISION);
+        return suiteError(NOT_A_DECISION);
       }
       if (outcome.accepted) {
         return fail(
@@ -184,22 +185,22 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return unverified("No seeded stream to build a declaration from.");
+        return notRun(reason.fixture("seeded-streams", "No seeded stream to build a declaration from."));
       }
       const [firstField] = seeded.fields;
       if (firstField === undefined) {
-        return unverified(`Stream '${seeded.name}' declares no fields, so no consent boundary can be named.`);
+        return suiteError(`Stream '${seeded.name}' declares no fields, so no consent boundary can be named.`);
       }
       const version = `consent-time-ref-${Date.now()}`;
       const base = validDeclaration(seeded.name, seeded.fields, version);
       const [stream] = base.streams;
       if (!stream) {
-        return unverified("The baseline declaration carries no stream.");
+        return suiteError("The baseline declaration carries no stream.");
       }
 
       const control = await acceptedControl(adapter, base);
       if ("reason" in control) {
-        return unverified(control.reason);
+        return suiteError(control.reason);
       }
 
       const outcome = await adapter.submitDeclaration?.({
@@ -208,11 +209,11 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         streams: [{ ...stream, consentTimeField: "consent_field_the_schema_does_not_declare" }],
       });
       if (!outcome) {
-        return unverified(NO_HOOK);
+        return notRun(reason.control("hook", NO_HOOK));
       }
       const evidence = outcomeEvidence(control.outcome, outcome);
       if (!hasDecision(outcome)) {
-        return unverified(NOT_A_DECISION);
+        return suiteError(NOT_A_DECISION);
       }
       if (outcome.accepted) {
         return fail(
@@ -226,11 +227,11 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         streams: [{ ...stream, schema: schemaFor(seeded.fields) }],
       });
       if (!ineligible) {
-        return unverified("The adapter did not observe a declaration with an ineligible consent_time_field format.");
+        return suiteError("The adapter did not observe a declaration with an ineligible consent_time_field format.");
       }
       evidence.push(...outcomeEvidence(ineligible));
       if (!hasDecision(ineligible)) {
-        return unverified(NOT_A_DECISION);
+        return suiteError(NOT_A_DECISION);
       }
       if (ineligible.accepted) {
         return fail("A consent_time_field must have the date or date-time format in its stream schema.", evidence);
@@ -255,18 +256,18 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return unverified("No seeded stream to build a declaration from.");
+        return notRun(reason.fixture("seeded-streams", "No seeded stream to build a declaration from."));
       }
       const version = `embedded-schema-${Date.now()}`;
       const base = validDeclaration(seeded.name, seeded.fields, version);
       const [stream] = base.streams;
       if (!stream) {
-        return unverified("The baseline declaration carries no stream.");
+        return suiteError("The baseline declaration carries no stream.");
       }
 
       const control = await acceptedControl(adapter, base);
       if ("reason" in control) {
-        return unverified(control.reason);
+        return suiteError(control.reason);
       }
 
       // The schema is otherwise identical and still declares the right dialect;
@@ -296,11 +297,11 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         streams: [{ ...stream, schema: remoteRefSchema }],
       });
       if (!outcome) {
-        return unverified(NO_HOOK);
+        return notRun(reason.control("hook", NO_HOOK));
       }
       const evidence = outcomeEvidence(control.outcome, outcome);
       if (!hasDecision(outcome)) {
-        return unverified(NOT_A_DECISION);
+        return suiteError(NOT_A_DECISION);
       }
       if (outcome.accepted) {
         return fail(

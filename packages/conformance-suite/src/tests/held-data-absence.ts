@@ -8,7 +8,7 @@
 
 import type { HeldDataDeployment } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { notApplicable, unverified } from "../harness/runner.ts";
+import { notApplicable, suiteError } from "../harness/runner.ts";
 import type { AssertionEvidence } from "../report/result.ts";
 
 type Claim = { readonly supported: boolean; readonly source: string } | undefined;
@@ -83,7 +83,7 @@ export function absentCapability(
     return undefined;
   }
   if (own?.supported === false && !resolvableSource(own.source)) {
-    return unverified(
+    return suiteError(
       `The client declares no ${needs}, but its source ${JSON.stringify(own.source)} does not point to claim or metadata evidence a reader can follow.`
     );
   }
@@ -92,7 +92,7 @@ export function absentCapability(
   }
   const all = [needs, ...also];
   if (all.some((name) => triggerLine(name) !== condition.coreLine)) {
-    return unverified(
+    return suiteError(
       `The client declares no ${needs} (${own.source}), but Core line ${condition.coreLine} is not the condition that capability answers.`
     );
   }
@@ -104,7 +104,7 @@ export function absentCapability(
       evidence: [first as AssertionEvidence, ...rest],
     });
   }
-  return unverified(
+  return suiteError(
     `The client declares no ${needs} (${own.source}); the row also applies to ${also.join(", ")}, which it did not declare absent.`
   );
 }

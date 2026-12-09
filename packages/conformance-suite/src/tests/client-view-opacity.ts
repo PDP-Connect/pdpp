@@ -18,7 +18,7 @@
 import type { ClientUnderTest } from "../harness/client-adapter.ts";
 import { FIXTURE_SELECTION } from "../harness/client-oauth.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { completedAuthorizationEvidence, selectionAttempts } from "./client-observation.ts";
 
@@ -63,10 +63,10 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
       "An application's selected view identifier crosses the client's authorization path as exactly the string it selected, however much the string looks like a URI.",
     async run({ client }) {
       if (!client) {
-        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
+        return suiteError("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       if (!client.fixture.issuedAuthorizations) {
-        return unverified("Requires the selection bound to a redeemed fixture authorization code.");
+        return suiteError("Requires the selection bound to a redeemed fixture authorization code.");
       }
       let unresolved: string | undefined;
       let plainSent = false;
@@ -109,7 +109,7 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
           recordedExchanges.push(evidence);
         }
       }
-      return unresolved === undefined ? pass(recordedExchanges) : unverified(unresolved);
+      return unresolved === undefined ? pass(recordedExchanges) : suiteError(unresolved);
     },
   },
 ];

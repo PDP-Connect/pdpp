@@ -13,7 +13,8 @@
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 
 interface Published {
   readonly views?: readonly { readonly id?: unknown }[];
@@ -56,7 +57,7 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const owner = await adapter.ownerToken();
       const [stream] = streams;
       if (!(owner && stream)) {
-        return unverified("Requires an owner token and a seeded stream.");
+        return suiteError("Requires an owner token and a seeded stream.");
       }
       const query = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
       const metadata = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}`), {
@@ -68,7 +69,7 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       );
       const published = { id: publishedIds[0] };
       if (metadata.status !== 200 || typeof published.id !== "string") {
-        return unverified("The owner stream metadata publishes no view to test against.");
+        return notRun(reason.input("capability:views", "The owner stream metadata publishes no view to test against."));
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const control = await requestCore(adapter.baseUrl, recordsPath, {
@@ -76,7 +77,7 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { ...query, view: published.id },
       });
       if (!servesList(control)) {
-        return unverified(
+        return suiteError(
           `The RS publishes view '${published.id}' but did not serve an owner read that names it as a list (${control.status}), so there is no control for the opaque URI.`
         );
       }
@@ -98,7 +99,7 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       // view, and an unstructured or 5xx answer is no refusal.
       const refusal = viewRefusal(response);
       if (!refusal) {
-        return unverified(
+        return suiteError(
           `The unrecognized view URI was answered ${response.status} without a structured 4xx error refusal (other than 401, 403 or 429), so it is not shown to have been refused as an unknown view.`,
           evidence
         );
@@ -113,7 +114,7 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       evidence.push(plainResponse.evidence);
       const plainRefusal = viewRefusal(plainResponse);
       if (!plainRefusal) {
-        return unverified(
+        return suiteError(
           `A plain unknown view id '${plain}' was answered ${plainResponse.status} without a structured 4xx refusal, so there is no unknown-view answer to compare the URI's refusal against.`,
           evidence
         );
@@ -132,7 +133,7 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       evidence.push(after.evidence);
       const verdict = servesList(after)
         ? pass(evidence)
-        : unverified(
+        : suiteError(
             `The refusal was structured, but the published view '${published.id}' no longer serves a list in the same session (${after.status}), so the refusal is not isolated from a session-wide failure.`,
             evidence
           );

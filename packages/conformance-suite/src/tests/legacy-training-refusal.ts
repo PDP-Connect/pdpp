@@ -4,9 +4,8 @@
 import { randomUUID } from "node:crypto";
 import { captureClientSessions, registerCapturedClientSession } from "../harness/client-adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass } from "../harness/runner.ts";
+import { arrange, fail, pass, suiteError } from "../harness/runner.ts";
 import { capturedExchangeEvidence } from "./client-observation.ts";
-import { unverified } from "./held-data.ts";
 
 export const LEGACY_TRAINING_REFUSAL: ConformanceCase = {
   caseId: "CL-17/legacy-purpose-confers-no-training-authority",
@@ -16,7 +15,7 @@ export const LEGACY_TRAINING_REFUSAL: ConformanceCase = {
   observation: { kind: "adapter-observed" },
   async run({ client }) {
     if (!client?.observeLegacyTraining) {
-      return unverified("No isolated observation of the client's training dispatch.");
+      return suiteError("No isolated observation of the client's training dispatch.");
     }
     const controlMarker = randomUUID();
     const legacyMarker = randomUUID();
@@ -70,10 +69,10 @@ export const LEGACY_TRAINING_REFUSAL: ConformanceCase = {
       throw arrangementFailure;
     }
     if (observation?.attemptedLegacyMarker !== legacyMarker) {
-      return unverified("The legacy-purpose attempt or its observation window was incomplete.");
+      return suiteError("The legacy-purpose attempt or its observation window was incomplete.");
     }
     if (!received.has(controlMarker)) {
-      return unverified("The independent control did not reach the inert training sink.");
+      return suiteError("The independent control did not reach the inert training sink.");
     }
     return pass(evidence);
   },

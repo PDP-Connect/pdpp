@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RepresentativeRefusalTrace } from "../src/harness/representative-approval.ts";
+import { legacyOutcomeName } from "../src/harness/runner.ts";
 import { evaluateRefusal } from "../src/tests/representative-approval.ts";
 
 const trace = (change: Partial<RepresentativeRefusalTrace>): RepresentativeRefusalTrace => ({
@@ -25,7 +26,9 @@ test("AS-23 refusal: a shown subject marker fails even when the control metadata
 
 test("AS-23 refusal: an authorized grantor seeing markers is not a failure", () => {
   assert.equal(
-    evaluateRefusal(trace({ authorityVerified: true, shownCanaries: ["canary-record-title"] })).outcome,
+    legacyOutcomeName(
+      evaluateRefusal(trace({ authorityVerified: true, shownCanaries: ["canary-record-title"] })).outcome
+    ),
     "not-verified"
   );
 });

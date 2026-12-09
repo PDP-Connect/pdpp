@@ -6,7 +6,7 @@
 import type { TargetAdapter } from "./harness/adapter.ts";
 import type { FamilyAdapters } from "./harness/family.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
-import { assertionId, makeContext, runCases, runFamilyAssertions, unverified } from "./harness/runner.ts";
+import { assertionId, makeContext, runCases, runFamilyAssertions, suiteError } from "./harness/runner.ts";
 import { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "./report/plan.ts";
 import type { AssertionResult, AssessmentReport, CaseResult, ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, buildReport, validateTargetRoles } from "./report/result.ts";
@@ -208,13 +208,13 @@ function isolateAccessorCases(
       ...entry,
       async run() {
         if (!factory) {
-          return unverified(
+          return suiteError(
             "Requires a client target factory providing a fresh fixture, grant and application session per case."
           );
         }
         const target = await factory();
         if (used.has(target)) {
-          return unverified("The client factory reused a target instance.");
+          return suiteError("The client factory reused a target instance.");
         }
         used.add(target);
         try {
@@ -231,7 +231,7 @@ function isolateAccessorCases(
             identity?.deploymentSha256 !== scope.reviewIdentity?.deploymentSha256 ||
             identity?.adapterFixtureSha256 !== scope.reviewIdentity?.adapterFixtureSha256
           ) {
-            return unverified("The factory did not provide an independent accessor fixture for this target revision.");
+            return suiteError("The factory did not provide an independent accessor fixture for this target revision.");
           }
           fixtures.add(client.fixture);
           return await entry.run({ ...makeContext(target, streams), client });

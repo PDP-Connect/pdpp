@@ -13,8 +13,9 @@ import type {
   LifecycleGrantFixture,
 } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
-import { DAY, T0, unverified } from "./held-data.ts";
+import { DAY, T0 } from "./held-data.ts";
 
 export type WireObject = Readonly<Record<string, unknown>>;
 export const object = (value: unknown): WireObject =>
@@ -40,7 +41,7 @@ export function capabilityAbsent(
 ): CaseVerdict | undefined {
   const claim = deployment.capabilities?.[name];
   return claim?.supported === false && claim.source.trim()
-    ? unverified(`The adapter declares ${name} absent (${claim.source}).`)
+    ? suiteError(`The adapter declares ${name} absent (${claim.source}).`)
     : undefined;
 }
 
@@ -71,7 +72,7 @@ export function lifecycleCase(
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
     const endpoint = lifecycleEndpoint(object(metadata.json).pdpp_grant_lifecycle_endpoint);
     if (metadata.status !== 200 || !endpoint) {
-      return unverified("Lifecycle discovery did not provide an endpoint for this query.");
+      return suiteError("Lifecycle discovery did not provide an endpoint for this query.");
     }
     // A scenario reads the lifecycle endpoint for setup (a control, a precondition) as well as for the
     // answer its verdict rests on, and it ends on the observation it judges. A pass that cites nothing
@@ -153,7 +154,7 @@ export function deploymentCase(
     async run({ adapter }) {
       const deployment = adapter.lifecycleDeployment;
       if (!(deployment?.adapterId && deployment.operationSurfaces.length && deployment.failureDomains.length)) {
-        return unverified(noDeploymentReason(adapter));
+        return suiteError(noDeploymentReason(adapter));
       }
       const {
         operationSurfaces,
@@ -173,7 +174,7 @@ export function deploymentCase(
       };
       const fixture = await deployment.open(T0);
       if (!fixture) {
-        return { ...unverified("The adapter could not arrange an isolated lifecycle fixture."), observation };
+        return { ...suiteError("The adapter could not arrange an isolated lifecycle fixture."), observation };
       }
       let verdict: CaseVerdict;
       try {
@@ -190,7 +191,7 @@ export function deploymentCase(
       } catch {
         // Cleanup is not protocol evidence and cannot erase an observed violation.
         return {
-          ...(verdict.outcome === "fail" ? verdict : unverified("The isolated lifecycle fixture could not be closed.")),
+          ...(verdict.outcome === "fail" ? verdict : suiteError("The isolated lifecycle fixture could not be closed.")),
           observation,
         };
       }
@@ -200,7 +201,7 @@ export function deploymentCase(
         (kind === "adapter-observed" && !storageSurfaces.length);
       const verified =
         verdict.outcome === "pass" && missing
-          ? unverified("The adapter did not observe every required operation, storage or failure-domain probe.")
+          ? suiteError("The adapter did not observe every required operation, storage or failure-domain probe.")
           : verdict;
       return { ...verified, observation };
     },

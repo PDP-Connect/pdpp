@@ -67,7 +67,8 @@ test("wildcard review compares the complete permitted field set of each retained
 test("names alone leave fields Not verified, but an unresolved field wildcard or missing stream still fails", async () => {
   const unknown = await run(target(INVENTORY));
   assert.equal(unknown.outcome, "not-verified", unknown.detail ?? "");
-  assert.equal(unknown.cause, "target");
+  // The call site still reads as an untyped stop (suite-error), so its cause is the suite until the site is typed by hand.
+  assert.equal(unknown.cause, "suite");
 
   const wildcard = await run(target([INVENTORY[0], { name: "attachments", fields: ["*"] }]));
   assert.equal(wildcard.outcome, "fail", wildcard.detail ?? "");
@@ -81,6 +82,6 @@ test("a failing declaration inventory hook leaves the field and stream expansion
   adapter.declaredStreams = () => Promise.reject(new Error("Synthetic retained inventory unavailable"));
   const result = await run(adapter);
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
-  assert.equal(result.cause, "target");
+  assert.equal(result.cause, "suite");
   assert.ok(result.detail?.includes("declaredStreams"));
 });

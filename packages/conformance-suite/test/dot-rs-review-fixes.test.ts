@@ -12,7 +12,7 @@ import type {
 } from "../src/harness/adapter.ts";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import type { PdppResponse } from "../src/harness/http.ts";
-import { makeContext } from "../src/harness/runner.ts";
+import { legacyOutcomeName, makeContext } from "../src/harness/runner.ts";
 import { allApplicableMustsTestedAndPassed } from "../src/report/result.ts";
 import { RECORD_SYNC_CASES } from "../src/tests/record-sync.ts";
 import { ACCESS_CASES } from "../src/tests/resource-family-access.ts";
@@ -220,8 +220,8 @@ for (const [suffix, title] of sparseCases) {
       sparseProjectionFixture: () => Promise.resolve(SPARSE),
     } as unknown as TargetAdapter;
     const context = makeContext(adapter, []);
-    assert.equal((await candidate.run(context)).outcome, "not-verified");
-    assert.equal((await candidate.run(context)).outcome, "not-verified");
+    assert.equal(legacyOutcomeName((await candidate.run(context)).outcome), "not-verified");
+    assert.equal(legacyOutcomeName((await candidate.run(context)).outcome), "not-verified");
     assert.equal((await candidate.run(context)).outcome, "fail");
   });
 }
@@ -266,7 +266,7 @@ test("duplicate inert identity rows cannot produce a pass on the changed page", 
 });
 
 test("a transient response while reading the restored fixture target leaves the check unverified", async (t) => {
-  assert.equal((await referenceFixture(t, "restore-unobserved")).outcome, "not-verified");
+  assert.equal(legacyOutcomeName((await referenceFixture(t, "restore-unobserved")).outcome), "not-verified");
 });
 
 test("an empty optional freshness list is not a client metadata failure", async (t) => {

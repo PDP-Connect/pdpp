@@ -90,8 +90,7 @@ test("each cited cell of a narrowed row has its own defect, and the case fails u
         assert.ok(
           result.outcome === "fail" ||
             (result.outcome === "not-verified" &&
-              result.missingInput ===
-                "UNVERIFIED: No successful owner delivery proved the data and return path were eligible."),
+              result.missingInput === "No successful owner delivery proved the data and return path were eligible."),
           `${caseId} under ${cell}: ${JSON.stringify(result)}`
         );
       } else {

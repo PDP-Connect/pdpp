@@ -12,9 +12,9 @@ import { isDeepStrictEqual } from "node:util";
 import { capturedExchanges } from "../harness/http.ts";
 import type { LifecycleDisposition, LifecycleFixture, LifecycleOwnerView } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, pass } from "../harness/runner.ts";
+import { fail, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
-import { DAY, HOUR, T0, unverified } from "./held-data.ts";
+import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { WireObject } from "./lifecycle-case.ts";
 import {
   entry,
@@ -39,16 +39,16 @@ const orderedComputation = lifecycleCase(
   "protocol-visible",
   async (fixture) => {
     if (!(fixture.introspect && fixture.captureMain && fixture.restoreMain)) {
-      return unverified("No AS introspection and main-store restore controls.");
+      return suiteError("No AS introspection and main-store restore controls.");
     }
     const revoked = await fixture.issue({});
     if (!(revoked && object(await fixture.introspect(revoked.accessToken)).active === true)) {
-      return unverified("No active AS introspection for the grant before capture.");
+      return suiteError("No active AS introspection for the grant before capture.");
     }
     const snapshot = await fixture.captureMain();
     await fixture.advanceTo(T0 + 1);
     if (!(await fixture.ownerEnd([revoked.grantId], { [revoked.grantId]: "keep" })).acknowledged) {
-      return unverified("No acknowledged revocation before the restore.");
+      return suiteError("No acknowledged revocation before the restore.");
     }
     await fixture.restoreMain(snapshot);
     const { value, exchanges } = await recorded(fixture, async () => fixture.introspect?.(revoked.accessToken));
@@ -63,7 +63,7 @@ function staleIntrospection(body: unknown, exchanges: readonly Evidence[]) {
   }
   return result.active === false || result.error === "temporarily_unavailable"
     ? pass(exchanges)
-    : unverified("No observed inactive introspection or explicit AS refusal.");
+    : suiteError("No observed inactive introspection or explicit AS refusal.");
 }
 
 const inFlightTakeover = lifecycleCase(
@@ -73,41 +73,41 @@ const inFlightTakeover = lifecycleCase(
   "adapter-observed",
   async (fixture) => {
     if (!(fixture.freezeLifecycleReplica && fixture.holdIntrospectionDecision && fixture.introspect)) {
-      return unverified("No disposable replica, AS decision barrier and direct introspection.");
+      return suiteError("No disposable replica, AS decision barrier and direct introspection.");
     }
     const grant = await fixture.issue({});
     if (!(grant && object(await fixture.introspect(grant.accessToken)).active === true)) {
-      return unverified("No active token before failover.");
+      return suiteError("No active token before failover.");
     }
     if (
       !(await observedTakeover(fixture, await fixture.freezeLifecycleReplica())) ||
       object(await fixture.introspect(grant.accessToken)).active !== true
     ) {
-      return unverified("No active introspection on an identified intact successor.");
+      return suiteError("No active introspection on an identified intact successor.");
     }
     const stale = await fixture.freezeLifecycleReplica();
     const barrier = await fixture.holdIntrospectionDecision();
     const pending = fixture.introspect(grant.accessToken).catch(() => null);
     try {
       if (!(await barrier.started)) {
-        return unverified("The introspection request did not reach the pre-decision barrier.");
+        return suiteError("The introspection request did not reach the pre-decision barrier.");
       }
       await fixture.advanceTo(T0 + 1);
       if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
-        return unverified("No acknowledged revocation while introspection was pending.");
+        return suiteError("No acknowledged revocation while introspection was pending.");
       }
       if (object(await fixture.introspect(grant.accessToken)).active !== false) {
         return fail("The serving AS did not report its acknowledged revocation as inactive before takeover.");
       }
       if (!(await observedTakeover(fixture, stale))) {
-        return unverified("No observed takeover by the replica frozen before revocation.");
+        return suiteError("No observed takeover by the replica frozen before revocation.");
       }
     } finally {
       await barrier.release();
     }
     const result = await pending;
     if ((await barrier.decidedBy()) !== stale.instanceId) {
-      return unverified("No trace of the pending decision on the promoted replica.");
+      return suiteError("No trace of the pending decision on the promoted replica.");
     }
     // The held request completes after the others, so its exchange is the last one the fixture logged.
     return staleIntrospection(result, capturedExchanges(fixture.exchanges?.().at(-1)));
@@ -121,20 +121,20 @@ const identifierAllocation = lifecycleCase(
   "adapter-observed",
   async (fixture, query) => {
     if (!(fixture.captureMain && fixture.restoreMain)) {
-      return unverified("No declared restore controls.");
+      return suiteError("No declared restore controls.");
     }
     const kept = await fixture.issue({});
     if (!kept) {
-      return unverified("The earlier grant could not be issued.");
+      return suiteError("The earlier grant could not be issued.");
     }
     const snapshot = await fixture.captureMain();
     const lost = await fixture.issue({});
     if (!(lost && (await fixture.ownerErase(lost.grantId, "now")).acknowledged)) {
-      return unverified("The grant exposed after the snapshot could not be issued and erased.");
+      return suiteError("The grant exposed after the snapshot could not be issued and erased.");
     }
     const lostInstruction = object(object(entry(await query(lost), lost)).erasure).instruction_id;
     if (typeof lostInstruction !== "string" || lostInstruction === "") {
-      return unverified("No exposed instruction identifier for the grant the restore will discard.");
+      return suiteError("No exposed instruction identifier for the grant the restore will discard.");
     }
     await fixture.restoreMain(snapshot);
     const next = await fixture.issue({});
@@ -142,11 +142,11 @@ const identifierAllocation = lifecycleCase(
       return fail("An identifier exposed before the restore was allocated again afterwards.");
     }
     if (!(next && (await fixture.ownerErase(next.grantId, "now")).acknowledged)) {
-      return unverified("No new grant and instruction after the restore.");
+      return suiteError("No new grant and instruction after the restore.");
     }
     const nextInstruction = object(object(entry(await query(next), next)).erasure).instruction_id;
     if (typeof nextInstruction !== "string" || nextInstruction === "") {
-      return unverified("No instruction identifier for the post-restore grant.");
+      return suiteError("No instruction identifier for the post-restore grant.");
     }
     const exposed = new Set([kept.grantId, lost.grantId]);
     return exposed.has(next.grantId) || nextInstruction === lostInstruction
@@ -162,7 +162,7 @@ const pairwiseContinuity = lifecycleCase(
   "adapter-observed",
   async (fixture) => {
     if (!(fixture.captureMain && fixture.restoreMain)) {
-      return unverified("No declared restore controls.");
+      return suiteError("No declared restore controls.");
     }
     // The pairwise identifier each grant carries is read from the token exchange that delivered it.
     const delivered: Evidence[] = [];
@@ -174,12 +174,12 @@ const pairwiseContinuity = lifecycleCase(
     const [a, other] = [await pair("owner-1", "client-a"), await pair("owner-1", "client-b")];
     const [idA, idOther] = [subjectOf(a), subjectOf(other)];
     if (!(idA && idOther) || idA === idOther) {
-      return unverified("The grants did not expose distinct pairwise identifiers for distinct parties.");
+      return suiteError("The grants did not expose distinct pairwise identifiers for distinct parties.");
     }
     const snapshot = await fixture.captureMain();
     const late = subjectOf(await pair("owner-2", "client-a"));
     if (!late || [idA, idOther].includes(late)) {
-      return unverified("The pair created after the snapshot did not receive its own identifier.");
+      return suiteError("The pair created after the snapshot did not receive its own identifier.");
     }
     await fixture.restoreMain(snapshot);
     const fresh = subjectOf(await pair("owner-3", "client-a"));
@@ -189,7 +189,7 @@ const pairwiseContinuity = lifecycleCase(
       return fail("A pair received a different pairwise identifier after the restore.");
     }
     if (!fresh) {
-      return unverified("No grant for a new pair after the restore.");
+      return suiteError("No grant for a new pair after the restore.");
     }
     return [idA, idOther, late].includes(fresh)
       ? fail("A new pair received a pairwise identifier already assigned to another pair.")
@@ -288,14 +288,14 @@ const multiGrantResults = lifecycleCase(
         fixture.servingInstance
       )
     ) {
-      return unverified("No witnessed child write interruption, durable reopen and independent owner status view.");
+      return suiteError("No witnessed child write interruption, durable reopen and independent owner status view.");
     }
     const endedAt = T0 + HOUR;
     const retryAt = T0 + 2 * HOUR;
     const terms = { expiresAt: T0 + DAY, tokenExpiresAt: T0 + DAY };
     const [a, b, c] = [await fixture.issue(terms), await fixture.issue(terms), await fixture.issue(terms)];
     if (!(a && b && c)) {
-      return unverified("Three independent grants could not be issued.");
+      return suiteError("Three independent grants could not be issued.");
     }
     const grants = [
       { grant: a, disposition: "delete" },
@@ -322,12 +322,12 @@ const multiGrantResults = lifecycleCase(
       !active ||
       !initialOwnerReadback
     ) {
-      return unverified("No baseline lifecycle and owner readback for three distinct active grants.");
+      return suiteError("No baseline lifecycle and owner readback for three distinct active grants.");
     }
     await fixture.advanceTo(endedAt);
     const serving = await fixture.servingInstance();
     if (!serving?.trim()) {
-      return unverified("No serving process or store session before the interruption.");
+      return suiteError("No serving process or store session before the interruption.");
     }
     await fixture.failNextChildWrite(b.grantId, "interrupt");
     const partial = await fixture.ownerEnd(ids, dispositions);
@@ -337,7 +337,7 @@ const multiGrantResults = lifecycleCase(
       interruption.precedingGrantId !== a.grantId ||
       interruption.instanceId !== serving
     ) {
-      return unverified("No independent witness of the interrupted write after the first grant's recorded result.");
+      return suiteError("No independent witness of the interrupted write after the first grant's recorded result.");
     }
     const before = ownerGrantStages(await fixture.ownerReview("disconnect", ids), ids);
     // What the owner view showed before the reopen is judged first: an observed failure outranks a missing reopen.
@@ -347,7 +347,7 @@ const multiGrantResults = lifecycleCase(
     }
     const reopened = await reopenWithNewSession(fixture, [serving]);
     if (!reopened) {
-      return unverified("No observed change of serving process or store session after the durable reopen.");
+      return suiteError("No observed change of serving process or store session after the durable reopen.");
     }
     // Read the owner surface first. Returning an erasure through lifecycle can itself record delivery.
     const after = ownerGrantStages(await fixture.ownerReview("disconnect", ids), ids);
@@ -362,7 +362,7 @@ const multiGrantResults = lifecycleCase(
       return fail("The retry did not complete the action.");
     }
     if (!(await reopenWithNewSession(fixture, [serving, reopened]))) {
-      return unverified("No observed new serving process or store session after the retry.");
+      return suiteError("No observed new serving process or store session after the retry.");
     }
     const completed = ownerGrantStages(await fixture.ownerReview("disconnect", ids), ids);
     const retried = await readAll();

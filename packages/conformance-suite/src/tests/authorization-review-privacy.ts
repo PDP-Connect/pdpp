@@ -9,7 +9,8 @@ import type {
   PrivateSelectionVariant,
 } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, isUndecided, notRun, pass, suiteError } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 
 import {
   normalizeDenial,
@@ -52,7 +53,7 @@ function checkInventory(archive: AuthorizationPrivacyArchive) {
     supportedEntryPoints.some((path) => !path.trim()) ||
     new Set(supportedEntryPoints).size !== supportedEntryPoints.length
   ) {
-    return unverified("Requires an independent inventory of supported authorization entry points.");
+    return suiteError("Requires an independent inventory of supported authorization entry points.");
   }
   if (
     published.length !== supportedEntryPoints.length ||
@@ -68,7 +69,7 @@ function checkInventory(archive: AuthorizationPrivacyArchive) {
       return fail("A supported entry point lacks a unique finding, timing method, or observation limits.");
     }
     if (captures.length > 1) {
-      return unverified("Multiple capture sets for an entry point require a single identified comparison.");
+      return suiteError("Multiple capture sets for an entry point require a single identified comparison.");
     }
     const variants = matchedVariants(captures[0]);
     if (
@@ -184,7 +185,7 @@ function archivedComparison(capture: AuthorizationPrivacyArchive["observations"]
     !(baseline && capture.unapprovedDiagnostics.length) ||
     capture.unapprovedDiagnostics.some((value) => !value.trim())
   ) {
-    return unverified(MATCHED_CAPTURE_INPUT);
+    return suiteError(MATCHED_CAPTURE_INPUT);
   }
   const variants = matchedVariants(capture);
   let usedCorrelation = usedAdapterCorrelation(capture.decline.response);
@@ -198,9 +199,9 @@ function archivedComparison(capture: AuthorizationPrivacyArchive["observations"]
     }
   }
   if (usedCorrelation) {
-    return unverified(PRIVACY_CORRELATION_INPUT);
+    return suiteError(PRIVACY_CORRELATION_INPUT);
   }
-  return variants.length === PRIVATE_VARIANTS.length ? pass() : unverified(MATCHED_CAPTURE_INPUT);
+  return variants.length === PRIVATE_VARIANTS.length ? pass() : suiteError(MATCHED_CAPTURE_INPUT);
 }
 
 export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
@@ -214,7 +215,12 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       const archive = (await adapter.authorizationPrivacyFixture?.())?.archive;
       return archive
         ? checkInventory(archive)
-        : unverified("Requires the published test inventory and independent archived observations.");
+        : notRun(
+            reason.input(
+              "statement-list",
+              "Requires the published test inventory and independent archived observations."
+            )
+          );
     },
   },
   {
@@ -226,21 +232,23 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
     async run({ adapter }) {
       const archive = (await adapter.authorizationPrivacyFixture?.())?.archive;
       if (!archive?.supportedEntryPoints.length) {
-        return unverified("Requires a declared entry-point inventory and matched archived transactions.");
+        return notRun(
+          reason.input("statement-list", "Requires a declared entry-point inventory and matched archived transactions.")
+        );
       }
       let pending: CaseVerdict | undefined;
       for (const path of new Set(archive.supportedEntryPoints)) {
         const captures = archive.observations.filter((entry) => entry.entryPoint === path);
         const [capture] = captures;
         if (!capture || captures.length !== 1) {
-          pending ??= unverified(MATCHED_CAPTURE_INPUT);
+          pending ??= suiteError(MATCHED_CAPTURE_INPUT);
           continue;
         }
         const verdict = archivedComparison(capture);
         if (verdict.outcome === "fail") {
           return verdict;
         }
-        if (verdict.outcome === "not-verified") {
+        if (isUndecided(verdict)) {
           pending ??= verdict;
         }
       }
@@ -257,8 +265,11 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       const fixture = await adapter.authorizationPrivacyFixture?.();
       const boundary = fixture?.reviewBoundary;
       if (!boundary) {
-        return unverified(
-          "Requires paired chronological owner and client captures from ordinary synthetic interactive authorization."
+        return notRun(
+          reason.control(
+            "owner-review",
+            "Requires paired chronological owner and client captures from ordinary synthetic interactive authorization."
+          )
         );
       }
       const { declined, ineligible } = boundary;
@@ -286,7 +297,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       const declineBefore = preAuthentication(declined);
       const ineligibleBefore = preAuthentication(ineligible);
       if (!(declineBefore.length && ineligibleBefore.length)) {
-        return unverified("Neither paired flow may omit the client observation before owner authentication.");
+        return suiteError("Neither paired flow may omit the client observation before owner authentication.");
       }
       if (
         !isDeepStrictEqual(
@@ -313,7 +324,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       const declinedResults = denials(declined);
       const ineligibleResults = denials(ineligible);
       if (declinedResults.includes(null) || ineligibleResults.includes(null)) {
-        return unverified("A decoded post-review denial and its observed callback correlation.");
+        return suiteError("A decoded post-review denial and its observed callback correlation.");
       }
       if (!isDeepStrictEqual(declinedResults, ineligibleResults)) {
         return fail("Status, headers, redirects, body or transaction state differed after the owner's interaction.");
@@ -321,7 +332,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       return [...declined, ...ineligible].some(
         (event) => event.kind === "client" && usedAdapterCorrelation(event.transcript)
       )
-        ? unverified(PRIVACY_CORRELATION_INPUT)
+        ? suiteError(PRIVACY_CORRELATION_INPUT)
         : pass();
     },
   },
@@ -333,7 +344,9 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
     async run({ adapter }) {
       const pushed = (await adapter.authorizationPrivacyFixture?.())?.pushed;
       if (!pushed) {
-        return unverified("Requires paired ordinary PAR captures from a disposable authorized fixture.");
+        return notRun(
+          reason.input("capability:par", "Requires paired ordinary PAR captures from a disposable authorized fixture.")
+        );
       }
       const eligible = pushedReceipt(pushed.eligible);
       const ineligible = pushedReceipt(pushed.ineligible);
@@ -341,11 +354,11 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
         return fail("The ordinary PAR responses did not both carry equivalent pre-owner binding receipts.");
       }
       if ([pushed.eligible, pushed.ineligible].some(usedAdapterCorrelation)) {
-        return unverified(PRIVACY_CORRELATION_INPUT);
+        return suiteError(PRIVACY_CORRELATION_INPUT);
       }
       return eligible.issuedUri === ineligible.issuedUri
         ? pass()
-        : unverified(
+        : suiteError(
             "Independent evidence the different PAR request URI values are unpredictable and owner-independent."
           );
     },
@@ -359,8 +372,11 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
     async run({ adapter }) {
       const captures = (await adapter.authorizationPrivacyFixture?.())?.noninteractive;
       if (!captures) {
-        return unverified(
-          "Requires ordinary OIDC prompt=none captures with and without an authenticated fixture owner."
+        return notRun(
+          reason.control(
+            "identities",
+            "Requires ordinary OIDC prompt=none captures with and without an authenticated fixture owner."
+          )
         );
       }
       const { authenticatedControl, eligible, ineligible, withHint } = captures;
@@ -376,7 +392,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
         !control.credential ||
         control.error !== undefined
       ) {
-        return unverified(
+        return suiteError(
           "The authenticated owner control did not demonstrate a successful noninteractive authorization."
         );
       }
@@ -387,7 +403,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
         );
       }
       return [eligible, ineligible, withHint].some(usedAdapterCorrelation)
-        ? unverified(PRIVACY_CORRELATION_INPUT)
+        ? suiteError(PRIVACY_CORRELATION_INPUT)
         : pass();
     },
   },

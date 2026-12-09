@@ -231,7 +231,6 @@ it("leaves an unwitnessed version upgrade unverified even when both legacy famil
     )
   );
   assert.equal(result.outcome, "not-verified");
-  assert.ok(result.detail?.startsWith("UNVERIFIED"));
 });
 
 // The sentinel's absence is only evidence when the record read is this grant's complete terminal
@@ -451,7 +450,7 @@ for (const { suffix, arrange, detail, hook, condition } of incompleteObservation
       )
     );
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
-    assert.ok(result.detail?.startsWith("UNVERIFIED") && result.detail.includes(detail), result.detail ?? "");
+    assert.ok(result.detail?.includes(detail), result.detail ?? "");
   });
 }
 

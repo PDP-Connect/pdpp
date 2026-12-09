@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
-import { makeContext, runCase } from "../src/harness/runner.ts";
+import { legacyOutcomeName, makeContext, runCase } from "../src/harness/runner.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { exerciseProfileAssertion, PROCESSING_PROFILE_CASES } from "../src/tests/processing-profiles.ts";
@@ -60,14 +60,17 @@ test("missing, cross-profile, wrong-role or stale receipts and substituted docum
         return { ...receipt, ...change };
       },
     });
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   }
   for (const probe of [
     { ...simulatedProbe, document: Buffer.from("different") },
     { ...simulatedProbe, registrationDocument: Buffer.from("different") },
     { ...simulatedProbe, receive: () => Promise.resolve(null) },
   ]) {
-    assert.equal((await exerciseProfileAssertion(scenario, ORACLE_ONLY, probe)).outcome, "not-verified");
+    assert.equal(
+      legacyOutcomeName((await exerciseProfileAssertion(scenario, ORACLE_ONLY, probe)).outcome),
+      "not-verified"
+    );
   }
 });
 
@@ -226,7 +229,7 @@ test("a shorter valid authority is allowed, an overlong one fails, and an absent
         return { ...receipt, observed };
       },
     });
-    assert.equal(verdict.outcome, expected, JSON.stringify(verdict));
+    assert.equal(legacyOutcomeName(verdict.outcome), expected, JSON.stringify(verdict));
   }
 });
 
@@ -293,7 +296,7 @@ test("erasure cessation requires a live interval control and independent evidenc
         return { ...receipt, observed };
       },
     });
-    assert.equal(verdict.outcome, expected, `${trial} / ${effect}: ${JSON.stringify(verdict)}`);
+    assert.equal(legacyOutcomeName(verdict.outcome), expected, `${trial} / ${effect}: ${JSON.stringify(verdict)}`);
   }
 });
 
@@ -330,7 +333,7 @@ test("reviewed training expiry distinguishes missing surfaces from observed cont
         },
       });
       assert.equal(
-        verdict.outcome,
+        legacyOutcomeName(verdict.outcome),
         effect === "missing" ? "not-verified" : "fail",
         `${field} / ${effect}: ${JSON.stringify(verdict)}`
       );

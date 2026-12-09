@@ -6,8 +6,9 @@ import type { ClientRequest, ClientSelection, ClientUnderTest } from "../harness
 import { captureClientSessions, registerCapturedClientSession } from "../harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS } from "../harness/client-oauth.ts";
 import type { CaseRecords, CaseVerdict, FamilyCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, notRun, pass, suiteError } from "../harness/runner.ts";
 import { recordedExample, sampledPass } from "../report/tested-example.ts";
+import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import {
   capturedExchangeEvidence,
@@ -48,7 +49,7 @@ type ContinuationArm = "tokens" | "continue" | "restart";
 
 async function pagination(client: ClientUnderTest | undefined, arm: ContinuationArm): Promise<CaseVerdict> {
   if (!client?.readPageInContext) {
-    return unverified("The hosted client's list route with independent cursor and query inputs.");
+    return suiteError("The hosted client's list route with independent cursor and query inputs.");
   }
   const start = client.fixture.requestLog().length;
   client.fixture.configure({ kind: "page", nextChangesSince: CHECKPOINT });
@@ -73,7 +74,7 @@ async function pagination(client: ClientUnderTest | undefined, arm: Continuation
     .filter(({ method, path }) => method === "GET" && path === PATH);
   const [initial, firstInContext, next] = reads;
   if (!(checkpoint.ok && initial?.responseStatus === 200)) {
-    return unverified("A completed control page that issued a changes_since checkpoint.");
+    return suiteError("A completed control page that issued a changes_since checkpoint.");
   }
   const reached =
     first.ok &&
@@ -95,7 +96,7 @@ async function pagination(client: ClientUnderTest | undefined, arm: Continuation
     );
   }
   if (!(firstInContext && next)) {
-    return unverified("A completed first page and a captured continuation or restart of the hosted read.");
+    return suiteError("A completed first page and a captured continuation or restart of the hosted read.");
   }
   const sameGrant = sameObservedGrant(client, firstInContext, next);
   const expectedOrder = arm === "restart" ? RESTART_ORDER : CONTEXT.order;
@@ -111,7 +112,7 @@ async function pagination(client: ClientUnderTest | undefined, arm: Continuation
     next.query.cursor === (arm === "restart" ? undefined : CURSOR) &&
     sameGrant !== false;
   if (reached && preservesContext && sameGrant === undefined) {
-    return unverified("The grant identity bound to both bearers on the hosted read.");
+    return suiteError("The grant identity bound to both bearers on the hosted read.");
   }
   const context = judged(
     reached && preservesContext,
@@ -164,7 +165,7 @@ function pairedIdentity(client: ClientUnderTest | undefined): Promise<CaseVerdic
   const streams = [{ ...issued.streams[0], instance_ids: [ROW.instance_id, other.instance_id] }];
   return withReader(client, details({ ...issued, streams }), {}, async ({ reader, fixture, bearer }) => {
     if (!reader.readRecord) {
-      return unverified("An application record lookup accepting both identity components.");
+      return suiteError("An application record lookup accepting both identity components.");
     }
     fixture.configure({ kind: "page", records: [ROW, other] });
     const start = fixture.requestLog().length;
@@ -219,7 +220,7 @@ async function selection(
   arm: "fallback" | "description" | "projection" | "retention"
 ) {
   if (!client?.fixture.issuedAuthorizations) {
-    return unverified("A live authorization and a peer receipt for the hosted client's requested selection.");
+    return suiteError("A live authorization and a peer receipt for the hosted client's requested selection.");
   }
   const { purpose_code: _purpose, purpose_description: _description, ...ordinary } = givenSelection(client);
   const streams = [{ name: STREAM, fields: ["id"], necessity: "required" }];
@@ -234,7 +235,7 @@ async function selection(
   const result = await client.authorize(request);
   const { details: selected, complete } = dataAccessDetails(client.fixture.requestLog().slice(start));
   if (!selected.length) {
-    return unverified("A captured authorization selection of the baseline source and stream.");
+    return suiteError("A captured authorization selection of the baseline source and stream.");
   }
   let handledBlank = true;
   if (arm === "description") {
@@ -244,7 +245,7 @@ async function selection(
       client.fixture.requestLog().slice(negativeStart)
     );
     if (!completeNegative) {
-      return unverified("A decoded single Core data-access detail on the blank-description control.");
+      return suiteError("A decoded single Core data-access detail on the blank-description control.");
     }
     handledBlank = attempted.length
       ? attempted.every((detail) => detail.purpose_code === CUSTOM_PURPOSE && nonemptyDescription(detail))
@@ -261,14 +262,17 @@ async function selection(
     return completePurpose(detail) && typeof purpose_code === "string" && isDeepStrictEqual(actual, request);
   };
   if (!complete) {
-    return unverified("A decoded single Core data-access detail on each observed hosted selection.");
+    return suiteError("A decoded single Core data-access detail on each observed hosted selection.");
   }
   if (arm === "fallback") {
     if (!selected.every(completePurpose)) {
       return fail("The received selection carried no valid standard or described custom purpose.");
     }
-    return unverified(
-      "An independently established intended use and adequate Appendix A purpose for the hosted client's selection."
+    return notRun(
+      reason.input(
+        "statement-list",
+        "An independently established intended use and adequate Appendix A purpose for the hosted client's selection."
+      )
     );
   }
   if (!selected.every(matches)) {
@@ -276,7 +280,7 @@ async function selection(
   }
   return result.ok && client.fixture.issuedAuthorizations().length > issued
     ? pass()
-    : unverified("Owner approval and an issued grant for the captured selection.");
+    : suiteError("Owner approval and an issued grant for the captured selection.");
 }
 
 function protocolCase(

@@ -11,7 +11,7 @@ import type {
   SyncRecord,
 } from "../src/harness/client-adapter.ts";
 import type { HeldDataClient, HeldDataFamily } from "../src/harness/families/held-data.ts";
-import { makeContext } from "../src/harness/runner.ts";
+import { legacyOutcomeName, makeContext } from "../src/harness/runner.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionResult } from "../src/report/result.ts";
 import { sharedDuty } from "../src/requirements/other-party.ts";
@@ -218,7 +218,7 @@ function absenceFixture(arm?: "honest" | "inference") {
 
 test("empty terminal list and missing detail do not close the unobserved tombstone arm", async () => {
   const verdict = await readAbsence.run(context(absenceFixture()));
-  assert.equal(verdict.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(verdict.outcome), "not-verified");
 });
 
 test("only the independent tombstone arm can judge a source claim induced by a tombstone", async () => {
@@ -280,5 +280,5 @@ test("custody does not Pass when the app was handed a refresh credential in the 
 
 test("a successful authorized grant is a prerequisite to a custody negative Pass", async () => {
   const verdict = await ungranted.run(context(custodyFixture("missing-control")));
-  assert.equal(verdict.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(verdict.outcome), "not-verified");
 });

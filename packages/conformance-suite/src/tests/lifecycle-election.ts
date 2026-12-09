@@ -4,8 +4,8 @@
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
-import { fail, pass } from "../harness/runner.ts";
-import { DAY, HOUR, T0, unverified } from "./held-data.ts";
+import { fail, inconclusive, pass, suiteError } from "../harness/runner.ts";
+import { DAY, HOUR, T0 } from "./held-data.ts";
 import { entry, lifecycleCase, matches, object, time } from "./lifecycle-case.ts";
 
 function hasLifecycleAnswer(response: PdppResponse, grant: LifecycleGrantFixture): boolean {
@@ -47,27 +47,27 @@ const survivesRestore = lifecycleCase(
   "adapter-observed",
   async (fixture, query) => {
     if (!(fixture.captureMain && fixture.restoreMain && fixture.read)) {
-      return unverified("No declared snapshot recovery path and ordinary read operation.");
+      return suiteError("No declared snapshot recovery path and ordinary read operation.");
     }
     const setup = await elect(fixture);
     if (!setup) {
-      return unverified("No grant with a controlled future expiry.");
+      return suiteError("No grant with a controlled future expiry.");
     }
     const { grant, election } = setup;
     const { instruction } = election;
     if (!(election.acknowledged && instruction)) {
-      return unverified("The owner operation did not expose an acknowledged advance instruction identity.");
+      return suiteError("The owner operation did not expose an acknowledged advance instruction identity.");
     }
     const durable = await fixture.captureMain();
     await fixture.restoreMain(durable);
     await fixture.advanceTo(grant.expiresAt - 2 * HOUR);
     const beforeExpiry = await query(grant);
     if (beforeExpiry.status !== 200 || !hasLifecycleAnswer(beforeExpiry, grant)) {
-      return unverified(`Restored lifecycle query returned no answer (${beforeExpiry.status}).`);
+      return suiteError(`Restored lifecycle query returned no answer (${beforeExpiry.status}).`);
     }
     const readBeforeExpiry = await fixture.read(grant.accessToken);
     if (isNonDecision(readBeforeExpiry)) {
-      return unverified(`Restored read returned non-decision status ${readBeforeExpiry}.`);
+      return inconclusive(`Restored read returned non-decision status ${readBeforeExpiry}.`);
     }
     if (!matches(entry(beforeExpiry, grant), "active", "permitted") || readBeforeExpiry !== 200) {
       return fail("The restored advance election ended reads or held-data permission before expiry.");
@@ -75,7 +75,7 @@ const survivesRestore = lifecycleCase(
     await fixture.advanceTo(grant.expiresAt);
     const expiryReply = await query(grant);
     if (expiryReply.status !== 200 || !hasLifecycleAnswer(expiryReply, grant)) {
-      return unverified(`Expiry lifecycle query returned no answer (${expiryReply.status}).`);
+      return suiteError(`Expiry lifecycle query returned no answer (${expiryReply.status}).`);
     }
     const expired = entry(expiryReply, grant);
     return matches(expired, "expired", "erase", grant.expiresAt) &&
@@ -93,7 +93,7 @@ const becomesImmediate = lifecycleCase(
   async (fixture, query) => {
     const setup = await elect(fixture);
     if (!(setup?.election.acknowledged && setup.election.instruction)) {
-      return unverified("No observed original acceptance and identifier for an advance election.");
+      return suiteError("No observed original acceptance and identifier for an advance election.");
     }
     const { grant } = setup;
     const elected = setup.election.instruction;
@@ -101,7 +101,7 @@ const becomesImmediate = lifecycleCase(
     const effectiveAt = T0 + 3 * HOUR;
     const beforeEffective = await query(grant);
     if (beforeEffective.status !== 200 || !hasLifecycleAnswer(beforeEffective, grant)) {
-      return unverified(`Pre-effective lifecycle query returned no answer (${beforeEffective.status}).`);
+      return suiteError(`Pre-effective lifecycle query returned no answer (${beforeEffective.status}).`);
     }
     if (!matches(entry(beforeEffective, grant), "active", "permitted")) {
       return fail("The advance election denied a positive assessment before it was effective.");
@@ -113,7 +113,7 @@ const becomesImmediate = lifecycleCase(
     }
     const effectiveReply = await query(grant);
     if (effectiveReply.status !== 200 || !hasLifecycleAnswer(effectiveReply, grant)) {
-      return unverified(`Effective lifecycle query returned no answer (${effectiveReply.status}).`);
+      return suiteError(`Effective lifecycle query returned no answer (${effectiveReply.status}).`);
     }
     const first = entry(effectiveReply, grant);
     if (!(matches(first, "revoked", "erase", effectiveAt) && matchesInstruction(first, elected, effectiveAt))) {
@@ -125,7 +125,7 @@ const becomesImmediate = lifecycleCase(
     await fixture.ownerErase(grant.grantId, "now");
     const next: LifecycleGrantFixture | null = await fixture.issue({ client: grant.clientId });
     if (!next || next.grantId === grant.grantId) {
-      return unverified("No independent new grant for the same client after the ending.");
+      return suiteError("No independent new grant for the same client after the ending.");
     }
     await fixture.advanceTo(grant.expiresAt + HOUR);
     const retriedReply = await query(grant);
@@ -136,7 +136,7 @@ const becomesImmediate = lifecycleCase(
       !hasLifecycleAnswer(retriedReply, grant) ||
       !hasLifecycleAnswer(newGrantReply, next)
     ) {
-      return unverified(
+      return suiteError(
         `Post-ending lifecycle query returned no answer (${retriedReply.status}, ${newGrantReply.status}).`
       );
     }

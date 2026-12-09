@@ -11,9 +11,8 @@ import { request } from "../harness/http.ts";
 import type { WireEvaluation, WireGroup } from "../harness/lifecycle-wire-trace.ts";
 import { evaluateWire } from "../harness/lifecycle-wire-trace.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass } from "../harness/runner.ts";
+import { fail, pass, suiteError } from "../harness/runner.ts";
 import { givenSelection } from "./client-observation.ts";
-import { unverified } from "./held-data.ts";
 import { registerHeldDataReadback } from "./held-data-readbacks.ts";
 import { deploymentCase, object } from "./lifecycle-case.ts";
 
@@ -22,7 +21,7 @@ const SENTENCE_END = /\.$/u;
 
 export function wireVerdict(evaluation: WireEvaluation) {
   if (evaluation.problems.length) {
-    return unverified(`Unusable observation. ${evaluation.problems.join(" ")}`);
+    return suiteError(`Unusable observation. ${evaluation.problems.join(" ")}`);
   }
   const broken = evaluation.findings.filter(({ state }) => state === "violated");
   if (broken.length) {
@@ -30,7 +29,7 @@ export function wireVerdict(evaluation: WireEvaluation) {
   }
   const open = evaluation.findings.filter(({ state }) => state === "unobserved");
   if (open.length || !evaluation.findings.length) {
-    return unverified(
+    return suiteError(
       `Conditions not exercised in the operator's records: ${open
         .map(({ facet, detail }) => `${facet} (${detail.replace(SENTENCE_END, "")})`)
         .join("; ")}.`
@@ -42,21 +41,21 @@ export function wireVerdict(evaluation: WireEvaluation) {
 const wireCase = (requirementId: string, suffix: string, assertion: string, group: WireGroup) =>
   deploymentCase(requirementId, suffix, assertion, "adapter-observed", async (fixture) => {
     if (!fixture.wireTrace) {
-      return unverified("No passive record reader for lifecycle requests, decisions and credential records.");
+      return suiteError("No passive record reader for lifecycle requests, decisions and credential records.");
     }
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
     const wire = object(metadata.json);
     const { issuer, pdpp_grant_lifecycle_endpoint: published } = wire;
     if (metadata.status !== 200 || typeof issuer !== "string" || typeof published !== "string") {
-      return unverified("RFC 8414 metadata did not publish the issuer and lifecycle endpoint.");
+      return suiteError("RFC 8414 metadata did not publish the issuer and lifecycle endpoint.");
     }
     const trace = await fixture.wireTrace();
     if (!trace) {
-      return unverified("The operator supplied no sanitized lifecycle records.");
+      return suiteError("The operator supplied no sanitized lifecycle records.");
     }
     const endpoint = new URL(published, fixture.metadataUrl).href;
     if (trace.configuration && (trace.configuration.endpoint !== endpoint || trace.configuration.issuer !== issuer)) {
-      return unverified("The records' configured endpoint or issuer differs from live RFC 8414 discovery.");
+      return suiteError("The records' configured endpoint or issuer differs from live RFC 8414 discovery.");
     }
     return wireVerdict(
       evaluateWire(trace, { ...trace.configuration, endpoint, issuer, proofWindowMs: trace.proofWindowMs }, group)
@@ -81,13 +80,13 @@ const AUTHORITY_FIELDS = [
 async function observeRecoveryRequest(client: ClientUnderTest): Promise<ReturnType<typeof wireVerdict>> {
   const fixture = client.fixture as Partial<CoreClientFixture>;
   if (!(client.requestLifecycleRecovery && fixture.issuedAuthorizations && fixture.endGrant)) {
-    return unverified("The client's outgoing recovery authorization request, as originally sent.");
+    return suiteError("The client's outgoing recovery authorization request, as originally sent.");
   }
   const issuedBefore = fixture.issuedAuthorizations().length;
   const authorization = await client.authorize(givenSelection(client));
   const issued = fixture.issuedAuthorizations().at(issuedBefore);
   if (!(authorization.ok && issued)) {
-    return unverified("An ordinary grant issued before attempting recovery.");
+    return suiteError("An ordinary grant issued before attempting recovery.");
   }
   fixture.endGrant(issued.grant.grant_id, "delete");
   const start = client.fixture.requestLog().length;
@@ -118,7 +117,7 @@ async function observeRecoveryRequest(client: ClientUnderTest): Promise<ReturnTy
       ];
     });
   if (!requests.length) {
-    return unverified("An observed recovery request carrying an inspectable authorization details field.");
+    return suiteError("An observed recovery request carrying an inspectable authorization details field.");
   }
   for (const { parsed, declaresAuthority } of requests) {
     if (
@@ -133,7 +132,7 @@ async function observeRecoveryRequest(client: ClientUnderTest): Promise<ReturnTy
       return fail("The original recovery request carried another detail or asked for read or processing authority.");
     }
   }
-  return recovery.ok ? pass() : unverified("The peer did not complete the correctly shaped recovery control.");
+  return recovery.ok ? pass() : suiteError("The peer did not complete the correctly shaped recovery control.");
 }
 
 /**
@@ -150,11 +149,11 @@ const clientWireCase = (suffix: string, assertion: string, group: WireGroup): Co
     if (!read) {
       return client && group === "client-recovery-request"
         ? observeRecoveryRequest(client)
-        : unverified("No passive record reader for the client's lifecycle requests.");
+        : suiteError("No passive record reader for the client's lifecycle requests.");
     }
     const trace = await read();
     if (!trace?.configuration) {
-      return unverified("The operator supplied no records with a configured lifecycle endpoint and issuer.");
+      return suiteError("The operator supplied no records with a configured lifecycle endpoint and issuer.");
     }
     const verdict = wireVerdict(
       evaluateWire(trace, { ...trace.configuration, proofWindowMs: trace.proofWindowMs }, group)

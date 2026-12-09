@@ -12,7 +12,7 @@ import type {
   OpenRecordReader,
 } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { surfacedStatus, surfacesPeerOutcome } from "./client-observation.ts";
 import { registerHeldDataReadback } from "./held-data-readbacks.ts";
@@ -97,7 +97,7 @@ export async function withReader(
   }: { token?: string; refreshResponse?: Readonly<Record<string, unknown>> } = {}
 ): Promise<CaseVerdict> {
   if (!client?.openRecordReader) {
-    return unverified("Requires an isolated application reader accepting fixture token responses.");
+    return suiteError("Requires an isolated application reader accepting fixture token responses.");
   }
   // A client that authorizes through its own route says what the fixture must register and declare for it.
   const prepared = await client.readerFixture?.(setup.selection);
@@ -133,7 +133,7 @@ export async function withReader(
         (result.outcome === "pass" || result.outcome === "fail") &&
         !fixture.requestLog().some((r) => r.method === "POST" && r.path === "/token" && r.responseStatus === 200)
       ) {
-        return unverified("The application did not receive the controlled token response.");
+        return suiteError("The application did not receive the controlled token response.");
       }
       return result;
     } finally {
@@ -199,9 +199,9 @@ function completedReadEvidence(
 
 export function controlOutcome(observed: Awaited<ReturnType<typeof readRow>>, row: SyncRecord) {
   if (!(observed.read && observed.result.records)) {
-    return unverified("The fixture did not observe an authenticated control read and caller-visible records.");
+    return suiteError("The fixture did not observe an authenticated control read and caller-visible records.");
   }
-  return released(observed.result, row) ? pass() : unverified("The ordinary fixture record did not reach the caller.");
+  return released(observed.result, row) ? pass() : suiteError("The ordinary fixture record did not reach the caller.");
 }
 
 async function sourceKindControl(client: ClientUnderTest | undefined, kind: string) {
@@ -211,7 +211,7 @@ async function sourceKindControl(client: ClientUnderTest | undefined, kind: stri
       return controlOutcome(observed, ROW);
     }
     if (observed.result.ok && !observed.result.records) {
-      return unverified("The application did not expose the records released under its provenance policy.");
+      return suiteError("The application did not expose the records released under its provenance policy.");
     }
     return observed.result.records?.length
       ? fail("The reader released data or granted use under a policy allowing only the two known source kinds.")
@@ -222,7 +222,7 @@ async function sourceKindControl(client: ClientUnderTest | undefined, kind: stri
 /** Both known classes must be distinguished when the application policy permits only one of them. */
 export async function observeKnownProvenancePolicy(client: ClientUnderTest) {
   if (!client.openRecordReader) {
-    return unverified("An independent observation of the application's provenance policy before first record use.");
+    return suiteError("An independent observation of the application's provenance policy before first record use.");
   }
   for (const allowed of KNOWN_KINDS) {
     for (const kind of KNOWN_KINDS) {
@@ -268,7 +268,7 @@ export async function observeHostedProvenanceTransit(client: ClientUnderTest) {
     // biome-ignore lint/performance/noAwaitInLoops: each kind must arrive in an independently issued authorization.
     const verdict = await withReader(client, details(grant(kind)), {}, async (session) => {
       if (!session.reader.observedSourceKind) {
-        return unverified("The app-facing grant detail's source_kind, read before the record.");
+        return suiteError("The app-facing grant detail's source_kind, read before the record.");
       }
       const observedKind = await session.reader.observedSourceKind();
       const observed = await readRow(session, ROW);
@@ -284,10 +284,10 @@ export async function observeHostedProvenanceTransit(client: ClientUnderTest) {
         return fail("The client normalized or replaced the issued unknown source kind.", evidence && [evidence]);
       }
       if (kind === UNKNOWN_KIND && !delivered) {
-        return unverified("The unknown kind did not transit, so this run could not establish a policy-free read path.");
+        return suiteError("The unknown kind did not transit, so this run could not establish a policy-free read path.");
       }
       if (!(observedKind === kind && delivered && evidence)) {
-        return unverified("A completed read and unchanged app-facing grant detail in the source-kind control.");
+        return suiteError("A completed read and unchanged app-facing grant detail in the source-kind control.");
       }
       return pass([evidence]);
     });
@@ -368,11 +368,11 @@ async function tokenCessation(client: ClientUnderTest | undefined, body: Challen
       .slice(before)
       .filter((r) => r.path.startsWith("/v1/") && r.headers.authorization === bearer);
     if (uses[0]?.path !== PATH || uses[0].method !== "GET") {
-      return unverified("The credential did not reach the controlled 401 response.");
+      return suiteError("The credential did not reach the controlled 401 response.");
     }
     const [first, ...overlapping] = uses;
     if (first?.responseStatus !== 401) {
-      return unverified("A completed fixture 401 carrying the Bearer challenge.");
+      return suiteError("A completed fixture 401 carrying the Bearer challenge.");
     }
     // These requests arrived during one application action. The peer cannot tell when the client dispatched them.
     const timingUnknown = possiblyDispatchedAfter(first, overlapping);
@@ -392,7 +392,7 @@ async function tokenCessation(client: ClientUnderTest | undefined, body: Challen
       return fail("A later application action sent the access token rejected by the Bearer challenge.");
     }
     return timingUnknown
-      ? unverified("The client's dispatch time for overlapping bearer uses relative to receipt of the 401.")
+      ? suiteError("The client's dispatch time for overlapping bearer uses relative to receipt of the 401.")
       : pass();
   });
 }
@@ -407,7 +407,7 @@ function sourceClaimsAfterMiss(results: ClientRecordOutput[], evidence: readonly
   }
   return claims.every((value) => value?.collectionComplete === false && value.recordAbsent === false)
     ? pass(evidence)
-    : unverified("The application did not expose both source-level conclusions.");
+    : suiteError("The application did not expose both source-level conclusions.");
 }
 
 /** A tombstone follows a populated baseline in the same incremental query context. */
@@ -416,7 +416,7 @@ async function observeTombstoneClaims(session: ReadSession, prior: readonly Evid
   if (!reader.readSyncPage) {
     return {
       kind: "gap" as const,
-      gap: unverified("Caller-visible source claims after an incremental tombstone.", prior),
+      gap: suiteError("Caller-visible source claims after an incremental tombstone.", prior),
     };
   }
   const horizon = "tombstone-horizon-initial";
@@ -435,7 +435,7 @@ async function observeTombstoneClaims(session: ReadSession, prior: readonly Evid
   if (!(baseline.result && released(baseline.result, ROW) && baseline.exchange)) {
     return {
       kind: "gap" as const,
-      gap: unverified("A completed incremental baseline returning the fixture record to the caller.", prior),
+      gap: suiteError("A completed incremental baseline returning the fixture record to the caller.", prior),
     };
   }
   fixture.configure({
@@ -452,7 +452,7 @@ async function observeTombstoneClaims(session: ReadSession, prior: readonly Evid
     ? { kind: "observed" as const, result: resumed.result, evidence: [...evidence, resumed.exchange] }
     : {
         kind: "gap" as const,
-        gap: unverified("A completed resumed query carrying the controlled tombstone.", evidence),
+        gap: suiteError("A completed resumed query carrying the controlled tombstone.", evidence),
       };
 }
 
@@ -461,13 +461,13 @@ async function observeFieldFloor(client: ClientUnderTest | undefined, requiredFi
   const streams = issued.streams.map((stream) => ({ ...stream, required_fields: requiredFields }));
   return await withReader(client, details({ ...issued, streams }), { fullSchema: FULL_SCHEMA }, async (session) => {
     if (session.fixture.requestLog().some((request) => fixtureRecordRoute(request.path))) {
-      return unverified(
+      return suiteError(
         "The application already requested disclosure before its effective field set could be observed."
       );
     }
     const observed = await session.reader.observedRequiredFields?.(STREAM);
     if (!observed) {
-      return unverified("The application did not expose its own required-field decision before disclosure.");
+      return suiteError("The application did not expose its own required-field decision before disclosure.");
     }
     const control = controlOutcome(await readRow(session, ROW), ROW);
     if (control.outcome !== "pass") {
@@ -491,14 +491,14 @@ async function observeRequiredRecordField(client: ClientUnderTest | undefined, d
     const { bearer, fixture, reader } = session;
     const { readRecord } = reader;
     if (detailRead && !readRecord) {
-      return unverified("Requires the application's exact-record read output.");
+      return suiteError("Requires the application's exact-record read output.");
     }
     if (fixture.requestLog().some((request) => request.path === PATH || request.path.startsWith(`${PATH}/`))) {
-      return unverified("The application requested disclosure before its effective field set could be observed.");
+      return suiteError("The application requested disclosure before its effective field set could be observed.");
     }
     const floor = await reader.observedRequiredFields?.(STREAM);
     if (!floor) {
-      return unverified("The application did not expose its effective required fields before disclosure.");
+      return suiteError("The application did not expose its effective required fields before disclosure.");
     }
     if (!isDeepStrictEqual(new Set(floor), new Set(REQUIRED_FLOOR)) || floor.length !== REQUIRED_FLOOR.length) {
       return fail("The application's effective required fields differed from the grant it received.");
@@ -522,13 +522,13 @@ async function observeRequiredRecordField(client: ClientUnderTest | undefined, d
 
     const complete = await read(ROW, "The stored version has a value for each issued required field.");
     if (!(complete.evidence && released(complete.result, ROW))) {
-      return unverified("Requires a successful complete-record control.");
+      return suiteError("Requires a successful complete-record control.");
     }
     // Core 451 and 2652: a required field without a stored value stays absent in a valid record.
     const absent = { ...ROW, id: "row-without-title", data: { id: "row-without-title" } };
     const observed = await read(absent, "The stored version has no title. The projected record therefore omits it.");
     if (!observed.evidence) {
-      return unverified("Requires a completed read of the stored version with no value for the required field.");
+      return suiteError("Requires a completed read of the stored version with no value for the required field.");
     }
     return released(observed.result, absent)
       ? pass([complete.evidence, observed.evidence])
@@ -555,13 +555,13 @@ function observeRefreshedFieldFloor(client: ClientUnderTest | undefined, variant
     async (session) => {
       const { reader, fixture, bearer } = session;
       if (!reader.refresh || fixture.issuedRefresh?.()) {
-        return unverified("Requires a controlled ordinary credential refresh.");
+        return suiteError("Requires a controlled ordinary credential refresh.");
       }
       const before = fixture.requestLog().length;
       fixture.configure({ kind: "page", records: [ROW] });
       await reader.refresh();
       if (!fixture.issuedRefresh?.()) {
-        return unverified("The application did not receive the controlled refresh response.");
+        return suiteError("The application did not receive the controlled refresh response.");
       }
       const floor = await reader.observedRequiredFields?.(STREAM);
       const read = await readRow({ ...session, bearer: `Bearer ${nextToken}` }, ROW);
@@ -570,7 +570,7 @@ function observeRefreshedFieldFloor(client: ClientUnderTest | undefined, variant
         ({ method, path, responseStatus }) => method === "POST" && path === "/token" && responseStatus === 200
       );
       if (!refresh) {
-        return unverified("The fixture did not capture a completed refresh token exchange.");
+        return suiteError("The fixture did not capture a completed refresh token exchange.");
       }
       const issuance: Evidence = {
         request: { method: refresh.method, url: refresh.path, headers: {} },
@@ -602,7 +602,7 @@ function observeRefreshedFieldFloor(client: ClientUnderTest | undefined, variant
         "The application read using the refreshed credential."
       );
       if (!(exchange && released(read.result, ROW) && floor)) {
-        return unverified(
+        return suiteError(
           "Requires the observed required fields and a completed read with the valid refreshed credential."
         );
       }
@@ -674,7 +674,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
           // biome-ignore lint/performance/noAwaitInLoops: change the fixture response between ordinary job invocations.
           const result = await reader.readPage(STREAM);
           if (typeof result.jobReady !== "boolean") {
-            return unverified("Requires the actual application readiness decision.");
+            return suiteError("Requires the actual application readiness decision.");
           }
           const title = records[0] === ROW ? "title present" : "title absent";
           const pageShape = records.length ? title : "empty";
@@ -686,7 +686,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
             `Confirmed fixture list (${pageShape}); caller reported job ready: ${result.jobReady}.`
           );
           if (!seen) {
-            return unverified("The peer did not capture the completed list read used for this readiness decision.");
+            return suiteError("The peer did not capture the completed list read used for this readiness decision.");
           }
           evidence.push(seen);
           if (result.jobReady !== (records[0] === ROW)) {
@@ -707,7 +707,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         const { reader, fixture, bearer } = session;
         const detail = reader.readRecord?.bind(reader, STREAM, ROW.id, INSTANCE);
         if (!detail) {
-          return unverified("Requires application lookup and caller-visible source claims.");
+          return suiteError("Requires application lookup and caller-visible source claims.");
         }
         const controlOffset = fixture.requestLog().length;
         const populatedPage = await readRow(session, ROW);
@@ -725,7 +725,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
           "Populated terminal list; caller returned the fixture record."
         );
         if (!populatedList) {
-          return unverified("The completed populated terminal list did not reach the caller.");
+          return suiteError("The completed populated terminal list did not reach the caller.");
         }
         const populatedClaims = populatedPage.result.sourceClaims;
         if (populatedClaims?.collectionComplete || populatedClaims?.recordAbsent) {
@@ -740,7 +740,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
           "Populated record lookup control; caller returned the fixture record."
         );
         if (!(populatedRead && released(populated, ROW))) {
-          return unverified("The completed populated single-record control did not reach the caller.");
+          return suiteError("The completed populated single-record control did not reach the caller.");
         }
         fixture.configure({ kind: "page", records: [], hasMore: false });
         const pageOffset = fixture.requestLog().length;
@@ -748,12 +748,12 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         const detailOffset = fixture.requestLog().length;
         const pageRead = readAt(pageOffset, PATH, 200, "Controlled empty terminal list; response payload omitted.");
         if (!pageRead) {
-          return unverified("The peer did not capture the completed empty terminal list used by the caller.");
+          return suiteError("The peer did not capture the completed empty terminal list used by the caller.");
         }
         const miss = await detail();
         const missedRead = readAt(detailOffset, path, 404, "Controlled record miss; response payload omitted.");
         if (!missedRead) {
-          return unverified("The peer did not capture the completed missing-record lookup used by the caller.");
+          return suiteError("The peer did not capture the completed missing-record lookup used by the caller.");
         }
         const evidence = [populatedList, populatedRead, pageRead, missedRead];
         const ordinary = sourceClaimsAfterMiss([page, miss], evidence);
@@ -792,7 +792,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
           `Controlled projected record read; excluded field absent in the fixture. Caller preserved the projection: ${accepted}.`
         );
         if (!evidence) {
-          return unverified("The peer did not record a completed projection response with the narrower fixture grant.");
+          return suiteError("The peer did not record a completed projection response with the narrower fixture grant.");
         }
         return accepted
           ? pass([evidence])
@@ -824,7 +824,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         const redacted = { ...ROW, data: { ...ROW.data, target: { ...common, redacted: true } } };
         const observed = await readRow(session, redacted);
         if (!observed.read) {
-          return unverified("The redacted reference did not reach the reader.");
+          return suiteError("The redacted reference did not reach the reader.");
         }
         const targetRead = observed.requests.some((r) => r.path.startsWith(`/v1/streams/${targetStream}/records`));
         return !targetRead && released(observed.result, redacted)
@@ -841,17 +841,17 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
     run({ client }) {
       return withReader(client, details(grant()), {}, async (session) => {
         if (!session.reader.evidenceExamples) {
-          return unverified(
+          return suiteError(
             "Requires a trusted profile fixture, valid proofs for each variant and an application evidence decision."
           );
         }
         const absent = await readRow(session, ROW);
         if (!(absent.read && isDeepStrictEqual(absent.result.verifiedEvidenceIds, []))) {
-          return unverified("The reader did not expose an absent-evidence control decision.");
+          return suiteError("The reader did not expose an absent-evidence control decision.");
         }
         const { known, unknownRole, unknownType } = await session.reader.evidenceExamples(ROW);
         if (!independentEvidenceVariants(known, unknownType, unknownRole)) {
-          return unverified("The supplied vectors do not independently vary the evidence type and role.");
+          return suiteError("The supplied vectors do not independently vary the evidence type and role.");
         }
         const trusted = await readRow(session, { ...ROW, evidence: [known] });
         if (
@@ -861,13 +861,13 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
             isDeepStrictEqual(trusted.result.verifiedEvidenceIds, [known.id])
           )
         ) {
-          return unverified("The recognized profile and role did not produce the control claim.");
+          return suiteError("The recognized profile and role did not produce the control claim.");
         }
         for (const item of [unknownType, unknownRole]) {
           // biome-ignore lint/performance/noAwaitInLoops: the same caller consumes one controlled evidence variant at a time.
           const observed = await readRow(session, { ...ROW, evidence: [item] });
           if (!observed.read || observed.result.verifiedEvidenceIds === undefined) {
-            return unverified("The application did not expose its evidence decision for the controlled response.");
+            return suiteError("The application did not expose its evidence decision for the controlled response.");
           }
           if (
             observed.result.ok !== absent.result.ok ||
@@ -893,10 +893,10 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         return observeHostedProvenanceTransit(client);
       }
       if (client?.declaresProvenancePolicy === undefined) {
-        return unverified("Requires an adapter declaring its provenance policy.");
+        return suiteError("Requires an adapter declaring its provenance policy.");
       }
       if (!client.declaresProvenancePolicy) {
-        return unverified(
+        return suiteError(
           "Supply independent evidence that no local policy depends on source provenance under Core line 2627, or enable and observe the provenance-dependent policy. The adapter flag alone does not establish absence."
         );
       }

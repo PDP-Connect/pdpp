@@ -10,7 +10,7 @@
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ClientCoreOperations, ClientRequest, CoreOperationName } from "../harness/client-adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, pass, suiteError } from "../harness/runner.ts";
 import { observedRecordReads, requestAfter } from "./client-observation.ts";
 
 const STREAM = "fixture_stream";
@@ -92,7 +92,7 @@ const operationCase: ConformanceCase = {
     "Every Core read operation the client carries out (the stream list, a stream's metadata, one record, a blob and its size check) carries exactly one PDPP-Version field line naming 0.1, and none in a trailer.",
   async run({ client }) {
     if (!client) {
-      return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
+      return suiteError("Requires a ClientUnderTest adapter with a fixture request log.");
     }
     const operations = client.coreOperations ?? {};
     const offered = OPERATIONS.filter(({ name }) => operations[name] !== undefined);
@@ -109,7 +109,7 @@ const operationCase: ConformanceCase = {
       }
       const sent = requestAfter(client, before).filter(({ path }) => CORE_PATH.test(path));
       if (sent.length === 0) {
-        return unverified(`The client's ${operation.name} operation reached the peer's Core read route.`);
+        return suiteError(`The client's ${operation.name} operation reached the peer's Core read route.`);
       }
       for (const request of sent) {
         const flaw = versionOffence(request);
@@ -120,7 +120,7 @@ const operationCase: ConformanceCase = {
       exchanges.push(...sent);
     }
     if (missing.length > 0) {
-      return unverified(
+      return suiteError(
         `${missing.map(({ input }) => input).join("; ")}: the client offers only ${offered.length === 0 ? "the list-records read" : offered.map(({ name }) => name).join(", ")}, and the other Core read operations cannot be asked of it`
       );
     }
@@ -132,7 +132,7 @@ const operationCase: ConformanceCase = {
           : ` The client declares it does not offer: ${declared.map(({ name }) => name).join(", ")}.`
       }`
     );
-    return evidence ? pass(evidence) : unverified("Finished responses matching the fixture's recorded requests.");
+    return evidence ? pass(evidence) : suiteError("Finished responses matching the fixture's recorded requests.");
   },
 };
 
@@ -145,7 +145,7 @@ const retryCase: ConformanceCase = {
     "A read repeated after the peer answered 503 with Retry-After, whether the client repeats it itself or its application asks again, carries exactly one PDPP-Version field line naming 0.1, as the first attempt did.",
   async run({ client }) {
     if (!client) {
-      return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
+      return suiteError("Requires a ClientUnderTest adapter with a fixture request log.");
     }
     const before = client.fixture.requestLog().length;
     client.fixture.configure({
@@ -157,14 +157,14 @@ const retryCase: ConformanceCase = {
     await attempt(client.readPage(STREAM));
     const failedReads = requestAfter(client, before).filter(({ path }) => CORE_PATH.test(path));
     if (failedReads.length === 0) {
-      return unverified("A client read that reached the peer's record route (the peer saw no record request).");
+      return suiteError("A client read that reached the peer's record route (the peer saw no record request).");
     }
     client.fixture.configure({ kind: "page", records: [RECORD] });
     const again = client.fixture.requestLog().length;
     await attempt(client.readPage(STREAM));
     const repeated = requestAfter(client, again).filter(({ path }) => CORE_PATH.test(path));
     if (repeated.length === 0) {
-      return unverified("The application's repeated read reached the peer's record route.");
+      return suiteError("The application's repeated read reached the peer's record route.");
     }
     const sent = [...failedReads, ...repeated];
     const [firstFlaw] = sent.flatMap((request, index) => {
@@ -178,7 +178,7 @@ const retryCase: ConformanceCase = {
       sent,
       "The first attempt, any retry after Retry-After and the repeated read each carried one PDPP-Version 0.1."
     );
-    return evidence ? pass(evidence) : unverified("Finished responses matching the fixture's recorded requests.");
+    return evidence ? pass(evidence) : suiteError("Finished responses matching the fixture's recorded requests.");
   },
 };
 

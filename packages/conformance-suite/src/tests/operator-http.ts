@@ -11,7 +11,17 @@ import type { OperatorHttpFixture, OperatorRead } from "../harness/operator-http
 import { OWNER_LIST_SORT_WITNESSES, RECORD_LIST_TIME_WINDOW } from "../harness/operator-http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { advisory, arrange, fail, pass, shareObservation, topologyGate, unverified } from "../harness/runner.ts";
+import {
+  advisory,
+  arrange,
+  fail,
+  notRun,
+  pass,
+  shareObservation,
+  suiteError,
+  topologyGate,
+} from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import { compareConsentTimes, isConsentTimeValue, parseRfc3339Instant } from "../source/consent-time.ts";
 import { normalizeGrant } from "./authorization-server.ts";
 import { matchesFreshnessMembership } from "./freshness-membership.ts";
@@ -54,7 +64,7 @@ function operatorCase(
       const fixture = await observe(context);
       return fixture
         ? run(fixture, context)
-        : unverified("Requires independent facts or captures from operatorHttpFixture.");
+        : notRun(reason.control("seed", "Requires independent facts or captures from operatorHttpFixture."));
     },
   };
 }
@@ -185,8 +195,11 @@ function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVer
   if (
     !(fixture && sortScopeConfirmed(fixture) && isDeepStrictEqual(fixture.seededRecords, OWNER_LIST_SORT_WITNESSES))
   ) {
-    return unverified(
-      "Requires independent seed, declaration change, owner scope and historical grant evidence for the sort fixture."
+    return notRun(
+      reason.fixture(
+        "seeded-streams",
+        "Requires independent seed, declaration change, owner scope and historical grant evidence for the sort fixture."
+      )
     );
   }
   const {
@@ -208,7 +221,7 @@ function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVer
         isDeepStrictEqual(read.query, { limit: OWNER_SORT_LIMIT, order })
     )
   ) {
-    return unverified(
+    return suiteError(
       "Requires ordinary bounded Core list captures in both owner directions and ascending client order."
     );
   }
@@ -218,7 +231,7 @@ function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVer
     instances.map(({ client: handle }) => handle)
   );
   if (!isDeepStrictEqual(clientOrder, ["b", "f", "e", "c", "a", "d"])) {
-    return unverified("The positive control did not return all six records in the historical client sort order.");
+    return suiteError("The positive control did not return all six records in the historical client sort order.");
   }
   const ownerHandles = instances.map(({ owner: handle }) => handle);
   const asc = capturedSortOrder(owner.asc, stream, ownerHandles);
@@ -232,7 +245,7 @@ function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVer
   }
   return asc && desc
     ? pass([...readEvidence(owner.asc), ...readEvidence(owner.desc), ...readEvidence(client.asc)])
-    : unverified("Both owner directions require a confirmed terminal list containing all six seeded records.");
+    : suiteError("Both owner directions require a confirmed terminal list containing all six seeded records.");
 }
 
 function frozenTerms(grant: Record<string, unknown>) {
@@ -333,11 +346,11 @@ function boundedListMembership(
   { adapter, path }: CaseContext
 ): CaseVerdict {
   if (!recordListTimeWindow) {
-    return unverified("Requires ordinary unbounded and date-time-bounded client list captures.");
+    return suiteError("Requires ordinary unbounded and date-time-bounded client list captures.");
   }
   const scope = pairedTimeScope(recordListTimeWindow);
   if (!scope) {
-    return unverified(
+    return suiteError(
       "The issued grants did not establish matching client scope and the exact frozen date-time window."
     );
   }
@@ -352,7 +365,7 @@ function boundedListMembership(
         clientRecordScope?.grantId !== grantId || clientRecordScope.stream !== scope.stream
     )
   ) {
-    return unverified("Each capture must identify its issued client grant and the granted record stream.");
+    return suiteError("Each capture must identify its issued client grant and the granted record stream.");
   }
   const query = object(unbounded.read.query);
   if (
@@ -360,18 +373,23 @@ function boundedListMembership(
     reads.some(([read]) => (read.requestedVersion ?? CORE_HTTP_VERSION) !== CORE_HTTP_VERSION) ||
     Object.keys(query).some((key) => key !== "limit" && key !== "order")
   ) {
-    return unverified(
+    return suiteError(
       "Requires matching ordinary Core list queries without a cursor, sync, filter or sparse fieldset."
     );
   }
   const recordsPath = path(`/streams/${encodeURIComponent(scope.stream)}/records`);
   if (reads.some(([{ response }]) => contradictsOrdinaryList(response.body, recordsPath, adapter.baseUrl))) {
-    return unverified("A captured list identified a different endpoint or incremental sync.");
+    return suiteError("A captured list identified a different endpoint or incremental sync.");
   }
 
   const seededTimes = seededWindowTimes(seededRecords);
   if (!(seededRecords && seededTimes)) {
-    return unverified("Requires four independently seeded records with distinct IDs and the prescribed exact times.");
+    return notRun(
+      reason.fixture(
+        "seeded-streams",
+        "Requires four independently seeded records with distinct IDs and the prescribed exact times."
+      )
+    );
   }
   const hasIdentity = (row: Record<string, unknown>): row is Record<string, unknown> & { id: string } =>
     row.object === "record" &&
@@ -392,8 +410,11 @@ function boundedListMembership(
     }) ||
     new Set(inventory.map(({ id }) => id)).size !== inventory.length
   ) {
-    return unverified(
-      "The unbounded client list did not return all four independently seeded IDs and times in one Core page."
+    return notRun(
+      reason.fixture(
+        "seeded-streams",
+        "The unbounded client list did not return all four independently seeded IDs and times in one Core page."
+      )
     );
   }
 
@@ -410,7 +431,7 @@ function boundedListMembership(
     return fail("The bounded list returned an out-of-window, unexpected or duplicate record.");
   }
   if (page.has_more) {
-    return unverified("The bounded capture ended before its terminal page, so complete membership is unobserved.");
+    return suiteError("The bounded capture ended before its terminal page, so complete membership is unobserved.");
   }
   return result.length === expected.size
     ? pass([...readEvidence(unbounded.read), ...readEvidence(bounded.read)])
@@ -469,7 +490,7 @@ function collectionFreshnessCase(
     slug,
     assertion,
     ({ freshness }) =>
-      freshness ? judge(freshness) : unverified("Requires ordinary client reads around fixture collections."),
+      freshness ? judge(freshness) : suiteError("Requires ordinary client reads around fixture collections."),
     observeCollectionFixture
   );
 }
@@ -533,24 +554,24 @@ function collectionProgressCase(
     const { before, afterIncluded, updatedInstance } = freshness;
     const interval = closedCollectionInterval(freshness);
     if (!interval) {
-      return unverified(
+      return suiteError(
         "Requires a committed collection with an interval known to have closed at the declared granularity."
       );
     }
     const instances = collectionInventory(freshness);
     if (!instances?.includes(updatedInstance)) {
-      return unverified("Requires an independently authorized handle for the collected instance.");
+      return suiteError("Requires an independently authorized handle for the collected instance.");
     }
     const initial = freshnessSuccessTimes(attachedFreshness(before)?.freshness, instances);
     const included = freshnessSuccessTimes(comparableCollectionPage(before, afterIncluded)?.freshness, instances);
     if (!(initial && included)) {
-      return unverified("Requires comparable success values for the independently authorized instances.");
+      return suiteError("Requires comparable success values for the independently authorized instances.");
     }
     const previous = initial.get(updatedInstance) ?? null;
     const current = included.get(updatedInstance) ?? null;
     const order = compareSuccessTimes(previous, current);
     if (Number.isNaN(order)) {
-      return unverified("Requires readable success timestamps for the collected instance.");
+      return suiteError("Requires readable success timestamps for the collected instance.");
     }
     const verdict = judge({ order, before: previous, after: current, ...interval });
     // A pass rests on the two collection reads it compared and on the metadata that set the granularity.
@@ -576,7 +597,7 @@ function freshnessPageCase(
 ): ConformanceCase {
   return operatorCase("RS-25", slug, assertion, ({ freshnessPageCoverage }, { adapter, path }) => {
     if (!freshnessPageCoverage) {
-      return unverified(
+      return suiteError(
         "Requires independently inventoried grant instances and populated and empty client record captures."
       );
     }
@@ -591,7 +612,7 @@ function freshnessPageCase(
         )
       )
     ) {
-      return unverified("The captures were not both bound to the client grant and stream that supplied the inventory.");
+      return suiteError("The captures were not both bound to the client grant and stream that supplied the inventory.");
     }
     if (
       !Array.isArray(instances) ||
@@ -601,14 +622,14 @@ function freshnessPageCase(
       instances.some((id) => !id) ||
       new Set(instances).size !== instances.length
     ) {
-      return unverified(
+      return suiteError(
         "The independent grant inventory did not establish distinct collected and never-collected handles."
       );
     }
     const populatedPage = recordEnvelope(populated);
     const emptyPage = recordEnvelope(empty);
     if (!(confirmed(populated) && confirmed(empty) && populatedPage && emptyPage)) {
-      return unverified("Requires confirmed Core record-list captures.");
+      return suiteError("Requires confirmed Core record-list captures.");
     }
     const recordsPath = path(`/streams/${encodeURIComponent(scope.stream)}/records`);
     if (
@@ -616,7 +637,7 @@ function freshnessPageCase(
         (page) => Object.hasOwn(page, "url") && !recordedListUrl(page.url, recordsPath, adapter.baseUrl)
       )
     ) {
-      return unverified("A captured list identified a different record endpoint from the inventoried stream.");
+      return suiteError("A captured list identified a different record endpoint from the inventoried stream.");
     }
     const populatedRows = rows(populatedPage);
     if (
@@ -628,7 +649,7 @@ function freshnessPageCase(
           row.instance_id === neverCollectedInstance
       )
     ) {
-      return unverified(
+      return suiteError(
         "The populated capture contained a record inconsistent with the inventoried stream or instances."
       );
     }
@@ -636,7 +657,7 @@ function freshnessPageCase(
       rows(emptyPage)?.length !== 0 ||
       !populatedRows?.some((row) => row.instance_id === collectedInstance && row.deleted !== true)
     ) {
-      return unverified("The captures did not demonstrate a collected record and a separate empty Core record page.");
+      return suiteError("The captures did not demonstrate a collected record and a separate empty Core record page.");
     }
 
     return compare(freshnessPageCoverage);
@@ -655,7 +676,7 @@ function comparePageMembership({ instances, populated, empty }: FreshnessPageCov
     }
     return captured.length === 2
       ? pass([...readEvidence(populated), ...readEvidence(empty)])
-      : unverified("Both captured record pages must attach optional freshness.");
+      : suiteError("Both captured record pages must attach optional freshness.");
   };
   const membership = decide(
     (freshness) =>
@@ -673,7 +694,7 @@ function comparePageMembership({ instances, populated, empty }: FreshnessPageCov
   const recorded = [populated, empty].every((read) => readEvidence(read).length > 0);
   const record =
     membership.outcome === "pass" && !recorded
-      ? unverified("Recorded requests for the populated and empty pages.")
+      ? suiteError("Recorded requests for the populated and empty pages.")
       : membership;
   return { ...aggregate, byRecord: { "RS-25a": record } };
 }
@@ -706,14 +727,14 @@ function comparePageFreshness({
     successTimes.push(success);
   }
   if (successTimes.length !== 2) {
-    return unverified("Both captured record pages must attach optional freshness.");
+    return suiteError("Both captured record pages must attach optional freshness.");
   }
   const [populatedTime, emptyTime] = successTimes;
   if (compareSuccessTimes(populatedTime ?? null, emptyTime ?? null) !== 0) {
     return fail("The captured pages disagreed on the collected instance's reportable success time.");
   }
   return populatedTime === null
-    ? unverified("The captures did not show a reportable success time for the collected instance.")
+    ? suiteError("The captures did not show a reportable success time for the collected instance.")
     : pass([...readEvidence(populated), ...readEvidence(empty)]);
 }
 
@@ -726,7 +747,7 @@ export const OPERATOR_HTTP_CASES = [
       "After a declaration change, the owner list sorts by the current cursor field and keeps null and absent values last in both directions.",
     async run({ adapter }) {
       const fixture = await arrange("operatorHttpFixture", async () => adapter.operatorHttpFixture?.());
-      return fixture ? ownerListSort(fixture) : unverified("Requires passive captures from operatorHttpFixture.");
+      return fixture ? ownerListSort(fixture) : suiteError("Requires passive captures from operatorHttpFixture.");
     },
   } satisfies ConformanceCase,
   operatorCase(
@@ -744,7 +765,7 @@ export const OPERATOR_HTTP_CASES = [
       const target = loopback(adapter.baseUrl);
       const expected = adapter.expectedAuthorizationServers;
       if (!(resource && target && resource.origin === target.origin && Array.isArray(expected) && expected.length)) {
-        return unverified(
+        return suiteError(
           "Requires an independent loopback resource identifier and its configured enumerable issuers."
         );
       }
@@ -781,7 +802,7 @@ export const OPERATOR_HTTP_CASES = [
       const issuer = loopback(id);
       const expected = adapter.expectedAuthorizationServers;
       if (!(issuer && id && expected?.includes(id))) {
-        return unverified(
+        return suiteError(
           "Requires an externally configured loopback issuer linked to the resource by independent topology facts."
         );
       }
@@ -810,24 +831,24 @@ export const OPERATOR_HTTP_CASES = [
       if (
         !(browser && target && origin && browser.origin === origin.origin && origin.origin !== target.origin && stream)
       ) {
-        return unverified(
+        return suiteError(
           "Requires an independently opted-in separate loopback browser origin and a seeded Core stream."
         );
       }
       const endpoint = URL.parse(path(`/streams/${encodeURIComponent(stream.name)}/records`), target);
       if (!endpoint || endpoint.origin !== target.origin) {
-        return unverified("The fixture Core read does not stay at the independently configured resource origin.");
+        return suiteError("The fixture Core read does not stay at the independently configured resource origin.");
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
       if (!grant) {
-        return unverified("No ordinary fixture grant for the authorized browser read.");
+        return suiteError("No ordinary fixture grant for the authorized browser read.");
       }
       const ordinary = await requestCore(target.origin, endpoint.pathname, {
         token: grant.accessToken,
         redirect: "manual",
       });
       if (ordinary.status !== 200 || !rows(ordinary.json)) {
-        return unverified("The same-origin control did not serve a Core record list.");
+        return suiteError("The same-origin control did not serve a Core record list.");
       }
       const preflight = await request(target.origin, endpoint.pathname, {
         method: "OPTIONS",
@@ -879,7 +900,7 @@ export const OPERATOR_HTTP_CASES = [
     "Two captured reusable HTTP representations selected by distinct supported contracts vary on PDPP-Version.",
     ({ cache }) => {
       if (!cache) {
-        return unverified("Requires two deployed contract variants of the same cacheable read.");
+        return suiteError("Requires two deployed contract variants of the same cacheable read.");
       }
       const { first, other } = cache;
       if (
@@ -894,7 +915,7 @@ export const OPERATOR_HTTP_CASES = [
         ) ||
         isDeepStrictEqual(first.response.body, other.response.body)
       ) {
-        return unverified("The captures did not establish two distinct, reusable version-selected representations.");
+        return suiteError("The captures did not establish two distinct, reusable version-selected representations.");
       }
       const varies = [first, other].every((view) => {
         const names = tokens(headerLines(view.response, "Vary"));
@@ -911,7 +932,7 @@ export const OPERATOR_HTTP_CASES = [
     "A separately defined incompatible list format is served under its own identifier while the same 0.1 read returns the seeded Core list.",
     ({ incompatibleList }) => {
       if (!incompatibleList) {
-        return unverified(
+        return suiteError(
           "Requires paired reads on the same scope and an independently specified incompatible list format."
         );
       }
@@ -926,7 +947,7 @@ export const OPERATOR_HTTP_CASES = [
         core.requestedVersion !== CORE_HTTP_VERSION ||
         other.requestedVersion !== otherVersion
       ) {
-        return unverified(
+        return suiteError(
           "The controls did not identify an incompatible second contract and the two requested versions."
         );
       }
@@ -946,7 +967,7 @@ export const OPERATOR_HTTP_CASES = [
     "A normal cursor works under its selected Core contract and is classified as invalid_cursor at a separately confirmed supported contract.",
     ({ cursor }) => {
       if (!cursor) {
-        return unverified("Requires ordinary pagination captures at two independently supported HTTP contracts.");
+        return suiteError("Requires ordinary pagination captures at two independently supported HTTP contracts.");
       }
       const { first, original, otherContractControl, otherContractContinuation } = cursor;
       const other = otherContractControl.requestedVersion;
@@ -967,7 +988,7 @@ export const OPERATOR_HTTP_CASES = [
           isDeepStrictEqual(original.query, otherContractContinuation.query)
         )
       ) {
-        return unverified(
+        return suiteError(
           "The captured request did not establish the same working continuation and second supported contract."
         );
       }
@@ -985,7 +1006,7 @@ export const OPERATOR_HTTP_CASES = [
       const captured = [original, otherContractContinuation].every((read) => readEvidence(read).length > 0);
       const record =
         verdict.outcome === "pass" && !captured
-          ? unverified("Captured continuation requests at both selected contracts.")
+          ? suiteError("Captured continuation requests at both selected contracts.")
           : verdict;
       return { ...verdict, byRecord: { "8.L2247b": record } };
     }
@@ -1002,13 +1023,13 @@ export const OPERATOR_HTTP_CASES = [
           projection.explicit.requestedVersion === CORE_HTTP_VERSION
         )
       ) {
-        return unverified(
+        return suiteError(
           "Requires independent approved record rows and pinned and unpinned reads under the same grant."
         );
       }
       const both = [projection.implicit, projection.explicit];
       if (both.some(({ response }) => response.trailers === undefined)) {
-        return unverified("The capture did not observe the response trailer section.");
+        return suiteError("The capture did not observe the response trailer section.");
       }
       return both.every(
         (capture) => confirmed(capture) && isDeepStrictEqual(recordEnvelope(capture)?.data, projection.rows)
@@ -1026,14 +1047,14 @@ export const OPERATOR_HTTP_CASES = [
         !(extensionIssuance?.grants.length && extensionIssuance.extension.trim()) ||
         [CORE_ACCESS, CORE_RECOVERY].includes(extensionIssuance.extension.trim())
       ) {
-        return unverified(
+        return suiteError(
           "Requires an enabled optional extension outside Core and ordinary frozen grants with independently retained approved terms."
         );
       }
       // A malformed grant is not skipped here: a grant that departs from the approved terms is the finding.
       const problem = extensionIssuance.grants.map(({ approved }) => approvedTermsProblem(approved)).find(Boolean);
       if (problem) {
-        return unverified(
+        return suiteError(
           `The retained control terms cannot serve as an independent record of what was approved: ${problem}`
         );
       }
@@ -1058,7 +1079,7 @@ export const OPERATOR_HTTP_CASES = [
           extension.member
         )
       ) {
-        return unverified("Requires an explicitly arranged extension outside the known Core record-list members.");
+        return suiteError("Requires an explicitly arranged extension outside the known Core record-list members.");
       }
       const { approvedRows, control, extended, member } = extension;
       const original = recordEnvelope(control);
@@ -1072,10 +1093,10 @@ export const OPERATOR_HTTP_CASES = [
           !Object.hasOwn(original, member)
         )
       ) {
-        return unverified("The unextended control did not confirm a comparable versioned list.");
+        return suiteError("The unextended control did not confirm a comparable versioned list.");
       }
       if (!(added && Object.hasOwn(added, member))) {
-        return unverified("No actual list carrying the optional fixture member was captured.");
+        return suiteError("No actual list carrying the optional fixture member was captured.");
       }
       const { [member]: _, ...known } = added;
       return confirmed(extended) && isDeepStrictEqual(original, known)
@@ -1093,7 +1114,7 @@ export const OPERATOR_HTTP_CASES = [
         return gate;
       }
       if (!separatedRead?.calls.length) {
-        return unverified("Requires a complete per-request AS boundary trace.");
+        return suiteError("Requires a complete per-request AS boundary trace.");
       }
       const { calls, read } = separatedRead;
       const active = object(read.introspection.body);
@@ -1106,7 +1127,7 @@ export const OPERATOR_HTTP_CASES = [
           active.pdpp_token_kind === "client"
         )
       ) {
-        return unverified(
+        return suiteError(
           "The captured operation did not establish a successful client read from a positive introspection."
         );
       }
@@ -1124,7 +1145,7 @@ export const OPERATOR_HTTP_CASES = [
     "Protected resource metadata declares the granularity for freshness exercised by the collection fixture.",
     ({ before, afterExcluded, afterIncluded, protectedMetadata }) => {
       if (![before, afterExcluded, afterIncluded].some(attachedFreshness)) {
-        return unverified("Requires a confirmed Core client record list that attaches freshness.");
+        return suiteError("Requires a confirmed Core client record list that attaches freshness.");
       }
       const metadata = object(protectedMetadata.body);
       return protectedMetadata.status === 200 &&
@@ -1169,7 +1190,7 @@ export const OPERATOR_HTTP_CASES = [
       }
       return observed && !incomplete
         ? pass(attached.flatMap(([, capture]) => readEvidence(capture)))
-        : unverified("Requires readable client freshness entries to check for last_failure_at.");
+        : suiteError("Requires readable client freshness entries to check for last_failure_at.");
     }
   ),
   collectionFreshnessCase(
@@ -1178,7 +1199,7 @@ export const OPERATOR_HTTP_CASES = [
     (freshness) => {
       const instances = collectionInventory(freshness);
       if (!instances) {
-        return unverified("Requires an independent instance inventory for the captured collection's client grant.");
+        return suiteError("Requires an independent instance inventory for the captured collection's client grant.");
       }
       const { before, afterExcluded, afterIncluded } = freshness;
       const pages = (
@@ -1192,7 +1213,7 @@ export const OPERATOR_HTTP_CASES = [
         return page ? [{ label, capture, page }] : [];
       });
       if (!pages.length) {
-        return unverified("Requires a comparable Core client record list that attaches freshness.");
+        return suiteError("Requires a comparable Core client record list that attaches freshness.");
       }
       return pages.every(({ page }) => matchesFreshnessMembership(page.freshness, instances))
         ? pass(pages.flatMap(({ capture }) => readEvidence(capture)))
@@ -1206,11 +1227,11 @@ export const OPERATOR_HTTP_CASES = [
       const { before, afterExcluded, afterIncluded, updatedInstance } = freshness;
       const instances = collectionInventory(freshness);
       if (!(instances && instances.length > 1 && instances.includes(updatedInstance))) {
-        return unverified("Requires independently granted instances for the fixture collections.");
+        return suiteError("Requires independently granted instances for the fixture collections.");
       }
       const initial = freshnessSuccessTimes(attachedFreshness(before)?.freshness, instances);
       if (!initial) {
-        return unverified("Requires initial success values for the independently authorized instances.");
+        return suiteError("Requires initial success values for the independently authorized instances.");
       }
       const unchanged = [
         { capture: afterExcluded, handles: instances },
@@ -1230,7 +1251,7 @@ export const OPERATOR_HTTP_CASES = [
       }
       return comparisons.every((order) => order === 0)
         ? pass([...readEvidence(before), ...readEvidence(afterExcluded), ...readEvidence(afterIncluded)])
-        : unverified("Requires comparable success values for the independently authorized instances.");
+        : suiteError("Requires comparable success values for the independently authorized instances.");
     }
   ),
   collectionProgressCase(
@@ -1239,12 +1260,12 @@ export const OPERATOR_HTTP_CASES = [
     ({ order, before, boundary, granularity }) => {
       const initialSecond = wholeUnixSecond(before);
       if (before !== null && (initialSecond === undefined || initialSecond % granularity !== 0)) {
-        return unverified(
+        return suiteError(
           "The initial success time does not establish a valid collection interval for measuring progress."
         );
       }
       if (initialSecond === boundary) {
-        return unverified("The fixture did not distinguish the original value from the later collection interval.");
+        return suiteError("The fixture did not distinguish the original value from the later collection interval.");
       }
       return order < 0 ? pass() : fail("Last success did not advance after the committed authorized collection.");
     }
@@ -1258,7 +1279,7 @@ export const OPERATOR_HTTP_CASES = [
         return fail("Client last_success_at does not align with the declared granularity.");
       }
       if (after === null || order === 0) {
-        return unverified(
+        return suiteError(
           "The captured success did not advance to a value that can be compared with the new collection."
         );
       }
@@ -1283,7 +1304,7 @@ export const OPERATOR_HTTP_CASES = [
     "A continuation repeats the first page's freshness snapshot while a new synchronization observes committed progress.",
     ({ freshnessSnapshot }) => {
       if (!freshnessSnapshot) {
-        return unverified("Requires a paged sync and a new same-scope session after independent fixture collection.");
+        return suiteError("Requires a paged sync and a new same-scope session after independent fixture collection.");
       }
       const { first, continuation, newSession } = freshnessSnapshot;
       const old = recordEnvelope(first);
@@ -1308,7 +1329,7 @@ export const OPERATOR_HTTP_CASES = [
           !isDeepStrictEqual(previous, current)
         )
       ) {
-        return unverified(
+        return suiteError(
           "The initial and fresh sync captures did not demonstrate the same scope and an observable intervening freshness change."
         );
       }
@@ -1319,7 +1340,7 @@ export const OPERATOR_HTTP_CASES = [
           : fail("The same sync continuation changed or omitted the first page's freshness snapshot.", evidence);
       const record =
         verdict.outcome === "pass" && evidence.length !== 3
-          ? unverified("Recorded requests for the opening page, its continuation, and the new session.")
+          ? suiteError("Recorded requests for the opening page, its continuation, and the new session.")
           : verdict;
       return { ...verdict, byRecord: { "RS-25d": record } };
     }
@@ -1330,12 +1351,12 @@ export const OPERATOR_HTTP_CASES = [
     "A recognized retained grant keeps its independent schema and declaration versions and still enforces the original projection under HTTP 0.1.",
     ({ retainedGrant }) => {
       if (!(retainedGrant?.rows.length && !grantSchemaViolations(retainedGrant.issuedGrant).length)) {
-        return unverified("Requires a complete initially issued grant and independently seeded visible rows.");
+        return suiteError("Requires a complete initially issued grant and independently seeded visible rows.");
       }
       const { issuedGrant, resolvedGrant, read, currentDeclarationRevision } = retainedGrant;
       const original = object(issuedGrant);
       if (!original || object(original.source_declaration)?.version === currentDeclarationRevision) {
-        return unverified("An independently observed change of declaration revision is required.");
+        return suiteError("An independently observed change of declaration revision is required.");
       }
       const resolved = object(resolvedGrant);
       if (
@@ -1345,7 +1366,7 @@ export const OPERATOR_HTTP_CASES = [
           isDeepStrictEqual(normalizeGrant(original), normalizeGrant(resolved))
         )
       ) {
-        return unverified("The RS did not receive the same complete recognized grant in the later capture.");
+        return suiteError("The RS did not receive the same complete recognized grant in the later capture.");
       }
       return original.version === REQUIRED_GRANT_VERSION &&
         confirmed(read) &&

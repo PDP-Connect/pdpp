@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { capturedExchanges } from "../harness/http.ts";
-import { fail, pass } from "../harness/runner.ts";
-import { unverified } from "./held-data.ts";
+import { fail, pass, suiteError } from "../harness/runner.ts";
 import { deploymentCase, object } from "./lifecycle-case.ts";
 
 const unknown = "https://conformance.invalid/processing/unregistered";
@@ -116,7 +115,7 @@ export const PROCESSING_REFUSAL = deploymentCase(
   "protocol-visible",
   async (fixture) => {
     if (!(fixture.authorizeDetails && fixture.ordinaryDetail)) {
-      return unverified("No isolated ordinary authorization and observed OAuth/RAR result.");
+      return suiteError("No isolated ordinary authorization and observed OAuth/RAR result.");
     }
     const positive = await fixture.authorizeDetails([fixture.ordinaryDetail]);
     const controlWorks =
@@ -138,10 +137,10 @@ export const PROCESSING_REFUSAL = deploymentCase(
       return fail("A malformed permission request did not receive invalid_authorization_details without issuance.");
     }
     if (!controlWorks) {
-      return unverified("The ordinary control did not return an access token.");
+      return suiteError("The ordinary control did not return an access token.");
     }
     return decisions.has("undecided")
-      ? unverified(
+      ? suiteError(
           "A malformed permission request got an answer that is neither a credential nor a structured OAuth refusal (a redirect, a 2xx or 5xx without a credential, or an undecodable body)."
         )
       : pass(capturedExchanges(...refusals));

@@ -4,7 +4,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, unverified } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 
 export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
@@ -16,7 +17,12 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
       const fixture = await adapter.resourceReferenceFixture?.();
       const owner = fixture?.ownerLookup;
       if (!(fixture && owner) || owner.allowed.accessToken === owner.restricted.accessToken) {
-        return unverified("Requires two independently scoped owner tokens over the same disposable reference.");
+        return notRun(
+          reason.control(
+            "identities",
+            "Requires two independently scoped owner tokens over the same disposable reference."
+          )
+        );
       }
       const { referring, target } = fixture;
       const endpoint = (stream: string, key: string) =>
@@ -53,7 +59,9 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
         evidence.push(response.evidence);
         const row = object(response.json);
         if (isNonDecision(response.status)) {
-          return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+          return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [
+            response.evidence,
+          ]);
         }
         if (
           response.status !== 200 ||
@@ -78,8 +86,11 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const fixture = await adapter.projectionMeaningFixture?.();
       if (!fixture) {
-        return unverified(
-          "Requires a staged projectionMeaningFixture with independently established amount/unit semantics."
+        return notRun(
+          reason.control(
+            "declare",
+            "Requires a staged projectionMeaningFixture with independently established amount/unit semantics."
+          )
         );
       }
       const endpoint = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
@@ -121,7 +132,7 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
         ...verdict,
         byRecord: {
           "RS-26b": isNonDecision(refusal.status)
-            ? unverified("A decided refusal or disclosure for the amount whose unit is withheld.", [refusal.evidence])
+            ? inconclusive("A decided refusal or disclosure for the amount whose unit is withheld.", [refusal.evidence])
             : verdict,
         },
       };
@@ -138,10 +149,15 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
       const transaction =
         fixture && (await arrange("open the envelope consent review", () => fixture.openReview("required")));
       if (!transaction) {
-        return unverified("Requires an ordinary rendered owner review for the field-restricted fixture stream.");
+        return notRun(
+          reason.control(
+            "owner-review",
+            "Requires an ordinary rendered owner review for the field-restricted fixture stream."
+          )
+        );
       }
       if (!transaction.disclosure) {
-        return unverified("The adapter cannot observe the pre-approval render.");
+        return suiteError("The adapter cannot observe the pre-approval render.");
       }
       const { identifiesRecord, explainsIdentifierRemainsWhenFieldWithheld } = transaction.disclosure;
       if (!(identifiesRecord && explainsIdentifierRemainsWhenFieldWithheld)) {
@@ -164,13 +180,13 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
     async run({ adapter }) {
       const fixture = await adapter.envelopeConsentFixture?.();
       if (!fixture || fixture.controlStream === fixture.restrictedStream) {
-        return unverified("Requires an ordinary owner decision fixture with a separately issuable control stream.");
+        return suiteError("Requires an ordinary owner decision fixture with a separately issuable control stream.");
       }
       const control = await arrange("open an acceptable review", () => fixture.openReview("required"));
       const optional = await arrange("open an optional-stream review", () => fixture.openReview("optional"));
       const required = await arrange("open a required-stream review", () => fixture.openReview("required"));
       if (!(control && optional && required)) {
-        return unverified("The fixture did not expose all three isolated consent transactions.");
+        return suiteError("The fixture did not expose all three isolated consent transactions.");
       }
       const approved = await control.decide(true);
       if (
@@ -201,7 +217,12 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const fixture = await adapter.evidenceDisclosureFixture?.();
       if (!fixture?.withheldMarkers.length || fixture.withheldMarkers.some((marker) => !marker)) {
-        return unverified("Requires an evidence-emitting fixture with independent, projection-excluded markers.");
+        return notRun(
+          reason.input(
+            "capability:evidence-profiles",
+            "Requires an evidence-emitting fixture with independent, projection-excluded markers."
+          )
+        );
       }
       const read = () =>
         requestCore(
@@ -238,7 +259,7 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
         before.value.claims.length === 0 ||
         !isDeepStrictEqual(before.value, unchanged.value)
       ) {
-        return unverified("The unchanged controls did not establish a stable nonempty evidence series.");
+        return suiteError("The unchanged controls did not establish a stable nonempty evidence series.");
       }
       const containsMarker = (sample: { readonly claims: unknown }) =>
         fixture.withheldMarkers.some((marker) => JSON.stringify(sample.claims ?? []).includes(marker));
@@ -246,7 +267,7 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
         return fail("Evidence contained an independently withheld marker before the hidden edit.", evidence);
       }
       if (!(await arrange("commit the independently confirmed hidden edit", () => fixture.change("hidden")))) {
-        return unverified("The fixture could not independently commit the hidden edit.");
+        return suiteError("The fixture could not independently commit the hidden edit.");
       }
       const hidden = await readSample();
       evidence.push(hidden.evidence);
@@ -254,7 +275,7 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
         return fail("The hidden-only edit changed evidence or data, or exposed a withheld marker.", evidence);
       }
       if (!(await arrange("commit the independently confirmed visible edit", () => fixture.change("visible")))) {
-        return unverified("The fixture could not independently commit the separate visible edit control.");
+        return suiteError("The fixture could not independently commit the separate visible edit control.");
       }
       const visible = await readSample();
       evidence.push(visible.evidence);

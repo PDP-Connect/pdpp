@@ -40,8 +40,9 @@ import type {
 import { capturedExchanges } from "../harness/http.ts";
 import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, unverified } from "../harness/runner.ts";
+import { arrange, fail, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { AssertionOutcome, Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 
 const NO_STAGING_HOOK =
   "The adapter cannot stage an authorization request short of approval, so the final approval artifact is not observable. This needs a harness hook, not a different assertion.";
@@ -182,7 +183,7 @@ function checkReferenceClaimBinding(
     response.batch !== false ||
     response.request_uri !== handle
   ) {
-    return unverified(
+    return suiteError(
       "The review response does not carry the single approval artifact for this pending request.",
       evidence
     );
@@ -200,20 +201,20 @@ function checkReferenceClaimBinding(
   });
   const digest = createHash("sha256").update(canonical).digest("base64url");
   if (response.approval_review_revision !== `${REFERENCE_APPROVAL_REVIEW_VERSION}:sha256:${digest}`) {
-    return unverified("The issued review revision does not digest the returned approval artifact.", evidence);
+    return suiteError("The issued review revision does not digest the returned approval artifact.", evidence);
   }
   if (review.client_claims === null || review.client_claims === undefined) {
-    return unverified(
+    return suiteError(
       "The approval artifact carries no client claims, and final presentation is unobserved.",
       evidence
     );
   }
   if (review.client?.client_id !== requestClientId) {
-    return unverified("The approval artifact attributes commitments to a different client than the request.", evidence);
+    return suiteError("The approval artifact attributes commitments to a different client than the request.", evidence);
   }
   return isDeepStrictEqual(review.client_claims, { commitments: [...COMMITMENTS] })
     ? pass(evidence)
-    : unverified("The approval artifact does not bind the exact submitted client commitments.", evidence);
+    : suiteError("The approval artifact does not bind the exact submitted client commitments.", evidence);
 }
 
 const LOCALIZED_LABEL: LocalizedConsentInput = {
@@ -615,7 +616,7 @@ function reviewLifecycleTerms(
           root.request_uri === staged.handle))
     )
   ) {
-    return unverified(unobserved, evidence);
+    return suiteError(unobserved, evidence);
   }
   const heldRetention = reviewObject(review.retention);
   const heldDuration = heldRetention?.max_duration ?? heldRetention?.maxDuration;
@@ -633,7 +634,7 @@ function reviewLifecycleTerms(
       typeof heldExpiry !== "string" ||
       (time !== undefined && !(typeof field === "string" && typeof since === "string" && typeof until === "string")))
   ) {
-    return unverified(unobserved, evidence);
+    return suiteError(unobserved, evidence);
   }
   if (heldDuration !== retention.maxDuration || heldExpiry !== retention.onExpiry) {
     return fail(
@@ -662,8 +663,11 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
     async run({ adapter }) {
       const fixture = await adapter.authorizationPrivacyFixture?.();
       if (!(fixture?.declined && fixture.ineligible)) {
-        return unverified(
-          "Requires captured client-visible transcripts for ordinary synthetic consent flows in authorizationPrivacyFixture."
+        return notRun(
+          reason.control(
+            "owner-review",
+            "Requires captured client-visible transcripts for ordinary synthetic consent flows in authorizationPrivacyFixture."
+          )
         );
       }
       const decline = normalizeDenial(fixture.declined);
@@ -674,7 +678,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         );
       }
       return [fixture.declined, fixture.ineligible].some(usedAdapterCorrelation)
-        ? unverified(PRIVACY_CORRELATION_INPUT)
+        ? suiteError(PRIVACY_CORRELATION_INPUT)
         : pass();
     },
   },
@@ -686,8 +690,11 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
     async run({ adapter }) {
       const fixture = await adapter.authorizationPrivacyFixture?.();
       if (!fixture?.successful) {
-        return unverified(
-          "Requires a captured successful synthetic consent result with an independently known approved subset."
+        return notRun(
+          reason.control(
+            "owner-review",
+            "Requires a captured successful synthetic consent result with an independently known approved subset."
+          )
         );
       }
       const { approved, tokenResponse, unapproved } = fixture.successful;
@@ -695,7 +702,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         new Set(unapproved).size < 2 ||
         unapproved.some((value) => !value || Object.values(approved).includes(value))
       ) {
-        return unverified(
+        return suiteError(
           "The privacy fixture did not distinguish the approved result from unapproved synthetic inventory."
         );
       }
@@ -732,7 +739,12 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       "The final consent label follows owner preference, ordered lookup of parseable tags, and declaration default fallback.",
     async run({ adapter }) {
       if (!adapter.renderLocalizedConsent) {
-        return unverified("Requires the renderLocalizedConsent hook to read an actual final consent surface.");
+        return notRun(
+          reason.control(
+            "renderLocalizedConsent",
+            "Requires the renderLocalizedConsent hook to read an actual final consent surface."
+          )
+        );
       }
       const scenarios = [
         { label: "declaration default control", language: "FR", preferences: {} },
@@ -766,14 +778,19 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       "The localized label's identity, exact text, and chosen language survive the approval artifact, revision, and retained consent evidence.",
     async run({ adapter }) {
       if (!adapter.renderLocalizedConsent) {
-        return unverified("Requires the renderLocalizedConsent hook to read the review and its approval bindings.");
+        return notRun(
+          reason.control(
+            "renderLocalizedConsent",
+            "Requires the renderLocalizedConsent hook to read the review and its approval bindings."
+          )
+        );
       }
       const review = await adapter.renderLocalizedConsent({ ...LOCALIZED_LABEL, uiLocales: "es-MX" });
       if (!(review && matchesDisplayLabel(review.rendered, "es"))) {
         return fail("The final review did not render the fixture's selected Spanish label.");
       }
       if (!(review.boundDisplay && review.revisionDisplay && review.approveAndReadRetainedDisplay)) {
-        return unverified(
+        return suiteError(
           "The adapter cannot read all three binding surfaces: approval artifact, revision input, and retained consent evidence."
         );
       }
@@ -799,11 +816,13 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return unverified("No seeded stream, so there is no selection to review.");
+        return notRun(reason.fixture("seeded-streams", "No seeded stream, so there is no selection to review."));
       }
       const retention = { maxDuration: "P30D", onExpiry: "delete" } as const;
       if (seeded.consentTimeField && !seeded.consentTimeFieldFormat) {
-        return unverified("The independently declared consent-time field's date or date-time format.");
+        return notRun(
+          reason.fixture("seeded-streams", "The independently declared consent-time field's date or date-time format.")
+        );
       }
       const isDate = seeded.consentTimeFieldFormat === "date";
       const timeConstraint = seeded.consentTimeField
@@ -820,7 +839,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       };
       const staged = await stagedArtifact(adapter, request);
       if ("reason" in staged) {
-        return unverified(staged.reason);
+        return suiteError(staged.reason);
       }
       const evidence = artifactEvidence(adapter.reviewExchange?.(staged.staged.handle), staged.artifact);
 
@@ -864,8 +883,11 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         return fail("The decoded approval artifact omitted the selected stream and its required floor.", evidence);
       }
       if (!(approvalStream && expectedFloor)) {
-        return unverified(
-          "The decoded approval stream row and its independently declared required_fields set.",
+        return notRun(
+          reason.control(
+            "owner-review",
+            "The decoded approval stream row and its independently declared required_fields set."
+          ),
           evidence
         );
       }
@@ -893,19 +915,21 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return unverified("No seeded stream, so there is no selection to attach claims to.");
+        return notRun(
+          reason.fixture("seeded-streams", "No seeded stream, so there is no selection to attach claims to.")
+        );
       }
       const staged = await stagedArtifact(adapter, {
         streams: [{ name: seeded.name, fields: [...seeded.fields] }],
         clientClaims: { commitments: [...COMMITMENTS] },
       });
       if ("reason" in staged) {
-        return unverified(staged.reason);
+        return suiteError(staged.reason);
       }
       const evidence = artifactEvidence(adapter.reviewExchange?.(staged.staged.handle), staged.artifact);
       const { approvalArtifactFormat, handle, requestClientId, reviewRevision } = staged.staged;
       if (!requestClientId) {
-        return unverified("The initiating client ID is unavailable independently of the review response.", evidence);
+        return suiteError("The initiating client ID is unavailable independently of the review response.", evidence);
       }
 
       if (approvalArtifactFormat === "reference-approval-review-v1") {
@@ -913,7 +937,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       }
 
       if (approvalArtifactFormat !== "synthetic-approval-review") {
-        return unverified(
+        return suiteError(
           "The staged artifact has no independently identified review format for checking claim binding.",
           evidence
         );
@@ -924,7 +948,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       };
       const bound = response.client_claims;
       if (!(bound && reviewRevision) || response.review_revision !== reviewRevision) {
-        return unverified(
+        return suiteError(
           "The staged response does not expose claims together with its issued review revision.",
           evidence
         );
@@ -946,19 +970,19 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return unverified("No seeded stream, so there is no grant to inspect.");
+        return notRun(reason.fixture("seeded-streams", "No seeded stream, so there is no grant to inspect."));
       }
       const issued = await adapter.issueGrant({
         streams: [{ name: seeded.name, fields: [...seeded.fields] }],
         clientClaims: { commitments: [...COMMITMENTS] },
       });
       if (!issued) {
-        return unverified(
+        return suiteError(
           "The target issued no grant for a request carrying client claims, so there is nothing to inspect."
         );
       }
       if (issued.rawGrant === undefined) {
-        return unverified(
+        return suiteError(
           "The target's approval surface returned no grant artifact, so whether client claims reached the resolved grant is unobserved. The suite will not treat an unreadable grant as evidence of their absence."
         );
       }

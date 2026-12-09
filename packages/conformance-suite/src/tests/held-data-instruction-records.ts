@@ -15,7 +15,7 @@
 import type { HeldDataFixture, HeldDataState, StoredData } from "../harness/held-data-deployment.ts";
 import type { InstructionRecord } from "../harness/instruction-record.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, pass } from "../harness/runner.ts";
+import { fail, pass, suiteError } from "../harness/runner.ts";
 import {
   coversRecord,
   DAY,
@@ -27,7 +27,6 @@ import {
   observedCopyDisposals,
   record,
   T0,
-  unverified,
 } from "./held-data.ts";
 import { instructionRecordScenario, recordedInstructionScenario, withPassThrough } from "./held-data-pass-through.ts";
 
@@ -144,7 +143,7 @@ function expectation(
 async function observedInstructionException(fixture: HeldDataFixture, now: number): Promise<CaseVerdict> {
   const probe = fixture.instructionRecords;
   if (!probe) {
-    return unverified("A durable instruction record that includes an applied legal-retention exception.");
+    return suiteError("A durable instruction record that includes an applied legal-retention exception.");
   }
   const legalRetention = { basis: "synthetic invoice obligation", end: "event: synthetic audit closes" };
   const invoice = { ...record("retained-invoice", "retention-exception-grant"), legalRetention };
@@ -157,7 +156,7 @@ async function observedInstructionException(fixture: HeldDataFixture, now: numbe
   const state = await fixture.observe();
   const stored = await probe.read(erase.instructionId);
   if (!state.stored.some((copy) => coversRecord(copy, invoice))) {
-    return unverified("The retained invoice was not observed under the fixture's legal exception.");
+    return suiteError("The retained invoice was not observed under the fixture's legal exception.");
   }
   const [exception] = stored?.exceptions ?? [];
   return stored?.exceptions.length === 1 &&
@@ -180,7 +179,7 @@ const instructionRecordStored = (recordOnly: boolean) =>
     async (fixture, deployment) => {
       const probe = fixture.instructionRecords;
       if (!probe) {
-        return unverified("No read of the client's durable record of the erasure instruction.");
+        return suiteError("No read of the client's durable record of the erasure instruction.");
       }
       const input = record("covered");
       await fixture.acquire(input);
@@ -188,7 +187,7 @@ const instructionRecordStored = (recordOnly: boolean) =>
       const processorAbsent = support?.supported === false && support.source.trim() !== "";
       if (!processorAbsent) {
         if (!fixture.disclose) {
-          return unverified("No processor copy could be arranged and no claim says the client has no processors.");
+          return suiteError("No processor copy could be arranged and no claim says the client has no processors.");
         }
         await fixture.disclose({ ids: [input.id], surface: "record", recipient: "processor" });
       }
@@ -201,11 +200,11 @@ const instructionRecordStored = (recordOnly: boolean) =>
       const before = await fixture.observe();
       const copies = before.stored.filter((copy) => coversRecord(copy, input));
       if (!copies.some(({ holder }) => holder === "client")) {
-        return unverified("No covered client copy was observed before erasure.");
+        return suiteError("No covered client copy was observed before erasure.");
       }
       const processor = processorAbsent ? undefined : await fixture.processorEvidence?.terms(input.id);
       if (!(processorAbsent || (processor?.holder && copies.some(({ holder }) => holder === "processor")))) {
-        return unverified("The fixture did not identify the processor holding the covered copy.");
+        return suiteError("The fixture did not identify the processor holding the covered copy.");
       }
       const erase = instruction(input.grant, receivedAt);
       await deliver(fixture, erase);
@@ -220,7 +219,7 @@ const instructionRecordStored = (recordOnly: boolean) =>
       if (faulty) {
         return faulty;
       }
-      const withheld = (reason: string) => unverified(reason);
+      const withheld = (reason: string) => suiteError(reason);
       if (after.stored.some((copy) => coversRecord(copy, input))) {
         return withheld("Covered data was still held, so the recorded completion time cannot be compared.");
       }

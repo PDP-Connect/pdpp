@@ -6,7 +6,8 @@ import { isDeepStrictEqual } from "node:util";
 import type { BlobFixture } from "../harness/adapter.ts";
 import { errorBody, isNonDecision, requestCore, requestCoreBytes } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 
 type JsonObject = Record<string, unknown>;
 
@@ -109,14 +110,17 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const fixture = await adapter.sparseProjectionFixture?.();
       if (!fixture) {
-        return unverified(
-          "Requires a sparseProjectionFixture whose persisted row has an unavailable frozen-required field and a nullable requested field."
+        return notRun(
+          reason.control(
+            "seed",
+            "Requires a sparseProjectionFixture whose persisted row has an unavailable frozen-required field and a nullable requested field."
+          )
         );
       }
       const { grant, stream, record, requestedField, requiredFields } = fixture;
       const absent = requiredFields.filter((field) => !Object.hasOwn(record.data, field));
       if (!absent.length || record.data[requestedField] !== null || requiredFields.includes(requestedField)) {
-        return unverified(
+        return suiteError(
           "The fixture did not distinguish an unavailable frozen-required field from a granted optional field with stored null."
         );
       }
@@ -134,7 +138,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       const detailMatches =
         detail.status === 200 && detailRow?.id === record.id && detailRow.instance_id === record.instanceId;
       if (listed.status === 200 && !inList && object(listed.json)?.has_more === true && detailMatches) {
-        return unverified(
+        return suiteError(
           "The fixture record is not on the first page of the list read; the case reads one page of at most 100 rows.",
           evidence
         );
@@ -167,8 +171,11 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const fixture = await adapter.resourceReferenceFixture?.();
       if (!fixture?.restricted.length) {
-        return unverified(
-          "Requires resourceReferenceFixture with a same-source reference and both allowed and restricted grants."
+        return notRun(
+          reason.control(
+            "seed",
+            "Requires resourceReferenceFixture with a same-source reference and both allowed and restricted grants."
+          )
         );
       }
       const { referring, target, allowed, restricted } = fixture;
@@ -187,7 +194,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       const evidence = [authorizedTarget.evidence];
       const targetBody = object(authorizedTarget.json);
       if (isNonDecision(authorizedTarget.status)) {
-        return unverified(`HTTP ${authorizedTarget.status} did not decide this resource-server check.`, [
+        return inconclusive(`HTTP ${authorizedTarget.status} did not decide this resource-server check.`, [
           authorizedTarget.evidence,
         ]);
       }
@@ -214,7 +221,9 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
         evidence.push(response.evidence);
         const row = object(response.json);
         if (isNonDecision(response.status)) {
-          return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+          return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [
+            response.evidence,
+          ]);
         }
         if (response.status !== 200 || row?.id !== referring.id || row.instance_id !== leg.referringInstanceId) {
           return fail(
@@ -224,9 +233,9 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
         }
         const reference = object(row.data)?.[referring.field];
         if (!isDeepStrictEqual(reference, "constraint" in leg ? redacted : resolved)) {
-          const reason = "constraint" in leg ? leg.constraint : "authorized target";
+          const scope = "constraint" in leg ? leg.constraint : "authorized target";
           return fail(
-            `The referring field under ${reason} did not carry the correct resolved or exactly redacted resource_ref in place.`,
+            `The referring field under ${scope} did not carry the correct resolved or exactly redacted resource_ref in place.`,
             evidence
           );
         }
@@ -242,20 +251,20 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const stream = streams.find((entry) => entry.recordCount > 0);
       if (!stream) {
-        return unverified(
+        return suiteError(
           "Seed a populated stream with a profile-supported evidence item to assess evidence delivery."
         );
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
       if (!grant) {
-        return unverified("The target did not issue the grant needed to read the disposable records.");
+        return suiteError("The target did not issue the grant needed to read the disposable records.");
       }
       const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const token = grant.accessToken;
       const list = await requestCore(adapter.baseUrl, endpoint, { token, query: { limit: "100" } });
       const listed = rows(list.json);
       if (isNonDecision(list.status)) {
-        return unverified(`HTTP ${list.status} did not decide this resource-server check.`, [list.evidence]);
+        return inconclusive(`HTTP ${list.status} did not decide this resource-server check.`, [list.evidence]);
       }
       if (list.status !== 200 || !listed?.length) {
         return fail("The granted populated stream did not return a record list.", [list.evidence]);
@@ -271,7 +280,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       const single = object(detail.json);
       const evidence = [list.evidence, detail.evidence];
       if (isNonDecision(detail.status)) {
-        return unverified(`HTTP ${detail.status} did not decide this resource-server check.`, [detail.evidence]);
+        return inconclusive(`HTTP ${detail.status} did not decide this resource-server check.`, [detail.evidence]);
       }
       if (detail.status !== 200 || !single || single.id !== sample.id || single.instance_id !== sample.instance_id) {
         return fail("The single-record control did not return the sampled record and instance.", evidence);
@@ -283,8 +292,11 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       }
       return delivered.some((row) => Array.isArray(row.evidence) && row.evidence.length > 0)
         ? pass(evidence)
-        : unverified(
-            "The sampled populated list and detail reads carried no evidence items. Seed a verifiable item using a supported evidence profile."
+        : notRun(
+            reason.input(
+              "capability:evidence-profiles",
+              "The sampled populated list and detail reads carried no evidence items. Seed a verifiable item using a supported evidence profile."
+            )
           );
     },
   },
@@ -296,13 +308,13 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       const stream = streams.find((entry) => entry.recordCount > 0);
       const owner = await adapter.ownerToken();
       if (!(stream && owner && adapter.capabilities.selfExport)) {
-        return unverified(
+        return suiteError(
           "Requires an owner self-export token and a populated stream that the fixture client can also read."
         );
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
       if (!grant) {
-        return unverified("The target did not issue the fixture client grant.");
+        return suiteError("The target did not issue the fixture client grant.");
       }
       const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const ownerList = await requestCore(adapter.baseUrl, endpoint, {
@@ -327,7 +339,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
         typeof clientRecord.instance_id !== "string" ||
         typeof ownerRecord?.instance_id !== "string"
       ) {
-        return unverified(
+        return suiteError(
           "The two list pages did not identify a common fixture record with both token-specific instance handles."
         );
       }
@@ -372,12 +384,12 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const fixture = await adapter.blobFixture?.();
       if (!fixture) {
-        return unverified("Requires blobFixture with an authorized stored blob and a record referencing it.");
+        return suiteError("Requires blobFixture with an authorized stored blob and a record referencing it.");
       }
       const grant = await adapter.issueGrant(fixture.grantRequest);
       const [stream] = fixture.grantRequest.streams;
       if (!(grant && stream)) {
-        return unverified("Could not arrange the blob fixture grant.");
+        return suiteError("Could not arrange the blob fixture grant.");
       }
       const token = grant.accessToken;
       const listed = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
@@ -387,7 +399,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       const evidence = [listed.evidence];
       const records = rows(listed.json);
       if (isNonDecision(listed.status)) {
-        return unverified(`HTTP ${listed.status} did not decide this resource-server check.`, [listed.evidence]);
+        return inconclusive(`HTTP ${listed.status} did not decide this resource-server check.`, [listed.evidence]);
       }
       if (listed.status !== 200 || !records) {
         return fail("The grant could not list records for the blob fixture.", evidence);
@@ -399,7 +411,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
         return ref ? [{ ref, instance: record.instance_id }] : [];
       });
       if (!match) {
-        return unverified("No reference to the arranged blob appeared in the sampled record page.");
+        return suiteError("No reference to the arranged blob appeared in the sampled record page.");
       }
       const { ref, instance } = match;
       if (typeof instance !== "string" || !instance || typeof ref.fetch_url !== "string") {
@@ -425,10 +437,10 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
         return fail("Omitting instance_id did not produce 400 invalid_request carrying no blob content.", evidence);
       }
       if (isNonDecision(withInstance.status)) {
-        return unverified(`HTTP ${withInstance.status} did not decide the instance-bearing blob read.`, evidence);
+        return inconclusive(`HTTP ${withInstance.status} did not decide the instance-bearing blob read.`, evidence);
       }
       if (withInstance.status === 302) {
-        return unverified(
+        return suiteError(
           "The served fetch_url answered with a redirect, which the suite does not follow, so no positive control read the blob."
         );
       }

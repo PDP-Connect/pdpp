@@ -28,7 +28,7 @@ import type { OwnerViewSyncClientEvidence, OwnerViewSyncEvidence } from "../src/
 import { evaluateOwnerViewSync } from "../src/harness/owner-view-sync-evidence.ts";
 import type { Evaluation } from "../src/harness/passive-findings.ts";
 import { settle, verified } from "../src/harness/passive-findings.ts";
-import { makeContext, runCase } from "../src/harness/runner.ts";
+import { legacyOutcomeName, makeContext, runCase } from "../src/harness/runner.ts";
 import type { SignedTokenStatusEvidence } from "../src/harness/signed-token-status.ts";
 import {
   CONTROL_WINDOW_MS,
@@ -2190,7 +2190,7 @@ it("an artifact problem is never outweighed by a violated finding in the same ev
     problems: ["The artifact has no AS records."],
     findings: [{ facet: "endpoint", detail: "returned 405", state: "violated" }],
   });
-  assert.equal(verdict.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(verdict.outcome), "not-verified");
 });
 
 it("fails a withheld deletion that the fresh control still serves and the next session never reports", async () => {

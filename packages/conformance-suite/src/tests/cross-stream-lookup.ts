@@ -6,7 +6,8 @@ import type { IssuedGrant } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 import { Observation } from "./resource-family-kit.ts";
 
@@ -73,7 +74,7 @@ export const CROSS_STREAM_LOOKUP: ConformanceCase = {
   async run({ adapter, path }) {
     const fixture = await adapter.resourceReferenceFixture?.();
     if (!fixture?.independentLookup) {
-      return unverified("Requires a populated two-stream independent lookup fixture.");
+      return notRun(reason.control("seed", "Requires a populated two-stream independent lookup fixture."));
     }
     const {
       target,
@@ -108,7 +109,7 @@ export const CROSS_STREAM_LOOKUP: ConformanceCase = {
       }) ||
       !grantsBelongTogether([targetOnly, sourceOnly.grant, excluded.grant], target.sourceId)
     ) {
-      return unverified(
+      return suiteError(
         "Requires distinct issued source-only, target-only and time-bounded grants for the same seeded target."
       );
     }
@@ -207,7 +208,7 @@ export const CROSS_STREAM_LOOKUP: ConformanceCase = {
       return fail(verdict.detail, evidence);
     }
     if (verdict.outcome === "not-verified") {
-      return unverified(verdict.missingInput, evidence);
+      return suiteError(verdict.missingInput, evidence);
     }
     return pass(evidence);
   },

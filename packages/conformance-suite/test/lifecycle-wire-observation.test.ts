@@ -1429,7 +1429,6 @@ it("never passes a deployment on synthetic fixture records, absent records or a 
   for (const results of [synthetic, absent]) {
     for (const [caseId, { outcome, detail }] of Object.entries(results)) {
       assert.equal(outcome, "not-verified", `${caseId}: ${detail}`);
-      assert.ok(detail.startsWith("UNVERIFIED"), caseId);
     }
   }
   assert.ok(noReader.every((outcome) => outcome === "not-verified"));

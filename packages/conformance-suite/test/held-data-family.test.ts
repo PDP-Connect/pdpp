@@ -117,8 +117,7 @@ for (const fault of HELD_DATA_FAULTS) {
           (result.outcome === "not-verified" && gap && result.missingInput.includes(gap)) ||
           (ownerReturnNeedsControl(result.caseId) &&
             result.outcome === "not-verified" &&
-            result.missingInput ===
-              "UNVERIFIED: No successful owner delivery proved the data and return path were eligible."),
+            result.missingInput === "No successful owner delivery proved the data and return path were eligible."),
         JSON.stringify(result)
       );
     }

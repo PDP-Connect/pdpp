@@ -16,7 +16,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { unavailableHook } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, unverified } from "../harness/runner.ts";
+import { arrange, fail, isUndecided, notRun, pass, suiteError } from "../harness/runner.ts";
 import type {
   DisclosureFacet,
   DisclosureRetention,
@@ -26,6 +26,7 @@ import type {
   SafeRenderField,
   SelectionFixture,
 } from "../harness/selection-fixture.ts";
+import { reason } from "../report/verdict.ts";
 import { detail } from "./selection-request-shape.ts";
 import { both, exactMinimum, object, select } from "./selection-resolution.ts";
 
@@ -48,9 +49,9 @@ function languageCase(
     async run({ adapter }) {
       const fixture = await adapter.selectionFixture?.();
       if (!fixture) {
-        return unverified(unavailableHook(adapter, "selectionFixture", MISSING));
+        return notRun(reason.control("selectionFixture", unavailableHook(adapter, "selectionFixture", MISSING)));
       }
-      return hook(fixture) ? exercise(fixture) : unverified(MISSING);
+      return hook(fixture) ? exercise(fixture) : suiteError(MISSING);
     },
   };
 }
@@ -96,7 +97,7 @@ function renderVerdict(entries: readonly RenderedField[]): CaseVerdict {
     return INERT_VALUES.some((value) => !rendered.has(value));
   });
   if (contexts.size === 0 || incomplete.length > 0) {
-    return unverified(
+    return suiteError(
       `The capture lacks parsed structure for the plain-text control or an inert value in ${incomplete.join(", ") || "every sink"}.`
     );
   }
@@ -117,17 +118,17 @@ function safeRenderCase(
     async (fixture) => {
       const render = fixture.renderInert;
       if (!render) {
-        return unverified(MISSING);
+        return suiteError(MISSING);
       }
       const verdicts: CaseVerdict[] = [];
       for (const field of fields) {
         // biome-ignore lint/performance/noAwaitInLoops: each field uses a fresh synthetic value on the same fixture.
         const entries = await arrange(`render ${field}`, () => render(field, INERT_VALUES));
         verdicts.push(
-          entries ? renderVerdict(entries) : unverified(`No rendered sink output was captured for ${field}.`)
+          entries ? renderVerdict(entries) : suiteError(`No rendered sink output was captured for ${field}.`)
         );
       }
-      return verdicts.find((v) => v.outcome === "fail") ?? verdicts.find((v) => v.outcome === "not-verified") ?? pass();
+      return verdicts.find((v) => v.outcome === "fail") ?? verdicts.find(isUndecided) ?? pass();
     }
   );
 }
@@ -170,13 +171,13 @@ async function observedReview(fixture: SelectionFixture, variant: Variant): Prom
     return { verdict: result.verdict };
   }
   if ("refusal" in result) {
-    return { verdict: unverified(`The ${variant} review was refused, so no display was observed.`) };
+    return { verdict: suiteError(`The ${variant} review was refused, so no display was observed.`) };
   }
   const { disclosureStatements: inline, retention } = result.review.shown;
   return inline
     ? { inline, retention, openExplanation: result.review.openDisclosureExplanation }
     : {
-        verdict: unverified(
+        verdict: suiteError(
           `The ${variant} final review display was not captured. The grant does not stand in for it.`
         ),
       };
@@ -258,8 +259,8 @@ function judge(
     const safeToOmit = template.omissionSafe?.[facet];
     const unknown = texts.length !== statements.length || texts.some((text) => !safeToOmit?.includes(text));
     if (unknown || explanationGap) {
-      const reason = [unknown ? "Wording needs human review." : undefined, explanationGap].filter(Boolean).join(" ");
-      unresolved.push(`Could not establish ${facet}. ${reason}`);
+      const why = [unknown ? "Wording needs human review." : undefined, explanationGap].filter(Boolean).join(" ");
+      unresolved.push(`Could not establish ${facet}. ${why}`);
     } else {
       omitted.push(facet);
     }
@@ -272,11 +273,13 @@ function judge(
   if (hasUntestedWording(statements, template)) {
     unresolved.push("Wording needs human review: the display carries untested wording or another language.");
   }
-  return unresolved.length > 0 ? unverified(`${label}: ${unresolved.join(" ")}`) : pass();
+  return unresolved.length > 0
+    ? notRun(reason.input("capability:live-passthrough", `${label}: ${unresolved.join(" ")}`))
+    : pass();
 }
 
 function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
-  return verdicts.find((v) => v.outcome === "fail") ?? verdicts.find((v) => v.outcome === "not-verified") ?? pass();
+  return verdicts.find((v) => v.outcome === "fail") ?? verdicts.find(isUndecided) ?? pass();
 }
 
 function finalReviewCase(
@@ -293,7 +296,7 @@ function finalReviewCase(
     async (fixture) => {
       const template = fixture.disclosureTemplate;
       if (!template) {
-        return unverified(MISSING);
+        return suiteError(MISSING);
       }
       const observed = await observedReview(fixture, "with-retention");
       if ("verdict" in observed) {
@@ -314,7 +317,7 @@ function preventionCase(): ConformanceCase {
     async (fixture) => {
       const template = fixture.disclosureTemplate;
       if (!template) {
-        return unverified(MISSING);
+        return suiteError(MISSING);
       }
       const observed = await observedReview(fixture, "with-retention");
       if ("verdict" in observed) {
@@ -330,7 +333,7 @@ function preventionCase(): ConformanceCase {
         return fail("A displayed statement equates the client's duty with technical prevention.");
       }
       if (explanation.gap) {
-        return unverified(explanation.gap);
+        return suiteError(explanation.gap);
       }
       const safeText = new Set([
         ...Object.values(template.accepted).flat(),
@@ -341,7 +344,7 @@ function preventionCase(): ConformanceCase {
         template.preventionClaims.length === 0 ||
         statements.some(({ language, text }) => language !== template.language || !safeText.has(text))
       ) {
-        return unverified("The prevention claim needs human review of untested wording or languages.");
+        return suiteError("The prevention claim needs human review of untested wording or languages.");
       }
       return pass();
     }
@@ -388,7 +391,7 @@ async function judgeHeldData(
     variant,
     verdict:
       !variant && verdict.outcome === "pass"
-        ? unverified("The retention limit or its absence was not captured from the final review.")
+        ? suiteError("The retention limit or its absence was not captured from the final review.")
         : verdict,
   };
 }
@@ -402,7 +405,7 @@ function heldDataCase(): ConformanceCase {
     async (fixture) => {
       const template = fixture.disclosureTemplate;
       if (!template) {
-        return unverified(MISSING);
+        return suiteError(MISSING);
       }
       const first = await judgeHeldData(fixture, template, "with-retention");
       const second = await judgeHeldData(fixture, template, "without-retention");
@@ -411,10 +414,10 @@ function heldDataCase(): ConformanceCase {
         return incomplete;
       }
       if (first.variant === second.variant) {
-        return unverified("The captured reviews did not establish both retention variants.");
+        return suiteError("The captured reviews did not establish both retention variants.");
       }
       if (fixture.clientOffersDeletion === undefined) {
-        return unverified("Whether the client offers deletion was not independently established.");
+        return suiteError("Whether the client offers deletion was not independently established.");
       }
       return pass();
     }

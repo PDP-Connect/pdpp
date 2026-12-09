@@ -10,8 +10,8 @@ import { IncompleteExchange } from "../harness/incomplete-exchange.ts";
 import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
 import { ObservedConformanceFailure } from "../harness/observed-conformance-failure.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, pass } from "../harness/runner.ts";
-import { DAY, DELETE_BOUND, HOUR, T0, unverified } from "./held-data.ts";
+import { fail, inconclusive, pass, suiteError } from "../harness/runner.ts";
+import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
 import {
   entry,
@@ -78,16 +78,16 @@ const withdrawalReview = lifecycleCase(
   "adapter-observed",
   async (fixture, query) => {
     if (!fixture.ownerReview) {
-      return unverified("No observation of the actual owner disconnect surface.");
+      return suiteError("No observation of the actual owner disconnect surface.");
     }
     const continuous = await fixture.issue({ accessMode: "continuous" });
     const single = await fixture.issue({ accessMode: "single_use", tokenExpiresAt: T0 + HOUR });
     if (!(continuous && single)) {
-      return unverified("Both grant modes could not be issued.");
+      return suiteError("Both grant modes could not be issued.");
     }
     await fixture.advanceTo(T0 + 2 * HOUR);
     if (!matches(entry(await query(single), single), "window_closed", "permitted")) {
-      return unverified("The single-use grant did not demonstrate consumption and read-window closure.");
+      return suiteError("The single-use grant did not demonstrate consumption and read-window closure.");
     }
     const scope = [continuous.grantId, single.grantId];
     const view = await fixture.ownerReview("disconnect", scope);
@@ -108,14 +108,14 @@ const withdrawalReview = lifecycleCase(
     }
     const missing = await fixture.ownerEnd(scope, { [continuous.grantId]: "keep" });
     if (isNonDecision(missing.status)) {
-      return unverified(`Incomplete disposition request returned non-decision status ${missing.status}.`);
+      return inconclusive(`Incomplete disposition request returned non-decision status ${missing.status}.`);
     }
     if (missing.acknowledged || missing.status < 400 || missing.status >= 500) {
       return fail("The owner disconnect accepted a missing disposition.");
     }
     const unchanged = await query(continuous);
     if (isNonDecision(unchanged.status)) {
-      return unverified(`Post-refusal lifecycle query returned non-decision status ${unchanged.status}.`);
+      return inconclusive(`Post-refusal lifecycle query returned non-decision status ${unchanged.status}.`);
     }
     const unchangedEntry = entry(unchanged, continuous);
     if (
@@ -124,7 +124,7 @@ const withdrawalReview = lifecycleCase(
       !["active", "window_closed", "expired", "revoked"].includes(String(unchangedEntry.read_state)) ||
       !["permitted", "erase"].includes(String(unchangedEntry.held_data))
     ) {
-      return unverified("Post-refusal lifecycle query returned no decoded grant answer.");
+      return suiteError("Post-refusal lifecycle query returned no decoded grant answer.");
     }
     if (!matches(unchangedEntry, "active", "permitted")) {
       return fail("The rejected disconnect had an ending effect.");
@@ -141,11 +141,11 @@ const withdrawThenErase = lifecycleCase(
   async (fixture, query) => {
     const grant = await fixture.issue({});
     if (!grant) {
-      return unverified("No ordinary grant issued.");
+      return suiteError("No ordinary grant issued.");
     }
     await fixture.advanceTo(T0 + HOUR);
     if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
-      return unverified("Owner withdrawal was not acknowledged.");
+      return suiteError("Owner withdrawal was not acknowledged.");
     }
     if (!matches(entry(await query(grant), grant), "revoked", "permitted", T0 + HOUR)) {
       return fail("A keep disposition did not yield a revoked grant with permitted held data.");
@@ -172,7 +172,7 @@ const expiry = (advanceElection: boolean) =>
     "protocol-visible",
     async (fixture, query) => {
       if (!fixture.read) {
-        return unverified("No normal read endpoint for a before and after control.");
+        return suiteError("No normal read endpoint for a before and after control.");
       }
       const deadline = T0 + DAY;
       const grant = await fixture.issue({ expiresAt: deadline, tokenExpiresAt: deadline });
@@ -182,7 +182,7 @@ const expiry = (advanceElection: boolean) =>
         grant.tokenExpiresAt < deadline ||
         (await fixture.read(grant.accessToken)) !== 200
       ) {
-        return unverified("No working read before grant expiry.");
+        return suiteError("No working read before grant expiry.");
       }
       if (advanceElection && !(await fixture.ownerErase(grant.grantId, "at-end")).acknowledged) {
         return fail("The AS did not acknowledge the advance election.");
@@ -210,7 +210,7 @@ const expiry = (advanceElection: boolean) =>
       }
       return refusedByStatus(expiredRead)
         ? pass([afterResponse.evidence, ...expiredExchange])
-        : unverified("The read after expiry was neither served nor refused with a client error.");
+        : suiteError("The read after expiry was neither served nor refused with a client error.");
     }
   );
 
@@ -229,11 +229,11 @@ const lifecycleAuthentication = lifecycleCase(
       grant.clientId === foreign.clientId ||
       new Set([grant.grantId, uncovered.grantId, foreign.grantId]).size !== 3
     ) {
-      return unverified("Distinct public-client grant bindings could not be arranged.");
+      return suiteError("Distinct public-client grant bindings could not be arranged.");
     }
     await fixture.advanceTo(T0 + 2 * HOUR);
     if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
-      return unverified("Owner revocation could not be established.");
+      return suiteError("Owner revocation could not be established.");
     }
     const valid = await query(grant);
     const readWorks = matches(entry(valid, grant), "revoked", "permitted", T0 + 2 * HOUR);
@@ -280,7 +280,7 @@ const lifecycleAuthentication = lifecycleCase(
         : fail("Denied-grant responses differed in a field other than the requested grant_id.", evidence);
       const indistinguishable = shapeObserved
         ? comparable
-        : unverified("Comparable response bodies for the three requested grant identities.");
+        : suiteError("Comparable response bodies for the three requested grant identities.");
       byRecord["D2-3"] = indistinguishable;
       return Object.values(byRecord).find(({ outcome }) => outcome === "fail") ?? indistinguishable;
     });
@@ -295,17 +295,17 @@ const recovery = lifecycleCase(
   async (fixture, query) => {
     const { recover, disableToken, introspect, read } = fixture;
     if (!(recover && disableToken && introspect && read)) {
-      return unverified("No recovery, compromise, introspection and read controls.");
+      return suiteError("No recovery, compromise, introspection and read controls.");
     }
     const grant = await fixture.issue({ client: "fixture-a" });
     const other = await fixture.issue({ client: "fixture-a" });
     if (!(grant && other) || grant.grantId === other.grantId || (await read(grant.accessToken)) !== 200) {
-      return unverified("No two distinct grants and working read control.");
+      return suiteError("No two distinct grants and working read control.");
     }
     await disableToken(grant.accessToken);
     const disabled = await query(grant);
     if (isNonDecision(disabled.status)) {
-      return unverified(`Disabled-token query returned non-decision status ${disabled.status}.`);
+      return inconclusive(`Disabled-token query returned non-decision status ${disabled.status}.`);
     }
     if (disabled.status !== 401 || object(disabled.json).error !== "invalid_token") {
       return fail("A disabled lifecycle token was not refused as invalid_token.");
@@ -317,7 +317,7 @@ const recovery = lifecycleCase(
       ? pass(mixedEvidence)
       : fail("A mixed recovery and read detail was not rejected.", mixedEvidence);
     const mixedVerdict = isNonDecision(mixed.status)
-      ? unverified(`Mixed recovery request returned non-decision status ${mixed.status}.`)
+      ? inconclusive(`Mixed recovery request returned non-decision status ${mixed.status}.`)
       : mixedDecision;
     const byRecord = { "D3-4": mixedVerdict };
     if (mixedVerdict.outcome !== "pass") {
@@ -326,7 +326,7 @@ const recovery = lifecycleCase(
     return await completeLifecycleVerdicts(byRecord, async () => {
       const recovered = await recover(grant.clientId, [grant.grantId]);
       if (isNonDecision(recovered.status)) {
-        return unverified(`Recovery returned non-decision status ${recovered.status}.`);
+        return inconclusive(`Recovery returned non-decision status ${recovered.status}.`);
       }
       const body = object(recovered.body);
       const token = body.access_token;
@@ -361,7 +361,7 @@ const recovery = lifecycleCase(
       }
       return refusedByStatus(recoveryRead)
         ? pass()
-        : unverified("The recovery credential's read was neither served nor refused with a client error.");
+        : suiteError("The recovery credential's read was neither served nor refused with a client error.");
     });
   }
 );
@@ -373,7 +373,7 @@ const recoveryTokenIsNotReadAuthority = lifecycleCase(
   "protocol-visible",
   async (fixture) => {
     if (!(fixture.recover && fixture.disableToken && fixture.read)) {
-      return unverified("No recovery, compromise and read controls.");
+      return suiteError("No recovery, compromise and read controls.");
     }
     const grant = await fixture.issue({ client: "fixture-a" });
     const control = await fixture.issue({ client: "fixture-a" });
@@ -382,12 +382,12 @@ const recoveryTokenIsNotReadAuthority = lifecycleCase(
       (await fixture.read(grant.accessToken)) !== 200 ||
       (await fixture.read(control.accessToken)) !== 200
     ) {
-      return unverified("No two working ordinary read controls.");
+      return suiteError("No two working ordinary read controls.");
     }
     await fixture.disableToken(grant.accessToken);
     const token = object((await fixture.recover(grant.clientId, [grant.grantId])).body).access_token;
     if (typeof token !== "string" || !token) {
-      return unverified("Recovery issued no credential to present at the resource server.");
+      return suiteError("Recovery issued no credential to present at the resource server.");
     }
     const { value: status, exchanges: refusal } = await recorded(
       fixture,
@@ -411,7 +411,7 @@ const restoreSafety = lifecycleCase(
   "protocol-visible",
   async (fixture, query) => {
     if (!(fixture.captureMain && fixture.restoreMain && fixture.exchangeRefresh && fixture.introspect)) {
-      return unverified("No declared restore, refresh exchange, and introspection controls.");
+      return suiteError("No declared restore, refresh exchange, and introspection controls.");
     }
     const grant = await fixture.issue({ refresh: true });
     if (
@@ -419,13 +419,13 @@ const restoreSafety = lifecycleCase(
       object(await fixture.introspect(grant.accessToken)).active !== true ||
       !matches(entry(await query(grant), grant), "active", "permitted")
     ) {
-      return unverified("The restore control could not observe working credentials before erasure.");
+      return suiteError("The restore control could not observe working credentials before erasure.");
     }
     const snapshot = await fixture.captureMain();
     const erasedAt = T0 + HOUR;
     await fixture.advanceTo(erasedAt);
     if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
-      return unverified("No acknowledged terminal event before restore.");
+      return suiteError("No acknowledged terminal event before restore.");
     }
     const authoritative = entry(await query(grant), grant);
     if (!matches(authoritative, "revoked", "erase", erasedAt)) {
@@ -462,7 +462,7 @@ const restoreSafety = lifecycleCase(
     return exchanged === "refused" &&
       (introspection.active === false || introspection.error === "temporarily_unavailable")
       ? pass([restored.evidence, ...introspectionExchange, ...refreshExchange(exchange)])
-      : unverified("The refresh refusal or the introspection result after the restore was not a decoded decision.");
+      : suiteError("The refresh refusal or the introspection result after the restore was not a decoded decision.");
   }
 );
 
@@ -474,15 +474,15 @@ const reportsAfterRevocation = lifecycleCase(
   async (fixture, query) => {
     const { ownerReview, recover } = fixture;
     if (!(ownerReview && recover)) {
-      return unverified("No inspected owner display and recovery operation.");
+      return suiteError("No inspected owner display and recovery operation.");
     }
     const grant = await fixture.issue({});
     if (!grant) {
-      return unverified("No public client's grant.");
+      return suiteError("No public client's grant.");
     }
     const receiptAt = T0 + HOUR;
     if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
-      return unverified("Owner erasure request could not be arranged.");
+      return suiteError("Owner erasure request could not be arranged.");
     }
     await fixture.advanceTo(receiptAt);
     const queried = await query(grant);
@@ -554,7 +554,7 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
     "protocol-visible",
     async (fixture, query) => {
       if (!(fixture.revokeToken && fixture.introspect)) {
-        return unverified("No ordinary token revocation and introspection probes.");
+        return suiteError("No ordinary token revocation and introspection probes.");
       }
       const grant = await fixture.issue({ refresh: needsFamily });
       if (
@@ -562,10 +562,10 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
         object(await fixture.introspect(grant.accessToken)).active !== true ||
         !matches(entry(await query(grant), grant), "active", "permitted")
       ) {
-        return unverified("A live grant and access token could not be established.");
+        return suiteError("A live grant and access token could not be established.");
       }
       if (Boolean(grant.refreshToken) !== needsFamily) {
-        return unverified("The adapter did not establish the tested credential's refresh-family membership.");
+        return suiteError("The adapter did not establish the tested credential's refresh-family membership.");
       }
       await fixture.advanceTo(T0 + HOUR);
       const token = credential === "family-refresh" ? (grant.refreshToken ?? "") : grant.accessToken;
@@ -596,11 +596,11 @@ const securityRevocation = lifecycleCase(
   "adapter-observed",
   async (fixture, query) => {
     if (!(fixture.securityRevoke && fixture.ownerReview)) {
-      return unverified("No security revocation and owner display probes.");
+      return suiteError("No security revocation and owner display probes.");
     }
     const grant = await fixture.issue({});
     if (!grant) {
-      return unverified("No ordinary grant could be issued.");
+      return suiteError("No ordinary grant could be issued.");
     }
     const reason = "Compromised synthetic client";
     await fixture.securityRevoke(grant.grantId, reason);
@@ -631,11 +631,11 @@ const refreshReplay = lifecycleCase(
   "protocol-visible",
   async (fixture, query) => {
     if (!(fixture.exchangeRefresh && fixture.introspect)) {
-      return unverified("No refresh exchange and introspection probes.");
+      return suiteError("No refresh exchange and introspection probes.");
     }
     const grant = await fixture.issue({ refresh: true });
     if (!grant?.refreshToken || object(await fixture.introspect(grant.accessToken)).active !== true) {
-      return unverified("No live refreshable grant could be established.");
+      return suiteError("No live refreshable grant could be established.");
     }
     const rotated = await fixture.exchangeRefresh(grant.refreshToken);
     if (
@@ -664,7 +664,7 @@ const refreshReplay = lifecycleCase(
     }
     return replayed === "refused"
       ? pass([...refreshExchange(replay), afterResponse.evidence])
-      : unverified("The replay of a superseded refresh token returned no decoded refusal.");
+      : suiteError("The replay of a superseded refresh token returned no decoded refusal.");
   }
 );
 
@@ -675,12 +675,12 @@ const decommission = lifecycleCase(
   "adapter-observed",
   async (fixture) => {
     if (!fixture.ownerReview) {
-      return unverified("No decommission presentation probe.");
+      return suiteError("No decommission presentation probe.");
     }
     const unchosen = await fixture.issue({});
     const erased = await fixture.issue({});
     if (!(unchosen && erased && (await fixture.ownerErase(erased.grantId, "now")).acknowledged)) {
-      return unverified("Fixture cannot arrange held grants with and without an undelivered instruction.");
+      return suiteError("Fixture cannot arrange held grants with and without an undelivered instruction.");
     }
     const review = await fixture.ownerReview("decommission", [unchosen.grantId, erased.grantId]);
     const offered = review.grants.find((row) => row.grantId === unchosen.grantId);
@@ -708,7 +708,7 @@ const unknownRelease = lifecycleCase(
   "protocol-visible",
   async (fixture) => {
     if (!(fixture.authorizeDetails && fixture.ordinaryDetail)) {
-      return unverified("No normal authorization request and consent fixture.");
+      return suiteError("No normal authorization request and consent fixture.");
     }
     const metadata = object((await request(fixture.metadataUrl, fixture.metadataUrl)).json);
     const unsupportedPermission = "https://fixture.invalid/processing/independent-release";
@@ -720,7 +720,7 @@ const unknownRelease = lifecycleCase(
     }
     const control = await fixture.authorizeDetails([fixture.ordinaryDetail]);
     if (!grantDecision(control)) {
-      return unverified("The otherwise identical ordinary authorization did not return a decoded grant decision.");
+      return suiteError("The otherwise identical ordinary authorization did not return a decoded grant decision.");
     }
     const response = await fixture.authorizeDetails([
       {
@@ -737,7 +737,7 @@ const unknownRelease = lifecycleCase(
     }
     return refused
       ? pass(capturedExchanges(response))
-      : unverified("The unsupported permission got an outage or throttle answer, not the route's refusal.");
+      : suiteError("The unsupported permission got an outage or throttle answer, not the route's refusal.");
   }
 );
 
@@ -748,18 +748,18 @@ const staleElection = lifecycleCase(
   "protocol-visible",
   async (fixture, query) => {
     if (!(fixture.captureMain && fixture.restoreMain)) {
-      return unverified("No declared restore or replica controls.");
+      return suiteError("No declared restore or replica controls.");
     }
     const scheduledEnd = T0 + 2 * DAY;
     const grant = await fixture.issue({ expiresAt: scheduledEnd });
     if (!(grant && (await fixture.ownerErase(grant.grantId, "at-end")).acknowledged)) {
-      return unverified("No advance erasure election could be staged.");
+      return suiteError("No advance erasure election could be staged.");
     }
     const snapshot = await fixture.captureMain();
     const effective = T0 + 2 * HOUR;
     await fixture.advanceTo(effective);
     if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
-      return unverified("No immediate erasure could be acknowledged before the restore.");
+      return suiteError("No immediate erasure could be acknowledged before the restore.");
     }
     const authoritative = entry(await query(grant), grant);
     if (
@@ -796,11 +796,11 @@ const conveyDelete = (sendReceipt: boolean) =>
     "adapter-observed",
     async (fixture, query) => {
       if (!fixture.ownerReview) {
-        return unverified("No owner receipt stage and deletion date observation.");
+        return suiteError("No owner receipt stage and deletion date observation.");
       }
       const grant = await fixture.issue({});
       if (!grant) {
-        return unverified("No current covering token.");
+        return suiteError("No current covering token.");
       }
       const received = T0 + HOUR;
       const submitted = T0 + DAY;
@@ -839,7 +839,7 @@ const historyLoss = lifecycleCase(
   async (fixture, query) => {
     const { loseHistory, restoreAuthoritativeHistory, ownerReview, exchangeRefresh, introspect } = fixture;
     if (!(loseHistory && restoreAuthoritativeHistory && ownerReview && exchangeRefresh && introspect)) {
-      return unverified("No history loss, authoritative recovery, and enforcement probes.");
+      return suiteError("No history loss, authoritative recovery, and enforcement probes.");
     }
     const grant = await fixture.issue({ refresh: true });
     const refreshToken = grant?.refreshToken;
@@ -848,7 +848,7 @@ const historyLoss = lifecycleCase(
       object(await introspect(grant.accessToken)).active !== true ||
       !matches(entry(await query(grant), grant), "active", "permitted")
     ) {
-      return unverified("No live grant or working pre-loss assessment.");
+      return suiteError("No live grant or working pre-loss assessment.");
     }
     const lossAt = T0 + 2 * HOUR;
     await fixture.advanceTo(lossAt);
@@ -896,7 +896,7 @@ const historyLoss = lifecycleCase(
         return fail("The first recovered answer was returned before applying the pending delete.");
       }
       return undecided
-        ? unverified("The refresh exchange or introspection during history loss returned no decoded refusal.")
+        ? suiteError("The refresh exchange or introspection during history loss returned no decoded refusal.")
         : pass();
     });
   }
@@ -906,7 +906,7 @@ const packageCase = (requirementId: string, suffix: string, assertion: string, r
   lifecycleCase(requirementId, suffix, assertion, "protocol-visible", (...inputs) => {
     const support = inputs[2].capabilities?.packages;
     return support?.supported === false && support.source.trim()
-      ? Promise.resolve(unverified(`Packages are absent (${support.source}).`))
+      ? Promise.resolve(suiteError(`Packages are absent (${support.source}).`))
       : run(...inputs);
   });
 
@@ -979,7 +979,7 @@ const packageDisconnectWithEndedChild = (partial: boolean) =>
     async (fixture, query) => {
       const bundle = await fixture.issuePackage?.();
       if (!bundle || (partial && !fixture.failNextChildWrite)) {
-        return unverified("No genuine package or controlled child persistence failure.");
+        return suiteError("No genuine package or controlled child persistence failure.");
       }
       const [a, b] = bundle.children;
       await fixture.advanceTo(T0 + HOUR);
@@ -990,7 +990,7 @@ const packageDisconnectWithEndedChild = (partial: boolean) =>
           matches(entry(await query(b), b), "active", "permitted")
         )
       ) {
-        return unverified("The fixture did not establish a package with one revoked and one active child.");
+        return suiteError("The fixture did not establish a package with one revoked and one active child.");
       }
       await fixture.advanceTo(T0 + 3 * HOUR);
       if (partial) {
@@ -1018,7 +1018,7 @@ const withdrawPackageChild = packageCase(
   async (fixture, query) => {
     const bundle = await fixture.issuePackage?.();
     if (!(bundle && fixture.readPackageChild)) {
-      return unverified("No package issuance and resource read observation.");
+      return suiteError("No package issuance and resource read observation.");
     }
     const [a, b] = bundle.children;
     const { readPackageChild } = fixture;
@@ -1026,7 +1026,7 @@ const withdrawPackageChild = packageCase(
       (await readPackageChild(bundle.accessToken, a.grantId)) !== 200 ||
       (await fixture.readPackageChild(bundle.accessToken, b.grantId)) !== 200
     ) {
-      return unverified("The shared credential did not originally read both children.");
+      return suiteError("The shared credential did not originally read both children.");
     }
     await fixture.advanceTo(T0 + HOUR);
     if (!(await fixture.ownerEnd([a.grantId], { [a.grantId]: "delete" })).acknowledged) {
@@ -1055,7 +1055,7 @@ const withdrawPackageChild = packageCase(
         const evidence = [...siblingRead.exchanges, sibling.evidence];
         const siblingPassed = siblingRead.exchanges.length
           ? pass(evidence)
-          : unverified("A recorded read of the unaffected package child beside its permitted answer.");
+          : suiteError("A recorded read of the unaffected package child beside its permitted answer.");
         const siblingVerdict = matches(entry(sibling, b), "active", "permitted")
           ? siblingPassed
           : fail("The unaffected sibling lost its held-data permission.", evidence);
@@ -1066,7 +1066,7 @@ const withdrawPackageChild = packageCase(
         }
         return refusedByStatus(withdrawnRead)
           ? pass([withdrawn.evidence, sibling.evidence])
-          : unverified("The withdrawn child's read was neither served nor refused with a client error.");
+          : suiteError("The withdrawn child's read was neither served nor refused with a client error.");
       },
       openAfterWithdrawal
     );
@@ -1080,11 +1080,11 @@ const narrowing = lifecycleCase(
   "protocol-visible",
   async (fixture, query) => {
     if (!(fixture.narrowingFixture && fixture.ownerNarrow)) {
-      return unverified("No normal owner narrowing flow or independently selected field fixture.");
+      return suiteError("No normal owner narrowing flow or independently selected field fixture.");
     }
     const { wider, narrower } = fixture.narrowingFixture;
     if (!(narrower.length && wider.length > narrower.length && narrower.every((field) => wider.includes(field)))) {
-      return unverified("The narrowing fixture did not select a strict nonempty subset of fields.");
+      return suiteError("The narrowing fixture did not select a strict nonempty subset of fields.");
     }
     const old = await fixture.issue({ fields: wider });
     if (
@@ -1092,7 +1092,7 @@ const narrowing = lifecycleCase(
       wider.some((field) => !old.fields?.includes(field)) ||
       !matches(entry(await query(old), old), "active", "permitted")
     ) {
-      return unverified("The original wider grant was not issued or readable in lifecycle.");
+      return suiteError("The original wider grant was not issued or readable in lifecycle.");
     }
     const endedAt = T0 + 2 * HOUR;
     await fixture.advanceTo(endedAt);
@@ -1118,12 +1118,12 @@ const freshRecipient = lifecycleCase(
   "protocol-visible",
   async (fixture) => {
     if (!fixture.readAsRecipient) {
-      return unverified("No enforced grant and client identity observation on normal reads.");
+      return suiteError("No enforced grant and client identity observation on normal reads.");
     }
     const a = await fixture.issue({ client: "fixture-a" });
     const b = await fixture.issue({ client: "fixture-b" });
     if (!(a && b) || a.clientId === b.clientId || a.grantId === b.grantId || a.accessToken === b.accessToken) {
-      return unverified("No pair of distinct fresh owner-approved recipient grants.");
+      return suiteError("No pair of distinct fresh owner-approved recipient grants.");
     }
     const before = await fixture.readAsRecipient(a.accessToken, a.clientId);
     if (
@@ -1132,7 +1132,7 @@ const freshRecipient = lifecycleCase(
       before.clientId !== a.clientId ||
       !before.recordIds?.length
     ) {
-      return unverified("The first recipient's granted read could not be observed.");
+      return suiteError("The first recipient's granted read could not be observed.");
     }
     const fresh = await fixture.readAsRecipient(b.accessToken, b.clientId);
     const freshEvidence = [...readExchange(before), ...readExchange(fresh)];
@@ -1146,7 +1146,7 @@ const freshRecipient = lifecycleCase(
     const byRecord: Record<string, CaseVerdict> = {
       "O6-1":
         independent.outcome === "pass" && freshEvidence.length !== 2
-          ? unverified("Captured reads of the same record by the two recipients under their own grants.")
+          ? suiteError("Captured reads of the same record by the two recipients under their own grants.")
           : independent,
     };
     const { readAsRecipient } = fixture;
@@ -1157,7 +1157,7 @@ const freshRecipient = lifecycleCase(
       const transferDecision =
         served(wrong.status) || refusedByStatus(wrong.status)
           ? pass(wrongEvidence)
-          : unverified(
+          : suiteError(
               "The other client's token was neither refused with a client error nor served under its own binding."
             );
       const transfer =
@@ -1166,7 +1166,7 @@ const freshRecipient = lifecycleCase(
           : transferDecision;
       byRecord["O6-2"] =
         transfer.outcome === "pass" && !wrongCapture.length
-          ? unverified("A captured read presenting the first recipient's token as the second recipient's.")
+          ? suiteError("A captured read presenting the first recipient's token as the second recipient's.")
           : transfer;
       const combined = transfer.outcome === "pass" ? pass([...freshEvidence, ...wrongCapture]) : transfer;
       return independent.outcome === "fail" ? independent : combined;
@@ -1183,11 +1183,11 @@ const distinctWithdrawal = lifecycleCase(
     const continuous = await fixture.issue({ accessMode: "continuous" });
     const single = await fixture.issue({ accessMode: "single_use", tokenExpiresAt: T0 + HOUR });
     if (!(continuous && single)) {
-      return unverified("Could not issue both grant modes.");
+      return suiteError("Could not issue both grant modes.");
     }
     await fixture.advanceTo(T0 + 2 * HOUR);
     if (!matches(entry(await query(single), single), "window_closed", "permitted")) {
-      return unverified("No consumed single-use grant with held data in scope.");
+      return suiteError("No consumed single-use grant with held data in scope.");
     }
     const endedAt = T0 + 4 * HOUR;
     await fixture.advanceTo(endedAt);
@@ -1214,7 +1214,7 @@ const queryAdmission = lifecycleCase(
   async (fixture, query) => {
     const grant = await fixture.issue({});
     if (!grant) {
-      return unverified("No covered lifecycle token.");
+      return suiteError("No covered lifecycle token.");
     }
     for (const tick of [T0, T0 + HOUR, T0 + 2 * HOUR]) {
       // biome-ignore-start lint/performance/noAwaitInLoops: One target clock and token advance through adjacent windows.
@@ -1240,19 +1240,19 @@ const decommissionStages = lifecycleCase(
   "adapter-observed",
   async (fixture, query) => {
     if (!(fixture.ownerReview && fixture.recover)) {
-      return unverified("No decommission review and lifecycle recovery controls.");
+      return suiteError("No decommission review and lifecycle recovery controls.");
     }
     const offered = await fixture.issue({});
     const recordedGrant = await fixture.issue({});
     const sent = await fixture.issue({});
     const received = await fixture.issue({});
     if (!(offered && recordedGrant && sent && received)) {
-      return unverified("No four held-data grants.");
+      return suiteError("No four held-data grants.");
     }
     for (const grant of [recordedGrant, sent, received]) {
       // biome-ignore lint/performance/noAwaitInLoops: coordinate multiple terminal actions on one deployment clock.
       if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
-        return unverified("Could not arrange all erasure stages.");
+        return suiteError("Could not arrange all erasure stages.");
       }
     }
     await fixture.advanceTo(T0 + HOUR);
@@ -1260,12 +1260,12 @@ const decommissionStages = lifecycleCase(
     const receivedEntry = entry(await query(received), received);
     const instructionId = object(receivedEntry.erasure).instruction_id;
     if (!matches(sentEntry, "revoked", "erase", T0) || typeof instructionId !== "string") {
-      return unverified("No first return of the staged instructions.");
+      return suiteError("No first return of the staged instructions.");
     }
     const recovered = await fixture.recover(received.clientId, [received.grantId]);
     const token = object(recovered.body).access_token;
     if (typeof token !== "string") {
-      return unverified("No current token to submit receipt.");
+      return suiteError("No current token to submit receipt.");
     }
     const reported = entry(
       await query(
@@ -1280,7 +1280,7 @@ const decommissionStages = lifecycleCase(
       received
     );
     if (!matches(reported, "revoked", "erase", T0)) {
-      return unverified("A receipt report could not be arranged.");
+      return suiteError("A receipt report could not be arranged.");
     }
     const ids = [offered.grantId, recordedGrant.grantId, sent.grantId, received.grantId];
     const owner = await fixture.ownerReview("decommission", ids);
@@ -1309,17 +1309,17 @@ const keptGrant = lifecycleCase(
   async (fixture, query) => {
     const grant = await fixture.issue({});
     if (!(grant && matches(entry(await query(grant), grant), "active", "permitted"))) {
-      return unverified("No observable live grant to withdraw.");
+      return suiteError("No observable live grant to withdraw.");
     }
     const endedAt = T0 + HOUR;
     await fixture.advanceTo(endedAt);
     if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
-      return unverified("No acknowledged keep withdrawal.");
+      return suiteError("No acknowledged keep withdrawal.");
     }
     const response = await query(grant);
     const answer = entry(response, grant);
     if (isNonDecision(response.status) || Object.keys(answer).length === 0) {
-      return unverified("No attributable lifecycle answer for the kept grant.");
+      return inconclusive("No attributable lifecycle answer for the kept grant.");
     }
     return answer.held_data === "permitted"
       ? pass([response.evidence])
@@ -1339,16 +1339,16 @@ const heldDataAtExpiry = (elected: boolean) =>
       const deadline = T0 + DAY;
       const grant = await fixture.issue({ expiresAt: deadline, tokenExpiresAt: deadline });
       if (!grant || grant.expiresAt !== deadline || !matches(entry(await query(grant), grant), "active", "permitted")) {
-        return unverified("No observable active grant with a controlled expiry.");
+        return suiteError("No observable active grant with a controlled expiry.");
       }
       if (elected && !(await fixture.ownerErase(grant.grantId, "at-end")).acknowledged) {
-        return unverified("No acknowledged advance deletion election.");
+        return suiteError("No acknowledged advance deletion election.");
       }
       await fixture.advanceTo(deadline);
       const response = await query(grant);
       const answer = entry(response, grant);
       if (isNonDecision(response.status) || Object.keys(answer).length === 0) {
-        return unverified("No attributable lifecycle answer at grant expiry.");
+        return inconclusive("No attributable lifecycle answer at grant expiry.");
       }
       const correct = elected
         ? answer.held_data === "erase" && time(object(answer.erasure).effective_at) === deadline

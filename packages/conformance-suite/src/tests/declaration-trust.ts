@@ -30,8 +30,9 @@
 import type { DeclarationOutcome, SourceDeclarationSubmission, TargetAdapter } from "../harness/adapter.ts";
 import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { hasDecision } from "./declaration-admission.ts";
 
 const NOT_A_DECISION =
@@ -103,11 +104,11 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return unverified("No seeded stream to build a declaration from.");
+        return notRun(reason.fixture("seeded-streams", "No seeded stream to build a declaration from."));
       }
       const resourceId = adapter.providerNativeResourceId;
       if (!resourceId) {
-        return unverified(
+        return suiteError(
           "The adapter did not establish the accepted resource identifier for a provider-native positive control."
         );
       }
@@ -117,7 +118,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         source: { kind: "provider_native", id: resourceId },
       });
       if ("reason" in control) {
-        return unverified(control.reason);
+        return suiteError(control.reason);
       }
 
       // Derived from the accepted identifier itself: a fixed URI could be the
@@ -125,7 +126,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       // would rightly accept.
       const mismatched = mismatchedResourceId(resourceId);
       if (mismatched === resourceId) {
-        return unverified("Could not derive a source.id that differs from the accepted resource identifier.");
+        return suiteError("Could not derive a source.id that differs from the accepted resource identifier.");
       }
       const outcome = await adapter.submitDeclaration?.({
         ...base,
@@ -133,11 +134,11 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         source: { kind: "provider_native", id: mismatched },
       });
       if (!outcome) {
-        return unverified(NO_HOOK);
+        return notRun(reason.control("hook", NO_HOOK));
       }
       const evidence = outcomeEvidence(control.outcome, outcome);
       if (!hasDecision(outcome)) {
-        return unverified(NOT_A_DECISION);
+        return suiteError(NOT_A_DECISION);
       }
       if (outcome.accepted) {
         return fail(
@@ -161,11 +162,14 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return unverified("No seeded stream to build a declaration from.");
+        return notRun(reason.fixture("seeded-streams", "No seeded stream to build a declaration from."));
       }
       if (seeded.fields.length < 2) {
-        return unverified(
-          `Stream '${seeded.name}' declares fewer than two fields, so a second document that differs in content cannot be built from it.`
+        return notRun(
+          reason.fixture(
+            "seeded-streams",
+            `Stream '${seeded.name}' declares fewer than two fields, so a second document that differs in content cannot be built from it.`
+          )
         );
       }
 
@@ -173,7 +177,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       const first = baselineDeclaration(seeded.name, seeded.fields, version);
       const control = await acceptedControl(adapter, first);
       if ("reason" in control) {
-        return unverified(control.reason);
+        return suiteError(control.reason);
       }
 
       // The SAME key, different content: one field dropped. Core assigns
@@ -185,12 +189,12 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         streams: [{ name: seeded.name, fields: [...narrowed] }],
       });
       if (!second) {
-        return unverified(NO_HOOK);
+        return notRun(reason.control("hook", NO_HOOK));
       }
       const evidence = outcomeEvidence(control.outcome, second);
 
       if (!hasDecision(second)) {
-        return unverified(NOT_A_DECISION);
+        return suiteError(NOT_A_DECISION);
       }
       if (second.accepted) {
         return fail(
@@ -203,7 +207,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       // clobbered what it held, which loses the content the owner consented
       // against just as surely as accepting would have.
       if (second.retainedContent === undefined) {
-        return unverified(
+        return suiteError(
           "The refusal was correct, but this target does not report what it retains for the key, so the second half of the clause — that the previously accepted content survives — is unobserved. The suite will not assume retention from a refusal."
         );
       }
@@ -244,7 +248,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return unverified("The adapter seeded no streams, so no preset can name one.");
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams, so no preset can name one."));
       }
       const version = `preset-${Date.now()}`;
       const base = baselineDeclaration(seeded.name, seeded.fields, version);
@@ -257,7 +261,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         selectionPresets: [{ name: "conformance_ok", streams: [seeded.name] }],
       });
       if ("reason" in control) {
-        return unverified(control.reason);
+        return suiteError(control.reason);
       }
 
       const duplicate = await adapter.submitDeclaration?.({
@@ -266,11 +270,11 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         selectionPresets: [{ name: "conformance_dup", streams: [seeded.name, seeded.name] }],
       });
       if (!duplicate) {
-        return unverified(NO_HOOK);
+        return notRun(reason.control("hook", NO_HOOK));
       }
       const evidence = outcomeEvidence(control.outcome, duplicate);
       if (!hasDecision(duplicate)) {
-        return unverified(NOT_A_DECISION);
+        return suiteError(NOT_A_DECISION);
       }
       if (duplicate.accepted) {
         return fail(

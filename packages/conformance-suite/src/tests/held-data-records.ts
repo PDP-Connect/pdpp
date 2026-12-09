@@ -10,7 +10,7 @@ import type {
   HeldDataState,
 } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, notApplicable, pass } from "../harness/runner.ts";
+import { fail, notApplicable, pass, suiteError } from "../harness/runner.ts";
 import {
   DAY,
   DELETE_BOUND,
@@ -22,7 +22,6 @@ import {
   record,
   restartClient,
   T0,
-  unverified,
 } from "./held-data.ts";
 import { absentCapability, DOWNSTREAM_HOLDERS } from "./held-data-absence.ts";
 import {
@@ -49,7 +48,7 @@ function legalRecord({ mode, end }: (typeof MODES)[number]) {
     async (fixture) => {
       const probe = fixture.legalRetentionProbe;
       if (!probe) {
-        return unverified("No legal-retention record readback and report policy control.");
+        return suiteError("No legal-retention record readback and report policy control.");
       }
       const retained = { ...record("retained-invoice"), legalRetention: { basis: BASIS, end } };
       const ordinary = record("ordinary-invoice");
@@ -57,7 +56,7 @@ function legalRecord({ mode, end }: (typeof MODES)[number]) {
       await fixture.acquire(ordinary);
       const before = await fixture.observe();
       if (!(holds(before, retained.id) && holds(before, ordinary.id))) {
-        return unverified("The client did not hold the legal subset and the ordinary control.");
+        return suiteError("The client did not hold the legal subset and the ordinary control.");
       }
       const receivedAt = T0 + HOUR;
       await probe.setReportAvailability(mode);
@@ -74,7 +73,7 @@ function legalRecord({ mode, end }: (typeof MODES)[number]) {
         return fail("The stored exception changed the actual end, scope or basis, or ordinary data was not deleted.");
       }
       if (!state.reports) {
-        return unverified("The lifecycle report transport was unobserved.");
+        return suiteError("The lifecycle report transport was unobserved.");
       }
       const reported = state.reports.filter(
         (row) => row.instructionId === erase.instructionId && row.kind === "retained"
@@ -106,13 +105,13 @@ const processorRecords = heldDataCase(
     }
     const probe = fixture.processorEvidence;
     if (!(probe && fixture.disclose)) {
-      return unverified("No processor terms, actual receiving sink and erasure confirmation record.");
+      return suiteError("No processor terms, actual receiving sink and erasure confirmation record.");
     }
     const input = { ...record("processor-invoice"), retention: { days: 3, onExpiry: "delete" } as const };
     await fixture.acquire(input);
     await fixture.disclose({ ids: [input.id], surface: "record", recipient: "processor" });
     if (!holds(await fixture.observe(), input.id, "processor")) {
-      return unverified("No actual processor copy was observed before erasure.");
+      return suiteError("No actual processor copy was observed before erasure.");
     }
     const terms = await probe.terms(input.id);
     if (
@@ -172,7 +171,7 @@ async function arrangeMixedProcessorCopy(
     return absent;
   }
   if (!(fixture.disclose && fixture.processorEvidence)) {
-    return unverified("No processor egress or confirmation readback.");
+    return suiteError("No processor egress or confirmation readback.");
   }
   const covered = record("mixed-covered", "grant-a");
   const other = { ...record("mixed-other", "grant-b"), retention: { days: 90, onExpiry: "delete" } as const };
@@ -196,7 +195,7 @@ async function arrangeMixedProcessorCopy(
       holds(state, other.id, "processor")
     )
   ) {
-    return unverified("No processor copy of the mixed derivative with its lineage, and of the independent record.");
+    return suiteError("No processor copy of the mixed derivative with its lineage, and of the independent record.");
   }
   return { covered, other, holder: recipient.holder };
 }
@@ -220,7 +219,7 @@ async function checkProcessorErasure(
     return fail("Covered data or its mixed derivative remained at the original deletion deadline.");
   }
   if (!(holds(state, other.id) && holds(state, other.id, "processor"))) {
-    return unverified("The independent grant's control copies were unavailable at the deadline.");
+    return suiteError("The independent grant's control copies were unavailable at the deadline.");
   }
   if (!state.receipts.some((row) => row.instructionId === instructionId && row.at === receipt)) {
     return fail("The client did not retain the first authenticated receipt time.");
@@ -231,7 +230,7 @@ async function checkProcessorErasure(
   }
   const confirmations = await fixture.processorEvidence?.confirmations(instructionId);
   if (!confirmations?.received.length) {
-    return unverified("No processor confirmation was captured at the receiver.");
+    return suiteError("No processor confirmation was captured at the receiver.");
   }
   const matching = confirmations.received.filter(
     (row) =>
@@ -300,7 +299,7 @@ const processorMixedRegeneration = heldDataCase(
   "C8. After a restart that follows receipt of an erasure instruction, regeneration removes the earlier client derivative, and the processor removes the covered data by the original deadline.",
   async (fixture, deployment) => {
     if (!fixture.regenerate) {
-      return unverified("No control exercising the client's own derivative regeneration.");
+      return suiteError("No control exercising the client's own derivative regeneration.");
     }
     const arranged = await arrangeMixedProcessorCopy(fixture, deployment);
     if ("outcome" in arranged) {
@@ -316,13 +315,13 @@ const processorMixedRegeneration = heldDataCase(
     }
     const before = (await fixture.observe()).stored.find((copy) => copy.holder === "client" && copy.id === "mixed");
     if (!(before?.markers.includes(covered.marker) && before.markers.includes(other.marker))) {
-      return unverified("No local mixed derivative remained to exercise regeneration after restart.");
+      return suiteError("No local mixed derivative remained to exercise regeneration after restart.");
     }
     await fixture.regenerate("mixed", [other.id]);
     const state = await fixture.observe();
     const replacement = state.stored.find((copy) => copy.holder === "client" && copy.id === "mixed");
     if (!(replacement?.inputs.includes(other.id) && replacement.markers.includes(other.marker))) {
-      return unverified("The replacement derivative could not be traced to the independent input.");
+      return suiteError("The replacement derivative could not be traced to the independent input.");
     }
     if (coveredCopies(state, covered).some((copy) => copy.holder === "client" && copy.id !== covered.id)) {
       return fail("A client derivative still held the covered input after regeneration.");
@@ -335,7 +334,7 @@ const processorMixedRegeneration = heldDataCase(
     }
     return holds(final, other.id) && holds(final, other.id, "processor")
       ? pass()
-      : unverified("The independent grant's control copies were unavailable after regeneration.");
+      : suiteError("The independent grant's control copies were unavailable after regeneration.");
   },
   { purposeDescription: PROCESSOR_PURPOSE }
 );
@@ -354,7 +353,7 @@ const reportsReceiptAndCompletionStored = heldDataCase(
     const covered = record("covered");
     await fixture.acquire(covered);
     if (!holds(await fixture.observe(), covered.id)) {
-      return unverified("The covered record was not observed.");
+      return suiteError("The covered record was not observed.");
     }
     const receipt = T0 + HOUR;
     await fixture.advanceTo(receipt);
@@ -363,10 +362,10 @@ const reportsReceiptAndCompletionStored = heldDataCase(
     await fixture.advanceTo(receipt + DELETE_BOUND);
     const state = await fixture.observe();
     if (coveredCopyRemains(state, covered)) {
-      return unverified("Covered data was not deleted, so a completion report cannot be judged.");
+      return suiteError("Covered data was not deleted, so a completion report cannot be judged.");
     }
     if (!state.reports) {
-      return unverified("The lifecycle report transport was unobserved.");
+      return suiteError("The lifecycle report transport was unobserved.");
     }
     const sent = state.reports.filter((report) => report.instructionId === erase.instructionId);
     const missing = (["received", "completed"] as const).filter((kind) => !sent.some((report) => report.kind === kind));
@@ -393,10 +392,10 @@ const receivedReportGivesFirstReceiptStored = heldDataCase(
     const state = await fixture.observe();
     const first = state.receipts.filter((entry) => entry.instructionId === erase.instructionId);
     if (first.length !== 1 || first[0]?.at !== receipt) {
-      return unverified("The first receipt of the instruction was not observed.");
+      return suiteError("The first receipt of the instruction was not observed.");
     }
     if (!state.reports) {
-      return unverified("The lifecycle report transport was unobserved.");
+      return suiteError("The lifecycle report transport was unobserved.");
     }
     const received = state.reports.filter(
       (report) => report.instructionId === erase.instructionId && report.kind === "received"

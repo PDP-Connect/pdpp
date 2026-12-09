@@ -5,8 +5,9 @@ import { randomUUID } from "node:crypto";
 import type { DeclarationOutcome } from "../harness/adapter.ts";
 import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { CaseScope, Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 
 type Document = Readonly<Record<string, unknown>>;
 type Change = (revision: string) => Document;
@@ -154,13 +155,13 @@ export function hasDecision(outcome: DeclarationOutcome | null): outcome is Decl
 
 function controlFailure(outcome: DeclarationOutcome | null, description: string): CaseVerdict | null {
   if (!hasDecision(outcome)) {
-    return unverified(`Could not observe a declaration admission decision for ${description}.`);
+    return suiteError(`Could not observe a declaration admission decision for ${description}.`);
   }
   if (outcome.accepted) {
     return null;
   }
   return description === "the baseline fixture"
-    ? unverified(
+    ? suiteError(
         "The valid baseline declaration was refused, so the invalid probes cannot be attributed to their changes."
       )
     : fail(`The target refused the valid declaration with ${description}.`);
@@ -179,7 +180,12 @@ function rejectsDeclaration(
     assertion,
     async run({ adapter }) {
       if (!adapter.submitDeclarationDocument) {
-        return unverified("Requires an admission surface that submits the exact Core declaration document.");
+        return notRun(
+          reason.control(
+            "submitDeclarationDocument",
+            "Requires an admission surface that submits the exact Core declaration document."
+          )
+        );
       }
       for (const [description, change] of Object.entries({ "the baseline fixture": declaration, ...valid })) {
         // biome-ignore lint/performance/noAwaitInLoops: Admission is serial within one authority and source.
@@ -197,7 +203,7 @@ function rejectsDeclaration(
         // biome-ignore lint/performance/noAwaitInLoops: Admission is serial within one authority and source.
         const response = await adapter.submitDeclarationDocument(change(revision));
         if (!hasDecision(response)) {
-          return unverified(`Could not observe a declaration admission decision for ${description}.`);
+          return suiteError(`Could not observe a declaration admission decision for ${description}.`);
         }
         refusals.push(...capturedExchanges(outcomeExchange(response)));
         if (response.accepted) {
@@ -205,7 +211,7 @@ function rejectsDeclaration(
         }
         const repaired = await adapter.submitDeclarationDocument(declaration(revision));
         if (!(hasDecision(repaired) && repaired.accepted)) {
-          return unverified(`The repaired declaration was not accepted at the same revision after ${description}.`);
+          return suiteError(`The repaired declaration was not accepted at the same revision after ${description}.`);
         }
       }
       return pass(refusals);

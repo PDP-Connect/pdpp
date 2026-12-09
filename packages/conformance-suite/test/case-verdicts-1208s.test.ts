@@ -24,11 +24,18 @@ import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import type { PdppResponse } from "../src/harness/http.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { MissingFamilyInput, makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
+import {
+  legacyOutcomeName,
+  MissingFamilyInput,
+  makeContext,
+  runCase,
+  runFamilyAssertions,
+} from "../src/harness/runner.ts";
 import type { SelectionFixture } from "../src/harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
+import { legacyUndecided } from "../src/report/interim-legacy.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import type { AssertionResult } from "../src/report/result.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
@@ -206,8 +213,9 @@ test("a legacy minimum case is Not verified when its valid control does not reac
   const verdict = await legacyCase(MINIMA).run({
     adapter: { selectionFixture: () => Promise.resolve(refusedVariants) },
   } as never);
-  assert.equal(verdict.outcome, "not-verified", JSON.stringify(verdict));
-  assert.equal("cause" in verdict && verdict.cause, "target");
+  assert.equal(legacyOutcomeName(verdict.outcome), "not-verified", JSON.stringify(verdict));
+  // The call site still reads as an untyped stop (suite-error), so its cause is the suite until the site is typed by hand.
+  assert.equal("reason" in verdict && legacyUndecided(verdict.reason).cause, "suite");
   // A request the target accepted is not a review: the fixture must show the transaction's review (Core 1218).
   const enteredVariants = legacyFixture(() => ({
     outcome: { status: 201, body: JSON.stringify({ request_uri: "urn:fixture" }) },
@@ -216,7 +224,7 @@ test("a legacy minimum case is Not verified when its valid control does not reac
   const entered = await legacyCase(MINIMA).run({
     adapter: { selectionFixture: () => Promise.resolve(enteredVariants) },
   } as never);
-  assert.equal(entered.outcome, "not-verified", JSON.stringify(entered));
+  assert.equal(legacyOutcomeName(entered.outcome), "not-verified", JSON.stringify(entered));
   // Core 1218 lets an AS check a request after the owner signs in: reaching review is not a violation, and a review whose
   // approval answered nothing leaves the final answer unobserved.
   const reviewedVariants = legacyFixture(() => ({
@@ -226,8 +234,8 @@ test("a legacy minimum case is Not verified when its valid control does not reac
   const unfinished = await legacyCase(MINIMA).run({
     adapter: { selectionFixture: () => Promise.resolve(reviewedVariants) },
   } as never);
-  assert.equal(unfinished.outcome, "not-verified", JSON.stringify(unfinished));
-  assert.equal("cause" in unfinished && unfinished.cause, "target");
+  assert.equal(legacyOutcomeName(unfinished.outcome), "not-verified", JSON.stringify(unfinished));
+  assert.equal("reason" in unfinished && legacyUndecided(unfinished.reason).cause, "suite");
   // A grant the owner's approval issued for an invalid request is the acceptance that fails.
   const issuingVariants = legacyFixture(() => ({
     outcome: { status: 201, body: JSON.stringify({ request_uri: "urn:fixture" }) },

@@ -19,8 +19,9 @@ import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, arrange as prerequisite, unverified } from "../harness/runner.ts";
+import { fail, notRun, pass, arrange as prerequisite, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { freshnessVerdictMembers } from "./freshness-verdict.ts";
 import { object } from "./record-wire.ts";
 
@@ -56,14 +57,14 @@ type Run = Parameters<ConformanceCase["run"]>[0];
 
 async function arrange(adapter: TargetAdapter): Promise<MultiInstanceFixture | CaseVerdict> {
   if (!adapter.issueMultiInstanceGrant) {
-    return unverified(NO_HOOK_SKIP);
+    return notRun(reason.control("issueMultiInstanceGrant", NO_HOOK_SKIP));
   }
   const fixture = await adapter.issueMultiInstanceGrant();
   if (!fixture) {
-    return unverified("The target could not issue a grant listing two instance handles for one stream.");
+    return suiteError("The target could not issue a grant listing two instance handles for one stream.");
   }
   if (fixture.instanceIds.length < 2 || fixture.records.length <= 100) {
-    return unverified(
+    return suiteError(
       "The adapter's multi-instance fixture lists fewer than two instances or no more than 100 records, which cannot show a limit, order or cursor defect."
     );
   }
@@ -223,18 +224,21 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const query = adapter.ownerReadParams ?? {};
       if ("instance_id" in query) {
-        return unverified("The adapter's owner read parameters already select an instance.");
+        return suiteError("The adapter's owner read parameters already select an instance.");
       }
       const fixture = await adapter.singleInstanceOwnerReadFixture?.();
       if (!fixture) {
-        return unverified(
-          "Requires a singleInstanceOwnerReadFixture with a known record in exactly one in-scope instance."
+        return notRun(
+          reason.control(
+            "seed",
+            "Requires a singleInstanceOwnerReadFixture with a known record in exactly one in-scope instance."
+          )
         );
       }
       const { stream, id, instanceId, token } = fixture;
       const expectedFields = Object.entries(fixture.expectedData ?? {});
       if (!expectedFields.some(([field, value]) => field !== "id" && value !== undefined)) {
-        return unverified("The owner fixture does not provide a distinctive independently seeded data value.");
+        return suiteError("The owner fixture does not provide a distinctive independently seeded data value.");
       }
       const endpoint = path(`/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`);
       const explicit = await requestCore(adapter.baseUrl, endpoint, {
@@ -266,18 +270,23 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const fixture = await adapter.singleInstanceClientReadFixture?.();
       if (!fixture) {
-        return unverified("Requires a singleInstanceClientReadFixture with a seeded record and its client grant.");
+        return notRun(
+          reason.control(
+            "seed",
+            "Requires a singleInstanceClientReadFixture with a seeded record and its client grant."
+          )
+        );
       }
       const { grant, stream, id, instanceId } = fixture;
       if (!(grant.accessToken && stream && id)) {
-        return unverified("The client detail fixture does not provide a credential, stream, and seeded record key.");
+        return suiteError("The client detail fixture does not provide a credential, stream, and seeded record key.");
       }
       if (!hasFrozenSingleInstance(grant, stream, instanceId)) {
-        return unverified("The frozen client grant does not establish exactly one handle matching the seeded record.");
+        return suiteError("The frozen client grant does not establish exactly one handle matching the seeded record.");
       }
       const expectedFields = grantedSeededFields(grant, stream, fixture.expectedData);
       if (!expectedFields) {
-        return unverified(
+        return suiteError(
           "The client fixture does not provide distinctive independently seeded data authorized by the frozen grant."
         );
       }
@@ -285,7 +294,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       const token = grant.accessToken;
       const control = await requestCore(adapter.baseUrl, endpoint, { token, query: { instance_id: instanceId } });
       if (!readsSeededRecord(control, fixture, expectedFields)) {
-        return unverified(
+        return suiteError(
           "The explicit covered selector did not return the client fixture record with its seeded data.",
           [control.evidence]
         );
@@ -310,25 +319,25 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const fixture = await adapter.singleInstanceClientReadFixture?.();
       if (!fixture) {
-        return unverified("Requires a singleInstanceClientReadFixture with a client grant for one stream.");
+        return suiteError("Requires a singleInstanceClientReadFixture with a client grant for one stream.");
       }
       const { grant, stream, instanceId } = fixture;
       if (!(grant.accessToken && stream)) {
-        return unverified("The client fixture does not provide a credential and stream.");
+        return suiteError("The client fixture does not provide a credential and stream.");
       }
       const list = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream)}/records`), {
         token: grant.accessToken,
       });
       const evidence = [list.evidence];
       if (list.status !== 200) {
-        return unverified(
+        return suiteError(
           "The client record list did not return 200, so its freshness entries cannot be inspected.",
           evidence
         );
       }
       const freshness = (list.json as { freshness?: unknown } | undefined)?.freshness;
       if (freshness === undefined) {
-        return unverified(
+        return suiteError(
           "The record list attaches no freshness. Core makes freshness optional, so there is no entry to inspect.",
           evidence
         );
@@ -350,7 +359,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       return freshness.length > 0 &&
         freshness.some((entry) => (entry as { instance_id?: unknown }).instance_id === instanceId)
         ? pass(evidence)
-        : unverified(
+        : suiteError(
             "The freshness array does not list the granted instance, so its entries cannot be judged.",
             evidence
           );
@@ -364,18 +373,23 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const fixture = await adapter.singleInstanceClientReadFixture?.();
       if (!fixture) {
-        return unverified("Requires a singleInstanceClientReadFixture with a seeded record and its client grant.");
+        return notRun(
+          reason.control(
+            "seed",
+            "Requires a singleInstanceClientReadFixture with a seeded record and its client grant."
+          )
+        );
       }
       const { grant, stream, id, instanceId } = fixture;
       if (!(grant.accessToken && stream && id)) {
-        return unverified("The client detail fixture does not provide a credential, stream, and seeded record key.");
+        return suiteError("The client detail fixture does not provide a credential, stream, and seeded record key.");
       }
       if (!hasFrozenSingleInstance(grant, stream, instanceId)) {
-        return unverified("The frozen client grant does not establish exactly one handle matching the seeded record.");
+        return suiteError("The frozen client grant does not establish exactly one handle matching the seeded record.");
       }
       const expectedFields = grantedSeededFields(grant, stream, fixture.expectedData);
       if (!expectedFields) {
-        return unverified(
+        return suiteError(
           "The client fixture does not provide distinctive independently seeded data authorized by the frozen grant."
         );
       }
@@ -410,14 +424,19 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const fixture = await adapter.issueMultiInstanceGrant?.();
       if (!fixture || new Set(fixture.instanceIds).size < 2) {
-        return unverified("Requires a grant with at least two instance handles for one disposable stream.");
+        return notRun(
+          reason.input(
+            "capability:multi-instance",
+            "Requires a grant with at least two instance handles for one disposable stream."
+          )
+        );
       }
       const unique = fixture.records.find(
         (candidate) => fixture.records.filter((entry) => entry.id === candidate.id).length === 1
       );
       const other = fixture.instanceIds.find((id) => id !== unique?.instanceId);
       if (!(unique && other)) {
-        return unverified("Requires a fixture key present on exactly one of the granted instances.");
+        return suiteError("Requires a fixture key present on exactly one of the granted instances.");
       }
       const token = fixture.grant.accessToken;
       const endpoint = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
@@ -468,8 +487,11 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         new Set(fixture.instanceIds).size < 2 ||
         "instance_id" in (adapter.ownerReadParams ?? {})
       ) {
-        return unverified(
-          "Requires an owner token whose scope is not narrowed to one instance and a disposable stream holding records in at least two instances."
+        return notRun(
+          reason.input(
+            "capability:multi-instance",
+            "Requires an owner token whose scope is not narrowed to one instance and a disposable stream holding records in at least two instances."
+          )
         );
       }
       const unique = fixture.records.find(
@@ -478,7 +500,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       const second = fixture.records.find((entry) => entry.instanceId !== unique?.instanceId);
       const wrong = fixture.instanceIds.find((id) => id !== unique?.instanceId);
       if (!(unique && second && wrong)) {
-        return unverified("Requires a fixture key present in exactly one of two instances covered by the owner scope.");
+        return suiteError("Requires a fixture key present in exactly one of two instances covered by the owner scope.");
       }
       const endpoint = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
       const route = (id: string) => `${endpoint}/${encodeURIComponent(id)}`;
@@ -503,7 +525,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
           readsRecord(controls[1] as (typeof controls)[number], second)
         )
       ) {
-        return unverified(
+        return suiteError(
           "The owner scope did not read the fixture records from two instances when each was selected."
         );
       }
@@ -533,12 +555,12 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       // namespace is disposable and isolated. The read variants above still judge
       // a target that is not so vouched for.
       if (adapter.multiInstanceOwnerNamespaceDisposable !== true) {
-        return unverified(OWNER_DELETE_NOT_DISPOSABLE_SKIP);
+        return suiteError(OWNER_DELETE_NOT_DISPOSABLE_SKIP);
       }
       const bareDelete = await send("DELETE", unique.id);
       evidence.push(bareDelete.evidence);
       if ([405, 501].includes(bareDelete.status)) {
-        return unverified(
+        return suiteError(
           `DELETE returned ${bareDelete.status} without instance_id, leaving selector handling unobserved.`
         );
       }
@@ -609,7 +631,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
           );
         }
         if (result.stoppedAt) {
-          return unverified(NO_NEXT_CURSOR_SKIP);
+          return suiteError(NO_NEXT_CURSOR_SKIP);
         }
         if (found.missing.length > 0 || !found.complete) {
           return fail(
@@ -636,7 +658,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         fixture.sortField === undefined ||
         (fixture.sortField !== null && fixture.sortField !== fixture.cursorField)
       ) {
-        return unverified(
+        return suiteError(
           "The fixture did not establish whether the granted sort field matches the seeded temporal field."
         );
       }
@@ -656,7 +678,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         (_id, index) => seen[index] !== expected[index]
       );
       if (firstWrong < 0 && result.stoppedAt) {
-        return unverified(NO_NEXT_CURSOR_SKIP);
+        return suiteError(NO_NEXT_CURSOR_SKIP);
       }
       if (firstWrong >= 0 || seen.length !== expected.length) {
         return fail(
@@ -682,11 +704,13 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         { instance: 1, id: "z", event_at: "2026-01-02T00:00:00.0001Z" },
       ]);
       if (fixture?.sortField !== "event_at") {
-        return unverified("Requires exactInstantListFixture with the event_at sort field frozen in the grant.");
+        return notRun(
+          reason.control("seed", "Requires exactInstantListFixture with the event_at sort field frozen in the grant.")
+        );
       }
       const [first, second] = fixture.instanceIds;
       if (!(first && second) || compareCodePoints(first, second) >= 0) {
-        return unverified("Requires two fixture handles in Unicode code-point order.");
+        return suiteError("Requires two fixture handles in Unicode code-point order.");
       }
       const result = await walk(run, fixture, { limit: "4", order: "asc" });
       if (result.stoppedAt?.reason === "status") {
@@ -710,7 +734,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
           result.evidence
         );
       }
-      return result.stoppedAt ? unverified(NO_NEXT_CURSOR_SKIP) : pass(result.evidence);
+      return result.stoppedAt ? suiteError(NO_NEXT_CURSOR_SKIP) : pass(result.evidence);
     },
   },
 
@@ -782,7 +806,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         return stuck;
       }
       if (result.stoppedAt) {
-        return unverified(NO_NEXT_CURSOR_SKIP);
+        return suiteError(NO_NEXT_CURSOR_SKIP);
       }
       const token = result.terminal?.next_changes_since;
       if (typeof token !== "string" || token.length === 0) {

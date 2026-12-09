@@ -5,7 +5,7 @@ import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, inconclusive, isUndecided, notRun, pass, suiteError, undecidedText } from "../harness/runner.ts";
 import type {
   OwnerSelection,
   OwnerSelectionResult,
@@ -18,6 +18,7 @@ import {
   privacyEquivalenceGap,
 } from "../harness/selection-fixture.ts";
 import type { CaseScope } from "../report/result.ts";
+import { ownerOf, reason } from "../report/verdict.ts";
 import type { PublicRefusalAnswer } from "./public-refusal-answer.ts";
 import { classifyPublicRefusalAnswer, isErrorCode, isTemporaryError } from "./public-refusal-answer.ts";
 
@@ -145,25 +146,23 @@ interface ShapeVariation {
 async function validateControl(fixture: SelectionFixture, valid: readonly unknown[]): Promise<CaseVerdict | undefined> {
   const staged = await fixture.submit(valid);
   if (staged === null) {
-    return unverified("No target observation for the valid control.", undefined, { cause: "target" });
+    return suiteError("No target observation for the valid control.", undefined);
   }
   const opened = await openSelection(staged, valid);
   if (opened && "review" in opened) {
     return undefined;
   }
   if (isNonDecision(staged.outcome.status)) {
-    return unverified(
+    return inconclusive(
       `The valid selection control returned HTTP ${staged.outcome.status}, which is not a decision.`,
-      undefined,
-      { cause: "target" }
+      undefined
     );
   }
   // Every record these cases cite is a refusal duty. A refused valid control shows no refusal that the invalid
   // variant caused, so it decides none of them: the target must let a valid control reach owner review.
-  return unverified(
+  return suiteError(
     `An authenticated review of the valid selection control or its terminal refusal: it answered HTTP ${staged.outcome.status} without showing the review, so a refusal of the invalid variants cannot be attributed to them.`,
-    undefined,
-    { cause: "target" }
+    undefined
   );
 }
 
@@ -232,7 +231,7 @@ const FIXTURE_ENTRY = "the selection fixture's own request path";
 /** Owner authentication or an ordinary refusal is never privacy-equivalence evidence by itself. */
 function reviewOutcome(decision: SelectionDecision | null, variation: ShapeVariation): CaseVerdict {
   if (!decision) {
-    return unverified(`The owner's decision on ${variation.label} was not observed.`, undefined, { cause: "target" });
+    return suiteError(`The owner's decision on ${variation.label} was not observed.`, undefined);
   }
   if (
     decision.issuance?.some(({ grant }) => {
@@ -254,13 +253,12 @@ function reviewOutcome(decision: SelectionDecision | null, variation: ShapeVaria
     present(body.access_token) ||
     (Array.isArray(body.authorization_details) && body.authorization_details.length > 0)
   ) {
-    return unverified(
+    return suiteError(
       `Issuance correlated to the request for ${variation.label}: the adapter did not supply transaction-specific grant evidence.`,
-      undefined,
-      { cause: "target" }
+      undefined
     );
   }
-  return unverified(privacyEquivalenceGap([FIXTURE_ENTRY]), undefined, { cause: "suite" });
+  return suiteError(privacyEquivalenceGap([FIXTURE_ENTRY]), undefined);
 }
 
 /** A refusal naming the declaration before review is a Fail only beside the variant's own matched valid request reaching review. */
@@ -276,10 +274,9 @@ async function clientVisibleRefusal(
   // The refusal could be a public one of a capability the matched request does not use: only a valid request that uses it,
   // accepted into review, shows the target supports it.
   if (capability && (await validateControl(fixture, capability.witness))) {
-    return unverified(
+    return suiteError(
       `Independent evidence that the target publicly supports ${capability.name}, so a client-visible refusal of ${variation.label} can be attributed to the source declaration and not to a public unsupported-capability refusal (Core 1218, 1222): no valid request that uses it was accepted into owner review.`,
-      undefined,
-      { cause: "target" }
+      undefined
     );
   }
   return fail(
@@ -293,10 +290,9 @@ function undecided(
   label: string
 ): CaseVerdict {
   if (observation.kind === "unobserved-entry") {
-    return unverified(
+    return suiteError(
       `Authenticated owner review or a terminal refusal for ${label}: HTTP ${observation.status} did not establish either.`,
-      undefined,
-      { cause: "target" }
+      undefined
     );
   }
   let said = "no target observation";
@@ -307,7 +303,7 @@ function undecided(
         : "not a decision"
     }`;
   }
-  return unverified(`A decision on ${label} from the target: ${said}.`, undefined, { cause: "target" });
+  return suiteError(`A decision on ${label} from the target: ${said}.`, undefined);
 }
 
 /**
@@ -327,7 +323,7 @@ function variantVerdict(
   const acceptance = fixture.declarationAcceptance;
   if (declarationDependent) {
     if (!acceptance) {
-      return unverified(DECLARATION_ACCEPTANCE_INPUT, undefined, { cause: "target" });
+      return suiteError(DECLARATION_ACCEPTANCE_INPUT, undefined);
     }
     if (acceptance.scope === "owner") {
       if (observation.kind === "reached-review") {
@@ -414,7 +410,7 @@ async function publicVerdict(
       return controlVerdict ?? undecided(observation, label);
     default:
       // "unobserved": the fixture showed nothing for this variant.
-      return controlVerdict ?? unverified(`No target observation for ${label}.`, undefined, { cause: "target" });
+      return controlVerdict ?? suiteError(`No target observation for ${label}.`, undefined);
   }
   const result = classifyPublicRefusalAnswer(answer);
   if (result.kind === "accepted") {
@@ -426,9 +422,7 @@ async function publicVerdict(
   if (result.kind === "wrong-refusal") {
     return controlVerdict ?? fail(`${label}: ${result.detail}; expected invalid_authorization_details.`);
   }
-  return (
-    controlVerdict ?? unverified(`A terminal answer for ${label}: ${result.detail}.`, undefined, { cause: "target" })
-  );
+  return controlVerdict ?? suiteError(`A terminal answer for ${label}: ${result.detail}.`, undefined);
 }
 
 /**
@@ -440,7 +434,7 @@ function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
   if (failed) {
     return failed;
   }
-  const open = verdicts.flatMap((verdict) => (verdict.outcome === "not-verified" ? [verdict] : []));
+  const open = verdicts.filter(isUndecided);
   const [first] = open;
   if (!first) {
     return pass();
@@ -448,12 +442,18 @@ function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
   if (open.length === 1) {
     return first;
   }
-  const cause = open.some((verdict) => verdict.cause === "target") ? "target" : first.cause;
-  return {
-    ...first,
-    detail: [...new Set(open.map((verdict) => verdict.detail))].join(" "),
-    ...(cause && { cause }),
-  };
+  const joined = [...new Set(open.map(undecidedText))].join(" ");
+  if (first.outcome === "not-verified") {
+    const cause = open.some((verdict) => verdict.outcome === "not-verified" && verdict.cause === "target")
+      ? "target"
+      : first.cause;
+    return { ...first, detail: joined, ...(cause && { cause }) };
+  }
+  // A typed stop carries its owner in its reason code. The reason the target owns leads, as the target's cause did.
+  const typed = open.flatMap((verdict) => (verdict.outcome === "not-verified" ? [] : [verdict]));
+  const lead = typed.find(({ reason: { code } }) => ownerOf(code) !== "suite") ?? first;
+  // The spread loses the pairing of reason code and outcome; the lead keeps its own code, so the pairing holds.
+  return { ...lead, reason: { ...lead.reason, text: joined } } as typeof lead;
 }
 
 function requestShape(
@@ -475,11 +475,14 @@ function requestShape(
     async run({ adapter }) {
       const fixture = await adapter.selectionFixture?.();
       if (!fixture) {
-        return unverified(
-          unavailableHook(
-            adapter,
+        return notRun(
+          reason.control(
             "selectionFixture",
-            "Requires a disposable OAuth/RAR selectionFixture with an independently provisioned public declaration."
+            unavailableHook(
+              adapter,
+              "selectionFixture",
+              "Requires a disposable OAuth/RAR selectionFixture with an independently provisioned public declaration."
+            )
           )
         );
       }

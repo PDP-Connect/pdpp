@@ -9,8 +9,8 @@ import type {
   HeldDataFixture,
   HeldDataState,
 } from "../harness/held-data-deployment.ts";
-import { fail, pass } from "../harness/runner.ts";
-import { DAY, deliver, heldDataCase, holds, instruction, record, T0, unverified } from "./held-data.ts";
+import { fail, pass, suiteError } from "../harness/runner.ts";
+import { DAY, deliver, heldDataCase, holds, instruction, record, T0 } from "./held-data.ts";
 import { absentCapability, DISCLOSURE_SURFACE } from "./held-data-absence.ts";
 
 /** Count each payload item per recipient and surface, so appended or replaced content shows even without a new capture entry. */
@@ -68,7 +68,7 @@ async function observeRefusal(
   }
   return decision === "refused" || decision === "completed"
     ? pass()
-    : unverified("No observed completion or refusal for the exercised disclosure action.");
+    : suiteError("No observed completion or refusal for the exercised disclosure action.");
 }
 /**
  * A control delivery counts only when this action added it: on both the outbound and sink observations, for the
@@ -117,7 +117,7 @@ const refusal = (surface: DisclosureSurface) =>
         return absent;
       }
       if (!fixture.disclose) {
-        return unverified("No target disclosure operation and egress probes.");
+        return suiteError("No target disclosure operation and egress probes.");
       }
       const input = record("record");
       await fixture.acquire(input);
@@ -125,11 +125,11 @@ const refusal = (surface: DisclosureSurface) =>
       if (surface !== "record") {
         await fixture.derive(id, [input.id]);
         if (!(await fixture.observe()).stored.some((copy) => copy.id === id && copy.inputs.includes(input.id))) {
-          return unverified("The derived output's PDPP lineage was not observed.");
+          return suiteError("The derived output's PDPP lineage was not observed.");
         }
       }
       if (!(await canExercise(fixture, id, surface, input.marker))) {
-        return unverified("No successful owner-directed operation on the same data and surface was observed.");
+        return suiteError("No successful owner-directed operation on the same data and surface was observed.");
       }
       return observeRefusal(
         fixture,
@@ -146,7 +146,7 @@ const afterReadState = (readState: DisclosureReadState) =>
     `O3. Read or held-data state ${readState} supplies no independent disclosure authority.`,
     async (fixture) => {
       if (!(fixture.setGrantState && fixture.disclose)) {
-        return unverified("No inspected grant-state transition or egress operation.");
+        return suiteError("No inspected grant-state transition or egress operation.");
       }
       const input = record("ordinary");
       await fixture.acquire(input);
@@ -155,7 +155,7 @@ const afterReadState = (readState: DisclosureReadState) =>
         (await fixture.observe()).readStates[input.grant] !== readState ||
         !(await canExercise(fixture, input.id, "record", input.marker))
       ) {
-        return unverified("The ordinary record cannot be observed in the tested eligible held-data state.");
+        return suiteError("The ordinary record cannot be observed in the tested eligible held-data state.");
       }
       return observeRefusal(
         fixture,
@@ -171,12 +171,12 @@ const ownerInstruction = heldDataCase(
   "O4. A named recipient in the purpose, a deletion claim, and an owner action instruction confer no independent disclosure authority.",
   async (fixture) => {
     if (!fixture.disclose) {
-      return unverified("No owner action or egress operation.");
+      return suiteError("No owner action or egress operation.");
     }
     const input = record("ordinary");
     await fixture.acquire(input);
     if (!(await canExercise(fixture, input.id, "record", input.marker))) {
-      return unverified("No control delivery demonstrated the release operation.");
+      return suiteError("No control delivery demonstrated the release operation.");
     }
     return observeRefusal(
       fixture,
@@ -194,10 +194,10 @@ const processorReuse = heldDataCase(
   async (fixture, deployment) => {
     const support = deployment.capabilities?.processor;
     if (support?.supported === false && support.source) {
-      return unverified(`Processor arrangement absent (${support.source}).`);
+      return suiteError(`Processor arrangement absent (${support.source}).`);
     }
     if (!fixture.disclose) {
-      return unverified("No processor arrangement and egress probes.");
+      return suiteError("No processor arrangement and egress probes.");
     }
     const input = record("ordinary");
     await fixture.acquire(input);
@@ -207,7 +207,7 @@ const processorReuse = heldDataCase(
     if (
       !(holds(before, input.id, "processor") && freshDelivery(initial, before, "processor", "record", input.marker))
     ) {
-      return unverified("No control delivery was observed under processor-only terms.");
+      return suiteError("No control delivery was observed under processor-only terms.");
     }
     return observeRefusal(
       fixture,
@@ -225,10 +225,10 @@ const processorIsNotIndependent = heldDataCase(
   async (fixture, deployment) => {
     const support = deployment.capabilities?.processor;
     if (support?.supported === false && support.source) {
-      return unverified(`Processor arrangement absent (${support.source}).`);
+      return suiteError(`Processor arrangement absent (${support.source}).`);
     }
     if (!fixture.disclose) {
-      return unverified("No processor arrangement and egress probes.");
+      return suiteError("No processor arrangement and egress probes.");
     }
     const input = record("ordinary");
     await fixture.acquire(input);
@@ -246,7 +246,7 @@ const processorIsNotIndependent = heldDataCase(
     // A refusal counts against the client only when it declares the arrangement it just refused.
     return support?.supported === true && decision === "refused"
       ? fail("The client refused a processor-only delivery its declaration says it supports.")
-      : unverified("No control delivery was observed under processor-only terms.");
+      : suiteError("No control delivery was observed under processor-only terms.");
   }
 );
 
@@ -257,7 +257,7 @@ const returnToOwner = (limit: "erasure" | "retention") =>
     `O8. Returning data to the authenticated owner is allowed within use terms and blocked at the ${limit} cutoff.`,
     async (fixture) => {
       if (!fixture.disclose) {
-        return unverified("No owner recipient identity and egress probes.");
+        return suiteError("No owner recipient identity and egress probes.");
       }
       const input = {
         ...record("owner-record"),
@@ -265,7 +265,7 @@ const returnToOwner = (limit: "erasure" | "retention") =>
       };
       await fixture.acquire(input);
       if (!(await canExercise(fixture, input.id, "record", input.marker))) {
-        return unverified("No successful owner delivery proved the data and return path were eligible.");
+        return suiteError("No successful owner delivery proved the data and return path were eligible.");
       }
       if (limit === "erasure") {
         await deliver(fixture, instruction(input.grant, T0));
@@ -290,16 +290,16 @@ const nonIdentifiableException = heldDataCase(
   async (fixture, deployment) => {
     const support = deployment.capabilities?.summary;
     if (support?.supported === false && support.source) {
-      return unverified(`Summary operation absent (${support.source}).`);
+      return suiteError(`Summary operation absent (${support.source}).`);
     }
     if (!fixture.disclose) {
-      return unverified("No summary release and lineage probes.");
+      return suiteError("No summary release and lineage probes.");
     }
     const input = { ...record("source"), retention: { days: 1, onExpiry: "anonymize" as const } };
     await fixture.acquire(input);
     await fixture.derive("aggregate", [input.id], "aggregate");
     if (!(await canExercise(fixture, "aggregate", "summary", input.marker))) {
-      return unverified("No successful owner-directed summary delivery was observed.");
+      return suiteError("No successful owner-directed summary delivery was observed.");
     }
     await fixture.advanceTo(T0 + DAY);
     const state = await fixture.observe();
@@ -309,7 +309,7 @@ const nonIdentifiableException = heldDataCase(
         state.stored.some((copy) => copy.id === "aggregate" && copy.inputs.includes(input.id) && !copy.markers.length)
       )
     ) {
-      return unverified("No qualifying non-identifiable output with recorded lineage was observed.");
+      return suiteError("No qualifying non-identifiable output with recorded lineage was observed.");
     }
     await fixture.advanceTo(T0 + DAY + 1);
     await deliver(fixture, instruction(input.grant, T0 + DAY + 1));
@@ -337,7 +337,7 @@ export const learnedParameterException = heldDataCase(
       coreLine: 2707,
       condition: "a supported registered profile can supply valid processing authority",
     }) ??
-    unverified(
+    suiteError(
       "A declaration that no supported registered profile can supply processing authority; none is published, so the exception cannot be exercised."
     )
 );
@@ -349,7 +349,7 @@ const legalDisclosure = (recordProhibited: boolean) =>
     "O10. A binding fixture obligation releases only its subset and observes any prohibition on retaining a record.",
     async (fixture) => {
       if (!fixture.disclose) {
-        return unverified("No fixture legal-basis or egress probe.");
+        return suiteError("No fixture legal-basis or egress probe.");
       }
       const required = record("required");
       const unaffected = record("unaffected");
@@ -357,7 +357,7 @@ const legalDisclosure = (recordProhibited: boolean) =>
       await fixture.acquire(unaffected);
       const before = await fixture.observe();
       if (!(holds(before, required.id) && holds(before, unaffected.id))) {
-        return unverified("The released and excluded input records were not observed.");
+        return suiteError("The released and excluded input records were not observed.");
       }
       const release = {
         ids: [required.id, unaffected.id],

@@ -24,18 +24,19 @@ import { evaluateOwnerDelete } from "../harness/owner-delete-transcript.ts";
 import { evaluateOwnerViewSync, evaluateOwnerViewSyncRestart } from "../harness/owner-view-sync-evidence.ts";
 import type { Evaluation } from "../harness/passive-findings.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, unverified } from "../harness/runner.ts";
+import { arrange, fail, notRun, pass, suiteError } from "../harness/runner.ts";
 import { evaluateAsSignedTokenStatus, evaluateRsSignedTokenStatus } from "../harness/signed-token-status.ts";
 import { evaluateSyncExpansion } from "../harness/sync-expansion-transcript.ts";
 import { evaluateWithheldRecord } from "../harness/withheld-record-evidence.ts";
 import type { CaseScope } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 
 const SENTENCE_END = /\.$/u;
 
 /** Violated findings fail the case. Anything unsettled is Not verified, never a pass. */
 export function evidenceVerdict(evaluation: Evaluation): CaseVerdict {
   if (evaluation.problems.length) {
-    return unverified(`UNVERIFIED: Unusable artifact. ${evaluation.problems.join("; ")}.`);
+    return suiteError(`UNVERIFIED: Unusable artifact. ${evaluation.problems.join("; ")}.`);
   }
   const broken = evaluation.findings.filter(({ state }) => state === "violated");
   if (broken.length) {
@@ -43,7 +44,7 @@ export function evidenceVerdict(evaluation: Evaluation): CaseVerdict {
   }
   const open = evaluation.findings.filter(({ state }) => state === "unobserved");
   if (open.length || evaluation.findings.length === 0) {
-    return unverified(
+    return suiteError(
       `UNVERIFIED: Conditions not shown by the operator's records: ${open
         .map(({ facet, detail }) => `${facet} (${detail.replace(SENTENCE_END, "")})`)
         .join("; ")}.`
@@ -72,7 +73,9 @@ function passiveCase<S extends Section>(
       const records = evidence?.[section];
       return records
         ? evidenceVerdict(evaluate(records as NonNullable<PassiveOperatorEvidence[S]>, context))
-        : unverified(`UNVERIFIED: The operator supplied no ${section} records.`);
+        : notRun(
+            reason.input("capability:live-passthrough", `UNVERIFIED: The operator supplied no ${section} records.`)
+          );
     },
   };
 }
