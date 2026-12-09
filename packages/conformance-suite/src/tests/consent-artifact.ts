@@ -750,6 +750,11 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
           "The result's source, stream, or instance scope differs from the owner's independently observed approval."
         );
       }
+      const serialized = JSON.stringify(tokenResponse);
+      if (unapproved.some((value) => serialized.includes(value))) {
+        return fail("Unapproved synthetic inventory appeared in the client-visible token response.");
+      }
+      // Every definitive check above runs first; only then may an unmapped handle yield not-run.
       // Core 1429: a client receives a pairwise handle, which differs from the identifier the owner's review
       // names. One handle that is neither the approved identifier nor a known unapproved one cannot be tied to
       // the approved instance from this capture, so the case does not decide it.
@@ -760,10 +765,6 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
             "The result names one instance handle that differs from the owner-review identifier; the fixture does not map the client's pairwise handle to the approved instance."
           )
         );
-      }
-      const serialized = JSON.stringify(tokenResponse);
-      if (unapproved.some((value) => serialized.includes(value))) {
-        return fail("Unapproved synthetic inventory appeared in the client-visible token response.");
       }
       return pass();
     },
