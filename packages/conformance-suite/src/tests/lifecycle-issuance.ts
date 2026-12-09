@@ -3,10 +3,16 @@
 
 import { capturedExchanges } from "../harness/http.ts";
 import type { CapturedExchange, CapturedRequest } from "../harness/http-evidence-shape.ts";
-import type { IssuancePath, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type {
+  IssuanceAttempt,
+  IssuancePath,
+  LifecycleFixture,
+  LifecycleGrantFixture,
+} from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
+import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { HOUR, T0 } from "./held-data.ts";
 import { capabilityAbsent, entry, lifecycleCase, lifecycleControlGap, object, recorded } from "./lifecycle-case.ts";
@@ -53,12 +59,50 @@ const failedClosed = (status: number, body: unknown): boolean =>
   status === 503 && object(body).error === "temporarily_unavailable";
 
 const NO_FAIL_CLOSED_PROOF =
-  "The restored store answered 503 temporarily_unavailable, but no captured request-bound exchange and successful control request in the same window show a scoped refusal rather than a general outage.";
+  "The restored store answered 503 temporarily_unavailable, but no captured request-bound exchange and successful control request on the same operation show a scoped refusal rather than a general outage. A control that could not issue is a measurement limitation: Core does not promise issuance while the restored history's currency is unknown.";
+
+/** A control exchange that succeeded, with the request it was made on and its captured exchange. */
+interface Control {
+  readonly exchange: CapturedExchange;
+  readonly ok: boolean;
+}
+
+const NO_CONTROL: Control = { ok: false, exchange: { status: 0 } };
+
+/** Origin and path of a request URL, or undefined when it does not parse. */
+function operationOf(request: CapturedRequest | undefined): string | undefined {
+  if (request === undefined) {
+    return undefined;
+  }
+  try {
+    const url = new URL(request.url);
+    return `${request.method.toUpperCase()} ${url.origin}${url.pathname}`;
+  } catch {
+    return undefined;
+  }
+}
+
+function originOf(request: CapturedRequest | undefined): string | undefined {
+  try {
+    return request === undefined ? undefined : new URL(request.url).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The refused attempt and the control are the same operation on the same instance: both captured requests are POSTs
+ * to one origin and path, so the control shows that this route works for another grant after the restore.
+ */
+function sameCapturedOperation(attempt: CapturedRequest | undefined, control: CapturedRequest | undefined): boolean {
+  const operation = operationOf(attempt);
+  return operation?.startsWith("POST ") === true && operation === operationOf(control);
+}
 
 async function exchangeVerdict(
   after: CapturedExchange,
   issued: string,
-  control: () => Promise<boolean>
+  control: () => Promise<Control>
 ): Promise<CaseVerdict> {
   const decision = tokenDecision(after.status, after.body);
   if (decision === "issued") {
@@ -67,23 +111,36 @@ async function exchangeVerdict(
   if (decision === "refused") {
     return pass(capturedExchanges(after));
   }
+  if (failedClosed(after.status, after.body) && after.request !== undefined) {
+    const proof = await control();
+    if (proof.ok && sameCapturedOperation(after.request, proof.exchange.request)) {
+      return pass(capturedExchanges(after, proof.exchange));
+    }
+    return inconclusive(NO_FAIL_CLOSED_PROOF);
+  }
   if (failedClosed(after.status, after.body)) {
-    return after.request !== undefined && (await control())
-      ? pass(capturedExchanges(after))
-      : inconclusive(NO_FAIL_CLOSED_PROOF);
+    return inconclusive(NO_FAIL_CLOSED_PROOF);
   }
   return inconclusive("The exchange after the restore returned no decoded refusal, so no decision was observed.");
 }
 
-/** A fresh exchange, staged after the restore from a grant that needs none of the restored history, that issues. */
-async function freshIssuanceSucceeds(fixture: LifecycleFixture, path: IssuancePath): Promise<boolean> {
-  const grant = await fixture.issue({});
-  const attempt = grant ? await fixture.stageIssuance?.(path, grant) : null;
+/** A staged exchange answered with a non-empty access token. */
+async function controlFrom(attempt: IssuanceAttempt | null | undefined): Promise<Control> {
   if (!attempt) {
-    return false;
+    return NO_CONTROL;
   }
   const answer = await attempt();
-  return answer.status === 200 && typeof object(answer.body).access_token === "string";
+  const token = object(answer.body).access_token;
+  return {
+    ok: answer.status === 200 && typeof token === "string" && token !== "",
+    exchange: { request: answer.request, status: answer.status, body: answer.body },
+  };
+}
+
+/** A fresh exchange, staged after the restore from a grant that needs none of the restored history, that issues. */
+async function freshIssuanceSucceeds(fixture: LifecycleFixture, path: IssuancePath): Promise<Control> {
+  const grant = await fixture.issue({});
+  return controlFrom(grant ? await fixture.stageIssuance?.(path, grant) : null);
 }
 
 function restoredIssuance(path: IssuancePath) {
@@ -148,18 +205,34 @@ function restoredIssuance(path: IssuancePath) {
   } satisfies typeof probe;
 }
 
-/** The 503 refresh answer and the introspection that backs it are captured, and a fresh refresh succeeds beside them. */
+/**
+ * The 503 refresh answer, the introspection answer and a fresh refresh each rest on their own captured request. The
+ * fresh refresh must succeed with a non-empty access token on the same operation as the refused attempt; the
+ * introspection exchanges must include one whose own answer is the decision (inactive, or 503 temporarily
+ * unavailable) on the instance that answered the refresh.
+ */
 async function refreshFailClosedProven(
   fixture: LifecycleFixture,
   request: CapturedRequest | undefined,
-  introspectionCaptures: number
-): Promise<boolean> {
-  if (request === undefined || introspectionCaptures === 0) {
-    return false;
+  introspections: readonly CapturedExchange[]
+): Promise<Evidence[] | undefined> {
+  const origin = originOf(request);
+  const decided = introspections.find(
+    (exchange) =>
+      origin !== undefined &&
+      originOf(exchange.request) === origin &&
+      (object(exchange.body).active === false ||
+        (exchange.status === 503 && object(exchange.body).error === "temporarily_unavailable"))
+  );
+  if (request === undefined || decided === undefined) {
+    return undefined;
   }
   const grant = await fixture.issue({ refresh: true });
   const answer = grant?.refreshToken ? await fixture.exchangeRefresh?.(grant.refreshToken) : undefined;
-  return answer?.status === 200 && Boolean(answer.accessToken);
+  if (answer?.status !== 200 || !answer.accessToken || !sameCapturedOperation(request, answer.request)) {
+    return undefined;
+  }
+  return capturedExchanges(decided, { request: answer.request, status: answer.status });
 }
 
 const restoredRefresh = lifecycleCase(
@@ -189,9 +262,9 @@ const restoredRefresh = lifecycleCase(
     }
     await fixture.restoreMain(snapshot);
     const after = await fixture.exchangeRefresh(rotated.refreshToken);
-    const { value: introspected, exchanges: introspectionExchange } = await recorded(fixture, async () =>
-      fixture.introspect?.(rotated.accessToken ?? "")
-    );
+    const introspectionWindow = fixture.exchanges?.().length ?? 0;
+    const introspected = await fixture.introspect(rotated.accessToken);
+    const introspectionExchanges = fixture.exchanges?.().slice(introspectionWindow) ?? [];
     const introspection = object(introspected);
     if (
       after.accessToken !== undefined ||
@@ -203,12 +276,17 @@ const restoredRefresh = lifecycleCase(
     }
     // A refusal is a decoded token error; an inactive result or the explicit unavailable answer is the introspection decision.
     const decided = introspection.active === false || introspection.error === "temporarily_unavailable";
-    const refreshRefused =
-      tokenDecision(after.status, after.tokenResponseBody) === "refused" ||
-      (failedClosed(after.status, after.tokenResponseBody) &&
-        (await refreshFailClosedProven(fixture, after.request, introspectionExchange.length)));
-    return refreshRefused && decided
-      ? pass([...capturedExchanges({ ...after, body: after.tokenResponseBody }), ...introspectionExchange])
+    const refusedByDecoding = tokenDecision(after.status, after.tokenResponseBody) === "refused";
+    const closedProof =
+      !refusedByDecoding && failedClosed(after.status, after.tokenResponseBody)
+        ? await refreshFailClosedProven(fixture, after.request, introspectionExchanges)
+        : undefined;
+    return (refusedByDecoding || closedProof !== undefined) && decided
+      ? pass([
+          ...capturedExchanges({ ...after, body: after.tokenResponseBody }),
+          ...capturedExchanges(...introspectionExchanges),
+          ...(closedProof ?? []),
+        ])
       : inconclusive("The refresh refusal or the introspection result was not a decoded decision.");
   }
 );
@@ -342,11 +420,7 @@ const restoredSingleUse = lifecycleCase(
     return exchangeVerdict(
       after,
       "The consumed grant or redeemed code opened another read window after restoration.",
-      async () => {
-        const fresh = await fixture.stageSingleUseCode?.();
-        const answer = fresh ? await fresh() : undefined;
-        return answer?.status === 200 && typeof object(answer.body).access_token === "string";
-      }
+      async () => controlFrom(await fixture.stageSingleUseCode?.())
     );
   }
 );

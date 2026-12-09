@@ -55,23 +55,33 @@ const afterRestoreExchange =
   });
 
 /** Only the first staged exchange (the grant that is revoked and restored) answers `reply`; the control after the restore is real. */
-const controlReply = (controlAnswers: boolean): Reply =>
-  controlAnswers ? { status: 200, body: { access_token: "fresh" } } : { status: 503, body: {} };
+const TOKEN_REQUEST = { method: "POST", url: "https://fixture.invalid/token" };
+type ControlKind = boolean | "other-route" | "empty-token";
+const controlReply = (control: ControlKind): Reply =>
+  control === false
+    ? { status: 503, body: {} }
+    : ({
+        status: 200,
+        body: { access_token: control === "empty-token" ? "" : "fresh" },
+        request: control === "other-route" ? { method: "POST", url: "https://fixture.invalid/other" } : TOKEN_REQUEST,
+      } as Reply);
 const victimOnlyAfterRestore =
-  (reply: Reply, controlAnswers: boolean): Patch =>
+  (reply: Reply, controlAnswers: ControlKind): Patch =>
   (fixture, afterRestore) => {
     let staged = 0;
     let stagedCodes = 0;
     return {
       stageIssuance: async (path, grant) => {
         const attempt = await fixture.stageIssuance?.(path, grant);
-        const victim = ++staged === 2;
+        staged += 1;
+        const victim = staged === 2;
         const answer = victim ? reply : controlReply(controlAnswers);
         return attempt ? () => (afterRestore() ? Promise.resolve(answer) : attempt()) : null;
       },
       stageSingleUseCode: async () => {
         const attempt = await fixture.stageSingleUseCode?.();
-        const answer = ++stagedCodes === 1 ? reply : controlReply(controlAnswers);
+        stagedCodes += 1;
+        const answer = stagedCodes === 1 ? reply : controlReply(controlAnswers);
         return attempt ? () => (afterRestore() ? Promise.resolve(answer) : attempt()) : null;
       },
     };
@@ -108,6 +118,21 @@ it("a captured coded 503 with a successful control after the restore passes", ()
   expectOutcomes(
     exchangeCases.map(
       (suffix) => [suffix, issuance(suffix), targetWith(victimOnlyAfterRestore(captured, true)), "pass"] as const
+    )
+  ));
+
+it("a captured coded 503 whose control is another route or an empty token is not verified", () =>
+  expectOutcomes(
+    (["other-route", "empty-token"] as const).flatMap((control) =>
+      exchangeCases.map(
+        (suffix) =>
+          [
+            `${suffix} ${control}`,
+            issuance(suffix),
+            targetWith(victimOnlyAfterRestore(captured, control)),
+            "not-verified",
+          ] as const
+      )
     )
   ));
 
@@ -187,6 +212,68 @@ it("a coded 503 refresh answer is not verified without its captured request and 
       ),
     ])
   ));
+
+const SEEN = { method: "POST", url: "https://fixture.invalid/token" };
+const INTROSPECTION_REQUEST = { method: "POST", url: "https://fixture.invalid/oauth/introspect" };
+const closedRefresh = { status: 503, tokenResponseBody: { error: "temporarily_unavailable" }, request: SEEN };
+/** After the restore the first refresh is the 503; later refreshes (the control) answer `control`. */
+const closedRefreshPatch =
+  (control: Refresh, introspection: unknown, exchanged: readonly object[]): Patch =>
+  (fixture, afterRestore) => {
+    let refreshes = 0;
+    const nextRefresh = () => {
+      refreshes += 1;
+      return refreshes;
+    };
+    let introspected = false;
+    return {
+      exchangeRefresh: (token) =>
+        afterRestore()
+          ? Promise.resolve(nextRefresh() === 1 ? closedRefresh : control)
+          : (fixture.exchangeRefresh?.(token) as never),
+      introspect: (token) => {
+        introspected = afterRestore();
+        return introspected ? Promise.resolve(introspection) : (fixture.introspect?.(token) as never);
+      },
+      // The log grows by `exchanged` once the introspection has been asked, as the real fixture's log does.
+      exchanges: () => [...(fixture.exchanges?.() ?? []), ...(introspected ? (exchanged as never[]) : [])],
+    };
+  };
+const goodControl: Refresh = { status: 200, accessToken: "fresh", request: SEEN };
+const inactiveAnswer = {
+  operation: "introspect",
+  request: INTROSPECTION_REQUEST,
+  status: 200,
+  body: { active: false },
+};
+const closedRow = (name: string, control: Refresh, exchanged: readonly object[], expected: string) =>
+  [name, issuance(REFRESH), targetWith(closedRefreshPatch(control, { active: false }, exchanged)), expected] as const;
+
+it("a coded 503 refresh needs its own captured introspection answer and a nonempty, same-route control refresh", () =>
+  expectOutcomes([
+    closedRow("both captured", goodControl, [inactiveAnswer], "pass"),
+    // Any capture does not do: its own answer must be the decision (here an active token, or a capture with no request).
+    closedRow("unrelated capture", goodControl, [{ ...inactiveAnswer, body: { active: true } }], "not-verified"),
+    closedRow(
+      "capture without request",
+      goodControl,
+      [{ operation: "introspect", status: 200, body: { active: false } }],
+      "not-verified"
+    ),
+    closedRow(
+      "capture from another origin",
+      goodControl,
+      [{ ...inactiveAnswer, request: { method: "POST", url: "https://elsewhere.invalid/oauth/introspect" } }],
+      "not-verified"
+    ),
+    closedRow("empty access token", { ...goodControl, accessToken: "" }, [inactiveAnswer], "not-verified"),
+    closedRow(
+      "control on another route",
+      { ...goodControl, request: { method: "POST", url: "https://fixture.invalid/other" } },
+      [inactiveAnswer],
+      "not-verified"
+    ),
+  ]));
 
 it("a revived credential fails the refresh case even when the other half is undecided", () =>
   expectOutcomes([
