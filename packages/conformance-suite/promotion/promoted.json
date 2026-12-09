@@ -1,5 +1,14 @@
 [
   {
+    "test": "family:4.6-5b/record-keys-used-exactly-as-stored",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t0-02-1209",
+    "coreLines": [
+      402
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Directly probes Core 402 no Unicode/case normalization."
+  },
+  {
     "test": "family:4.7-14a/explicit-fields-syntax-before-stream",
     "reviewer": "muse/dot review job pdpp-conf-promo-p1a-1209",
     "coreLines": [
@@ -16,15 +25,6 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "An ungranted stream with an ungranted field must get grant_stream_not_allowed, showing stream authorization precedes field comparison as Core 449 requires."
-  },
-  {
-    "test": "family:5.3-7/authorization-family-unsupported-selection-parameter",
-    "reviewer": "muse/dot review job pdpp-conf-promo-p1a-1209",
-    "coreLines": [
-      792
-    ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "Matched controls plus time_range-on-timeless and resources-on-fields-only probes sent on normal entry points decide exactly the Core 792 rejection duty."
   },
   {
     "test": "family:6.11-4/authorization-family-sole-field-wildcard",
@@ -88,5 +88,1287 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "A grant with no resources selector must list all eligible seeded records in the authorized instance, as Core 1403 absent-means-all requires."
+  },
+  {
+    "test": "family:7-1714-0/lifecycle-write-needs-current-authentication",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-11-1209",
+    "coreLines": [
+      1714,
+      1736,
+      1739
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Public and confidential branches each require an ordinary refusal, unchanged target and a positive authenticated control; owner ending hook only arranges the public fixture."
+  },
+  {
+    "test": "family:7-1714-3/token-family-ended-token-cannot-write-or-report",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-11-1209",
+    "coreLines": [
+      1714,
+      1736,
+      1746,
+      1808,
+      2690
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "The first authenticated disposition provides a decodable ended-grant fixture; separate write and report verdicts cover the stale public token, not recovery-token success."
+  },
+  {
+    "test": "family:7.24-3/authorization-family-retention-duration-is-whole-days",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-02-1209",
+    "coreLines": [
+      1847,
+      2547
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "P7D control accepted and non-PnD forms refused as invalid_authorization_details on each OAuth entry point."
+  },
+  {
+    "test": "family:8.L2056a/core-only-metadata-omits-capabilities",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-03-1209",
+    "coreLines": [
+      2056
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Protected-resource metadata of an inventory-confirmed Core-only deployment must omit capabilities per Core 2056, but that inventory is kit-supplied. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-resource-probes.ts:28"
+  },
+  {
+    "test": "family:8.L2107a/client-metadata-only-for-granted-streams",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-06-1209",
+    "coreLines": [
+      2107,
+      2422
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Ungranted-stream metadata is refused 403 grant_stream_not_allowed per 2107 and the error table."
+  },
+  {
+    "test": "family:8.L2218a/default-page-and-clamped-limit",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-07-1209",
+    "coreLines": [
+      2218,
+      2232
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "The overfull fixture makes both sizes and the nonfatal warning observable."
+  },
+  {
+    "test": "family:8.L2223c/fields-are-top-level-names-only",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-01-1209",
+    "coreLines": [
+      2223
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "This proves rejection of the sampled dotted selector, not rejection of every possible nested property.",
+    "partial": true,
+    "unchecked": "real nested values and a successful ordinary top-level field selection"
+  },
+  {
+    "test": "family:8.L2223e/owner-schema-required-floor",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t0-02-1209",
+    "coreLines": [
+      449,
+      2223
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Schema floor judged on the same record against independently seeded required fields."
+  },
+  {
+    "test": "family:8.L2255b/mid-session-insert-waits-for-terminal-checkpoint",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-07-1209",
+    "coreLines": [
+      2251,
+      2255
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Promote the pinned newly visible record witness, not unrelated deletion or projection-diff requirements."
+  },
+  {
+    "test": "family:8.L2334a/single-read-returns-the-chosen-key",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-01-1209",
+    "coreLines": [
+      2334
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "The promoted claim is the direct single-record witness for the sampled valid and absent keys.",
+    "partial": true,
+    "unchecked": "other keys, owner expansion, client expansion refusal and optional evidence"
+  },
+  {
+    "test": "family:8.L2334b/single-read-decodes-canonical-key-once",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-01-1209",
+    "coreLines": [
+      2334
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "The fixture arrangement and permitted request marker do not supply the deciding returned identities.",
+    "partial": true,
+    "unchecked": "other canonical string shapes, owner expansion and evidence"
+  },
+  {
+    "test": "family:8.L2345c/owner-delete-obeys-instance-selector",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t0-02-1209",
+    "coreLines": [
+      2336,
+      2345
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Covers both multi-instance selector duty and single-instance optional selector."
+  },
+  {
+    "test": "family:8.L2416a/owner-current-field-error",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t0-02-1209",
+    "coreLines": [
+      2416
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Control proves owner fields projection works before the unknown-field probe."
+  },
+  {
+    "test": "family:8.L2416b/client-field-errors",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-01-1209",
+    "coreLines": [
+      2416,
+      2420
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Keep the classification and exact status/type evidence without attributing unmeasured response-body or lookup-order guarantees.",
+    "partial": true,
+    "unchecked": "whole-read zero records, fields param, exact names, pre-lookup order and schema-state invariance"
+  },
+  {
+    "test": "family:8.L2421a/no-client-expansion-under-core-0-1",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-08-1209",
+    "coreLines": [
+      2224,
+      2239,
+      2421
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "NA follows Core condition: client expand[] must get 400 invalid_request before declaration lookup (Core 2239), making insufficient_scope unreachable; non-refusal yields error, not NA (462-463)."
+  },
+  {
+    "test": "family:8.L2423a/no-client-predicate-under-core-0-1",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-08-1209",
+    "coreLines": [
+      1967,
+      2234,
+      2423
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "NA follows Core condition: client filter[...] must get 400 invalid_request before evaluation (Core 2234), making grant_time_range_exceeded unreachable; non-refusal yields error, not NA (462-463)."
+  },
+  {
+    "test": "family:AS-14a/authorization-family-closed-processing-permissions",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-01-1209",
+    "coreLines": [
+      1126,
+      2527
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "The positive profile duties are conditionally inapplicable under Core 2660 and, for this helper's Not applicable branch, require empty product advertisement plus decisive refusal evidence.",
+    "partial": true,
+    "unchecked": "positive approval, evidence binding, lifecycle, training and cessation duties of a registered supported profile"
+  },
+  {
+    "test": "family:AS-40/token-family-acknowledged-erasure-blocks-positive-assessment",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-12-1209",
+    "coreLines": [
+      1729,
+      2556
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "After acknowledged delete revocation it fails on active/permitted and passes only on erase with the Core-required instruction fields."
+  },
+  {
+    "test": "family:AS-44c/token-family-owner-ending-yields-no-token",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-12-1209",
+    "coreLines": [
+      2560
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Owner ending is setup via the deployment-defined control, while observation is the normal refresh and lifecycle endpoints and any issued token fails."
+  },
+  {
+    "test": "family:AS-51a/authorization-family-required-fields-in-review-and-results",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t0-01-1209",
+    "coreLines": [
+      2567
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Issued, introspected, reviewed and retained surfaces are checked for the exact frozen required_fields floor."
+  },
+  {
+    "test": "family:P4-5/token-family-public-superseded-revocation-records-no-disposition",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-12-1209",
+    "coreLines": [
+      2670,
+      2781
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "A public client revoking with only a superseded refresh token must end the grant revoked/permitted with no erasure disposition recorded."
+  },
+  {
+    "test": "family:RS-1/query-endpoints-and-owner-delete",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-02-1209",
+    "coreLines": [
+      2338,
+      2354,
+      2374,
+      2579
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Lists, a seeded record, owner delete and absence are checked on their normal routes; for redirected blobs credit only observable handoff, not the target.",
+    "partial": true,
+    "unchecked": "full response schemas and validity/contents of signed redirect targets"
+  },
+  {
+    "test": "family:RS-19/token-family-rejects-unknown-bearer",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-12-1209",
+    "coreLines": [
+      2434,
+      2598
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "An unknown bearer on the ordinary read must get 401, Bearer invalid_token challenge, and authentication_error, with no records disclosed."
+  },
+  {
+    "test": "family:RS-20c/tombstones-for-removed-records-only",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-08-1209",
+    "coreLines": [
+      2599
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Resumed sync must carry exactly one tombstone for the deleted record (360-362) with exact client shape (370-377), per Core 2599."
+  },
+  {
+    "test": "family:RS-22a/time-bounds-follow-the-frozen-type",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-02-1209",
+    "coreLines": [
+      1402,
+      2601
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "The expected fixture membership detects the sampled date/instant boundary mistakes; the comparison never claims to distinguish current from frozen declarations.",
+    "partial": true,
+    "unchecked": "whether the same grant ignores a changed declaration, owner reads and other surfaces"
+  },
+  {
+    "test": "family:RS-22c/absent-or-invalid-time-excluded-everywhere",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-02-1209",
+    "coreLines": [
+      2601
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Separate valid and excluded readings substantiate only the sampled client list/detail, arranged initial sync and initially available blob; the storage change arranges the fixture.",
+    "partial": true,
+    "unchecked": "subsequent sync pages, owner range reads, changed declaration and exact blob error envelope"
+  },
+  {
+    "test": "family:RS-23e/blob-fetch-requires-instance-id",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-03-1209",
+    "coreLines": [
+      2354,
+      2356,
+      2358,
+      2602
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "The positive fixture control and independent missing-selector refusal decide the precise blob duty, with detail and list URLs checked separately; uncovered-instance refusal is also Core."
+  },
+  {
+    "test": "family:RS-2a/grant-constraints-bound-every-read",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-02-1209",
+    "coreLines": [
+      1959,
+      1962,
+      2580
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Exact seeded handle/identity comparisons and a structured single-read refusal distinguish the sampled grant stream, instance and resource restrictions.",
+    "partial": true,
+    "unchecked": "frozen time/sort and field/evidence rules, one-grant attribution and other endpoints"
+  },
+  {
+    "test": "family:RS-30c/required-fields-survive-narrowing",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-02-1209",
+    "coreLines": [
+      282,
+      2223,
+      2609
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Compare the exact stored values retained under the sparse list with its populated baseline; this does not establish every frozen-floor rule.",
+    "partial": true,
+    "unchecked": "malformed resolved floors, changed declarations, evidence, tombstones and other read surfaces"
+  },
+  {
+    "test": "family:RS-6/structured-errors",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-02-1209",
+    "coreLines": [
+      2384,
+      2413,
+      2414,
+      2418,
+      2422,
+      2429,
+      2500,
+      2584
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Credit only matching status/type/code in named refusal samples plus the sampled Request-Id; do not map the missing/junk credential cases to authenticated inactive-grant behavior.",
+    "partial": true,
+    "unchecked": "inactive-token challenge, remaining error envelope fields/statuses and Request-Id on other operations"
+  },
+  {
+    "test": "family:RS-7b/session-returns-only-changes-in-the-projection",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-08-1209",
+    "coreLines": [
+      2226,
+      2251,
+      2585
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Checks in-projection change, arrival, tombstone, and omission of hidden-field-only change (151-178), matching Core 2251/2585."
+  },
+  {
+    "test": "family:RS-8/continuation-token-on-the-terminal-page-only",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-08-1209",
+    "coreLines": [
+      323,
+      2292,
+      2586
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Non-terminal pages must omit next_changes_since (272-273), terminal page must carry it (282-283) and seed next session (209)."
+  },
+  {
+    "test": "family:S10-revocation-13/token-family-disposition-parameter-values",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-12-1209",
+    "coreLines": [
+      2781
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "pdpp_disposition=purge must be refused 400 invalid_request and keep must be accepted, exactly as Core requires of an RFC 7009 AS."
+  },
+  {
+    "test": "family:S10-revocation-4/token-family-refresh-revocation-ends-family-tokens",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-12-1209",
+    "coreLines": [
+      2671,
+      2777,
+      2779
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Refresh-family revocation without disposition must end the grant revoked/permitted with no erasure and make both family access tokens inactive."
+  },
+  {
+    "test": "family:S10-revocation-5/token-family-access-revocation-scope",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-12-1209",
+    "coreLines": [
+      2671,
+      2777
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Access-token revocation ends that token, leaves a family-covered grant permitted, and ends an uncovered grant revoked/permitted."
+  },
+  {
+    "test": "family:S10-token-security-12/token-family-code-replay-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-03-1209",
+    "coreLines": [
+      2535,
+      2740
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Promote the observed later-redemption refusal/no-issued-token duty only; simultaneous atomic consumption is explicitly a distinct check."
+  },
+  {
+    "test": "legacy:4.4-2/hidden-only-change-keeps-the-sync-token-equality-relation",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-03-1209",
+    "coreLines": [
+      294
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "HTTP sync controls compare token equality before/after a verified hidden-only write, exactly Core 294, but the write and field classification are fixture-trusted. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-seed-fixtures.ts:356"
+  },
+  {
+    "test": "legacy:4.6-10/emission-time-stays-in-owner-envelope",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-06-1209",
+    "coreLines": [
+      408
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Client rows omit and owner rows include emitted_at as 408 requires."
+  },
+  {
+    "test": "legacy:6.6-6/unknown-detail-member",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-11-1209",
+    "coreLines": [
+      956,
+      1099,
+      2549
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Unregistered member is the only changed input; valid review and terminal OAuth refusal distinguish this public validation duty."
+  },
+  {
+    "test": "legacy:8.12-17/append_only-record-deleted-after-page-one-is-not-served-later",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t0-01-1209",
+    "coreLines": [
+      2255,
+      2600
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "No record in input; Core 2255/2600 forbid serving a record deleted after page one, exactly as checked."
+  },
+  {
+    "test": "legacy:8.12-17/mutable_state-record-deleted-after-page-one-is-not-served-later",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t0-01-1209",
+    "coreLines": [
+      2255,
+      2600
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "No record in input; Core 2255/2600 forbid serving a record deleted after page one, exactly as checked."
+  },
+  {
+    "test": "legacy:AS-1/unsupported-detail-type",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-11-1209",
+    "coreLines": [
+      956,
+      2518,
+      2549
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "A valid Core detail is preserved in both legs, so a server that ignores the unsupported second type and issues a grant does not pass."
+  },
+  {
+    "test": "legacy:AS-11/reject-noncanonical-compound-resource-id",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t0-02-1209",
+    "coreLines": [
+      402,
+      1190
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Each variant breaks one RFC 8785 canonical-form property Core 402 requires."
+  },
+  {
+    "test": "legacy:AS-11/resource-percent-escape-stays-literal",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-11-1209",
+    "coreLines": [
+      402,
+      1190
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "The exact issued wire grant distinguishes literal canonical key content from a transformed value, against a separately valid control."
+  },
+  {
+    "test": "legacy:AS-14/O7-unknown-release-permission-has-no-ordinary-fallback",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-04-1209",
+    "coreLines": [
+      1126,
+      1144,
+      2704
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Unknown release permission is unadvertised and refused invalid_authorization_details with no ordinary-grant fallback."
+  },
+  {
+    "test": "legacy:AS-14/reserved-ai-training-permission-not-advertised",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-01-1209",
+    "coreLines": [
+      1124,
+      1144,
+      2527
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Promote only the narrowly named reservation-advertisement check at this pinned registry snapshot."
+  },
+  {
+    "test": "legacy:AS-14/reserved-ai-training-permission-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t0-01-1209",
+    "coreLines": [
+      1124,
+      2527
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "No record in input; Core 1124 reserves the permission and 2527 requires invalid_authorization_details refusal, with ordinary control."
+  },
+  {
+    "test": "legacy:AS-14/unregistered-permission-not-advertised",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-03-1209",
+    "coreLines": [
+      1144
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Promote the actual advertisement observation and leave issuance and support of registered contracts to separate cases.",
+    "partial": true,
+    "unchecked": "grant issuance and implementation of a registered permission's defining contract"
+  },
+  {
+    "test": "legacy:AS-19/authorization-code-redemption-is-not-replayable",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-03-1209",
+    "coreLines": [
+      2535
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Promote only the sampled sequential OAuth refusal, not the first-redemption atomicity duty.",
+    "partial": true,
+    "unchecked": "first-redemption atomicity and token kinds outside the observed access-token result"
+  },
+  {
+    "test": "legacy:AS-2/dotted-nested-field-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t0-02-1209",
+    "coreLines": [
+      956,
+      1188
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "No-record case checks Core 1188 top-level-field-names-only restriction."
+  },
+  {
+    "test": "legacy:AS-2/duplicate-stream-name-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-04-1209",
+    "coreLines": [
+      956,
+      1206
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Duplicate stream names in a selection request are refused as invalid_authorization_details, per Core uniqueness and invalid-detail rules."
+  },
+  {
+    "test": "legacy:AS-20/P8-refresh-replay-preserves-held-data-state",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-01-1209",
+    "coreLines": [
+      1713,
+      2536,
+      2674,
+      2742
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Replay must issue nothing, inactivate family tokens and leave the grant active/permitted queryable by the superseded token; an introspect stand-in could mask family inactivation. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:411"
+  },
+  {
+    "test": "legacy:AS-24/core-request-allows-only-one-data-access-detail",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-11-1209",
+    "coreLines": [
+      1333
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Both single-detail controls reach review and the combined request must be refused without a companion credential."
+  },
+  {
+    "test": "legacy:AS-25/P4-family-delete-without-owner-receipt-date",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-02-1209",
+    "coreLines": [
+      1654,
+      1746
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "With no reported receipt it requires neither receipt nor deletion date, matching Core 1654, while the lifecycle answer shows the conveyed erasure. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-lifecycle.ts:56"
+  },
+  {
+    "test": "legacy:AS-25/P4-superseded-refresh-public-authentication",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-01-1209",
+    "coreLines": [
+      2541,
+      2781
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Superseded public revocation must end the grant revoked/permitted without recording delete; a revokeToken stand-in returning 200 is the sole observation of the revocation status. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:411"
+  },
+  {
+    "test": "legacy:AS-25/advertises-supported-revocation-endpoint",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-12-1209",
+    "coreLines": [
+      2541,
+      2779
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "No-record test checks Core lines 2541/2779: metadata must advertise the configured supported revocation endpoint, and absence or mismatch fails."
+  },
+  {
+    "test": "legacy:AS-25/revocation-validates-disposition",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-03-1209",
+    "coreLines": [
+      2541,
+      2781
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "No record; Core 2781 requires accepting keep/delete and rejecting other dispositions with invalid_request, checked via revocation and lifecycle state. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-lifecycle.ts:513"
+  },
+  {
+    "test": "legacy:AS-27/instant-bounds-retain-precision-and-offset",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-03-1209",
+    "coreLines": [
+      1501,
+      2543
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "No record; Core 1501 freezes bounds and 2543 forbids converting/rounding them, and the issued time_constraint is compared exactly, but the decision is adapter-observed. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-declare.ts:172"
+  },
+  {
+    "test": "legacy:AS-3/wildcard-grant-stream-names-are-unique",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-04-1209",
+    "coreLines": [
+      1397
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Observed issued grants (approval/token exchanges) must not repeat a stream name."
+  },
+  {
+    "test": "legacy:AS-32/token-response-agrees-with-authenticated-rs",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-03-1209",
+    "coreLines": [
+      1423
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Promote the equality comparison only for complete, observed grant pairs.",
+    "partial": true,
+    "unchecked": "missing or malformed grant deliveries, refresh exchanges and other grants"
+  },
+  {
+    "test": "legacy:AS-32/token-response-element-count",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-02-1209",
+    "coreLines": [
+      1415
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Exactly one element for the one issued grant is required, matching one element per covered grant."
+  },
+  {
+    "test": "legacy:AS-32/wildcard-token-response-carries-one-result",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-04-1209",
+    "coreLines": [
+      1415
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Single covered grant's token response carries exactly one authorization_details element."
+  },
+  {
+    "test": "legacy:AS-33/advertised-issuer-metadata-identifies-core-detail-types",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-05-1209",
+    "coreLines": [
+      1692,
+      1804,
+      2022,
+      2549
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Promote for issuer discovery and both advertisements, not for rejecting unknown types or processing the advertised types."
+  },
+  {
+    "test": "legacy:AS-39/advertises-valid-lifecycle-endpoint",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-12-1209",
+    "coreLines": [
+      1692,
+      2555
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "No-record test checks Core lines 2555/1692: decoded metadata must advertise a well-formed pdpp_grant_lifecycle_endpoint, and absence or malformation fails."
+  },
+  {
+    "test": "legacy:AS-4/wildcard-fields-expanded-before-issuance",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-04-1209",
+    "coreLines": [
+      1210,
+      1244,
+      1409
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Wildcard fields resolve to every permitted field in owner review before issuance."
+  },
+  {
+    "test": "legacy:AS-4/wildcard-stream-name-expanded-before-issuance",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-04-1209",
+    "coreLines": [
+      1204,
+      1244,
+      2517
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Wildcard stream expands in review to every declared stream exactly once with concrete fields."
+  },
+  {
+    "test": "legacy:AS-41/P1-owner-withdrawal-requires-each-disposition",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-01-1209",
+    "coreLines": [
+      1566,
+      1576
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Continuous and consumed grants are listed with unselected keep/delete and a missing disposition is rejected without effect, but ownerReview alone supplies the normalized listing and choices. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:500"
+  },
+  {
+    "test": "legacy:AS-41/P1-withdrawal-records-each-owner-disposition",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-04-1209",
+    "coreLines": [
+      1566,
+      2666
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Withdrawal of continuous+consumed grants records keep/delete separately in lifecycle answers."
+  },
+  {
+    "test": "legacy:AS-42/P1-keep-permits-held-data",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-04-1209",
+    "coreLines": [
+      2666
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Keep disposition answers held_data permitted."
+  },
+  {
+    "test": "legacy:AS-42/P1-keep-then-owner-erasure",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-04-1209",
+    "coreLines": [
+      1578,
+      2666
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Later owner erasure after keep flips answer to erase preserving original ending."
+  },
+  {
+    "test": "legacy:AS-43/D5-deletion-date-only-after-authenticated-receipt",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-01-1209",
+    "coreLines": [
+      1558,
+      1654,
+      1748,
+      2690
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Revoked-token reports are refused and owner stage/date appear only after recovery-authenticated receipt, but ownerReview alone supplies the normalized stage, receipt and deletion date. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:270"
+  },
+  {
+    "test": "legacy:AS-46/P9-decommission-shows-undelivered-erasure",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-02-1209",
+    "coreLines": [
+      1574,
+      1576
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "No record; it checks Core 1574 offered/recorded plus undelivered warning and Core 1576 keep/delete with neither preselected. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:332"
+  },
+  {
+    "test": "legacy:AS-47/D3-recovery-only-queries-and-writes-covered-grants",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-01-1209",
+    "coreLines": [
+      1716,
+      1717,
+      1746,
+      1808,
+      2688
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Disabled, mixed, covered and uncovered recovery behaviour is checked on normal surfaces; an introspect stand-in returning active:false could mask that sub-check. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:439"
+  },
+  {
+    "test": "legacy:AS-47/advertises-lifecycle-recovery-authorization-detail",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-05-1209",
+    "coreLines": [
+      1692,
+      1804,
+      2549
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Promote for advertising the recovery type only, not for implementing or enforcing recovery."
+  },
+  {
+    "test": "legacy:AS-5/stream-field-selection-is-explicit-and-nonempty",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-11-1209",
+    "coreLines": [
+      1178,
+      1188,
+      1210,
+      1248
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Keep scoped to the empty-list and no-fields-or-view refusals, not the correctness of issuing valid view grants."
+  },
+  {
+    "test": "legacy:AS-8/revoked-token-introspects-inactive",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-02-1209",
+    "coreLines": [
+      2521
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Active-before then active:false immediately after revocation is exactly Core 2521."
+  },
+  {
+    "test": "legacy:AS-9/introspection-carries-pdpp-extensions",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-02-1209",
+    "coreLines": [
+      1995,
+      1996,
+      1998,
+      2001,
+      2522
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Active, pdpp_token_kind client, bound grant_id and complete client context match the introspection table."
+  },
+  {
+    "test": "legacy:AS-9/token-response-forbids-caching",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-02-1209",
+    "coreLines": [
+      2738
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Both Cache-Control no-store and Pragma no-cache on the token response are required as Core 2738 states."
+  },
+  {
+    "test": "legacy:RS-1/list-streams-envelope",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-09-1209",
+    "coreLines": [
+      2060,
+      2071,
+      2076,
+      2077
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Checks the open list envelope, not stream contents or unrelated fields; no seeded grant is a fixture limitation, not Not applicable."
+  },
+  {
+    "test": "legacy:RS-1/owner-sparse-fields-keep-required-fields",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t0-02-1209",
+    "coreLines": [
+      410,
+      449,
+      2223
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "No-record case checks Core 2223 (owner schema-required fields included in sparse projection)."
+  },
+  {
+    "test": "legacy:RS-10/malformed-limit-rejected",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-05-1209",
+    "coreLines": [
+      2218,
+      2230
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Promote for malformed page-size handling only, not for every unsupported query shape."
+  },
+  {
+    "test": "legacy:RS-10/oversized-limit-clamped-with-warning",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-04-1209",
+    "coreLines": [
+      2218,
+      2232
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "For the sampled request, it decides the success status, maximum observed page size, and warning code against Core without needing to claim all warning or pagination obligations.",
+    "partial": true,
+    "unchecked": "warning message, enough authorized rows to show the cap is actively applied, and continuation behavior"
+  },
+  {
+    "test": "legacy:RS-10/owner-expand-undeclared-relation-rejected",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-09-1209",
+    "coreLines": [
+      2230,
+      2243,
+      2259,
+      2415
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "The product's returned metadata selects the undeclared relation and Core explicitly specifies the refusal code; a negative owner-capability declaration is Not verified (src/tests/resource-server.ts:2480; src/harness/runner.ts:775\u2013786)."
+  },
+  {
+    "test": "legacy:RS-10/owner-filter-unknown-field-rejected",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-09-1209",
+    "coreLines": [
+      2230,
+      2235,
+      2236,
+      2414,
+      2416
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Exact and range decisions use an absent field from actual metadata; the owner-capability declaration is only a guard and false stays Not verified (src/tests/resource-server.ts:2280; src/harness/runner.ts:775\u2013786)."
+  },
+  {
+    "test": "legacy:RS-10/unknown-parameter-rejected",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-09-1209",
+    "coreLines": [
+      2230,
+      2589
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "A readable control separates the refusal from inability to read, and the assertion adds no exact error-code condition."
+  },
+  {
+    "test": "legacy:RS-10/unsupported-bracketed-shape-rejected",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-09-1209",
+    "coreLines": [
+      2230,
+      2384,
+      2414,
+      2589
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "The malformed parameter has the structured Core invalid-request classification; the client check is unconditional and owner coverage only runs if the target declares owner tokens (src/tests/resource-server.ts:2443\u20132445)."
+  },
+  {
+    "test": "legacy:RS-11/alternate-identifiers-are-not-coerced",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-08-1209",
+    "coreLines": [
+      2442,
+      2482
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Alternate identifiers either select exactly themselves or get 400 unsupported_version with no records (494-501), per exact-compare Core 2442/2482."
+  },
+  {
+    "test": "legacy:RS-11/authorized-browser-preflight-and-read-permit-version",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-04-1209",
+    "coreLines": [
+      2494
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "The independent browser-policy fixture and ordinary preflight/read decide that the sampled authorized origin can send and read the selected version; this is not a general policy audit.",
+    "partial": true,
+    "unchecked": "other origins and credential configurations, policy non-widening beyond the sampled origin, and Vary behavior"
+  },
+  {
+    "test": "legacy:RS-11/http-contract-confirmation-on-read",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-03-1209",
+    "coreLines": [
+      2442,
+      2482,
+      2484,
+      2486,
+      2589
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Map to the named implicit/exact read and quoted-header rejection clauses, not whole-contract conformance."
+  },
+  {
+    "test": "legacy:RS-11/padded-version-keeps-identifier",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-08-1209",
+    "coreLines": [
+      2442
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Raw-transport padded 0.1 must select 0.1 and return records confirming it (477-484), per Core 2442 whitespace removal."
+  },
+  {
+    "test": "legacy:RS-11/selected-errors-and-head-confirm-contract",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-08-1209",
+    "coreLines": [
+      2486
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "No-record case checks Core 2486: selected-contract error and HEAD must confirm 0.1 (514-522, headConfirmation 25-30)."
+  },
+  {
+    "test": "legacy:RS-11/unsupported-version-rejected",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-03-1209",
+    "coreLines": [
+      2417,
+      2482,
+      2486,
+      2589
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Map the unsupported-status/code/parameter/no-selection-header duties; a genuinely supported distinct identifier is inconclusive rather than failing."
+  },
+  {
+    "test": "legacy:RS-14/compound-key-schema-requires-each-string-component",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-09-1209",
+    "coreLines": [
+      402,
+      788,
+      2109
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "The read observes full owner schema and checks every known compound component for required exact string; missing compound or owner fixture is Not verified, not a Core exemption."
+  },
+  {
+    "test": "legacy:RS-15/client-metadata-projection-closed",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-04-1209",
+    "coreLines": [
+      2110,
+      2150,
+      2594
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "For ordinary metadata shapes, actual frozen field names and the sampled current members are checked without interpreting an authorized empty capability placeholder as disclosure.",
+    "partial": true,
+    "unchecked": "other metadata members, noncanonical response shapes, frozen values and mutation of the current declaration"
+  },
+  {
+    "test": "legacy:RS-16/metadata-issuer-list-matches-deployment-topology",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-03-1209",
+    "coreLines": [
+      2054,
+      2594
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Documented topology is independent setup input, not observed internals; the normal metadata read proves exact issuer membership or omission, and unknown topology is not-run."
+  },
+  {
+    "test": "legacy:RS-16/protected-resource-metadata-published",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-10-1209",
+    "coreLines": [
+      2034,
+      2040
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Fetches well-known metadata and requires resource plus four required pdpp members."
+  },
+  {
+    "test": "legacy:RS-16/resource-discovery-matches-independent-identifier-and-issuer",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t0-02-1209",
+    "coreLines": [
+      2034,
+      2052,
+      2054
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Warning correctly reflects the SHOULD at Core 2052 while MUST metadata/issuer checks fail."
+  },
+  {
+    "test": "legacy:RS-16/unauthenticated-request-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-10-1209",
+    "coreLines": [
+      2036
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "No-token record read must return 401, the Core challenge path."
+  },
+  {
+    "test": "legacy:RS-19/expired-grant-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-04-1209",
+    "coreLines": [
+      2424,
+      2598
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Expired-grant bearer on normal records endpoint must get 401 Bearer invalid_token with authentication_error/grant_expired."
+  },
+  {
+    "test": "legacy:RS-19/revoked-grant-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-04-1209",
+    "coreLines": [
+      2425,
+      2598,
+      2785
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Revoked token polled on records endpoint within Core 60s propagation bound, with active-grant control."
+  },
+  {
+    "test": "legacy:RS-2/field-projection-not-exceeded",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-10-1209",
+    "coreLines": [
+      284
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Fails if returned data contains fields outside resolved grant projection."
+  },
+  {
+    "test": "legacy:RS-2/ungranted-stream-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-10-1209",
+    "coreLines": [
+      2422
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Requires exact 403 permission_error grant_stream_not_allowed for stream not in grant."
+  },
+  {
+    "test": "legacy:RS-20/append_only-delta-compares-horizons-in-key-order",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t0-01-1209",
+    "coreLines": [
+      313,
+      315
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Per-record presence, omission and retention legs exactly judge tombstones by horizon visibility."
+  },
+  {
+    "test": "legacy:RS-20/mutable_state-delta-compares-horizons-in-key-order",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t0-01-1209",
+    "coreLines": [
+      313,
+      315
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Per-record presence, omission and retention legs exactly judge tombstones by horizon visibility."
+  },
+  {
+    "test": "legacy:RS-20/time-window-tombstones-only-for-visible-records",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-01-1209",
+    "coreLines": [
+      313,
+      325,
+      2345
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Direct owner deletes and client changes_since reads decide presence, omission and the exact Core tombstone shape, so no single adapter member supplies the delta answer. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/vana-personal-server.target.json:310"
+  },
+  {
+    "test": "legacy:RS-23/client-single-instance-read-allows-omitted-selector",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-02-1209",
+    "coreLines": [
+      2336
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Frozen grant proves one instance and explicit/omitted HTTP reads return the seeded record, matching Core 2336 optional selector. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-seed-fixtures.ts:415"
+  },
+  {
+    "test": "legacy:RS-23/owner-single-instance-read-allows-omitted-selector",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-02-1209",
+    "coreLines": [
+      2336
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Explicit/omitted owner HTTP reads return the seeded record in the fixture's single-instance context, matching Core 2336 optional selector. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-seed-fixtures.ts:404"
+  },
+  {
+    "test": "legacy:RS-30/separated-sparse-read-follows-frozen-introspected-floor",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-04-1209",
+    "coreLines": [
+      2008,
+      2012
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "The paired ordinary read isolates one current-declaration fallback; verified co-location can make only the separated 2008 observation Not applicable, not 2012, and this supplied run has no topology receipt to audit.",
+    "partial": true,
+    "unchecked": "co-located equivalent, other prohibited derivations, and other read surfaces"
+  },
+  {
+    "test": "legacy:RS-30/sparse-fieldset-preserves-frozen-required-data",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-03-1209",
+    "coreLines": [
+      284,
+      449
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "List and single reads must return exactly requested plus stored frozen-required data per Core 284/449, with fixture fields as oracle. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-seed-fixtures.ts:356"
+  },
+  {
+    "test": "legacy:RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-03-1209",
+    "coreLines": [
+      284,
+      449,
+      453,
+      2251
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Hidden-field change must not redeliver and granted omitted-field change must, with sparse data preserved, per Core 449/453/2251. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-seed-fixtures.ts:356"
+  },
+  {
+    "test": "legacy:RS-4/recovery-credential-is-not-read-authority",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-02-1209",
+    "coreLines": [
+      1717,
+      1808
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "No record; Core 1808 requires the RS reject the lifecycle-only recovery token, and ordinary-token controls first prove reads work. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:552"
+  },
+  {
+    "test": "legacy:RS-4/token-kind-not-inferred-from-syntax",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-10-1209",
+    "coreLines": [
+      1971
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Forged owner-shaped token must be refused while genuine owner token control reads."
+  },
+  {
+    "test": "legacy:RS-6/cursor-not-accepted-as-changes-since",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-06-1209",
+    "coreLines": [
+      323,
+      2413
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Distinct token spaces (323) and malformed/unrecognized token error (2413) support 400 invalid_cursor."
+  },
+  {
+    "test": "legacy:RS-6/malformed-cursor-rejected",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-06-1209",
+    "coreLines": [
+      2413
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Exactly the error-table requirement for a malformed cursor."
+  },
+  {
+    "test": "legacy:RS-6/order-mismatched-cursor-rejected",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-06-1209",
+    "coreLines": [
+      2247
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Cursor is bound to order context and mismatch must be invalid_cursor; same-order control is the bound-context converse."
+  },
+  {
+    "test": "legacy:RS-6/ungranted-stream-error-classification",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-10-1209",
+    "coreLines": [
+      2422
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Checks 403 and grant_stream_not_allowed classification from Core error table."
+  },
+  {
+    "test": "legacy:RS-7/deletion-surfaces-as-a-tombstone",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t1-03-1209",
+    "coreLines": [
+      313,
+      2345
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Wire sync/delete/detail reads require a deleted:true tombstone with no data and the record gone, matching Core 313/2345. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/vana-personal-server.target.json:310"
+  },
+  {
+    "test": "legacy:RS-7/paginated-sync-session-anchored-to-one-horizon",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t0-02-1209",
+    "coreLines": [
+      2255
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "No-record case checks Core 2255 session-horizon anchoring and next-session surfacing."
+  },
+  {
+    "test": "legacy:RS-7/sync-eligibility-computed-on-the-authorized-projection",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-06-1209",
+    "coreLines": [
+      2251
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Hidden-field change must not surface and visible-field positive control must, per 2251; adapter only arranges writes."
+  },
+  {
+    "test": "legacy:RS-8/terminal-page-carries-next-changes-since",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-06-1209",
+    "coreLines": [
+      323,
+      2586
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Terminal page must carry next_changes_since."
+  },
+  {
+    "test": "legacy:RS-9/client-token-exact-filter-rejected",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-10-1209",
+    "coreLines": [
+      2234
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Exact filter must return 400 invalid_request."
+  },
+  {
+    "test": "legacy:RS-9/client-token-expand-limit-rejected",
+    "reviewer": "muse/dot review job pdpp-conf-promo-t2-10-1209",
+    "coreLines": [
+      2239
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Expand_limit must return 400 invalid_request, with unparameterized control."
   }
 ]
