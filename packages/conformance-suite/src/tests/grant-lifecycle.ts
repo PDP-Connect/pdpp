@@ -24,6 +24,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
+import { SelfTestAdapter } from "../targets/self-test-adapter.ts";
 
 /**
  * How long resource-server reads may keep serving a revoked grant before the
@@ -279,8 +280,9 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
 
       const attempt = await adapter.reissueAgainstConsumedGrant(first.grantId);
       const evidence = attempt.evidence ? [attempt.evidence] : [];
-      // An in-process decision sent no request, so it cites none; a decision over the wire must cite its exchange.
-      if (attempt.kind === "inconclusive" || !(evidence.length || attempt.inProcess)) {
+      // Only the bundled diagnostic target can exercise this without an HTTP exchange. A live adapter's flag is not evidence.
+      const localDiagnostic = adapter instanceof SelfTestAdapter && adapter.answersInProcess === true;
+      if (attempt.kind === "inconclusive" || !(evidence.length || (localDiagnostic && attempt.inProcess))) {
         const detail = attempt.kind === "inconclusive" ? attempt.detail : "The issuance decision carried no evidence.";
         return { ...unverified(detail), evidence };
       }

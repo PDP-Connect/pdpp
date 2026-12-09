@@ -242,6 +242,8 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   readonly metadataUrl: string;
   /** Capture the owner's displayed confirmation for the selected synthetic grant after an owner delete. */
   readonly observeOwnerErasureConfirmation?: (grantId: string) => Promise<OwnerErasureConfirmation | null>;
+  /** Timestamp captured at issuance for this exact access token, on the issuer's clock, not derived from its grant. */
+  readonly observeTokenIssuedAt?: (accessToken: string) => Promise<number | undefined>;
   /** Open real owner actions, OAuth grants and independently captured history in a disposable namespace. */
   readonly openOwnerLifecycle?: () => Promise<OwnerLifecycleFixture>;
   /** Open an extended access profile fixture without requiring owner display or history readback. */
