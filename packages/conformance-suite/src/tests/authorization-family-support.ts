@@ -21,7 +21,11 @@ import {
 import type { AssertionEvidence, AssertionOutcome, NotVerifiedCause } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import type { PublicRefusalAnswer } from "./public-refusal-answer.ts";
-import { classifyPublicRefusalAnswer, isErrorCode } from "./public-refusal-answer.ts";
+import {
+  classifyPublicRefusalAnswer,
+  isErrorCode,
+  missingPendingPublicRefusalControl,
+} from "./public-refusal-answer.ts";
 import { PURPOSE_CODE } from "./selection-request-shape.ts";
 
 export const plain = { name: FIXTURE.stream, fields: [FIXTURE.minimum] };
@@ -447,6 +451,8 @@ export interface RefusalDecisions {
   readonly probesRefused: readonly boolean[];
   /** A missing decision when every observed answer otherwise refused the request as public invalidity. */
   readonly probesUnanswered: readonly (boolean | string | undefined)[];
+  /** For each probe, its entry points where the arranged valid controls did not reach observed pending owner review. */
+  readonly probesWithoutPendingControls?: readonly (readonly string[])[];
   /** Terminal or pending evidence, by invalid request and entry. Does not open or finish a review. */
   readonly publicAnswers?: readonly (readonly PublicRefusalAnswer[])[];
 }
@@ -455,12 +461,19 @@ function unobservedEntry(evidence: Early, entry: EntryPoint) {
   return evidence.hop === "unanswered" ? `${entry.name}: ${evidence.said}` : undefined;
 }
 
-/** A PAR receipt is an accepted opening for valid controls: it is the evidence that the valid request was taken in. */
-async function publicDecision(family: AuthorizationFamily, sent: Sent): Promise<Early> {
-  if (sent.entry.viaPar && (await hopOf(sent.response, family.client, sent.state)) === "accepted") {
-    return { hop: "review", responses: [sent.response], said: "accepted pushed authorization request" };
-  }
-  return earlyOf(family, sent);
+/** Observe only the opening: never finish a valid control just to judge the separate invalid request. */
+async function observePublicControl(family: AuthorizationFamily, sent: Sent) {
+  const acceptedReceipt = sent.entry.viaPar && (await hopOf(sent.response, family.client, sent.state)) === "accepted";
+  const review = await earlyOf(family, sent);
+  return {
+    entry: sent.entry.name,
+    pendingOwnerReview: review.hop === "review" && review.review !== undefined,
+    observation: review.said,
+    // Keep existing admission and failure classification distinct from evidence of pending review.
+    accepted: acceptedReceipt || review.hop === "review" || review.hop === "issued",
+    unanswered: acceptedReceipt ? undefined : unobservedEntry(review, sent.entry),
+    responses: review.responses,
+  };
 }
 
 const finishings = new WeakMap<Sent, Promise<Early>>();
@@ -585,6 +598,7 @@ export async function decideRefusals(
     controlsAccepted: await Promise.all(controls.map(accepted)),
     ...summarizePublicAnswers(publicAnswers),
     publicAnswers,
+    probesWithoutPendingControls: probes.map(() => ["the probed authorization entry point"]),
   };
 }
 
@@ -605,13 +619,14 @@ function summarizePublicAnswers(publicAnswers: readonly (readonly PublicRefusalA
 export async function decideSentRefusals(
   family: AuthorizationFamily,
   controls: readonly Sent[],
-  probes: readonly (readonly Sent[])[]
+  probes: readonly (readonly Sent[])[],
+  matchedControls?: readonly (readonly Sent[] | undefined)[]
 ) {
-  const controlDecisions = await Promise.all(controls.map((sent) => publicDecision(family, sent)));
+  const controlDecisions = await Promise.all(controls.map((sent) => observePublicControl(family, sent)));
+  const controlByRequest = new Map(controls.map((sent, index) => [sent, controlDecisions[index]] as const));
   const probeDecisions = await Promise.all(
     probes.map((row) => Promise.all(row.map((sent) => finishedOf(family, sent))))
   );
-  const wasAccepted = ({ hop }: Early) => hop === "review" || hop === "issued";
   const publicAnswers = await Promise.all(
     probeDecisions.map((row, index) =>
       Promise.all(
@@ -625,13 +640,18 @@ export async function decideSentRefusals(
     )
   );
   const decisions: RefusalDecisions = {
-    controlsAccepted: controlDecisions.map(wasAccepted),
-    controlsUnanswered: controlDecisions.map((decision, index) => {
-      const sent = controls[index];
-      return sent && unobservedEntry(decision, sent.entry);
-    }),
+    controlsAccepted: controlDecisions.map(({ accepted: admitted }) => admitted),
+    controlsUnanswered: controlDecisions.map(({ unanswered: unansweredControl }) => unansweredControl),
     ...summarizePublicAnswers(publicAnswers),
     publicAnswers,
+    probesWithoutPendingControls: probes.map((row, index) => {
+      // Where the fixture names the exact counterpart, another valid shape cannot substitute for it.
+      const candidates =
+        matchedControls?.[index]?.flatMap((sent) => controlByRequest.get(sent) ?? []) ?? controlDecisions;
+      return [...new Set(row.map(({ entry }) => entry.name))].flatMap(
+        (entry) => missingPendingPublicRefusalControl(entry, candidates) ?? []
+      );
+    }),
   };
   return {
     decisions,
@@ -719,11 +739,21 @@ export function refusalOutcome(
       cause: "target",
     };
   }
+  const missingPending = new Set(indexes.flatMap((index) => decisions.probesWithoutPendingControls?.[index] ?? []));
+  if (misclassified.length === 0 && missingPending.size > 0) {
+    return {
+      outcome: "not-verified",
+      missingInput: `A matched valid control observed pending in authenticated owner review on ${[...missingPending].join(", ")}; an opening receipt, sign-in redirect or issued result is not that observation.`,
+      cause: "target",
+    };
+  }
   const wrongDetails = detailsFor(misclassified, "wrong-refusal");
   return observed(
     source,
     misclassified.length === 0,
-    "The valid controls were accepted and the selected invalid requests were refused as invalid_authorization_details.",
+    decisions.probesWithoutPendingControls === undefined
+      ? "The valid controls were accepted and the selected invalid requests were refused as invalid_authorization_details."
+      : "The matched valid controls were observed pending owner review, and the selected invalid requests were refused as invalid_authorization_details.",
     wrongDetails
       ? `The valid controls were accepted, but ${wrongDetails}; expected invalid_authorization_details.`
       : `Invalid request ${numbered(misclassified)} (of ${probes.probesRefused.length}) was not refused as invalid_authorization_details, though the valid controls were accepted.`
@@ -1335,7 +1365,15 @@ export function shapeCase(
       decisions,
       controlResponses,
       probeResponses: invalidResponses,
-    } = await decideSentRefusals(family, sentControls.flat(), publicProbes);
+    } = await decideSentRefusals(
+      family,
+      sentControls.flat(),
+      publicProbes,
+      publicProbes.map((_, index) => {
+        const matched = declarationDependent.find(({ probe }) => probe === index);
+        return matched === undefined ? undefined : (sentControls[matched.control] ?? []);
+      })
+    );
     if (!bindings) {
       return withExchangeEvidence(
         judgeRefusals(

@@ -13,6 +13,25 @@ export type PublicRefusalDecision =
   | { readonly kind: "wrong-refusal"; readonly detail: string }
   | { readonly kind: "unanswered"; readonly detail: string };
 
+/** A control may admit the request, but only an observed pending review can support a refusal Pass. */
+export interface PublicRefusalControl {
+  readonly entry: string;
+  readonly observation: string;
+  readonly pendingOwnerReview: boolean;
+}
+
+export function missingPendingPublicRefusalControl(
+  entry: string,
+  controls: readonly PublicRefusalControl[]
+): string | undefined {
+  const matching = controls.filter((control) => control.entry === entry);
+  if (matching.some((control) => control.pendingOwnerReview)) {
+    return;
+  }
+  const observations = [...new Set(matching.map(({ observation }) => observation))];
+  return observations.length ? `${entry} (${observations.join("; ")})` : entry;
+}
+
 const ERROR_CODE = /^[a-z_]+$/u;
 
 /** An OAuth error code as the protocol spells it: lower case words joined by underscores. */
