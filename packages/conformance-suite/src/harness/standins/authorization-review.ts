@@ -403,7 +403,7 @@ function renderReviewHtml(
   accessModeText: string | null,
   accessModeLanguage: string
 ): string {
-  const literal = fault === "5.10-8" ? (value: string) => escapeHtml(escapeHtml(value)) : escapeHtml;
+  const literal = fault === "5.10-8" ? (value: string) => value : escapeHtml;
   // Core 6.5-5: each display value and each client-authored value is isolated in its own direction; the fault drops it.
   const dir = fault === "6.5-5" ? "" : ' dir="auto"';
   const requester = shown.requesterLabel ?? "";

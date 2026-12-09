@@ -62,6 +62,8 @@ export const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> 
 // AS-3a judges the issued grant for a purpose code outside Appendix A (7-1383-5). Under AS-6a the server issues no such
 // grant to inspect. A refusal alone also does not reveal whether the cause was local policy or registry membership.
 export const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
+  // Core 879 allows any phrasing of the meaning, so a render without the verbatim meaning is undecided, not a fail.
+  "5.R879-1": ["5.R879-1/authorization-family-consent-time-meaning-rendered"],
   "AS-6a": [
     "AS-3a/authorization-family-complete-grant-and-protected-delivery",
     "AS-6a/authorization-family-extension-purpose",
@@ -135,7 +137,6 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   // It also changes the reviewed description: the exact-review case sees the review change between approval and retention, and
   // the commitments case sees a recipient commitment missing from the review.
   "6.R1091-2": [
-    "5.10-8/authorization-family-inert-client-review-text",
     "AS-15a/authorization-family-exact-review-and-stale-approval",
     "AS-31a/authorization-family-request-commitments-and-retention-shape",
   ],

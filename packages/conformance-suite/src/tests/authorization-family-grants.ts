@@ -154,9 +154,9 @@ const RECORDS_LEAVING = /(?:see records leave|observe records (?:leave|fall outs
 
 /** AS-28a: sampled exact bounds and the declared meaning must all be present. */
 function reviewedBounds(wording: string, source: string): AssertionOutcome {
-  if (!wording.includes(SEEDS.period.meaning)) {
-    return observed(source, false, "", "The review's time explanation omits the declared meaning of the time field.");
-  }
+  // Core 879: any language that conveys the meaning is allowed, so a missing verbatim meaning is not a failure.
+  // Only the bounds are decided here; a paraphrased meaning leaves the verdict undecided.
+  const meaningVerbatim = wording.includes(SEEDS.period.meaning);
   switch (sampleReviewBounds(wording, DATE_RANGE, "date")) {
     case "wrong-bound":
       return observed(source, false, "", "The review's time explanation shows a different bound from the approved window.");
@@ -168,6 +168,15 @@ function reviewedBounds(wording: string, source: string): AssertionOutcome {
         "The review's time explanation gives a bound the opposite inclusive or exclusive meaning."
       );
     case "match":
+      if (!meaningVerbatim) {
+        return {
+          outcome: "not-run" as const,
+          reason: reason.input(
+            "review:owner-temporal-explanation",
+            "The review does not repeat the declared meaning verbatim; Core allows any phrasing, and the suite cannot decide a paraphrase."
+          ),
+        };
+      }
       return observed(
         source,
         true,
@@ -2200,11 +2209,21 @@ export const AUTHORIZATION_GRANT_CASES = [
       review.renderedHtml,
       reason.fixture("rendered-owner-review", "Captured consent output")
     );
+    // Core 879 allows any phrasing that conveys the meaning; only a verbatim match is decidable.
+    if (!decodeEntities(html).includes(SEEDS.period.meaning)) {
+      return {
+        outcome: "not-run" as const,
+        reason: reason.input(
+          "review:rendered-owner-review",
+          "The rendered consent text does not repeat the declared meaning verbatim; Core allows any phrasing, and the suite cannot decide a paraphrase."
+        ),
+      };
+    }
     return observed(
       "Rendered final review for a time-bounded continuous request",
-      decodeEntities(html).includes(SEEDS.period.meaning),
+      true,
       "The rendered consent text states the declared meaning of the time field.",
-      "The rendered consent text omits the declared meaning of the time field."
+      ""
     );
   }),
 

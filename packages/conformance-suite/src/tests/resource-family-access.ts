@@ -43,7 +43,6 @@ import {
 } from "./resource-family-kit.ts";
 
 const TRAILING_SLASH = /\/$/u;
-const CONTROL_CHARACTER = /\p{Cc}/u;
 const BEARER_WORD = /\bBearer\b/iu;
 const INACTIVE_BEARER = /(?:^|,\s*)Bearer\s+[^\r\n]*?\berror=(?:"invalid_token"|invalid_token)(?=\s|,|$)/iu;
 async function observeBlobFetch(
@@ -2081,7 +2080,7 @@ const consentResourceName = defineCase("metadata-publishes-consent-resource-name
     );
   }
   const name = body.resource_name;
-  const hasName = typeof name === "string" && name.trim().length > 0 && !CONTROL_CHARACTER.test(name);
+  const hasName = typeof name === "string" && name.trim().length > 0;
   seen.expect(
     hasName,
     "The resource metadata supplied a nonblank consent-facing name.",

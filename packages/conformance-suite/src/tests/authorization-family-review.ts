@@ -1163,12 +1163,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
       review.renderedHtml,
       reason.fixture("rendered-owner-review", "Captured HTML consent output")
     );
-    const escaped = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    // Core 5.10 mandates the outcome (value cannot become markup), not a technique: escaping, sanitizing or
+    // any safe construction passes. So judge only that no injected tag survives as live markup.
+    const injectedTags = ["<Club>", "<history>", "<note>"];
     return observed(
       "HTML text sinks for requester name, purpose and client claim",
-      Object.values(sinks).every((value) => !html.includes(value) && html.includes(escaped(value))),
-      "The inert text reached all exercised review sinks as escaped text.",
-      "An exercised sink interpreted untrusted text as markup or lost the text."
+      Object.values(sinks).every((value) => !html.includes(value)) && injectedTags.every((tag) => !html.includes(tag)),
+      "No untrusted review text reached the owner review as live markup.",
+      "An exercised sink interpreted untrusted text as markup."
     );
   }),
 
