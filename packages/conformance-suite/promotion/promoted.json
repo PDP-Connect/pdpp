@@ -7,8 +7,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Directly probes Core 402 no Unicode/case normalization.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "37dd7af78b1ff976fc5e191673c530a1357ea190600c3cbe0e894bbbc38f919a",
     "sourceHashScope": "case"
   },
@@ -20,8 +20,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Fields+view on an ungranted stream must get 400 invalid_request before stream authorization, per Core 449 syntax-before-stream order; the baseline check only gates to not-run.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -33,8 +33,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "An ungranted stream with an ungranted field must get grant_stream_not_allowed, showing stream authorization precedes field comparison as Core 449 requires.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -46,8 +46,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Control fields=[*] against refused [*,field] and [*,*] on normal authorization entry points decides Core 1188's sole-element rule.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -59,8 +59,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "A resources selection accepted with one instance and refused with two instance_ids decides Core 1190's single-instance rejection.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -72,8 +72,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Not-applicable follows from Core 1232, whose duty applies at every supported entry point including pushed requests, so no advertised pushed endpoint means no duty; when supported, valid and invalid pushes must answer 201/request_uri or an OAuth error with no owner-interaction answer.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "38918faa63d492767d062d8643e0bf59297c16da015f9c7596ae319be70744b1",
     "sourceHashScope": "case"
   },
@@ -85,8 +85,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Review-shown expiry and issued grant expiry are compared on the same exchange, failing a grant expiry omitted from review and requiring the same instant Core 1282 requires in both.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "1027ee1c520ac07abaf64ad053ac0cdf59eae07204448dd16a4494f01ba58661",
     "sourceHashScope": "case"
   },
@@ -98,8 +98,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "An ordinary detail control against the same detail plus an unknown member decides Core 1099's reject-unknown-members duty.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -111,8 +111,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Cross-scoped grants on two streams are listed through normal record reads and each must show only its own authorized handle, per Core 1398 per-stream authorization.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "54d6d27c156528a1572e535e323e7db705b2cf5b46af9b9156a8459429fe2ce4",
     "sourceHashScope": "case"
   },
@@ -124,8 +124,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "A grant with no resources selector must list all eligible seeded records in the authorized instance, as Core 1403 absent-means-all requires.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "0a15fddda67a403aac55097554934909eccb3189bc4561fe32872cdf81a03c33",
     "sourceHashScope": "case"
   },
@@ -139,8 +139,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Public and confidential branches each require an ordinary refusal, unchanged target and a positive authenticated control; owner ending hook only arranges the public fixture.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "79a52dfd47bc247cd66a6b6e2a2444e494de137337fb0ff895179880dc03208a",
     "sourceHashScope": "case"
   },
@@ -156,8 +156,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "The first authenticated disposition provides a decodable ended-grant fixture; separate write and report verdicts cover the stale public token, not recovery-token success.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "241078c7e3448c193140f1ac61e652722da86154457134c719425b9637e49df3",
     "sourceHashScope": "case"
   },
@@ -170,9 +170,25 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "P7D control accepted and non-PnD forms refused as invalid_authorization_details on each OAuth entry point.",
+    "reviewerFamily": "muse",
+    "makerFamily": "claude",
+    "sourceHash": "7023157b77a74cd348212bb77f109608fe8bc2192abac00c81a5b31bd563445e",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "family:8.L2045a/metadata-token-kinds-and-self-export-match-reads",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-02-1209",
+    "coreLines": [
+      2045,
+      2046
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Advertised kinds and self-export flag match served client/owner reads; refused direction stays unresolved. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/src/vana-ps-resource-probes.ts:55",
+    "partial": true,
+    "unchecked": "self-export flag when owner read is refused, and unprobed profile kinds",
     "makerFamily": "claude",
     "reviewerFamily": "muse",
-    "sourceHash": "7023157b77a74cd348212bb77f109608fe8bc2192abac00c81a5b31bd563445e",
+    "sourceHash": "7b6793776cb6656cbb82ee7960f4510922a0e62ca8c9a905e38115d532a82a70",
     "sourceHashScope": "case"
   },
   {
@@ -183,8 +199,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Protected-resource metadata of an inventory-confirmed Core-only deployment must omit capabilities per Core 2056, but that inventory is kit-supplied. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-resource-probes.ts:28",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "2c25672d31db6fe4442c652187dacccf370cd6c430c657d3f6ab32ae8e78a123",
     "sourceHashScope": "case"
   },
@@ -197,8 +213,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Ungranted-stream metadata is refused 403 grant_stream_not_allowed per 2107 and the error table.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "7bff063e4e8e6fb2f8713b8e86f7cefba00ebf6e1b9dbfba52ab58e5437fa03a",
     "sourceHashScope": "case"
   },
@@ -211,8 +227,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "The overfull fixture makes both sizes and the nonfatal warning observable.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "15c91192fdb117781f22337a61f6870860436451ebf87495114d7133e2c624b9",
     "sourceHashScope": "case"
   },
@@ -226,8 +242,8 @@
     "note": "This proves rejection of the sampled dotted selector, not rejection of every possible nested property.",
     "partial": true,
     "unchecked": "real nested values and a successful ordinary top-level field selection",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "086714fa96163eb9d66785abc8421f76f05afbd37d228cb3e9cccd5b376c3737",
     "sourceHashScope": "case"
   },
@@ -240,8 +256,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Schema floor judged on the same record against independently seeded required fields.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -254,8 +270,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Promote the pinned newly visible record witness, not unrelated deletion or projection-diff requirements.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "5ef8c0cb5bd2a1353ae9648002ee0e55aecc9fa528de8875da388e0e2a98b8e4",
     "sourceHashScope": "case"
   },
@@ -269,8 +285,8 @@
     "note": "The promoted claim is the direct single-record witness for the sampled valid and absent keys.",
     "partial": true,
     "unchecked": "other keys, owner expansion, client expansion refusal and optional evidence",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "35dc93480cae2c12a583ec176e8b32b04d5e7d753abab7561726faa53f87bbcd",
     "sourceHashScope": "case"
   },
@@ -284,8 +300,8 @@
     "note": "The fixture arrangement and permitted request marker do not supply the deciding returned identities.",
     "partial": true,
     "unchecked": "other canonical string shapes, owner expansion and evidence",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "1d9e98221e2385b0ee4e29cabd2787c58554db5272ca80af1534956c340ad240",
     "sourceHashScope": "case"
   },
@@ -298,8 +314,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Covers both multi-instance selector duty and single-instance optional selector.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "f46e3474f855a33ea9ef6bb8acd1473c5bd83b4c9b2b0e3f3a8c3e5ea3745c7e",
     "sourceHashScope": "case"
   },
@@ -311,8 +327,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Control proves owner fields projection works before the unknown-field probe.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "0bff2d0e96e58584ffa94c3d478e967dc6b55855519bf82cd963b24de359f041",
     "sourceHashScope": "case"
   },
@@ -327,8 +343,8 @@
     "note": "Keep the classification and exact status/type evidence without attributing unmeasured response-body or lookup-order guarantees.",
     "partial": true,
     "unchecked": "whole-read zero records, fields param, exact names, pre-lookup order and schema-state invariance",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "d803f5011ee2a583baf6483db2596c3330d1c419e2028feae8bc24eb02bf18c4",
     "sourceHashScope": "case"
   },
@@ -342,8 +358,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "NA follows Core condition: client expand[] must get 400 invalid_request before declaration lookup (Core 2239), making insufficient_scope unreachable; non-refusal yields error, not NA (462-463).",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -357,8 +373,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "NA follows Core condition: client filter[...] must get 400 invalid_request before evaluation (Core 2234), making grant_time_range_exceeded unreachable; non-refusal yields error, not NA (462-463).",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -373,8 +389,8 @@
     "note": "The positive profile duties are conditionally inapplicable under Core 2660 and, for this helper's Not applicable branch, require empty product advertisement plus decisive refusal evidence.",
     "partial": true,
     "unchecked": "positive approval, evidence binding, lifecycle, training and cessation duties of a registered supported profile",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "545c853042d97e52eab8aa3e4e93df4a6aadd1ab6b60a4bd23a4c21c4e8276e6",
     "sourceHashScope": "case"
   },
@@ -387,8 +403,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "After acknowledged delete revocation it fails on active/permitted and passes only on erase with the Core-required instruction fields.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "f4234b7be49932e17277045c0c9d75aa7f6b982c9337b90d561bb058ce5ff6fb",
     "sourceHashScope": "case"
   },
@@ -400,8 +416,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Owner ending is setup via the deployment-defined control, while observation is the normal refresh and lifecycle endpoints and any issued token fails.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "69974c93ed8e0fc51fe7dd021b64f7f60d2ac4fb6deaeb54886ca62f2748f453",
     "sourceHashScope": "case"
   },
@@ -413,8 +429,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Issued, introspected, reviewed and retained surfaces are checked for the exact frozen required_fields floor.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "96d6eec9909d34d8f9092b8713d0304a3adc2dcb1be7a9191f09549e41b31ebd",
     "sourceHashScope": "case"
   },
@@ -427,8 +443,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "A public client revoking with only a superseded refresh token must end the grant revoked/permitted with no erasure disposition recorded.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "383fde0b199748bb1a7150fb30ee4a6a5d00d2ca4e62d4338a9f3d2924036ff4",
     "sourceHashScope": "case"
   },
@@ -445,9 +461,26 @@
     "note": "Lists, a seeded record, owner delete and absence are checked on their normal routes; for redirected blobs credit only observable handoff, not the target.",
     "partial": true,
     "unchecked": "full response schemas and validity/contents of signed redirect targets",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "85f110699ab5b02a27ca39f7d4f7c5870c509fa0a242763b210bdcf754e61544",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "family:RS-16a/metadata-names-issuer-and-query-base",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-02-1209",
+    "coreLines": [
+      2044,
+      2054,
+      2595
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Issuer list and query base are held against kit inventory and a live stream listing. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/src/vana-ps-resource-probes.ts:46",
+    "partial": true,
+    "unchecked": "401 WWW-Authenticate challenge",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "333f796f94a964b07079067792de4d6ab9544d1aeb749ea93eea6d0481c0ec35",
     "sourceHashScope": "case"
   },
   {
@@ -459,8 +492,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "An unknown bearer on the ordinary read must get 401, Bearer invalid_token challenge, and authentication_error, with no records disclosed.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "54d45ec346030fd5aabb419a452db267d36e86d81ff90aedcab25bc192ed1a49",
     "sourceHashScope": "case"
   },
@@ -472,8 +505,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Resumed sync must carry exactly one tombstone for the deleted record (360-362) with exact client shape (370-377), per Core 2599.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "e4fbbb8763766ea48e63f73350fc7b2cc3453265ecdac5dada34950cb01dd8b7",
     "sourceHashScope": "case"
   },
@@ -488,8 +521,8 @@
     "note": "The expected fixture membership detects the sampled date/instant boundary mistakes; the comparison never claims to distinguish current from frozen declarations.",
     "partial": true,
     "unchecked": "whether the same grant ignores a changed declaration, owner reads and other surfaces",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "fe1152755eba17a3b621cb1d242461885fe0dde2015153efb07fec1a0457f84e",
     "sourceHashScope": "case"
   },
@@ -503,8 +536,8 @@
     "note": "Separate valid and excluded readings substantiate only the sampled client list/detail, arranged initial sync and initially available blob; the storage change arranges the fixture.",
     "partial": true,
     "unchecked": "subsequent sync pages, owner range reads, changed declaration and exact blob error envelope",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "a6ca35e1b4a5602d1b521f8ec49c6d629ef0049412062b693444a4339d10a07f",
     "sourceHashScope": "case"
   },
@@ -519,8 +552,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "The positive fixture control and independent missing-selector refusal decide the precise blob duty, with detail and list URLs checked separately; uncovered-instance refusal is also Core.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "63478ae5f122a5dc2084923a3ce71d39383bebc2af23fde11828690e37485772",
     "sourceHashScope": "case"
   },
@@ -536,8 +569,8 @@
     "note": "Exact seeded handle/identity comparisons and a structured single-read refusal distinguish the sampled grant stream, instance and resource restrictions.",
     "partial": true,
     "unchecked": "frozen time/sort and field/evidence rules, one-grant attribution and other endpoints",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "88c0d91bc05ef5303d5cacaebfeb1014913c8a7c2c2b0395d006ba78c00e29f0",
     "sourceHashScope": "case"
   },
@@ -553,8 +586,8 @@
     "note": "Compare the exact stored values retained under the sparse list with its populated baseline; this does not establish every frozen-floor rule.",
     "partial": true,
     "unchecked": "malformed resolved floors, changed declarations, evidence, tombstones and other read surfaces",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "6ab3cec73393f8d901649c11e3782c05f2d49224e9fb18a7f67062cff5ccc27f",
     "sourceHashScope": "case"
   },
@@ -575,8 +608,8 @@
     "note": "Credit only matching status/type/code in named refusal samples plus the sampled Request-Id; do not map the missing/junk credential cases to authenticated inactive-grant behavior.",
     "partial": true,
     "unchecked": "inactive-token challenge, remaining error envelope fields/statuses and Request-Id on other operations",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "787a646084fa2670136a338282bbae4a85f4c14a254616942daa7db73aedd02c",
     "sourceHashScope": "case"
   },
@@ -590,8 +623,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Checks in-projection change, arrival, tombstone, and omission of hidden-field-only change (151-178), matching Core 2251/2585.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cbf102ec3f657e47053a52fb0efeededc9aac75fdbe9775b4f09ca2585b054ec",
     "sourceHashScope": "case"
   },
@@ -605,8 +638,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Non-terminal pages must omit next_changes_since (272-273), terminal page must carry it (282-283) and seed next session (209).",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "bf243fb17b485a4a86383bd9f65c036c8a315360a074d30503c1dfaf06c1a961",
     "sourceHashScope": "case"
   },
@@ -618,8 +651,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "pdpp_disposition=purge must be refused 400 invalid_request and keep must be accepted, exactly as Core requires of an RFC 7009 AS.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "d037175daf26237e62c86f9f6f436462fdc45f7de9e6cd7603f652dad937ec84",
     "sourceHashScope": "case"
   },
@@ -633,8 +666,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Refresh-family revocation without disposition must end the grant revoked/permitted with no erasure and make both family access tokens inactive.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "ef3e767683be5829c7e54d98264e1273b190fde305f9ac64a8bc59789fd07716",
     "sourceHashScope": "case"
   },
@@ -647,8 +680,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Access-token revocation ends that token, leaves a family-covered grant permitted, and ends an uncovered grant revoked/permitted.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "59eda0df8dd27ac45ded6f0a412b4eeaf9763ef1b9c1a46f59a451be520b77e3",
     "sourceHashScope": "case"
   },
@@ -661,9 +694,24 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Promote the observed later-redemption refusal/no-issued-token duty only; simultaneous atomic consumption is explicitly a distinct check.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "ba13e7371bfdaea7996ddba8dab7544cb72e3cd83a2314d665285b3fa4a19616",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:4.3-5/owner-review-explains-envelope-identity-outside-fields",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-01-1209",
+    "coreLines": [
+      286
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Pass requires the rendered review to identify the record, explain the identifier remains when its field is withheld, and issue the restricted stream on acceptance. | kit check pdpp-conf-kitcheck-i3t1-1-1209: conformance/src/vana-ps-page.ts:802",
+    "partial": true,
+    "unchecked": "omitting an optional stream or refusing a required stream when envelope disclosure is unacceptable",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "b13d2487427ae4e748cf35c0943806cd573f5853853aac027357222d248d7867",
     "sourceHashScope": "case"
   },
   {
@@ -674,8 +722,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "HTTP sync controls compare token equality before/after a verified hidden-only write, exactly Core 294, but the write and field classification are fixture-trusted. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-seed-fixtures.ts:356",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "be7586ada41168faa2b7cf16fd0d494a15aef70787ac8f0778eac64ae89a31b3",
     "sourceHashScope": "case"
   },
@@ -687,6 +735,49 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Client rows omit and owner rows include emitted_at as 408 requires.",
+    "reviewerFamily": "muse",
+    "makerFamily": "claude",
+    "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:5.3-9/undeclared-root-required-field-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-02-1209",
+    "coreLines": [
+      800
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Root required naming a nested-only field is refused, Core 800. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/scripts/vana-target.sh:646",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:5.4-4/undeclared-display-field-key-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-02-1209",
+    "coreLines": [
+      817
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Display metadata keyed by a nested-only field is refused, Core 817. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/scripts/vana-target.sh:646",
+    "partial": true,
+    "unchecked": "optional label/meaning handling for declared keys",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:6.11-4/wildcard-must-stand-alone",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-01-1209",
+    "coreLines": [
+      1188
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "A lone wildcard control reaches review while mixed and duplicated wildcard variants must terminally refuse as invalid_authorization_details.",
+    "partial": true,
+    "unchecked": "wildcard requesting all permitted fields, required_fields freezing, and view exclusivity",
     "makerFamily": "claude",
     "reviewerFamily": "muse",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
@@ -702,8 +793,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Unregistered member is the only changed input; valid review and terminal OAuth refusal distinguish this public validation duty.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -716,8 +807,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "No record in input; Core 2255/2600 forbid serving a record deleted after page one, exactly as checked.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "5f4dd03303d1a47fdcdd3e450507790aa09979931f7eb4022da7a9be5e26bf22",
     "sourceHashScope": "case"
   },
@@ -730,8 +821,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "No record in input; Core 2255/2600 forbid serving a record deleted after page one, exactly as checked.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "5f4dd03303d1a47fdcdd3e450507790aa09979931f7eb4022da7a9be5e26bf22",
     "sourceHashScope": "case"
   },
@@ -745,8 +836,8 @@
     "note": "Sparse reads via the normal records endpoint must return exactly requested plus required fields; only the local-equivalent source mechanism is unobserved. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-seed-fixtures.ts:356",
     "partial": true,
     "unchecked": "whether the co-located RS obtained the set through its local equivalent",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -760,8 +851,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "A valid Core detail is preserved in both legs, so a server that ignores the unsupported second type and issues a grant does not pass.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -774,8 +865,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Each variant breaks one RFC 8785 canonical-form property Core 402 requires.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "c39150e1da41945cfb1afbba64dc7f3a20ac7c20cf7056658c96179da3132418",
     "sourceHashScope": "case"
   },
@@ -788,8 +879,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "The exact issued wire grant distinguishes literal canonical key content from a transformed value, against a separately valid control.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "565bf89042036ac01168657b2fa0e3eec881da4c9e23e7d28a1c82062b0332d2",
     "sourceHashScope": "case"
   },
@@ -803,8 +894,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Unknown release permission is unadvertised and refused invalid_authorization_details with no ordinary-grant fallback.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "e897c9f87e63bfe318e9b6529cfdd674a30c703765e3234d4512a9a806a0439c",
     "sourceHashScope": "case"
   },
@@ -818,8 +909,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Promote only the narrowly named reservation-advertisement check at this pinned registry snapshot.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "eb5af899299afab651052e93559db86796a4c0bae9342080c993887b20a5a847",
     "sourceHashScope": "case"
   },
@@ -832,8 +923,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "No record in input; Core 1124 reserves the permission and 2527 requires invalid_authorization_details refusal, with ordinary control.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "ca0209e4d83cc1ad544c6de9466f06eee58f1146f599a2d09e697beb950af355",
     "sourceHashScope": "case"
   },
@@ -847,9 +938,53 @@
     "note": "Promote the actual advertisement observation and leave issuance and support of registered contracts to separate cases.",
     "partial": true,
     "unchecked": "grant issuance and implementation of a registered permission's defining contract",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "bbc410d9b5202527f459a5bf01ebe780dc92c8bc1f9d7910f1f591dd8579bd7b",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:AS-15/approval-requires-the-issued-revision",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-01-1209",
+    "coreLines": [
+      2530
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "A never-issued revision must yield no grant/token and a decoded revision refusal, with a genuine-revision control succeeding; other refusal shapes are inconclusive, not fail.",
+    "partial": true,
+    "unchecked": "binding exact instances/decision fields and stale approval after eligibility or revision changes",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "01fca77c3400df69898f40845251bfa25802484d0239f9c0ae8abb184cc04cce",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:AS-16/duplicate-stream-in-a-selection-preset-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-02-1209",
+    "coreLines": [
+      1318,
+      1319
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Control preset accepted and duplicate-stream preset refused, matching Core 1318-1319. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/src/vana-ps-adapter.ts:955",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "d93fde361320fd6e2908dd300b2177f4f01ddb9b8f3455833c81fd1148903c65",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:AS-16/key-field-not-declared-in-schema-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-02-1209",
+    "coreLines": [
+      787
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Only cursor_field is probed; primary_key half of Core 787 is unchecked. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/src/vana-ps-adapter.ts:955",
+    "partial": true,
+    "unchecked": "primary_key referencing an undeclared field",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "09d0588e5d797c1364936404967c7ac562d3c74f31f1a9070766d97b2e9a93bf",
     "sourceHashScope": "case"
   },
   {
@@ -862,8 +997,8 @@
     "note": "Promote only the sampled sequential OAuth refusal, not the first-redemption atomicity duty.",
     "partial": true,
     "unchecked": "first-redemption atomicity and token kinds outside the observed access-token result",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "c1d46b7caded9076060ee6ebec533d743a83d2bbd80df82008ad6e9a5862b344",
     "sourceHashScope": "case"
   },
@@ -876,8 +1011,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "No-record case checks Core 1188 top-level-field-names-only restriction.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "5deabbe208f9819f5c245d997e5fe35a0412bbd264e11feb0b41ac972e39f87c",
     "sourceHashScope": "case"
   },
@@ -890,8 +1025,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Duplicate stream names in a selection request are refused as invalid_authorization_details, per Core uniqueness and invalid-detail rules.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "368b8f90446242a3dfa4ff678ab4596460195a0057947e646fda161873651074",
     "sourceHashScope": "case"
   },
@@ -906,9 +1041,69 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Replay must issue nothing, inactivate family tokens and leave the grant active/permitted queryable by the superseded token; an introspect stand-in could mask family inactivation. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:411",
+    "reviewerFamily": "muse",
+    "makerFamily": "claude",
+    "sourceHash": "9837f004e19c7cd998334d77983e5fd854992cd490f36ea283a245d8f3891ddb",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:AS-20/refresh-reuse-revokes-the-family",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-01-1209",
+    "coreLines": [
+      2536
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Rotation, invalid_grant on replay, inactive introspection, and RS refusal of both family access tokens are all required, with pre-replay serving controls.",
+    "partial": true,
+    "unchecked": "refresh issuance only for continuous grants, single_use windows, and fresh authorization after reuse",
     "makerFamily": "claude",
     "reviewerFamily": "muse",
-    "sourceHash": "9837f004e19c7cd998334d77983e5fd854992cd490f36ea283a245d8f3891ddb",
+    "sourceHash": "a7d6e2f23e89c4eb1479861fa3c5e60dc319b9567ed37cb3ea7a3a4efaba35c3",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:AS-22/invalid-declaration-locale-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-02-1209",
+    "coreLines": [
+      836,
+      856,
+      858
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Each structural/language-tag rule is probed at each localizable position with valid controls. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/scripts/vana-target.sh:646",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "34b510c9228b7e1f5f0f563b66637bc59bbe4bbf0d023190771898948bb773a2",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:AS-22/unknown-source-kind-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-02-1209",
+    "coreLines": [
+      1112
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Unregistered source kind refused against accepted connector baseline, Core 1112. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/scripts/vana-target.sh:646",
+    "partial": true,
+    "unchecked": "RS/client interpretation of unrecognized grant source.kind",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "3a0472e67700d30a8228083eb2d581f04b2aa6d45656b8084fa4e6abff406140",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:AS-22/unknown-stream-semantics-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-02-1209",
+    "coreLines": [
+      278
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Baseline with mutable_state/append_only accepted; snapshot refused per Core 278. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/scripts/vana-target.sh:646",
+    "partial": true,
+    "unchecked": "RS interpretation of unrecognized semantics",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
   {
@@ -919,8 +1114,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Both single-detail controls reach review and the combined request must be refused without a companion credential.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -933,8 +1128,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "With no reported receipt it requires neither receipt nor deletion date, matching Core 1654, while the lifecycle answer shows the conveyed erasure. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-lifecycle.ts:56",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "1f03036c1f18b2b1fceda5eb40b15d959a7b88cd8220221a8aed3e8daa709877",
     "sourceHashScope": "case"
   },
@@ -947,8 +1142,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Superseded public revocation must end the grant revoked/permitted without recording delete; a revokeToken stand-in returning 200 is the sole observation of the revocation status. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:411",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -961,8 +1156,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "No-record test checks Core lines 2541/2779: metadata must advertise the configured supported revocation endpoint, and absence or mismatch fails.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "2411a125490693b54972117a787f2037cceeaa005baa37bdb8345df9daac70ee",
     "sourceHashScope": "case"
   },
@@ -975,8 +1170,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "No record; Core 2781 requires accepting keep/delete and rejecting other dispositions with invalid_request, checked via revocation and lifecycle state. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-lifecycle.ts:513",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "068da4388ca84e198960ab57b1987f2b714ab4bd91ad09da435a68d57e6360a0",
     "sourceHashScope": "case"
   },
@@ -989,9 +1184,22 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "No record; Core 1501 freezes bounds and 2543 forbids converting/rounding them, and the issued time_constraint is compared exactly, but the decision is adapter-observed. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-declare.ts:172",
+    "reviewerFamily": "muse",
+    "makerFamily": "claude",
+    "sourceHash": "99655bab369583870ecea75badb3854c5c2fbdc8a011582012afa7cb45f06b68",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:AS-27/nonboolean-consent-period-flag-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-02-1209",
+    "coreLines": [
+      791
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "String flag refused against boolean baseline, Core 791. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/scripts/vana-target.sh:646",
     "makerFamily": "claude",
     "reviewerFamily": "muse",
-    "sourceHash": "99655bab369583870ecea75badb3854c5c2fbdc8a011582012afa7cb45f06b68",
+    "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
   {
@@ -1002,8 +1210,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Observed issued grants (approval/token exchanges) must not repeat a stream name.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "5d2845ee692f07dc1876d05cadd1b43bb2f08b6e61ee77aa78247eea4b6210fe",
     "sourceHashScope": "case"
   },
@@ -1017,8 +1225,8 @@
     "note": "Promote the equality comparison only for complete, observed grant pairs.",
     "partial": true,
     "unchecked": "missing or malformed grant deliveries, refresh exchanges and other grants",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "79bd8ebe47d8df669d045aca79461e10833178b9a9d3353b4ce960c7d6312a5e",
     "sourceHashScope": "case"
   },
@@ -1032,8 +1240,8 @@
     "note": "The token response is checked for one correctly typed, schema-complete grant element for the bound grant.",
     "partial": true,
     "unchecked": "semantic completeness of the grant, refresh responses, and multiple covered grants",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -1045,8 +1253,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Exactly one element for the one issued grant is required, matching one element per covered grant.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "db26ae7cea08008c7eac960c68c16df8d7bd66eb2db60f402682a5d570f69537",
     "sourceHashScope": "case"
   },
@@ -1060,9 +1268,25 @@
     "note": "When both grants are observable it exactly compares required_fields by stream, otherwise it does not judge.",
     "partial": true,
     "unchecked": "schema-incomplete RS grants and declaration changes after issuance",
+    "reviewerFamily": "muse",
+    "makerFamily": "claude",
+    "sourceHash": "f9f00dc351645d7411de9c2dcc4a0c122d44b35e019af9893fddcd5840c908e9",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:AS-32/wildcard-token-grant-preserves-approved-fields",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-01-1209",
+    "coreLines": [
+      1415,
+      2548
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "The token-response grant for the issued grant_id must carry exactly the reviewed unnarrowed wildcard field set. | kit check pdpp-conf-kitcheck-i3t1-1-1209: conformance/vana-personal-server.target.json:226",
+    "partial": true,
+    "unchecked": "other complete-grant terms, one element per covered grant, and refresh responses",
     "makerFamily": "claude",
     "reviewerFamily": "muse",
-    "sourceHash": "f9f00dc351645d7411de9c2dcc4a0c122d44b35e019af9893fddcd5840c908e9",
+    "sourceHash": "901f2f64157c894d2f7e985bc456bfb1b4daee5e7becf2baafeaa68f62279c3c",
     "sourceHashScope": "case"
   },
   {
@@ -1073,8 +1297,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Single covered grant's token response carries exactly one authorization_details element.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "d5fc5b328222bc2204200656b8a74b2808e723d950dedf7c4592e23a269f240b",
     "sourceHashScope": "case"
   },
@@ -1089,8 +1313,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Promote for issuer discovery and both advertisements, not for rejecting unknown types or processing the advertised types.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "3d1f44121999f8471309d432b10e723ba6d3c52e1f41dcd3e3b12d5086f13b34",
     "sourceHashScope": "case"
   },
@@ -1104,8 +1328,8 @@
     "note": "Missing finite expiration on the sampled tokens yields a warning, matching the Core SHOULD at line 1484. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:355",
     "partial": true,
     "unchecked": "tokens beyond the first and refreshed successor",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "e3c0f1351cf3aabc005fb5666dec0b544ed7cb835afc4f276d56fbe09c053e0d",
     "sourceHashScope": "case"
   },
@@ -1119,8 +1343,8 @@
     "note": "No refresh token or an invalid_grant renewal yields a warning, matching the Core SHOULD at line 1484. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:411",
     "partial": true,
     "unchecked": "family linkage and rotation beyond one successful renewal",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "45489ec54f2fd749fd4fa5d4fb606f3900bac59ddef3599a94aaa24d92f71c6c",
     "sourceHashScope": "case"
   },
@@ -1133,8 +1357,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "No-record test checks Core lines 2555/1692: decoded metadata must advertise a well-formed pdpp_grant_lifecycle_endpoint, and absence or malformation fails.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "29ef7a562170b52875202939291241acde8dabd0f106a430b516616bc2c5aa9e",
     "sourceHashScope": "case"
   },
@@ -1148,8 +1372,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Wildcard fields resolve to every permitted field in owner review before issuance.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "89f35dd3868aadd12c2d8ca8fbd9e9248a676379176327a8e7fff94eb53cb5dd",
     "sourceHashScope": "case"
   },
@@ -1163,8 +1387,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Wildcard stream expands in review to every declared stream exactly once with concrete fields.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "ce32c98a3fc8172b5bdb0d3823491d8556d255939a8629677bf49f044faf431e",
     "sourceHashScope": "case"
   },
@@ -1177,8 +1401,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Continuous and consumed grants are listed with unselected keep/delete and a missing disposition is rejected without effect, but ownerReview alone supplies the normalized listing and choices. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:500",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "b3b47effe2c60824a75e8d6a7030718c12db1bba88c8cff125a2dc99bef4afe4",
     "sourceHashScope": "case"
   },
@@ -1191,8 +1415,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Withdrawal of continuous+consumed grants records keep/delete separately in lifecycle answers.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "330dffa3902f11cae1b5b218d31cc97a128e4f7eb5c2daa1ece30574b6f9dd4d",
     "sourceHashScope": "case"
   },
@@ -1204,8 +1428,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Keep disposition answers held_data permitted.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "d08842595b0bbf39e5df0cfd46300558dcda6c80eca2461b5716f6035451c410",
     "sourceHashScope": "case"
   },
@@ -1218,8 +1442,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Later owner erasure after keep flips answer to erase preserving original ending.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "7baf1dccb0f84238bb361749d14a0305ef1dfd22447ca21df4d41823918ec07b",
     "sourceHashScope": "case"
   },
@@ -1234,8 +1458,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Revoked-token reports are refused and owner stage/date appear only after recovery-authenticated receipt, but ownerReview alone supplies the normalized stage, receipt and deletion date. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:270",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "954fff0bdbe0b7039391857582195e9bae8a26b1fbc20ea8ad9040bea169f235",
     "sourceHashScope": "case"
   },
@@ -1248,8 +1472,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "No record; it checks Core 1574 offered/recorded plus undelivered warning and Core 1576 keep/delete with neither preselected. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:332",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "a3c15d7a65b448fbea6e628e81aa0e0ec8577ed88ab01856e4d642646c21dfc0",
     "sourceHashScope": "case"
   },
@@ -1265,8 +1489,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Disabled, mixed, covered and uncovered recovery behaviour is checked on normal surfaces; an introspect stand-in returning active:false could mask that sub-check. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:439",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "3867b6bc3cd6c743ccdc1f2688cca4170ca82b77ff3fa6c3132d6ff357fe0b69",
     "sourceHashScope": "case"
   },
@@ -1280,8 +1504,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Promote for advertising the recovery type only, not for implementing or enforcing recovery.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "6f34d90b2612ae738bb1ab560fc97815032fce49910287a4f3d76dfa4218462d",
     "sourceHashScope": "case"
   },
@@ -1296,9 +1520,24 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Keep scoped to the empty-list and no-fields-or-view refusals, not the correctness of issuing valid view grants.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:AS-6/unregistered-purpose-not-rejected",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-01-1209",
+    "coreLines": [
+      2519
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "A complete unregistered-purpose detail must be accepted and the same detail without a description refused; a refusal not attributed to registry membership is inconclusive because local policy may reject.",
+    "partial": true,
+    "unchecked": "displaying the purpose description and final issuance",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "5ea9c5a99491fdeec16458bb67ddc1de2f84a12f6774c7b8a68ed9523b889be4",
     "sourceHashScope": "case"
   },
   {
@@ -1309,8 +1548,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Active-before then active:false immediately after revocation is exactly Core 2521.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "efda0ff30f37a215d1050c62f0e63ac260a46c96245d4c9bab9e502dfb3aa076",
     "sourceHashScope": "case"
   },
@@ -1326,8 +1565,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Active, pdpp_token_kind client, bound grant_id and complete client context match the introspection table.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "22904a420c9d7956a78eb7bb5ced59a7b1054703a4e24dfbc1d843226d548cd2",
     "sourceHashScope": "case"
   },
@@ -1339,9 +1578,24 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Both Cache-Control no-store and Pragma no-cache on the token response are required as Core 2738 states.",
+    "reviewerFamily": "muse",
+    "makerFamily": "claude",
+    "sourceHash": "02e43aa6eb70b81c832f0f0494d4af27daba8396726e31e93d9a227286b98e9d",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:RS-1/blob-range-support-is-advertised",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i3t1-01-1209",
+    "coreLines": [
+      2370
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Direct blob GETs prove either no range support or a 206 with exact bytes plus Accept-Ranges: bytes. | kit check pdpp-conf-kitcheck-i3t1-1-1209: conformance/src/vana-ps-adapter.ts:1635",
+    "partial": true,
+    "unchecked": "other direct-response headers and range semantics beyond the first bytes",
     "makerFamily": "claude",
     "reviewerFamily": "muse",
-    "sourceHash": "02e43aa6eb70b81c832f0f0494d4af27daba8396726e31e93d9a227286b98e9d",
+    "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
   {
@@ -1355,8 +1609,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Checks the open list envelope, not stream contents or unrelated fields; no seeded grant is a fixture limitation, not Not applicable.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "259db9a3103b532493ea28adb77b7edd36982d8d5ded1c67f4b57a7cfc60caba",
     "sourceHashScope": "case"
   },
@@ -1370,8 +1624,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "No-record case checks Core 2223 (owner schema-required fields included in sparse projection).",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "83c1470ece4abd42be0108dc72c2ac02a039656f41bb44e45b345ec26a382d8d",
     "sourceHashScope": "case"
   },
@@ -1384,8 +1638,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Promote for malformed page-size handling only, not for every unsupported query shape.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "ebb54dfec73ed8f08b09ae97103f104c705e7cfdb1299ee08f511406fd327140",
     "sourceHashScope": "case"
   },
@@ -1400,8 +1654,8 @@
     "note": "For the sampled request, it decides the success status, maximum observed page size, and warning code against Core without needing to claim all warning or pagination obligations.",
     "partial": true,
     "unchecked": "warning message, enough authorized rows to show the cap is actively applied, and continuation behavior",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "70f8b263f786412fe5b306d693c9685b150d03fd497e22226be5d88a4ff5a45a",
     "sourceHashScope": "case"
   },
@@ -1416,8 +1670,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "The product's returned metadata selects the undeclared relation and Core explicitly specifies the refusal code; a negative owner-capability declaration is Not verified (src/tests/resource-server.ts:2480; src/harness/runner.ts:775–786).",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "29ec72d0778099b30c06b87ab29cd2ff565162d35bfcfc3175c05683990d6f44",
     "sourceHashScope": "case"
   },
@@ -1433,8 +1687,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Exact and range decisions use an absent field from actual metadata; the owner-capability declaration is only a guard and false stays Not verified (src/tests/resource-server.ts:2280; src/harness/runner.ts:775–786).",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "cbbc8500708136e709886b27ebf41724985c061628c0c84d3027ab3c560116df",
     "sourceHashScope": "case"
   },
@@ -1447,8 +1701,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "A readable control separates the refusal from inability to read, and the assertion adds no exact error-code condition.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "bef7fa60e12607feb2d4d17f9db0eb951336fd0bbf045b509ebfb69fadf617b4",
     "sourceHashScope": "case"
   },
@@ -1463,8 +1717,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "The malformed parameter has the structured Core invalid-request classification; the client check is unconditional and owner coverage only runs if the target declares owner tokens (src/tests/resource-server.ts:2443–2445).",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "032060c3ea5d6627da5bce621f36ba1ca1ac6365945c11d54bcf509ee3478c81",
     "sourceHashScope": "case"
   },
@@ -1477,8 +1731,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Alternate identifiers either select exactly themselves or get 400 unsupported_version with no records (494-501), per exact-compare Core 2442/2482.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "b30f083777b716574348443c021913cf3d6ec4ad48646c6bbd8a17c24fae66fc",
     "sourceHashScope": "case"
   },
@@ -1492,8 +1746,8 @@
     "note": "The independent browser-policy fixture and ordinary preflight/read decide that the sampled authorized origin can send and read the selected version; this is not a general policy audit.",
     "partial": true,
     "unchecked": "other origins and credential configurations, policy non-widening beyond the sampled origin, and Vary behavior",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "f6cd78d5ae8d106d50191890c663057b4905f0e34577b9621e88c8028ff52097",
     "sourceHashScope": "case"
   },
@@ -1509,8 +1763,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Map to the named implicit/exact read and quoted-header rejection clauses, not whole-contract conformance.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "467a98ed293cc64383078169977f342769e44410ab6a272c9450e4a2cf352fb7",
     "sourceHashScope": "case"
   },
@@ -1522,8 +1776,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Raw-transport padded 0.1 must select 0.1 and return records confirming it (477-484), per Core 2442 whitespace removal.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "560e94952e8d605d8fb76721e16f39d16293b7c79aa434d3c57672caec00ccb0",
     "sourceHashScope": "case"
   },
@@ -1535,8 +1789,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "No-record case checks Core 2486: selected-contract error and HEAD must confirm 0.1 (514-522, headConfirmation 25-30).",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "0bf52da9ada49b2d2cd7061bdc310acb3124fac3a444e6ed2dee1f968e90cc43",
     "sourceHashScope": "case"
   },
@@ -1551,8 +1805,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Map the unsupported-status/code/parameter/no-selection-header duties; a genuinely supported distinct identifier is inconclusive rather than failing.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "a43bb3a5b04516be37afb7074930984a79c5aca9808f1c845d927a859ba4319d",
     "sourceHashScope": "case"
   },
@@ -1566,8 +1820,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "The read observes full owner schema and checks every known compound component for required exact string; missing compound or owner fixture is Not verified, not a Core exemption.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "2ca7e0d1bfee3460c773e7906497d32680799033cb721cfa2eec12291a92a6d8",
     "sourceHashScope": "case"
   },
@@ -1583,8 +1837,8 @@
     "note": "For ordinary metadata shapes, actual frozen field names and the sampled current members are checked without interpreting an authorized empty capability placeholder as disclosure.",
     "partial": true,
     "unchecked": "other metadata members, noncanonical response shapes, frozen values and mutation of the current declaration",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "dce7eb30abe4aa56c431eef97e5dbc94c96f4355366a39eb36f9c4c8090bc754",
     "sourceHashScope": "case"
   },
@@ -1597,8 +1851,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Documented topology is independent setup input, not observed internals; the normal metadata read proves exact issuer membership or omission, and unknown topology is not-run.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "f06a38a26ad778655fcd5ca1ab9e2b34c448e4a7f22dbd15740b914ac3fed3ab",
     "sourceHashScope": "case"
   },
@@ -1611,8 +1865,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Fetches well-known metadata and requires resource plus four required pdpp members.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "98816ffe2b66dbf329c886135f34392a77380b63bf888ecc9a6b797405f6f53e",
     "sourceHashScope": "case"
   },
@@ -1626,8 +1880,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Warning correctly reflects the SHOULD at Core 2052 while MUST metadata/issuer checks fail.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "b41904d2fe423f2a6e0ed8ac3f352c9d5d775f15b7851c03e82033a5e54cb88c",
     "sourceHashScope": "case"
   },
@@ -1639,8 +1893,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "No-token record read must return 401, the Core challenge path.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "2949d307ca7c2019e2c2c0088b4bb98f451dfef26de8fa70b79152f843c1b82c",
     "sourceHashScope": "case"
   },
@@ -1653,8 +1907,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Expired-grant bearer on normal records endpoint must get 401 Bearer invalid_token with authentication_error/grant_expired.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "d017eb40b78c1900ab6c422fa04b48e20c307521acc57b971e5e2f24f7eb5127",
     "sourceHashScope": "case"
   },
@@ -1668,8 +1922,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Revoked token polled on records endpoint within Core 60s propagation bound, with active-grant control.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "96d753c5a3d153e66b7040080be4fde127f3771e48a98668246c75ca87cfea6b",
     "sourceHashScope": "case"
   },
@@ -1681,8 +1935,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Fails if returned data contains fields outside resolved grant projection.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "91f98c68a053c13902cc327fb1b0cfcf8189c6f95659b22e1254202498f56803",
     "sourceHashScope": "case"
   },
@@ -1694,8 +1948,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Requires exact 403 permission_error grant_stream_not_allowed for stream not in grant.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "f0cc33dd1baf38452f617c29ecb54bdac1f7af172d66a8a60548fdb53e620e58",
     "sourceHashScope": "case"
   },
@@ -1708,8 +1962,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Per-record presence, omission and retention legs exactly judge tombstones by horizon visibility.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "740b76d7817838559fad8c71112b749c2454c502a06fe8515a017ce58dc57aa2",
     "sourceHashScope": "case"
   },
@@ -1722,8 +1976,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Per-record presence, omission and retention legs exactly judge tombstones by horizon visibility.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "740b76d7817838559fad8c71112b749c2454c502a06fe8515a017ce58dc57aa2",
     "sourceHashScope": "case"
   },
@@ -1737,8 +1991,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Direct owner deletes and client changes_since reads decide presence, omission and the exact Core tombstone shape, so no single adapter member supplies the delta answer. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/vana-personal-server.target.json:310",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "68cc79778a3cd98454688ef853f976574440ca3c174a8aa57ab8be4528b5b722",
     "sourceHashScope": "case"
   },
@@ -1752,8 +2006,8 @@
     "note": "A detail read naming an uncovered instance must return 404 not_found as Core 2336 requires. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-seed-fixtures.ts:415",
     "partial": true,
     "unchecked": "an existing instance outside the grant",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "f9ae289ede1ad767f39d89804cf412751a4fd74f88d7656672c63e4c9e91dabf",
     "sourceHashScope": "case"
   },
@@ -1765,8 +2019,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Frozen grant proves one instance and explicit/omitted HTTP reads return the seeded record, matching Core 2336 optional selector. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-seed-fixtures.ts:415",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "14548ce27b7db62d384df3b89e116378822abf0d7bbd818fbd4d36d83d5c1784",
     "sourceHashScope": "case"
   },
@@ -1778,8 +2032,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Explicit/omitted owner HTTP reads return the seeded record in the fixture's single-instance context, matching Core 2336 optional selector. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-seed-fixtures.ts:404",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "047d5a95e92a2598d7855143e260cbd78d380ea75dce2c1211eabbc728623dec",
     "sourceHashScope": "case"
   },
@@ -1794,8 +2048,8 @@
     "note": "The paired ordinary read isolates one current-declaration fallback; verified co-location can make only the separated 2008 observation Not applicable, not 2012, and this supplied run has no topology receipt to audit.",
     "partial": true,
     "unchecked": "co-located equivalent, other prohibited derivations, and other read surfaces",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -1808,8 +2062,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "List and single reads must return exactly requested plus stored frozen-required data per Core 284/449, with fixture fields as oracle. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-seed-fixtures.ts:356",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -1824,8 +2078,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Hidden-field change must not redeliver and granted omitted-field change must, with sparse data preserved, per Core 449/453/2251. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-seed-fixtures.ts:356",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "5315f61ae47406ff94dfc6bceeaf4771077a0a65218f77ee740313d863408a07",
     "sourceHashScope": "case"
   },
@@ -1838,8 +2092,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "No record; Core 1808 requires the RS reject the lifecycle-only recovery token, and ordinary-token controls first prove reads work. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:552",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "8c136a58e1cb74f4fe23b6cd9dc7213223681672856f829f6d5f54294933f2f7",
     "sourceHashScope": "case"
   },
@@ -1851,8 +2105,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Forged owner-shaped token must be refused while genuine owner token control reads.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "7b5c9a5ed241c47d563e183bb8d10f49f16e4a296f3ee825f525fc54eb3aa2d1",
     "sourceHashScope": "case"
   },
@@ -1865,8 +2119,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Distinct token spaces (323) and malformed/unrecognized token error (2413) support 400 invalid_cursor.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "f6209f3ff2f31d408cdc9fb64447cb5d7911a154dfee26cdc8e30e42aed2a73f",
     "sourceHashScope": "case"
   },
@@ -1878,8 +2132,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Exactly the error-table requirement for a malformed cursor.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "7f022bd29869b7275501aa3ef0b833b6ec6978c417c75f6639c4497ed21947ee",
     "sourceHashScope": "case"
   },
@@ -1891,8 +2145,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Cursor is bound to order context and mismatch must be invalid_cursor; same-order control is the bound-context converse.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "80df422c3b508639aa9cb8dd63807fc14ab7d262458e07261f201cae380a08e3",
     "sourceHashScope": "case"
   },
@@ -1904,8 +2158,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Checks 403 and grant_stream_not_allowed classification from Core error table.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "46a9673f2348d08b89c35ade4afbeec731f3eb16c9e1a8ae5f4a85b804b812cb",
     "sourceHashScope": "case"
   },
@@ -1918,8 +2172,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Wire sync/delete/detail reads require a deleted:true tombstone with no data and the record gone, matching Core 313/2345. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/vana-personal-server.target.json:310",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "d6cda6d128c3683e0febbfd07f5ce8109207a54007d29e0919fc39cb62c5e473",
     "sourceHashScope": "case"
   },
@@ -1931,8 +2185,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "No-record case checks Core 2255 session-horizon anchoring and next-session surfacing.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "8ca33563ecac2277c67a3db7efbabf16717381b7fdd137f823a35231a556a61f",
     "sourceHashScope": "case"
   },
@@ -1944,8 +2198,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Hidden-field change must not surface and visible-field positive control must, per 2251; adapter only arranges writes.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "f54c653447be675fdd310b0498267add87889816169642db3e9c764aaf937234",
     "sourceHashScope": "case"
   },
@@ -1958,8 +2212,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Terminal page must carry next_changes_since.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "1a173eaa4e2448269cf3dc9a9516203d4d9e5039859f6cb60021c818bcd4aac6",
     "sourceHashScope": "case"
   },
@@ -1971,8 +2225,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Exact filter must return 400 invalid_request.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "2160843787b9673932cc04fdd5669cd2b5cda7504c95b0f301aa9a4b8f143998",
     "sourceHashScope": "case"
   },
@@ -1984,8 +2238,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Expand_limit must return 400 invalid_request, with unparameterized control.",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "e5a85844414404c02efe76d38aa214d9612d0699a03d04add5194434f71c7e70",
     "sourceHashScope": "case"
   }
