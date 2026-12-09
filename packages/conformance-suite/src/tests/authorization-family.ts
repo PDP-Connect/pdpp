@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { isDeepStrictEqual } from "node:util";
 import { parse as parseLanguageTag } from "bcp-47";
 import type { StopOutcome } from "../harness/case-stop.ts";
 import { stop, stopOutcomeOf } from "../harness/case-stop.ts";
@@ -410,6 +409,27 @@ const publicRegistration = defineAuthorizationCase(
   }
 );
 
+/**
+ * The text an owner can read in rendered HTML (Core 1091, 2519: the AS displays the description). Markup that splits a
+ * sentence does not hide it, and a script, style, comment or hidden element does not display what it holds.
+ */
+function visibleText(html: string): string {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style|template|head)\b[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<([a-z][a-z0-9]*)\b[^>]*\shidden\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<\/?(?:p|div|br|li|ul|ol|h[1-6]|tr|td|th|section|main|article|pre|blockquote)\b[^>]*>/gi, " ")
+    .replace(/<[^>]*>/g, "")
+    .replaceAll("&#39;", "'")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&nbsp;", " ")
+    .replaceAll("&amp;", "&")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   publicRegistration,
   pushedRequestBinding,
@@ -522,7 +542,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             ? unobserved(RENDERED_PURPOSE_REVIEW)
             : observed(
                 "Rendered final owner review of the purpose description",
-                renderedHtml.includes(PURPOSE_DESCRIPTION),
+                visibleText(renderedHtml).includes(visibleText(PURPOSE_DESCRIPTION)),
                 "The rendered owner review displayed the purpose description the complete request carried.",
                 "The rendered owner review did not display the purpose description the complete request carried."
               );
@@ -850,8 +870,11 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         return {
           byRecord: {
             "AS-27f": verdictOf(
-              isDeepStrictEqual(onDate, { field: FIXTURE.timeField, type: "date", ...DATE_RANGE }) &&
-                isDeepStrictEqual(onInstant, { field: FIXTURE.instantField, type: "date-time", ...INSTANT_RANGE }),
+              // Core 1402 sets the field and the type; a narrower window is the owner's or AS's to resolve (Core 1248).
+              onDate.field === FIXTURE.timeField &&
+                onDate.type === "date" &&
+                onInstant.field === FIXTURE.instantField &&
+                onInstant.type === "date-time",
               "Each issued time_constraint names its declared field and takes its type from that field's format.",
               "An issued time_constraint carried a type that differs from the declared format of its field."
             ),

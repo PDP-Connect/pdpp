@@ -10,6 +10,7 @@ import type {
   AuthorizationFamily,
   AuthorizationFault,
   AuthorizationOwnerChoice,
+  AuthorizationReviewTerms,
   CompanionAuthorization,
   CompanionDetailOutcome,
 } from "../harness/families/authorization.ts";
@@ -68,6 +69,24 @@ function reviewedDisplayMatches(actual: unknown, shown: Detail | undefined): boo
       display.policy_uri === shown.policy_uri &&
       display.tos_uri === shown.tos_uri)
   );
+}
+
+/**
+ * Core 1411 and 1282 bind these terms exactly: instances, streams, fields, resources, time bounds, purpose, retention,
+ * client identity and expiry, and the chosen language tag of a language-map value (Core 7.2-12). Other captured members (presentation wording, claim treatment) are not bound terms.
+ */
+const BOUND_TERMS = [
+  "clientId",
+  "clientDisplay",
+  "declarationLabel",
+  "streams",
+  "purposeCode",
+  "purposeDescription",
+  "retention",
+  "expiresAt",
+] as const;
+function sameBoundTerms(shown: AuthorizationReviewTerms, other: AuthorizationReviewTerms | null): boolean {
+  return other !== null && BOUND_TERMS.every((key) => isDeepStrictEqual(shown[key], other[key]));
 }
 
 /** Rendered consent text with its HTML entities decoded, so a declared meaning the surface escapes still matches. */
@@ -1668,9 +1687,11 @@ export const AUTHORIZATION_GRANT_CASES = [
                 evidence
               )
             : {
-                outcome: "error" as const,
-                reason: reason.suiteError(
-                  "A resources selection requesting two independently observed eligible instance handles on one stream."
+                // Not a suite fault: the duty needs a second eligible instance, which only controls.setSecondInstance gives.
+                outcome: "not-run" as const,
+                reason: reason.control(
+                  "controls.setSecondInstance",
+                  "A second eligible instance on one stream, to request resources over two instance handles"
                 ),
               },
           "AS-11c": withExchangeEvidence(refusedKeys([0]), evidence),
@@ -1708,9 +1729,11 @@ export const AUTHORIZATION_GRANT_CASES = [
           // eligible instance cannot give. Without that request a stream that lists one handle shows nothing about it.
           "7-1403-5": oneHandle
             ? {
-                outcome: "error" as const,
-                reason: reason.suiteError(
-                  "A resources selection requesting two independently observed eligible instance handles on one stream."
+                // Not a suite fault: the duty needs a second eligible instance, which only controls.setSecondInstance gives.
+                outcome: "not-run" as const,
+                reason: reason.control(
+                  "controls.setSecondInstance",
+                  "A second eligible instance on one stream, to request resources over two instance handles"
                 ),
               }
             : withExchangeEvidence(
@@ -1910,8 +1933,8 @@ export const AUTHORIZATION_GRANT_CASES = [
         );
     const exactlyBound = [
       fromShown((terms) => terms.clientId === family.client.id),
-      fromArtifact((terms) => isDeepStrictEqual(terms, artifact)),
-      fromRetained((terms) => isDeepStrictEqual(terms, retained)),
+      fromArtifact((terms) => sameBoundTerms(terms, artifact)),
+      fromRetained((terms) => sameBoundTerms(terms, retained)),
     ];
     const bound = (success: string, failure: string, ...more: Part[]) =>
       decide(source, success, failure, ...exactlyBound, ...more);

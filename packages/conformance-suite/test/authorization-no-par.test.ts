@@ -109,7 +109,8 @@ for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATIO
         UNOBSERVABLE_UNDER[fault]?.includes(testCase.caseId) === true ? "not-verified" : baseline;
       assert.equal(
         result.outcome,
-        observes ? "fail" : unobservableOutcome,
+        // A fault the case cannot tell from a permitted paraphrase or a justified SHOULD exception stays undecided.
+        observes && UNOBSERVABLE_UNDER[fault]?.includes(testCase.caseId) !== true ? "fail" : unobservableOutcome,
         `${testCase.caseId}: ${JSON.stringify(result)}`
       );
     }

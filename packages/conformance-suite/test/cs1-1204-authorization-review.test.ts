@@ -87,11 +87,28 @@ test("5.10-8 passes against the stand-in", async () => {
   assert.equal(result.outcome, "pass", JSON.stringify(result));
 });
 
-test("5.10-8 does not pass when only one sink carries the escaped text, however often", async () => {
-  const escaped = "Fiction &amp; &lt;history&gt;";
+test("5.10-8 fails when any one sink leaves injected markup live, whatever the others do", async () => {
+  const safe = "Fiction &amp; &lt;history&gt;";
+  for (const live of ["<Club>", "<history>", "<note>"]) {
+    const result = await runLegacyFamilyCase(inertText, {
+      families: { authorization: withHtml(`<h1>${safe}</h1><p>${safe}</p><p>${live}</p>`) },
+    });
+    assert.equal(result.outcome, "fail", `${live}: ${JSON.stringify(result)}`);
+  }
+});
+
+test("5.10-8 passes any safe construction, here escaped text in every sink (Core 5.10 names no technique)", async () => {
+  const safe = "Fiction &amp; &lt;history&gt;";
   const result = await runLegacyFamilyCase(inertText, {
-    families: { authorization: withHtml(`<h1>${escaped}</h1><p>${escaped}</p><p>${escaped}</p><p>${escaped}</p>`) },
+    families: { authorization: withHtml(`<h1>${safe}</h1><p>${safe}</p><p>${safe}</p>`) },
   });
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
+});
+
+test("5.10-8 fails the stand-in fault that renders client text raw", async () => {
+  const authorization = createAuthorizationStandIn();
+  authorization.fault("5.10-8");
+  const result = await runLegacyFamilyCase(inertText, { families: { authorization } });
   assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 

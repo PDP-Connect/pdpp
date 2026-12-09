@@ -766,17 +766,16 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     const outcomes = await Promise.all(
       Object.entries(ineligible).map(async ([description, changes]) => {
         const revision = randomUUID();
+        // Core 2543 requires only the refusal; it does not require the same revision to be repairable afterwards.
         const refused = (await registry.admit(withBooks(revision, changes))) === "rejected";
-        // The refusal must not retain the revision: the repaired declaration is admitted at the same key.
-        const repaired = (await registry.admit(withBooks(revision))) === "accepted";
-        return { description, ok: refused && repaired };
+        return { description, ok: refused };
       })
     );
     return observed(
-      "Declaration admission with a valid control, four invalid time declarations and their repairs",
+      "Declaration admission with a valid control and four invalid time declarations",
       control && outcomes.every(({ ok }) => ok),
-      "Declarations naming an ineligible consent_time_field or a nonboolean flag were refused, and each repair was admitted at the same revision.",
-      `The valid control was ${control ? "accepted" : "refused"}. Not refused, or not repaired: ${outcomes
+      "Declarations naming an ineligible consent_time_field or a nonboolean flag were refused.",
+      `The valid control was ${control ? "accepted" : "refused"}. Not refused: ${outcomes
         .filter(({ ok }) => !ok)
         .map(({ description }) => description)
         .join("; ")}.`

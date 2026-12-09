@@ -74,7 +74,11 @@ export const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
   // the invalid bounds cannot then be attributed to what makes them invalid (a valid control that never issues).
   "6.R1202-5": ["AS-27b/authorization-family-typed-time-bounds"],
   // The empty review of this fault gives the empty-floor case no stream row to read, so it stays Not verified.
-  "S11-data-minimization-2": ["AS-51c/authorization-family-empty-required-floor-is-explicit"],
+  // Core 2799 is a SHOULD with a justified exception, so a review that omits the field is undecided, not a fail.
+  "S11-data-minimization-2": [
+    "AS-51c/authorization-family-empty-required-floor-is-explicit",
+    "S11-data-minimization-2/authorization-family-requested-streams-and-fields-displayed",
+  ],
   // Issuance still carries the expiry; without the review's value there is nothing to compare it with.
   "6.16-21": [ALL_LISTED_TERMS],
 };
