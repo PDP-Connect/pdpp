@@ -285,7 +285,15 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       const refreshed =
         live.refreshToken && fixture.exchangeRefresh ? await fixture.exchangeRefresh(live.refreshToken) : null;
       liveToken = refreshed?.status === 200 ? refreshed.accessToken : undefined;
-      if (liveToken && !(await canRead(liveToken))) {
+      // The refreshed token is a control for the same live grant only when both the refresh answer and the
+      // product's introspection of that token name exactly the live grant and its client.
+      const introspected = liveToken ? object(await fixture.introspect(liveToken)) : {};
+      const sameGrant =
+        onlyGrant(refreshed?.tokenResponseBody) === live.grantId &&
+        introspected.active === true &&
+        introspected.client_id === live.clientId &&
+        onlyGrant(introspected) === live.grantId;
+      if (liveToken && !(sameGrant && (await canRead(liveToken)))) {
         liveToken = undefined;
       }
     }
@@ -376,3 +384,10 @@ export const LIFECYCLE_RECOVERY_EVIDENCE_CASES = [
   reviewBinding,
   recoveryDoesNotIssueGrant,
 ] as const;
+
+/** The single grant id an answer's authorization_details name, or undefined when it names none or several. */
+function onlyGrant(body: unknown): string | undefined {
+  const details = object(body).authorization_details;
+  const ids = Array.isArray(details) ? [...new Set(details.map((row) => object(object(row).grant).grant_id))] : [];
+  return ids.length === 1 && typeof ids[0] === "string" ? ids[0] : undefined;
+}

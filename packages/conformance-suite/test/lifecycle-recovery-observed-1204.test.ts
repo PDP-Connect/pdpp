@@ -118,7 +118,7 @@ it("a product that issues no refresh token still decides while the live grant's 
   assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
-it("a grant record created by the control refresh is not attributed to recovery", async () => {
+it("a refreshed control token that names another grant is not a positive control", async () => {
   const result = await run(
     targetWith((fixture) => {
       let issued = 0;
@@ -137,5 +137,7 @@ it("a grant record created by the control refresh is not attributed to recovery"
       };
     })
   );
-  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  // The refreshed token belongs to a newly minted grant, not the live one, so it cannot stand in for the live
+  // grant's read: the case must not decide on it.
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
