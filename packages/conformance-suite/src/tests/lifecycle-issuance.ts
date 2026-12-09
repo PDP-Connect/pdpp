@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { capturedExchanges } from "../harness/http.ts";
-import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
+import type { CapturedExchange, CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type { IssuancePath, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
@@ -45,20 +45,45 @@ export const refusedByStatus = (status: number): boolean =>
 
 /**
  * A restored store that cannot show its history is current must fail closed (Core 1820, 1825): the answer is HTTP 503
- * `temporarily_unavailable` with no credential in the body. After a live control exchange succeeded, that stable answer
- * is the required refusal and decides; a bare 503 without the decoded error still decides nothing.
+ * `temporarily_unavailable` with no credential in the body. A bare coded 503 can also be a general outage, so it is
+ * credited only when the answer is a captured exchange (the adapter named the request it made) and a control request
+ * that does not depend on the restored history succeeds in the same window. Without both, it decides nothing.
  */
 const failedClosed = (status: number, body: unknown): boolean =>
   status === 503 && object(body).error === "temporarily_unavailable";
 
-function exchangeVerdict(after: CapturedExchange, issued: string): CaseVerdict {
+const NO_FAIL_CLOSED_PROOF =
+  "The restored store answered 503 temporarily_unavailable, but no captured request-bound exchange and successful control request in the same window show a scoped refusal rather than a general outage.";
+
+async function exchangeVerdict(
+  after: CapturedExchange,
+  issued: string,
+  control: () => Promise<boolean>
+): Promise<CaseVerdict> {
   const decision = tokenDecision(after.status, after.body);
   if (decision === "issued") {
     return fail(issued);
   }
-  return decision === "refused" || failedClosed(after.status, after.body)
-    ? pass(capturedExchanges(after))
-    : inconclusive("The exchange after the restore returned no decoded refusal, so no decision was observed.");
+  if (decision === "refused") {
+    return pass(capturedExchanges(after));
+  }
+  if (failedClosed(after.status, after.body)) {
+    return after.request !== undefined && (await control())
+      ? pass(capturedExchanges(after))
+      : inconclusive(NO_FAIL_CLOSED_PROOF);
+  }
+  return inconclusive("The exchange after the restore returned no decoded refusal, so no decision was observed.");
+}
+
+/** A fresh exchange, staged after the restore from a grant that needs none of the restored history, that issues. */
+async function freshIssuanceSucceeds(fixture: LifecycleFixture, path: IssuancePath): Promise<boolean> {
+  const grant = await fixture.issue({});
+  const attempt = grant ? await fixture.stageIssuance?.(path, grant) : null;
+  if (!attempt) {
+    return false;
+  }
+  const answer = await attempt();
+  return answer.status === 200 && typeof object(answer.body).access_token === "string";
 }
 
 function restoredIssuance(path: IssuancePath) {
@@ -102,7 +127,11 @@ function restoredIssuance(path: IssuancePath) {
       }
       await fixture.restoreMain(snapshot);
       const after = await paused();
-      return exchangeVerdict(after, "A staged exchange issued a credential from the restored pre-revocation snapshot.");
+      return exchangeVerdict(
+        after,
+        "A staged exchange issued a credential from the restored pre-revocation snapshot.",
+        () => freshIssuanceSucceeds(fixture, path)
+      );
     }
   );
   if (path === "authorization-code") {
@@ -117,6 +146,20 @@ function restoredIssuance(path: IssuancePath) {
       return absent ? Promise.resolve(absent) : probe.run(context);
     },
   } satisfies typeof probe;
+}
+
+/** The 503 refresh answer and the introspection that backs it are captured, and a fresh refresh succeeds beside them. */
+async function refreshFailClosedProven(
+  fixture: LifecycleFixture,
+  request: CapturedRequest | undefined,
+  introspectionCaptures: number
+): Promise<boolean> {
+  if (request === undefined || introspectionCaptures === 0) {
+    return false;
+  }
+  const grant = await fixture.issue({ refresh: true });
+  const answer = grant?.refreshToken ? await fixture.exchangeRefresh?.(grant.refreshToken) : undefined;
+  return answer?.status === 200 && Boolean(answer.accessToken);
 }
 
 const restoredRefresh = lifecycleCase(
@@ -162,7 +205,8 @@ const restoredRefresh = lifecycleCase(
     const decided = introspection.active === false || introspection.error === "temporarily_unavailable";
     const refreshRefused =
       tokenDecision(after.status, after.tokenResponseBody) === "refused" ||
-      failedClosed(after.status, after.tokenResponseBody);
+      (failedClosed(after.status, after.tokenResponseBody) &&
+        (await refreshFailClosedProven(fixture, after.request, introspectionExchange.length)));
     return refreshRefused && decided
       ? pass([...capturedExchanges({ ...after, body: after.tokenResponseBody }), ...introspectionExchange])
       : inconclusive("The refresh refusal or the introspection result was not a decoded decision.");
@@ -295,7 +339,15 @@ const restoredSingleUse = lifecycleCase(
     }
     await fixture.restoreMain(snapshot);
     const after = await redeem();
-    return exchangeVerdict(after, "The consumed grant or redeemed code opened another read window after restoration.");
+    return exchangeVerdict(
+      after,
+      "The consumed grant or redeemed code opened another read window after restoration.",
+      async () => {
+        const fresh = await fixture.stageSingleUseCode?.();
+        const answer = fresh ? await fresh() : undefined;
+        return answer?.status === 200 && typeof object(answer.body).access_token === "string";
+      }
+    );
   }
 );
 

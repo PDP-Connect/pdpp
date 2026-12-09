@@ -24,11 +24,11 @@ const undecidedReplies: readonly Reply[] = [
   { status: 503, body: { error: "server_error" } },
   { status: 302, body: {} },
 ];
-// A restored store that cannot show its history is current fails closed with a decoded 503 and no credential (Core 1820, 1825).
-const decidedRefusals: readonly Reply[] = [
-  { status: 400, body: { error: "invalid_grant" } },
-  { status: 503, body: { error: "temporarily_unavailable" } },
-];
+const decidedRefusals: readonly Reply[] = [{ status: 400, body: { error: "invalid_grant" } }];
+// A restored store that cannot show its history is current fails closed with a decoded 503 and no credential (Core 1820,
+// 1825). That credits a refusal only from a captured, request-bound exchange beside a control that succeeds afterwards.
+const failClosed: Reply = { status: 503, body: { error: "temporarily_unavailable" } };
+const captured: Reply = { ...failClosed, request: { method: "POST", url: "https://fixture.invalid/token" } } as Reply;
 const issuedReplies: readonly Reply[] = [
   { status: 200, body: { access_token: "stale" } },
   { status: 500, body: { access_token: "stale" } },
@@ -54,6 +54,29 @@ const afterRestoreExchange =
     },
   });
 
+/** Only the first staged exchange (the grant that is revoked and restored) answers `reply`; the control after the restore is real. */
+const controlReply = (controlAnswers: boolean): Reply =>
+  controlAnswers ? { status: 200, body: { access_token: "fresh" } } : { status: 503, body: {} };
+const victimOnlyAfterRestore =
+  (reply: Reply, controlAnswers: boolean): Patch =>
+  (fixture, afterRestore) => {
+    let staged = 0;
+    let stagedCodes = 0;
+    return {
+      stageIssuance: async (path, grant) => {
+        const attempt = await fixture.stageIssuance?.(path, grant);
+        const victim = ++staged === 2;
+        const answer = victim ? reply : controlReply(controlAnswers);
+        return attempt ? () => (afterRestore() ? Promise.resolve(answer) : attempt()) : null;
+      },
+      stageSingleUseCode: async () => {
+        const attempt = await fixture.stageSingleUseCode?.();
+        const answer = ++stagedCodes === 1 ? reply : controlReply(controlAnswers);
+        return attempt ? () => (afterRestore() ? Promise.resolve(answer) : attempt()) : null;
+      },
+    };
+  };
+
 const exchangeRows = (replies: readonly Reply[], expected: string) =>
   exchangeCases.flatMap((suffix) =>
     replies.map(
@@ -73,11 +96,35 @@ it("a staged exchange with no decided refusal after the restore is not verified"
 it("a decided token-endpoint refusal after the restore still passes", () =>
   expectOutcomes(exchangeRows(decidedRefusals, "pass")));
 
+it("a coded 503 without a captured request is not verified", () =>
+  expectOutcomes(
+    exchangeCases.map(
+      (suffix) =>
+        [suffix, issuance(suffix), targetWith(victimOnlyAfterRestore(failClosed, true)), "not-verified"] as const
+    )
+  ));
+
+it("a captured coded 503 with a successful control after the restore passes", () =>
+  expectOutcomes(
+    exchangeCases.map(
+      (suffix) => [suffix, issuance(suffix), targetWith(victimOnlyAfterRestore(captured, true)), "pass"] as const
+    )
+  ));
+
+it("a captured coded 503 with no control that succeeds is not verified", () =>
+  expectOutcomes(
+    exchangeCases.map(
+      (suffix) =>
+        [suffix, issuance(suffix), targetWith(victimOnlyAfterRestore(captured, false)), "not-verified"] as const
+    )
+  ));
+
 it("a credential in any reply after the restore fails even beside a 5xx status", () =>
   expectOutcomes(exchangeRows(issuedReplies, "fail")));
 
 const REFRESH = "D1a-refresh-cannot-revive-revoked-grant";
 interface Refresh {
+  request?: { method: string; url: string };
   accessToken?: string;
   refreshToken?: string;
   status: number;
@@ -108,18 +155,37 @@ it("a refresh refusal paired with an undecodable introspection is not verified",
 
 it("a refresh outage or blank refusal beside an inactive introspection is not verified", () =>
   expectOutcomes(
-    [{ status: 500 }, { status: 400 }, { status: 200 }, { status: 500, tokenResponseBody: {} }, { status: 503 }].map((refresh) =>
-      refreshRow(refresh, { active: false }, "not-verified")
+    [{ status: 500 }, { status: 400 }, { status: 200 }, { status: 500, tokenResponseBody: {} }, { status: 503 }].map(
+      (refresh) => refreshRow(refresh, { active: false }, "not-verified")
     )
   ));
 
 it("a refresh case passes on a decided refusal and decoded inactive or unavailable introspection", () =>
   expectOutcomes(
-    [{ active: false }, { error: "temporarily_unavailable" }].flatMap((introspection) =>
-      [refusedRefresh, { status: 503, tokenResponseBody: { error: "temporarily_unavailable" } }].map((refresh) =>
-        refreshRow(refresh, introspection, "pass")
-      )
+    [{ active: false }, { error: "temporarily_unavailable" }].map((introspection) =>
+      refreshRow(refusedRefresh, introspection, "pass")
     )
+  ));
+
+it("a coded 503 refresh answer is not verified without its captured request and a control refresh", () =>
+  expectOutcomes(
+    [{ active: false }, { error: "temporarily_unavailable" }].flatMap((introspection) => [
+      // No captured request, and no recorded introspection exchange: the replies are adapter claims only.
+      refreshRow(
+        { status: 503, tokenResponseBody: { error: "temporarily_unavailable" } },
+        introspection,
+        "not-verified"
+      ),
+      refreshRow(
+        {
+          status: 503,
+          tokenResponseBody: { error: "temporarily_unavailable" },
+          request: { method: "POST", url: "https://fixture.invalid/token" },
+        },
+        introspection,
+        "not-verified"
+      ),
+    ])
   ));
 
 it("a revived credential fails the refresh case even when the other half is undecided", () =>
