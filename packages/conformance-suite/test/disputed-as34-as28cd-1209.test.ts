@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // AS-34 (label choice) decides on the visible text, not on optional language metadata; AS-28c and AS-28d (time
-// disclosures) accept any phrasing that conveys the duty and fail only a contradiction or a review with no related
-// wording at all (Core 5, "Rendering": the AS MAY use any language and phrasing).
+// disclosures) accept any phrasing that conveys the duty and fail only a contradiction bound to the time bound;
+// wording they do not recognise, or recognise only outside the time-bound statement, is not-verified (Core 5, "Rendering": the AS MAY use any language and phrasing).
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -146,10 +146,48 @@ describe("AS-28c and AS-28d accept free wording", () => {
     assert.equal(await timeRecord("AS-28d", family), "fail");
   });
 
-  it("fails a review whose time explanation says nothing related", async () => {
+  it("leaves a review that says nothing related to a reader, not a fail", async () => {
     const family = reviewingTime((text) => text.replace(SENTENCE_OUTSIDE, "").replace(SENTENCE_LEAVE, ""));
-    assert.equal(await timeRecord("AS-28c", family), "fail");
-    assert.equal(await timeRecord("AS-28d", family), "fail");
+    assert.equal(await timeRecord("AS-28c", family), "not-verified");
+    assert.equal(await timeRecord("AS-28d", family), "not-verified");
+  });
+
+  it("leaves other-language wording to a reader, not a fail", async () => {
+    const family = reviewingTime((text) =>
+      text
+        .replace(SENTENCE_OUTSIDE, "Los registros pueden incluir datos fuera de estas fechas.")
+        .replace(SENTENCE_LEAVE, "La aplicación puede ver cuándo un registro sale de estas fechas.")
+    );
+    assert.equal(await timeRecord("AS-28c", family), "not-verified");
+    assert.equal(await timeRecord("AS-28d", family), "not-verified");
+  });
+
+  it("does not read an unrelated restriction as a contradiction", async () => {
+    const family = reviewingTime((text) =>
+      text
+        .replace(
+          SENTENCE_OUTSIDE,
+          "Only data within the fields you share is sent. The app cannot see records you did not select."
+        )
+        .replace(SENTENCE_LEAVE, "The app cannot see records leave the fields you share.")
+    );
+    assert.equal(await timeRecord("AS-28c", family), "not-verified");
+    assert.equal(await timeRecord("AS-28d", family), "not-verified");
+  });
+
+  it("does not pass a recognised phrase that is not about the records or the client", async () => {
+    const family = reviewingTime((text) =>
+      text
+        .replace(SENTENCE_OUTSIDE, "The owner may review the settings outside the selected window.")
+        .replace(SENTENCE_LEAVE, "The owner can see records leave this window.")
+    );
+    assert.equal(await timeRecord("AS-28c", family), "not-verified");
+    assert.equal(await timeRecord("AS-28d", family), "not-verified");
+  });
+
+  it("does not pass a negated client observation that names no time bound", async () => {
+    const family = reviewingTime((text) => text.replace(SENTENCE_LEAVE, "The app cannot see records leave."));
+    assert.equal(await timeRecord("AS-28d", family), "not-verified");
   });
 
   it("leaves related but unrecognised wording to a reader", async () => {
