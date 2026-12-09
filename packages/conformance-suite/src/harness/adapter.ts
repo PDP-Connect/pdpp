@@ -1630,6 +1630,15 @@ export interface TargetAdapter {
    */
   readonly selectionCapabilitiesArePublic?: true;
 
+  /**
+   * The target keeps owner-independent selection checks (undeclared stream, field or preset) private: it validates them
+   * only within authenticated owner review and refuses there as `access_denied`, which Core lets it do (1218, 1220, 1228).
+   * `source` names where the target states this. The duty to preserve the public binding errors "for those failures"
+   * (6.12-3) then does not arise, and its public-refusal tests are Not applicable on this answer. It never excuses
+   * a duty to reject, which the review must still do.
+   */
+  readonly selectionCapabilitiesArePrivate?: { readonly source: string };
+
   /** Prepare a fresh, disposable synthetic OAuth/RAR selection fixture. */
   selectionFixture?: () => Promise<SelectionFixture | null>;
 

@@ -2032,7 +2032,13 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "The AS MUST preserve the errors required by the authorization binding for those failures.",
-    trigger: { kind: "unconditional" },
+    // "Those failures" are the ones the AS chooses to validate before owner authentication (the MAY of 6.R1218-1).
+    trigger: {
+      condition:
+        "The AS MAY validate request syntax, client identity, redirect and resource bindings, and owner-independent capabilities before owner authentication",
+      coreLine: 1218,
+      kind: "core-condition",
+    },
   },
   {
     coreLine: 1218,

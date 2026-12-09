@@ -7,11 +7,40 @@
 import type { SeededStream, SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 
 const NO_HOOK =
   "The adapter has no submitSelection hook, so selection-time validation cannot be observed. Closing this needs an adapter that can submit a selection request without approving it.";
+
+/**
+ * Core 1218 lets an AS skip public validation and decide these checks in owner review. When the target says it does, the
+ * duty of 6.12-3 to preserve the binding's errors for the failures it validates publicly does not arise: Not applicable on
+ * the target's own sourced answer. Only a case whose every record is 6.12-3 may use it: a duty to reject still binds
+ * the review.
+ */
+function privateSelectionChecks(adapter: TargetAdapter): CaseVerdict | undefined {
+  const declared = adapter.selectionCapabilitiesArePrivate;
+  const source = declared?.source.trim();
+  if (adapter.selectionCapabilitiesArePublic || !source) {
+    return;
+  }
+  const { trigger } = requirementRecord("6.12-3");
+  if (trigger.kind !== "core-condition") {
+    throw new Error("6.12-3 has no Core condition.");
+  }
+  return notApplicable(`Core line ${trigger.coreLine}: the target validates these checks only in owner review.`, {
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence: [
+      {
+        source,
+        observation:
+          "The target declares that it keeps owner-independent selection checks private and refuses them in authenticated review.",
+      },
+    ],
+  });
+}
 
 /** Core Section 6 maps selection validation failures to this RFC 9396 code. */
 const SELECTION_ERROR = "invalid_authorization_details";
@@ -117,6 +146,10 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request naming a stream absent from the retained declaration is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
+      const privateChecks = privateSelectionChecks(adapter);
+      if (privateChecks) {
+        return privateChecks;
+      }
       if (!adapter.selectionCapabilitiesArePublic) {
         return notRun(
           reason.control(
@@ -174,6 +207,10 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request naming a field absent from the declared stream schema is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
+      const privateChecks = privateSelectionChecks(adapter);
+      if (privateChecks) {
+        return privateChecks;
+      }
       if (!adapter.selectionCapabilitiesArePublic) {
         return notRun(
           reason.control(
@@ -229,6 +266,10 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request naming a preset the retained declaration does not define is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
+      const privateChecks = privateSelectionChecks(adapter);
+      if (privateChecks) {
+        return privateChecks;
+      }
       if (!adapter.selectionCapabilitiesArePublic) {
         return notRun(
           reason.control(
@@ -553,6 +594,10 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request naming a top-level field absent from the declared schema is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
+      const privateChecks = privateSelectionChecks(adapter);
+      if (privateChecks) {
+        return privateChecks;
+      }
       if (!adapter.selectionCapabilitiesArePublic) {
         return notRun(
           reason.control(

@@ -77,6 +77,7 @@ export const ADAPTER_CONTROL_MAPPING_V1 = {
   reviewIdentity: "deployment",
   revokeGrant: "lifecycle",
   roles: "deployment",
+  selectionCapabilitiesArePrivate: "deployment",
   selectionCapabilitiesArePublic: "deployment",
   selectionFixture: "suite fixture",
   selectionPresetForControl: "declare",
