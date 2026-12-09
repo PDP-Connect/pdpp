@@ -208,7 +208,19 @@ function renderFailures(report: ReportView, failedRecords: readonly string[] | u
     const summary = failedRecords.length
       ? `Failed Core records: ${failedRecords.map((id) => `\`${markdownText(id)}\``).join(", ")}`
       : "No selected Core record failed in this run. This is not a complete-pass claim.";
-    return ["## Failures", "", summary, ""].join("\n");
+    // The statuses a failed case observed stay visible. They explain the failed records; they never add one.
+    const observed = report.requirements.flatMap((r) =>
+      r.cases.filter((c) => c.outcome === "fail" && c.httpStatuses?.length)
+    );
+    const lines = ["## Failures", "", summary, ""];
+    if (observed.length > 0) {
+      lines.push("### Statuses observed by failed cases (diagnostic only; not Core record verdicts)", "");
+      for (const c of observed) {
+        lines.push(`- Case \`${markdownText(c.caseId)}\``, `  - Observed HTTP statuses: ${c.httpStatuses?.join(", ")}`);
+      }
+      lines.push("");
+    }
+    return lines.join("\n");
   }
   const failed = report.requirements.filter((r) => r.outcome === "fail");
 
