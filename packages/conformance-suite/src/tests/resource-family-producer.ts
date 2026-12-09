@@ -19,6 +19,7 @@ import {
   object,
   resourceDecision,
   rows,
+  servedHandle,
 } from "./resource-family-kit.ts";
 
 const HEADERS = { [RESOURCE_PROBE_HEADER]: "producer" };
@@ -100,14 +101,17 @@ const identity = defineCase("producer-rejects-mismatched-record-identity", ["4.6
   const id = "producer-valid-identity";
   const invalid = "producer-conflicting-identity";
   accepted(await submit(sample(id)));
-  const { token } = await grantOf(family, [{ name: stream, fields: ["id", "title"], instanceIds: [instance] }]);
+  const grant = await grantOf(family, [{ name: stream, fields: ["id", "title"], instanceIds: [instance] }]);
+  const { token } = grant;
+  // A client reads the handle its grant serves (Core 1429), not the cast's own handle.
+  const served = servedHandle(grant, instance);
   const seen = new Observation("Mismatched producer identity and independent record readback", true);
   const query = { limit: LIST_LIMIT };
   const before = await seen.get(family, path, { token, query });
   const beforeRows = dataOf(before);
   established(
     decodedListReply(before) &&
-      beforeRows.some((row) => matchesRow(row, id, stream, instance)) &&
+      beforeRows.some((row) => matchesRow(row, id, stream, served)) &&
       !beforeRows.some((row) => row.id === invalid),
     reason.fixture(
       "complete-baseline-list-containing-valid",
@@ -152,20 +156,23 @@ const jsonAndPathKeys = {
       grantOf(family, [selection]),
       grantOf(family, [{ ...selection, resources: [escaped] }]),
     ]);
+    // Each grant is read under the handle its own client is served (Core 1429); the two grants are not shown to share one.
+    const served = servedHandle(both, instance);
+    const servedExact = servedHandle(exact, instance);
     const json = new Observation("Canonical record keys in JSON grant scopes and response IDs", true);
     const httpPath = new Observation("HTTP path keys against two distinct stored literal spellings", true);
     const broad = await json.get(family, path, { token: both.token, headers: HEADERS, query: { limit: LIST_LIMIT } });
     const narrow = await json.get(family, path, { token: exact.token, headers: HEADERS, query: { limit: LIST_LIMIT } });
-    const read = (id: string, token: string) =>
+    const read = (id: string, token: string, handle: string) =>
       httpPath.get(family, `${path}/${encodeURIComponent(id)}`, {
         token,
         headers: HEADERS,
-        query: { instance_id: instance },
+        query: { instance_id: handle },
       });
     const [plain, encodedTwice, denied] = await Promise.all([
-      read(literal, both.token),
-      read(escaped, both.token),
-      read(literal, exact.token),
+      read(literal, both.token, served),
+      read(escaped, both.token, served),
+      read(literal, exact.token, servedExact),
     ]);
     established(
       isDeepStrictEqual(issuedStream(exact, stream)?.resources, [escaped]),
@@ -177,13 +184,13 @@ const jsonAndPathKeys = {
     listDecision(
       json,
       broad,
-      [literal, escaped].every((id) => dataOf(broad).some((row) => matchesRow(row, id, stream, instance))),
+      [literal, escaped].every((id) => dataOf(broad).some((row) => matchesRow(row, id, stream, served))),
       "The broad read decoded or encoded a stored JSON key."
     );
     listDecision(
       json,
       narrow,
-      dataOf(narrow).length === 1 && dataOf(narrow).some((row) => matchesRow(row, escaped, stream, instance)),
+      dataOf(narrow).length === 1 && dataOf(narrow).some((row) => matchesRow(row, escaped, stream, servedExact)),
       "The JSON resources restriction did not match the exact stored percent-containing key."
     );
     for (const [reply, id] of [
@@ -194,7 +201,7 @@ const jsonAndPathKeys = {
       httpPath.expectDecision(
         resourceDecision(
           reply,
-          () => matchesRow(body, id, stream, instance),
+          () => matchesRow(body, id, stream, served),
           "A decoded detail reply",
           body.object === "record"
         ),
@@ -229,6 +236,7 @@ const exactInstantOrder = defineCase("producer-time-offsets-sort-by-instant", ["
   const grant = await grantOf(family, [
     { name: stream, fields: ["id", "created_at"], instanceIds: [instance], resources: [first, second] },
   ]);
+  const served = servedHandle(grant, instance);
   const seen = new Observation("RFC 3339 offset order against producer inputs", true);
   const list = await seen.get(family, path, { token: grant.token, headers: HEADERS, query: { order: "asc" } });
   established(
@@ -242,8 +250,8 @@ const exactInstantOrder = defineCase("producer-time-offsets-sort-by-instant", ["
     dataOf(list).length === 2 &&
       earliest !== undefined &&
       latest !== undefined &&
-      matchesRow(earliest, first, stream, instance) &&
-      matchesRow(latest, second, stream, instance) &&
+      matchesRow(earliest, first, stream, served) &&
+      matchesRow(latest, second, stream, served) &&
       Date.parse(String(object(earliest.data).created_at)) === Date.parse(earlierOffset) &&
       Date.parse(String(object(latest.data).created_at)) === Date.parse(laterOffset),
     "The sort order did not follow the exact instants represented by the two offsets."
@@ -266,9 +274,11 @@ const hiddenChangeOrder = defineCase("producer-hidden-edits-do-not-order-sync", 
     // biome-ignore lint/performance/noAwaitInLoops: establish a definite producer order.
     accepted(await submit(sample(id, { body: "first body" })));
   }
-  const { token } = await grantOf(family, [
+  const grant = await grantOf(family, [
     { name: stream, fields: ["id", "title"], instanceIds: [instance], resources: [first, hidden, last] },
   ]);
+  const { token } = grant;
+  const served = servedHandle(grant, instance);
   const seen = new Observation("Sync order after an interleaved hidden-only producer update", true);
   const sync = (at: string) =>
     seen.get(family, path, { token, headers: HEADERS, query: { changes_since: at, order: "asc", limit: LIST_LIMIT } });
@@ -278,7 +288,7 @@ const hiddenChangeOrder = defineCase("producer-hidden-edits-do-not-order-sync", 
     reason.fixture("complete-baseline-sync-checkpoint", "A complete baseline sync checkpoint")
   );
   established(
-    [first, hidden, last].every((id) => dataOf(baseline).some((row) => matchesRow(row, id, stream, instance))),
+    [first, hidden, last].every((id) => dataOf(baseline).some((row) => matchesRow(row, id, stream, served))),
     reason.fixture("baseline-containing-all-three-seeded", "A baseline containing all three seeded records")
   );
   accepted(await submit(sample(last, { title: "visible last" })));
@@ -293,8 +303,8 @@ const hiddenChangeOrder = defineCase("producer-hidden-edits-do-not-order-sync", 
       dataOf(later).length === 2 &&
       a !== undefined &&
       c !== undefined &&
-      matchesRow(a, first, stream, instance) &&
-      matchesRow(c, last, stream, instance) &&
+      matchesRow(a, first, stream, served) &&
+      matchesRow(c, last, stream, served) &&
       object(a.data).title === "visible first" &&
       object(c.data).title === "visible last",
     "Sync revealed a hidden-only update or disclosed visible changes in producer order instead of key order."
