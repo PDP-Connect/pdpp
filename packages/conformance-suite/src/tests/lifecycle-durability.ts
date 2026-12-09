@@ -890,8 +890,15 @@ const conveyDelete = (sendReceipt: boolean) =>
       if (!grant) {
         return notRun(reason.fixture("current-covering-credential", "No current covering token."));
       }
-      const received = T0 + HOUR;
-      const submitted = T0 + DAY;
+      // Core 1714: a write needs current client authentication, and an expired token never authenticates one.
+      // The case holds no refresh token, so the write is sent while the access token is still unexpired.
+      const submitted = Math.min(T0 + DAY, grant.tokenExpiresAt - HOUR / 60);
+      const received = T0 + Math.floor((submitted - T0) / 2000) * 1000;
+      if (!(submitted > T0 && received > T0 && received <= submitted)) {
+        return notRun(
+          reason.fixture("current-covering-credential", "The covering token is not current long enough to write.")
+        );
+      }
       await fixture.advanceTo(submitted);
       const response = entry(
         await query(grant, {
