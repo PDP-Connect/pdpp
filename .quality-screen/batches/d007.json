@@ -1,0 +1,280 @@
+[
+ {
+  "test": "family:5.5-3/nonempty-language-maps-and-values",
+  "source": [
+   "src/requirements/matrix.ts:1998",
+   "src/source/declaration-evidence.ts:14",
+   "src/source/family.ts:36"
+  ],
+  "coreLines": [
+   856
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.5-3"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "family:5.5-6/each-map-includes-default-language",
+  "source": [
+   "src/requirements/matrix.ts:2043",
+   "src/source/declaration-evidence.ts:15",
+   "src/source/family.ts:38"
+  ],
+  "coreLines": [
+   858
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.5-6"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "legacy:AS-28/period-review-explains-content-beyond-the-bound",
+  "source": [
+   "src/requirements/matrix.ts:2143",
+   "src/requirements/matrix.ts:2163",
+   "src/requirements/matrix.ts:2282"
+  ],
+  "coreLines": [
+   877,
+   884
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "5.6-12",
+   "5.6-5",
+   "5.6-6",
+   "AS-28"
+  ],
+  "section9Item": "For each time-bounded stream, renders the exact bounds with their inclusive and exclusive meaning and the declared meaning of the field. Shows a relative label only when it has verified it for those bounds. Discloses that matched records can contain data from outside the bounds when the stream decla",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:review:owner-temporal-explanation\", \"text\": \"The owner temporal wording needs a human judgement of the wording: Human review must judge the complete alternative temporal wording.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-7/owner-review-shows-declared-budget-date-meaning",
+  "source": [
+   "src/requirements/matrix.ts:2183",
+   "src/requirements/matrix.ts:2224"
+  ],
+  "coreLines": [
+   882
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.6-7",
+   "5.6-9",
+   "AS-7"
+  ],
+  "section9Item": "Renders requester identity metadata, declaration-authored data descriptions, structured policy declarations, and client-authored claims as semantically distinct categories during consent. MUST attribute `client_claims` to the client and MUST NOT present them as protocol-enforced terms. If `client_cl",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:review:owner-temporal-explanation\", \"text\": \"The owner temporal wording needs a human judgement of the wording: Human review must judge the complete alternative temporal wording.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-28/instant-review-and-artifact-preserve-exact-boundaries",
+  "source": [
+   "src/requirements/matrix.ts:2184",
+   "src/requirements/matrix.ts:2205",
+   "src/requirements/matrix.ts:5940"
+  ],
+  "coreLines": [
+   881,
+   1411
+  ],
+  "levels": [
+   "may",
+   "must"
+  ],
+  "clauses": [
+   "5.6-7",
+   "5.6-8",
+   "7.2-7",
+   "AS-28"
+  ],
+  "section9Item": "For each time-bounded stream, renders the exact bounds with their inclusive and exclusive meaning and the declared meaning of the field. Shows a relative label only when it has verified it for those bounds. Discloses that matched records can contain data from outside the bounds when the stream decla",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:independent-selection-readback\", \"text\": \"Requires an independent read of the review revision.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-28/continuous-review-explains-fixed-start-and-movement",
+  "source": [
+   "src/requirements/matrix.ts:2243",
+   "src/requirements/matrix.ts:2262",
+   "src/requirements/matrix.ts:2283"
+  ],
+  "coreLines": [
+   883,
+   884
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "5.6-10",
+   "5.6-11",
+   "5.6-12",
+   "AS-28"
+  ],
+  "section9Item": "For each time-bounded stream, renders the exact bounds with their inclusive and exclusive meaning and the declared meaning of the field. Shows a relative label only when it has verified it for those bounds. Discloses that matched records can contain data from outside the bounds when the stream decla",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:review:owner-temporal-explanation\", \"text\": \"The owner temporal wording needs a human judgement of the wording: Human review must judge the complete alternative temporal wording.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-48/retrieval-audit-shows-https-no-credentials-validated-hops-and-no-remote-schema",
+  "source": [
+   "src/requirements/matrix.ts:2437"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "5.10-5",
+   "AS-48"
+  ],
+  "section9Item": "Retrieves declarations over HTTPS without ambient credentials. Validates every redirect and final URL against its accepted pointer and network policy. Validates the destination immediately before each connection and connects only to that validated address. Rejects automatic remote-schema retrieval a",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:selectionFixture.declarationFetch\", \"text\": \"Requires the disposable OAuth/RAR selectionFixture with this observation hook.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-48/each-connection-uses-an-address-from-its-own-fresh-policy-decision",
+  "source": [
+   "src/requirements/matrix.ts:2457"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "5.10-6",
+   "AS-48"
+  ],
+  "section9Item": "Retrieves declarations over HTTPS without ambient credentials. Validates every redirect and final URL against its accepted pointer and network policy. Validates the destination immediately before each connection and connects only to that validated address. Rejects automatic remote-schema retrieval a",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:selectionFixture.declarationFetch\", \"text\": \"Requires the disposable OAuth/RAR selectionFixture with this observation hook.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-51/separated-context-keeps-floor-after-declaration-change",
+  "source": [
+   "src/requirements/matrix.ts:2526",
+   "src/requirements/matrix.ts:5896",
+   "src/requirements/matrix.ts:6622"
+  ],
+  "coreLines": [
+   946,
+   1407,
+   2008
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "5.10-9",
+   "7.2-5",
+   "7.7-1",
+   "8.3-9",
+   "AS-51"
+  ],
+  "section9Item": "Freezes each stream's schema-required consent floor from the retained declaration into `required_fields` before issuance. Includes the set in reviewed decision evidence, the client-visible grant, and the grant returned through introspection. Includes an empty array for an empty floor. Keeps the set ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:local-equivalent-capture\", \"text\": \"A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-51/refresh-keeps-frozen-floor",
+  "source": [
+   "src/requirements/matrix.ts:2527",
+   "src/requirements/matrix.ts:5873",
+   "src/requirements/matrix.ts:6623"
+  ],
+  "coreLines": [
+   946,
+   1405
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "5.10-9",
+   "7.2-4",
+   "7.7-1",
+   "AS-51"
+  ],
+  "section9Item": "Freezes each stream's schema-required consent floor from the retained declaration into `required_fields` before issuance. Includes the set in reviewed decision evidence, the client-visible grant, and the grant returned through introspection. Includes an empty array for an empty floor. Keeps the set ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:owner-decision.page\", \"text\": \"An owner decision the page carried to the app (the page stopped on its own error (invalid_request) with no way back to the app: Request could not be completed Start the request again from the app.)\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-7/requester-label-follows-authorized-sources",
+  "source": [
+   "src/requirements/matrix.ts:2614",
+   "src/requirements/matrix.ts:2633"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "6.1-5",
+   "6.1-6",
+   "AS-7"
+  ],
+  "section9Item": "Renders requester identity metadata, declaration-authored data descriptions, structured policy declarations, and client-authored claims as semantically distinct categories during consent. MUST attribute `client_claims` to the client and MUST NOT present them as protocol-enforced terms. If `client_cl",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:selectionFixture.setIdentityNames\", \"text\": \"Requires locally configured requester identity sources and the rendered identity label.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-7/reviewed-client-display-bindings-match-issued-links",
+  "source": [
+   "src/requirements/matrix.ts:2662",
+   "src/requirements/matrix.ts:5973"
+  ],
+  "coreLines": [
+   1031,
+   1411
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "6.1-8",
+   "7.2-9",
+   "AS-7"
+  ],
+  "section9Item": "Renders requester identity metadata, declaration-authored data descriptions, structured policy declarations, and client-authored claims as semantically distinct categories during consent. MUST attribute `client_claims` to the client and MUST NOT present them as protocol-enforced terms. If `client_cl",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:owner-decision.page\", \"text\": \"An owner decision the page carried to the app (the page stopped on its own error (invalid_request) with no way back to the app: Request could not be completed Start the request again from the app.)\"}"
+  }
+ }
+]

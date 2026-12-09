@@ -1,0 +1,351 @@
+[
+ {
+  "test": "legacy:AS-7/positive-registry-trust-is-visible",
+  "source": [
+   "src/requirements/matrix.ts:2682"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "6.1-9",
+   "AS-7"
+  ],
+  "section9Item": "Renders requester identity metadata, declaration-authored data descriptions, structured policy declarations, and client-authored claims as semantically distinct categories during consent. MUST attribute `client_claims` to the client and MUST NOT present them as protocol-enforced terms. If `client_cl",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:selectionFixture.setRegistryMembership\", \"text\": \"Requires independently controlled registry membership and observable positive trust treatment.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved",
+  "source": [
+   "src/requirements/matrix.ts:2715"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "6.1-11",
+   "AS-7"
+  ],
+  "section9Item": "Renders requester identity metadata, declaration-authored data descriptions, structured policy declarations, and client-authored claims as semantically distinct categories during consent. MUST attribute `client_claims` to the client and MUST NOT present them as protocol-enforced terms. If `client_cl",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:proxied-logo-render-snapshots\", \"text\": \"No renderer snapshot was captured for the unverified-approved-proxied client.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-7/client-claim-has-attribution-and-separate-treatment",
+  "source": [
+   "src/requirements/matrix.ts:2768",
+   "src/requirements/matrix.ts:2819"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "6.3-1",
+   "6.4-1",
+   "AS-7"
+  ],
+  "section9Item": "Renders requester identity metadata, declaration-authored data descriptions, structured policy declarations, and client-authored claims as semantically distinct categories during consent. MUST attribute `client_claims` to the client and MUST NOT present them as protocol-enforced terms. If `client_cl",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:rendered-claim-attribution\", \"text\": \"Requires a final review with observed claim attribution and presentation treatments.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-22/issued-grant-records-the-declared-source-kind",
+  "source": [
+   "src/requirements/matrix.ts:3024"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "6.7-1",
+   "AS-22"
+  ],
+  "section9Item": "Rejects a source declaration containing an unrecognized `source.kind` or `streams[].semantics` value. Rejects a language map or `display.default_language` that breaks a structural or language-tag rule in Display text languages. MAY reject a declaration whose language versions it detects do not state",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:owner-decision.page\", \"text\": \"An owner decision the page carried to the app (the page stopped on its own error (invalid_request) with no way back to the app: Request could not be completed Start the request again from the app.)\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-36/processing-approval",
+  "source": [
+   "src/requirements/matrix.ts:3108",
+   "src/requirements/matrix.ts:3133",
+   "src/requirements/matrix.ts:3365"
+  ],
+  "coreLines": [
+   1126,
+   1154,
+   1156,
+   1282
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "6.16-14",
+   "6.8-1",
+   "6.8-2",
+   "6.8-20",
+   "6.8-21",
+   "6.8-22",
+   "6.8-23",
+   "6.8-24",
+   "6.8-25",
+   "6.L1156-1",
+   "AS-36"
+  ],
+  "section9Item": "For a detail that carries a processing permission, requires a distinct affirmative owner selection, never preselects it, and never makes another detail depend on it. Renders each permission as a labeled term distinct from the purpose. Requires a non-empty `purpose_description` on an AI training deta",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:processing-profiles\", \"text\": \"No sourced profile inventory to compare with independently registered permissions.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-36/training-consent-expiry",
+  "source": [
+   "src/requirements/matrix.ts:3572",
+   "src/requirements/matrix.ts:3591",
+   "src/requirements/matrix.ts:3603"
+  ],
+  "coreLines": [
+   1172
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "6.10-2",
+   "6.10-3",
+   "6.10-4",
+   "6.10-5",
+   "6.10-6",
+   "AS-36"
+  ],
+  "section9Item": "For a detail that carries a processing permission, requires a distinct affirmative owner selection, never preselects it, and never makes another detail depend on it. Renders each permission as a labeled term distinct from the purpose. Requires a non-empty `purpose_description` on an AI training deta",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:processing-profiles\", \"text\": \"No sourced profile inventory to compare with independently registered permissions.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-53/empty-stream-permission-minimum",
+  "source": [
+   "src/requirements/matrix.ts:3695",
+   "src/requirements/matrix.ts:3839",
+   "src/requirements/matrix.ts:3928"
+  ],
+  "coreLines": [
+   1192,
+   1198,
+   1230,
+   1248,
+   1250,
+   1252,
+   1260,
+   1262,
+   1268,
+   1270,
+   1280,
+   1282,
+   1417
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "6.11-1",
+   "6.11-13",
+   "6.11-9",
+   "6.12-20",
+   "6.14-2",
+   "6.14-3",
+   "6.14-4",
+   "6.14-7",
+   "6.15-10",
+   "6.15-14",
+   "6.15-18",
+   "6.15-4",
+   "6.15-5",
+   "6.16-10",
+   "6.16-12",
+   "6.16-8",
+   "7.3-5",
+   "AS-53"
+  ],
+  "section9Item": "Keeps optional ineligible streams unapproved. Refuses required ineligible streams and unmet required authorization minima with `access_denied`. Preserves `invalid_authorization_details` for malformed or unsupported details and any error defined for a specific authorization-details type.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:seed\", \"text\": \"Requires an independent owner read observing zero records before authorization.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-53/optional-preview-choice-is-absent-from-final-approval",
+  "source": [
+   "src/requirements/matrix.ts:3697",
+   "src/requirements/matrix.ts:5013",
+   "src/requirements/matrix.ts:5033"
+  ],
+  "coreLines": [
+   1254
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "6.11-1",
+   "6.14-8",
+   "6.14-9",
+   "AS-53"
+  ],
+  "section9Item": "Keeps optional ineligible streams unapproved. Refuses required ineligible streams and unmet required authorization minima with `access_denied`. Preserves `invalid_authorization_details` for malformed or unsupported details and any error defined for a specific authorization-details type.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:owner-decision.page\", \"text\": \"An owner decision the page carried to the app (the page stopped on its own error (invalid_request) with no way back to the app: Request could not be completed Start the request again from the app.)\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
+  "source": [
+   "src/requirements/matrix.ts:3769",
+   "src/requirements/matrix.ts:3792",
+   "src/requirements/matrix.ts:3814"
+  ],
+  "coreLines": [
+   1192,
+   1194,
+   1244,
+   1248,
+   1250,
+   1254,
+   1260,
+   1274,
+   1282,
+   1405,
+   1411
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "6.11-10",
+   "6.11-11",
+   "6.11-12",
+   "6.11-6",
+   "6.11-7",
+   "6.11-8",
+   "6.11-9",
+   "6.13-2",
+   "6.13-3",
+   "6.14-1",
+   "6.14-2",
+   "6.14-3",
+   "6.14-8",
+   "6.15-5",
+   "6.16-11",
+   "6.16-2",
+   "6.16-9",
+   "7.2-14",
+   "7.2-3",
+   "7.2-6",
+   "7.2-7",
+   "7.2-8",
+   "AS-51"
+  ],
+  "section9Item": "Freezes each stream's schema-required consent floor from the retained declaration into `required_fields` before issuance. Includes the set in reviewed decision evidence, the client-visible grant, and the grant returned through introspection. Includes an empty array for an empty floor. Keeps the set ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:owner-decision.page\", \"text\": \"An owner decision the page carried to the app (the page stopped on its own error (invalid_request) with no way back to the app: Request could not be completed Start the request again from the app.)\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-51/two-stream-floors-bind-owner-approval",
+  "source": [
+   "src/requirements/matrix.ts:3770",
+   "src/requirements/matrix.ts:3793",
+   "src/requirements/matrix.ts:3815"
+  ],
+  "coreLines": [
+   1192,
+   1194
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "6.11-10",
+   "6.11-11",
+   "6.11-12",
+   "6.11-6",
+   "6.11-7",
+   "6.11-8",
+   "6.11-9",
+   "AS-51"
+  ],
+  "section9Item": "Freezes each stream's schema-required consent floor from the retained declaration into `required_fields` before issuance. Includes the set in reviewed decision evidence, the client-visible grant, and the grant returned through introspection. Includes an empty array for an empty floor. Keeps the set ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:seeded-streams\", \"text\": \"Requires independent readback of the retained declaration and its two valid distinct floors.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-51/staged-review-uses-retained-declaration",
+  "source": [
+   "src/requirements/matrix.ts:3840",
+   "src/requirements/matrix.ts:5852"
+  ],
+  "coreLines": [
+   1192,
+   1405
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "6.11-9",
+   "7.2-3",
+   "AS-51"
+  ],
+  "section9Item": "Freezes each stream's schema-required consent floor from the retained declaration into `required_fields` before issuance. Includes the set in reviewed decision evidence, the client-visible grant, and the grant returned through introspection. Includes an empty array for an empty floor. Keeps the set ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:owner-decision.page\", \"text\": \"An owner decision the page carried to the app (the page stopped on its own error (invalid_request) with no way back to the app: Request could not be completed Start the request again from the app.)\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-27/date-time-range-shape",
+  "source": [
+   "src/requirements/matrix.ts:3971",
+   "src/requirements/matrix.ts:3993",
+   "src/requirements/matrix.ts:4013"
+  ],
+  "coreLines": [
+   1202,
+   1510
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "6.11-15",
+   "6.11-16",
+   "6.11-17",
+   "7.10-2",
+   "AS-27"
+  ],
+  "section9Item": "Rejects a declaration that names an ineligible `consent_time_field` or a non-boolean `consent_time_content_may_exceed`. Rejects a `time_range` with no bound, a bound whose type does not match the field's format, an invalid bound, or a `since` not before `until`; the OAuth/RAR binding returns `invali",
+  "vana": {
+   "outcome": "inconclusive",
+   "reason": "{\"code\": \"rerun\", \"text\": \"Authenticated owner review or a terminal refusal for a date-time bound on a date field: HTTP 201 did not establish either.\"}"
+  }
+ }
+]

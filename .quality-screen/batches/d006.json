@@ -1,0 +1,246 @@
+[
+ {
+  "test": "legacy:RS-2/corrupted-grant-record-discloses-nothing-beyond-original",
+  "source": [
+   "src/requirements/matrix.ts:13286"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "10.3-1",
+   "RS-2"
+  ],
+  "section9Item": "Enforces grant constraints on every client request: stream membership, explicit instance handles, frozen `time_constraint`, `fields` allowlist, `required_fields`, frozen `sort_field`, and `resources` filter. Authorizes each disclosure under one grant and never combines the constraints of different g",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:live-passthrough\", \"text\": \"The operator supplied no grantIntegrity records.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-25/P4-superseded-refresh-confidential-authentication",
+  "source": [
+   "src/requirements/matrix.ts:13357"
+  ],
+  "coreLines": [
+   2541
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "10.8-1",
+   "AS-25"
+  ],
+  "section9Item": "For Core `data-access` details, if it offers client-initiated revocation, ends grants as Section 10 defines. Revoking a refresh token, current or superseded, ends every grant its family covers; revoking an access token ends its grants only when no refresh-token family covers them. In the OAuth bindi",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.issue.identity\", \"text\": \"A separately provisioned confidential client in this fixture\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-25/P5-standalone-access-without-disposition",
+  "source": [
+   "src/requirements/matrix.ts:13371",
+   "src/requirements/matrix.ts:13382"
+  ],
+  "coreLines": [
+   2541
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "10.8-2",
+   "10.8-3",
+   "AS-25"
+  ],
+  "section9Item": "For Core `data-access` details, if it offers client-initiated revocation, ends grants as Section 10 defines. Revoking a refresh token, current or superseded, ends every grant its family covers; revoking an access token ends its grants only when no refresh-token family covers them. In the OAuth bindi",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.issue.refresh\", \"text\": \"A continuous client configuration that does not issue refresh tokens\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-44/P1a-package-delete-includes-ended-child",
+  "source": [
+   "src/requirements/matrix.ts:13423"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "10.8-6",
+   "AS-44"
+  ],
+  "section9Item": "Meets Lifecycle durability: records terminal events before acknowledging them, in a history that no restore or failover through a path its mechanism detects can make an enforcement point treat as current while it omits an acknowledged terminal event. Records the other events that section lists befor",
+  "vana": {
+   "outcome": "error",
+   "reason": "{\"code\": \"suite-error\", \"text\": \"Harness error: the suite could not decode or complete this probe.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-44/P4b-observed-retry-with-revoked-credential-authorizes-nothing-new",
+  "source": [
+   "src/requirements/matrix.ts:13506"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "10.8-11",
+   "AS-44"
+  ],
+  "section9Item": "Meets Lifecycle durability: records terminal events before acknowledging them, in a history that no restore or failover through a path its mechanism detects can make an enforcement point treat as current while it omits an acknowledged terminal event. Records the other events that section lists befor",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:lifecycleDeployment.open.wireTrace\", \"text\": \"No passive record reader for lifecycle requests, decisions and credential records.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-3/extension-enabled-grants-keep-owner-approved-core-terms",
+  "source": [
+   "src/requirements/matrix.ts:13664"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "12.4-1",
+   "AS-3"
+  ],
+  "section9Item": "For Core `data-access` details, issues grants that conform to the grant schema defined in Section 7 (normative field tables). The AS generates `grant_id` and `issued_at`; it resolves other grant fields from authenticated identities, the selection request, the accepted source declaration, eligible in",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:approved-extension-grant-captures\", \"text\": \"Requires an enabled optional extension outside Core and ordinary frozen grants with independently retained approved terms.\"}"
+  }
+ },
+ {
+  "test": "family:5.3-2/default-language-with-maps",
+  "source": [
+   "src/requirements/matrix.ts:1777",
+   "src/source/declaration-evidence.ts:9",
+   "src/source/family.ts:30"
+  ],
+  "coreLines": [
+   781
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.3-2"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "family:5.3-3/declared-key-and-cursor-fields",
+  "source": [
+   "src/requirements/matrix.ts:1789",
+   "src/source/declaration-evidence.ts:10",
+   "src/source/family.ts:26"
+  ],
+  "coreLines": [
+   787
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.3-3"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "legacy:AS-8/signed-token-status-inactive-after-revocation-before-expiry",
+  "source": [
+   "src/requirements/matrix.ts:179",
+   "src/requirements/matrix.ts:13103"
+  ],
+  "coreLines": [
+   2521
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "10.2-2",
+   "2.2-3",
+   "AS-8"
+  ],
+  "section9Item": "Tracks grant lifecycle (active, expired, revoked). Reflects revocation immediately in introspection: the revoked grant is inactive at once, and a token is `active: false` when no grant it covers is active.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:live-passthrough\", \"text\": \"The operator supplied no signedTokenStatus records.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-3/signed-token-refused-after-revocation-before-expiry",
+  "source": [
+   "src/requirements/matrix.ts:180",
+   "src/requirements/matrix.ts:10639",
+   "src/requirements/matrix.ts:13104"
+  ],
+  "coreLines": [
+   2018
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "10.2-2",
+   "2.2-3",
+   "8.3-21",
+   "RS-3"
+  ],
+  "section9Item": "In a separated deployment, resolves access tokens through authenticated RFC 7662 introspection, enforces only from that response, and makes no second AS lookup while handling the request. A co-located deployment may use a local equivalent. Caches positive results for no more than 60 seconds and neve",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:live-passthrough\", \"text\": \"The operator supplied no signedTokenStatus records.\"}"
+  }
+ },
+ {
+  "test": "family:5.5-1/language-tag-syntax",
+  "source": [
+   "src/requirements/matrix.ts:1974",
+   "src/source/declaration-evidence.ts:12",
+   "src/source/family.ts:34"
+  ],
+  "coreLines": [
+   856
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.5-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "family:5.5-2/case-insensitive-language-key-uniqueness",
+  "source": [
+   "src/requirements/matrix.ts:1986",
+   "src/source/declaration-evidence.ts:13",
+   "src/source/family.ts:35"
+  ],
+  "coreLines": [
+   856
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.5-2"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ }
+]
