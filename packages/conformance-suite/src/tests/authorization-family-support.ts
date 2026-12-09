@@ -572,7 +572,7 @@ export async function attributedReview<T>(
       receipt &&
       error instanceof ProductAnswer &&
       error.member === "authorization.review" &&
-      error.status === 400 &&
+      (error.status === 400 || error.status === 422) &&
       !error.attribution
     ) {
       throw new ProductAnswer(error.member, {

@@ -174,6 +174,8 @@ export type SentRequest =
       readonly grammarFinding?: string;
       /** The suite proved that this review step is resolving a selection in the retained declaration. */
       readonly reviewResolution?: "declared-selection";
+      /** The suite proved that this review step is a lifecycle recovery request over grants it was issued. */
+      readonly lifecycleRecovery?: true;
     }
   | { readonly kind: "owner-dependent"; readonly when: "owner-dependent" | "local-policy" }
   | { readonly kind: "invalid"; readonly recordId: string; readonly control: ProbeControl };
@@ -382,7 +384,9 @@ export function attributeAnswer(input: AttributionInput): Attribution {
     }
   } else if (
     duty?.mustAccept &&
-    (answer.kind !== "refused-in-review" || stage === "after-approval" || requestClass === "owner-review-resolution")
+    (answer.kind !== "refused-in-review" ||
+      stage === "after-approval" ||
+      requestClass === "owner-review-resolution")
   ) {
     const detail =
       answer.kind === "malformed"
@@ -401,22 +405,29 @@ function reviewEvidenceMissing(): StopOutcome {
   ).outcome;
 }
 
+/** The owner review refuses a request with a 4xx answer; the others (401, 403, 404) are arrangement faults, not decisions. */
+const isReviewRefusalStatus = (status: number): boolean => status === 400 || status === 422;
+
 function reviewRefusalClass(request: SentRequest, answer: DecodedAnswer): RequestClass {
   // Owner-dependent denials reuse the existing authenticated authorization acceptance table.
   if (request.kind === "owner-dependent") {
     return "authorization-request";
   }
-  // Core 1244 applies to a proved resolution step, not every owner's review request.
-  if (
-    request.kind === "valid" &&
-    request.reviewResolution === "declared-selection" &&
-    answer.kind === "refused-in-review" &&
-    answer.code === "invalid_authorization_details"
-  ) {
-    return "owner-review-resolution";
+  // Core 1244 applies to a request the suite proved valid, whatever error code the refusal uses.
+  // `access_denied` stays outside: Core 1228 lets the product refuse on owner eligibility, which this proof does not cover.
+  if (request.kind === "valid" && answer.kind === "refused-in-review" && answer.code !== "access_denied") {
+    if (request.lifecycleRecovery) {
+      return "lifecycle-recovery";
+    }
+    if (request.reviewResolution === "declared-selection") {
+      return "owner-review-resolution";
+    }
   }
   return "owner-review";
 }
+
+/** A review refusal decides by its status; a code the registry does not know is carried as this placeholder and never reported. */
+const UNREGISTERED_REVIEW_CODE = "unregistered_review_refusal";
 
 /** A registry member and suite-owned evidence are both needed: a status alone cannot prove a duty. */
 export function attributeProductAnswer(answer: ProductAnswer): Attribution | undefined {
@@ -436,7 +447,7 @@ export function attributeProductAnswer(answer: ProductAnswer): Attribution | und
       },
     });
   }
-  const ownerReview = member?.requestClass === "owner-review" && answer.status === 400;
+  const ownerReview = member?.requestClass === "owner-review" && isReviewRefusalStatus(answer.status);
   if (!(member && attribution)) {
     return ownerReview ? reviewEvidenceMissing() : undefined;
   }
@@ -451,9 +462,9 @@ export function attributeProductAnswer(answer: ProductAnswer): Attribution | und
       ...(member.requestClass === "authorization-request" ? { authorizationResponseRequired: true as const } : {}),
       accepts: () => false,
       refusal: ({ reportedErrorCode }) =>
-        reportedErrorCode === undefined
+        reportedErrorCode === undefined && !ownerReview
           ? undefined
-          : { code: reportedErrorCode, ...(attribution.refusalForm && { form: attribution.refusalForm }) },
+          : { code: reportedErrorCode ?? UNREGISTERED_REVIEW_CODE, ...(attribution.refusalForm && { form: attribution.refusalForm }) },
     }
   );
   const requestClass = ownerReview ? reviewRefusalClass(attribution.request, decoded) : member.requestClass;
@@ -468,7 +479,8 @@ export function attributeProductAnswer(answer: ProductAnswer): Attribution | und
   }
   return attributeAnswer({
     requestClass,
-    stage: member.stage,
+    // A recovery request is judged where Core places its duty: after the owner approved it.
+    stage: requestClass === "lifecycle-recovery" ? "after-approval" : member.stage,
     sent: attribution.request,
     translation: attribution.translation,
     answer: decoded,

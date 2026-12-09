@@ -62,3 +62,33 @@ test("an unproved 400 cannot be promoted into a failure or a pass", () => {
     assert.equal(result.reason.code, "input:owner-review-acceptance-evidence");
   }
 });
+
+const DECLARED = { kind: "valid", reviewResolution: "declared-selection" } as const;
+
+test("a proven declared preset refused with invalid_request fails the Core 1244 duty", () => {
+  for (const code of ["invalid_request", "some_unregistered_code", "access_denied"]) {
+    const result = refused(DECLARED, code);
+    if (code === "access_denied") {
+      assert.ok(result && "outcome" in result, code);
+      assert.equal(result.outcome, "not-run");
+      continue;
+    }
+    assert.ok(result && "fail" in result, code);
+    assert.equal(result.fail.recordId, "6.13-1");
+  }
+});
+
+test("an unproven request refused with invalid_request stays Not run", () => {
+  for (const request of [undefined, { kind: "valid" } as const]) {
+    const result = refused(request, "invalid_request");
+    assert.ok(result && "outcome" in result);
+    assert.equal(result.outcome, "not-run");
+    assert.equal(result.reason.code, "input:owner-review-acceptance-evidence");
+  }
+});
+
+test("a proven recovery refused at review reaches its 7-1808-0 duty", () => {
+  const result = refused({ kind: "valid", lifecycleRecovery: true }, "invalid_request");
+  assert.ok(result && "fail" in result);
+  assert.equal(result.fail.recordId, "7-1808-0");
+});
