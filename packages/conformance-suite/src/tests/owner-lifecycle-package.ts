@@ -5,6 +5,7 @@ import { request, resolveResponseLink } from "../harness/http.ts";
 import type { OwnerLifecycleFixture } from "../harness/owner-lifecycle.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import {
   answer,
@@ -16,7 +17,7 @@ import {
   lifecycle,
   list,
   MINUTE,
-  need,
+  needOwnerEvidence,
   observed,
   sameInstruction,
   status,
@@ -61,13 +62,19 @@ function packageCase(partial: boolean): FamilyCase<"tokens"> {
         }
         if (!fixture?.issuePackage) {
           return sameResult({
-            outcome: "not-verified",
-            missingInput: "An issued package fixture for the advertised extended access profile.",
+            outcome: "not-run",
+            reason: reason.fixture(
+              "issued-package",
+              "An issued package fixture for the advertised extended access profile."
+            ),
           });
         }
-        const endpoint = need(
+        const endpoint = needOwnerEvidence(
           discovery.status === 200 && typeof advertised === "string" && resolveResponseLink(discovery, advertised),
-          "The package disconnect endpoint defined by extended access profile §5.6"
+          reason.fixture(
+            "discovered-package-disconnect-endpoint",
+            "The package disconnect endpoint defined by extended access profile §5.6"
+          )
         );
         return { byRecord: await probePackage(fixture, endpoint, partial) };
       } finally {
@@ -83,9 +90,9 @@ function packageCase(partial: boolean): FamilyCase<"tokens"> {
 
 async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, partial: boolean) {
   const query = await lifecycle(fixture);
-  const bundle = need(
+  const bundle = needOwnerEvidence(
     await fixture.issuePackage?.(),
-    "A genuine issued package with two children under one credential"
+    reason.fixture("issued-two-child-package", "A genuine issued package with two children under one credential")
   );
   const [a, b] = bundle.children;
   const disconnect = async () => {
@@ -104,23 +111,31 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
   };
   const shared = (child: typeof a) => query(child, {}, bundle.accessToken);
   await fixture.advanceTo(fixture.now() + MINUTE);
-  need(
+  needOwnerEvidence(
     (await fixture.ownerEnd([a.grantId], { [a.grantId]: "keep" })).acknowledged,
-    "An already-ended package child with an acknowledged keep disposition"
+    reason.fixture(
+      "package-child-with-recorded-keep",
+      "An already-ended package child with an acknowledged keep disposition"
+    )
   );
   const before = await shared(a);
   const live = await shared(b);
-  need(
+  needOwnerEvidence(
     status(before, a.grantId, "revoked", "permitted") && status(live, b.grantId, "active", "permitted"),
-    "Lifecycle answers under a shared credential for one ended and one still-active package child"
+    reason.fixture(
+      "shared-package-credential-with-distinct-child-states",
+      "Lifecycle answers under a shared credential for one ended and one still-active package child"
+    )
   );
   if (partial) {
     const failChild = fixture.failNextChildWrite;
     if (!failChild) {
       const gap = {
-        outcome: "not-verified",
-        cause: "suite",
-        missingInput: "Adapter test control for isolating one package child's instruction persistence failure.",
+        outcome: "not-run",
+        reason: reason.control(
+          "tokens.openOwnerLifecycle.failNextChildWrite",
+          "Adapter test control for isolating one package child's instruction persistence failure."
+        ),
       } as const;
       return { "P1a-2": gap, "P1a-3": gap };
     }

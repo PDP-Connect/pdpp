@@ -3,6 +3,7 @@
 
 import type { PdppResponse } from "../harness/http.ts";
 import type { OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
+import { reason } from "../report/verdict.ts";
 import {
   body,
   capturedRecovery,
@@ -10,7 +11,7 @@ import {
   issue,
   issuedArtifact,
   list,
-  need,
+  needOwnerEvidence,
   object,
   observed,
   ownerCase,
@@ -21,30 +22,60 @@ import {
 } from "./owner-lifecycle-kit.ts";
 
 async function registeredClientGrants(fixture: OwnerHistoryFixture) {
-  const [first, second] = need(fixture.ownerHistory.clients, "Two separate registered clients at the lifecycle issuer");
-  need(first !== second, "Distinct client registrations at the lifecycle issuer");
+  const [first, second] = needOwnerEvidence(
+    fixture.ownerHistory.clients,
+    reason.fixture("distinct-registered-lifecycle-clients", "Two separate registered clients at the lifecycle issuer")
+  );
+  needOwnerEvidence(
+    first !== second,
+    reason.fixture("distinct-registered-lifecycle-clients", "Distinct client registrations at the lifecycle issuer")
+  );
   const a = await issue(fixture, { client: first });
   const b = await issue(fixture, { client: second });
   const issuance = [
-    need(issuedArtifact(fixture, a), "A captured OAuth issue for the first grant and client"),
-    need(issuedArtifact(fixture, b), "A captured OAuth issue for the second grant and client"),
+    needOwnerEvidence(
+      issuedArtifact(fixture, a),
+      reason.fixture("captured-first-client-issuance", "A captured OAuth issue for the first grant and client")
+    ),
+    needOwnerEvidence(
+      issuedArtifact(fixture, b),
+      reason.fixture("captured-second-client-issuance", "A captured OAuth issue for the second grant and client")
+    ),
   ];
-  need(
+  needOwnerEvidence(
     a.clientId === first && b.clientId === second && a.accessToken !== b.accessToken && a.grantId !== b.grantId,
-    "Separate captured OAuth grants and issued client bindings for both lifecycle clients"
+    reason.fixture(
+      "distinct-client-bound-grants",
+      "Separate captured OAuth grants and issued client bindings for both lifecycle clients"
+    )
   );
   return { a, b, issuance: issuance.map(({ reply }) => reply) };
 }
 
 const invalidToken = ownerCase("lifecycle-refuses-each-invalid-token", ["7-1739-2"], async (fixture, query) => {
-  const disable = need(fixture.ownerHistory.disableLifecycle, "The issuer's lifecycle-only token disablement control");
-  const unissued = need(fixture.ownerHistory.unknownToken, "An unissued token matching the issuer's credential syntax");
+  const disable = needOwnerEvidence(
+    fixture.ownerHistory.disableLifecycle,
+    reason.control(
+      "tokens.openOwnerLifecycle.ownerHistory.disableLifecycle",
+      "The issuer's lifecycle-only token disablement control"
+    )
+  );
+  const unissued = needOwnerEvidence(
+    fixture.ownerHistory.unknownToken,
+    reason.control(
+      "tokens.openOwnerLifecycle.ownerHistory.unknownToken",
+      "An unissued token matching the issuer's credential syntax"
+    )
+  );
   const { a, b, issuance } = await registeredClientGrants(fixture);
   const aControl = await query(a);
   const bControl = await query(b);
-  need(
+  needOwnerEvidence(
     status(aControl, a.grantId, "active", "permitted") && status(bControl, b.grantId, "active", "permitted"),
-    "A successful lifecycle query under each token's proper client registration before the refusal probes"
+    reason.fixture(
+      "successful-lifecycle-queries-for-both-clients",
+      "A successful lifecycle query under each token's proper client registration before the refusal probes"
+    )
   );
   const unknown = await query(b, {}, await unissued());
   const malformed = await query(b, {}, "\u0000");
@@ -75,45 +106,78 @@ const queryQuota = ownerCase(
   "lifecycle-query-quota-admits-one-per-client-and-grant",
   ["7.21-21b"],
   async (fixture, query) => {
-    const enable = need(fixture.ownerHistory.enableQueryLimit, "A clocked quota on the target's lifecycle operation");
+    const enable = needOwnerEvidence(
+      fixture.ownerHistory.enableQueryLimit,
+      reason.control(
+        "tokens.openOwnerLifecycle.ownerHistory.enableQueryLimit",
+        "A clocked quota on the target's lifecycle operation"
+      )
+    );
     const { a, b, issuance } = await registeredClientGrants(fixture);
     const anotherA = await issue(fixture, { client: a.clientId });
     const anotherB = await issue(fixture, { client: b.clientId });
     const otherIssues = [
-      need(issuedArtifact(fixture, anotherA), "A second captured OAuth issue for the first client"),
-      need(issuedArtifact(fixture, anotherB), "A second captured OAuth issue for the second client"),
+      needOwnerEvidence(
+        issuedArtifact(fixture, anotherA),
+        reason.fixture(
+          "captured-additional-first-client-issuance",
+          "A second captured OAuth issue for the first client"
+        )
+      ),
+      needOwnerEvidence(
+        issuedArtifact(fixture, anotherB),
+        reason.fixture(
+          "captured-additional-second-client-issuance",
+          "A second captured OAuth issue for the second client"
+        )
+      ),
     ];
-    need(
+    needOwnerEvidence(
       new Set([a.grantId, b.grantId, anotherA.grantId, anotherB.grantId]).size === 4 &&
         anotherA.clientId === a.clientId &&
         anotherB.clientId === b.clientId,
-      "Two independently issued grants bound to each of two clients"
+      reason.fixture(
+        "independent-grants-for-each-client",
+        "Two independently issued grants bound to each of two clients"
+      )
     );
     const aBefore = await query(a);
     const bBefore = await query(b);
     const anotherABefore = await query(anotherA);
     const anotherBBefore = await query(anotherB);
-    need(
+    needOwnerEvidence(
       status(aBefore, a.grantId, "active", "permitted") &&
         status(bBefore, b.grantId, "active", "permitted") &&
         status(anotherABefore, anotherA.grantId, "active", "permitted") &&
         status(anotherBBefore, anotherB.grantId, "active", "permitted"),
-      "A successful query for every client and grant before applying the quota"
+      reason.fixture(
+        "successful-pre-quota-queries",
+        "A successful query for every client and grant before applying the quota"
+      )
     );
     await enable();
     const start = fixture.now();
     const aFirst = await query(a);
     const aLimited = await query(a);
     const interval = advertisedInterval(aLimited, start);
-    need(
+    needOwnerEvidence(
       aLimited.evidence && aLimited.status === 429 && Number.isFinite(interval) && interval >= 1000,
-      "An observed HTTP 429 declaring a positive lifecycle retry interval"
+      reason.fixture(
+        "observed-lifecycle-quota-and-retry-interval",
+        "An observed HTTP 429 declaring a positive lifecycle retry interval"
+      )
     );
     const bFirst = await query(b);
     const anotherAFirst = await query(anotherA);
     const anotherBFirst = await query(anotherB);
     const bLimited = await query(b);
-    need(fixture.now() < start + interval, "First queries on the other grants within the original retry interval");
+    needOwnerEvidence(
+      fixture.now() < start + interval,
+      reason.fixture(
+        "adjacent-grant-queries-in-original-interval",
+        "First queries on the other grants within the original retry interval"
+      )
+    );
     await fixture.advanceTo(start + interval + 1);
     const aNext = await query(a);
     const bNext = await query(b);
@@ -148,23 +212,38 @@ const queryQuota = ownerCase(
 );
 
 const recoveryRead = ownerCase("inactive-recovery-credential-cannot-read", ["7.22-9b"], async (fixture) => {
-  const capture = need(
+  const capture = needOwnerEvidence(
     fixture.ownerHistory.introspect,
-    "A captured introspection decision for the issued recovery bearer"
+    reason.control(
+      "tokens.openOwnerLifecycle.ownerHistory.introspect",
+      "A captured introspection decision for the issued recovery bearer"
+    )
   );
   const grant = await issue(fixture, { clientAuthentication: "public" });
-  const issuance = need(issuedArtifact(fixture, grant), "The captured OAuth issue of the ordinary control");
+  const issuance = needOwnerEvidence(
+    issuedArtifact(fixture, grant),
+    reason.fixture("captured-ordinary-oauth-issuance", "The captured OAuth issue of the ordinary control")
+  );
   const control = await fixture.ownerHistory.read(grant);
-  need(
+  needOwnerEvidence(
     successfulRead(control) && list(body(control).data).length > 0,
-    "An ordinary Core read that discloses a record under the original grant"
+    reason.fixture(
+      "disclosed-record-under-ordinary-grant",
+      "An ordinary Core read that discloses a record under the original grant"
+    )
   );
   const { capture: approval, token } = await capturedRecovery(fixture, grant.clientId, [grant.grantId]);
-  need(token !== grant.accessToken, "A distinct recovery bearer for the ordinary grant");
+  needOwnerEvidence(
+    token !== grant.accessToken,
+    reason.fixture("distinct-recovery-bearer", "A distinct recovery bearer for the ordinary grant")
+  );
   const introspection = await capture(token);
-  need(
+  needOwnerEvidence(
     !unboundCapture(introspection) && introspection.status === 200 && body(introspection).active === false,
-    "A matching inactive introspection reply for the issued recovery bearer"
+    reason.fixture(
+      "correlated-inactive-recovery-introspection",
+      "A matching inactive introspection reply for the issued recovery bearer"
+    )
   );
   const recoveredRead = await fixture.ownerHistory.read({ ...grant, accessToken: token });
   const unchanged = await fixture.ownerHistory.read(grant);

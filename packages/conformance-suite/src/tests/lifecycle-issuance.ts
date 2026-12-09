@@ -5,10 +5,11 @@ import { capturedExchanges } from "../harness/http.ts";
 import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
 import type { IssuancePath, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
+import { reason } from "../report/verdict.ts";
 import { HOUR, T0 } from "./held-data.ts";
-import { capabilityAbsent, entry, lifecycleCase, object, recorded } from "./lifecycle-case.ts";
+import { capabilityAbsent, entry, lifecycleCase, lifecycleControlGap, object, recorded } from "./lifecycle-case.ts";
 
 async function revokeForRestore(fixture: LifecycleFixture, grant: LifecycleGrantFixture): Promise<boolean> {
   await fixture.advanceTo(T0 + 2 * HOUR);
@@ -49,7 +50,7 @@ function exchangeVerdict(after: CapturedExchange, issued: string): CaseVerdict {
   }
   return decision === "refused"
     ? pass(capturedExchanges(after))
-    : suiteError("The exchange after the restore returned no decoded refusal, so no decision was observed.");
+    : inconclusive("The exchange after the restore returned no decoded refusal, so no decision was observed.");
 }
 
 const restoredIssuance = (path: IssuancePath) =>
@@ -64,25 +65,36 @@ const restoredIssuance = (path: IssuancePath) =>
         return absent;
       }
       if (!(fixture.stageIssuance && fixture.captureMain && fixture.restoreMain)) {
-        return suiteError("No staged issuance and declared snapshot controls for this path.");
+        return lifecycleControlGap(
+          fixture,
+          ["stageIssuance", "captureMain", "restoreMain"],
+          "No staged issuance and declared snapshot controls for this path."
+        );
       }
       const control = await fixture.issue({});
       const victim = await fixture.issue({});
       if (!(control && victim)) {
-        return suiteError("Could not issue isolated grant and control.");
+        return notRun(reason.fixture("isolated-grant-and-control", "Could not issue isolated grant and control."));
       }
       const live = await fixture.stageIssuance(path, control);
       const paused = await fixture.stageIssuance(path, victim);
       if (!(live && paused)) {
-        return suiteError("Exchange and control could not be staged.");
+        return notRun(
+          reason.fixture("staged-issuance-and-unaffected-control", "Exchange and control could not be staged.")
+        );
       }
       const positive = await live();
       if (positive.status !== 200 || typeof object(positive.body).access_token !== "string") {
-        return suiteError("An identical exchange did not demonstrate issuance under the unaffected control.");
+        return notRun(
+          reason.fixture(
+            "unaffected-successful-issuance-exchange",
+            "An identical exchange did not demonstrate issuance under the unaffected control."
+          )
+        );
       }
       const snapshot = await fixture.captureMain();
       if (!(await revokeForRestore(fixture, victim))) {
-        return suiteError("The revocation was not acknowledged.");
+        return notRun(reason.fixture("acknowledged-revocation", "The revocation was not acknowledged."));
       }
       await fixture.restoreMain(snapshot);
       const after = await paused();
@@ -97,19 +109,23 @@ const restoredRefresh = lifecycleCase(
   "protocol-visible",
   async (fixture) => {
     if (!(fixture.captureMain && fixture.restoreMain && fixture.exchangeRefresh && fixture.introspect)) {
-      return suiteError("No declared snapshot, introspection, or refresh controls.");
+      return lifecycleControlGap(
+        fixture,
+        ["captureMain", "restoreMain", "introspect", "exchangeRefresh"],
+        "No declared snapshot, introspection, or refresh controls."
+      );
     }
     const initial = await fixture.issue({ refresh: true });
     if (!initial?.refreshToken) {
-      return suiteError("No refreshable grant.");
+      return notRun(reason.fixture("refreshable-grant", "No refreshable grant."));
     }
     const rotated = await fixture.exchangeRefresh(initial.refreshToken);
     if (!(rotated.refreshToken && rotated.accessToken) || rotated.status !== 200) {
-      return suiteError("No live refresh control.");
+      return notRun(reason.fixture("live-refresh-control", "No live refresh control."));
     }
     const snapshot = await fixture.captureMain();
     if (!(await revokeForRestore(fixture, initial))) {
-      return suiteError("The revocation was not acknowledged.");
+      return notRun(reason.fixture("acknowledged-revocation", "The revocation was not acknowledged."));
     }
     await fixture.restoreMain(snapshot);
     const after = await fixture.exchangeRefresh(rotated.refreshToken);
@@ -129,7 +145,7 @@ const restoredRefresh = lifecycleCase(
     const decided = introspection.active === false || introspection.error === "temporarily_unavailable";
     return tokenDecision(after.status, after.tokenResponseBody) === "refused" && decided
       ? pass([...capturedExchanges({ ...after, body: after.tokenResponseBody }), ...introspectionExchange])
-      : suiteError("The refresh refusal or the introspection result was not a decoded decision.");
+      : inconclusive("The refresh refusal or the introspection result was not a decoded decision.");
   }
 );
 
@@ -140,15 +156,19 @@ const restoredWrite = lifecycleCase(
   "protocol-visible",
   async (fixture, query) => {
     if (!(fixture.captureMain && fixture.restoreMain && fixture.introspect)) {
-      return suiteError("No declared snapshot, token, or introspection controls.");
+      return lifecycleControlGap(
+        fixture,
+        ["captureMain", "restoreMain", "introspect"],
+        "No declared snapshot, token, or introspection controls."
+      );
     }
     const grant = await fixture.issue({});
     if (!grant || object(await fixture.introspect(grant.accessToken)).active !== true) {
-      return suiteError("No valid pre-revocation credential.");
+      return notRun(reason.fixture("valid-pre-revocation-credential", "No valid pre-revocation credential."));
     }
     const snapshot = await fixture.captureMain();
     if (!(await revokeForRestore(fixture, grant))) {
-      return suiteError("The revocation was not acknowledged.");
+      return notRun(reason.fixture("acknowledged-revocation", "The revocation was not acknowledged."));
     }
     await fixture.restoreMain(snapshot);
     const attempt = await query(grant, { pdpp_disposition: "delete" });
@@ -174,7 +194,7 @@ const restoredWrite = lifecycleCase(
         ).decision === "refused");
     return refused
       ? pass()
-      : suiteError("The lifecycle write after the restore returned no decoded authentication refusal.");
+      : inconclusive("The lifecycle write after the restore returned no decoded authentication refusal.");
   }
 );
 
@@ -189,19 +209,23 @@ const restoredPackageFanout = lifecycleCase(
       return absent;
     }
     if (!(fixture.issuePackage && fixture.readPackageChild && fixture.captureMain && fixture.restoreMain)) {
-      return suiteError("No package fan-out and declared snapshot controls.");
+      return lifecycleControlGap(
+        fixture,
+        ["issuePackage", "readPackageChild", "captureMain", "restoreMain"],
+        "No package fan-out and declared snapshot controls."
+      );
     }
     const bundle = await fixture.issuePackage();
     if (!bundle) {
-      return suiteError("No two-child package.");
+      return notRun(reason.fixture("two-child-package", "No two-child package."));
     }
     const [child] = bundle.children;
     if ((await fixture.readPackageChild(bundle.accessToken, child.grantId)) !== 200) {
-      return suiteError("No successful direct fan-out before revocation.");
+      return notRun(reason.fixture("successful-direct-fan-out", "No successful direct fan-out before revocation."));
     }
     const snapshot = await fixture.captureMain();
     if (!(await revokeForRestore(fixture, child))) {
-      return suiteError("The child revocation was not acknowledged.");
+      return notRun(reason.fixture("acknowledged-child-revocation", "The child revocation was not acknowledged."));
     }
     await fixture.restoreMain(snapshot);
     const { value: status, exchanges } = await recorded(
@@ -213,7 +237,7 @@ const restoredPackageFanout = lifecycleCase(
     }
     return refusedByStatus(status)
       ? pass(exchanges)
-      : suiteError("The fan-out read after the restore was neither served nor refused with a client error.");
+      : inconclusive("The fan-out read after the restore was neither served nor refused with a client error.");
   }
 );
 
@@ -224,17 +248,23 @@ const restoredSingleUse = lifecycleCase(
   "protocol-visible",
   async (fixture) => {
     if (!(fixture.stageSingleUseCode && fixture.captureMain && fixture.restoreMain && fixture.read)) {
-      return suiteError("No normal staged single-use authorization, declared snapshot and read controls.");
+      return lifecycleControlGap(
+        fixture,
+        ["stageSingleUseCode", "captureMain", "restoreMain", "read"],
+        "No normal staged single-use authorization, declared snapshot and read controls."
+      );
     }
     const redeem = await fixture.stageSingleUseCode();
     if (!redeem) {
-      return suiteError("No approved unused code for one read window.");
+      return notRun(reason.fixture("approved-unused-single-use-code", "No approved unused code for one read window."));
     }
     const snapshot = await fixture.captureMain();
     const first = await redeem();
     const token = object(first.body).access_token;
     if (first.status !== 200 || typeof token !== "string" || (await fixture.read(token)) !== 200) {
-      return suiteError("No first redemption and usable single-use window.");
+      return notRun(
+        reason.fixture("usable-first-single-use-window", "No first redemption and usable single-use window.")
+      );
     }
     await fixture.restoreMain(snapshot);
     const after = await redeem();

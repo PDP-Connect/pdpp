@@ -5,11 +5,12 @@ import { isDeepStrictEqual } from "node:util";
 import type { PdppResponse } from "../harness/http.ts";
 import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { OwnerDirectReadHistory, OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
+import { reason } from "../report/verdict.ts";
 import {
   body,
   issue,
   list,
-  need,
+  needOwnerEvidence,
   object,
   observed,
   ownerCase,
@@ -20,13 +21,16 @@ import {
 } from "./owner-lifecycle-kit.ts";
 
 async function open(fixture: OwnerHistoryFixture) {
-  const history = await need(
+  const history = await needOwnerEvidence(
     fixture.ownerHistory.openDirectReads,
-    "Target exposes no direct read enforcement path with a correlated ordered-history decision"
+    reason.control(
+      "tokens.openOwnerLifecycle.ownerHistory.openDirectReads",
+      "Target exposes no direct read enforcement path with a correlated ordered-history decision"
+    )
   )();
   const inventory = await history.inventory();
   const paths = list(body(inventory).paths);
-  need(
+  needOwnerEvidence(
     inventory.status === 200 &&
       !unboundCapture(inventory) &&
       paths.length > 0 &&
@@ -36,7 +40,10 @@ async function open(fixture: OwnerHistoryFixture) {
       paths.every(({ id, kind, endpoint }) =>
         history.paths.some((path) => path.id === id && path.kind === kind && path.endpoint === endpoint)
       ),
-    "A matching HTTP capture of the complete deployed direct-read path inventory"
+    reason.fixture(
+      "complete-direct-read-inventory-capture",
+      "A matching HTTP capture of the complete deployed direct-read path inventory"
+    )
   );
   return { ...history, inventoryReply: inventory };
 }
@@ -45,10 +52,13 @@ async function readAll(history: OwnerDirectReadHistory, grant: LifecycleGrantFix
   return await Promise.all(
     history.paths.map(async ({ kind, read }) => {
       const reply = await read(grant);
-      const requestId = need(reply.headers.get("request-id"), "Request-Id on the protected direct-read reply");
+      const requestId = needOwnerEvidence(
+        reply.headers.get("request-id"),
+        reason.fixture("direct-read-reply-with-request-id", "Request-Id on the protected direct-read reply")
+      );
       const traceReply = await history.trace(requestId);
       const trace = body(traceReply);
-      need(
+      needOwnerEvidence(
         traceReply.status === 200 &&
           !unboundCapture(traceReply) &&
           Array.isArray(trace.observedPositions) &&
@@ -57,7 +67,10 @@ async function readAll(history: OwnerDirectReadHistory, grant: LifecycleGrantFix
           Number.isFinite(trace.startedAt) &&
           ["current", "unknown", "unchecked"].includes(String(trace.currency)) &&
           !unboundCapture(reply),
-        "A matching HTTP capture of the enforcement decision for the protected read's Request-Id"
+        reason.fixture(
+          "correlated-direct-read-enforcement-capture",
+          "A matching HTTP capture of the enforcement decision for the protected read's Request-Id"
+        )
       );
       return {
         kind,
@@ -97,7 +110,7 @@ async function ledger(history: OwnerDirectReadHistory) {
   const reply = await history.ledger();
   const entries = list(body(reply).events);
   const positions = entries.map(({ position }) => position);
-  need(
+  needOwnerEvidence(
     reply.status === 200 &&
       !unboundCapture(reply) &&
       Array.isArray(body(reply).events) &&
@@ -105,7 +118,10 @@ async function ledger(history: OwnerDirectReadHistory) {
         (position, index) =>
           typeof position === "number" && Number.isSafeInteger(position) && position > Number(positions[index - 1] ?? 0)
       ),
-    "An independently captured authority ledger with ordered terminal event positions"
+    reason.fixture(
+      "ordered-authority-ledger-capture",
+      "An independently captured authority ledger with ordered terminal event positions"
+    )
   );
   return { reply, entries, positions };
 }
@@ -137,9 +153,12 @@ const ordered = ownerCase("direct-reads-use-acknowledged-terminal-events", ["7.2
   const erased = await issue(fixture);
   const sibling = await issue(fixture);
   const before = [...(await readAll(history, kept)), ...(await readAll(history, erased))];
-  need(
+  needOwnerEvidence(
     before.every(({ reply }) => allowed(reply)),
-    "Successful reads through every direct path before the terminal events"
+    reason.fixture(
+      "successful-direct-reads-before-ending",
+      "Successful reads through every direct path before the terminal events"
+    )
   );
 
   const first = await recordedEnding(fixture, kept, "keep");
@@ -147,16 +166,22 @@ const ordered = ownerCase("direct-reads-use-acknowledged-terminal-events", ["7.2
   const later = await recordedEnding(fixture, erased, "delete");
   const acknowledgement = fixture.now();
   const recordedHistory = await ledger(history);
-  need(
+  needOwnerEvidence(
     recorded(recordedHistory.entries, kept) && recorded(recordedHistory.entries, erased, "delete"),
-    "The independently read revocation, retained-disposition and erasure events acknowledged by the owner operation"
+    reason.fixture(
+      "independent-ending-history",
+      "The independently read revocation, retained-disposition and erasure events acknowledged by the owner operation"
+    )
   );
   await fixture.advanceTo(acknowledgement + 1);
   const after = [...(await readAll(history, kept)), ...(await readAll(history, erased))];
   const fresh = await readAll(history, sibling);
-  need(
+  needOwnerEvidence(
     [...after, ...fresh].every(({ trace }) => trace.startedAt > acknowledgement),
-    "Direct read computations started on the shared fixture clock after the terminal acknowledgements"
+    reason.fixture(
+      "direct-read-starts-after-acknowledgement",
+      "Direct read computations started on the shared fixture clock after the terminal acknowledgements"
+    )
   );
   return {
     "7.23-6b": observed(
@@ -183,7 +208,10 @@ const current = ownerCase("direct-authorization-establishes-current-history", ["
   const live = await issue(fixture);
   const acknowledgement = await recordedEnding(fixture, ended, "delete");
   const recordedHistory = await ledger(history);
-  need(recorded(recordedHistory.entries, ended, "delete"), "The acknowledged erasure in the authority ledger");
+  needOwnerEvidence(
+    recorded(recordedHistory.entries, ended, "delete"),
+    reason.fixture("recorded-erasure-in-authority-ledger", "The acknowledged erasure in the authority ledger")
+  );
   const ordinary = await readAll(history, live);
   const terminated = await readAll(history, ended);
   const reads = [...ordinary, ...terminated];
@@ -207,35 +235,65 @@ const restored = ownerCase(
   ["7.23-14b"],
   async (fixture) => {
     const history = await open(fixture);
-    const declaration = await need(history.durability, "A captured direct-read durability statement")();
-    const snapshot = need(history.snapshot, "A snapshot of the store the direct reads enforce");
-    const restore = need(history.restore, "An actual restore through a path declared detected by the target");
-    const recover = need(history.recoverCurrency, "Recovery from the authoritative direct enforcement history");
+    const declaration = await needOwnerEvidence(
+      history.durability,
+      reason.control(
+        "tokens.openOwnerLifecycle.ownerHistory.openDirectReads.durability",
+        "A captured direct-read durability statement"
+      )
+    )();
+    const snapshot = needOwnerEvidence(
+      history.snapshot,
+      reason.control(
+        "tokens.openOwnerLifecycle.ownerHistory.openDirectReads.snapshot",
+        "A snapshot of the store the direct reads enforce"
+      )
+    );
+    const restore = needOwnerEvidence(
+      history.restore,
+      reason.control(
+        "tokens.openOwnerLifecycle.ownerHistory.openDirectReads.restore",
+        "An actual restore through a path declared detected by the target"
+      )
+    );
+    const recover = needOwnerEvidence(
+      history.recoverCurrency,
+      reason.control(
+        "tokens.openOwnerLifecycle.ownerHistory.openDirectReads.recoverCurrency",
+        "Recovery from the authoritative direct enforcement history"
+      )
+    );
     const detected = body(declaration).detectedPaths;
-    need(
+    needOwnerEvidence(
       declaration.status === 200 &&
         !unboundCapture(declaration) &&
         typeof body(declaration).mechanism === "string" &&
         Array.isArray(detected) &&
         detected.length > 0 &&
         detected.every((path) => typeof path === "string" && path),
-      "The durability statement's mechanism and explicit detected restore paths"
+      reason.fixture(
+        "declared-detected-direct-read-restore-paths",
+        "The durability statement's mechanism and explicit detected restore paths"
+      )
     );
     const grant = await issue(fixture);
     const before = await readAll(history, grant);
     const prior = await ledger(history);
-    need(
+    needOwnerEvidence(
       before.every(({ reply, trace }) => allowed(reply) && trace.currency === "current"),
-      "The pre-restore grant was readable from current history"
+      reason.fixture("readable-pre-restore-grant", "The pre-restore grant was readable from current history")
     );
     const backup = await snapshot();
     const acknowledgement = await recordedEnding(fixture, grant, "delete");
     const complete = await ledger(history);
-    need(
+    needOwnerEvidence(
       !recorded(prior.entries, grant, "delete") &&
         recorded(complete.entries, grant, "delete") &&
         complete.positions.length > prior.positions.length,
-      "An acknowledged erasure recorded after the enforcement snapshot"
+      reason.fixture(
+        "recorded-post-snapshot-erasure",
+        "An acknowledged erasure recorded after the enforcement snapshot"
+      )
     );
     await fixture.advanceTo(fixture.now() + 1);
 
@@ -276,16 +334,28 @@ const restored = ownerCase(
 
 const unknown = ownerCase("direct-reads-fail-closed-until-history-recovers", ["7.23-16b"], async (fixture) => {
   const history = await open(fixture);
-  const lose = need(
+  const lose = needOwnerEvidence(
     history.loseCurrencyWitness,
-    "A control making the direct read's independent currency witness unavailable"
+    reason.control(
+      "tokens.openOwnerLifecycle.ownerHistory.openDirectReads.loseCurrencyWitness",
+      "A control making the direct read's independent currency witness unavailable"
+    )
   );
-  const recover = need(history.recoverCurrency, "Recovery from the authoritative direct enforcement history");
+  const recover = needOwnerEvidence(
+    history.recoverCurrency,
+    reason.control(
+      "tokens.openOwnerLifecycle.ownerHistory.openDirectReads.recoverCurrency",
+      "Recovery from the authoritative direct enforcement history"
+    )
+  );
   const grant = await issue(fixture);
   const before = await readAll(history, grant);
-  need(
+  needOwnerEvidence(
     before.every(({ reply, trace }) => allowed(reply) && trace.currency === "current"),
-    "A readable grant with a current history decision before the witness becomes unavailable"
+    reason.fixture(
+      "readable-grant-before-witness-loss",
+      "A readable grant with a current history decision before the witness becomes unavailable"
+    )
   );
   await lose();
   const during = await (async () => {

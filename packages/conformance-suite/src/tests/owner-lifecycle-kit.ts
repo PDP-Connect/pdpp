@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { needed } from "../harness/case-stop.ts";
 import { LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import { unavailableMember } from "../harness/family.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -20,10 +21,12 @@ import type {
   OwnerLifecycleHistory,
 } from "../harness/owner-lifecycle.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
+import type { NeedCode, Reason } from "../report/verdict.ts";
+import { reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { lifecycleEndpoint, object } from "./lifecycle-case.ts";
+import { joinOutcomes } from "./resource-family-kit.ts";
 
 export { iso, object, time } from "./lifecycle-case.ts";
 export const DAY = 86_400_000;
@@ -44,12 +47,27 @@ export const hasChoices = (row: Readonly<Record<string, unknown>>) =>
 export const status = (reply: PdppResponse, id: string, read: string, held: string) =>
   reply.status === 200 && answer(reply, id).read_state === read && answer(reply, id).held_data === held;
 
-export function need<T>(value: T | false | null | undefined, name: string): T {
-  if (value === undefined || value === false || value === null) {
-    throw new MissingFamilyInput(name, { owner: "target" });
-  }
-  return value;
+/** Owner controls also use false for an unmet positive observation. */
+export function needOwnerEvidence<T>(value: T | false | null | undefined, missing: Reason<NeedCode>): T {
+  return needed<T>(value === false ? undefined : value, missing);
 }
+
+/** The off-lane legacy aggregator does not yet handle typed stops. Never let one disappear into a Pass. */
+export function joinOwnerOutcomes(parts: readonly AssertionOutcome[]): AssertionOutcome {
+  if (parts.some(({ outcome }) => outcome === "fail")) {
+    return joinOutcomes(parts);
+  }
+  let worst: Extract<AssertionOutcome, { outcome: "not-run" | "inconclusive" | "error" }> | undefined;
+  for (const part of parts) {
+    if ("reason" in part && (!worst || VERDICT_SEVERITY[part.outcome] > VERDICT_SEVERITY[worst.outcome])) {
+      worst = part;
+    }
+  }
+  return worst ?? joinOutcomes(parts);
+}
+
+// The recovery capture uses the same typed helper under its local alias.
+const need = needOwnerEvidence;
 
 export const available = (reply: PdppResponse) => !isNonDecision(reply.status) && reply.status < 500;
 export const successfulRead = (reply: PdppResponse) =>
@@ -175,8 +193,7 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
       captured(history.instruction(id), endpoints?.instruction, "GET", "independent stored instruction history", {
         grantId: id,
       }),
-    securityEnd: (id, reason) =>
-      captured(history.securityEnd(id, reason), endpoints?.securityEnd, "POST", "security ending"),
+    securityEnd: (id, why) => captured(history.securityEnd(id, why), endpoints?.securityEnd, "POST", "security ending"),
   };
 }
 
@@ -321,8 +338,11 @@ export function observed(
     const unbound = unboundCapture(reply);
     if (unbound || !matchesCapturedResponse(reply)) {
       return {
-        outcome: "not-verified",
-        missingInput: `A matching HTTP capture of ${unbound ?? "the target exchange"} for ${description}.`,
+        outcome: "not-run",
+        reason: reason.fixture(
+          "correlated-owner-http-capture",
+          `A matching HTTP capture of ${unbound ?? "the target exchange"} for ${description}.`
+        ),
       };
     }
   }
@@ -343,9 +363,12 @@ export function observed(
 
 export async function lifecycle(fixture: OwnerLifecycleFixture) {
   const discovery = await request(fixture.metadataUrl, fixture.metadataUrl);
-  const endpoint = need(
+  const endpoint = needOwnerEvidence(
     discovery.status === 200 && lifecycleEndpoint(body(discovery).pdpp_grant_lifecycle_endpoint),
-    "A discovered Core lifecycle endpoint for owner-history queries and reports"
+    reason.fixture(
+      "discovered-owner-lifecycle-endpoint",
+      "A discovered Core lifecycle endpoint for owner-history queries and reports"
+    )
   );
 
   return async (
@@ -368,25 +391,38 @@ export type Query = Awaited<ReturnType<typeof lifecycle>>;
 export const issue = async (
   fixture: OwnerLifecycleFixture,
   options: Parameters<OwnerLifecycleFixture["issue"]>[0] = {}
-) => need(await fixture.issue(options), "An ordinarily issued disposable OAuth grant for the owner lifecycle");
+) =>
+  needOwnerEvidence(
+    await fixture.issue(options),
+    reason.fixture(
+      "disposable-owner-lifecycle-grant",
+      "An ordinarily issued disposable OAuth grant for the owner lifecycle"
+    )
+  );
 
 export async function recordedEnding(
   fixture: OwnerHistoryFixture,
   grant: LifecycleGrantFixture,
   choice: "keep" | "delete"
 ) {
-  const surface = need(
+  const surface = needOwnerEvidence(
     fixture.ownerHistory.endingSurfaces.find(({ kind }) => kind === "interactive"),
-    "The owner operation that acknowledges a recorded terminal event"
+    reason.fixture(
+      "interactive-owner-terminal-event-surface",
+      "The owner operation that acknowledges a recorded terminal event"
+    )
   );
   const reply = await surface.submit({ grantId: grant.grantId }, { [grant.grantId]: choice });
-  return need(
+  return needOwnerEvidence(
     !unboundCapture(reply) &&
       reply.status === 200 &&
       body(reply).complete === true &&
       stage(ownerRow(reply, grant.grantId).stage) === "recorded" &&
       reply,
-    "A matching capture of the owner's acknowledgement for the tested grant"
+    reason.fixture(
+      "correlated-owner-acknowledgement-capture",
+      "A matching capture of the owner's acknowledgement for the tested grant"
+    )
   );
 }
 
@@ -399,19 +435,22 @@ export function noSeparateClientAuthentication(reply: PdppResponse) {
 }
 
 export async function capturedRecovery(fixture: OwnerHistoryFixture, clientId: string, grantIds: readonly string[]) {
-  const reply = await need(fixture.recoverWithCapture, "A captured OAuth exchange for lifecycle recovery")(
-    clientId,
-    grantIds
-  );
-  need(
+  const reply = await needOwnerEvidence(
+    fixture.recoverWithCapture,
+    reason.control("tokens.openOwnerLifecycle.recoverWithCapture", "A captured OAuth exchange for lifecycle recovery")
+  )(clientId, grantIds);
+  needOwnerEvidence(
     reply &&
       matchesEndpoint(reply, fixture.ownerHistory.captures?.endpoints.issuance) &&
       matchesCapturedResponse(reply, "POST") &&
       requestFieldOnWire(reply.evidence, "client_id") === clientId &&
       noSeparateClientAuthentication(reply),
-    "A matching HTTP capture from the configured recovery token endpoint for the requesting client"
+    reason.fixture(
+      "correlated-recovery-token-exchange",
+      "A matching HTTP capture from the configured recovery token endpoint for the requesting client"
+    )
   );
-  const capture = need(reply, "A recovery token response");
+  const capture = needOwnerEvidence(reply, reason.fixture("recovery-token-response", "A recovery token response"));
   const response = body(capture);
   const details = list(response.authorization_details);
   const [detail] = details;
@@ -427,7 +466,10 @@ export async function capturedRecovery(fixture: OwnerHistoryFixture, clientId: s
       response.access_token &&
       response.refresh_token === undefined &&
       response.access_token,
-    "A captured lifecycle-only token issued for exactly the approved grant set"
+    reason.fixture(
+      "exactly-approved-lifecycle-only-credential",
+      "A captured lifecycle-only token issued for exactly the approved grant set"
+    )
   );
   return { capture, token };
 }
@@ -444,9 +486,12 @@ export function ownerCase(
   run: (fixture: OwnerHistoryFixture, query: Query) => Promise<Readonly<Record<string, AssertionOutcome>>>
 ): FamilyCase<"tokens"> {
   return ownerFixtureCase(slug, records, (fixture, query) => {
-    const ownerHistory = need(
+    const ownerHistory = needOwnerEvidence(
       fixture.ownerHistory,
-      "Owner action, disclosure and stored instruction readback on the target"
+      reason.control(
+        "tokens.openOwnerLifecycle.ownerHistory",
+        "Owner action, disclosure and stored instruction readback on the target"
+      )
     );
     return run({ ...fixture, ownerHistory: bindOwnerCapture(ownerHistory) }, query);
   });
@@ -463,12 +508,15 @@ export function ownerFixtureCase(
     requirements: requirementRecords(records),
     verdict: "per-record",
     async run(family) {
-      const open = need(
+      const open = needOwnerEvidence(
         family.openOwnerLifecycle,
-        unavailableMember(
-          family,
-          "openOwnerLifecycle",
-          "The target exposes no owner-ending and erasure-history operation."
+        reason.control(
+          "tokens.openOwnerLifecycle",
+          unavailableMember(
+            family,
+            "openOwnerLifecycle",
+            "The target exposes no owner-ending and erasure-history operation."
+          )
         )
       );
       const fixture = await open();

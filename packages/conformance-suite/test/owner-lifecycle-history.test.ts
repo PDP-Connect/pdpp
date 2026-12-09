@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { OwnerEndingScope, OwnerLifecycleFixture } from "../src/harness/owner-lifecycle.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import type { OwnerLifecycleFault } from "../src/harness/standins/owner-lifecycle-faults.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { OWNER_DIRECT_READ_CASES } from "../src/tests/owner-direct-reads.ts";
@@ -13,6 +12,7 @@ import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "../src/tests/owner-lifecycle-au
 import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
 import { OWNER_INSTRUCTION_CASES } from "../src/tests/owner-lifecycle-instructions.ts";
 import { OWNER_REPORT_CASES } from "../src/tests/owner-lifecycle-reports.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const cases = [
   ...OWNER_ENDING_CASES,
@@ -28,12 +28,12 @@ for (const scenario of cases) {
     const peer = await startClientFixture();
     t.after(peer.close);
     assert.ok(FAMILY_CASES.tokens?.includes(scenario));
-    const clean = await runFamilyAssertions(scenario, { families: { tokens: peer.tokenLifecycle } });
+    const clean = await runLegacyFamilyAssertions(scenario, { families: { tokens: peer.tokenLifecycle } });
     for (const item of clean) {
       assert.equal(item.outcome, "pass", JSON.stringify(item));
     }
     const { openOwnerLifecycle: _open, ...missing } = peer.tokenLifecycle;
-    const absent = await runFamilyAssertions(scenario, { families: { tokens: missing } });
+    const absent = await runLegacyFamilyAssertions(scenario, { families: { tokens: missing } });
     for (const item of absent) {
       assert.equal(item.outcome, "not-verified");
       assert.match(item.missingInput, MISSING_OWNER_OPERATION);
@@ -141,7 +141,7 @@ for (const { fault, fails, unverified = [] } of mutations) {
     const outcomes: Array<readonly [string, string | undefined]> = [];
     for (const scenario of cases) {
       // biome-ignore lint/performance/noAwaitInLoops: a seeded fault is shared, but each case has its own namespace.
-      const results = await runFamilyAssertions(scenario, { families: { tokens: peer.tokenLifecycle } });
+      const results = await runLegacyFamilyAssertions(scenario, { families: { tokens: peer.tokenLifecycle } });
       outcomes.push(...scenario.requirements.map(({ id }, index) => [id, results[index]?.outcome] as const));
     }
     function expected(id: string) {
@@ -163,7 +163,7 @@ async function runWithOwnerFixture(id: string, change: (fixture: OwnerLifecycleF
     const scenario = cases.find(({ requirements }) => requirements.some((record) => record.id === id));
     const open = peer.tokenLifecycle.openOwnerLifecycle;
     assert.ok(scenario && open);
-    const outcomes = await runFamilyAssertions(scenario, {
+    const outcomes = await runLegacyFamilyAssertions(scenario, {
       families: {
         tokens: {
           ...peer.tokenLifecycle,

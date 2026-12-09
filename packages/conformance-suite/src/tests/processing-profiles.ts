@@ -10,8 +10,9 @@ import type {
   ProcessingRegistration,
 } from "../harness/processing-profile.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { ProcessingSupportEvidence } from "../report/profile-scope.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { requirementById } from "../requirements/catalog.ts";
 import { deploymentCase, object } from "./lifecycle-case.ts";
 import type { ProfileAssertion } from "./processing-trials.ts";
@@ -43,7 +44,12 @@ export async function exerciseProfileAssertion(
     hash(probe.document) !== registration.sha256 ||
     hash(probe.registrationDocument) !== registration.registrationSha256
   ) {
-    return suiteError("The received defining profile or registration document differs from its immutable digest.");
+    return notRun(
+      reason.fixture(
+        "documents-matching-registered-profile-digests",
+        "The received defining profile or registration document differs from its immutable digest."
+      )
+    );
   }
   const caseId = `${assertion.requirement}/${assertion.slug}`;
   const role = requirementById(assertion.requirement)?.role;
@@ -100,7 +106,7 @@ export async function exerciseProfileAssertion(
     return fail(contradiction);
   }
   if (unavailable.length) {
-    return suiteError(unavailable.join(" "));
+    return notRun(reason.fixture("complete-captured-processing-trials", unavailable.join(" ")));
   }
   return pass();
 }
@@ -114,11 +120,19 @@ function advertisedRegistrations(
   const advertised =
     metadata.pdpp_processing_permissions_supported === undefined ? [] : metadata.pdpp_processing_permissions_supported;
   if (Array.isArray(advertised) && !advertised.length && !claims.profiles.length) {
-    return suiteError("The sourced empty profile inventory agrees with the observed permission advertisement.");
+    return notRun(
+      reason.input(
+        INPUT.capability("processing-profiles"),
+        "The sourced empty profile inventory agrees with the observed permission advertisement."
+      )
+    );
   }
   if (!(Array.isArray(advertised) && advertised.length && claims.profiles.length)) {
-    return suiteError(
-      "No advertised permission with a declared, pinned and independently registered defining profile."
+    return notRun(
+      reason.fixture(
+        "advertised-and-registered-processing-profile",
+        "No advertised permission with a declared, pinned and independently registered defining profile."
+      )
     );
   }
   const registered = REGISTERED.filter((entry) => advertised.includes(entry.permission));
@@ -129,13 +143,21 @@ function advertisedRegistrations(
     ) ||
     registered.some((entry) => !claims.profiles.some((claim) => typeof claim !== "string" && matchesPin(claim, entry)))
   ) {
-    return suiteError(
-      "The advertisement and profile claims do not match immutable, independently approved registrations."
+    return notRun(
+      reason.fixture(
+        "advertisement-and-registered-profile-pins",
+        "The advertisement and profile claims do not match immutable, independently approved registrations."
+      )
     );
   }
   const applicable = registered.filter((entry) => !operation || entry[operation]);
   if (!applicable.length) {
-    return suiteError("No registered and advertised profile defines this operation.");
+    return notRun(
+      reason.fixture(
+        "applicable-registered-processing-profile",
+        "No registered and advertised profile defines this operation."
+      )
+    );
   }
   return applicable;
 }
@@ -156,7 +178,12 @@ async function assessAdvertisedProfiles(
   claims: ProcessingSupportEvidence | undefined
 ): Promise<CaseVerdict> {
   if (!claims?.source.trim()) {
-    return suiteError("No sourced profile inventory to compare with independently registered permissions.");
+    return notRun(
+      reason.input(
+        INPUT.capability("processing-profiles"),
+        "No sourced profile inventory to compare with independently registered permissions."
+      )
+    );
   }
   const metadataResponse = await request(fixture.metadataUrl, fixture.metadataUrl);
   if (
@@ -165,7 +192,7 @@ async function assessAdvertisedProfiles(
     typeof metadataResponse.json !== "object" ||
     Array.isArray(metadataResponse.json)
   ) {
-    return suiteError("The fixture authorization server's permission advertisement could not be observed.");
+    return inconclusive("The fixture authorization server's permission advertisement could not be observed.");
   }
   const applicable = advertisedRegistrations(metadataResponse.json, claims, assertion.applies);
   if ("outcome" in applicable) {
@@ -196,5 +223,7 @@ async function assessAdvertisedProfiles(
   if (contradiction) {
     return contradiction;
   }
-  return missing.length > 0 ? suiteError(missing.join(" ")) : pass();
+  return missing.length > 0
+    ? notRun(reason.fixture("observed-registered-processing-profile", missing.join(" ")))
+    : pass();
 }

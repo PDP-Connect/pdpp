@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
-import { fail, pass, suiteError } from "../harness/runner.ts";
+import { fail, notRun, pass } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { entry, iso, lifecycleCase, matches, object } from "./lifecycle-case.ts";
@@ -52,7 +53,12 @@ const retainedUntilValidation = lifecycleCase(
   async (fixture, query) => {
     const staged = await arrangeRetention(fixture, query);
     if (!staged) {
-      return suiteError("No erasure instruction and current recovery credential.");
+      return notRun(
+        reason.fixture(
+          "erasure-instruction-and-current-recovery-credential",
+          "No erasure instruction and current recovery credential."
+        )
+      );
     }
     const { grant, fields, token } = staged;
     const reportedAt = T0 + 2 * HOUR;
@@ -98,11 +104,18 @@ const retainedDisplay = lifecycleCase(
   "adapter-observed",
   async (fixture, query) => {
     if (!fixture.ownerReview) {
-      return suiteError("No owner lifecycle stages and retained reports probe.");
+      return notRun(
+        reason.control("lifecycleDeployment.open.ownerReview", "No owner lifecycle stages and retained reports probe.")
+      );
     }
     const staged = await arrangeRetention(fixture, query);
     if (!staged) {
-      return suiteError("No erasure instruction and current recovery credential.");
+      return notRun(
+        reason.fixture(
+          "erasure-instruction-and-current-recovery-credential",
+          "No erasure instruction and current recovery credential."
+        )
+      );
     }
     const { grant, fields, token } = staged;
     const legalEnds = [EVENT, END_DATE, "unknown"];
@@ -125,7 +138,12 @@ const retainedDisplay = lifecycleCase(
         return fail("Owner display conflated legal retention with completion or changed the reported end.");
       }
       if (!displayed.retainedHistory) {
-        return suiteError("No adapter observation of persisted correction history.");
+        return notRun(
+          reason.control(
+            "lifecycleDeployment.open.ownerReview",
+            "No adapter observation of persisted correction history."
+          )
+        );
       }
       const expectedHistory = legalEnds.slice(0, index + 1);
       if (

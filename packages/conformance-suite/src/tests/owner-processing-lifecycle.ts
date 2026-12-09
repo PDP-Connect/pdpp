@@ -1,12 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { CaseStop } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import type { LifecycleProcessingProfile } from "../harness/processing-lifecycle.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import type { Query } from "./owner-lifecycle-kit.ts";
 import {
   available,
@@ -16,7 +17,7 @@ import {
   instruction,
   issue,
   list,
-  need,
+  needOwnerEvidence,
   object,
   observed,
   ownerCase,
@@ -37,6 +38,9 @@ import {
   processingInventory,
   successfulAuthority,
 } from "./owner-processing-kit.ts";
+
+// The live processing-capture leg uses the same typed presence check.
+const need = needOwnerEvidence;
 
 const EXPIRY_INTERVAL = 15_000;
 const PERMANENT_OUTAGE = /\b(?:never answers again|stops answering for good|permanently stops answering)\b/iu;
@@ -76,10 +80,10 @@ async function assessProfiles(
       const profile = await openOwnerProcessing(fixture, permission);
       result = scoped(await exercise(profile), profile);
     } catch (error) {
-      if (!(error instanceof MissingFamilyInput)) {
+      if (!(error instanceof CaseStop)) {
         throw error;
       }
-      missing ??= { outcome: "not-verified", missingInput: error.message, cause: "target" };
+      missing ??= error.outcome;
       continue;
     }
     if (result.outcome === "fail") {
@@ -92,7 +96,14 @@ async function assessProfiles(
     }
   }
   return (
-    missing ?? pass ?? { outcome: "not-verified", missingInput: "An independently registered processing profile." }
+    missing ??
+    pass ?? {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "independently-registered-processing-profile",
+        "An independently registered processing profile."
+      ),
+    }
   );
 }
 
@@ -136,18 +147,21 @@ function endingCase(event: "revocation" | "expiry") {
       const before = await processingAuthority(profile, binding, fixture);
       successfulAuthority(before);
       if (expiresAt === undefined) {
-        need(
+        needOwnerEvidence(
           (await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged,
-          "An acknowledged revocation without erasure"
+          reason.fixture("acknowledged-revocation-without-erasure", "An acknowledged revocation without erasure")
         );
       } else {
         await fixture.advanceTo(expiresAt);
       }
       const ended = await query(grant, {}, recovery);
       const state = expiresAt === undefined ? "revoked" : "expired";
-      need(
+      needOwnerEvidence(
         status(ended, grant.grantId, state, "permitted"),
-        `A lifecycle reply confirming the processing grant is ${state}`
+        reason.fixture(
+          "confirmed-ended-processing-grant",
+          `A lifecycle reply confirming the processing grant is ${state}`
+        )
       );
       const after = await processingAuthority(profile, binding, fixture);
       return issuanceRefusal(before, after, `Processing issuance is refused after confirmed grant ${event}.`, [ended]);
@@ -167,22 +181,28 @@ const erasure = ownerCase("processing-issuance-refused-for-erased-acquisition", 
     const processingRecovery = await recover(fixture, grant);
     const before = await processingAuthority(profile, binding, fixture);
     successfulAuthority(before);
-    need(
+    needOwnerEvidence(
       (await fixture.ownerErase(acquisition.grantId, "now")).acknowledged,
-      "An acknowledged erasure of the acquisition"
+      reason.fixture("acknowledged-acquisition-erasure", "An acknowledged erasure of the acquisition")
     );
     const erased = await query(acquisition, {}, acquisitionRecovery);
     const effective = instruction(erased, acquisition.grantId).effective_at;
-    need(
+    needOwnerEvidence(
       status(erased, acquisition.grantId, "revoked", "erase") &&
         typeof effective === "string" &&
         Date.parse(effective) === fixture.now(),
-      "A lifecycle reply showing the acquisition's erasure is effective now"
+      reason.fixture(
+        "effective-acquisition-erasure",
+        "A lifecycle reply showing the acquisition's erasure is effective now"
+      )
     );
     const live = await query(grant, {}, processingRecovery);
-    need(
+    needOwnerEvidence(
       status(live, grant.grantId, "active", "permitted"),
-      "The distinct processing grant remains live at the observed acquisition erasure"
+      reason.fixture(
+        "live-processing-grant-at-acquisition-erasure",
+        "The distinct processing grant remains live at the observed acquisition erasure"
+      )
     );
     const after = await processingAuthority(profile, binding, fixture);
     return issuanceRefusal(
@@ -197,7 +217,10 @@ const erasure = ownerCase("processing-issuance-refused-for-erased-acquisition", 
 
 async function expiryReads(fixture: OwnerHistoryFixture, query: Query, grant: Awaited<ReturnType<typeof issue>>) {
   const positive = await fixture.ownerHistory.read(grant);
-  need(successfulRead(positive) && list(body(positive).data).length > 0, "A disclosed record before grant expiry");
+  needOwnerEvidence(
+    successfulRead(positive) && list(body(positive).data).length > 0,
+    reason.fixture("record-disclosed-before-expiry", "A disclosed record before grant expiry")
+  );
   const recovery = await recover(fixture, grant);
   await fixture.advanceTo(grant.expiresAt);
   const expired = await query(grant, {}, recovery);
@@ -216,7 +239,10 @@ const expiry = ownerCase("reads-and-processing-end-at-expiry", ["P6-1"], async (
   const expiresAt = fixture.now() + EXPIRY_INTERVAL;
   if (permissions.length === 0) {
     const grant = await issue(fixture, { expiresAt });
-    need(grant.expiresAt === expiresAt, "An issued ordinary grant with the requested expiry");
+    needOwnerEvidence(
+      grant.expiresAt === expiresAt,
+      reason.fixture("ordinary-grant-with-requested-expiry", "An issued ordinary grant with the requested expiry")
+    );
     const read = await expiryReads(fixture, query, grant);
     const ordinary = observed(
       read.matches,
@@ -255,13 +281,22 @@ const outage = ownerCase("processing-grant-delete-discloses-permanent-outage", [
   return {
     "7.18-28": await assessProfiles(fixture, permissions, async (profile) => {
       const grant = await processingGrant(profile);
-      const select = need(
+      const select = needOwnerEvidence(
         fixture.ownerHistory.endingSurfaces.find(({ kind }) => kind === "interactive")?.reviewDisposition,
-        "The rendered confirmation after selecting delete for a processing-permission grant"
+        reason.control(
+          "tokens.openOwnerLifecycle.ownerHistory.endingSurfaces.reviewDisposition",
+          "The rendered confirmation after selecting delete for a processing-permission grant"
+        )
       );
       const reply = await select({ grantId: grant.grantId }, "delete");
       const row = ownerRow(reply, grant.grantId);
-      need(row.selected === "delete", "The selected delete disposition in the owner confirmation");
+      needOwnerEvidence(
+        row.selected === "delete",
+        reason.fixture(
+          "confirmation-showing-delete-selection",
+          "The selected delete disposition in the owner confirmation"
+        )
+      );
       const wording = object(row.delete).outage;
       return observed(
         typeof wording === "string" &&
@@ -286,30 +321,39 @@ const reads = ownerCase(
         const { grant, binding } = await arrangeProcessing(fixture, profile);
         const recovery = await recover(fixture, grant);
         await fixture.advanceTo(grant.tokenExpiresAt);
-        need(
+        needOwnerEvidence(
           status(await query(grant, {}, recovery), grant.grantId, "window_closed", "permitted"),
-          "A processing grant with no remaining ordinary read window"
+          reason.fixture(
+            "processing-grant-with-closed-ordinary-window",
+            "A processing grant with no remaining ordinary read window"
+          )
         );
         const authority = await processingAuthority(profile, binding, fixture);
         const { credential } = successfulAuthority(authority);
         const control = await issue(fixture);
-        const ordinary = need(
+        const ordinary = needOwnerEvidence(
           await profile.read(control.accessToken, binding),
-          "A captured ordinary read of the same record"
+          reason.fixture("captured-ordinary-read", "A captured ordinary read of the same record")
         );
-        need(
+        needOwnerEvidence(
           ordinary.status === 200 &&
             ordinary.headers.get("pdpp-version") === "0.1" &&
             body(ordinary).id === binding.recordId,
-          "The same synthetic record read with ordinary authorization"
+          reason.fixture(
+            "matched-ordinary-synthetic-record",
+            "The same synthetic record read with ordinary authorization"
+          )
         );
-        const permission = need(
+        const permission = needOwnerEvidence(
           await profile.read(grant.accessToken, binding, grant),
-          "A captured read with a processing-permission grant but no ordinary read authority"
+          reason.fixture(
+            "captured-processing-only-read",
+            "A captured read with a processing-permission grant but no ordinary read authority"
+          )
         );
         const withCredential = need(
           await profile.read(credential, binding),
-          "A captured read with a live processing credential"
+          reason.fixture("captured-live-processing-read", "A captured read with a live processing credential")
         );
         return observed(
           [permission, withCredential].every(

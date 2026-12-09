@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { redactCredentials } from "../harness/adapter.ts";
+import { reason } from "../report/verdict.ts";
 import {
   answer,
   available,
@@ -12,7 +13,7 @@ import {
   issue,
   MINUTE,
   matchesClock,
-  need,
+  needOwnerEvidence,
   object,
   observed,
   ownerCase,
@@ -32,9 +33,9 @@ const advancement = ownerCase(
     const expires = await issue(fixture, { expiresAt: expiry });
     const clientEnds = await issue(fixture, { expiresAt: expiry });
     const startsNew = await issue(fixture, { expiresAt: expiry });
-    need(
+    needOwnerEvidence(
       expires.expiresAt === expiry && clientEnds.expiresAt === expiry && startsNew.expiresAt === expiry,
-      "Three issued grants with the fixture's controlled expiry"
+      reason.fixture("three-grants-with-controlled-expiry", "Three issued grants with the fixture's controlled expiry")
     );
     const baseline = await fixture.ownerHistory.read(expires);
 
@@ -103,6 +104,15 @@ const advancement = ownerCase(
   }
 );
 
+/** The first control the instruction-failure case lacks, in the order it uses them. */
+function missingInstructionControl(failNext: unknown, reopen: unknown): string {
+  const history = "tokens.openOwnerLifecycle.ownerHistory";
+  if (!failNext) {
+    return `${history}.failNextInstructionWrite`;
+  }
+  return reopen ? `${history}.captures.instructionFailureDomains` : `${history}.reopenInstructions`;
+}
+
 const durability = ownerCase(
   "owner-erasure-acknowledgement-follows-durable-record",
   ["AS-42a"],
@@ -112,16 +122,17 @@ const durability = ownerCase(
     if (!(failNext && reopen && domains?.length)) {
       return {
         "AS-42a": {
-          outcome: "not-verified",
-          cause: "suite",
-          missingInput:
-            "Adapter test controls for injecting an instruction persistence failure, reopening the durable history, and identifying the exercised failure domains.",
+          outcome: "not-run",
+          reason: reason.control(
+            missingInstructionControl(failNext, reopen),
+            "Adapter test controls for injecting an instruction persistence failure, reopening the durable history, and identifying the exercised failure domains."
+          ),
         },
       };
     }
-    const surface = need(
+    const surface = needOwnerEvidence(
       fixture.ownerHistory.endingSurfaces.find(({ kind }) => kind === "interactive"),
-      "A normal owner delete surface"
+      reason.fixture("interactive-owner-delete-surface", "A normal owner delete surface")
     );
     const failed = await issue(fixture);
     const committed = await issue(fixture);

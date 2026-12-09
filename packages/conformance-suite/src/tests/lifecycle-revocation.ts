@@ -4,10 +4,20 @@
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
-import { reason } from "../report/verdict.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import type { NeedCode, Reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
-import { entry, lifecycleCase, matches, object, observedTakeover, recorded } from "./lifecycle-case.ts";
+import {
+  entry,
+  firstUnbound,
+  lifecycleCase,
+  lifecycleControlGap,
+  matches,
+  object,
+  observedTakeover,
+  recorded,
+} from "./lifecycle-case.ts";
 
 async function observeReceipt(
   fixture: LifecycleFixture,
@@ -41,11 +51,20 @@ const revokeCurrent = (reportReceipt: boolean) =>
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Revocation, lifecycle answer and owner receipt are one ordered protocol observation and stay local to the case.
     async (fixture, query) => {
       if (!(fixture.revokeToken && fixture.ownerReview)) {
-        return suiteError("No RFC 7009 revocation or owner receipt display.");
+        return lifecycleControlGap(
+          fixture,
+          ["revokeToken", "ownerReview"],
+          "No RFC 7009 revocation or owner receipt display."
+        );
       }
       const grant = await fixture.issue({ refresh: true });
       if (!(grant?.refreshToken && matches(entry(await query(grant), grant), "active", "permitted"))) {
-        return suiteError("No active refresh family with a valid lifecycle token.");
+        return notRun(
+          reason.fixture(
+            "active-refresh-family-and-lifecycle-credential",
+            "No active refresh family with a valid lifecycle token."
+          )
+        );
       }
       const choseAt = T0 + HOUR;
       const conveyedAt = T0 + DAY;
@@ -72,7 +91,7 @@ const revokeCurrent = (reportReceipt: boolean) =>
         );
       }
       if (status !== 200) {
-        return suiteError(
+        return inconclusive(
           "The RFC 7009 revocation did not supply an acknowledgement for the observed lifecycle state."
         );
       }
@@ -88,15 +107,24 @@ const revokeSuperseded = (clientAuthentication: "public" | "confidential") =>
     "protocol-visible",
     async (fixture, query) => {
       if (!(fixture.revokeToken && fixture.exchangeRefresh)) {
-        return suiteError("No ordinary refresh and revocation endpoints.");
+        return lifecycleControlGap(
+          fixture,
+          ["revokeToken", "exchangeRefresh"],
+          "No ordinary refresh and revocation endpoints."
+        );
       }
       const grant = await fixture.issue({ refresh: true, clientAuthentication });
       if (!grant?.refreshToken || (clientAuthentication === "confidential" && !grant.lifecycleAuthentication)) {
-        return suiteError("No refresh family and ordinary lifecycle authentication for this client mode.");
+        return notRun(
+          reason.fixture(
+            "refresh-family-with-ordinary-lifecycle-authentication",
+            "No refresh family and ordinary lifecycle authentication for this client mode."
+          )
+        );
       }
       const rotated = await fixture.exchangeRefresh(grant.refreshToken);
       if (rotated.status !== 200 || !rotated.refreshToken || rotated.refreshToken === grant.refreshToken) {
-        return suiteError("No superseded but authentic old refresh token.");
+        return notRun(reason.fixture("rotated-refresh-credential", "No superseded but authentic old refresh token."));
       }
       const endedAt = T0 + 2 * HOUR;
       await fixture.advanceTo(endedAt);
@@ -134,17 +162,19 @@ const ORDERING_STATEMENT =
 
 const crashRecords = (p47: CaseVerdict, retention: string, ordering: string): Record<string, CaseVerdict> => ({
   "P4-7": p47,
-  "S10-revocation-16": { outcome: "not-verified", cause: "target", detail: retention },
-  "S10-revocation-17": { outcome: "not-verified", cause: "target", detail: ordering },
+  "S10-revocation-16": notRun(reason.input(INPUT.implementationStatement, retention)),
+  "S10-revocation-17": notRun(reason.input(INPUT.implementationStatement, ordering)),
 });
 
 /** One reason for every record when the case stopped before the variant ran. */
-function crashUnverified(detail: string, input: string): CaseVerdict {
-  const verdict = suiteError(detail);
-  const blocked: CaseVerdict = { outcome: "not-verified", cause: "target", detail: input };
+function crashUnverified(detail: string, need: Reason<NeedCode>): CaseVerdict {
   return {
-    ...verdict,
-    byRecord: crashRecords(blocked, `${input}; then ${RETENTION_STATEMENT}`, `${input}; then ${ORDERING_STATEMENT}`),
+    ...notRun({ ...need, text: detail }),
+    byRecord: crashRecords(
+      notRun(need),
+      `${need.text}; then ${RETENTION_STATEMENT}`,
+      `${need.text}; then ${ORDERING_STATEMENT}`
+    ),
   };
 }
 
@@ -162,11 +192,25 @@ const crashAndRetry = lifecycleCase(
         fixture.ownerReview
       )
     ) {
-      return crashUnverified("No controlled process interruption after durable retention and restart.", CRASH_SEAMS);
+      return crashUnverified(
+        "No controlled process interruption after durable retention and restart.",
+        reason.control(
+          `lifecycleDeployment.open.${firstUnbound(fixture, [
+            "revokeToken",
+            "crashAfterRetainingRevocation",
+            "restartAfterRevocationCrash",
+            "ownerReview",
+          ])}`,
+          CRASH_SEAMS
+        )
+      );
     }
     const grant = await fixture.issue({ refresh: true });
     if (!(grant?.refreshToken && matches(entry(await query(grant), grant), "active", "permitted"))) {
-      return crashUnverified("No live family for the retry fixture.", "A live refresh family for the retry fixture");
+      return crashUnverified(
+        "No live family for the retry fixture.",
+        reason.fixture("live-refresh-family-for-retry", "A live refresh family for the retry fixture")
+      );
     }
     const choseAt = T0 + HOUR;
     await fixture.advanceTo(T0 + 2 * HOUR);
@@ -175,7 +219,10 @@ const crashAndRetry = lifecycleCase(
     if ((await fixture.revokeToken(grant.refreshToken, "refresh_token", request)) !== null) {
       return crashUnverified(
         "The configured interruption did not terminate the request before its response.",
-        "An interruption from crashAfterRetainingRevocation that ends the revocation request before its response"
+        reason.fixture(
+          "interruption-before-revocation-response",
+          "An interruption from crashAfterRetainingRevocation that ends the revocation request before its response"
+        )
       );
     }
     await fixture.advanceTo(T0 + 4 * HOUR);
@@ -215,7 +262,18 @@ const durableFamilyRevocation = lifecycleCase(
         fixture.servingInstance
       )
     ) {
-      return suiteError("No disposable replica, durable reopen, AS introspection and owner receipt controls.");
+      return lifecycleControlGap(
+        fixture,
+        [
+          "revokeToken",
+          "introspect",
+          "ownerReview",
+          "restartFromDurableHistory",
+          "freezeLifecycleReplica",
+          "servingInstance",
+        ],
+        "No disposable replica, durable reopen, AS introspection and owner receipt controls."
+      );
     }
     const terms = { refresh: true, expiresAt: T0 + DAY, tokenExpiresAt: T0 + DAY };
     const grant = await fixture.issue(terms);
@@ -232,7 +290,9 @@ const durableFamilyRevocation = lifecycleCase(
         object(await fixture.introspect(sibling.accessToken)).active === true
       )
     ) {
-      return suiteError("No two independently active families before revocation.");
+      return notRun(
+        reason.fixture("independent-active-refresh-families", "No two independently active families before revocation.")
+      );
     }
     const reportedAt = T0 + HOUR;
     const endedAt = T0 + 2 * HOUR;
@@ -240,7 +300,9 @@ const durableFamilyRevocation = lifecycleCase(
     if (
       (await fixture.revokeToken(grant.refreshToken, "refresh_token", { disposition: "delete", reportedAt })) !== 200
     ) {
-      return suiteError("No acknowledged family deletion to follow across takeover.");
+      return notRun(
+        reason.fixture("acknowledged-family-deletion", "No acknowledged family deletion to follow across takeover.")
+      );
     }
     const introspect = (token: string) => recorded(fixture, async () => fixture.introspect?.(token));
     let originalInstruction: ReturnType<typeof object> | undefined;
@@ -298,7 +360,9 @@ const durableFamilyRevocation = lifecycleCase(
     }
     const replica = await fixture.freezeLifecycleReplica();
     if (!(await observedTakeover(fixture, replica))) {
-      return suiteError("No observed change of serving AS to the intact replica.");
+      return notRun(
+        reason.fixture("observed-intact-replica-takeover", "No observed change of serving AS to the intact replica.")
+      );
     }
     await fixture.advanceTo(endedAt + HOUR);
     const takeover = await observeStage("Replica takeover");
@@ -308,7 +372,12 @@ const durableFamilyRevocation = lifecycleCase(
     await fixture.restartFromDurableHistory();
     const reopened = await fixture.servingInstance();
     if (!(reopened?.trim() && reopened !== replica.instanceId)) {
-      return suiteError("No observed new serving process after the durable reopen.");
+      return notRun(
+        reason.fixture(
+          "new-serving-process-after-durable-reopen",
+          "No observed new serving process after the durable reopen."
+        )
+      );
     }
     await fixture.advanceTo(endedAt + 2 * HOUR);
     const reopen = await observeStage("Durable reopen");

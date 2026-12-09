@@ -4,7 +4,7 @@
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { capturedExchanges, request } from "../harness/http.ts";
+import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
 import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type {
   FrozenLifecycleReplica,
@@ -13,8 +13,9 @@ import type {
   LifecycleGrantFixture,
 } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { suiteError } from "../harness/runner.ts";
+import { inconclusive, notRun, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, T0 } from "./held-data.ts";
 
 export type WireObject = Readonly<Record<string, unknown>>;
@@ -35,13 +36,30 @@ export type LifecycleScenario = (
   metadata: WireObject
 ) => Promise<CaseVerdict>;
 
+/** The first of `members` the fixture leaves unbound, in the order the case needs them. */
+export const firstUnbound = (fixture: LifecycleFixture, members: readonly (keyof LifecycleFixture)[]) =>
+  members.find((member) => !fixture[member]);
+
+/** Identify the first unbound adapter member, keeping a supplied fixture distinct from an operation. */
+export function lifecycleControlGap(
+  fixture: LifecycleFixture,
+  members: readonly (keyof LifecycleFixture)[],
+  text: string
+): CaseVerdict {
+  const missing = firstUnbound(fixture, members);
+  if (missing === "ordinaryDetail" || missing === "narrowingFixture" || missing === undefined) {
+    return notRun(reason.fixture(missing ?? "lifecycle-precondition", text));
+  }
+  return notRun(reason.control(`lifecycleDeployment.open.${missing}`, text));
+}
+
 export function capabilityAbsent(
   deployment: LifecycleDeployment,
   name: keyof NonNullable<LifecycleDeployment["capabilities"]>
 ): CaseVerdict | undefined {
   const claim = deployment.capabilities?.[name];
   return claim?.supported === false && claim.source.trim()
-    ? suiteError(`The adapter declares ${name} absent (${claim.source}).`)
+    ? notRun(reason.input(INPUT.capability(name), `The adapter declares ${name} absent (${claim.source}).`))
     : undefined;
 }
 
@@ -72,7 +90,16 @@ export function lifecycleCase(
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
     const endpoint = lifecycleEndpoint(object(metadata.json).pdpp_grant_lifecycle_endpoint);
     if (metadata.status !== 200 || !endpoint) {
-      return suiteError("Lifecycle discovery did not provide an endpoint for this query.");
+      const text = "Lifecycle discovery did not provide an endpoint for this query.";
+      if (metadata.status >= 400 && metadata.status < 500 && !isNonDecision(metadata.status)) {
+        return notRun(
+          reason.productAnswered(
+            "lifecycleDeployment.open.metadataUrl",
+            `${text} Make discovery succeed before rerunning.`
+          )
+        );
+      }
+      return inconclusive(text);
     }
     // A scenario reads the lifecycle endpoint for setup (a control, a precondition) as well as for the
     // answer its verdict rests on, and it ends on the observation it judges. A pass that cites nothing
@@ -154,7 +181,7 @@ export function deploymentCase(
     async run({ adapter }) {
       const deployment = adapter.lifecycleDeployment;
       if (!(deployment?.adapterId && deployment.operationSurfaces.length && deployment.failureDomains.length)) {
-        return suiteError(noDeploymentReason(adapter));
+        return notRun(reason.control("lifecycleDeployment", noDeploymentReason(adapter)));
       }
       const {
         operationSurfaces,
@@ -174,7 +201,12 @@ export function deploymentCase(
       };
       const fixture = await deployment.open(T0);
       if (!fixture) {
-        return { ...suiteError("The adapter could not arrange an isolated lifecycle fixture."), observation };
+        return {
+          ...notRun(
+            reason.fixture("isolated-lifecycle", "The adapter could not arrange an isolated lifecycle fixture.")
+          ),
+          observation,
+        };
       }
       let verdict: CaseVerdict;
       try {
@@ -201,7 +233,12 @@ export function deploymentCase(
         (kind === "adapter-observed" && !storageSurfaces.length);
       const verified =
         verdict.outcome === "pass" && missing
-          ? suiteError("The adapter did not observe every required operation, storage or failure-domain probe.")
+          ? notRun(
+              reason.control(
+                "lifecycleDeployment.observationFor",
+                "The adapter did not observe every required operation, storage or failure-domain probe."
+              )
+            )
           : verdict;
       return { ...verified, observation };
     },

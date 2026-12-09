@@ -1,9 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { capturedExchanges } from "../harness/http.ts";
-import { fail, pass, suiteError } from "../harness/runner.ts";
-import { deploymentCase, object } from "./lifecycle-case.ts";
+import { capturedExchanges, isNonDecision } from "../harness/http.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
+import { deploymentCase, lifecycleControlGap, object } from "./lifecycle-case.ts";
 
 const unknown = "https://conformance.invalid/processing/unregistered";
 
@@ -115,7 +116,11 @@ export const PROCESSING_REFUSAL = deploymentCase(
   "protocol-visible",
   async (fixture) => {
     if (!(fixture.authorizeDetails && fixture.ordinaryDetail)) {
-      return suiteError("No isolated ordinary authorization and observed OAuth/RAR result.");
+      return lifecycleControlGap(
+        fixture,
+        ["authorizeDetails", "ordinaryDetail"],
+        "No isolated ordinary authorization and observed OAuth/RAR result."
+      );
     }
     const positive = await fixture.authorizeDetails([fixture.ordinaryDetail]);
     const controlWorks =
@@ -137,10 +142,19 @@ export const PROCESSING_REFUSAL = deploymentCase(
       return fail("A malformed permission request did not receive invalid_authorization_details without issuance.");
     }
     if (!controlWorks) {
-      return suiteError("The ordinary control did not return an access token.");
+      const text = "The ordinary control did not return an access token.";
+      if (positive.status >= 400 && positive.status < 500 && !isNonDecision(positive.status)) {
+        return notRun(
+          reason.productAnswered(
+            "lifecycleDeployment.open.authorizeDetails",
+            `${text} Make the ordinary authorization succeed before running the case again.`
+          )
+        );
+      }
+      return inconclusive(text);
     }
     return decisions.has("undecided")
-      ? suiteError(
+      ? inconclusive(
           "A malformed permission request got an answer that is neither a credential nor a structured OAuth refusal (a redirect, a 2xx or 5xx without a credential, or an undecodable body)."
         )
       : pass(capturedExchanges(...refusals));

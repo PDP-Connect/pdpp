@@ -4,6 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import type { Query } from "./owner-lifecycle-kit.ts";
 import {
   answer,
@@ -15,10 +16,11 @@ import {
   instruction,
   iso,
   issue,
+  joinOwnerOutcomes,
   list,
   MINUTE,
   matchesClock,
-  need,
+  needOwnerEvidence,
   noSeparateClientAuthentication,
   object,
   observed,
@@ -32,7 +34,6 @@ import {
   status,
   time,
 } from "./owner-lifecycle-kit.ts";
-import { joinOutcomes } from "./resource-family-kit.ts";
 
 function reportFields(id: string, kind: "received" | "completed" | "retained", at: number) {
   return { instruction_id: id, report: kind, reported_at: iso(at) };
@@ -59,8 +60,11 @@ async function arrangeReports(fixture: OwnerHistoryFixture, query: Query) {
 }
 
 const missingReceipt = (): AssertionOutcome => ({
-  outcome: "not-verified",
-  missingInput: "An issued recovery credential and a delivered instruction for authenticated report probes.",
+  outcome: "not-run",
+  reason: reason.fixture(
+    "recovery-credential-and-delivered-instruction",
+    "An issued recovery credential and a delivered instruction for authenticated report probes."
+  ),
 });
 
 function comparableReports(reply: Parameters<typeof answer>[0]) {
@@ -172,9 +176,9 @@ const reports = ownerCase(
         ...early,
         "7-1748-1": missingReceipt(),
         "7-1748-2": missingReceipt(),
-        "AS-42d": joinOutcomes([storedTimes, missingReceipt()]),
-        "AS-43b": joinOutcomes([noEarlyDate, missingReceipt()]),
-        "D5-4": joinOutcomes([revokedRefusal, missingReceipt()]),
+        "AS-42d": joinOwnerOutcomes([storedTimes, missingReceipt()]),
+        "AS-43b": joinOwnerOutcomes([noEarlyDate, missingReceipt()]),
+        "D5-4": joinOwnerOutcomes([revokedRefusal, missingReceipt()]),
       };
     }
 
@@ -280,7 +284,7 @@ const reports = ownerCase(
           decodedOwner(ownerDone) &&
           decodedOwner(ownerRepeated)
       ),
-      "AS-42d": joinOutcomes([
+      "AS-42d": joinOwnerOutcomes([
         storedTimes,
         exceptionLeg,
         observed(
@@ -291,7 +295,7 @@ const reports = ownerCase(
           decodedHistory
         ),
       ]),
-      "AS-43b": joinOutcomes([
+      "AS-43b": joinOwnerOutcomes([
         noEarlyDate,
         observed(
           dateMatchesIfShown(finished.deletionDate, receivedAt + 30 * DAY) &&
@@ -302,7 +306,7 @@ const reports = ownerCase(
           accepted(received, grantId) && decodedOwner(ownerDone) && decodedOwner(conveyedView)
         ),
       ]),
-      "D5-4": joinOutcomes([
+      "D5-4": joinOwnerOutcomes([
         revokedRefusal,
         observed(
           accepted(received, grantId) &&
@@ -488,9 +492,9 @@ const recoveryWriteLifetime = ownerCase(
     const early = await issue(fixture, { clientAuthentication: "public" });
     const late = await issue(fixture, { clientAuthentication: "public" });
     const fallback = await issue(fixture, { clientAuthentication: "public" });
-    need(
+    needOwnerEvidence(
       early.clientId === late.clientId && early.clientId === fallback.clientId,
-      "Three distinct grants for the same public client"
+      reason.fixture("three-grants-for-one-public-client", "Three distinct grants for the same public client")
     );
     const ends = await Promise.all([early, late, fallback].map((grant) => recordedEnding(fixture, grant, "delete")));
     const issuedAt = fixture.now();
@@ -500,7 +504,13 @@ const recoveryWriteLifetime = ownerCase(
     ]);
     const { token } = approval;
     const { token: fallbackToken } = fallbackApproval;
-    need(token !== fallbackToken, "Distinct recovery credentials for the receipt and issuance controls");
+    needOwnerEvidence(
+      token !== fallbackToken,
+      reason.fixture(
+        "distinct-recovery-credentials",
+        "Distinct recovery credentials for the receipt and issuance controls"
+      )
+    );
 
     const acknowledgedReport = (reply: Parameters<typeof answer>[0], grantId: string) =>
       reply.status === 200 &&
@@ -509,9 +519,12 @@ const recoveryWriteLifetime = ownerCase(
     const delivery = async (grant: typeof early, credential: string) => {
       const reply = await query(grant, {}, credential);
       const id = instruction(reply, grant.grantId).instruction_id;
-      need(
+      needOwnerEvidence(
         reply.evidence && acknowledgedReport(reply, grant.grantId) && typeof id === "string" && id,
-        "The first authenticated lifecycle answer carrying the erasure instruction"
+        reason.fixture(
+          "first-authenticated-erasure-instruction",
+          "The first authenticated lifecycle answer carrying the erasure instruction"
+        )
       );
       return { reply, id: id as string, at: fixture.now() };
     };
@@ -525,11 +538,14 @@ const recoveryWriteLifetime = ownerCase(
 
     await fixture.advanceTo(issuedAt + 30 * DAY - 1);
     const fallbackHistory = await fixture.ownerHistory.instruction(fallback.grantId);
-    need(
+    needOwnerEvidence(
       fallbackHistory.status === 200 &&
         Array.isArray(body(fallbackHistory).reports) &&
         recordedTimes(fallbackHistory, "received").length === 0,
-      "A stored instruction with no recorded receipt before the issuance-based deadline"
+      reason.fixture(
+        "stored-instruction-with-no-receipt",
+        "A stored instruction with no recorded receipt before the issuance-based deadline"
+      )
     );
     const fallbackWrite = await query(fallback, reportFields(unreported.id, "received", unreported.at), fallbackToken);
     await fixture.advanceTo(first.at + 30 * DAY - 1);
@@ -545,9 +561,12 @@ const recoveryWriteLifetime = ownerCase(
       [lateWrite, late],
     ] as const;
     const receiptReplies = [firstReceipt, lastReceipt];
-    need(
+    needOwnerEvidence(
       [...receiptReplies, ...writes.map(([reply]) => reply)].every(noSeparateClientAuthentication),
-      "Public-client writes authenticated by the recovery credential"
+      reason.fixture(
+        "captured-recovery-authenticated-writes",
+        "Public-client writes authenticated by the recovery credential"
+      )
     );
     return {
       "7.L1808-1": observed(

@@ -4,10 +4,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
-import { fail, inconclusive, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
-import { entry, iso, lifecycleCase, matches, object, readExchange } from "./lifecycle-case.ts";
+import { entry, iso, lifecycleCase, lifecycleControlGap, matches, object, readExchange } from "./lifecycle-case.ts";
 
 function hasLifecycleAnswer(response: Awaited<ReturnType<LifecycleClient>>, grant: LifecycleGrantFixture): boolean {
   const answer = entry(response, grant);
@@ -27,11 +28,15 @@ const recordedStages = lifecycleCase(
   async (fixture, query) => {
     const { erasureEvidence: evidence, ownerReview: review, recover } = fixture;
     if (!(evidence && review && recover)) {
-      return suiteError("No independent instruction record, owner view and current recovery authentication.");
+      return lifecycleControlGap(
+        fixture,
+        ["erasureEvidence", "ownerReview", "recover"],
+        "No independent instruction record, owner view and current recovery authentication."
+      );
     }
     const grant = await fixture.issue({});
     if (!(grant && (await fixture.ownerErase(grant.grantId, "now")).acknowledged)) {
-      return suiteError("No owner-acknowledged erasure.");
+      return notRun(reason.fixture("acknowledged-owner-erasure", "No owner-acknowledged erasure."));
     }
     const ownerRow = async () =>
       (await review("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
@@ -48,7 +53,7 @@ const recordedStages = lifecycleCase(
     await fixture.advanceTo(T0 + HOUR);
     const firstReply = await query(grant);
     if (!hasLifecycleAnswer(firstReply, grant)) {
-      return suiteError("The first lifecycle response did not contain a decoded answer.");
+      return inconclusive("The first lifecycle response did not contain a decoded answer.");
     }
     const first = entry(firstReply, grant);
     const instructionId = object(first.erasure).instruction_id;
@@ -61,7 +66,7 @@ const recordedStages = lifecycleCase(
     }
     const token = object((await recover(grant.clientId, [grant.grantId])).body).access_token;
     if (typeof token !== "string") {
-      return suiteError("Could not obtain current recovery authentication for reports.");
+      return inconclusive("Could not obtain current recovery authentication for reports.");
     }
     const receiptAt = T0 + 2 * HOUR;
     const exceptionAt = T0 + 3 * HOUR;
@@ -73,7 +78,7 @@ const recordedStages = lifecycleCase(
       return inconclusive(`Receipt report returned non-decision status ${received.status}.`);
     }
     if (received.status === 200 && !hasLifecycleAnswer(received, grant)) {
-      return suiteError("Receipt report returned no decoded lifecycle answer.");
+      return inconclusive("Receipt report returned no decoded lifecycle answer.");
     }
     if (received.status !== 200 || (await ownerRow())?.stage !== "receipt-reported") {
       return fail("The owner saw no reported receipt after an authenticated, delayed receipt report.");
@@ -92,7 +97,7 @@ const recordedStages = lifecycleCase(
       return inconclusive(`Retention report returned non-decision status ${retained.status}.`);
     }
     if (retained.status === 200 && !hasLifecycleAnswer(retained, grant)) {
-      return suiteError("Retention report returned no decoded lifecycle answer.");
+      return inconclusive("Retention report returned no decoded lifecycle answer.");
     }
     if (retained.status !== 200 || (await ownerRow())?.stage !== "retained") {
       return fail("The owner saw no distinct legal-retention stage after the exception report.");
@@ -102,7 +107,7 @@ const recordedStages = lifecycleCase(
       return inconclusive(`Completion report returned non-decision status ${complete.status}.`);
     }
     if (complete.status === 200 && !hasLifecycleAnswer(complete, grant)) {
-      return suiteError("Completion report returned no decoded lifecycle answer.");
+      return inconclusive("Completion report returned no decoded lifecycle answer.");
     }
     const after = await evidence.instruction(grant.grantId);
     return complete.status === 200 &&
@@ -128,12 +133,22 @@ const erasureNotices = lifecycleCase(
   async (fixture) => {
     const notice = fixture.erasureEvidence?.ownerNotice;
     if (!notice) {
-      return suiteError("No structured statements captured from the actual delete surface.");
+      return notRun(
+        reason.control(
+          "lifecycleDeployment.open.erasureEvidence.ownerNotice",
+          "No structured statements captured from the actual delete surface."
+        )
+      );
     }
     const finite = await fixture.issue({ fields: SCOPED_FIELDS, retentionDays: 7 });
     const indefinite = await fixture.issue({ fields: SCOPED_FIELDS });
     if (!(finite && indefinite)) {
-      return suiteError("No ordinary grants with and without a reviewed retention ceiling.");
+      return notRun(
+        reason.fixture(
+          "grants-with-and-without-retention-ceiling",
+          "No ordinary grants with and without a reviewed retention ceiling."
+        )
+      );
     }
     const first = await notice(finite.grantId);
     const second = await notice(indefinite.grantId);
@@ -161,7 +176,9 @@ const erasureNotices = lifecycleCase(
     if (wrong(first, finite.grantId, 7) || wrong(second, indefinite.grantId, null)) {
       return fail("The owner received incorrect scope, delivery, exception or permanent-outage terms.");
     }
-    return first && second ? pass() : suiteError("The adapter could not capture both delete surfaces.");
+    return first && second
+      ? pass()
+      : notRun(reason.fixture("paired-owner-delete-captures", "The adapter could not capture both delete surfaces."));
   }
 );
 
@@ -173,11 +190,15 @@ const durabilityNotices = lifecycleCase(
   async (fixture) => {
     const notice = fixture.erasureEvidence?.durabilityNotice;
     if (!(notice && fixture.loseHistory)) {
-      return suiteError("No one-disk topology, history-loss control and structured owner durability statement.");
+      return lifecycleControlGap(
+        fixture,
+        ["loseHistory"],
+        "No one-disk topology, history-loss control and structured owner durability statement."
+      );
     }
     const grant = await fixture.issue({});
     if (!grant) {
-      return suiteError("No live grant on the captured topology.");
+      return notRun(reason.fixture("live-grant-on-captured-topology", "No live grant on the captured topology."));
     }
     await fixture.loseHistory();
     const pending = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
@@ -187,8 +208,11 @@ const durabilityNotices = lifecycleCase(
       return fail("The owner statement misstated disk loss, undetected rollback, or original read propagation limits.");
     }
     if (!(pending.acknowledged && view?.historyDisks === 1 && view.knownUndetectedPath)) {
-      return suiteError(
-        "No acknowledged pending owner action on a one-disk topology with an identified undetected path."
+      return notRun(
+        reason.fixture(
+          "pending-owner-action-on-single-disk",
+          "No acknowledged pending owner action on a one-disk topology with an identified undetected path."
+        )
       );
     }
     const effects = [
@@ -249,18 +273,29 @@ const compactionRestore = lifecycleCase(
         fixture.erasureEvidence
       )
     ) {
-      return suiteError("No declared restore, normal compaction, durable reopen and terminal history readback.");
+      return lifecycleControlGap(
+        fixture,
+        [
+          "captureMain",
+          "restoreMain",
+          "readObservation",
+          "compactLifecycleHistory",
+          "restartFromDurableHistory",
+          "erasureEvidence",
+        ],
+        "No declared restore, normal compaction, durable reopen and terminal history readback."
+      );
     }
     const grant = await fixture.issue({});
     const read = fixture.readObservation.bind(fixture);
     const served = (result: Awaited<ReturnType<typeof read>>) =>
       result.status >= 200 && result.status < 300 && result.decodedDecision;
     if (!(grant && served(await read(grant.accessToken)))) {
-      return suiteError("No live read control before snapshot.");
+      return notRun(reason.fixture("successful-pre-snapshot-read", "No live read control before snapshot."));
     }
     const snapshot = await fixture.captureMain();
     if (!(await reportCompletion(fixture, query, grant))) {
-      return suiteError("No authenticated completed erasure.");
+      return notRun(reason.fixture("authenticated-completed-erasure", "No authenticated completed erasure."));
     }
     await fixture.advanceTo(T0 + HOUR);
     await fixture.compactLifecycleHistory();
@@ -287,12 +322,12 @@ const compactionRestore = lifecycleCase(
         refused(afterReopen.status)
       )
     ) {
-      return suiteError(
+      return inconclusive(
         `Reads of the ended grant returned ${afterRestore.status} and ${afterReopen.status}, not an authentication refusal (401 or 403).`
       );
     }
     if (!instruction) {
-      return suiteError(
+      return inconclusive(
         "No decoded instruction readback established the preceding erasure completion after durable reopen."
       );
     }
@@ -300,7 +335,12 @@ const compactionRestore = lifecycleCase(
     const live = await fixture.issue({});
     return live && served(await read(live.accessToken))
       ? pass([...readExchange(afterRestore), ...readExchange(afterReopen)])
-      : suiteError("No live read control succeeded after the durable reopen, so the refusals prove nothing.");
+      : notRun(
+          reason.fixture(
+            "successful-read-after-durable-reopen",
+            "No live read control succeeded after the durable reopen, so the refusals prove nothing."
+          )
+        );
   }
 );
 
@@ -312,15 +352,24 @@ const terminalPayload = lifecycleCase(
   async (fixture, query) => {
     const evidence = fixture.erasureEvidence;
     if (!(evidence?.readSourceSentinel && evidence.readTerminalRecord && fixture.compactLifecycleHistory)) {
-      return suiteError("No source read, complete terminal record and actual compaction probe.");
+      return lifecycleControlGap(
+        fixture,
+        ["compactLifecycleHistory"],
+        "No source read, complete terminal record and actual compaction probe."
+      );
     }
     const grant = await fixture.issue({});
     const sentinel = grant && (await evidence.readSourceSentinel(grant.accessToken));
     if (!(grant && sentinel && sentinel.length >= 20)) {
-      return suiteError("No distinctive encoding-safe synthetic source value was observed.");
+      return notRun(
+        reason.fixture(
+          "distinctive-encoding-safe-source-value",
+          "No distinctive encoding-safe synthetic source value was observed."
+        )
+      );
     }
     if (!(await reportCompletion(fixture, query, grant))) {
-      return suiteError("No authenticated completed erasure.");
+      return notRun(reason.fixture("authenticated-completed-erasure", "No authenticated completed erasure."));
     }
     await fixture.compactLifecycleHistory();
     const terminal = await evidence.readTerminalRecord(grant.grantId);
@@ -345,13 +394,21 @@ const terminalPayload = lifecycleCase(
       return fail("The terminal record contained the deleted source value.");
     }
     if (!bound) {
-      return suiteError(
-        "The terminal record read was not this grant's complete terminal state (it must name the grant, its end time and the completed instruction), so the deleted source value's absence proves nothing."
+      return notRun(
+        reason.fixture(
+          "complete-correlated-terminal-record",
+          "The terminal record read was not this grant's complete terminal state (it must name the grant, its end time and the completed instruction), so the deleted source value's absence proves nothing."
+        )
       );
     }
     return escaped === sentinel
       ? pass()
-      : suiteError("The source value is not JSON-safe text, so its absence from the parsed record is not conclusive.");
+      : notRun(
+          reason.fixture(
+            "distinctive-encoding-safe-source-value",
+            "The source value is not JSON-safe text, so its absence from the parsed record is not conclusive."
+          )
+        );
   }
 );
 

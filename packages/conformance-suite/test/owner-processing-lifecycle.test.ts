@@ -4,11 +4,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import type { OwnerLifecycleFault } from "../src/harness/standins/owner-lifecycle-faults.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
 import { OWNER_PROCESSING_CASES } from "../src/tests/owner-processing-lifecycle.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const MISSING_REGISTRATION = /registered processing profile|published approval/u;
 const UNQUALIFIED_VERIFIER = /independent verifier/u;
@@ -34,7 +34,7 @@ for (const [record, fault, sibling] of [
       const cases = scenarios.filter(({ requirements }) => requirements.some((requirement) => requirement.id === id));
       assert.ok(cases.length && cases.every((probe) => FAMILY_CASES.tokens?.includes(probe)));
       const results = await Promise.all(
-        cases.map((probe) => runFamilyAssertions(probe, { families: { tokens: peer.tokenLifecycle } }))
+        cases.map((probe) => runLegacyFamilyAssertions(probe, { families: { tokens: peer.tokenLifecycle } }))
       );
       return results.flat().filter(({ caseId }) => selected(caseId, id));
     };
@@ -60,7 +60,9 @@ test("an empty processing advertisement distinguishes conditional, mixed, and un
   t.after(peer.close);
   const outcomes = (
     await Promise.all(
-      OWNER_PROCESSING_CASES.map((probe) => runFamilyAssertions(probe, { families: { tokens: peer.tokenLifecycle } }))
+      OWNER_PROCESSING_CASES.map((probe) =>
+        runLegacyFamilyAssertions(probe, { families: { tokens: peer.tokenLifecycle } })
+      )
     )
   ).flat();
   for (const result of outcomes) {
@@ -89,12 +91,12 @@ test("an advertised profile needs actual issuance and a qualified independent ve
   const open = standIn.openOwnerLifecycle;
   assert.ok(probe && open);
   const { openOwnerLifecycle: _owner, ...discoveryOnly } = standIn;
-  const [absent] = await runFamilyAssertions(probe, { families: { tokens: discoveryOnly } });
+  const [absent] = await runLegacyFamilyAssertions(probe, { families: { tokens: discoveryOnly } });
   assert.equal(absent?.outcome, "not-applicable", JSON.stringify(absent));
 
   standIn.ownerLifecycleFault("processing-clean");
   const run = (mode: "no-exchange" | "accepts-every-vector" | "forged-calibration") =>
-    runFamilyAssertions(probe, {
+    runLegacyFamilyAssertions(probe, {
       families: {
         tokens: {
           ...standIn,

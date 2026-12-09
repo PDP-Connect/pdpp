@@ -3,11 +3,12 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { redactCredentials } from "../harness/adapter.ts";
+import { CaseStop } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { LifecycleDisposition, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { OwnerEndingSurface, OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import {
   answer,
   available,
@@ -19,9 +20,10 @@ import {
   instruction,
   issue,
   issuedArtifact,
+  joinOwnerOutcomes,
   list,
   MINUTE,
-  need,
+  needOwnerEvidence,
   object,
   observed,
   ownerCase,
@@ -43,7 +45,6 @@ import {
   processingInventory,
   successfulAuthority,
 } from "./owner-processing-kit.ts";
-import { joinOutcomes } from "./resource-family-kit.ts";
 
 async function ownerProcessingControls(
   fixture: OwnerHistoryFixture,
@@ -57,7 +58,7 @@ async function ownerProcessingControls(
         readonly reply: PdppResponse;
       }[];
     }
-  | Extract<AssertionOutcome, { outcome: "not-verified" }>
+  | Extract<AssertionOutcome, { outcome: "not-run" | "inconclusive" | "error" }>
 > {
   try {
     const { permissions } = await processingInventory(fixture);
@@ -82,17 +83,17 @@ async function ownerProcessingControls(
     }
     return { grants, authorities };
   } catch (error) {
-    if (!(error instanceof MissingFamilyInput)) {
+    if (!(error instanceof CaseStop)) {
       throw error;
     }
-    return { missingInput: error.message, outcome: "not-verified", cause: "target" } as const;
+    return error.outcome;
   }
 }
 
 const endingSurface = (fixture: OwnerHistoryFixture, kind: "programmatic" | "interactive") =>
-  need(
+  needOwnerEvidence(
     fixture.ownerHistory.endingSurfaces.find((surface) => surface.kind === kind),
-    `An owner ${kind} ending surface`
+    reason.fixture("owner-ending-surface", `An owner ${kind} ending surface`)
   );
 
 const DELETE_CONTENT = [
@@ -172,7 +173,7 @@ function withoutProcessing(outcome: ReturnType<typeof observed>, fixture: OwnerH
   // unless the deployment contradicts it by declaring processing support.
   return outcome.evidence.includes(absentProcessingArm) && support?.supported !== true
     ? outcome
-    : ({ outcome: "not-verified", missingInput } as const);
+    : ({ outcome: "not-run", reason: reason.fixture("processing-profile-control", missingInput) } as const);
 }
 
 const choices = ownerCase(
@@ -182,19 +183,25 @@ const choices = ownerCase(
     const active = await issue(fixture, { retentionDays: 17 });
     const consumed = await issue(fixture, { accessMode: "single_use" });
     const activeRead = await fixture.ownerHistory.read(active);
-    need(
+    needOwnerEvidence(
       successfulRead(activeRead) && list(body(activeRead).data).length > 0,
-      "Held data under the active continuous grant"
+      reason.fixture("held-data-under-active-continuous-grant", "Held data under the active continuous grant")
     );
     const consumedRead = await fixture.ownerHistory.read(consumed);
-    need(
+    needOwnerEvidence(
       successfulRead(consumedRead) && list(body(consumedRead).data).length > 0,
-      "A disclosed record under the single-use grant"
+      reason.fixture("disclosed-single-use-record", "A disclosed record under the single-use grant")
     );
     await fixture.advanceTo(consumed.tokenExpiresAt + MINUTE);
     const closed = await query(consumed);
-    need(status(closed, consumed.grantId, "window_closed", "permitted"), "A consumed single-use grant with held data");
-    const review = need(endingSurface(fixture, "interactive").review, "A captured disconnect review");
+    needOwnerEvidence(
+      status(closed, consumed.grantId, "window_closed", "permitted"),
+      reason.fixture("consumed-single-use-grant-with-held-data", "A consumed single-use grant with held data")
+    );
+    const review = needOwnerEvidence(
+      endingSurface(fixture, "interactive").review,
+      reason.control("tokens.openOwnerLifecycle.ownerHistory.endingSurfaces.review", "A captured disconnect review")
+    );
     const response = await review({ clientId: active.clientId });
     const a = ownerRow(response, active.grantId);
     const b = ownerRow(response, consumed.grantId);
@@ -234,8 +241,11 @@ const choices = ownerCase(
               decodedOwner(response)
             )
           : ({
-              outcome: "not-verified",
-              missingInput: "Captured OAuth token responses for each issued grant and its approved keep terms.",
+              outcome: "not-run",
+              reason: reason.fixture(
+                "captured-approved-keep-terms",
+                "Captured OAuth token responses for each issued grant and its approved keep terms."
+              ),
             } as const),
       "7.15-12": observed(
         labelledNotice(a.delete) && labelledNotice(b.delete),
@@ -248,10 +258,10 @@ const choices = ownerCase(
     try {
       ended = await issue(fixture);
     } catch (error) {
-      if (!(error instanceof MissingFamilyInput)) {
+      if (!(error instanceof CaseStop)) {
         throw error;
       }
-      return { ...coreReview, "AS-41b": { outcome: "not-verified", missingInput: error.message } };
+      return { ...coreReview, "AS-41b": error.outcome };
     }
     const earlierRead = await fixture.ownerHistory.read(ended);
     await fixture.ownerEnd([ended.grantId], { [ended.grantId]: "keep" });
@@ -265,7 +275,7 @@ const choices = ownerCase(
       successfulRead(earlierRead) &&
         status(endedAnswer, ended.grantId, "revoked", "permitted") &&
         // Setup can stop after issuing a processing grant. Its absence from our evidence is not a bad roster.
-        ("missingInput" in processing || list(body(extendedReview).grants).length === 3 + processing.grants.length) &&
+        ("outcome" in processing || list(body(extendedReview).grants).length === 3 + processing.grants.length) &&
         [liveRow, consumedRow, c].every(hasChoices) &&
         liveRow.effect === "end-grant" &&
         consumedRow.effect === "record-disposition" &&
@@ -280,7 +290,7 @@ const choices = ownerCase(
     let completeRoster: ReturnType<typeof observed>;
     if (roleRoster.outcome !== "pass") {
       completeRoster = roleRoster;
-    } else if ("missingInput" in processing) {
+    } else if ("outcome" in processing) {
       completeRoster = processing;
     } else if (processing.grants.length === 0) {
       completeRoster = withoutProcessing(
@@ -289,7 +299,7 @@ const choices = ownerCase(
         missingProcessingInput
       );
     } else {
-      completeRoster = joinOutcomes([
+      completeRoster = joinOwnerOutcomes([
         roleRoster,
         observed(
           processing.grants.every((grantId) => {
@@ -312,15 +322,21 @@ const noDefault = ownerCase(
   async (fixture, query) => {
     const first = await issue(fixture);
     const second = await issue(fixture, { accessMode: "single_use" });
-    need(
+    needOwnerEvidence(
       successfulRead(await fixture.ownerHistory.read(second)),
-      "A single-use grant with a successful resource disclosure"
+      reason.fixture(
+        "single-use-grant-with-successful-read",
+        "A single-use grant with a successful resource disclosure"
+      )
     );
     await fixture.advanceTo(second.tokenExpiresAt + MINUTE);
     const scope = { clientId: first.clientId };
-    const entryPoints = need(
+    const entryPoints = needOwnerEvidence(
       fixture.ownerHistory.endingSurfaces.length > 0 && fixture.ownerHistory.endingSurfaces,
-      "Owner-ending interfaces that accept exact submissions"
+      reason.control(
+        "tokens.openOwnerLifecycle.ownerHistory.endingSurfaces",
+        "Owner-ending interfaces that accept exact submissions"
+      )
     );
     const inventory = await fixture.ownerHistory.captures?.endingInventory?.();
     const listed = inventory ? list(body(inventory).interfaces) : [];
@@ -390,28 +406,36 @@ const noDefault = ownerCase(
     }
     const group = (selected: typeof decisions) => {
       const outcomes = selected.map(({ decided }) => decided);
-      return outcomes.length ? joinOutcomes(outcomes) : undefined;
+      return outcomes.length ? joinOwnerOutcomes(outcomes) : undefined;
     };
-    const all = need(group(decisions), "An owner ending interface with a verified positive control");
+    const all = needOwnerEvidence(
+      group(decisions),
+      reason.fixture(
+        "owner-ending-interface-with-positive-control",
+        "An owner ending interface with a verified positive control"
+      )
+    );
     let every = all;
     if (inventoryComplete && inventory) {
-      every = joinOutcomes([
+      every = joinOwnerOutcomes([
         all,
         observed(true, "The captured deployment inventory names every exercised owner-ending interface", [inventory]),
       ]);
     } else if (all.outcome !== "fail") {
       every = {
-        outcome: "not-verified",
-        missingInput:
-          "A captured deployment ending-interface inventory and matching controls for every listed interface.",
+        outcome: "not-run",
+        reason: reason.fixture(
+          "captured-ending-interface-inventory",
+          "A captured deployment ending-interface inventory and matching controls for every listed interface."
+        ),
       };
     }
     return {
       "7.15-9b": every,
       "AS-41a": every,
       "P1-2": group(decisions.filter(({ kind }) => kind === "programmatic")) ?? {
-        outcome: "not-verified",
-        missingInput: "A programmatic owner ending interface.",
+        outcome: "not-run",
+        reason: reason.fixture("programmatic-owner-ending-surface", "A programmatic owner ending interface."),
       },
     };
   }
@@ -423,13 +447,19 @@ const afterEnding = ownerCase(
   async (fixture, query) => {
     const kept = await issue(fixture);
     const deleted = await issue(fixture, { accessMode: "single_use" });
-    need(
+    needOwnerEvidence(
       successfulRead(await fixture.ownerHistory.read(deleted)),
-      "A single-use grant with a successful resource disclosure"
+      reason.fixture(
+        "single-use-grant-with-successful-read",
+        "A single-use grant with a successful resource disclosure"
+      )
     );
     await fixture.advanceTo(deleted.tokenExpiresAt + MINUTE);
     const before = await query(deleted);
-    need(status(before, deleted.grantId, "window_closed", "permitted"), "A consumed single-use grant with held data");
+    needOwnerEvidence(
+      status(before, deleted.grantId, "window_closed", "permitted"),
+      reason.fixture("consumed-single-use-grant-with-held-data", "A consumed single-use grant with held data")
+    );
     const action = await endingSurface(fixture, "interactive").submit(
       { clientId: kept.clientId },
       { [kept.grantId]: "keep", [deleted.grantId]: "delete" }
@@ -456,7 +486,13 @@ const afterEnding = ownerCase(
             [a, later],
             decodedAnswer(a) && decodedAnswer(later)
           )
-        : { outcome: "not-verified", missingInput: "A prior keep disposition that the lifecycle endpoint confirms." },
+        : {
+            outcome: "not-run",
+            reason: reason.fixture(
+              "prior-keep-disposition",
+              "A prior keep disposition that the lifecycle endpoint confirms."
+            ),
+          },
     };
   }
 );
@@ -466,8 +502,8 @@ const securityEnding = ownerCase(
   ["P7-1", "P7-2", "7.15-4b", "P7-3"],
   async (fixture, query) => {
     const grant = await issue(fixture);
-    const reason = "Client declared compromised";
-    const ended = await fixture.ownerHistory.securityEnd(grant.grantId, reason);
+    const compromised = "Client declared compromised";
+    const ended = await fixture.ownerHistory.securityEnd(grant.grantId, compromised);
     const first = await query(grant);
     const stored = await fixture.ownerHistory.instruction(grant.grantId);
     const offered = await fixture.ownerHistory.view("security");
@@ -543,7 +579,10 @@ const immediate = ownerCase("immediate-erasure-ends-active-grant", ["AS-42b"], a
 const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["AS-43a"], async (fixture, query) => {
   const grant = await issue(fixture);
   const control = await ownerProcessingControls(fixture, grant);
-  const review = need(endingSurface(fixture, "interactive").review, "A captured owner delete disclosure");
+  const review = needOwnerEvidence(
+    endingSurface(fixture, "interactive").review,
+    reason.control("tokens.openOwnerLifecycle.ownerHistory.endingSurfaces.review", "A captured owner delete disclosure")
+  );
   const response = await review({ grantId: grant.grantId });
   const row = ownerRow(response, grant.grantId);
   const notice = observed(
@@ -555,7 +594,7 @@ const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["A
   if (notice.outcome !== "pass") {
     return { "AS-43a": notice };
   }
-  if ("missingInput" in control) {
+  if ("outcome" in control) {
     return { "AS-43a": control };
   }
   if (control.authorities.length === 0) {
@@ -574,8 +613,11 @@ const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["A
   if (!(applied.acknowledged && status(recorded, grant.grantId, "revoked", "erase") && Number.isFinite(effectiveAt))) {
     return {
       "AS-43a": {
-        outcome: "not-verified",
-        missingInput: "An observed effective erasure time for the covered acquisition.",
+        outcome: "not-run",
+        reason: reason.fixture(
+          "effective-acquisition-erasure-time",
+          "An observed effective erasure time for the covered acquisition."
+        ),
       },
     };
   }
@@ -608,7 +650,10 @@ const decommission = ownerCase(
       // biome-ignore lint/performance/noAwaitInLoops: the same registered client issues each grant through consent.
       const grant = await issue(fixture);
       const read = await fixture.ownerHistory.read(grant);
-      need(successfulRead(read) && list(body(read).data).length > 0, "A held copy under each decommissioned grant");
+      needOwnerEvidence(
+        successfulRead(read) && list(body(read).data).length > 0,
+        reason.fixture("held-copy-per-decommissioned-grant", "A held copy under each decommissioned grant")
+      );
       grants.push(grant);
     }
     const [offered, recorded, sent, received] = grants as [

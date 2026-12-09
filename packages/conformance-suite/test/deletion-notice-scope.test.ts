@@ -7,9 +7,9 @@ import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { PdppResponse } from "../src/harness/http.ts";
 import { request } from "../src/harness/http.ts";
 import type { OwnerLifecycleFixture } from "../src/harness/owner-lifecycle.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
 import { OWNER_PROCESSING_CASES } from "../src/tests/owner-processing-lifecycle.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const ADVERTISED_PERMISSION = /advertised processing permission/iu;
 const allCases = [...OWNER_ENDING_CASES, ...OWNER_PROCESSING_CASES];
@@ -30,7 +30,7 @@ async function judge(recordId: string, change: FixtureEdit, processing = false) 
     const scenario = allCases.find(({ requirements }) => requirements.some(({ id }) => id === recordId));
     const open = peer.tokenLifecycle.openOwnerLifecycle;
     assert.ok(scenario && open);
-    const outcomes = await runFamilyAssertions(scenario, {
+    const outcomes = await runLegacyFamilyAssertions(scenario, {
       families: { tokens: { ...peer.tokenLifecycle, openOwnerLifecycle: async () => change(await open()) } },
     });
     return outcomes[scenario.requirements.findIndex(({ id }) => id === recordId)];
