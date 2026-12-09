@@ -1955,31 +1955,75 @@ function recordsStraddlingWindow(
   return inside ? { outside, inside } : undefined;
 }
 
+function windowTombstoneResult(
+  verdict: CaseVerdict,
+  deletion: CaseVerdict,
+  presence: CaseVerdict,
+  omission: CaseVerdict,
+  shape: CaseVerdict
+): CaseVerdict {
+  return {
+    ...verdict,
+    byRecord: { "4.4-4": presence, "4.4-5": omission, "8.14-1": deletion, "RS-20c": shape },
+  };
+}
+
 function judgeWindowTombstones(
   delta: Awaited<ReturnType<typeof requestCore>>,
-  expected: { readonly id: string },
+  expected: { readonly id: string; readonly instance_id: string },
   outsideId: string,
-  evidence: Evidence[]
+  evidence: Evidence[],
+  deletion: CaseVerdict
 ): CaseVerdict {
   evidence.push(delta.evidence);
   const changed = rows(delta.json);
-  if (isNonDecision(delta.status)) {
-    return unverified(`HTTP ${delta.status} did not decide this resource-server check.`, [delta.evidence]);
+  if (isNonDecision(delta.status) || delta.status !== 200 || !changed || object(delta.json)?.has_more !== false) {
+    const unknown = unverified("A terminal changes list after the two deletions", [delta.evidence]);
+    const overall = isNonDecision(delta.status)
+      ? unknown
+      : fail("Resuming from the valid checkpoint did not return a terminal changes list.", evidence);
+    return windowTombstoneResult(overall, deletion, unknown, unknown, unknown);
   }
-  if (delta.status !== 200 || !changed || object(delta.json)?.has_more !== false) {
-    return fail("Resuming from the valid checkpoint did not return a terminal changes list.", evidence);
+
+  // An emitted tombstone and its exact client shape are different observations (Core 313, 325–337).
+  const tombstones = changed.filter(
+    (row) => row.id === expected.id && row.instance_id === expected.instance_id && row.deleted === true
+  );
+  const presence =
+    tombstones.length > 0
+      ? pass(evidence)
+      : fail("The previously visible deletion did not produce a tombstone.", evidence);
+  const omission = changed.some(
+    (row) => row.id === outsideId && row.instance_id === expected.instance_id && row.deleted === true
+  )
+    ? fail("A record that was never visible produced a tombstone.", evidence)
+    : pass(evidence);
+  const closed = (row: Record<string, unknown>) =>
+    Object.keys(row).length === Object.keys(expected).length &&
+    Object.entries(expected).every(([key, value]) => row[key] === value);
+  let shape: CaseVerdict;
+  if (tombstones.length === 0) {
+    shape = unverified("An emitted client tombstone whose shape can be checked", evidence);
+  } else {
+    shape = tombstones.every(closed)
+      ? pass(evidence)
+      : fail("An emitted client tombstone was not in the closed client shape.", evidence);
   }
+
+  let overall = pass(evidence);
   if (changed.some((row) => row.id === outsideId)) {
-    return fail("The deletion of a never-visible record appeared in the client delta.", evidence);
+    overall = fail("The deletion of a never-visible record appeared in the client delta.", evidence);
+  } else if (
+    changed.filter((row) => row.id === expected.id).length !== 1 ||
+    tombstones.length !== 1 ||
+    shape.outcome !== "pass"
+  ) {
+    overall = fail(
+      "The previously visible record did not appear exactly once in the closed client tombstone shape.",
+      evidence
+    );
   }
-  return changed.filter((row) => row.id === expected.id).length === 1 &&
-    changed.some(
-      (row) =>
-        Object.keys(row).length === Object.keys(expected).length &&
-        Object.entries(expected).every(([key, value]) => row[key] === value)
-    )
-    ? pass(evidence)
-    : fail("The previously visible record did not appear exactly once in the closed client tombstone shape.", evidence);
+  return windowTombstoneResult(overall, deletion, presence, omission, shape);
 }
 
 /** Run destructive fixture cases after the read-only and pagination controls. */
@@ -2055,12 +2099,22 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
         return unverified(`HTTP ${opened.status} did not decide this resource-server check.`, [opened.evidence]);
       }
       if (opened.status !== 200) {
-        return fail(`Opening a changes_since session on the time-bounded grant returned ${opened.status}.`, evidence);
+        const stopped = fail(
+          `Opening a changes_since session on the time-bounded grant returned ${opened.status}.`,
+          evidence
+        );
+        const unobserved = unverified("An opening client checkpoint and two owner deletions", evidence);
+        return windowTombstoneResult(stopped, unobserved, unobserved, unobserved, unobserved);
       }
       const initial = rows(opened.json) ?? [];
       // A disclosed outside record is an observed failure whatever else the opening page lacks.
       if (initial.some((row) => row.id === outside.id)) {
-        return fail("The exclusive outside record was already disclosed before deletion.", evidence);
+        const stopped = fail("The exclusive outside record was already disclosed before deletion.", evidence);
+        const unobserved = unverified(
+          "Deletion and a resumed session after a correctly bounded initial read",
+          evidence
+        );
+        return windowTombstoneResult(stopped, unobserved, unobserved, unobserved, unobserved);
       }
       if (baseline?.has_more !== false || typeof checkpoint !== "string") {
         return unverified("The opening client session did not produce a terminal checkpoint.");
@@ -2069,6 +2123,7 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
       if (!visible || typeof visible.instance_id !== "string") {
         return unverified("The time-bounded grant did not expose the in-window control record.");
       }
+      const deleteEvidence: Evidence[] = [];
       for (const row of [outside, inside]) {
         // biome-ignore lint/performance/noAwaitInLoops: both owner deletions must finish before resuming the client session.
         const erased = await requestCore(adapter.baseUrl, `${endpoint}/${encodeURIComponent(row.id)}`, {
@@ -2077,9 +2132,11 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
           query: { ...ownerQuery, instance_id: row.instance },
         });
         evidence.push(erased.evidence);
-        const refusedDelete = judgeOwnerDelete(erased, `disposable record ${row.id}`, evidence);
+        deleteEvidence.push(erased.evidence);
+        const refusedDelete = judgeOwnerDelete(erased, `disposable record ${row.id}`, deleteEvidence);
         if (refusedDelete) {
-          return refusedDelete;
+          const unobserved = unverified("Successful owner deletions before the resumed client session", evidence);
+          return windowTombstoneResult(refusedDelete, refusedDelete, unobserved, unobserved, unobserved);
         }
       }
       const expected = {
@@ -2090,7 +2147,7 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
         stream: stream.name,
       };
       const delta = await read(checkpoint);
-      return judgeWindowTombstones(delta, expected, outside.id, evidence);
+      return judgeWindowTombstones(delta, expected, outside.id, evidence, pass(deleteEvidence));
     },
   },
 ];

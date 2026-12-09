@@ -11969,7 +11969,6 @@ const SECTION_8: readonly ClauseEntry[] = [
       "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
       "RS-7/deletion-surfaces-as-a-tombstone",
       "RS-7/tombstone-envelope-survives-sparse-fields",
-      "RS-20/time-window-tombstones-only-for-visible-records",
     ],
     gapNote:
       "Checks omitted selectors and a different covered instance in a disposable fan-in namespace, and successful deletes naming an encoded key and selected instance. Single-instance omission, selectors outside owner scope, rejection before lookup and key decoding edge cases remain unobserved.",
@@ -12284,9 +12283,13 @@ const SECTION_8: readonly ClauseEntry[] = [
         reason: "Same invalid_token rule; other inactivity causes are more instances.",
       },
     },
-    caseIds: ["RS-19/expired-grant-refused", "RS-19/revoked-grant-refused"],
+    caseIds: [
+      "RS-19/expired-grant-refused",
+      "RS-19/revoked-grant-refused",
+      "RS-16a/protected-resource-metadata-and-challenge",
+    ],
     gapNote:
-      "Checks revoked and expired single-grant contexts with active controls. Other inactivity causes are unobserved.",
+      "Checks expired and revoked contexts, and that an inactive bearer receives its 401 challenge before version errors. Other inactivity causes are unobserved.",
   },
   {
     clauseId: "8.16-8",
@@ -12510,9 +12513,9 @@ const SECTION_8: readonly ClauseEntry[] = [
         reason: "Same invalid-field rule; duplicate header lines and other operations are more input forms.",
       },
     },
-    caseIds: ["RS-11/http-contract-confirmation-on-read", "RS-11/exact-version-and-response-confirmation-variants"],
+    caseIds: ["RS-11/http-contract-confirmation-on-read", "RS-11a/version-selection-and-rejection"],
     gapNote:
-      "Exercises empty, quoted, comma-separated and unsupported list requests. Capture separate duplicate header lines and other Core operations to assess those paths.",
+      "Checks the status and error code for malformed list versions. Separate duplicate header lines and other Core operations are unobserved.",
   },
   {
     clauseId: "8.17-11",
@@ -12529,10 +12532,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     caseIds: [
       "RS-11/unsupported-version-rejected",
       "RS-11/http-contract-confirmation-on-read",
-      "RS-11/exact-version-and-response-confirmation-variants",
+      "RS-11a/version-selection-and-rejection",
     ],
     gapNote:
-      "Exercises empty, quoted, comma-separated and unsupported list requests. Capture separate duplicate header lines and other Core operations to assess those paths.",
+      "Checks the error parameter independently of status classification and any response version. Other Core operations are unobserved.",
   },
   {
     clauseId: "8.17-12",
@@ -12552,6 +12555,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     caseIds: [
       "RS-11/selected-errors-and-head-confirm-contract",
       "RS-11/implicit-and-explicit-contract-preserve-granted-projection",
+      "RS-11a/version-selection-and-rejection",
     ],
     gapNote:
       "Adds individual header-line and trailer evidence for the ordinary list response. Other return paths, including asynchronous errors and blob redirects, need separate evidence.",
@@ -12574,10 +12578,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     caseIds: [
       "RS-11/unsupported-version-rejected",
       "RS-11/http-contract-confirmation-on-read",
-      "RS-11/exact-version-and-response-confirmation-variants",
+      "RS-11a/version-selection-and-rejection",
     ],
     gapNote:
-      "Exercises empty, quoted, comma-separated and unsupported list requests. Capture separate duplicate header lines and other Core operations to assess those paths.",
+      "Independently checks that refused version negotiation omits PDPP-Version. Other response kinds and raw duplicate header lines are unobserved.",
   },
   {
     clauseId: "8.17-14",

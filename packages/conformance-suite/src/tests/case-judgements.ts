@@ -26,6 +26,13 @@ export const PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "AS-53/minimum-time-window-requires-declared-time-field",
 ]);
 
+/** These resource cases split related wire observations without running a destructive fixture again. */
+export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
+  "RS-11/http-contract-confirmation-on-read",
+  "RS-11/unsupported-version-rejected",
+  "RS-20/time-window-tombstones-only-for-visible-records",
+]);
+
 /** Legacy cases that make an isolated observation for a Core record. The aggregate verdict never substitutes for it. */
 export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly string[]; sample?: string }>> = {
   "4.2-1a": {
