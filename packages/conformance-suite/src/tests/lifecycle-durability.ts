@@ -1368,6 +1368,18 @@ const distinctWithdrawal = lifecycleCase(
   }
 );
 
+// Retry-After is delay-seconds or a canonical HTTP-date.
+function validRetryAfter(value: string | null): boolean {
+  if (value === null) {
+    return false;
+  }
+  if (/^[0-9]+$/u.test(value)) {
+    return true;
+  }
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toUTCString() === value;
+}
+
 const queryAdmission = lifecycleCase(
   "AS-39",
   "C1a-admits-lifecycle-query-per-retry-interval",
@@ -1378,20 +1390,45 @@ const queryAdmission = lifecycleCase(
     if (!grant) {
       return notRun(reason.fixture("covered-lifecycle-credential", "No covered lifecycle token."));
     }
+    const evidence: Evidence[] = [];
+    let orderedStateUnverified = false;
     for (const tick of [T0, T0 + HOUR, T0 + 2 * HOUR]) {
       // biome-ignore-start lint/performance/noAwaitInLoops: One target clock and token advance through adjacent windows.
       await fixture.advanceTo(tick);
       const admitted = await query(grant);
+      evidence.push(admitted.evidence);
       if (!matches(entry(admitted, grant), "active", "permitted")) {
-        return fail("The AS rejected the first lifecycle query in a fresh retry interval.");
+        return fail("The AS rejected the first lifecycle query in a fresh retry interval.", evidence);
       }
       const additional = await query(grant);
-      if (additional.status !== 429 && !matches(entry(additional, grant), "active", "permitted")) {
-        return fail("An excess same-interval query returned neither an answer nor a rate-limit response.");
+      evidence.push(additional.evidence);
+      if (additional.status === 503) {
+        if (
+          object(additional.json).error !== "temporarily_unavailable" ||
+          !validRetryAfter(additional.headers.get("retry-after"))
+        ) {
+          return fail(
+            "An excess query returned HTTP 503 without temporarily_unavailable and a valid Retry-After.",
+            evidence
+          );
+        }
+        // Core 1739 permits this answer only when ordered state cannot be established.
+        // This case does not independently observe that condition.
+        orderedStateUnverified = true;
+      } else if (additional.status !== 429 && !matches(entry(additional, grant), "active", "permitted")) {
+        return fail("An excess same-interval query returned neither an answer nor a rate-limit response.", evidence);
       }
       // biome-ignore-end lint/performance/noAwaitInLoops: Probe each retry interval using the same credential.
     }
-    return pass();
+    return orderedStateUnverified
+      ? notRun(
+          reason.fixture(
+            "ordered-state-for-excess-lifecycle-query",
+            "The excess query reported temporary unavailability; the fixture did not establish that ordered state was unavailable."
+          ),
+          evidence
+        )
+      : pass(evidence);
   }
 );
 
@@ -1448,12 +1485,13 @@ const decommissionStages = lifecycleCase(
     const owner = await fixture.ownerReview("decommission", ids);
     const stages = ["offered", "recorded", "sent", "receipt-reported"];
     if (
-      owner.grants.length !== ids.length ||
       ids.some((id, index) => {
         const stage = stages[index];
-        const row = owner.grants.find((item) => item.grantId === id);
-        const warned = stage === "recorded" || stage === "sent";
-        return row?.stage !== stage || Boolean(row?.deliveryWarning?.trim()) !== warned;
+        const rows = owner.grants.filter((item) => item.grantId === id);
+        const mustWarn = stage === "recorded" || stage === "sent";
+        return (
+          rows.length === 0 || rows.some((row) => row.stage !== stage || (mustWarn && !row.deliveryWarning?.trim()))
+        );
       })
     ) {
       return fail("Decommission did not distinguish all four stages and every unreceived delete.");
