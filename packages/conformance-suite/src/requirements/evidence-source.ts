@@ -463,7 +463,7 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   {
     id: "period-record-content",
     clauseIds: ["5.6-4"],
-    method: "deployment-review",
+    method: "mixed-evidence",
     setup:
       "Read the published declaration and the source's documentation for the meaning of its matching date. Collect full synthetic examples from the normal producer.",
     controls:

@@ -24,7 +24,15 @@ const VOLATILE_REPLY_HEADERS = new Set([
   "transfer-encoding",
   "upgrade",
   "via",
+  // Per-request correlation and trace ids are the Request-Id of Core 2611 under other names (traceparent: W3C trace
+  // context; cf-ray and x-amzn-trace-id: edge request ids). Other extension headers are still compared.
+  "cf-ray",
+  "traceparent",
+  "tracestate",
+  "x-amzn-trace-id",
+  "x-correlation-id",
   "x-envoy-upstream-service-time",
+  "x-request-id",
 ]);
 
 export function refusalHeaders(response: PdppResponse): Record<string, string> {

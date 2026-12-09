@@ -84,8 +84,9 @@ test("ordinary-grant wording passes both deletion notice checks without a proces
   assert.equal((await judge("7.15-12", ordinary))?.outcome, "pass");
   assert.equal((await judge("AS-43a", ordinary))?.outcome, "pass");
   const missingOrdinaryOutage = changeNotices((notice) => ({ ...notice, outage: "The outage is permanent." }));
-  assert.equal((await judge("7.15-12", missingOrdinaryOutage))?.outcome, "fail");
-  assert.equal((await judge("AS-43a", missingOrdinaryOutage))?.outcome, "fail");
+  // Wording the suite cannot read as the outage statement is not a contradiction: it needs review, not a Fail (Core 1652).
+  assert.equal((await judge("7.15-12", missingOrdinaryOutage))?.outcome, "not-verified");
+  assert.equal((await judge("AS-43a", missingOrdinaryOutage))?.outcome, "not-verified");
 });
 
 test("the selected delete of a processing grant still requires the no-authority statement", async () => {
@@ -94,7 +95,8 @@ test("the selected delete of a processing grant still requires the no-authority 
     (notice) => ({ ...notice, outage: "If the server never answers again, the client may keep the data." }),
     true
   );
-  assert.equal((await judge("7.18-28", missingAuthority, true))?.outcome, "fail");
+  // Keeping the data is stated but the no-authority sentence is not found in this field: needs review, not a Fail.
+  assert.equal((await judge("7.18-28", missingAuthority, true))?.outcome, "not-verified");
 });
 
 test("a partly prepared processing roster is Not verified, without hiding a known ordinary-roster failure", async (t) => {

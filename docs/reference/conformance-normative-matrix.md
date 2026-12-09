@@ -41,8 +41,8 @@ Clauses enumerated: **792**.
 | MUST clauses | Count |
 | --- | --- |
 | Total | **722** |
-| With an AS, RS or client case | **648** |
-| With a separate Source declaration check | **12** |
+| With an AS, RS or client case | **649** |
+| With a separate Source declaration check | **11** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
 | Without a case · specification-review | **25** |
@@ -50,7 +50,7 @@ Clauses enumerated: **792**.
 | Without a case · mixed-evidence | **1** |
 | Without a case · executable-coverage | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **485** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **486** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -1968,7 +1968,7 @@ reports.
 | `5.4-4` | 817 | MUST | declaration-static | `5.4-4/undeclared-display-field-key-refused` | The admission case observes AS refusal. The Source runner checks all display field keys in the pinned declaration. | [declaration-structure](#declaration-structure) |
 | `5.4-5` | 819 | MUST | client-capture | `5.4-5/client-does-not-override-display-descriptions` | client · sample. Other selection shapes repeat the same no-override duty.<br>Observes an ordinary fixture selection through a loopback code flow. Other supported selection shapes and binding-specific display surfaces remain unobserved. | [safe-display-text](#safe-display-text) |
 | `5.6-2` | 875 | MUST | declaration-static | Source: `declared-consent-time-format` | Pending evidence procedure: consent-time-declaration. | [consent-time-declaration](#consent-time-declaration) |
-| `5.6-4` | 877 | MUST | adapter-observed | Source: `period-content-disclosure-flag` | source-declaration · sample. Compares observed outside-time constituents of a matched synthetic period record with the published declaration.<br>The flag alone cannot establish content. A deciding sample needs a completed owner record response, independent producer dates for the same record and matching declaration revision. Other streams and period semantics remain unobserved. | [period-record-content](#period-record-content) |
+| `5.6-4` | 877 | MUST | adapter-observed | `5.6-4/captured-period-content-matches-the-declaration-flag`<br>Source: `period-content-disclosure-flag` | source-declaration · sample. Compares observed outside-time constituents of a matched synthetic period record with the published declaration.<br>The flag alone cannot establish content. A deciding sample needs a completed owner record response, independent producer dates for the same record and matching declaration revision. Other streams and period semantics remain unobserved. | [period-record-content](#period-record-content) |
 | `5.6-9` | 882 | MUST | adapter-observed | `AS-7/owner-review-shows-declared-budget-date-meaning` | authorization-server · sample. Localized wording and its comprehensibility are other instances of the same date-meaning disclosure.<br>Checks the declared owner-entered date meaning and a controlled source-date fallback when the date has no declared meaning. Equivalent localized wording and its comprehensibility need human review. | [owner-date-meaning](#owner-date-meaning) |
 | `5.6-13` | 885 | SHOULD | declaration-static | — | — | — |
 | `5.8-1` | 916 | MAY | declaration-static | — | — | — |
@@ -2655,7 +2655,7 @@ own evidence record and leaves the automated result unchanged.
 
 ### period-record-content
 
-**Method.** deployment-review. **Profile scope.** Core 0.1.
+**Method.** mixed-evidence. **Profile scope.** Core 0.1.
 
 **Setup.** Read the published declaration and the source's documentation for the meaning of its matching date. Collect full synthetic examples from the normal producer.
 

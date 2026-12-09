@@ -2114,8 +2114,7 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#consent-time-field",
     applicability: "a source's period or summary records can include data outside their own consent-time value",
     observable: "adapter-observed",
-    caseIds: [],
-    externalCheckIds: ["period-content-disclosure-flag"],
+    caseIds: ["5.6-4/captured-period-content-matches-the-declaration-flag"],
     partial: {
       "source-declaration": {
         scope: "sample",

@@ -15,7 +15,7 @@ import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspect
 import * as tokens from "../src/tests/token-family.ts";
 
 const EXPIRY_CASE = "8.15-10/positive-client-context-includes-known-expiry";
-const LOCAL_INPUT = /local-equivalent/iu;
+const LOCAL_INPUT = /local[- ]equivalent/iu;
 const TOPOLOGY_INPUT = /applicability\.topology/u;
 const LIFECYCLE_INPUT = /remaining applicable issuance paths/iu;
 const EVIDENCE_SOURCE = "Synthetic deployment role manifest";
@@ -111,13 +111,14 @@ const REMOTE_RECORDS = [
   ["7.2-5", "AS-9/separated-core-client-context-carries-approved-bindings"],
 ] as const;
 
-test("co-location evidence closes the separated probe but names the local observation still required for the record", async () => {
+test("co-location evidence never excuses the local-equivalent duties and names the local observation still required", async () => {
   const target = Object.assign(new SelfTestAdapter(), { applicability: TOPOLOGY });
   for (const [record, caseId] of REMOTE_RECORDS) {
     // biome-ignore lint/performance/noAwaitInLoops: each check produces a different scoped case verdict over one static declaration.
     const result = await runCase(separatedCase(caseId), makeContext(target, []));
-    assert.equal(result.outcome, "not-applicable");
-    assert.ok(result.applicability?.evidence?.some(({ source }) => source.includes(EVIDENCE_SOURCE)));
+    // Core 2006 and 2008 admit a local equivalent in a co-located deployment, so topology alone is neither a pass nor
+    // an exemption. A case that does not cite the expressly separated condition is Not verified, naming that input.
+    assert.equal(result.outcome, "not-verified", record);
     const judgment = resultAtRecord(result, record);
     assert.equal(judgment.outcome, "not-verified", record);
     assert.match(judgment.missingInput, LOCAL_INPUT);

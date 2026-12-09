@@ -73,10 +73,10 @@ const outsider = REPRESENTATIVE_SESSIONS.unauthorized;
 
 // AS-29a, AS-29b and 7-1378-6: the pairwise exchange.
 
-test("7-1378-6 and AS-29a: the honest stand-in passes the subject.id record and leaves AS-29a unjudged", async () => {
+test("7-1378-6 and AS-29a: the honest stand-in passes the subject.id record and the correlated grantor and ID Token subjects", async () => {
   assert.equal(await outcome("AS-29a", standIn(), "7-1378-6"), "pass");
-  // AS-29a also states grantors[].id and the ID Token sub, which this exchange cannot observe.
-  assert.equal(await outcome("AS-29a", standIn(), "AS-29a"), "not-verified");
+  // The stand-in reports the grantor ids and the ID Token subject of its representative exchange (Core 1431, 2545).
+  assert.equal(await outcome("AS-29a", standIn(), "AS-29a"), "pass");
 });
 
 test("7-1378-6: a subject.id shared across clients fails the record", async () => {
