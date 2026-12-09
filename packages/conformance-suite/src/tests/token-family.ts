@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type {
   CapturedIntrospectionEnding,
+  CapturedLifecycleDuties,
   CapturedTokenIntrospectionLifecycle,
   TokenLifecycleFamily,
   TokenOwnerChoice,
@@ -1824,12 +1825,55 @@ const finiteExpiration = defineCase(
   "per-record"
 );
 
-/** These existing observations can decide narrower records, not the whole historical-token duty. */
+/** Core 1718 permits only stored digests; no token values enter the assessment. */
+function capturedTokenDigestStorage(storage: CapturedLifecycleDuties["storage"]): AssertionOutcome {
+  return storage && Number.isSafeInteger(storage.inspected) && storage.inspected > 0 &&
+    (storage.representation === "digests-only" || storage.representation === "raw-token-retained")
+    ? observed(
+        "Authorized inspection of the lifecycle credential store",
+        storage.representation === "digests-only",
+        "The inspected lifecycle credentials were retained only as digests.",
+        "The inspected lifecycle store retained a raw token."
+      )
+    : unresolved("Lifecycle credential storage", "An independent snapshot of how issued lifecycle credentials were stored");
+}
+
+function capturedLifecycleDisablement(disablement: CapturedLifecycleDuties["disablement"]): AssertionOutcome {
+  if (disablement?.coveredIssuedCredential && disablement.decision === "accepted-after-disable") {
+    return observed("Lifecycle disablement (Core 1716)", false, "", "A disabled credential still authenticated the lifecycle operation.");
+  }
+  if (disablement?.coveredIssuedCredential && !disablement.previouslyPresented && disablement.decision === "refused-because-disabled") {
+    return observed("Lifecycle disablement (Core 1716)", true, "A previously unused issued credential could be disabled and was refused.", "");
+  }
+  return unresolved("Lifecycle disablement", "A decided observation for an issued credential not previously used for lifecycle");
+}
+
+function capturedLifecycleRetry(retry: CapturedLifecycleDuties["retry"]): AssertionOutcome {
+  if (!retry?.coveredFullRetryIntervals || !Number.isSafeInteger(retry.independentClientGrantPairs) || retry.independentClientGrantPairs < 1) {
+    return unresolved("Lifecycle query admission", "A complete retry interval for a qualifying grant and client");
+  }
+  if (retry.admission === "excluded-by-policy") {
+    return observed("Lifecycle query admission (Core 1739)", false, "", "The policy excluded a qualifying client-grant pair throughout a retry interval.");
+  }
+  if (retry.admission === "each-admitted" && retry.independentClientGrantPairs > 1) {
+    return observed("Lifecycle query admission (Core 1739)", true, "Each separately observed client-grant pair admitted a query inside its interval.", "");
+  }
+  return unresolved("Lifecycle query admission", "Independent, decided query admission for more than one client-grant pair");
+}
+
+function capturedLifecycleClause(label: string, result: boolean | undefined): AssertionOutcome {
+  return typeof result !== "boolean"
+    ? unresolved(label, "A separately captured deciding observation")
+    : observed(label, result, "The captured result met this duty.", "The captured result contradicted this duty.");
+}
+
+/** Only complete observations decide the aggregate Core 2555 duty; narrower records remain independent. */
 export function retiredPublicLifecycleOutcomes(
   query: AssertionOutcome,
   write: AssertionOutcome,
   held: AssertionOutcome,
-  queryState: AssertionOutcome = query
+  queryState: AssertionOutcome = query,
+  captured?: CapturedLifecycleDuties | null
 ) {
   const writeContradiction = [write, held].find(({ outcome }) => outcome === "fail");
   const writeRecord: AssertionOutcome =
@@ -1842,10 +1886,22 @@ export function retiredPublicLifecycleOutcomes(
     byRecord: {
       "AS-39":
         aggregateContradiction ??
-        unresolved(
-          "Retired-token query, disposition write and authenticated held-data query",
-          "Complete lifecycle decisions and separate digest-storage, disablement and per-client retry interval evidence"
-        ),
+        (captured
+          ? lifecycleArms([
+              query, queryState, writeRecord,
+              capturedTokenDigestStorage(captured.storage),
+              capturedLifecycleDisablement(captured.disablement),
+              capturedLifecycleRetry(captured.retry),
+              capturedLifecycleClause("Lifecycle operation is provided and advertised", captured.advertisedAndProvided),
+              capturedLifecycleClause("Covering access and refresh token queries in every specified state", captured.coveringQueryStates),
+              capturedLifecycleClause("Current public and confidential write authentication", captured.currentWriteAuthentication),
+              capturedLifecycleClause("Indistinguishable invalid-grant answers", captured.indistinguishableInvalidGrant),
+              capturedLifecycleClause("The delete report records only the first receipt", captured.firstReceiptReportedOnly),
+            ])
+          : unresolved(
+              "Retired-token query, disposition write and authenticated held-data query",
+              "Complete lifecycle decisions and separate digest-storage, disablement and per-client retry interval evidence"
+            )),
       "7.21-6": query,
       "7-1714-0": writeRecord,
       "7-1714-3": writeRecord,
@@ -1944,7 +2000,8 @@ const historicalQuery = defineCase(
       "Held-data disposition stayed permitted.",
       "Authenticated readback contradicted the expected unchanged held-data disposition."
     );
-    return retiredPublicLifecycleOutcomes(queryRecord, writeRecord, heldRecord, queryState);
+    const captured = await family.capturedLifecycleDuties?.();
+    return retiredPublicLifecycleOutcomes(queryRecord, writeRecord, heldRecord, queryState, captured);
   },
   ["7.21-6", "7-1714-0", "7-1714-3"],
   "per-record"
@@ -3485,8 +3542,8 @@ const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", a
   needsInput("An owner action that ends several grants at once, with the result recorded for each grant")
 );
 
-const tokenDigests = defineCase("7-1718-0", "token-digests-at-rest", async () =>
-  needsInput("Inspection of the AS's token store, to see the representation it keeps for each issued token")
+const tokenDigests = defineCase("7-1718-0", "token-digests-at-rest", async (family) =>
+  capturedTokenDigestStorage((await family.capturedLifecycleDuties?.())?.storage)
 );
 
 const historyCompaction = defineCase("7.23-36b", "token-history-compaction", async () =>

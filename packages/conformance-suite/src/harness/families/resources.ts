@@ -6,6 +6,7 @@ import type { EvidenceProfileFixture, TargetEvidenceProfileFixture } from "../ev
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { PdppResponse } from "../http.ts";
 import { requestUrlOnWire } from "../http.ts";
+import type { ResourceReviewReceipts } from "../resource-review-receipts.ts";
 import type { CapturedRequest } from "../http-evidence-shape.ts";
 import type { OpenProviderAction } from "../provider-action.ts";
 import type { FixtureRecordWrite } from "../record-operator-fixture.ts";
@@ -325,6 +326,27 @@ export interface ResourceProtectedRequest {
  * The resource server's calls to its authorization server, captured at that boundary, with the
  * controls a cooperating deployment offers. Absent means the target cannot supply the capture.
  */
+/** Observation of actual local validation and resource-server use, not a deployment topology declaration. */
+export interface CapturedLocalTokenValidation {
+  readonly kinds?: readonly {
+    readonly independentlyCorrelated: boolean;
+    readonly returnedKind: "client" | "owner" | "other";
+    readonly dispatchedAs: "client" | "owner" | "refused";
+    readonly source: "local-validation" | "token-syntax" | "another-source";
+    readonly status: number;
+  }[];
+  readonly lifetime?: {
+    readonly independentlyCorrelated: boolean;
+    readonly validationStartedAt: number;
+    readonly decisionAt: number;
+    /** Milliseconds on the same clock; null means the absence of expiry was verified. */
+    readonly expiresAt: number | null;
+    readonly withinWindowControl: boolean;
+    readonly use: "used-original-result" | "refused-expired-result" | "not-established";
+    readonly status: number;
+  };
+}
+
 export interface ResourceIntrospectionFacet {
   /** Move the resource server's clock forward, so cached introspection results age. */
   advance: (seconds: number) => void | Promise<void>;
@@ -557,6 +579,8 @@ export type ResourceProcessingRequest = (
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** Independently configured issuer inventory, or an explicit dynamic issuer policy. */
   readonly authorizationServerInventory?: readonly string[] | "not-enumerable";
+  /** Independent, already captured scoped controls. This cannot initiate a request. */
+  readonly reviewReceipts?: ResourceReviewReceipts;
   /**
    * Put the store back to the seeded fixture before a case runs. A target whose store outlives one case supplies
    * it so each case starts from the fixture; the runner calls it before the case and never inside it, so a case's
@@ -708,6 +732,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly resource: string;
   /** Explicit topology evidence for Core-conditioned rows when the separated probe is unavailable. */
   readonly resourceTopology?: "separated" | "co-located";
+  /** Read completed, redacted local-validation observations. It never makes a request or uses a credential. */
+  readonly capturedLocalTokenValidation?: () => Promise<CapturedLocalTokenValidation | null>;
   /**
    * Submit one exact RECORD envelope through the target's producer interface. Return the
    * captured response, including refusals. In particular, do not derive key from data or

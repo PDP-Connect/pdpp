@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import type { SignedBlobDeadline, SignedBlobExpiryFixture } from "../harness/adapter.ts";
 import { isNonDecision, requestBytes, requestCoreBytes } from "../harness/http.ts";
+import { judgeSignedLinkExpiry } from "../harness/resource-review-receipts.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -149,6 +150,18 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
   assertion: `An independently reachable fixture signed URL expires by the binding ${kind} deadline.`,
   appliesWhen: (adapter) => adapter.capabilities.blobs === true,
   async run({ adapter, path }) {
+    const record = kind === "cache" || kind === "introspection" ? "RS-18c" : "RS-18d";
+    const receipts = adapter.families?.resources?.reviewReceipts?.signedLinkExpiry;
+    if (receipts) {
+      const observation = judgeSignedLinkExpiry(kind, receipts[kind]);
+      const detail = observation.outcome === "not-verified" ? observation.missingInput : observation.evidence[0].observation;
+      const verdict = { outcome: observation.outcome, detail };
+      return {
+        ...verdict,
+        observation: { kind: "adapter-observed", provenanceNote: "Receipt already captured independently; this case did not access a link." },
+        byRecord: { [record]: verdict },
+      };
+    }
     const fixture = await adapter.signedBlobExpiryFixture?.(kind);
     if (!fixture) {
       return unverified(
@@ -180,7 +193,6 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
       return unverified("The fixture did not independently establish the selected deadline as the earliest bound.");
     }
     const verdict = await checkStorageLifetime(fixture, signed, deadline, evidence);
-    const record = kind === "cache" || kind === "introspection" ? "RS-18c" : "RS-18d";
     return { ...verdict, byRecord: { [record]: verdict } };
   },
 }));

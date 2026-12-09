@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual as equal } from "node:util";
 import type { ResourceGrant } from "../harness/families/resources.ts";
+import { judgeMetadataRevision, withReviewReceipt } from "../harness/resource-review-receipts.ts";
 import {
   dataOf,
   decodedListReply,
@@ -219,9 +220,12 @@ export const DECLARATION_REVISION_CASE = {
           "8.L1969a": detail.outcome(),
           "8.L1969c": listing.outcome(),
           "5.10-9-rs": expansion.outcome(),
-          "8.L2110g": frozenMetadata.sampledOutcome(
-            "7-1381-5/issued-grant-outlives-source-declaration-update",
-            "The same old grant's metadata projection before and after a changed consent-time declaration, alongside a distinct current-grant projection."
+          "8.L2110g": withReviewReceipt(
+            frozenMetadata.sampledOutcome(
+              "7-1381-5/issued-grant-outlives-source-declaration-update",
+              "The same old grant's metadata projection before and after a changed consent-time declaration, alongside a distinct current-grant projection."
+            ),
+            judgeMetadataRevision(family.reviewReceipts?.metadataRevision)
           ),
         },
       };

@@ -1,0 +1,201 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { AssertionOutcome } from "../report/result.ts";
+
+/**
+ * Already captured, scoped observations from an independently instrumented adapter.
+ * There is deliberately no callback, target, header, token, cursor, or response body in this interface.
+ * The adapter correlates the legs against its authorized fixture before supplying a receipt.
+ * Clock values are Unix seconds and must originate from the same independent clock.
+ */
+export type ReviewProvenance = "independent-authorized-capture";
+export type SignedLinkBound = "cache" | "introspection" | "token" | "grant";
+
+interface CapturedStorageLeg {
+  readonly at: number;
+  readonly status: number;
+  readonly matchesKnownBytes: boolean;
+}
+
+export interface SignedLinkExpiryReceipt {
+  readonly provenance: ReviewProvenance;
+  /** Null explicitly means that bound was absent. Introspection is send time plus the Core allowance. */
+  readonly deadlines: Readonly<Record<SignedLinkBound, number | null>>;
+  /** The same exercised link and known bytes, observed before and at/after the earliest bound. */
+  readonly before: CapturedStorageLeg;
+  readonly atDeadline: CapturedStorageLeg;
+  /** A distinct valid link for the same bytes and authority, observed no earlier than the bound. */
+  readonly fresh: CapturedStorageLeg;
+}
+
+interface CapturedFreshness {
+  readonly at: number;
+  readonly status: number;
+  readonly reported: number | null;
+}
+
+export interface ScopedFreshnessReceipt {
+  readonly provenance: ReviewProvenance;
+  readonly granularitySeconds: number;
+  /** Independently observed committed successes within the same grant's authorized scope. */
+  readonly olderSuccessAt: number;
+  readonly laterSuccessAt: number;
+  /** The same grant's reported freshness before and after the later interval ended. */
+  readonly whileOpen: CapturedFreshness;
+  readonly afterClose: CapturedFreshness;
+  /** A separately recorded success outside this grant while the later interval is still open. */
+  readonly outside?: {
+    readonly successAt: number;
+    readonly after: CapturedFreshness;
+  };
+}
+
+export interface PreLookupReceipt {
+  readonly provenance: ReviewProvenance;
+  /** Instrumentation detected a lookup in a separate, ordinary authorized positive control. */
+  readonly control: { readonly status: number; readonly lookupCount: number };
+  /** Existing capture of the deciding request; no URI, filter, tenant, or payload travels in a receipt. */
+  readonly rejection: { readonly status: number; readonly code?: "invalid_request" | "other"; readonly lookupCount: number };
+}
+
+export interface MetadataRevisionReceipt {
+  readonly provenance: ReviewProvenance;
+  /** Canonical fingerprints of the frozen projection only, excluding permitted freshness/availability. */
+  readonly before: { readonly status: number; readonly fingerprint: string };
+  readonly sameGrantAfter: { readonly status: number; readonly fingerprint: string };
+  readonly newGrantControl: { readonly status: number; readonly fingerprint: string };
+}
+
+export interface ResourceReviewReceipts {
+  readonly freshness?: ScopedFreshnessReceipt;
+  readonly preLookup?: PreLookupReceipt;
+  readonly metadataRevision?: MetadataRevisionReceipt;
+  readonly signedLinkExpiry?: Partial<Readonly<Record<SignedLinkBound, SignedLinkExpiryReceipt>>>;
+}
+
+function epoch(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+type ReceiptOutcome = Extract<AssertionOutcome, { outcome: "pass" | "fail" | "not-verified" }>;
+
+function missing(missingInput: string): ReceiptOutcome {
+  return { outcome: "not-verified", missingInput };
+}
+
+const source = "Independently instrumented, authorized adapter receipt";
+
+function observed(passes: boolean, statement: string): ReceiptOutcome {
+  const evidence = [{ source, observation: statement }] as const;
+  return passes ? { outcome: "pass", evidence } : { outcome: "fail", detail: statement, evidence };
+}
+
+function serves(leg: CapturedStorageLeg | undefined): boolean {
+  return leg?.status === 200 && leg.matchesKnownBytes === true;
+}
+
+/** Core 2376: the link cannot serve the known bytes from the earliest applicable deadline onward. */
+export function judgeSignedLinkExpiry(
+  bound: SignedLinkBound,
+  receipt: SignedLinkExpiryReceipt | undefined
+): ReceiptOutcome {
+  const noControl = "Correlated pre-deadline, deadline, and fresh-control observations for the same synthetic blob";
+  if (receipt?.provenance !== "independent-authorized-capture") return missing(noControl);
+  const { deadlines, before, atDeadline, fresh } = receipt;
+  if (!deadlines || (deadlines.cache === null) === (deadlines.introspection === null)) return missing(noControl);
+  const values = [deadlines.cache, deadlines.introspection, deadlines.token, deadlines.grant];
+  if (values.some((value) => value !== null && !epoch(value))) return missing(noControl);
+  const deadline = deadlines[bound];
+  if (!epoch(deadline) || deadline !== Math.min(...values.filter(epoch))) return missing(noControl);
+  if (!epoch(before?.at) || before.at >= deadline || !serves(before) || !epoch(atDeadline?.at) || atDeadline.at < deadline) {
+    return missing(noControl);
+  }
+  if (serves(atDeadline)) {
+    return observed(false, "The original link still served the known bytes after its earliest applicable deadline.");
+  }
+  // A throttled, timed-out, server-error, or Core-permitted gone reply proves no refusal.
+  if (![401, 403, 404].includes(atDeadline.status) || atDeadline.matchesKnownBytes !== false) return missing(noControl);
+  if (!epoch(fresh?.at) || fresh.at < atDeadline.at || !serves(fresh)) return missing(noControl);
+  return observed(true, "The old link refused after the binding deadline while a distinct valid control served the known bytes.");
+}
+
+function readFreshness(observation: CapturedFreshness | undefined): observation is CapturedFreshness {
+  return (
+    observation?.status === 200 &&
+    epoch(observation.at) &&
+    (observation.reported === null || epoch(observation.reported))
+  );
+}
+
+/** Core 2187 and 2195: each record is judged on its own independently timed, grant-matched observations. */
+export function judgeScopedFreshness(receipt: ScopedFreshnessReceipt | undefined): {
+  readonly "8.L2187a": AssertionOutcome;
+  readonly "8.L2195d": AssertionOutcome;
+} {
+  let outside = missing("A grant-matched freshness observation before and after an independently timed out-of-scope success");
+  let closedInterval = missing("Independently captured in-scope successes and freshness on both sides of the later interval end");
+  if (receipt?.provenance === "independent-authorized-capture") {
+    const { granularitySeconds: step, olderSuccessAt, laterSuccessAt, whileOpen, afterClose } = receipt;
+    if (epoch(step) && step >= 3600 && epoch(olderSuccessAt) && epoch(laterSuccessAt)) {
+      const olderStart = Math.floor(olderSuccessAt / step) * step;
+      const laterStart = Math.floor(laterSuccessAt / step) * step;
+      const laterEnd = laterStart + step;
+      if (olderStart < laterStart && epoch(laterEnd)) {
+        const open = readFreshness(whileOpen) && whileOpen.at >= laterSuccessAt && whileOpen.at < laterEnd;
+        const closed = readFreshness(afterClose) && afterClose.at >= laterEnd;
+        if (open && whileOpen.reported !== olderStart) {
+          closedInterval = observed(false, "While the later interval was open, freshness did not report the older completed interval.");
+        } else if (closed && afterClose.reported !== laterStart) {
+          closedInterval = observed(false, "After the later interval ended, freshness did not report its start.");
+        } else if (open && closed) {
+          closedInterval = observed(true, "Freshness kept the older completed interval until the later interval ended.");
+        }
+        const extra = receipt.outside;
+        if (open && extra && epoch(extra.successAt) && extra.successAt > whileOpen.at &&
+          readFreshness(extra.after) && extra.after.at >= extra.successAt && extra.after.at < laterEnd) {
+          outside = extra.after.reported === whileOpen.reported
+            ? observed(true, "An independently observed out-of-scope success left the same grant's freshness unchanged.")
+            : observed(false, "An out-of-scope success moved freshness for the same grant before any new in-scope interval ended.");
+        }
+      }
+    }
+  }
+  return { "8.L2187a": outside, "8.L2195d": closedInterval };
+}
+
+/** Core 2234: consuming a passive trace must never construct the input that produced it. */
+export function judgePreLookup(receipt: PreLookupReceipt | undefined): AssertionOutcome {
+  const need = "A correlated early-rejection trace plus a separate authorized read showing the lookup recorder works";
+  if (receipt?.provenance !== "independent-authorized-capture") return missing(need);
+  const { control, rejection } = receipt;
+  if (control?.status !== 200 || !epoch(control.lookupCount) || control.lookupCount < 1 ||
+    !rejection || !epoch(rejection.lookupCount)) return missing(need);
+  if (rejection.status === 200) return observed(false, "The deciding response accepted a client filter instead of rejecting it.");
+  if (rejection.status !== 400 || rejection.code === undefined) return missing(need);
+  if (rejection.lookupCount > 0) return observed(false, "The rejection trace consulted current serving metadata before refusing.");
+  if (rejection.code !== "invalid_request") return observed(false, "The decoded rejection did not report invalid_request.");
+  return observed(true, "The deciding invalid_request rejection occurred before any current serving-metadata lookup.");
+}
+
+const fingerprint = /^[a-f0-9]{64}$/u;
+
+/** Core 2110: an old grant must keep its metadata projection even when a new grant sees the changed declaration. */
+export function judgeMetadataRevision(receipt: MetadataRevisionReceipt | undefined): AssertionOutcome {
+  const need = "Independent frozen-projection fingerprints before and after a declaration change, with a distinct new-grant control";
+  if (receipt?.provenance !== "independent-authorized-capture") return missing(need);
+  const { before, sameGrantAfter, newGrantControl } = receipt;
+  if ([before, sameGrantAfter, newGrantControl].some((leg) =>
+    leg?.status !== 200 || typeof leg.fingerprint !== "string" || !fingerprint.test(leg.fingerprint)
+  ) || before.fingerprint === newGrantControl.fingerprint) return missing(need);
+  return sameGrantAfter.fingerprint === before.fingerprint
+    ? observed(true, "An independently confirmed declaration change left the existing grant's frozen projection unchanged.")
+    : observed(false, "The existing grant's frozen projection changed after the declaration changed.");
+}
+
+/** Supplement a gap but never discard an already observed violation. */
+export function withReviewReceipt(existing: AssertionOutcome, receipt: AssertionOutcome): AssertionOutcome {
+  if (existing.outcome === "fail" || existing.outcome === "not-applicable") return existing;
+  if (receipt.outcome === "fail" || (receipt.outcome === "pass" && existing.outcome === "not-verified")) return receipt;
+  return existing;
+}

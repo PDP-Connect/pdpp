@@ -7,6 +7,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { judgeScopedFreshness, withReviewReceipt } from "../harness/resource-review-receipts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { parseRfc3339Instant } from "../source/consent-time.ts";
@@ -571,6 +572,7 @@ const granularityCase: FamilyCase<"resources"> = {
 
       const acrossSurfaces = aligned.outcome();
       const lastSuccess = stated.outcome();
+      const receipts = judgeScopedFreshness(family.reviewReceipts?.freshness);
       return {
         byRecord: {
           "RS-16b": member.outcome(),
@@ -579,15 +581,8 @@ const granularityCase: FamilyCase<"resources"> = {
           "8.L2195a": acrossSurfaces,
           "8.L2195e": acrossSurfaces,
           "8.10-6": ended.outcome(),
-          "8.L2195d":
-            lastSuccess.outcome === "fail"
-              ? lastSuccess
-              : {
-                  outcome: "not-verified",
-                  missingInput:
-                    "Observation of 8.L2195d: independently timed successful collections within the authorized scope and completed intervals",
-                },
-          "8.L2187a": kept,
+          "8.L2195d": lastSuccess.outcome === "fail" ? lastSuccess : receipts["8.L2195d"],
+          "8.L2187a": withReviewReceipt(kept, receipts["8.L2187a"]),
         },
       };
     }
