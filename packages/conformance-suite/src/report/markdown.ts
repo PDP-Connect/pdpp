@@ -24,7 +24,7 @@ import {
   TESTING_STANDARD,
   TESTING_STANDARD_URL,
 } from "./tested-example.ts";
-import type { WorklistItem } from "./worklist.ts";
+import type { WorklistItem, WorklistOwner } from "./worklist.ts";
 import { worklistForReport } from "./worklist.ts";
 
 const OUTCOME_MARKER: Record<RollUp, string> = {
@@ -567,10 +567,13 @@ function failureLines(item: WorklistItem, options: MarkdownOptions): string[] {
 
 function worklistItem(item: WorklistItem, options: MarkdownOptions = {}): string {
   const qualifier = item.action === "rerun" ? "" : `: ${markdownText(item.key)}`;
-  const lines = [`- **${WORKLIST_ACTION[item.action]}${qualifier}.**`];
-  if (item.capability) {
+  const lines = [
+    `- **${WORKLIST_ACTION[item.action]}${qualifier}.**`,
+    `  - Owner: ${item.owner}. Records touched: ${item.touches}. Records decided by this item alone: ${item.decides}.`,
+  ];
+  for (const finding of item.capabilityFindings ?? []) {
     lines.push(
-      `  - Worksheet check: ${OUTCOME_MARKER[item.capability.outcome]}${item.capability.reasonCode ? ` (${markdownText(item.capability.reasonCode)})` : ""}.`
+      `  - Worksheet check: ${OUTCOME_MARKER[finding.outcome]}${finding.reasonCode ? ` (${markdownText(finding.reasonCode)})` : ""}.`
     );
   }
   lines.push(...item.records.map(worklistRecordLine));
@@ -580,19 +583,30 @@ function worklistItem(item: WorklistItem, options: MarkdownOptions = {}): string
   return lines.join("\n");
 }
 
+const OWNER_ORDER: readonly WorklistOwner[] = ["product", "adapter", "suite", "programme"];
+const OWNER_HEADING: Readonly<Record<WorklistOwner, string>> = {
+  product: "Product",
+  adapter: "Adapter",
+  suite: "Suite",
+  programme: "Programme",
+};
+
 function renderWorklist(report: ReportView, options: MarkdownOptions): string {
   const list = worklistForReport(report);
   if (!list) {
     return "";
   }
+  const ownerSections = OWNER_ORDER.flatMap((owner) => {
+    const items = list.actions.filter((item) => item.owner === owner);
+    return items.length
+      ? ["", `### ${OWNER_HEADING[owner]}`, "", ...items.map((item) => worklistItem(item, options))]
+      : [];
+  });
   return [
     "## Worklist",
     "",
-    "Start with the fixes at the top. The full record ledger keeps all results and reasons; a record can still need more work after its first blocker is cleared.",
-    "",
-    ...(list.actions.length
-      ? list.actions.map((item) => worklistItem(item, options))
-      : ["No blocking actions in the assessed records."]),
+    "Items are grouped by owner, in this order: product, adapter, suite, programme. In each group, the item that would decide the most records by itself comes first. Records touched counts the records an item lists. Records decided by this item alone counts those whose only remaining blocker is that item. A record can appear under more than one item. The full record ledger keeps all results and reasons, and a record can still need more work after its first blocker is cleared.",
+    ...(list.actions.length ? ownerSections : ["", "No blocking actions in the assessed records."]),
     ...(list.warnings.length
       ? ["", "### Warnings (non-blocking)", "", ...list.warnings.map((item) => worklistItem(item, options))]
       : []),
