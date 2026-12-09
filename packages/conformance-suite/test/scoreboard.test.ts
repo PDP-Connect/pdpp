@@ -11,6 +11,14 @@ import { hashCases } from "../scripts/test-source-hash.ts";
 
 const SCRIPT = join(import.meta.dirname, "..", "scripts", "scoreboard.ts");
 
+function invokeScoreboard(dir: string, promotions: string, suite: string) {
+  return spawnSync(
+    process.execPath,
+    ["--import", "tsx", SCRIPT, dir, "--promotions", promotions, "--suite", suite, "--json"],
+    { encoding: "utf8" },
+  );
+}
+
 function req(id: string, caseIds: string[]) {
   return { state: "selected", caseIds, record: { id } };
 }
@@ -64,11 +72,7 @@ function runScoreboard(
     );
     const promoFile = join(root, "promoted.json");
     writeFileSync(promoFile, JSON.stringify(stamped));
-    const out = spawnSync(
-      process.execPath,
-      ["--import", "tsx", SCRIPT, root, "--promotions", promoFile, "--suite", suite, "--json"],
-      { encoding: "utf8" },
-    );
+    const out = invokeScoreboard(root, promoFile, suite);
     if (!expectOk) {
       return out;
     }
@@ -107,6 +111,9 @@ test("N2 keeps fully and partly checked apart", () => {
       req("R6", ["b@x", "c@x"]), // all partial
     ],
   );
+  assert.equal(report.commandMode, "full-suite");
+  assert.equal(report.runs, 1);
+  assert.deepEqual(report.partialReasons, []);
   assert.deepEqual(report.numbers.N2, {
     mapped: 6,
     fullyChecked: 2,
@@ -180,4 +187,136 @@ test("a row with no source hash, or whose test no longer exists, is stale", () =
     report.stalePromotions.map((s: { test: string; current: string | null }) => [s.test, s.current === null]),
     [["family:a", false], ["family:gone", true]],
   );
+});
+
+type ParallelFixture = {
+  merged?: boolean;
+  voidSlot?: boolean;
+  slotMode?: string;
+  conflictingStates?: boolean;
+};
+
+function runParallelScoreboard(options: ParallelFixture = {}) {
+  const root = mkdtempSync(join(tmpdir(), "scoreboard-parallel-"));
+  const signed = (id: string) => ({
+    ...req(id, []),
+    record: { id, evidenceMethod: "signed-statement" },
+  });
+  const receipts = [
+    { caseId: "legacy:a", kind: "legacy", outcome: "pass" },
+    { caseId: "legacy:b", kind: "legacy", outcome: "not-run" },
+  ];
+  const reason = { code: "fixture-open", text: "open slot case" };
+  const legacy = [{ caseId: "b", reason }];
+  try {
+    writeFileSync(
+      join(root, "measure.json"),
+      JSON.stringify({
+        void: false,
+        failed: false,
+        slots: [
+          { slot: 0, exitCode: 0, void: false },
+          { slot: 1, exitCode: 0, void: options.voidSlot ?? false },
+        ],
+      }),
+    );
+    for (const [slot, receipt] of receipts.entries()) {
+      const runDir = join(root, `slot-${slot}`, "run");
+      mkdirSync(join(runDir, "evidence", "private"), { recursive: true });
+      const assessment = slot === 0
+        ? {
+            records: [
+              { ...req("shared", ["a@shared", "overlap@shared"]), state: "not-applicable" },
+              { ...req("state", []), state: "uncovered" },
+              signed("first-signed"),
+            ],
+            signedStatements: [{ id: "statement-1", recordId: "first-signed" }],
+          }
+        : {
+            records: [
+              req("shared", ["b@shared", "overlap@shared"]),
+              { ...req("state", []), state: options.conflictingStates ? "not-applicable" : "uncovered" },
+              signed("second-signed"),
+              signed("duplicate-id-target"),
+            ],
+            signedStatements: [
+              { id: "statement-1", recordId: "duplicate-id-target" },
+              { id: "statement-2", recordId: "second-signed" },
+            ],
+          };
+      writeFileSync(join(runDir, "assessment.json"), JSON.stringify(assessment));
+      writeFileSync(
+        join(runDir, "evidence", "manifest.json"),
+        JSON.stringify({ commandMode: slot === 0 ? "group" : (options.slotMode ?? "full-suite") }),
+      );
+      writeFileSync(
+        join(runDir, "evidence", "private", "results.json"),
+        JSON.stringify({ runs: [{}], receipts: [receipt], legacy: slot === 0 ? [] : legacy, family: [] }),
+      );
+    }
+    if (options.merged) {
+      const dir = join(root, "run", "evidence", "private");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "results.json"),
+        JSON.stringify({
+          runs: [{}, {}],
+          receipts: [...receipts, { caseId: "family:c", kind: "family", outcome: "pass" }],
+          legacy,
+          family: [],
+        }),
+      );
+    }
+    const promotions = join(root, "promoted.json");
+    writeFileSync(promotions, "[]");
+    const suite = join(root, "suite");
+    writeSuite(suite);
+    const out = invokeScoreboard(root, promotions, suite);
+    assert.equal(out.status, 0, out.stderr);
+    return JSON.parse(out.stdout);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("parallel scoreboard unites slot records, mappings and signed statements as one run", () => {
+  const report = runParallelScoreboard({ merged: true });
+  assert.equal(report.runs, 1);
+  assert.equal(report.commandMode, "full-suite");
+  assert.equal(report.tests, 3);
+  assert.deepEqual(report.partialReasons, []);
+  assert.deepEqual(report.legacyWithoutRequirement, []);
+  assert.deepEqual(report.numbers.N2, {
+    mapped: 3,
+    fullyChecked: 2,
+    partlyChecked: 0,
+    of: 4,
+    uncovered: 1,
+  });
+});
+
+test("parallel scoreboard reads slot receipts and reasons when merged results are absent", () => {
+  const report = runParallelScoreboard();
+  assert.equal(report.runs, 1);
+  assert.equal(report.tests, 2);
+  assert.deepEqual(report.partialReasons, []);
+  assert.deepEqual(report.open, [
+    { reason: "fixture-open", tests: ["legacy:b"], example: "open slot case" },
+  ]);
+});
+
+test("parallel scoreboard names a void slot, an unsupported mode and a record-state conflict", () => {
+  const report = runParallelScoreboard({
+    voidSlot: true,
+    slotMode: "single-case",
+    conflictingStates: true,
+  });
+  assert.equal(report.runs, 1);
+  assert.equal(report.commandMode, "parallel");
+  assert.equal(report.numbers, null);
+  assert.deepEqual(report.partialReasons, [
+    "slot-1: requires exitCode=0 and void=false; got exitCode=0, void=true",
+    'slot-1: evidence/manifest.json commandMode is "single-case", not "group" or "full-suite"',
+    "record state: conflicting slot states (slot-0=uncovered, slot-1=not-applicable); using uncovered",
+  ]);
 });

@@ -1,8 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Scoreboard for one results folder from a full conformance run.
-// Reads assessment.json, evidence/manifest.json and evidence/private/results.json.
+// Scoreboard for a single-folder or parallel conformance run.
+// Reads assessment.json, evidence/manifest.json and evidence/private/results.json,
+// either directly or from the slots listed by measure.json.
 // Prints three numbers, outcomes by test style, open tests grouped by reason,
 // legacy tests with no requirement, and requirements with no test. It can also
 // check an expected-results file (exit 1 on any flag) or write a fresh one.
@@ -36,6 +37,18 @@ type AssessmentFile = {
 };
 
 type ManifestFile = { commandMode?: unknown };
+
+type MeasureSlot = { slot: number; exitCode?: unknown; void?: unknown };
+
+type MeasureFile = { void?: unknown; failed?: unknown; slots?: (MeasureSlot | null)[] };
+
+type RunInput = {
+  assessment: AssessmentFile;
+  results: ResultsFile;
+  commandMode: unknown;
+  runs: number | null;
+  partialReasons: string[];
+};
 
 type ExpectedEntry = {
   test: string;
@@ -645,29 +658,130 @@ function renderText(r: Report): string[] {
   return lines;
 }
 
-function run(argv: string[]): number {
-  const opts = parseArgs(argv);
-  if (opts.help) {
-    console.log(USAGE);
-    return 0;
+function readParallelRun(dir: string, measure: MeasureFile): RunInput {
+  const partialReasons: string[] = [];
+  if (measure.void !== false || measure.failed !== false) {
+    partialReasons.push(
+      `measure.json requires void=false and failed=false; got void=${JSON.stringify(measure.void ?? null)}, failed=${JSON.stringify(measure.failed ?? null)}`,
+    );
   }
-  const dir = opts.resultsDir;
+  const slots = Array.isArray(measure.slots) ? measure.slots : [];
+  if (slots.length === 0) {
+    partialReasons.push("measure.json has no slots");
+  }
+
+  const records = new Map<
+    string,
+    { first: RequirementRecord; states: Map<string, string>; caseIds: Set<string> }
+  >();
+  const signedStatements: unknown[] = [];
+  const statementIds = new Set<string>();
+  const slotIds = new Set<number>();
+  const mergedPath = join(dir, "run", "evidence", "private", "results.json");
+  const hasMergedResults = existsSync(mergedPath);
+  const slotResults: ResultsFile[] = [];
+  for (const slot of slots) {
+    if (slot === null || !Number.isSafeInteger(slot.slot) || slot.slot < 0) {
+      partialReasons.push("measure.json has an invalid slot number");
+      continue;
+    }
+    const label = `slot-${slot.slot}`;
+    if (slotIds.has(slot.slot)) {
+      partialReasons.push(`${label}: duplicate entry in measure.json`);
+      continue;
+    }
+    slotIds.add(slot.slot);
+    if (slot.exitCode !== 0 || slot.void !== false) {
+      partialReasons.push(
+        `${label}: requires exitCode=0 and void=false; got exitCode=${JSON.stringify(slot.exitCode ?? null)}, void=${JSON.stringify(slot.void ?? null)}`,
+      );
+    }
+    const runDir = join(dir, label, "run");
+    const manifestPath = join(runDir, "evidence", "manifest.json");
+    if (!existsSync(manifestPath)) {
+      partialReasons.push(`${label}: missing evidence/manifest.json`);
+    } else {
+      const { commandMode } = readJson<ManifestFile>(manifestPath);
+      if (commandMode !== "group" && commandMode !== "full-suite") {
+        partialReasons.push(
+          `${label}: evidence/manifest.json commandMode is ${JSON.stringify(commandMode ?? null)}, not "group" or "full-suite"`,
+        );
+      }
+    }
+    if (!hasMergedResults) {
+      const path = join(runDir, "evidence", "private", "results.json");
+      if (existsSync(path)) {
+        slotResults.push(readJson<ResultsFile>(path));
+      } else {
+        partialReasons.push(`${label}: missing evidence/private/results.json`);
+      }
+    }
+
+    const assessmentPath = join(runDir, "assessment.json");
+    if (!existsSync(assessmentPath)) {
+      partialReasons.push(`${label}: missing assessment.json`);
+      continue;
+    }
+    const assessment = readJson<AssessmentFile>(assessmentPath);
+    for (const row of assessment.records) {
+      const id = row.record.id;
+      let record = records.get(id);
+      if (record === undefined) {
+        record = { first: row, states: new Map(), caseIds: new Set() };
+        records.set(id, record);
+      }
+      if (!record.states.has(row.state)) {
+        record.states.set(row.state, label);
+      }
+      for (const caseId of row.caseIds ?? []) {
+        record.caseIds.add(caseId);
+      }
+    }
+    for (const statement of assessment.signedStatements ?? []) {
+      if (hasStringField(statement, "id")) {
+        const { id } = statement as { id: string };
+        if (statementIds.has(id)) {
+          continue;
+        }
+        statementIds.add(id);
+      }
+      signedStatements.push(statement);
+    }
+  }
+
+  const mergedRecords = [...records].map(([id, { first, states, caseIds }]) => {
+    const state = states.has("selected") ? "selected" : first.state;
+    if (state !== "selected" && states.size > 1) {
+      const disagreement = [...states].map(([value, label]) => `${label}=${value}`).join(", ");
+      partialReasons.push(`record ${id}: conflicting slot states (${disagreement}); using ${state}`);
+    }
+    return { ...first, state, caseIds: [...caseIds] };
+  });
+  const results = hasMergedResults
+    ? readJson<ResultsFile>(mergedPath)
+    : {
+        receipts: slotResults.flatMap((slot) => slot.receipts),
+        legacy: slotResults.flatMap((slot) => slot.legacy),
+        family: slotResults.flatMap((slot) => slot.family),
+      };
+  return {
+    assessment: { records: mergedRecords, signedStatements },
+    results,
+    commandMode: partialReasons.length === 0 ? "full-suite" : "parallel",
+    runs: 1,
+    partialReasons,
+  };
+}
+
+function readRun(dir: string): RunInput {
+  const measurePath = join(dir, "measure.json");
+  if (existsSync(measurePath)) {
+    return readParallelRun(dir, readJson<MeasureFile>(measurePath));
+  }
+
   const assessment = readJson<AssessmentFile>(join(dir, "assessment.json"));
   const manifest = readJson<ManifestFile>(join(dir, "evidence", "manifest.json"));
   const results = readJson<ResultsFile>(join(dir, "evidence", "private", "results.json"));
-  const recordedPromotions = readPromotions(opts.promotions);
-  const { valid: promotionList, refused: refusedPromotions, stale: stalePromotions } =
-    splitPromotions(recordedPromotions, opts.suite);
-  const promoted = new Set(promotionList.map((p) => p.test));
-  const promotionByBareId = new Map(promotionList.map((p) => [bareTestId(p.test), p]));
-  const expected =
-    opts.expected === undefined ? undefined : readExpectedFile(opts.expected);
-
-  const tests = loadTests(results);
-  const columns = outcomeColumns(tests);
-  const styles = styleRows(tests, columns);
-  const groups = openGroups(tests);
-
   const partialReasons: string[] = [];
   if (manifest.commandMode !== "full-suite") {
     partialReasons.push(
@@ -680,6 +794,29 @@ function run(argv: string[]): number {
       `results.json runs has ${runs === null ? "no list" : `${runs} entries`}, not 1`,
     );
   }
+  return { assessment, results, commandMode: manifest.commandMode ?? null, runs, partialReasons };
+}
+
+function run(argv: string[]): number {
+  const opts = parseArgs(argv);
+  if (opts.help) {
+    console.log(USAGE);
+    return 0;
+  }
+  const dir = opts.resultsDir;
+  const { assessment, results, commandMode, runs, partialReasons } = readRun(dir);
+  const recordedPromotions = readPromotions(opts.promotions);
+  const { valid: promotionList, refused: refusedPromotions, stale: stalePromotions } =
+    splitPromotions(recordedPromotions, opts.suite);
+  const promoted = new Set(promotionList.map((p) => p.test));
+  const promotionByBareId = new Map(promotionList.map((p) => [bareTestId(p.test), p]));
+  const expected =
+    opts.expected === undefined ? undefined : readExpectedFile(opts.expected);
+
+  const tests = loadTests(results);
+  const columns = outcomeColumns(tests);
+  const styles = styleRows(tests, columns);
+  const groups = openGroups(tests);
 
   const requirements = assessment.records;
   const selected = requirements.filter((r) => r.state === "selected");
@@ -751,7 +888,7 @@ function run(argv: string[]): number {
 
   const report: Report = {
     source: dir,
-    commandMode: manifest.commandMode ?? null,
+    commandMode,
     runs,
     tests: tests.length,
     partialReasons,
