@@ -4,7 +4,7 @@
 // Sub-area 2: reads, projections, field disclosure, time bounds, instances and order.
 
 import { isDeepStrictEqual } from "node:util";
-import { established, needed, stop } from "../harness/case-stop.ts";
+import { established, needed, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import { SPARSE_LIST_PROBE_LIMIT } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -379,14 +379,108 @@ async function observeOwnerInstancePages(family: ResourcesFamily) {
   };
 }
 
+/** The grant, or the refusal the product answered to it. Anything that is not a stop is not a refusal. */
+async function grantOrRefusal(family: ResourcesFamily, streams: Parameters<typeof grantOf>[1]) {
+  try {
+    return { grant: await grantOf(family, streams) };
+  } catch (error) {
+    const refusal = stopOutcomeOf(error);
+    if (refusal) {
+      return { refusal };
+    }
+    throw error;
+  }
+}
+
+/**
+ * The records this case can decide when the server refuses a grant that names both instances. A grant for the first
+ * instance alone lets the handle, sync, tombstone and uncovered-instance legs decide while the second instance's rows
+ * sit in storage. The legs that need two handles in one client context (the same key told apart across instances, the
+ * selector required when the context covers more than one instance, the selector choosing between two instances) keep
+ * the refusal as their outcome, and no record passes on the other legs alone.
+ */
+async function instanceHandlesOverOneInstance(
+  family: ResourcesFamily,
+  refusal: Extract<AssertionOutcome, { outcome: "not-run" | "inconclusive" | "error" }>
+) {
+  const { instances, records, streams: names, titles } = family.fixture.cast;
+  const grant = await grantOf(family, [
+    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+  ]);
+  const { token } = grant;
+  const handle = servedHandle(grant, instances.first);
+  const handles = new Observation("Every record of a list over a grant that lists one instance", true);
+  const syncRows = new Observation("Every record of a sync session over the same grant", true);
+  const tombstone = new Observation("The tombstone of a record removed mid-session", true);
+  const selected = new Observation("A single-record read with instance_id", true);
+  const uncovered = new Observation("A single-record read with an instance the grant does not list", true);
+
+  const list = await handles.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });
+  handles.expectResponse(
+    list,
+    list.status === 200 && dataOf(list).length > 0 && dataOf(list).every((row) => row.instance_id === handle),
+    "Every record carried the handle its grant lists.",
+    "A listed record had a handle other than the one the grant lists.",
+    "A protocol decision for the list resource-server reply"
+  );
+  await observeSyncHandles(family, syncRows, tombstone, grant, ["first"]);
+  const first = await selected.get(family, `/streams/${names.primary}/records/${records.shared}`, {
+    token,
+    query: { instance_id: handle },
+  });
+  selected.expectResponse(
+    first,
+    first.status === 200 &&
+      object(object(first.json).data).title === titles.sharedFirst &&
+      object(first.json).instance_id === handle,
+    "A single read carried the handle of the instance it was read from.",
+    `A read of ${records.shared} in ${handle} returned HTTP ${first.status} or an unexpected decoded record.`,
+    "A protocol decision for the single-record reply"
+  );
+  const outside = await uncovered.get(family, `/streams/${names.primary}/records/${records.shared}`, {
+    token,
+    query: { instance_id: instances.absent },
+  });
+  uncovered.expectResponse(
+    outside,
+    matchesResourceError(outside, "not_found"),
+    "An instance the grant does not cover read as not found.",
+    "The uncovered instance did not produce the required not_found refusal.",
+    "A deciding reply for the uncovered fixture instance"
+  );
+  const ownerPages = await observeOwnerInstancePages(family);
+  return {
+    byRecord: {
+      "RS-23a": joinOutcomes([
+        handles.outcome(),
+        syncRows.outcome(),
+        tombstone.outcome(),
+        selected.outcome(),
+        ownerPages.handles,
+      ]),
+      // Telling one key apart across two instances, and the two selector duties, need two handles in one context.
+      "RS-23d": joinOutcomes([refusal, syncRows.outcome(), tombstone.outcome(), ownerPages.identity]),
+      "8.L2336a": refusal,
+      "8.L2336d": refusal,
+      "8.13-6": uncovered.outcome(),
+    },
+  };
+}
+
 const instanceHandles = defineCase(
   "instance-handles-on-records-and-reads",
   ["RS-23a", "RS-23d", "8.L2336a", "8.L2336d", "8.13-6"],
   async (family) => {
     const { instances, records, streams: names, titles } = family.fixture.cast;
-    const grant = await grantOf(family, [
+    // Core 1398 and 1184/1210 do not oblige an AS to accept a grant that lists two instances of one stream (fan-in).
+    // A refusal of that grant leaves only the legs that need two handles in one client context undecided.
+    const both = await grantOrRefusal(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first, instances.second] },
     ]);
+    if ("refusal" in both) {
+      return await instanceHandlesOverOneInstance(family, both.refusal);
+    }
+    const { grant } = both;
     const { token } = grant;
     // A client read carries the handles its grant serves (Core 1429, 2183), which a pairwise server names apart.
     const served = (instance: string) => servedHandle(grant, instance);
@@ -495,14 +589,15 @@ async function observeSyncHandles(
   family: ResourcesFamily,
   rows: Observation,
   tombstone: Observation,
-  grant: ResourceGrant
+  grant: ResourceGrant,
+  granted: readonly ("first" | "second")[] = ["first", "second"]
 ) {
   const { token } = grant;
   const { instances, records, streams: names } = family.fixture.cast;
   const write = family.controls?.write;
   const path = `/streams/${names.primary}/records`;
   // The session's rows and tombstone name the handles the grant serves, not the owner's spellings (Core 1429).
-  const listed = [servedHandle(grant, instances.first), servedHandle(grant, instances.second)];
+  const listed = granted.map((which) => servedHandle(grant, instances[which]));
   const first = await rows.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
   const resume = object(first.json).next_changes_since;
   rows.expectResponse(

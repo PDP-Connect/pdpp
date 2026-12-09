@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-import { established, needed } from "../harness/case-stop.ts";
+import { CaseStop, established, needed } from "../harness/case-stop.ts";
+import { ProductAnswer } from "../harness/product-answer.ts";
 import { reason } from "../report/verdict.ts";
 import {
   dataOf,
@@ -51,18 +52,51 @@ const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], as
       "The target supplies no blob with a known readable referencing record."
     )
   );
-  const grant = await grantOf(family, [
-    { name: stream.name, instanceIds: handles, fields: [...new Set([...stream.requiredFields, "id", "blob_ref"])] },
-  ]);
-  const { token } = grant;
   const seen = new Observation("Single-record and blob requests with and without an instance selector", true);
   const path = recordPath(stream.name, records.deletable);
   const blobPath = `/blobs/${encodeURIComponent(blob.id)}`;
-  // The owner selects the instance by the owner's handle, the client by its grant's handle (Core 2183).
+  // The owner scope covers both instances without a client grant, so the owner legs are decided first. Core 1398 and
+  // 1184/1210 do not oblige an AS to issue a client grant that lists two instances of one stream (fan-in): the client
+  // legs need that grant, and its refusal leaves them undecided unless an owner leg already failed.
   const query = { instance_id: instances.first };
+  const ownerDetail = await seen.get(family, path, { token: owner, query });
+  established(
+    decodedRecordReply(ownerDetail, records.deletable) && object(ownerDetail.json).instance_id === instances.first,
+    reason.fixture(
+      "readable-disposable-record-both-multi",
+      "The target supplies no readable disposable record under both multi-instance scopes."
+    )
+  );
+  const ownerMissing = await seen.get(family, path, { token: owner });
+  const deleteMissing = await seen.get(family, path, { token: owner, method: "DELETE" });
+  for (const [label, reply] of [
+    ["owner detail", ownerMissing],
+    ["owner delete", deleteMissing],
+  ] as const) {
+    seen.expectResponse(
+      reply,
+      matchesResourceError(reply, "invalid_request"),
+      `The ${label} without instance_id returned 400 invalid_request.`,
+      `The ${label} without instance_id did not return 400 invalid_request.`,
+      `the ${label} without instance_id`
+    );
+    seen.cite(`The explicit selector control for ${label} returned HTTP ${ownerDetail.status}.`);
+  }
+  let grant: Awaited<ReturnType<typeof grantOf>>;
+  try {
+    grant = await grantOf(family, [
+      { name: stream.name, instanceIds: handles, fields: [...new Set([...stream.requiredFields, "id", "blob_ref"])] },
+    ]);
+  } catch (error) {
+    if (seen.failed && (error instanceof CaseStop || error instanceof ProductAnswer)) {
+      return seen.outcome();
+    }
+    throw error;
+  }
+  const { token } = grant;
+  // The client selects the instance by its grant's handle (Core 2183).
   const clientQuery = { instance_id: servedHandle(grant, instances.first) };
   const clientDetail = await seen.get(family, path, { token, query: clientQuery });
-  const ownerDetail = await seen.get(family, path, { token: owner, query });
   const blobUrl = new URL(`${family.queryBase}${blobPath}`);
   const fetchBlob = (selected: boolean) =>
     seen.raw(family, blobUrl.href, {
@@ -72,14 +106,8 @@ const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], as
     });
   const blobControl = await fetchBlob(true);
   established(
-    (
-      [
-        [clientDetail, clientQuery.instance_id],
-        [ownerDetail, instances.first],
-      ] as const
-    ).every(
-      ([reply, handle]) => decodedRecordReply(reply, records.deletable) && object(reply.json).instance_id === handle
-    ),
+    decodedRecordReply(clientDetail, records.deletable) &&
+      object(clientDetail.json).instance_id === clientQuery.instance_id,
     reason.fixture(
       "readable-disposable-record-both-multi",
       "The target supplies no readable disposable record under both multi-instance scopes."
@@ -92,23 +120,15 @@ const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], as
   );
 
   const clientMissing = await seen.get(family, path, { token });
-  const ownerMissing = await seen.get(family, path, { token: owner });
   const blobMissing = await fetchBlob(false);
-  const deleteMissing = await seen.get(family, path, { token: owner, method: "DELETE" });
-  for (const [label, reply, control] of [
-    ["client detail", clientMissing, clientDetail],
-    ["owner detail", ownerMissing, ownerDetail],
-    ["owner delete", deleteMissing, ownerDetail],
-  ] as const) {
-    seen.expectResponse(
-      reply,
-      matchesResourceError(reply, "invalid_request"),
-      `The ${label} without instance_id returned 400 invalid_request.`,
-      `The ${label} without instance_id did not return 400 invalid_request.`,
-      `the ${label} without instance_id`
-    );
-    seen.cite(`The explicit selector control for ${label} returned HTTP ${control.status}.`);
-  }
+  seen.expectResponse(
+    clientMissing,
+    matchesResourceError(clientMissing, "invalid_request"),
+    "The client detail without instance_id returned 400 invalid_request.",
+    "The client detail without instance_id did not return 400 invalid_request.",
+    "the client detail without instance_id"
+  );
+  seen.cite(`The explicit selector control for client detail returned HTTP ${clientDetail.status}.`);
   expectBlobRefusal(
     seen,
     blobMissing,
