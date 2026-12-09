@@ -1244,8 +1244,8 @@ export const AUTHORIZATION_GRANT_CASES = [
       "access mode": grant.access_mode === "continuous",
       "processing permissions":
         permission === undefined
-          ? grant.processing_permissions === undefined ||
-            (Array.isArray(grant.processing_permissions) && grant.processing_permissions.length === 0)
+          ? // Core 1385: the issued member is present only when nonempty, so an explicit empty list is a violation.
+            grant.processing_permissions === undefined
           : isDeepStrictEqual(grant.processing_permissions, [permission]),
       "grant expiry": expiry.grant !== "fail",
     };

@@ -69,8 +69,7 @@ test("lifecycle answer shape and request order are decided without a controlled 
 test("a wrong token kind in the second exchange fails binding even without companion evidence", async () => {
   const fixture = await startClientFixture(undefined, confidential, undefined, undefined, { clock: () => CLOCK });
   try {
-    // The stand-in refuses two data-access details, which meets the duty whether or not a companion binding exists.
-    assert.equal(legacyOutcomeName((await run(BINDING, fixture.tokenLifecycle))["AS-9"]), "pass");
+    assert.equal(legacyOutcomeName((await run(BINDING, fixture.tokenLifecycle))["AS-9"]), "not-verified");
     let received = 0;
     const altered: TokenLifecycleFamily = {
       ...fixture.tokenLifecycle,

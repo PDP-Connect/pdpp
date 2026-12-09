@@ -1054,10 +1054,11 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   defineAuthorizationCase(["5.10-4", "5.10-4-mn"], "declaration-equivocation", async (family) => {
     const registry = requiredObservation(
       family.declarations,
-      reason.control("declarations", "Declaration admission")
+      reason.control("declarations", "Accepted declaration revision readback")
     );
-    // Core 928 and 940 require retention and refusal of equivocation, not a route that serves the snapshot back, so
-    // retention is judged by admission: changed content is refused and the original is still admitted afterwards.
+    // Re-admission cannot tell a retained original from one accepted anew after being discarded (Core 940), so
+    // retention is judged only from an independent readback of the accepted revision.
+    const read = readBack(registry);
     const equivocated = { ...declaration, display: { name: "Changed at the same key" } };
     // 'r1' sorts before the retained 'r9', so admitting it tests whether declaration_version is read as an order.
     const opaque = { ...equivocated, declaration_version: "r1" };
@@ -1065,9 +1066,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       (await registry.admit(declaration)) === "accepted" &&
       (await registry.admit(structuredClone(declaration))) === "accepted" &&
       (await registry.admit(equivocated)) === "rejected" &&
-      (await registry.admit(structuredClone(declaration))) === "accepted";
+      isDeepStrictEqual(await read(source.id, declaration.declaration_version), declaration);
     const unordered =
-      (await registry.admit(opaque)) === "accepted" && (await registry.admit(structuredClone(opaque))) === "accepted";
+      (await registry.admit(opaque)) === "accepted" &&
+      isDeepStrictEqual(await read(source.id, opaque.declaration_version), opaque);
     return {
       byRecord: {
         "5.10-4": observed(

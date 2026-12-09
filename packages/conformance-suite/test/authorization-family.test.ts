@@ -1046,3 +1046,51 @@ test("AS-13c uses the issued credential on the companion resource boundary", asy
     assert.ok(missing.missingInput.includes("companion Resource Server"));
   }
 });
+
+test("7.3-4 fails an issued grant carrying an explicitly empty processing_permissions when none was approved", async () => {
+  // Core 1385: the issued member is present only when nonempty; an empty list is allowed only on the request (Core 1093).
+  const stand = createAuthorizationStandIn();
+  const addEmpty = (value: unknown): unknown => {
+    if (Array.isArray(value)) {
+      return value.map(addEmpty);
+    }
+    if (!value || typeof value !== "object") {
+      return value;
+    }
+    const grantShaped = "access_mode" in value && "streams" in value;
+    const members = { ...(value as Record<string, unknown>), ...(grantShaped ? { processing_permissions: [] } : {}) };
+    return Object.fromEntries(Object.entries(members).map(([key, inner]) => [key, addEmpty(inner)]));
+  };
+  const authorization = {
+    ...stand,
+    request: async (request: Request) => {
+      const response = await stand.request(request);
+      if (!(response.headers.get("content-type") ?? "").includes("json")) {
+        return response;
+      }
+      return Response.json(addEmpty(await response.clone().json()), { status: response.status });
+    },
+  };
+  const results = (
+    await runLegacyFamilyAssertions(caseNamed("7.3-4/authorization-family-issued-result-carries-every-listed-term"), {
+      families: { authorization },
+    })
+  );
+  assert.equal(results[0]?.outcome, "fail", JSON.stringify(results));
+});
+
+test("5.10-4 is not credited from re-admission alone when the registry cannot read a revision back", async () => {
+  const stand = createAuthorizationStandIn();
+  const { declarations } = stand;
+  assert.ok(declarations);
+  const { read: _read, ...withoutRead } = declarations;
+  const results = (
+    await runLegacyFamilyAssertions(caseNamed("5.10-4/authorization-family-declaration-equivocation"), {
+      families: { authorization: { ...stand, declarations: withoutRead } },
+    })
+  );
+  assert.ok(results.length > 0);
+  for (const result of results) {
+    assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+  }
+});

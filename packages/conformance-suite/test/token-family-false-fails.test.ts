@@ -59,7 +59,7 @@ test("a malformed same-grant detail does not become a token binding failure", as
     "AS-9",
     introspection((raw) => ({ ...raw, authorization_details: [{ type: core, grant: {} }] }))
   );
-  assert.notEqual(result["AS-9"]?.outcome, "fail");
+  assert.equal(legacyOutcomeName(result["AS-9"]?.outcome), "not-verified");
 });
 
 test("a positively wrong grant binding still fails AS-9", async () => {
