@@ -1,0 +1,170 @@
+[
+ {
+  "test": "legacy:CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant",
+  "source": [
+   "src/tests/held-data-family-client.ts:116",
+   "src/tests/client-discovery.ts:845",
+   "src/harness/families/held-data.ts:135"
+  ],
+  "coreLines": [
+   2054,
+   2647
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.5-10",
+   "CL-28"
+  ],
+  "section9Item": "Retains the authenticated AS issuer with every grant and does not infer it from `grant_id`, `source.id`, or an untrusted credential, as Section 8 requires."
+ },
+ {
+  "test": "family:CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant",
+  "source": [
+   "src/tests/held-data-family-client.ts:117",
+   "src/tests/client-discovery.ts:853",
+   "src/harness/families/held-data.ts:136"
+  ],
+  "coreLines": [
+   2054,
+   2647
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.5-10",
+   "8.L2054d",
+   "CL-28"
+  ],
+  "section9Item": "Retains the authenticated AS issuer with every grant and does not infer it from `grant_id`, `source.id`, or an untrusted credential, as Section 8 requires."
+ },
+ {
+  "test": "legacy:CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant",
+  "source": [
+   "src/tests/held-data-family-client.ts:117",
+   "src/tests/client-discovery.ts:853",
+   "src/harness/families/held-data.ts:136"
+  ],
+  "coreLines": [
+   2054,
+   2647
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.5-10",
+   "CL-28"
+  ],
+  "section9Item": "Retains the authenticated AS issuer with every grant and does not infer it from `grant_id`, `source.id`, or an untrusted credential, as Section 8 requires."
+ },
+ {
+  "test": "family:CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant",
+  "source": [
+   "src/tests/held-data-family-client.ts:118",
+   "src/tests/client-discovery.ts:861",
+   "src/harness/standins/held-data-stand-in.ts:134"
+  ],
+  "coreLines": [
+   2054,
+   2647
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.5-10",
+   "8.L2054d",
+   "CL-28"
+  ],
+  "section9Item": "Retains the authenticated AS issuer with every grant and does not infer it from `grant_id`, `source.id`, or an untrusted credential, as Section 8 requires."
+ },
+ {
+  "test": "legacy:CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant",
+  "source": [
+   "src/tests/held-data-family-client.ts:118",
+   "src/tests/client-discovery.ts:861",
+   "src/harness/standins/held-data-stand-in.ts:134"
+  ],
+  "coreLines": [
+   2054,
+   2647
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.5-10",
+   "CL-28"
+  ],
+  "section9Item": "Retains the authenticated AS issuer with every grant and does not infer it from `grant_id`, `source.id`, or an untrusted credential, as Section 8 requires."
+ },
+ {
+  "test": "family:CL-32/pins-http-version-on-record-read",
+  "source": [
+   "src/tests/held-data-family-client.ts:119",
+   "src/tests/client.ts:593",
+   "src/harness/families/held-data.ts:147"
+  ],
+  "coreLines": [
+   2651
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "CL-32a"
+  ]
+ },
+ {
+  "test": "legacy:CL-32/pins-http-version-on-record-read",
+  "source": [
+   "src/tests/held-data-family-client.ts:119",
+   "src/tests/client.ts:593",
+   "src/harness/families/held-data.ts:147"
+  ],
+  "coreLines": [
+   2442,
+   2444
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.7-1",
+   "8.17-3",
+   "8.17-6",
+   "CL-32"
+  ],
+  "section9Item": "Pins a supported HTTP contract with `PDPP-Version` on each Core RS operation, including retries and pagination, and verifies the selected version before using a successful response. Does not infer a contract from a URL path, grant schema, document release, or profile version, and does not silently f"
+ },
+ {
+  "test": "family:CL-32/rejects-unconfirmed-http-version-on-record-read",
+  "source": [
+   "src/tests/held-data-family-client.ts:121",
+   "src/tests/client.ts:627",
+   "src/tests/case-judgements.ts:240"
+  ],
+  "coreLines": [
+   2488,
+   2651
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.17-15",
+   "CL-32a"
+  ]
+ }
+]

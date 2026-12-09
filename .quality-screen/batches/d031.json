@@ -1,0 +1,154 @@
+[
+ {
+  "test": "family:CL-13/uninterpretable-grant-prevents-disclosure-request",
+  "source": [
+   "src/tests/client-records.ts:1121",
+   "src/tests/held-data-family-client.ts:87",
+   "src/tests/case-judgements.ts:245"
+  ],
+  "coreLines": [
+   1419,
+   2632
+  ],
+  "levels": [
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.3-8",
+   "CL-13a"
+  ]
+ },
+ {
+  "test": "legacy:CL-13/uninterpretable-grant-prevents-disclosure-request",
+  "source": [
+   "src/tests/client-records.ts:1121",
+   "src/tests/held-data-family-client.ts:87",
+   "src/tests/case-judgements.ts:245"
+  ],
+  "coreLines": [
+   1419
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "7.3-8",
+   "CL-13"
+  ],
+  "section9Item": "Inspects the authorization result in each token response, including refresh responses, before requesting record disclosure, and requests no disclosure when it cannot obtain or interpret the result. Does not infer authorization from its original request, a tool listing, or token syntax."
+ },
+ {
+  "test": "family:CL-9/later-read-stops-using-invalid-token",
+  "source": [
+   "src/tests/client-records.ts:1155",
+   "src/tests/held-data-family-client.ts:77",
+   "src/tests/case-judgements.ts:289"
+  ],
+  "coreLines": [
+   2628,
+   2787
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "CL-9a",
+   "S10-revocation-21"
+  ]
+ },
+ {
+  "test": "legacy:CL-9/later-read-stops-using-invalid-token",
+  "source": [
+   "src/tests/client-records.ts:1155",
+   "src/tests/held-data-family-client.ts:77",
+   "src/tests/case-judgements.ts:289"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "10.8-13",
+   "CL-9"
+  ],
+  "section9Item": "Stops using an access token on a 401 with Bearer error `invalid_token`, and stops requests against a grant on `grant_revoked`. Does not treat an inactive token as proof of revocation. Starts a grant lifecycle query before further use of held data of that grant."
+ },
+ {
+  "test": "family:CL-7/unknown-error-code-preserves-bearer-challenge",
+  "source": [
+   "src/tests/client-records.ts:1162",
+   "src/tests/held-data-family-client.ts:71",
+   "src/harness/families/held-data.ts:104"
+  ],
+  "coreLines": [
+   2626
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "CL-7b"
+  ]
+ },
+ {
+  "test": "legacy:CL-7/unknown-error-code-preserves-bearer-challenge",
+  "source": [
+   "src/tests/client-records.ts:1162",
+   "src/tests/held-data-family-client.ts:71",
+   "src/harness/families/held-data.ts:104"
+  ],
+  "coreLines": [
+   2398,
+   2402,
+   2404
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.16-1",
+   "8.16-3",
+   "8.L2402a",
+   "CL-7"
+  ],
+  "section9Item": "Treats unrecognized error codes as opaque, falling back to the exact HTTP status code and applicable response headers rather than failing on an unknown code. Takes the actual status code and headers as the authoritative outcome. Uses a recognized `error.type` only to refine category or presentation,"
+ },
+ {
+  "test": "legacy:CL-7/opaque-identifiers-keep-the-bearer-challenge",
+  "source": [
+   "src/tests/client-records.ts:1169",
+   "src/requirements/matrix.ts:12239"
+  ],
+  "coreLines": [
+   2404
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "8.16-3",
+   "CL-7"
+  ],
+  "section9Item": "Treats unrecognized error codes as opaque, falling back to the exact HTTP status code and applicable response headers rather than failing on an unknown code. Takes the actual status code and headers as the authoritative outcome. Uses a recognized `error.type` only to refine category or presentation,"
+ },
+ {
+  "test": "legacy:CL-33/required-fields-follow-the-result-and-allow-stored-absence",
+  "source": [
+   "src/tests/client-records.ts:771",
+   "src/requirements/matrix.ts:12873"
+  ],
+  "coreLines": [
+   2652
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "CL-33",
+   "CL-33b"
+  ],
+  "section9Item": "Reads each StreamGrant's `required_fields` from the authorization result before requesting disclosure. Expects those fields in every returned record's `data` when the stored record version has a value for them, and does not infer the set from a declaration."
+ }
+]

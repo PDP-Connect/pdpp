@@ -1,0 +1,136 @@
+[
+ {
+  "test": "family:AS-37b/processing-issuance-refused-after-expiry",
+  "source": [],
+  "coreLines": [
+   2553
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-37b"
+  ]
+ },
+ {
+  "test": "family:AS-37b/processing-issuance-refused-after-revocation",
+  "source": [],
+  "coreLines": [
+   2553
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-37b"
+  ]
+ },
+ {
+  "test": "legacy:8.12-26/recorded-owner-view-sync-restart",
+  "source": [
+   "src/requirements/matrix.ts:11657"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.12-26"
+  ]
+ },
+ {
+  "test": "legacy:CL-21/observed-client-revocation-reports-the-time-of-the-choice",
+  "source": [
+   "src/requirements/matrix.ts:13867"
+  ],
+  "coreLines": [
+   1582
+  ],
+  "levels": [
+   "should"
+  ],
+  "clauses": [
+   "7.L1582-1",
+   "CL-21"
+  ],
+  "section9Item": "While it runs and it or a party acting for it holds held data of a grant, attempts a lifecycle query at least once per reconciliation interval, starting one interval after first acquisition. Retries failed or unanswered attempts as Positive assessment and reconciliation requires, including its `Retr"
+ },
+ {
+  "test": "legacy:CL-21/observed-client-resends-report-refused-for-expired-credential",
+  "source": [
+   "src/requirements/matrix.ts:13935"
+  ],
+  "coreLines": [
+   1808
+  ],
+  "levels": [
+   "should"
+  ],
+  "clauses": [
+   "7.L1808-2",
+   "CL-21"
+  ],
+  "section9Item": "While it runs and it or a party acting for it holds held data of a grant, attempts a lifecycle query at least once per reconciliation interval, starting one interval after first acquisition. Retries failed or unanswered attempts as Positive assessment and reconciliation requires, including its `Retr"
+ },
+ {
+  "test": "legacy:CL-18/training-request-description",
+  "source": [
+   "src/requirements/matrix.ts:2970",
+   "src/requirements/matrix.ts:3559"
+  ],
+  "coreLines": [
+   1091,
+   1172,
+   2637
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.10-1",
+   "6.6-4",
+   "CL-18"
+  ],
+  "section9Item": "Requests a processing permission only when the AS advertises it in `pdpp_processing_permissions_supported`, in a detail separate from any ordinary access, and with a `purpose_description` where Section 6 requires one."
+ },
+ {
+  "test": "legacy:CL-18/processing-request",
+  "source": [
+   "src/requirements/matrix.ts:3352"
+  ],
+  "coreLines": [
+   1154,
+   2637
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.8-19",
+   "CL-18"
+  ],
+  "section9Item": "Requests a processing permission only when the AS advertises it in `pdpp_processing_permissions_supported`, in a detail separate from any ordinary access, and with a `purpose_description` where Section 6 requires one."
+ },
+ {
+  "test": "legacy:CL-17/training-contributing-inputs",
+  "source": [
+   "src/requirements/matrix.ts:3450",
+   "src/requirements/matrix.ts:3476",
+   "src/requirements/matrix.ts:3496"
+  ],
+  "coreLines": [
+   1164
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "6.9-1",
+   "6.9-3",
+   "6.9-4",
+   "CL-17"
+  ],
+  "section9Item": "Trains on PDPP inputs only when every contributing PDPP input has covering training permission and valid processing authority, as AI training defines, regardless of purpose code or acquisition grant. Applies this rule to derivatives and imposes it on every recipient or subprocessor receiving PDPP in"
+ }
+]

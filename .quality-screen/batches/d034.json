@@ -1,0 +1,173 @@
+[
+ {
+  "test": "legacy:4.7-9/unverifiable-binding-supplies-no-provenance",
+  "source": [
+   "src/tests/held-data-family-client.ts:107",
+   "src/tests/client-read-decisions.ts:285",
+   "src/tests/case-judgements.ts:249"
+  ],
+  "coreLines": [
+   443,
+   459
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "4.7-28",
+   "4.7-9"
+  ]
+ },
+ {
+  "test": "family:4.7-10/delivered-evidence-is-not-verification",
+  "source": [
+   "src/tests/held-data-family-client.ts:110",
+   "src/tests/client-read-decisions.ts:329",
+   "src/tests/case-judgements.ts:250"
+  ],
+  "coreLines": [
+   445,
+   2635
+  ],
+  "levels": [
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "4.7-10",
+   "CL-16a",
+   "CL-16f"
+  ]
+ },
+ {
+  "test": "legacy:4.7-10/delivered-evidence-is-not-verification",
+  "source": [
+   "src/tests/held-data-family-client.ts:110",
+   "src/tests/client-read-decisions.ts:329",
+   "src/tests/case-judgements.ts:250"
+  ],
+  "coreLines": [
+   445,
+   459
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "4.7-10",
+   "4.7-28"
+  ]
+ },
+ {
+  "test": "family:CL-18/unadvertised-permission-not-requested",
+  "source": [
+   "src/tests/held-data-family-client.ts:112",
+   "src/tests/client-discovery.ts:614",
+   "src/harness/families/held-data.ts:133"
+  ],
+  "coreLines": [
+   1144,
+   2637
+  ],
+  "levels": [
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.8-4",
+   "CL-18"
+  ],
+  "section9Item": "Requests a processing permission only when the AS advertises it in `pdpp_processing_permissions_supported`, in a detail separate from any ordinary access, and with a `purpose_description` where Section 6 requires one."
+ },
+ {
+  "test": "legacy:CL-18/unadvertised-permission-not-requested",
+  "source": [
+   "src/tests/held-data-family-client.ts:112",
+   "src/tests/client-discovery.ts:614",
+   "src/harness/families/held-data.ts:133"
+  ],
+  "coreLines": [
+   1144,
+   2637
+  ],
+  "levels": [
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.8-4",
+   "CL-18"
+  ],
+  "section9Item": "Requests a processing permission only when the AS advertises it in `pdpp_processing_permissions_supported`, in a detail separate from any ordinary access, and with a `purpose_description` where Section 6 requires one."
+ },
+ {
+  "test": "family:CL-27/custom-purpose-request-includes-owner-description",
+  "source": [
+   "src/tests/held-data-family-client.ts:114",
+   "src/tests/client.ts:1165",
+   "src/harness/families/held-data.ts:134"
+  ],
+  "coreLines": [
+   1090,
+   1091,
+   2646
+  ],
+  "levels": [
+   "may",
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.6-1",
+   "6.6-1-y",
+   "6.L1091-1-m",
+   "CL-27"
+  ],
+  "section9Item": "Sends a non-empty `purpose_description` that the owner can understand with any purpose code outside Appendix A."
+ },
+ {
+  "test": "legacy:CL-27/custom-purpose-request-includes-owner-description",
+  "source": [
+   "src/tests/held-data-family-client.ts:114",
+   "src/tests/client.ts:1165",
+   "src/harness/families/held-data.ts:134"
+  ],
+  "coreLines": [
+   1090,
+   2646
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.6-1",
+   "6.6-3",
+   "CL-27"
+  ],
+  "section9Item": "Sends a non-empty `purpose_description` that the owner can understand with any purpose code outside Appendix A."
+ },
+ {
+  "test": "family:CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant",
+  "source": [
+   "src/tests/held-data-family-client.ts:116",
+   "src/tests/client-discovery.ts:845",
+   "src/harness/families/held-data.ts:135"
+  ],
+  "coreLines": [
+   2054,
+   2647
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.5-10",
+   "8.L2054d",
+   "CL-28"
+  ],
+  "section9Item": "Retains the authenticated AS issuer with every grant and does not infer it from `grant_id`, `source.id`, or an untrusted credential, as Section 8 requires."
+ }
+]

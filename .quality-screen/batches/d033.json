@@ -1,0 +1,150 @@
+[
+ {
+  "test": "family:4.11-3/accepts-redacted-reference-in-place",
+  "source": [
+   "src/tests/client-records.ts:985",
+   "src/tests/held-data-family-client.ts:138",
+   "src/tests/case-judgements.ts:231"
+  ],
+  "coreLines": [
+   599
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "4.11-3a",
+   "4.11-3b"
+  ]
+ },
+ {
+  "test": "legacy:4.11-3/accepts-redacted-reference-in-place",
+  "source": [
+   "src/tests/client-records.ts:985",
+   "src/tests/held-data-family-client.ts:138",
+   "src/tests/case-judgements.ts:231"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "4.11-3"
+  ]
+ },
+ {
+  "test": "legacy:CL-3/continuation-keeps-the-context-of-its-cursor",
+  "source": [
+   "src/tests/client.ts:298",
+   "src/requirements/matrix.ts:12724"
+  ],
+  "coreLines": [
+   2247
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.L2247c",
+   "CL-3"
+  ],
+  "section9Item": "Treats `cursor` and `changes_since` tokens as opaque and from distinct token spaces. MUST NOT use a `next_cursor` value as a `changes_since` parameter."
+ },
+ {
+  "test": "legacy:CL-3/new-context-restarts-without-a-cursor",
+  "source": [
+   "src/tests/client.ts:341",
+   "src/requirements/matrix.ts:12735"
+  ],
+  "coreLines": [
+   2247
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.L2247d",
+   "CL-3"
+  ],
+  "section9Item": "Treats `cursor` and `changes_since` tokens as opaque and from distinct token spaces. MUST NOT use a `next_cursor` value as a `changes_since` parameter."
+ },
+ {
+  "test": "legacy:CL-32/sends-one-version-field-line-and-none-in-a-trailer",
+  "source": [
+   "src/tests/client.ts:747",
+   "src/requirements/matrix.ts:12394",
+   "src/requirements/matrix.ts:12713"
+  ],
+  "coreLines": [
+   2442
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "8.17-3",
+   "8.L2442b",
+   "CL-32"
+  ],
+  "section9Item": "Pins a supported HTTP contract with `PDPP-Version` on each Core RS operation, including retries and pagination, and verifies the selected version before using a successful response. Does not infer a contract from a URL path, grant schema, document release, or profile version, and does not silently f"
+ },
+ {
+  "test": "family:CL-15/ignores-list-and-record-response-extensions",
+  "source": [
+   "src/tests/held-data-family-client.ts:101",
+   "src/tests/client.ts:556",
+   "src/tests/case-judgements.ts:239"
+  ],
+  "coreLines": [
+   2060,
+   2634
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.6-1",
+   "CL-15a",
+   "CL-15b"
+  ]
+ },
+ {
+  "test": "legacy:CL-15/ignores-list-and-record-response-extensions",
+  "source": [
+   "src/tests/held-data-family-client.ts:101",
+   "src/tests/client.ts:556",
+   "src/tests/case-judgements.ts:239"
+  ],
+  "coreLines": [
+   2060
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.6-1",
+   "CL-15"
+  ],
+  "section9Item": "Ignores any member that it does not recognize in a Core-defined JSON object that a Section 8 endpoint returns. Does not fail to parse because of that member, as Response forward compatibility requires. This rule does not reach inside profile-defined objects such as an evidence item's `proof`; their "
+ },
+ {
+  "test": "family:4.7-9/unverifiable-binding-supplies-no-provenance",
+  "source": [
+   "src/tests/held-data-family-client.ts:107",
+   "src/tests/client-read-decisions.ts:285",
+   "src/tests/case-judgements.ts:249"
+  ],
+  "coreLines": [
+   443,
+   2635
+  ],
+  "levels": [
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "4.7-9",
+   "CL-16d"
+  ]
+ }
+]

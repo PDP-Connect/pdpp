@@ -1,0 +1,160 @@
+[
+ {
+  "test": "legacy:CL-19/processing-ending",
+  "source": [
+   "src/requirements/matrix.ts:6943",
+   "src/requirements/matrix.ts:7912"
+  ],
+  "coreLines": [
+   1543,
+   1650
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "7.13-2",
+   "7.18-21",
+   "CL-19"
+  ],
+  "section9Item": "After a grant ends, uses its held data only within the grant's surviving-use terms, including only the limited continuation of already-issued processing authority permitted by the defining profile. Otherwise keeps, but does not use, data held only under a grant that carries a processing permission."
+ },
+ {
+  "test": "legacy:CL-26/processing-continuation-after-effective-erasure",
+  "source": [
+   "src/requirements/matrix.ts:7912"
+  ],
+  "coreLines": [
+   1650
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.18-21",
+   "CL-26"
+  ],
+  "section9Item": "Keeps the records that Erasure requires. Exercises already-issued processing authority after effective erasure only within that section's limited continuation and the defining profile's stop requirements."
+ },
+ {
+  "test": "legacy:CL-29/registered-recipient-disclosure",
+  "source": [
+   "src/requirements/matrix.ts:8274",
+   "src/requirements/matrix.ts:8288",
+   "src/requirements/matrix.ts:8313"
+  ],
+  "coreLines": [
+   1668,
+   1672,
+   2648
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.20-1",
+   "7.20-2",
+   "7.20-3",
+   "CL-29"
+  ],
+  "section9Item": "Discloses PDPP data to an independent recipient only under an expressly covering registered processing permission and valid authority under its defining profile, except for the required-by-law case in Section 7."
+ },
+ {
+  "test": "legacy:CL-31/training-output-disclosure",
+  "source": [
+   "src/requirements/matrix.ts:8333"
+  ],
+  "coreLines": [
+   1672
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "7.20-4",
+   "CL-31"
+  ],
+  "section9Item": "Does not infer independent-recipient disclosure authority from purpose, an owner action instruction, a claim, a positive assessment, an erasure exception, or read-token activity. Records any required-by-law disclosure as Section 7 requires."
+ },
+ {
+  "test": "legacy:CL-21/observed-client-names-grants-as-lifecycle-requires",
+  "source": [
+   "src/requirements/matrix.ts:8457",
+   "src/requirements/matrix.ts:8473"
+  ],
+  "coreLines": [
+   1698,
+   1709
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.21-3",
+   "7.21-4",
+   "CL-21"
+  ],
+  "section9Item": "While it runs and it or a party acting for it holds held data of a grant, attempts a lifecycle query at least once per reconciliation interval, starting one interval after first acquisition. Retries failed or unanswered attempts as Positive assessment and reconciliation requires, including its `Retr"
+ },
+ {
+  "test": "legacy:CL-21/observed-client-authentication-and-assertions",
+  "source": [
+   "src/requirements/matrix.ts:8533",
+   "src/requirements/matrix.ts:8608"
+  ],
+  "coreLines": [
+   1713
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.21-7",
+   "7.21-9",
+   "CL-21"
+  ],
+  "section9Item": "While it runs and it or a party acting for it holds held data of a grant, attempts a lifecycle query at least once per reconciliation interval, starting one interval after first acquisition. Retries failed or unanswered attempts as Positive assessment and reconciliation requires, including its `Retr"
+ },
+ {
+  "test": "legacy:CL-21/observed-client-dpop-proof-claims",
+  "source": [
+   "src/requirements/matrix.ts:8552",
+   "src/requirements/matrix.ts:8663",
+   "src/requirements/matrix.ts:8679"
+  ],
+  "coreLines": [
+   1713,
+   1715
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.21-12",
+   "7.21-13",
+   "7.21-8",
+   "CL-21"
+  ],
+  "section9Item": "While it runs and it or a party acting for it holds held data of a grant, attempts a lifecycle query at least once per reconciliation interval, starting one interval after first acquisition. Retries failed or unanswered attempts as Positive assessment and reconciliation requires, including its `Retr"
+ },
+ {
+  "test": "legacy:CL-21/observed-client-revocation-conveys-the-owner-choice",
+  "source": [
+   "src/requirements/matrix.ts:8575"
+  ],
+  "coreLines": [
+   1569
+  ],
+  "levels": [
+   "should"
+  ],
+  "clauses": [
+   "7-1569-2",
+   "CL-21"
+  ],
+  "section9Item": "While it runs and it or a party acting for it holds held data of a grant, attempts a lifecycle query at least once per reconciliation interval, starting one interval after first acquisition. Retries failed or unanswered attempts as Positive assessment and reconciliation requires, including its `Retr"
+ }
+]

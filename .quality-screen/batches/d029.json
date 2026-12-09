@@ -1,0 +1,152 @@
+[
+ {
+  "test": "family:CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant",
+  "source": [
+   "src/tests/client-authorization-results.ts:376",
+   "src/tests/held-data-family-client.ts:92",
+   "src/harness/families/held-data.ts:124"
+  ],
+  "coreLines": [
+   2632
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "CL-13a"
+  ]
+ },
+ {
+  "test": "legacy:CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant",
+  "source": [
+   "src/tests/client-authorization-results.ts:376",
+   "src/tests/held-data-family-client.ts:92",
+   "src/harness/families/held-data.ts:124"
+  ],
+  "coreLines": [
+   1419
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "7.3-6",
+   "7.3-8",
+   "CL-13"
+  ],
+  "section9Item": "Inspects the authorization result in each token response, including refresh responses, before requesting record disclosure, and requests no disclosure when it cannot obtain or interpret the result. Does not infer authorization from its original request, a tool listing, or token syntax."
+ },
+ {
+  "test": "legacy:CL-32/pins-http-version-on-a-retry-after-a-failure",
+  "source": [
+   "src/tests/client-core-operations.ts:149",
+   "src/requirements/matrix.ts:12396",
+   "src/requirements/matrix.ts:12453"
+  ],
+  "coreLines": [
+   2442,
+   2444
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.17-3",
+   "8.17-6",
+   "CL-32"
+  ],
+  "section9Item": "Pins a supported HTTP contract with `PDPP-Version` on each Core RS operation, including retries and pagination, and verifies the selected version before using a successful response. Does not infer a contract from a URL path, grant schema, document release, or profile version, and does not silently f"
+ },
+ {
+  "test": "legacy:CL-32/pins-http-version-on-every-core-read-operation",
+  "source": [
+   "src/tests/client-core-operations.ts:90",
+   "src/requirements/matrix.ts:12395",
+   "src/requirements/matrix.ts:12452"
+  ],
+  "coreLines": [
+   2442,
+   2444
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.17-3",
+   "8.17-6",
+   "CL-32"
+  ],
+  "section9Item": "Pins a supported HTTP contract with `PDPP-Version` on each Core RS operation, including retries and pagination, and verifies the selected version before using a successful response. Does not infer a contract from a URL path, grant schema, document release, or profile version, and does not silently f"
+ },
+ {
+  "test": "family:CL-25/disconnect-offer-states-and-offers-unselected-choices",
+  "source": [
+   "src/tests/client-disconnect.ts:149",
+   "src/tests/client-disconnect.ts:153",
+   "src/harness/families/held-data.ts:86"
+  ],
+  "coreLines": [
+   2644
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "CL-25a"
+  ]
+ },
+ {
+  "test": "family:CL-25/disconnect-states-held-data-consequences",
+  "source": [
+   "src/tests/client-disconnect.ts:43",
+   "src/harness/families/held-data.ts:85",
+   "src/requirements/matrix.ts:7354"
+  ],
+  "coreLines": [
+   1582
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.16-1"
+  ]
+ },
+ {
+  "test": "legacy:CL-25/disconnect-states-held-data-consequences",
+  "source": [
+   "src/tests/client-disconnect.ts:43",
+   "src/harness/families/held-data.ts:85",
+   "src/requirements/matrix.ts:7354"
+  ],
+  "coreLines": [
+   1582
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.16-1",
+   "CL-25"
+  ],
+  "section9Item": "If it offers its own disconnect, states what happens to held data and offers `keep` and `delete` with neither preselected. Treats `delete` as an erasure instruction effective at once."
+ },
+ {
+  "test": "family:CL-25/disconnect-offers-unselected-choices",
+  "source": [
+   "src/tests/client-disconnect.ts:57",
+   "src/harness/families/held-data.ts:90",
+   "src/requirements/matrix.ts:7365"
+  ],
+  "coreLines": [
+   1582
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.16-2"
+  ]
+ }
+]

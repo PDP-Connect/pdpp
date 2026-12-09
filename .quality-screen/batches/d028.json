@@ -1,0 +1,141 @@
+[
+ {
+  "test": "legacy:CL-21/observed-client-assertion-audience",
+  "source": [
+   "src/requirements/matrix.ts:8586"
+  ],
+  "coreLines": [
+   1715
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7-1715-0",
+   "CL-21"
+  ],
+  "section9Item": "While it runs and it or a party acting for it holds held data of a grant, attempts a lifecycle query at least once per reconciliation interval, starting one interval after first acquisition. Retries failed or unanswered attempts as Positive assessment and reconciliation requires, including its `Retr"
+ },
+ {
+  "test": "legacy:CL-21/observed-client-assertion-jti",
+  "source": [
+   "src/requirements/matrix.ts:8597"
+  ],
+  "coreLines": [
+   1715
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7-1715-0b",
+   "CL-21"
+  ],
+  "section9Item": "While it runs and it or a party acting for it holds held data of a grant, attempts a lifecycle query at least once per reconciliation interval, starting one interval after first acquisition. Retries failed or unanswered attempts as Positive assessment and reconciliation requires, including its `Retr"
+ },
+ {
+  "test": "legacy:CL-21/observed-client-recovers-lifecycle-access",
+  "source": [
+   "src/requirements/matrix.ts:8744"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "7.21-17",
+   "CL-21"
+  ],
+  "section9Item": "While it runs and it or a party acting for it holds held data of a grant, attempts a lifecycle query at least once per reconciliation interval, starting one interval after first acquisition. Retries failed or unanswered attempts as Positive assessment and reconciliation requires, including its `Retr"
+ },
+ {
+  "test": "family:8.L2197a/sync-session-repeats-its-freshness-snapshot",
+  "source": [
+   "src/tests/case-judgements.ts:459"
+  ],
+  "coreLines": [
+   2197
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2197a",
+   "8.L2197b"
+  ]
+ },
+ {
+  "test": "family:CL-13/refresh-disclosure-requires-an-interpretable-result",
+  "source": [
+   "src/tests/client-authorization-results.ts:334",
+   "src/tests/held-data-family-client.ts:88",
+   "src/harness/families/held-data.ts:119"
+  ],
+  "coreLines": [
+   2632
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "CL-13a"
+  ]
+ },
+ {
+  "test": "legacy:CL-13/refresh-disclosure-requires-an-interpretable-result",
+  "source": [
+   "src/tests/client-authorization-results.ts:334",
+   "src/tests/held-data-family-client.ts:88",
+   "src/harness/families/held-data.ts:119"
+  ],
+  "coreLines": [
+   1419
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "7.3-6",
+   "7.3-8",
+   "CL-13"
+  ],
+  "section9Item": "Inspects the authorization result in each token response, including refresh responses, before requesting record disclosure, and requests no disclosure when it cannot obtain or interpret the result. Does not infer authorization from its original request, a tool listing, or token syntax."
+ },
+ {
+  "test": "family:CL-13/multi-grant-disclosure-requires-an-interpretable-grant",
+  "source": [
+   "src/tests/client-authorization-results.ts:351",
+   "src/tests/held-data-family-client.ts:89",
+   "src/harness/families/held-data.ts:123"
+  ],
+  "coreLines": [
+   2632
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "CL-13a"
+  ]
+ },
+ {
+  "test": "legacy:CL-13/multi-grant-disclosure-requires-an-interpretable-grant",
+  "source": [
+   "src/tests/client-authorization-results.ts:351",
+   "src/tests/held-data-family-client.ts:89",
+   "src/harness/families/held-data.ts:123"
+  ],
+  "coreLines": [
+   1419
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "7.3-6",
+   "7.3-8",
+   "CL-13"
+  ],
+  "section9Item": "Inspects the authorization result in each token response, including refresh responses, before requesting record disclosure, and requests no disclosure when it cannot obtain or interpret the result. Does not infer authorization from its original request, a tool listing, or token syntax."
+ }
+]

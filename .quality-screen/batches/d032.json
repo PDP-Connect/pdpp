@@ -1,0 +1,153 @@
+[
+ {
+  "test": "family:CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure",
+  "source": [
+   "src/tests/client-records.ts:796",
+   "src/tests/held-data-family-client.ts:128",
+   "src/harness/families/held-data.ts:153"
+  ],
+  "coreLines": [
+   2652
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "CL-33a"
+  ]
+ },
+ {
+  "test": "legacy:CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure",
+  "source": [
+   "src/tests/client-records.ts:796",
+   "src/tests/held-data-family-client.ts:128",
+   "src/harness/families/held-data.ts:153"
+  ],
+  "coreLines": [
+   1419,
+   2652
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.3-6",
+   "CL-33",
+   "CL-33b"
+  ],
+  "section9Item": "Reads each StreamGrant's `required_fields` from the authorization result before requesting disclosure. Expects those fields in every returned record's `data` when the stored record version has a value for them, and does not infer the set from a declaration."
+ },
+ {
+  "test": "family:6.15-15/job-sufficiency-depends-on-returned-records",
+  "source": [
+   "src/tests/client-records.ts:807",
+   "src/tests/held-data-family-client.ts:137",
+   "src/harness/families/held-data.ts:159"
+  ],
+  "coreLines": [
+   1268
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "6.15-15"
+  ]
+ },
+ {
+  "test": "legacy:6.15-15/job-sufficiency-depends-on-returned-records",
+  "source": [
+   "src/tests/client-records.ts:807",
+   "src/tests/held-data-family-client.ts:137",
+   "src/harness/families/held-data.ts:159"
+  ],
+  "coreLines": [
+   1268
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "6.15-15"
+  ]
+ },
+ {
+  "test": "family:CL-11/empty-results-and-record-misses-stay-query-local",
+  "source": [
+   "src/tests/client-records.ts:852",
+   "src/tests/held-data-family-client.ts:83",
+   "src/tests/held-data-family-client.ts:235"
+  ],
+  "coreLines": [
+   2630
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "CL-11a"
+  ]
+ },
+ {
+  "test": "legacy:CL-11/empty-results-and-record-misses-stay-query-local",
+  "source": [
+   "src/tests/client-records.ts:852",
+   "src/tests/held-data-family-client.ts:83",
+   "src/tests/held-data-family-client.ts:235"
+  ],
+  "coreLines": [
+   2203
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "8.11-1",
+   "CL-11"
+  ],
+  "section9Item": "Does not infer from an empty result, the end of pagination, a tombstone, or a 404 that a record does not exist at the source or that collection is complete. Treats a null `last_success_at` only as the absence of a reportable timestamp."
+ },
+ {
+  "test": "family:CL-14/accepts-projected-record-against-full-schema",
+  "source": [
+   "src/tests/client-records.ts:944",
+   "src/tests/held-data-family-client.ts:99",
+   "src/tests/case-judgements.ts:247"
+  ],
+  "coreLines": [
+   284,
+   2633
+  ],
+  "levels": [
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "4.3-4",
+   "CL-14"
+  ],
+  "section9Item": "Does not validate a projected `data` object as a full stream record."
+ },
+ {
+  "test": "legacy:CL-14/accepts-projected-record-against-full-schema",
+  "source": [
+   "src/tests/client-records.ts:944",
+   "src/tests/held-data-family-client.ts:99",
+   "src/tests/case-judgements.ts:247"
+  ],
+  "coreLines": [
+   284,
+   2633
+  ],
+  "levels": [
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "4.3-4",
+   "CL-14"
+  ],
+  "section9Item": "Does not validate a projected `data` object as a full stream record."
+ }
+]

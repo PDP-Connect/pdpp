@@ -1,0 +1,164 @@
+[
+ {
+  "test": "legacy:CL-25/disconnect-offers-unselected-choices",
+  "source": [
+   "src/tests/client-disconnect.ts:57",
+   "src/harness/families/held-data.ts:90",
+   "src/requirements/matrix.ts:7365"
+  ],
+  "coreLines": [
+   1582
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.16-2",
+   "CL-25"
+  ],
+  "section9Item": "If it offers its own disconnect, states what happens to held data and offers `keep` and `delete` with neither preselected. Treats `delete` as an erasure instruction effective at once."
+ },
+ {
+  "test": "legacy:CL-7/redirect-status-and-location-stay-authoritative",
+  "source": [
+   "src/tests/client-http-authority.ts:196",
+   "src/requirements/matrix.ts:12210",
+   "src/requirements/matrix.ts:12242"
+  ],
+  "coreLines": [
+   2398,
+   2402,
+   2404
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.16-1",
+   "8.16-3",
+   "8.L2402a",
+   "CL-7"
+  ],
+  "section9Item": "Treats unrecognized error codes as opaque, falling back to the exact HTTP status code and applicable response headers rather than failing on an unknown code. Takes the actual status code and headers as the authoritative outcome. Uses a recognized `error.type` only to refine category or presentation,"
+ },
+ {
+  "test": "legacy:CL-7/retry-after-stays-authoritative",
+  "source": [
+   "src/tests/client-http-authority.ts:294",
+   "src/requirements/matrix.ts:12211",
+   "src/requirements/matrix.ts:12241"
+  ],
+  "coreLines": [
+   2398,
+   2402,
+   2404
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.16-1",
+   "8.16-3",
+   "8.L2402a",
+   "CL-7"
+  ],
+  "section9Item": "Treats unrecognized error codes as opaque, falling back to the exact HTTP status code and applicable response headers rather than failing on an unknown code. Takes the actual status code and headers as the authoritative outcome. Uses a recognized `error.type` only to refine category or presentation,"
+ },
+ {
+  "test": "legacy:CL-7/opaque-identifiers-do-not-override-a-final-status",
+  "source": [
+   "src/tests/client-http-authority.ts:354",
+   "src/requirements/matrix.ts:12240"
+  ],
+  "coreLines": [
+   2404
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "8.16-3",
+   "CL-7"
+  ],
+  "section9Item": "Treats unrecognized error codes as opaque, falling back to the exact HTTP status code and applicable response headers rather than failing on an unknown code. Takes the actual status code and headers as the authoritative outcome. Uses a recognized `error.type` only to refine category or presentation,"
+ },
+ {
+  "test": "family:CL-16/ignores-unknown-evidence-type-and-role",
+  "source": [
+   "src/tests/client-records.ts:1016",
+   "src/tests/held-data-family-client.ts:103",
+   "src/tests/case-judgements.ts:248"
+  ],
+  "coreLines": [
+   481,
+   2635
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "4.7-31",
+   "CL-16b"
+  ]
+ },
+ {
+  "test": "legacy:CL-16/ignores-unknown-evidence-type-and-role",
+  "source": [
+   "src/tests/client-records.ts:1016",
+   "src/tests/held-data-family-client.ts:103",
+   "src/tests/case-judgements.ts:248"
+  ],
+  "coreLines": [
+   481
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "4.7-31",
+   "CL-16"
+  ],
+  "section9Item": "Treats an evidence item as absent unless it verifies the item under the profile for its type. Ignores an item with an unknown `type` or `attester.role`. Treats a local reference to an item that the response does not carry as absent, and retrieves a URI reference only as the type's profile defines. I"
+ },
+ {
+  "test": "family:CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy",
+  "source": [
+   "src/tests/client-records.ts:1086",
+   "src/tests/held-data-family-client.ts:32",
+   "src/tests/held-data-family-client.ts:75"
+  ],
+  "coreLines": [
+   2627
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "CL-8b"
+  ]
+ },
+ {
+  "test": "legacy:CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy",
+  "source": [
+   "src/tests/client-records.ts:1086",
+   "src/tests/held-data-family-client.ts:32",
+   "src/tests/held-data-family-client.ts:75"
+  ],
+  "coreLines": [
+   1112
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "6.7-4",
+   "CL-8"
+  ],
+  "section9Item": "Where local policy depends on source provenance, MUST read `source.kind` from the issued grant and apply that policy before first use of the records. A client MUST NOT assume a provenance class it did not read from the grant, and MUST NOT treat an unrecognized `source.kind` as either known value. A "
+ }
+]
