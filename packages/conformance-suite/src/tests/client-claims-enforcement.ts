@@ -43,17 +43,36 @@ function enforcementContext(grant: GrantArtifact) {
   return context;
 }
 
+/** Section 7 grant member names; only these are ever echoed, never a product-chosen key. */
+const SECTION_7_MEMBERS: ReadonlySet<string> = new Set([
+  "version",
+  "grant_id",
+  "issued_at",
+  "subject",
+  "client",
+  "source",
+  "source_declaration",
+  "purpose_code",
+  "purpose_description",
+  "access_mode",
+  "streams",
+  "selection_preset",
+  "retention",
+  "expires_at",
+  "requested",
+]);
+
 function differingMembers(left: object, right: object): readonly string[] {
   const [a, b] = [left, right] as [Record<string, unknown>, Record<string, unknown>];
   return [...new Set([...Object.keys(a), ...Object.keys(b)])]
-    .filter((key) => !isDeepStrictEqual(a[key], b[key]))
+    .filter((key) => SECTION_7_MEMBERS.has(key) && !isDeepStrictEqual(a[key], b[key]))
     .sort(byText);
 }
 
 /** Why the two token-response grants are not equivalent: a missing element, or the member NAMES that differ (never values). */
 function unequalGrants(plain: GrantArtifact, claimed: GrantArtifact | undefined): CaseVerdict {
   const why = claimed
-    ? `The two token-response grants differ in: ${differingMembers(enforcementContext(plain), enforcementContext(claimed)).join(", ")}.`
+    ? `The two token-response grants differ in: ${differingMembers(enforcementContext(plain), enforcementContext(claimed)).join(", ") || "members outside the Section 7 member list"}.`
     : "The token response for the request carrying claims held no { type, grant } element for its grant.";
   return notRun(
     reason.fixture(

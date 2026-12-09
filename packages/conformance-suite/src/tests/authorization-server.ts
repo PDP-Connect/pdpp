@@ -23,7 +23,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { GrantRequest, TargetAdapter } from "../harness/adapter.ts";
 import { stop } from "../harness/case-stop.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
-import { grantSchemaViolations, REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
+import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, evidenceOf, isNonDecision, request } from "../harness/http.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
@@ -1013,11 +1013,11 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       if (artifact === undefined) {
         const details = (grant.tokenResponseBody as { authorization_details?: unknown } | null | undefined)
           ?.authorization_details;
-        if (!(grant.tokenRequest && grant.tokenResponseStatus !== undefined && details !== undefined)) {
+        if (!(grant.tokenRequest && grant.tokenResponseStatus === 200 && details !== undefined)) {
           return notRun(
             reason.control(
               "issueGrant.rawGrant",
-              "Neither the approval response nor the token response was passed through with a grant artifact, so Section 7's full field tables are unobserved. The suite will not synthesize a grant body from its own request to stand in for one."
+              "Neither the approval response nor a successful (HTTP 200) token response was passed through with a grant artifact, so Section 7's full field tables are unobserved. The suite will not synthesize a grant body from its own request to stand in for one."
             )
           );
         }
@@ -1029,14 +1029,6 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
             reason.control(
               "issueGrant.rawGrant",
               "The token response did not carry one { type, grant } element for the issued grant, so Section 7's full field tables are unobserved here. Whether the token response must carry it is judged by AS-32/token-response-carries-granted-authorization-details."
-            )
-          );
-        }
-        if ((artifact as { version?: unknown }).version !== REQUIRED_GRANT_VERSION) {
-          return notRun(
-            reason.fixture(
-              "grant-revision-0.1.0",
-              "The token response grant is of a different revision than the Section 7 field tables this case checks, so it is not judged against them."
             )
           );
         }

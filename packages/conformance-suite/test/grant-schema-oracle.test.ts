@@ -551,7 +551,9 @@ describe("AS-3 reads the token response element when the approval response carri
     ["token-valid", "pass"],
     ["token-invalid", "fail"],
     ["token-lossy-projection", "not-verified"],
-    ["token-other-revision", "not-verified"],
+    ["token-other-revision", "fail"],
+    ["token-missing-version", "fail"],
+    ["token-non-200", "not-verified"],
     ["token-other-grant-id", "not-verified"],
   ] as const) {
     it(`${variant} produces ${expected}`, async () => {
@@ -566,6 +568,9 @@ describe("AS-3 reads the token response element when the approval response carri
         if (variant === "token-invalid") {
           grant.purpose_code = undefined;
         }
+        if (variant === "token-missing-version") {
+          grant.version = undefined;
+        }
         if (variant === "token-other-revision") {
           grant.version = "0.2.0";
         }
@@ -578,7 +583,7 @@ describe("AS-3 reads the token response element when the approval response carri
           ...issued,
           rawGrant: undefined,
           tokenRequest: { method: "POST", url: "http://target.invalid/token", headerNames: ["content-type"] },
-          tokenResponseStatus: 200,
+          tokenResponseStatus: variant === "token-non-200" ? 400 : 200,
           tokenResponseBody: { access_token: "secret", authorization_details: [detail] },
         };
       };
