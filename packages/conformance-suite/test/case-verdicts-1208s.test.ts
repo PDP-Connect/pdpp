@@ -264,7 +264,7 @@ test("purpose, retention and the envelope statement are Not verified without ret
     "AS-31a/authorization-family-request-commitments-and-retention-shape",
     withoutReviewInputs(() => ({ retained: () => Promise.resolve(null), renderedHtml: undefined }))
   );
-  for (const id of ["6.16-9", "6.16-10", "6.16-11", "6.16-12", "AS-31b"]) {
+  for (const id of ["6.16-9", "6.16-10", "6.16-11", "6.16-12"]) {
     assert.equal(outcome(results[id]), "pass", `${id}: ${missing(results[id])}`);
   }
   assert.match(missing(results["AS-31a"]), PATTERN_2);

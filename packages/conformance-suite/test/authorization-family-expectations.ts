@@ -44,6 +44,7 @@ export const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> 
   "AS-6a": ["AS-6a/authorization-family-extension-purpose"],
   "7-1379-5": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
   "7-1379-7": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "AS-31a": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
 };
 
 // AS-3a judges the issued grant for a purpose code outside Appendix A (7-1383-5). Under AS-6a the server issues no such
@@ -63,6 +64,12 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   // The binding-neutral AS-5a record stays unjudged; AS-5b and AS-5c observe its OAuth refusal (Core 2518).
   "AS-5a": ["AS-5a/authorization-family-one-selection-form"],
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
+  // The AS-24a fault reuses one grant_id for two approvals. AS-24a and AS-24b stay unjudged (they need a companion
+  // request), so the identity records AS-24c and 7-1376-4 in the same case observe the shared identifier.
+  "AS-24a": ["AS-24a/authorization-family-independent-grant-identities"],
+  // The AS-31a fault ignores a retention duration of P1M. The grammar case owns that probe (AS-31b, 7.24-2, 7.24-3);
+  // the commitments case no longer sends it, so the fault no longer fails that case (Core 7.24).
+  "AS-31a": ["7.24-3/authorization-family-retention-duration-is-whole-days"],
   // The AS-27b fault accepts a publicly invalid time bound, which is the probe AS-27c refuses, so AS-27c also sees it.
   // It also stores the time_range on a stream with no consent_time_field, the time half of 5.3-7.
   "AS-27b": [
@@ -119,9 +126,11 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-29a": ["AS-29a/authorization-family-pairwise-identifiers"],
   // Review-side and grant-side faults that change terms the grant also carries: the cases that compare the
   // review with the issued grant, or the artifact with the review, observe the same disagreement.
+  // A review that shows the wrong term also fails the resolution record AS-30a, which judges the valid narrowing's final review.
   "7.2-6": [
     "AS-4/authorization-family-expanded-wildcard-and-preset",
     "AS-16a/authorization-family-retained-declaration-through-issuance",
+    "AS-30a/authorization-family-field-and-time-minima",
   ],
   "6.16-11": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
   "6.16-21": [
