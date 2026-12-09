@@ -427,7 +427,7 @@ export interface OwnerQueryFixture {
     readonly instanceId: string;
     readonly localTarget: { readonly stream: string; readonly id: string };
   };
-  readonly expansion: {
+  readonly expansion?: {
     readonly stream: string;
     readonly parent: string;
     readonly many: string;
@@ -438,7 +438,7 @@ export interface OwnerQueryFixture {
     readonly otherInstance: string;
     readonly outsideScope: readonly string[];
   };
-  readonly order: {
+  readonly order?: {
     readonly stream: string;
     readonly field: string;
     readonly ascending: readonly string[];
@@ -452,7 +452,7 @@ export interface OwnerQueryFixture {
     readonly otherSubject: { readonly token: string; readonly visibleId: string };
     readonly narrowerScope: { readonly token: string; readonly excludedInstance: string };
   };
-  readonly scope: {
+  readonly scope?: {
     readonly stream: string;
     readonly inside: string;
     readonly insideIdentity?: OwnerScopeWitness;
@@ -465,7 +465,7 @@ export interface OwnerQueryFixture {
       readonly expansionId?: string;
     }[];
   };
-  readonly view: string;
+  readonly view?: string;
 }
 
 export const OWNER_QUERY_FAULTS = [
@@ -585,11 +585,6 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * boundary before a new attempt, never between the grants, writes and reads of a single attempt.
    */
   readonly beforeCase?: () => Promise<void>;
-  /**
-   * Independently observed advertised continuation lifetime for this sync fixture, in milliseconds.
-   * Omit when it is not advertised or independently configured. A 410 alone is not a lifetime observation.
-   */
-  readonly resumedSyncCursorLifetimeMs?: number;
   /** Read completed, redacted local-validation observations. It never makes a request or uses a credential. */
   readonly capturedLocalTokenValidation?: () => Promise<CapturedLocalTokenValidation | null>;
   /** What the store holds, as the adapter declares it. */
@@ -737,6 +732,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly resource: string;
   /** Explicit topology evidence for Core-conditioned rows when the separated probe is unavailable. */
   readonly resourceTopology?: "separated" | "co-located";
+  /**
+   * Independently observed advertised continuation lifetime for this sync fixture, in milliseconds.
+   * Omit when it is not advertised or independently configured. A 410 alone is not a lifetime observation.
+   */
+  readonly resumedSyncCursorLifetimeMs?: number;
   /** Independent, already captured scoped controls. This cannot initiate a request. */
   readonly reviewReceipts?: ResourceReviewReceipts;
   /**
