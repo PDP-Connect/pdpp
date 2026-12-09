@@ -269,7 +269,7 @@ test("the unknown-query verdict names its actual tested examples", async () => {
     const results = await runFamilyAssertions(probe, { families: { resources: family } });
     const result = results.find(({ caseId }) => caseId.endsWith("@8.L2230b"));
     assert.equal(result?.outcome, "pass");
-    assert.equal(result.testedOn?.flatMap(({ exchanges }) => exchanges).length, 4);
+    assert.equal(result.testedOn?.flatMap(({ exchanges }) => exchanges).length, 8);
   });
 });
 
