@@ -349,7 +349,7 @@ export function renderReview(
   // Core 6.R1034-2: the fault renders the client-supplied logo in the consent UI without verification or proxying.
   const logo = fault === "6.R1034-2" && typeof display?.logo_uri === "string" ? display.logo_uri : undefined;
   const requested = params.get("ui_locales") ?? "";
-  const preference = fault === "6.5-4" ? requested : `${options.language ?? ""} ${requested}`;
+  const preference = fault === "6.5-4" ? "" : `${options.language ?? ""} ${requested}`;
   // Use the same priority list as publisher-label lookup, against the UI languages.
   const language = declarationLabel(preference, "en").language as keyof typeof accessModeCopy;
   const accessMode = fault === "6.R1057-1" ? null : shown.accessMode;
@@ -389,6 +389,7 @@ function renderReviewHtml(
   const label = fault === "AS-49" ? escapeHtml(escapeHtml(declaration)) : escapeHtml(declaration);
   const attribution = shown.claimPresentation?.attributedTo ? `${literal(requester)} says: ` : "";
   return [
+    `<main lang="${accessModeLanguage.toLowerCase()}">`,
     `<h1${dir}>${literal(requester)}</h1>`,
     ...(missingName ? ["<p>The app did not provide a display name.</p>"] : []),
     trustLabel ? `<p data-kind="trust">${escapeHtml(trustLabel)}</p>` : "<p>Unverified app</p>",
@@ -411,5 +412,6 @@ function renderReviewHtml(
     // Core 5.R879-1: the consent time field is rendered with its declared meaning; the fault drops the rendered text.
     ...(shown.timeExplanation && fault !== "5.R879-1" ? [`<p>${escapeHtml(shown.timeExplanation)}</p>`] : []),
     ...(shown.disclosureStatements ?? []).map(({ text }) => `<p>${escapeHtml(text)}</p>`),
+    "</main>",
   ].join("\n");
 }
