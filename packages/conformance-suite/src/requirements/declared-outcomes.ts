@@ -62,17 +62,22 @@ export type PlannedDeclaration =
 
 const nonBlank = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 
-/** Why a declared inapplicability cannot stand for this record, or undefined when it can. */
+/**
+ * Why a declared inapplicability cannot stand for this record, or undefined when it can. Only a duty Core makes
+ * conditional can be excused: an optional-capability record, or a core-condition record whose condition is the one
+ * declared. An unconditional duty is never excused, and neither is a SHOULD (a departure from it is a Warning with a
+ * stated reason, not a Not applicable).
+ */
 export function inapplicabilityProblem(
   record: RequirementRecord,
   declared: DeclaredInapplicability
 ): string | undefined {
   const { trigger } = record;
+  if (record.level === "should" || record.level === "should-not") {
+    return `${record.id} is a ${record.level} duty: a departure is reported with its reason, never excused as Not applicable.`;
+  }
   if (trigger.kind === "unconditional") {
     return `${record.id} is an unconditional duty: no Core condition can be absent.`;
-  }
-  if (trigger.kind !== "core-condition") {
-    return `${record.id} is gated by ${trigger.kind}, which a declaration cannot show absent.`;
   }
   if (declared.condition.coreLine !== trigger.coreLine || declared.condition.condition !== trigger.condition) {
     return `The declared condition is not the planned Core condition of ${record.id} (line ${trigger.coreLine}).`;
