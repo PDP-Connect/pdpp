@@ -44,6 +44,7 @@ import {
   privacyValues,
   reviewWordingOutcome,
 } from "./consent-artifact.ts";
+import { observeConsentUiLocale } from "./consent-ui-locale.ts";
 import {
   requesterLinks,
   requesterMonograms,
@@ -51,7 +52,6 @@ import {
   unverifiedIndicator,
 } from "./requester-presentation-evidence.ts";
 import { retainedViewName } from "./retained-selection-names.ts";
-import { observeConsentUiLocale } from "./consent-ui-locale.ts";
 import { DATE_RANGE, displayedRetentionHours, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
 
 const instantDetail = selection({
@@ -804,6 +804,105 @@ function directionVerdict(shown: boolean | undefined): AssertionOutcome {
       );
 }
 
+const VOID_ELEMENTS = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "source",
+  "wbr",
+]);
+const INERT_ELEMENTS = new Set(["script", "style", "template", "noscript", "head", "title"]);
+
+const decodeAttribute = (value: string) =>
+  value
+    .replace(/&amp;/giu, "&")
+    .replace(/&quot;/giu, '"')
+    .replace(/&#0*39;|&apos;/giu, "'");
+
+const TAG_PATTERN = /<(?<closing>\/?)(?<tagName>[a-zA-Z][a-zA-Z0-9-]*)(?<rest>(?:"[^"]*"|'[^']*'|[^>"'])*)>/gu;
+const COMMENT_PATTERN = /<!--[\s\S]*?-->/gu;
+
+function attributesOf(tag: string): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const match of tag.matchAll(
+    /(?<key>[^\s"'<>/=]+)(?:\s*=\s*(?:"(?<dq>[^"]*)"|'(?<sq>[^']*)'|(?<bare>[^\s"'>]+)))?/gu
+  )) {
+    const { key, dq, sq, bare } = match.groups ?? {};
+    found.set((key ?? "").toLowerCase(), decodeAttribute(dq ?? sq ?? bare ?? ""));
+  }
+  return found;
+}
+
+const CONCEALING_STYLE = /display\s*:\s*none|visibility\s*:\s*hidden/iu;
+
+const concealsContent = (attributes: Map<string, string>) =>
+  attributes.has("hidden") || CONCEALING_STYLE.test(attributes.get("style") ?? "");
+
+/** True when an <img> whose src is exactly `url` sits outside inert elements and concealed ancestors. */
+function visibleImageWithSource(html: string, url: string): boolean {
+  const open: { name: string; conceals: boolean }[] = [];
+  const withoutComments = html.replace(COMMENT_PATTERN, "");
+  for (const match of withoutComments.matchAll(TAG_PATTERN)) {
+    const { closing, tagName, rest = "" } = match.groups ?? {};
+    const name = (tagName ?? "").toLowerCase();
+    if (closing) {
+      const index = open.map((element) => element.name).lastIndexOf(name);
+      if (index >= 0) {
+        open.length = index;
+      }
+      continue;
+    }
+    const attributes = attributesOf(rest);
+    const hidden = open.some((element) => element.conceals) || concealsContent(attributes);
+    if (name === "img" && !hidden && attributes.get("src") === url) {
+      return true;
+    }
+    if (!(VOID_ELEMENTS.has(name) || rest.endsWith("/"))) {
+      open.push({ name, conceals: concealsContent(attributes) || INERT_ELEMENTS.has(name) });
+    }
+  }
+  return false;
+}
+
+/**
+ * Core 6.R1034-1 judged from what the owner sees: fail only on a visible <img> bound to the submitted logo URL; pass
+ * only when the capture mentions that URL (or its host) nowhere; a mention in inert or hidden markup, or in another
+ * form, is not a decision.
+ */
+export function logoVerdict(html: string, logo: string) {
+  if (visibleImageWithSource(html, logo)) {
+    return observed(
+      "Final owner review for a client the review shows as unverified that supplies a logo_uri",
+      false,
+      "The unverified client's client-supplied logo is not rendered in consent.",
+      "The consent UI rendered the unverified client's client-supplied logo."
+    );
+  }
+  const mentioned = [logo, encodeURIComponent(logo), new URL(logo).host].some((form) => html.includes(form));
+  if (!mentioned) {
+    return observed(
+      "Final owner review for a client the review shows as unverified that supplies a logo_uri",
+      true,
+      "The unverified client's client-supplied logo is not rendered in consent.",
+      "The consent UI rendered the unverified client's client-supplied logo."
+    );
+  }
+  return {
+    outcome: "not-run" as const,
+    reason: reason.fixture(
+      "rendered-owner-review",
+      "A captured owner review in which the submitted logo URL is either shown as a visible image or absent"
+    ),
+  };
+}
+
 export const AUTHORIZATION_REVIEW_CASES = [
   {
     ...defineAuthorizationCase(["6.R1057-1", "6.5-4"], "server-access-mode-prose-and-language", async (family) => {
@@ -815,10 +914,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
       ];
       const reviews = await Promise.all(
         vectors.map(async ({ accessMode, requested }) => {
-          const staged = await client.stage(
-            [selection({ access_mode: accessMode })],
-            { ui_locales: requested.join(" ") }
-          );
+          const staged = await client.stage([selection({ access_mode: accessMode })], {
+            ui_locales: requested.join(" "),
+          });
           return reviewFrom(family, await staged.open());
         })
       );
@@ -1487,12 +1585,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
               "6.R1032-1": notRun,
               "6.R1034-1":
                 shownIndicator === null
-                  ? observed(
-                      "Final owner review for a client the review shows as unverified that supplies a logo_uri",
-                      !html.includes(logo),
-                      "The unverified client's client-supplied logo is not rendered in consent.",
-                      "The consent UI rendered the unverified client's client-supplied logo."
-                    )
+                  ? logoVerdict(html, logo)
                   : {
                       outcome: "not-run" as const,
                       reason: reason.fixture(
@@ -1594,7 +1687,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
             "6.1-7": requesterLinks(withLinks, links),
             "6.1-12": requesterNotice(fallback),
             "6.L1032-1": unverifiedIndicator(fallback),
-            "6.L1034-1": requesterMonograms([[first, "J"], [second, "M"]]),
+            "6.L1034-1": requesterMonograms([
+              [first, "J"],
+              [second, "M"],
+            ]),
           },
         };
       }

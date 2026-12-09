@@ -12,6 +12,7 @@ import { createAuthorizationStandIn } from "../src/harness/standins/authorizatio
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
+import { logoVerdict } from "../src/tests/authorization-family-review.ts";
 import {
   ALSO_OBSERVED_BY,
   chooseCaseResult,
@@ -1070,4 +1071,29 @@ test("6.R1034-1 is judged without the requester-identity control; the trust reco
   const outcomes = await withoutIdentityControl("6.R1032-1/");
   assert.equal(outcomes["6.R1034-1"], "pass");
   assert.equal(outcomes["6.R1032-1"], "not-run");
+});
+
+const LOGO = "https://logo.conformance.invalid/uncached.png";
+
+test("6.R1034-1 logo: a visible img bound to the submitted URL fails", () => {
+  assert.equal(logoVerdict(`<main><img alt="" src="${LOGO}"></main>`, LOGO).outcome, "fail");
+});
+
+test("6.R1034-1 logo: no mention of the URL passes", () => {
+  assert.equal(logoVerdict("<main><p>Unverified app</p></main>", LOGO).outcome, "pass");
+});
+
+test("6.R1034-1 logo: the URL only in inert or hidden markup is not-run, never pass or fail", () => {
+  for (const html of [
+    `<main><a data-logo="${LOGO}">x</a></main>`,
+    `<script>var logo = "${LOGO}";</script>`,
+    `<!-- ${LOGO} -->`,
+    `<div hidden><img src="${LOGO}"></div>`,
+    `<div style="display: none"><span><img src="${LOGO}"></span></div>`,
+    `<img hidden src="${LOGO}">`,
+    `<template><img src="${LOGO}"></template>`,
+    `<img src="/proxy?u=${encodeURIComponent(LOGO)}">`,
+  ]) {
+    assert.equal(logoVerdict(html, LOGO).outcome, "not-run", html);
+  }
 });
