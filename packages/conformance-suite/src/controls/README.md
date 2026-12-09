@@ -21,3 +21,19 @@ The suite defines the scenarios and builds the synthetic fixtures. A product may
 The [typed contract](v1.ts) defines action inputs and observed outputs. `missingControlsV1` checks the binding inventory and, when provided, the inputs of concrete draft actions. `missingControlMessageV1` formats one line per missing item and returns an empty string when nothing is missing. An opaque reference identifies an isolated fixture object or a capture; it need not expose a secret in a report.
 
 The [adapter mapping](adapter-mapping-v1.ts) assigns each current adapter member to an operation, to a *suite fixture* assembled from ordinary controls and exchanges, or to *drop: white-box* (an independent statement rather than a primitive control). This is a migration inventory, not a change to any adapter or case.
+
+### Named optional inputs
+
+Each input below is optional on its operation. The inputs listed on one line come together: a draft that sets one of them must set the others, or the missing one is Not run naming it.
+
+| Operation | Named inputs |
+| --- | --- |
+| identities | relationship `grantor`: `capacity`, `grantorAuthority` (Core 1445-1453) |
+| owner-review | `approve` with `grantors`, `grantorAuthority`, `jointGrantors`; each grantor needs `capacity` (Core 1445-1453) |
+| owner-review | `show` with `language` (the owner's preference, set with `set-language`) and `uiLocales`, which the preference outranks (Core 1075-1082) |
+| lifecycle | `end` or `withdraw` with `cause` `security`: `reason` (Core 1566); `scope` `whole-client` or `server`: `affected` (Core 1566, 1574, 2562); `record-erasure`: `election` (Core 1578) |
+| clock | `advance` with `seconds`, or with `untilMs`, an absolute instant in epoch milliseconds |
+| restart | `restoreFrom` (`backup`, `stale-replica` or `history-loss`) and `terminalEvent` (Core 1817-1828, D1, D1a, D4) |
+| seed | `collection` (`success`, `failure` or `confirmation`) and `completedAt` (Core 2184-2195) |
+| peers | kind `declaration-host`: `redirects` and `destinationAddress` (Core 940-944) |
+| app-driver (client) | scenario `downstream-holders`: `downstreamHolders`; `restore-replay`: `restoredBackup`; `clock-rollback`: `clockRollbackSeconds` (Core 1558, 1642, 1662, 2683) |

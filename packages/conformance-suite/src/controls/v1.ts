@@ -31,7 +31,11 @@ export interface ControlRequestsV1 {
   identities: {
     readonly action: "arrange" | "observe-representative";
     readonly owner: OpaqueRef;
-    readonly relationship?: "primary" | "second-subject";
+    readonly relationship?: "primary" | "second-subject" | "grantor";
+    /** For a grantor: the capacity in which the grantor approves on the subject's behalf (Core 1445-1453). */
+    readonly capacity?: string;
+    /** For a grantor: the deployment or profile evidence that establishes the grantor's authority (Core 1445-1453). */
+    readonly grantorAuthority?: OpaqueRef;
   };
   declare: {
     readonly action: "publish" | "revise" | "read" | "set-owner-eligibility";
@@ -45,6 +49,10 @@ export interface ControlRequestsV1 {
     readonly action: "create" | "edit" | "delete";
     readonly source: OpaqueRef;
     readonly item: { readonly kind: "record" | "blob"; readonly id: string; readonly content?: JsonValue | Uint8Array };
+    /** A collection run on the source: its success, failure or confirmation sets the freshness values (Core 2184-2195). */
+    readonly collection?: "success" | "failure" | "confirmation";
+    /** When the collection completed, as an RFC 3339 date-time (Core 2184-2195). */
+    readonly completedAt?: string;
   };
   "owner-review": {
     readonly action: "show" | "approve" | "deny" | "narrow" | "set-expiry" | "set-language" | "elect-identifier";
@@ -53,32 +61,70 @@ export interface ControlRequestsV1 {
     readonly reason?: string;
     readonly selection?: { readonly streams?: readonly string[]; readonly fields?: readonly string[]; readonly instances?: readonly string[] };
     readonly expiresAt?: string;
+    /** The owner's language preference, set at the authorization server with `set-language`. It outranks `uiLocales` (Core 1075-1082). */
     readonly language?: string;
     readonly identifierDisclosure?: "pairwise" | "chosen";
+    /** Representative approval: each grantor and the capacity they approve in (Core 1445-1453). */
+    readonly grantors?: readonly { readonly owner: OpaqueRef; readonly capacity: string }[];
+    /** The deployment or profile evidence that establishes the grantors' authority (Core 1445-1453). */
+    readonly grantorAuthority?: OpaqueRef;
+    /** Whether the deployment policy requires the grantors to approve together (Core 1445-1453). */
+    readonly jointGrantors?: boolean;
+    /** The `ui_locales` of the request, in request order (Core 1075-1082). */
+    readonly uiLocales?: readonly string[];
   };
   lifecycle: {
     readonly action: "end" | "withdraw" | "record-erasure" | "narrow" | "disable-token" | "show-ending";
     readonly subject: OpaqueRef;
     readonly disposition?: string;
     readonly selection?: JsonValue;
+    /** `security` ends a grant the owner did not ask to end. The owner is shown the reason (Core 1566). */
+    readonly cause?: "owner" | "security";
+    readonly reason?: string;
+    /** `whole-client` and `server` act on every grant in scope, not one grant (Core 1574, 2562). */
+    readonly scope?: "grant" | "whole-client" | "server";
+    /** Every grant the action covers. The authorization server must list the complete set (Core 1566, 1574). */
+    readonly affected?: readonly OpaqueRef[];
+    /** An erasure elected before the grant ends takes effect at its end when `advance` (Core 1578). */
+    readonly election?: "advance" | "immediate";
   };
   clock: {
     readonly action: "advance" | "declare-test-lifetimes";
     readonly seconds?: number;
+    /** An absolute instant, in epoch milliseconds, that `advance` reaches instead of `seconds`. */
+    readonly untilMs?: number;
     readonly lifetimes?: Readonly<Record<string, number>>;
   };
   restart: {
     readonly action: "stop" | "restart";
     readonly deployment: OpaqueRef;
+    /** Restore from a backup taken before a terminal event, from a stale replica, or after history loss (Core 1817-1828, D1, D1a, D4). */
+    readonly restoreFrom?: "backup" | "stale-replica" | "history-loss";
+    /** The acknowledged terminal event that the restored state may lack (Core 1817-1828, D1, D1a, D4). */
+    readonly terminalEvent?: OpaqueRef;
   };
   peers: {
     readonly action: "bind";
-    readonly peer: { readonly kind: "external-as" | "issuer" | "upstream" | "storage-authority" | "companion-rs"; readonly address: string };
+    readonly peer: {
+      readonly kind: "external-as" | "issuer" | "upstream" | "companion-rs" | "declaration-host";
+      readonly address: string;
+      /** For a declaration host: each redirect target the host returns, in order (Core 940-944). */
+      readonly redirects?: readonly string[];
+      /** For a declaration host: the destination address that each connection is validated against (Core 940-944). */
+      readonly destinationAddress?: string;
+    };
   };
   "app-driver": {
     readonly action: "authorize" | "read" | "sync" | "refresh" | "disconnect" | "redeliver";
     readonly application: OpaqueRef;
+    /** The scenario's `kind` selects which named input below it needs: `downstream-holders`, `restore-replay` or `clock-rollback`. */
     readonly scenario: JsonValue;
+    /** Scenario `downstream-holders`: each party that holds or processes data for the client (Core 1558-1662, 2683). */
+    readonly downstreamHolders?: readonly OpaqueRef[];
+    /** Scenario `restore-replay`: the restored backup whose deletion state must be replayed first (Core 1642). */
+    readonly restoredBackup?: OpaqueRef;
+    /** Scenario `clock-rollback`: how far the clock moved back, which must not extend any deadline (Core 1558). */
+    readonly clockRollbackSeconds?: number;
   };
 }
 
@@ -100,6 +146,7 @@ export interface ControlObservationsV1 {
     readonly receipt?: OpaqueRef;
   };
   lifecycle: { readonly changed: boolean; readonly endingView?: OpaqueRef; readonly receipt?: OpaqueRef };
+  /** `effectiveTime` is the instant the clock was set to, in epoch milliseconds as a decimal string. */
   clock: { readonly effectiveTime?: string; readonly lifetimes?: Readonly<Record<string, number>> };
   restart: { readonly state: "stopped" | "ready"; readonly persistedState?: boolean };
   peers: { readonly bound: boolean; readonly peer: OpaqueRef };
@@ -165,9 +212,21 @@ function readInput(draft: unknown, path: string): unknown {
   return value;
 }
 
-function neededFields(operation: ControlNameV1, draft: { readonly action?: string }): readonly string[] {
-  const common = CONTROL_OPERATIONS_V1[operation].inputs;
-  const action = draft.action;
+function isBlank(value: unknown): boolean {
+  return value === undefined || value === null || (typeof value === "string" && !value.trim());
+}
+
+/** Lists that may be empty because an empty list is a complete answer: no redirect, or no requested locale. */
+const EMPTY_LIST_IS_ANSWER: ReadonlySet<string> = new Set(["redirects", "uiLocales"]);
+
+/**
+ * The inputs an action needs, given the fields the draft already sets. A named optional input is required only when the
+ * draft declares the scenario it belongs to (a set of fields that come together), so a case that declares one must supply the rest.
+ */
+function neededFields(operation: ControlNameV1, draft: unknown): readonly string[] {
+  const common: readonly string[] = CONTROL_OPERATIONS_V1[operation].inputs;
+  const action = readInput(draft, "action");
+  const has = (path: string) => readInput(draft, path) !== undefined;
   switch (operation) {
     case "clients":
       if (!readInput(draft, "registration")) return common;
@@ -177,11 +236,19 @@ function neededFields(operation: ControlNameV1, draft: { readonly action?: strin
         return [...common, "registration.kind", "registration.authMethod", ...(hosted ? ["registration.clientIdUrl"] : [])];
       }
       return common;
-    case "seed":
-      if (!readInput(draft, "item")) return common;
-      return [...common, "item.kind", "item.id", ...(action === "create" || action === "edit" ? ["item.content"] : [])];
-    case "peers":
-      return readInput(draft, "peer") ? [...common, "peer.kind", "peer.address"] : common;
+    case "identities":
+      return readInput(draft, "relationship") === "grantor" ? [...common, "capacity", "grantorAuthority"] : common;
+    case "seed": {
+      const base = !readInput(draft, "item")
+        ? common
+        : [...common, "item.kind", "item.id", ...(action === "create" || action === "edit" ? ["item.content"] : [])];
+      return has("collection") || has("completedAt") ? [...base, "collection", "completedAt"] : base;
+    }
+    case "peers": {
+      if (!has("peer")) return common;
+      const declarationHost = readInput(draft, "peer.kind") === "declaration-host";
+      return [...common, "peer.kind", "peer.address", ...(declarationHost ? ["peer.redirects", "peer.destinationAddress"] : [])];
+    }
     case "declare":
       if (action === "publish" || action === "revise") return [...common, "revision", "declaration"];
       if (action === "read") return [...common, "revision"];
@@ -193,18 +260,55 @@ function neededFields(operation: ControlNameV1, draft: { readonly action?: strin
       if (action === "set-expiry") return [...common, "expiresAt"];
       if (action === "set-language") return [...common, "language"];
       if (action === "elect-identifier") return [...common, "identifierDisclosure"];
-      return common;
-    case "clock":
-      if (action === "advance") return [...common, "seconds"];
-      if (action === "declare-test-lifetimes") return [...common, "lifetimes"];
+      if (action === "approve" && ["grantors", "grantorAuthority", "jointGrantors"].some(has)) {
+        return [...common, "grantors", "grantors.capacity", "grantorAuthority", "jointGrantors"];
+      }
+      if (action === "show" && (has("language") || has("uiLocales"))) return [...common, "language", "uiLocales"];
       return common;
     case "lifecycle":
-      if (action === "end" || action === "withdraw") return [...common, "disposition"];
+      if (action === "end" || action === "withdraw") {
+        if (readInput(draft, "cause") === "security") return [...common, "reason"];
+        const scoped = readInput(draft, "scope") === "whole-client" || readInput(draft, "scope") === "server";
+        return [...common, "disposition", ...(scoped ? ["affected"] : [])];
+      }
+      if (action === "record-erasure") return [...common, "election"];
       if (action === "narrow") return [...common, "selection"];
       return common;
+    case "clock":
+      if (action === "advance") return [...common, has("untilMs") ? "untilMs" : "seconds"];
+      if (action === "declare-test-lifetimes") return [...common, "lifetimes"];
+      return common;
+    case "restart":
+      return has("restoreFrom") || has("terminalEvent") ? [...common, "restoreFrom", "terminalEvent"] : common;
+    case "app-driver": {
+      const scenario = readInput(draft, "scenario.kind");
+      if (scenario === "downstream-holders") return [...common, "downstreamHolders"];
+      if (scenario === "restore-replay") return [...common, "restoredBackup"];
+      if (scenario === "clock-rollback") return [...common, "clockRollbackSeconds"];
+      return common;
+    }
     default:
       return common;
   }
+}
+
+/** A named input is missing when it is absent or blank, or when a list it needs has no item. */
+function isMissingInput(draft: unknown, input: string): boolean {
+  if (input === "grantors.capacity") {
+    const grantors = readInput(draft, "grantors");
+    return Array.isArray(grantors) && grantors.length > 0 && grantors.some((grantor) => isBlank(readInput(grantor, "capacity")));
+  }
+  const value = readInput(draft, input);
+  if (Array.isArray(value)) {
+    const leaf = input.slice(input.lastIndexOf(".") + 1);
+    return value.length === 0 && !EMPTY_LIST_IS_ANSWER.has(leaf);
+  }
+  return isBlank(value);
+}
+
+/** The named inputs that a concrete action needs and does not have. Pure: it runs no control. */
+export function missingInputsV1(operation: ControlNameV1, draft: unknown): readonly string[] {
+  return neededFields(operation, draft).filter((input) => isMissingInput(draft, input));
 }
 
 /**
@@ -226,20 +330,21 @@ export function missingControlsV1(
     }
     const draft = drafts[operation];
     if (!draft) continue;
-    for (const input of neededFields(operation, draft)) {
-      const value = readInput(draft, input);
-      if (value === undefined || value === null || (typeof value === "string" && !value.trim())) {
-        missing.push({ kind: "input", operation, input });
-      }
+    for (const input of missingInputsV1(operation, draft)) {
+      missing.push({ kind: "input", operation, input });
     }
   }
   return missing;
 }
 
+/** One Not run line for one missing operation or input, with a way to proceed. */
+export function missingLineV1(item: MissingControlV1): string {
+  return item.kind === "operation"
+    ? `Not run: ${item.operation} is unbound. Supply an automated binding or a tester step to ${CONTROL_OPERATIONS_V1[item.operation].testerStep}.`
+    : `Not run: ${item.operation} is missing input ${item.input}. Supply ${item.input} for this operation in the test arrangement.`;
+}
+
 /** One stable Not run message, with one line and a way to proceed for each missing item. */
 export function missingControlMessageV1(missing: readonly MissingControlV1[]): string {
-  return missing.map((item) => item.kind === "operation"
-    ? `Not run: ${item.operation} is unbound. Supply an automated binding or a tester step to ${CONTROL_OPERATIONS_V1[item.operation].testerStep}.`
-    : `Not run: ${item.operation} is missing input ${item.input}. Supply ${item.input} for this operation in the test arrangement.`
-  ).join("\n");
+  return missing.map(missingLineV1).join("\n");
 }
