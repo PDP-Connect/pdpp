@@ -149,8 +149,33 @@ function envelopeReview(html: string): AssertionOutcome {
   });
   return reviewWordingOutcome(wording, "the inclusion of envelope identifiers in every disclosed record");
 }
-const OUTSIDE_CONTENT = /(?:outside the selected (?:window|period)|outside (?:these|the selected) bounds)/iu;
-const RECORDS_LEAVING = /(?:see records leave|observe records (?:leave|fall outside)|see when records leave)/iu;
+// Core 5, "Rendering": "The AS MAY use any language and phrasing that conveys the meaning." The patterns below
+// recognise common phrasings; wording that mentions the topic but matches none goes to a reader, not to a fail.
+const OUTSIDE_CONTENT =
+  /\boutside\s+(?:of\s+)?(?:the|these|those|this)(?:\s+selected)?\s+(?:window|period|bounds|dates|range|time\s+(?:range|window))\b/iu;
+const OUTSIDE_VOCABULARY =
+  /\b(?:outside|beyond|exceed\w*|earlier\s+(?:periods?|dates?)|other\s+(?:periods?|dates?|times?))\b/iu;
+const OUTSIDE_CONTRADICTION =
+  /\b(?:only|just)\s+(?:data|records?|figures)\s+(?:inside|within)\b|\b(?:no|never)\s+(?:data|content|figures)\s+from\s+outside\b|\b(?:does\s+not|do\s+not|doesn't|don't|cannot|can't|will\s+not|won't)\s+(?:include|contain|hold|carry)\s+(?:any\s+)?(?:data|content|figures)\s+from\s+outside\b|\blimited\s+to\s+(?:data|records?)\s+(?:inside|within)\b/iu;
+const RECORDS_LEAVING =
+  /\b(?:see|sees|observe|observes|notice|notices)\s+(?:a\s+|the\s+|when\s+|that\s+)?records?\s+(?:leaves?|falls?\s+outside|drops?\s+out)\b|\bsee\s+when\s+records?\s+leave/iu;
+const LEAVING_VOCABULARY =
+  /\b(?:leave|leaves|leaving|left|drop(?:s|ped)?\s+out|fall(?:s)?\s+outside|no\s+longer\s+(?:match|in))\b/iu;
+const LEAVING_CONTRADICTION =
+  /\b(?:cannot|can't|can\s+not|will\s+not|won't|never|does\s+not|doesn't|is\s+not\s+able\s+to)\s+(?:see|observe|notice)\s+(?:a\s+|the\s+|when\s+|that\s+)?records?\s+(?:leaves?|falls?\s+outside|drops?\s+out)\b/iu;
+
+/** AS-28c and AS-28d: affirmed in recognised words, contradicted in recognised words, absent when no related word appears. */
+function timeDisclosureOutcome(
+  source: string,
+  topic: string,
+  { affirmed, contradicted, related }: { affirmed: boolean; contradicted: boolean; related: boolean }
+): AssertionOutcome {
+  return reviewWordingOutcome(
+    classifyReviewWording({ contradiction: contradicted, affirmative: affirmed, missing: !related }),
+    topic,
+    source
+  );
+}
 
 /** AS-28a: sampled exact bounds and the declared meaning must all be present. */
 function reviewedBounds(wording: string, source: string): AssertionOutcome {
@@ -2170,18 +2195,16 @@ export const AUTHORIZATION_GRANT_CASES = [
     return {
       byRecord: {
         "AS-28a": reviewedBounds(wording, source),
-        "AS-28c": observed(
-          source,
-          OUTSIDE_CONTENT.test(wording),
-          "The review discloses that matched records can hold content from outside the bounds.",
-          "The review does not disclose that matched records can hold content from outside the bounds."
-        ),
-        "AS-28d": observed(
-          source,
-          affirmsDisclosure(wording, RECORDS_LEAVING),
-          "The review discloses that the client can see records leave the window.",
-          "The review does not disclose that the client can see records leave the window."
-        ),
+        "AS-28c": timeDisclosureOutcome(source, "that matched records can hold content from outside the bounds", {
+          affirmed: affirmsDisclosure(wording, OUTSIDE_CONTENT),
+          contradicted: OUTSIDE_CONTRADICTION.test(wording),
+          related: OUTSIDE_VOCABULARY.test(wording),
+        }),
+        "AS-28d": timeDisclosureOutcome(source, "that the client can see records leave the window", {
+          affirmed: affirmsDisclosure(wording, RECORDS_LEAVING),
+          contradicted: LEAVING_CONTRADICTION.test(wording),
+          related: LEAVING_VOCABULARY.test(wording),
+        }),
       },
     };
   }),

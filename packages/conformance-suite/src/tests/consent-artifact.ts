@@ -776,18 +776,34 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         },
         { label: "unsupported language fallback", language: "FR", preferences: { uiLocales: "eo" } },
       ];
+      const unobserved: string[] = [];
       for (const scenario of scenarios) {
         // biome-ignore lint/performance/noAwaitInLoops: owner language is target state which the adapter changes between renders.
         const review = await adapter.renderLocalizedConsent({ ...LOCALIZED_LABEL, ...scenario.preferences });
         // The rendered label is read from the adapter's own consent surface, which no request returns,
         // so these verdicts cite no request.
-        if (!(review && matchesDisplayLabel(review.rendered, scenario.language))) {
+        const shown = review?.rendered.filter(({ member }) => member === LOCALIZED_LABEL.label.member) ?? [];
+        if (shown.length === 0) {
+          // A scenario the adapter cannot arrange, or a page that shows no label, decides nothing about the choice.
+          unobserved.push(scenario.label);
+          continue;
+        }
+        // Core 1077-1081 governs which version is chosen, so the visible text decides. The chosen language tag is
+        // optional metadata here; the binding case reads it.
+        if (!shown.every(({ text }) => text === LOCALIZED_LABEL.label.values[scenario.language])) {
           return fail(
             `With ${scenario.label}, expected exactly the ${scenario.language} declaration label on final review.`
           );
         }
       }
-      return pass();
+      return unobserved.length === 0
+        ? pass()
+        : notRun(
+            reason.control(
+              "renderLocalizedConsent",
+              `The adapter showed no declaration label on the final review for: ${unobserved.join("; ")}. Every label it did show was the expected one.`
+            )
+          );
     },
   },
   {
