@@ -26,7 +26,7 @@ import { PreconditionFailed } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { CoreContractUnavailable, errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, isUndecided, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { sample } from "./record-operator.ts";
@@ -309,11 +309,10 @@ function verdict(walk: Walk, notConstructed: readonly string[], subject: string)
   if (missing.length === 0 && walk.observed.length > 0) {
     return pass(walk.evidence);
   }
-  return {
-    outcome: "not-verified",
-    detail: `${subject}: observed ${walk.observed.length > 0 ? walk.observed.join("; ") : "no changed context"}. Not observed: ${missing.join("; ") || "every context"}.`,
-    evidence: walk.evidence,
-  };
+  return inconclusive(
+    `${subject} walk observed ${walk.observed.length > 0 ? walk.observed.join("; ") : "no changed context"}. Not observed: ${missing.join("; ") || "every context"}.`,
+    walk.evidence
+  );
 }
 
 /** Stop on an undeclared fixture row or unconfirmed contract before retaining that response. */
@@ -346,10 +345,12 @@ async function clientContexts(context: CaseContext, family: Family) {
   const primary = streams.find((stream) => fits(stream) && disposableStream(stream) && stream.fields.length > 1);
   if (!primary) {
     return {
-      unverified:
+      need: reason.fixture(
+        "disposable-context-stream",
         family === "page"
           ? "Requires a disposable stream with at least two records and two selectable fields."
-          : "Requires a disposable stream with up to 100 records and two selectable fields.",
+          : "Requires a disposable stream with up to 100 records and two selectable fields."
+      ),
     } as const;
   }
   const [firstField, secondField] = primary.fields;
@@ -358,7 +359,7 @@ async function clientContexts(context: CaseContext, family: Family) {
   const bindingNotConstructed: string[] = [];
   const original = await adapter.issueGrant(shape);
   if (!original) {
-    return { unverified: "The target could not issue a grant over the stream." } as const;
+    return { need: reason.control("issueGrant", "The target could not issue a grant over the stream.") };
   }
   const other = await adapter.issueGrant(shape);
   // Any other readable stream will do: the stream is the only part of the context that changes.
@@ -421,8 +422,8 @@ async function clientContexts(context: CaseContext, family: Family) {
 async function clientContextVerdict(context: CaseContext, family: Family): Promise<CaseVerdict> {
   const subject = family === "page" ? "Client page cursor" : "Client changes_since token";
   const plan = await clientContexts(context, family);
-  if ("unverified" in plan) {
-    return suiteError(plan.unverified);
+  if ("need" in plan) {
+    return notRun(plan.need);
   }
   const bindings = await judged(subject, async (walk) => {
     await walkFamily(
@@ -450,7 +451,7 @@ async function clientContextVerdict(context: CaseContext, family: Family): Promi
   });
   const primary =
     [bindings, contextVariants].find(({ outcome }) => outcome === "fail") ??
-    [bindings, contextVariants].find(({ outcome }) => outcome === "not-verified") ??
+    [bindings, contextVariants].find(isUndecided) ??
     bindings;
   return {
     ...primary,
@@ -503,7 +504,7 @@ function strictOwnerView(
 async function ownerContexts(context: CaseContext, family: Family) {
   const { adapter, streams } = context;
   if (!adapter.capabilities.ownerTokens) {
-    return { unverified: "The target declares no owner tokens." } as const;
+    return { need: reason.control("ownerToken", "The target declares no owner tokens.") };
   }
   const token = await adapter.ownerToken();
   const fits = (stream: SeededStream) =>
@@ -511,8 +512,12 @@ async function ownerContexts(context: CaseContext, family: Family) {
   const primary = streams.find((stream) => fits(stream) && disposableStream(stream) && stream.fields.length > 1);
   if (!(token && primary)) {
     return {
-      unverified:
-        "Requires an owner token and a stream whose every record is declared in disposableOwnerRecords, with two selectable fields and enough records to page.",
+      need: token
+        ? reason.fixture(
+            "disposable-context-stream",
+            "Requires a stream whose every record is declared in disposableOwnerRecords, with two selectable fields and enough records to page."
+          )
+        : reason.control("ownerToken", "Requires an owner token."),
     } as const;
   }
   const readParams = adapter.ownerReadParams ?? {};
@@ -572,8 +577,8 @@ async function ownerContexts(context: CaseContext, family: Family) {
 async function ownerContextVerdict(context: CaseContext, family: Family): Promise<CaseVerdict> {
   const subject = family === "page" ? "Owner page cursor" : "Owner changes_since token";
   const plan = await ownerContexts(context, family);
-  if ("unverified" in plan) {
-    return suiteError(plan.unverified);
+  if ("need" in plan) {
+    return notRun(plan.need);
   }
   return await judged(subject, async (walk) => {
     await walkFamily(context.adapter, family, plan.origin, plan.variants, walk);
@@ -672,12 +677,22 @@ async function ownerExactFilterContext(context: CaseContext, family: Family): Pr
       query: { ...query, ...exactFilterStart(family, 100) },
     });
     if (empty.status !== 200 || object(empty.json)?.has_more !== false || rows(empty.json)?.length !== 0) {
-      return suiteError("The operator fixture did not establish an empty scoped owner opening.");
+      return notRun(
+        reason.fixture(
+          "disposable-owner-records",
+          "The operator fixture did not establish an empty scoped owner opening."
+        )
+      );
     }
     for (const input of inputs) {
       // biome-ignore lint/performance/noAwaitInLoops: commit each fixture record before opening either control.
       if ((await arrange("insert a disposable owner record", () => fixture.write(input))) !== "accepted") {
-        return suiteError("The operator fixture did not accept all three disposable owner records.");
+        return notRun(
+          reason.productAnswered(
+            "recordOperatorFixture.write",
+            "The operator fixture did not accept all three disposable owner records."
+          )
+        );
       }
     }
     for (const [caller, expected] of [
@@ -699,18 +714,24 @@ async function ownerExactFilterContext(context: CaseContext, family: Family): Pr
     // A fresh token keeps a refusal of an already consumed token from satisfying the binding check.
     const issued = await issueExactFilterReplay(readFor(origin), family, all);
     if (!issued) {
-      return suiteError("The unfiltered opening did not issue a fresh token with the expected records.", walk.evidence);
+      return inconclusive(
+        "The unfiltered opening did not issue a fresh token with the expected records.",
+        walk.evidence
+      );
     }
     return await checkExactFilterReplay(readFor(filtered), family, issued, walk.evidence);
   } catch (error) {
     if (error instanceof ForeignRows) {
-      return suiteError(
-        "An owner filter control returned a record outside the scoped disposable inventory.",
+      return notRun(
+        reason.fixture(
+          "disposable-owner-records",
+          "An owner filter control returned a record outside the scoped disposable inventory."
+        ),
         walk.evidence
       );
     }
     if (error instanceof PreconditionFailed) {
-      return suiteError(error.message, walk.evidence);
+      return notRun(reason.fixture("disposable-owner-records", error.message), walk.evidence);
     }
     throw error;
   }
@@ -731,7 +752,10 @@ async function checkExactFilterControl(
   const first = await readPage(exactFilterStart(family, 100));
   const error = errorBody(first);
   if (filtered && first.status === 400 && error?.code === "invalid_request" && error.type === "invalid_request_error") {
-    return suiteError("The target refuses this optional owner exact filter.", evidence);
+    return notRun(
+      reason.productAnswered("owner-exact-filter-opening", "The target refuses this optional owner exact filter."),
+      evidence
+    );
   }
   const opened = await exactFilterOpening(readPage, first, expected, family, 100);
   if (typeof opened === "string") {
@@ -740,14 +764,14 @@ async function checkExactFilterControl(
   if (family === "sync") {
     const resumed = await readPage({ changes_since: opened.checkpoint, limit: "100" });
     if (!terminalToken(resumed) || rows(resumed.json)?.length !== 0) {
-      return suiteError(`${label} did not resume to an empty terminal sync page (HTTP ${resumed.status}).`, evidence);
+      return inconclusive(`${label} did not resume to an empty terminal sync page (HTTP ${resumed.status}).`, evidence);
     }
     return undefined;
   }
   const paged = await readPage(exactFilterStart(family, 1));
   const result = await exactFilterOpening(readPage, paged, expected, family, 1);
   if (typeof result === "string") {
-    return suiteError(`${label} with pagination ${result}.`, evidence);
+    return inconclusive(`${label} with pagination ${result}.`, evidence);
   }
   return undefined;
 }
@@ -777,13 +801,13 @@ async function checkExactFilterReplay(
     const replay = await readPage(issued);
     const { status } = replay;
     if (status === 429 || status >= 500) {
-      return suiteError(`The owner exact filter replay was unavailable (HTTP ${status}).`, evidence);
+      return inconclusive(`The owner exact filter replay was unavailable (HTTP ${status}).`, evidence);
     }
     if (isCursorExpired(replay)) {
-      return suiteError("The owner exact filter replay reported expiry (HTTP 410 cursor_expired).", evidence);
+      return inconclusive("The owner exact filter replay reported expiry (HTTP 410 cursor_expired).", evidence);
     }
     if (!continuationDecision(replay)) {
-      return suiteError("The owner exact filter replay had no decoded protocol reply.", evidence);
+      return inconclusive("The owner exact filter replay had no decoded protocol reply.", evidence);
     }
     const fault = refusalFault(
       replay,
@@ -894,8 +918,11 @@ async function ownerSyncEligibility(context: CaseContext): Promise<CaseVerdict> 
   const write = adapter.writeRecordField?.bind(adapter);
   const token = adapter.capabilities.ownerTokens ? await adapter.ownerToken() : null;
   if (!(token && write)) {
-    return suiteError(
-      "Requires owner tokens and the writeRecordField hook, so a change can be confined to one field of a disposable owner record."
+    return notRun(
+      reason.control(
+        "writeRecordField",
+        "Requires owner tokens and the writeRecordField hook, so a change can be confined to one field of a disposable owner record."
+      )
     );
   }
   const stream = streams.find(

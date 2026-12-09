@@ -6,7 +6,7 @@ import type { IssuedGrant } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 import { Observation } from "./resource-family-kit.ts";
@@ -109,8 +109,11 @@ export const CROSS_STREAM_LOOKUP: ConformanceCase = {
       }) ||
       !grantsBelongTogether([targetOnly, sourceOnly.grant, excluded.grant], target.sourceId)
     ) {
-      return suiteError(
-        "Requires distinct issued source-only, target-only and time-bounded grants for the same seeded target."
+      return notRun(
+        reason.fixture(
+          "independent-stream-grants",
+          "Requires distinct issued source-only, target-only and time-bounded grants for the same seeded target."
+        )
       );
     }
 
@@ -208,7 +211,7 @@ export const CROSS_STREAM_LOOKUP: ConformanceCase = {
       return fail(verdict.detail, evidence);
     }
     if (verdict.outcome === "not-verified") {
-      return suiteError(verdict.missingInput, evidence);
+      return inconclusive(verdict.missingInput, evidence);
     }
     return pass(evidence);
   },

@@ -6,7 +6,7 @@ import type { ResourceReferenceFixture, SparseProjectionFixture } from "../harne
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
@@ -22,7 +22,7 @@ function undecidedResume(response: PdppResponse) {
 
 function failedOrUnobservedResume(response: PdppResponse, contradiction: string, evidence: readonly Evidence[]) {
   const missing = undecidedResume(response);
-  return missing ? suiteError(missing, evidence) : fail(contradiction, evidence);
+  return missing ? inconclusive(missing, evidence) : fail(contradiction, evidence);
 }
 
 function terminal(response: PdppResponse) {
@@ -79,12 +79,20 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
   const { adapter, path } = context;
   const { grant, stream, record, requestedField, requiredFields, omittedField, sync } = fixture;
   if (!sync) {
-    return suiteError("Requires an independent write and stored-value readback on the disposable sparse fixture.");
+    return notRun(
+      reason.fixture(
+        "disposable-sparse-projection",
+        "Requires an independent write and stored-value readback on the disposable sparse fixture."
+      )
+    );
   }
   const frozen = await resolvedFieldAllowlist(adapter, grant, stream);
   if (!hasIndependentSparseWitness(fixture, frozen, sync.hiddenField)) {
-    return suiteError(
-      "The disposable fixture did not independently distinguish the requested field, a granted omitted field and a field outside the grant."
+    return notRun(
+      reason.fixture(
+        "disposable-sparse-projection",
+        "The disposable fixture did not independently distinguish the requested field, a granted omitted field and a field outside the grant."
+      )
     );
   }
   const endpoint = path(`/streams/${encodeURIComponent(stream)}/records`);
@@ -120,7 +128,12 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
       !(change && isDeepStrictEqual(change.before, record.data[field])) ||
       isDeepStrictEqual(change.before, change.after)
     ) {
-      return suiteError(`The adapter did not verify the requested stored-value change to ${field}.`);
+      return notRun(
+        reason.fixture(
+          "disposable-sparse-projection",
+          `The adapter did not verify the requested stored-value change to ${field}.`
+        )
+      );
     }
     const delta = await read(cursor);
     evidence.push(delta.evidence);
@@ -162,8 +175,11 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
   const { grant, stream, record, requestedField, requiredFields, omittedField, sync } = fixture;
   const unavailable = requiredFields.filter((field) => !Object.hasOwn(record.data, field));
   if (!unavailable.length || record.data[requestedField] !== null || requiredFields.includes(requestedField)) {
-    return suiteError(
-      "The fixture did not distinguish an unavailable frozen-required field from a granted optional field with stored null."
+    return notRun(
+      reason.fixture(
+        "disposable-sparse-projection",
+        "The fixture did not distinguish an unavailable frozen-required field from a granted optional field with stored null."
+      )
     );
   }
   const endpoint = path(`/streams/${encodeURIComponent(stream)}/records`);
@@ -189,15 +205,21 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
     );
   }
   if (!sync) {
-    return suiteError(
-      "Requires an independent write and stored-value readback on the disposable sparse fixture: the resumed sparse row was never observed.",
+    return notRun(
+      reason.fixture(
+        "disposable-sparse-projection",
+        "Requires an independent write and stored-value readback on the disposable sparse fixture: the resumed sparse row was never observed."
+      ),
       evidence
     );
   }
   const frozen = await resolvedFieldAllowlist(adapter, grant, stream);
   if (!hasIndependentSparseWitness(fixture, frozen, sync.hiddenField)) {
-    return suiteError(
-      "The disposable fixture did not independently distinguish the requested field, a granted omitted field and a field outside the grant."
+    return notRun(
+      reason.fixture(
+        "disposable-sparse-projection",
+        "The disposable fixture did not independently distinguish the requested field, a granted omitted field and a field outside the grant."
+      )
     );
   }
   const change = await arrange("write the granted omitted field of the disposable fixture", () =>
@@ -207,13 +229,18 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
     !(change && isDeepStrictEqual(change.before, record.data[omittedField])) ||
     isDeepStrictEqual(change.before, change.after)
   ) {
-    return suiteError(`The adapter did not verify the requested stored-value change to ${omittedField}.`);
+    return notRun(
+      reason.fixture(
+        "disposable-sparse-projection",
+        `The adapter did not verify the requested stored-value change to ${omittedField}.`
+      )
+    );
   }
   const delta = await read(initial.checkpoint);
   evidence.push(delta.evidence);
   const missing = undecidedResume(delta);
   if (missing) {
-    return suiteError(missing, evidence);
+    return inconclusive(missing, evidence);
   }
   const closed = terminal(delta);
   const matching = closed?.data.filter((row) => matches(row, record.id, record.instanceId)) ?? [];
@@ -233,8 +260,11 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
   const { adapter, path } = context;
   const { referring, target, allowed, sync } = fixture;
   if (!sync) {
-    return suiteError(
-      "Requires ordinary delete and restore controls for the independently seeded disposable reference target."
+    return notRun(
+      reason.fixture(
+        "disposable-reference-target-controls",
+        "Requires ordinary delete and restore controls for the independently seeded disposable reference target."
+      )
     );
   }
   const token = allowed.grant.accessToken;
@@ -263,15 +293,18 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
     !original ||
     !isDeepStrictEqual(original[referring.field], resolved)
   ) {
-    return suiteError(
-      "The independent baseline did not establish two visible rows, a reachable target, and a resolved referring field."
+    return notRun(
+      reason.fixture(
+        "disposable-reference-target-controls",
+        "The independent baseline did not establish two visible rows, a reachable target, and a resolved referring field."
+      )
     );
   }
   const unchanged = await list({ changes_since: baseline.checkpoint, limit: "2" });
   evidence.push(unchanged.evidence);
   const controlMissing = undecidedResume(unchanged);
   if (controlMissing) {
-    return suiteError(controlMissing, evidence);
+    return inconclusive(controlMissing, evidence);
   }
   const noChange = terminal(unchanged);
   if (!noChange || noChange.data.some(identity)) {
@@ -289,12 +322,17 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
     firstRows?.length !== 1 ||
     firstRows.some(identity)
   ) {
-    return suiteError(
-      "The referring record was not independently arranged after the first page of the two-record session."
+    return notRun(
+      reason.fixture(
+        "disposable-reference-target-controls",
+        "The referring record was not independently arranged after the first page of the two-record session."
+      )
     );
   }
   if (!(await arrange("delete the disposable reference target", sync.deleteTarget))) {
-    return suiteError("The adapter could not delete its disposable target.");
+    return notRun(
+      reason.fixture("disposable-reference-target-controls", "The adapter could not delete its disposable target.")
+    );
   }
   const deleted = await targetRead();
   evidence.push(deleted.evidence);
@@ -308,7 +346,7 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
   evidence.push(resumedPage.evidence);
   const continuationMissing = undecidedResume(resumedPage);
   if (continuationMissing) {
-    return suiteError(continuationMissing, evidence);
+    return inconclusive(continuationMissing, evidence);
   }
   const later = terminal(resumedPage);
   const redactedData = { ...original, [referring.field]: redacted };
@@ -319,7 +357,7 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
   evidence.push(changed.evidence);
   const deltaMissing = undecidedResume(changed);
   if (deltaMissing) {
-    return suiteError(deltaMissing, evidence);
+    return inconclusive(deltaMissing, evidence);
   }
   const delta = terminal(changed);
   if (!(delta && isDeepStrictEqual(singleMatchingRow(delta.data, identity)?.data, redactedData))) {
@@ -329,7 +367,12 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
     );
   }
   if (!(await arrange("restore the disposable reference target", sync.restoreTarget))) {
-    return suiteError("The adapter could not restore its target to the earlier stored state.");
+    return notRun(
+      reason.fixture(
+        "disposable-reference-target-controls",
+        "The adapter could not restore its target to the earlier stored state."
+      )
+    );
   }
   const restored = await targetRead();
   evidence.push(restored.evidence);
@@ -344,7 +387,7 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
   const replayed = terminal(replay);
   const replayMissing = undecidedResume(replay);
   if (replayMissing) {
-    return suiteError(replayMissing, evidence);
+    return inconclusive(replayMissing, evidence);
   }
   if (!checkHistory) {
     return referenceReplayVerdict(
@@ -385,8 +428,11 @@ async function checkDependencyHistory(
   evidence: Evidence[]
 ) {
   if (!(remove && (await arrange("remove the original reference dependency history", () => remove(old))))) {
-    return suiteError(
-      "Requires independent evidence that the history for the original reference checkpoint is unavailable."
+    return notRun(
+      reason.fixture(
+        "disposable-reference-target-controls",
+        "Requires independent evidence that the history for the original reference checkpoint is unavailable."
+      )
     );
   }
   const expired = await list({ changes_since: old, limit: "2" });
@@ -400,7 +446,7 @@ async function checkDependencyHistory(
   }
   const missing = undecidedResume(control);
   if (missing) {
-    return suiteError(missing, evidence);
+    return inconclusive(missing, evidence);
   }
   return terminal(control)
     ? pass(evidence)

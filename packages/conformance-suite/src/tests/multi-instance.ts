@@ -19,7 +19,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, notRun, pass, arrange as prerequisite, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass, arrange as prerequisite } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { freshnessVerdictMembers } from "./freshness-verdict.ts";
@@ -61,11 +61,19 @@ async function arrange(adapter: TargetAdapter): Promise<MultiInstanceFixture | C
   }
   const fixture = await adapter.issueMultiInstanceGrant();
   if (!fixture) {
-    return suiteError("The target could not issue a grant listing two instance handles for one stream.");
+    return notRun(
+      reason.control(
+        "issueMultiInstanceGrant",
+        "The target could not issue a grant listing two instance handles for one stream."
+      )
+    );
   }
   if (fixture.instanceIds.length < 2 || fixture.records.length <= 100) {
-    return suiteError(
-      "The adapter's multi-instance fixture lists fewer than two instances or no more than 100 records, which cannot show a limit, order or cursor defect."
+    return notRun(
+      reason.fixture(
+        "multi-instance-grant",
+        "The adapter's multi-instance fixture lists fewer than two instances or no more than 100 records, which cannot show a limit, order or cursor defect."
+      )
     );
   }
   return fixture;
@@ -224,7 +232,12 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const query = adapter.ownerReadParams ?? {};
       if ("instance_id" in query) {
-        return suiteError("The adapter's owner read parameters already select an instance.");
+        return notRun(
+          reason.fixture(
+            "single-instance-owner-read",
+            "The adapter's owner read parameters already select an instance."
+          )
+        );
       }
       const fixture = await adapter.singleInstanceOwnerReadFixture?.();
       if (!fixture) {
@@ -238,7 +251,12 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       const { stream, id, instanceId, token } = fixture;
       const expectedFields = Object.entries(fixture.expectedData ?? {});
       if (!expectedFields.some(([field, value]) => field !== "id" && value !== undefined)) {
-        return suiteError("The owner fixture does not provide a distinctive independently seeded data value.");
+        return notRun(
+          reason.fixture(
+            "single-instance-owner-read",
+            "The owner fixture does not provide a distinctive independently seeded data value."
+          )
+        );
       }
       const endpoint = path(`/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`);
       const explicit = await requestCore(adapter.baseUrl, endpoint, {
@@ -246,11 +264,9 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         query: { ...query, instance_id: instanceId },
       });
       if (!readsSeededRecord(explicit, fixture, expectedFields)) {
-        return {
-          outcome: "not-verified",
-          detail: "The explicit selector did not return the owner fixture record with its seeded data.",
-          evidence: [explicit.evidence],
-        };
+        return inconclusive("The explicit selector did not return the owner fixture record with its seeded data.", [
+          explicit.evidence,
+        ]);
       }
       const omitted = await requestCore(adapter.baseUrl, endpoint, { token, query });
       const evidence = [explicit.evidence, omitted.evidence];
@@ -279,22 +295,35 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       }
       const { grant, stream, id, instanceId } = fixture;
       if (!(grant.accessToken && stream && id)) {
-        return suiteError("The client detail fixture does not provide a credential, stream, and seeded record key.");
+        return notRun(
+          reason.fixture(
+            "single-instance-client-read",
+            "The client detail fixture does not provide a credential, stream, and seeded record key."
+          )
+        );
       }
       if (!hasFrozenSingleInstance(grant, stream, instanceId)) {
-        return suiteError("The frozen client grant does not establish exactly one handle matching the seeded record.");
+        return notRun(
+          reason.fixture(
+            "single-instance-client-read",
+            "The frozen client grant does not establish exactly one handle matching the seeded record."
+          )
+        );
       }
       const expectedFields = grantedSeededFields(grant, stream, fixture.expectedData);
       if (!expectedFields) {
-        return suiteError(
-          "The client fixture does not provide distinctive independently seeded data authorized by the frozen grant."
+        return notRun(
+          reason.fixture(
+            "single-instance-client-read",
+            "The client fixture does not provide distinctive independently seeded data authorized by the frozen grant."
+          )
         );
       }
       const endpoint = path(`/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`);
       const token = grant.accessToken;
       const control = await requestCore(adapter.baseUrl, endpoint, { token, query: { instance_id: instanceId } });
       if (!readsSeededRecord(control, fixture, expectedFields)) {
-        return suiteError(
+        return inconclusive(
           "The explicit covered selector did not return the client fixture record with its seeded data.",
           [control.evidence]
         );
@@ -319,25 +348,32 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const fixture = await adapter.singleInstanceClientReadFixture?.();
       if (!fixture) {
-        return suiteError("Requires a singleInstanceClientReadFixture with a client grant for one stream.");
+        return notRun(
+          reason.fixture(
+            "single-instance-client-read",
+            "Requires a singleInstanceClientReadFixture with a client grant for one stream."
+          )
+        );
       }
       const { grant, stream, instanceId } = fixture;
       if (!(grant.accessToken && stream)) {
-        return suiteError("The client fixture does not provide a credential and stream.");
+        return notRun(
+          reason.fixture("single-instance-client-read", "The client fixture does not provide a credential and stream.")
+        );
       }
       const list = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream)}/records`), {
         token: grant.accessToken,
       });
       const evidence = [list.evidence];
       if (list.status !== 200) {
-        return suiteError(
+        return inconclusive(
           "The client record list did not return 200, so its freshness entries cannot be inspected.",
           evidence
         );
       }
       const freshness = (list.json as { freshness?: unknown } | undefined)?.freshness;
       if (freshness === undefined) {
-        return suiteError(
+        return inconclusive(
           "The record list attaches no freshness. Core makes freshness optional, so there is no entry to inspect.",
           evidence
         );
@@ -359,7 +395,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       return freshness.length > 0 &&
         freshness.some((entry) => (entry as { instance_id?: unknown }).instance_id === instanceId)
         ? pass(evidence)
-        : suiteError(
+        : inconclusive(
             "The freshness array does not list the granted instance, so its entries cannot be judged.",
             evidence
           );
@@ -382,15 +418,28 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       }
       const { grant, stream, id, instanceId } = fixture;
       if (!(grant.accessToken && stream && id)) {
-        return suiteError("The client detail fixture does not provide a credential, stream, and seeded record key.");
+        return notRun(
+          reason.fixture(
+            "single-instance-client-read",
+            "The client detail fixture does not provide a credential, stream, and seeded record key."
+          )
+        );
       }
       if (!hasFrozenSingleInstance(grant, stream, instanceId)) {
-        return suiteError("The frozen client grant does not establish exactly one handle matching the seeded record.");
+        return notRun(
+          reason.fixture(
+            "single-instance-client-read",
+            "The frozen client grant does not establish exactly one handle matching the seeded record."
+          )
+        );
       }
       const expectedFields = grantedSeededFields(grant, stream, fixture.expectedData);
       if (!expectedFields) {
-        return suiteError(
-          "The client fixture does not provide distinctive independently seeded data authorized by the frozen grant."
+        return notRun(
+          reason.fixture(
+            "single-instance-client-read",
+            "The client fixture does not provide distinctive independently seeded data authorized by the frozen grant."
+          )
         );
       }
 
@@ -400,11 +449,9 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         requestCore(adapter.baseUrl, endpoint, { token, query: { instance_id: instanceId } })
       );
       if (!readsSeededRecord(explicit, fixture, expectedFields)) {
-        return {
-          outcome: "not-verified",
-          detail: "The explicit selector did not return the client fixture record with its seeded data.",
-          evidence: [explicit.evidence],
-        };
+        return inconclusive("The explicit selector did not return the client fixture record with its seeded data.", [
+          explicit.evidence,
+        ]);
       }
       const omitted = await requestCore(adapter.baseUrl, endpoint, { token });
       const evidence = [explicit.evidence, omitted.evidence];
@@ -436,7 +483,12 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       );
       const other = fixture.instanceIds.find((id) => id !== unique?.instanceId);
       if (!(unique && other)) {
-        return suiteError("Requires a fixture key present on exactly one of the granted instances.");
+        return notRun(
+          reason.fixture(
+            "multi-instance-distinct-records",
+            "Requires a fixture key present on exactly one of the granted instances."
+          )
+        );
       }
       const token = fixture.grant.accessToken;
       const endpoint = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
@@ -500,7 +552,12 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       const second = fixture.records.find((entry) => entry.instanceId !== unique?.instanceId);
       const wrong = fixture.instanceIds.find((id) => id !== unique?.instanceId);
       if (!(unique && second && wrong)) {
-        return suiteError("Requires a fixture key present in exactly one of two instances covered by the owner scope.");
+        return notRun(
+          reason.fixture(
+            "multi-instance-distinct-records",
+            "Requires a fixture key present in exactly one of two instances covered by the owner scope."
+          )
+        );
       }
       const endpoint = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
       const route = (id: string) => `${endpoint}/${encodeURIComponent(id)}`;
@@ -525,7 +582,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
           readsRecord(controls[1] as (typeof controls)[number], second)
         )
       ) {
-        return suiteError(
+        return inconclusive(
           "The owner scope did not read the fixture records from two instances when each was selected."
         );
       }
@@ -555,14 +612,23 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       // namespace is disposable and isolated. The read variants above still judge
       // a target that is not so vouched for.
       if (adapter.multiInstanceOwnerNamespaceDisposable !== true) {
-        return suiteError(OWNER_DELETE_NOT_DISPOSABLE_SKIP);
+        return notRun(reason.control("multiInstanceOwnerNamespaceDisposable", OWNER_DELETE_NOT_DISPOSABLE_SKIP));
       }
       const bareDelete = await send("DELETE", unique.id);
       evidence.push(bareDelete.evidence);
       if ([405, 501].includes(bareDelete.status)) {
-        return suiteError(
-          `DELETE returned ${bareDelete.status} without instance_id, leaving selector handling unobserved.`
-        );
+        return bareDelete.status === 405
+          ? notRun(
+              reason.productAnswered(
+                "owner-delete-record",
+                `DELETE returned ${bareDelete.status} without instance_id, leaving selector handling unobserved.`
+              ),
+              [bareDelete.evidence]
+            )
+          : inconclusive(
+              `DELETE returned ${bareDelete.status} without instance_id, leaving selector handling unobserved.`,
+              [bareDelete.evidence]
+            );
       }
       if (!refused(bareDelete, 400, "invalid_request")) {
         return fail(
@@ -631,7 +697,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
           );
         }
         if (result.stoppedAt) {
-          return suiteError(NO_NEXT_CURSOR_SKIP);
+          return inconclusive(NO_NEXT_CURSOR_SKIP);
         }
         if (found.missing.length > 0 || !found.complete) {
           return fail(
@@ -658,8 +724,11 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         fixture.sortField === undefined ||
         (fixture.sortField !== null && fixture.sortField !== fixture.cursorField)
       ) {
-        return suiteError(
-          "The fixture did not establish whether the granted sort field matches the seeded temporal field."
+        return notRun(
+          reason.fixture(
+            "multi-instance-grant",
+            "The fixture did not establish whether the granted sort field matches the seeded temporal field."
+          )
         );
       }
       const query = fixture.sortField === null ? { limit: "100" } : { limit: "100", order: "asc" };
@@ -678,7 +747,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         (_id, index) => seen[index] !== expected[index]
       );
       if (firstWrong < 0 && result.stoppedAt) {
-        return suiteError(NO_NEXT_CURSOR_SKIP);
+        return inconclusive(NO_NEXT_CURSOR_SKIP);
       }
       if (firstWrong >= 0 || seen.length !== expected.length) {
         return fail(
@@ -710,7 +779,9 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       }
       const [first, second] = fixture.instanceIds;
       if (!(first && second) || compareCodePoints(first, second) >= 0) {
-        return suiteError("Requires two fixture handles in Unicode code-point order.");
+        return notRun(
+          reason.fixture("multi-instance-grant", "Requires two fixture handles in Unicode code-point order.")
+        );
       }
       const result = await walk(run, fixture, { limit: "4", order: "asc" });
       if (result.stoppedAt?.reason === "status") {
@@ -734,7 +805,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
           result.evidence
         );
       }
-      return result.stoppedAt ? suiteError(NO_NEXT_CURSOR_SKIP) : pass(result.evidence);
+      return result.stoppedAt ? inconclusive(NO_NEXT_CURSOR_SKIP) : pass(result.evidence);
     },
   },
 
@@ -806,7 +877,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         return stuck;
       }
       if (result.stoppedAt) {
-        return suiteError(NO_NEXT_CURSOR_SKIP);
+        return inconclusive(NO_NEXT_CURSOR_SKIP);
       }
       const token = result.terminal?.next_changes_since;
       if (typeof token !== "string" || token.length === 0) {

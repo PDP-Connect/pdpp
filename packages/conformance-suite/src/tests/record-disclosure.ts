@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 
@@ -157,7 +157,7 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!transaction.disclosure) {
-        return suiteError("The adapter cannot observe the pre-approval render.");
+        return notRun(reason.fixture("pre-approval-render", "The adapter cannot observe the pre-approval render."));
       }
       const { identifiesRecord, explainsIdentifierRemainsWhenFieldWithheld } = transaction.disclosure;
       if (!(identifiesRecord && explainsIdentifierRemainsWhenFieldWithheld)) {
@@ -180,13 +180,23 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
     async run({ adapter }) {
       const fixture = await adapter.envelopeConsentFixture?.();
       if (!fixture || fixture.controlStream === fixture.restrictedStream) {
-        return suiteError("Requires an ordinary owner decision fixture with a separately issuable control stream.");
+        return notRun(
+          reason.fixture(
+            "isolated-owner-consent-transactions",
+            "Requires an ordinary owner decision fixture with a separately issuable control stream."
+          )
+        );
       }
       const control = await arrange("open an acceptable review", () => fixture.openReview("required"));
       const optional = await arrange("open an optional-stream review", () => fixture.openReview("optional"));
       const required = await arrange("open a required-stream review", () => fixture.openReview("required"));
       if (!(control && optional && required)) {
-        return suiteError("The fixture did not expose all three isolated consent transactions.");
+        return notRun(
+          reason.fixture(
+            "isolated-owner-consent-transactions",
+            "The fixture did not expose all three isolated consent transactions."
+          )
+        );
       }
       const approved = await control.decide(true);
       if (
@@ -259,7 +269,12 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
         before.value.claims.length === 0 ||
         !isDeepStrictEqual(before.value, unchanged.value)
       ) {
-        return suiteError("The unchanged controls did not establish a stable nonempty evidence series.");
+        return notRun(
+          reason.fixture(
+            "independent-evidence-edit-controls",
+            "The unchanged controls did not establish a stable nonempty evidence series."
+          )
+        );
       }
       const containsMarker = (sample: { readonly claims: unknown }) =>
         fixture.withheldMarkers.some((marker) => JSON.stringify(sample.claims ?? []).includes(marker));
@@ -267,7 +282,12 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
         return fail("Evidence contained an independently withheld marker before the hidden edit.", evidence);
       }
       if (!(await arrange("commit the independently confirmed hidden edit", () => fixture.change("hidden")))) {
-        return suiteError("The fixture could not independently commit the hidden edit.");
+        return notRun(
+          reason.fixture(
+            "independent-evidence-edit-controls",
+            "The fixture could not independently commit the hidden edit."
+          )
+        );
       }
       const hidden = await readSample();
       evidence.push(hidden.evidence);
@@ -275,7 +295,12 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
         return fail("The hidden-only edit changed evidence or data, or exposed a withheld marker.", evidence);
       }
       if (!(await arrange("commit the independently confirmed visible edit", () => fixture.change("visible")))) {
-        return suiteError("The fixture could not independently commit the separate visible edit control.");
+        return notRun(
+          reason.fixture(
+            "independent-evidence-edit-controls",
+            "The fixture could not independently commit the separate visible edit control."
+          )
+        );
       }
       const visible = await readSample();
       evidence.push(visible.evidence);
