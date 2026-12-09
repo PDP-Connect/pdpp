@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, randomBytes } from "node:crypto";
-import { attributeProductAnswer } from "../harness/answer-attribution.ts";
+import { attributeAnswer, attributeProductAnswer, compareSentParameters } from "../harness/answer-attribution.ts";
 import { CaseStop, established, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, object } from "../harness/client-selection.ts";
@@ -12,7 +12,8 @@ import type {
   AuthorizationOwnerChoice,
   AuthorizationReview,
 } from "../harness/families/authorization.ts";
-import { type AnswerAttributionReceipt, isProductAnswerNonDecision, ProductAnswer } from "../harness/product-answer.ts";
+import type { AnswerAttributionReceipt, SentParameters } from "../harness/product-answer.ts";
+import { isProductAnswerNonDecision, ProductAnswer } from "../harness/product-answer.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { DeclarationAcceptance } from "../harness/selection-fixture.ts";
 import {
@@ -23,7 +24,8 @@ import {
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import type { NeedCode, Owner, Reason } from "../report/verdict.ts";
 import { INPUT, isUndecidedOutcome, ownerOf, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
-import { type AcceptanceDuty, dutyFor } from "../requirements/acceptance-duties.ts";
+import type { AcceptanceDuty } from "../requirements/acceptance-duties.ts";
+import { dutyFor } from "../requirements/acceptance-duties.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import type { PublicAnswerForm, PublicRefusalAnswer, PublicRefusalDecision } from "./public-refusal-answer.ts";
 import {
@@ -202,6 +204,49 @@ function observeExchange(
 /** The authorization-endpoint URL each direct request was sent to, so an inline sign-in page can be followed. */
 const authorizationUrls = new WeakMap<Response, string>();
 
+/**
+ * What the suite built and asked for, by the response it got back. Only a request a case expects the product to accept
+ * is recorded (a deliberate probe is not), so a refusal is attributed only to a request the suite knows was valid.
+ */
+interface BuiltRequest {
+  readonly asked: SentParameters;
+  readonly request: AnswerAttributionReceipt["request"];
+}
+const builtRequests = new WeakMap<Response, BuiltRequest>();
+const VALID_REQUEST: BuiltRequest["request"] = { kind: "valid" };
+
+/** The request as an adapter that translates it would receive it: the JSON members of the form body, decoded (§6.4). */
+function decodedParameters(query: URLSearchParams): SentParameters {
+  const decoded: Record<string, unknown> = {};
+  for (const [name, value] of query) {
+    decoded[name] = value;
+    if (name === "authorization_details" || name === "client_display") {
+      try {
+        decoded[name] = JSON.parse(value);
+      } catch {
+        // Not JSON: it stays the string the suite sent, and an adapter that reports an object will not match it.
+      }
+    }
+  }
+  return decoded;
+}
+
+function recorded(response: Response, query: URLSearchParams, request: BuiltRequest["request"] | null): Response {
+  if (request) {
+    builtRequests.set(response, { asked: decodedParameters(query), request });
+  }
+  return response;
+}
+
+/** Whether the request the adapter played is the one the suite built (rows X1 to X3). Absent a played step it is direct. */
+function translationOf(family: Pick<AuthorizationFamily, "playedEntry">, response: Response, built: BuiltRequest) {
+  const played = family.playedEntry;
+  if (!played || played.exchangeOf(response) === undefined) {
+    return { kind: "direct" } as const;
+  }
+  return compareSentParameters("authorization.submit", built.asked, played.sentParameters?.(response));
+}
+
 export function exchangeEvidence(
   ...responses: readonly (Response | undefined)[]
 ): Promise<CapturedAuthorizationExchange[]> {
@@ -274,7 +319,11 @@ export async function discovery(family: AuthorizationFamily) {
   return record(await response.json());
 }
 
-export async function oauth(family: AuthorizationFamily, client = family.client) {
+export async function oauth(
+  family: AuthorizationFamily,
+  client = family.client,
+  request: BuiltRequest["request"] = VALID_REQUEST
+) {
   const metadata = await discovery(family);
   function endpoint(name: string) {
     const address = metadata[name];
@@ -297,20 +346,28 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
     });
   const advertisesPar = typeof metadata.pushed_authorization_request_endpoint === "string";
   const stagesViaPar = advertisesPar && family.authorizationEntry !== "direct";
-  const post = async (name: "pushed_authorization_request_endpoint" | "token_endpoint", body: URLSearchParams) =>
-    observeExchange(
-      await family.request(
-        new Request(endpoint(name), {
-          method: "POST",
-          body,
-          redirect: "manual",
-        })
+  const post = async (
+    name: "pushed_authorization_request_endpoint" | "token_endpoint",
+    body: URLSearchParams,
+    built: BuiltRequest["request"] | null = null
+  ) =>
+    recorded(
+      observeExchange(
+        await family.request(
+          new Request(endpoint(name), {
+            method: "POST",
+            body,
+            redirect: "manual",
+          })
+        ),
+        name === "token_endpoint" ? "token" : "pushed authorization request",
+        "POST",
+        client
       ),
-      name === "token_endpoint" ? "token" : "pushed authorization request",
-      "POST",
-      client
+      body,
+      built
     );
-  const authorize = async (query: URLSearchParams) => {
+  const authorize = async (query: URLSearchParams, built: BuiltRequest["request"] | null = null) => {
     const location = endpoint("authorization_endpoint");
     location.search = query.toString();
     const response = observeExchange(
@@ -321,14 +378,20 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
       family.playedEntry
     );
     authorizationUrls.set(response, location.href);
-    return response;
+    return recorded(response, query, built);
   };
-  const push = (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) =>
-    post("pushed_authorization_request_endpoint", fields(details, changes));
-  const direct = (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) =>
-    authorize(fields(details, changes));
-  const follow = (requestUri: string) =>
-    authorize(new URLSearchParams({ client_id: client.id, request_uri: requestUri }));
+  const push = (
+    details: readonly unknown[],
+    changes: Readonly<Record<string, string>> = {},
+    built: BuiltRequest["request"] | null = request
+  ) => post("pushed_authorization_request_endpoint", fields(details, changes), built);
+  const direct = (
+    details: readonly unknown[],
+    changes: Readonly<Record<string, string>> = {},
+    built: BuiltRequest["request"] | null = request
+  ) => authorize(fields(details, changes), built);
+  const follow = (requestUri: string, built: BuiltRequest["request"] | null = request) =>
+    authorize(new URLSearchParams({ client_id: client.id, request_uri: requestUri }), built);
   /**
    * Starts an ordinary selection on the chosen entry point. Core makes PAR a SHOULD
    * (Section 10, "Grant integrity"), so the selection can travel through the authorization
@@ -339,27 +402,34 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
   const stage = async (
     details: readonly unknown[],
     changes: Readonly<Record<string, string>> = {},
-    usePar = stagesViaPar
+    usePar = stagesViaPar,
+    /** What the suite knows of this request. `null` is a deliberate probe: its refusal is the case's to judge. */
+    built: BuiltRequest["request"] | null = request
   ) => {
     const registeredRedirectUri =
       Object.hasOwn(changes, "redirect_uri") && changes.redirect_uri !== client.redirectUri
         ? undefined
         : client.redirectUri;
     if (usePar) {
-      const response = await push(details, changes);
+      const response = await push(details, changes, built);
       const uri = response.status === 201 ? text(record(await response.clone().json()).request_uri) : undefined;
       return {
         response,
-        open: () => follow(requiredObservation(uri, reason.fixture("correlated-par-observation", "PAR request URI"))),
+        open: () =>
+          follow(requiredObservation(uri, reason.fixture("correlated-par-observation", "PAR request URI")), built),
         url: undefined,
         registeredRedirectUri,
       };
     }
-    const response = await direct(details, changes);
+    const response = await direct(details, changes, built);
     const shaped = pushedShape(response, client);
     const capture = exchanges.get(response);
     if (capture) {
       exchanges.set(shaped, capture);
+    }
+    const asked = builtRequests.get(response);
+    if (asked) {
+      builtRequests.set(shaped, asked);
     }
     return {
       response: shaped,
@@ -439,18 +509,73 @@ export function text(value: unknown): string | undefined {
   return typeof value === "string" && value.length ? value : undefined;
 }
 
+/** The refusal the client was answered with before any owner interaction, or undefined when review is the next step. */
+async function refusedBeforeReview(
+  response: Response,
+  client: AuthorizationFamily["client"]
+): Promise<{ readonly status: number; readonly errorCode?: string; readonly hasLocation: boolean } | undefined> {
+  const location = response.headers.get("location");
+  if (location === null) {
+    if (response.status < 300 && response.status !== 204) {
+      return undefined;
+    }
+    // A 4xx or an answer that decides nothing. Only a registered-shape error code is kept, never the response text.
+    const body =
+      response.status >= 400
+        ? object(
+            await response
+              .clone()
+              .json()
+              .catch(() => undefined)
+          )
+        : undefined;
+    const errorCode = isReportableErrorCode(body?.error) ? (body?.error as string) : undefined;
+    return { status: response.status, ...(errorCode && { errorCode }), hasLocation: false };
+  }
+  const callbackUrl = response.status === 302 ? registeredCallback(location, client.redirectUri, response) : undefined;
+  const error = callbackUrl?.searchParams.get("error");
+  if (callbackUrl && error !== null && !callbackUrl.searchParams.has("code")) {
+    // A direct request is refused with a redirect to the client carrying the error: the same answer, in the shape of 400.
+    return { status: 400, ...(isReportableErrorCode(error) && { errorCode: error }), hasLocation: true };
+  }
+  return undefined;
+}
+
+/** A request the adapter played that does not match the one the suite built is the adapter's error, whatever the answer. */
+function playedMismatch(translation: AnswerAttributionReceipt["translation"], status: number) {
+  const attribution =
+    translation.kind === "mismatch"
+      ? attributeAnswer({
+          requestClass: "authorization-request",
+          stage: "public",
+          sent: VALID_REQUEST,
+          translation,
+          answer: { kind: "accepted", status },
+        })
+      : undefined;
+  return attribution && "outcome" in attribution ? attribution : undefined;
+}
+
 export async function reviewFrom(
-  family: Pick<AuthorizationFamily, "client" | "review">,
+  family: Pick<AuthorizationFamily, "client" | "playedEntry" | "review">,
   response: Response,
   choice?: AuthorizationOwnerChoice,
   sent?: AnswerAttributionReceipt
 ) {
-  const location = response.headers.get("location");
-  if (!location) {
-    if (sent) {
+  const built = builtRequests.get(response);
+  const receipt: AnswerAttributionReceipt | undefined =
+    sent ?? (built && { request: built.request, translation: translationOf(family, response, built) });
+  const refusal = await refusedBeforeReview(response, family.client);
+  if (refusal) {
+    if (receipt) {
       const answer = new ProductAnswer("authorization.submit", {
-        status: response.status,
-        attribution: { ...sent, interaction: "before", hasLocation: false },
+        status: refusal.status,
+        attribution: {
+          ...receipt,
+          interaction: "before",
+          hasLocation: refusal.hasLocation,
+          ...(refusal.errorCode && { errorCode: refusal.errorCode }),
+        },
       });
       const attribution = attributeProductAnswer(answer);
       if (attribution && "outcome" in attribution) {
@@ -459,12 +584,24 @@ export async function reviewFrom(
       // Let the runner give a failure to its own record and the blocker to its dependents.
       throw answer;
     }
-    if (response.status >= 400 || isProductAnswerNonDecision(response.status)) {
-      throw new ProductAnswer("request", { status: response.status });
+    if (!refusal.hasLocation) {
+      if (response.status >= 400 || isProductAnswerNonDecision(response.status)) {
+        throw new ProductAnswer("request", { status: response.status });
+      }
+      throw stop.rerun(
+        `Owner interaction location (the authorization request answered HTTP ${response.status} without one)`
+      );
     }
+  }
+  const location = response.headers.get("location");
+  if (!location) {
     throw stop.rerun(
       `Owner interaction location (the authorization request answered HTTP ${response.status} without one)`
     );
+  }
+  const mismatch = receipt && playedMismatch(receipt.translation, response.status);
+  if (mismatch) {
+    throw new CaseStop(mismatch);
   }
   const review = requiredObservation(family.review, reason.control("review", "Authenticated owner review control"));
   const result = requiredObservation(
@@ -522,13 +659,13 @@ export async function publicRefusal(response: Response): Promise<boolean> {
 /** What each valid control and each invalid request decided, across every entry point it was sent to. */
 export interface RefusalDecisions {
   readonly controlsAccepted: readonly boolean[];
-  /** A directly observed, bound public refusal of a valid control, not a failure to obtain an answer. */
-  readonly controlsRefusedPublic?: readonly boolean[];
   /**
    * A valid control a direct entry answered with something that is no authorization response (RFC 6749 §3.1, §4.1.2): an
    * HTTP 204, or a 302 with no Location. Only the record whose duty is to accept the controls fails on it.
    */
   readonly controlsMalformed?: readonly (string | undefined)[];
+  /** A directly observed, bound public refusal of a valid control, not a failure to obtain an answer. */
+  readonly controlsRefusedPublic?: readonly boolean[];
   readonly controlsUnanswered?: readonly (string | undefined)[];
   /** An invalid request any entry point accepted. */
   readonly probesAccepted: readonly boolean[];
@@ -923,13 +1060,14 @@ export async function decideSentRefusals(
         ? "the valid control was declined after owner interaction and did not issue"
         : undefined;
     }),
-    controlsRefusedPublic: witnesses.map(({ answer, evidence }) =>
-      family.playedEntry === undefined &&
-      !evidence.followedEntry &&
-      evidence.hop === "refused" &&
-      answer.kind === "terminal-error" &&
-      answer.form === undefined &&
-      (answer.code === "invalid_request" || answer.code === "invalid_authorization_details")
+    controlsRefusedPublic: witnesses.map(
+      ({ answer, evidence }) =>
+        family.playedEntry === undefined &&
+        !evidence.followedEntry &&
+        evidence.hop === "refused" &&
+        answer.kind === "terminal-error" &&
+        answer.form === undefined &&
+        (answer.code === "invalid_request" || answer.code === "invalid_authorization_details")
     ),
     controlsMalformed: witnesses.map(({ sent, evidence }) => malformedEntry(sent, evidence)),
     ...summarizePublicAnswers(publicAnswers),
@@ -1322,7 +1460,8 @@ export async function sendOn(client: Oauth, entry: EntryPoint, details: readonly
   const state = randomBytes(16).toString("base64url");
   let staged: Awaited<ReturnType<Oauth["stage"]>>;
   try {
-    staged = await client.stage(details, { state }, entry.viaPar);
+    // A probe: whether this request is acceptable is the case's to judge, so no acceptance duty is recorded for it.
+    staged = await client.stage(details, { state }, entry.viaPar, null);
   } catch (error) {
     // A request that got no answer says nothing about the declaration; it is the target's to answer, never a verdict.
     throw stopOutcomeOf(error) ? error : new ProductAnswer("request", { cause: error });
@@ -1864,7 +2003,9 @@ export function judgeRefusals(
     if (acceptance === undefined) {
       parts.push({ outcome: "not-run" as const, reason: reason.input("declaration-acceptance", ACCEPTANCE_INPUT) });
     } else if (acceptance.scope === "public") {
-      parts.push(withAcceptanceScope(refusalOutcome(decisions, declared, source, acceptanceDuty, controlDuty), acceptance));
+      parts.push(
+        withAcceptanceScope(refusalOutcome(decisions, declared, source, acceptanceDuty, controlDuty), acceptance)
+      );
     } else if (publicOnly) {
       parts.push({ outcome: "error" as const, reason: reason.suiteError(NO_PUBLIC_PROBE) });
     } else {

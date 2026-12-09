@@ -42,11 +42,11 @@ export const ARRANGEMENT_MEMBERS = [
 /** Retains the arrangement proxy's exact membership until the caller changes over. */
 export const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set(ARRANGEMENT_MEMBERS);
 
-type ProductMember = {
+interface ProductMember {
   readonly kind: "product";
   readonly requestClass: RequestClass;
   readonly stage: AcceptanceDuty["stage"];
-};
+}
 
 export type AdapterMember = { readonly kind: "control" } | ProductMember;
 

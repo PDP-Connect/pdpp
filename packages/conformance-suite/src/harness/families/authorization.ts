@@ -4,6 +4,7 @@
 import type { AuthorizationPrivacyTranscript, PrivateSelectionVariant } from "../adapter.ts";
 import type { ClientFixtureOwnerChoice, FixtureStreamGrant } from "../client-selection.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
+import type { SentParameters } from "../product-answer.ts";
 import type { GrantorBinding } from "../representative-approval.ts";
 import type {
   DeclarationAcceptance,
@@ -253,6 +254,13 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   readonly playedEntry?: {
     readonly exchangeOf: (response: Response) => string | undefined;
     readonly missing: string;
+    /**
+     * The parameters the adapter really sent for this response of the played step, decoded (the JSON members of a form
+     * body, `authorization_details` and `client_display`, as objects). The suite compares them with the request it built:
+     * equal is verified, different is an adapter error, and absent means a refusal of this step cannot be blamed on the
+     * product (Core duty attribution, rows X1 and X2).
+     */
+    readonly sentParameters?: (response: Response) => SentParameters | undefined;
   };
   readonly privacyReport?: () => Promise<readonly AuthorizationPrivacyFinding[]>;
   readonly privacyStatusChannels?: AuthorizationPrivacyStatusInventory;

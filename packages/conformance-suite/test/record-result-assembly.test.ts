@@ -13,13 +13,13 @@ import type { RecordResult, SelectedRecord } from "../src/report/record-result.t
 import type { AssertionResult, AssessmentReport } from "../src/report/result.ts";
 import { countRecords } from "../src/report/result.ts";
 import { isUndecidedVerdict, reason } from "../src/report/verdict.ts";
+import { isAcceptanceDutyRecord } from "../src/requirements/acceptance-duties.ts";
 import type { RequirementRecord } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 
 const GOVERNING_MUST = /governing MUST/u;
 const DOES_NOT_SELECT = /does not select/u;
 const NOT_THE_CATALOGUE = /not in the catalogue/u;
-const CYCLE = /cycle/u;
 
 const subject = { id: "fixture-app", version: "1", limits: [] };
 const evidence = [{ source: "peer log", observation: "The duty was observed." }] as const;
@@ -195,7 +195,27 @@ test("a record blocked by a failed record keeps its blocked-by reason and stays 
   assert.equal(row.reasons[0]?.code, `blocked-by:${first.id}`);
 });
 
-test("a record blocked by an undecided record shows what that record needs first", () => {
+test("a record blocked by a record that cannot judge the violation shows what that record needs first", () => {
+  assert.ok(secondMust);
+  // The violation is real, but a Section 9 item that no acceptance duty names cannot itself fail (§3.4), so the
+  // blocking record is the suite's error and its dependent shows what that record needs first.
+  const first = CORE_RECORDS.find(
+    ({ level, id, role }) =>
+      level === "normative-statement" && role === "authorization-server" && !isAcceptanceDutyRecord(id)
+  );
+  assert.ok(first);
+  const report = assess([first, secondMust], [blocked(`case-${secondMust.id}`, first.id), pass(`case-${first.id}`)]);
+  const own = rowOf(report, first.id);
+  assert.ok(own.state === "selected");
+  assert.equal(own.verdict, "error");
+  const row = rowOf(report, secondMust.id);
+  assert.ok(row.state === "selected");
+  assert.equal(row.reasons[0]?.code, "suite-error");
+  assert.match(row.reasons[0]?.text ?? "", new RegExp(`needs ${first.id} first`, "u"));
+  assert.notEqual(row.verdict, "pass");
+});
+
+test("a record whose own case is undecided becomes a Fail when another case observes its duty broken", () => {
   assert.ok(secondMust);
   const first = unconditionalOf("must");
   const report = assess(
@@ -205,10 +225,13 @@ test("a record blocked by an undecided record shows what that record needs first
       blocked(`case-${secondMust.id}`, first.id),
     ]
   );
+  const own = rowOf(report, first.id);
+  assert.ok(own.state === "selected");
+  assert.equal(own.verdict, "fail");
+  assert.equal(own.violations?.[0]?.caseId, `case-${secondMust.id}`);
   const row = rowOf(report, secondMust.id);
   assert.ok(row.state === "selected");
-  assert.equal(row.reasons[0]?.code, "fixture:seeded-stream");
-  assert.match(row.reasons[0]?.text ?? "", new RegExp(`needs ${first.id} first`, "u"));
+  assert.equal(row.reasons[0]?.code, `blocked-by:${first.id}`);
   assert.notEqual(row.verdict, "pass");
 });
 
@@ -236,7 +259,7 @@ test("a record blocked by a record that is not in the catalogue is the suite's e
   assert.match(row.reasons[0]?.text ?? "", NOT_THE_CATALOGUE);
 });
 
-test("two records that block on each other are the suite's error, not a deadlock or a Pass", () => {
+test("two records that each observe the other's duty broken both fail, and the report exits 1", () => {
   assert.ok(secondMust);
   const first = unconditionalOf("must");
   const report = assess(
@@ -246,8 +269,11 @@ test("two records that block on each other are the suite's error, not a deadlock
   for (const record of [first, secondMust]) {
     const row = rowOf(report, record.id);
     assert.ok(row.state === "selected");
-    assert.equal(row.verdict, "error");
-    assert.match(row.reasons[0]?.text ?? "", CYCLE);
+    assert.equal(row.verdict, "fail");
+    assert.equal(
+      row.reasons.some(({ code }) => code === `blocked-by:${record.id === first.id ? secondMust.id : first.id}`),
+      true
+    );
   }
-  assert.equal(report.exitCode, 2);
+  assert.equal(report.exitCode, 1);
 });

@@ -53,7 +53,9 @@ it("a refusal to select Core does not decide whitespace comparison or selected r
   assert.ok(assessment);
   const outcome = (id: string) => legacyRecord(assessment.records.find(({ record }) => record.id === id)).outcome;
   assert.equal(outcome("8.17-4"), "not-verified");
-  assert.equal(outcome("8.17-12"), "not-verified");
+  // The refusal of a valid PDPP-Version selection is observed against the version duty itself (result-model §5.2): the
+  // dependents stay undecided, and 8.17-12 is the record that fails.
+  assert.equal(outcome("8.17-12"), "fail");
   assert.equal(outcome("8.17-14"), "pass");
   assert.equal(outcome("8.5-5"), "fail");
   assert.equal(outcome("8.17-8"), "not-verified");

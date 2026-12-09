@@ -15,15 +15,15 @@ export type RequestClass =
   | "lifecycle-recovery";
 
 export interface AcceptanceDuty {
-  readonly requestClass: RequestClass;
-  readonly stage: "public" | "authenticated" | "after-approval";
-  /** The catalog record that requires acceptance when the suite has proved the antecedents. */
-  readonly mustAccept?: { readonly recordId: string };
   readonly mayRefuse?: readonly {
     readonly citation: CoreCondition;
     readonly when: "owner-dependent" | "local-policy";
     readonly fixture: string;
   }[];
+  /** The catalog record that requires acceptance when the suite has proved the antecedents. */
+  readonly mustAccept?: { readonly recordId: string };
+  readonly requestClass: RequestClass;
+  readonly stage: "public" | "authenticated" | "after-approval";
 }
 
 export const ACCEPTANCE_DUTIES: readonly AcceptanceDuty[] = [
@@ -35,7 +35,8 @@ export const ACCEPTANCE_DUTIES: readonly AcceptanceDuty[] = [
       {
         citation: {
           coreLine: 1228,
-          condition: "The AS MUST report an authorization refusal caused by source or instance ineligibility or failed representative-authority verification as `access_denied` in the OAuth binding.",
+          condition:
+            "The AS MUST report an authorization refusal caused by source or instance ineligibility or failed representative-authority verification as `access_denied` in the OAuth binding.",
         },
         when: "owner-dependent",
         fixture: "owner-eligible-state",
@@ -43,7 +44,8 @@ export const ACCEPTANCE_DUTIES: readonly AcceptanceDuty[] = [
       {
         citation: {
           coreLine: 1023,
-          condition: "the server MAY still deny authorization, rate-limit the client, or require a registry-derived trust or admission result, under local policy and for any reason other than the absence of preregistration.",
+          condition:
+            "the server MAY still deny authorization, rate-limit the client, or require a registry-derived trust or admission result, under local policy and for any reason other than the absence of preregistration.",
         },
         when: "local-policy",
         fixture: "admitted-test-client",
@@ -67,3 +69,17 @@ export const ACCEPTANCE_DUTIES: readonly AcceptanceDuty[] = [
 export function dutyFor(requestClass: RequestClass, stage: AcceptanceDuty["stage"]): AcceptanceDuty | undefined {
   return ACCEPTANCE_DUTIES.find((duty) => duty.requestClass === requestClass && duty.stage === stage);
 }
+
+/**
+ * The record that holds the duty not to refuse an owner-dependent request in public (row B2). Its Core line says the
+ * AS treats an infeasible-but-valid selection as an owner-dependent failure, never as malformed authorization details.
+ */
+export const PUBLIC_OWNER_ELIGIBILITY_RECORD_ID = "AS-2c";
+
+const DUTY_RECORD_IDS: ReadonlySet<string> = new Set([
+  PUBLIC_OWNER_ELIGIBILITY_RECORD_ID,
+  ...ACCEPTANCE_DUTIES.flatMap(({ mustAccept }) => (mustAccept ? [mustAccept.recordId] : [])),
+]);
+
+/** Whether the suite attributes refusals to this record, so that a violation it proves is an explicit Core duty. */
+export const isAcceptanceDutyRecord = (recordId: string): boolean => DUTY_RECORD_IDS.has(recordId);

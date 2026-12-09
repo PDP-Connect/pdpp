@@ -4,11 +4,13 @@
 import { isDeepStrictEqual } from "node:util";
 import type { BlockingViolation, Evidence, EvidenceOfCondition } from "../report/result.ts";
 import { parseReasonCode } from "../report/verdict.ts";
-import { type AcceptanceDuty, dutyFor, type RequestClass } from "../requirements/acceptance-duties.ts";
+import type { AcceptanceDuty, RequestClass } from "../requirements/acceptance-duties.ts";
+import { dutyFor, PUBLIC_OWNER_ELIGIBILITY_RECORD_ID } from "../requirements/acceptance-duties.ts";
 import type { PublicRefusalAnswer } from "../tests/public-refusal-answer.ts";
 import { classifyPublicRefusalAnswer, isReportableErrorCode } from "../tests/public-refusal-answer.ts";
 import { adapterMember } from "./adapter-members.ts";
-import { stop, type StopOutcome } from "./case-stop.ts";
+import type { StopOutcome } from "./case-stop.ts";
+import { stop } from "./case-stop.ts";
 import type { ProductAnswer, SentParameters } from "./product-answer.ts";
 import { decodeWireDecision } from "./verdict-policy.ts";
 
@@ -16,30 +18,30 @@ type AnswerKind = "accepted" | "refused-public" | "refused-in-review" | "non-dec
 type RefusalForm = "required" | "wrong" | "unverified";
 
 export interface DecodedAnswer {
-  readonly kind: AnswerKind;
-  readonly status: number;
   readonly code?: string;
-  readonly form?: RefusalForm;
   /** Shape-only captured exchange, not used to build reason text. */
   readonly exchange?: Evidence;
+  readonly form?: RefusalForm;
+  readonly kind: AnswerKind;
+  readonly status: number;
 }
 
 export interface AnswerObservation {
-  readonly status: number;
-  readonly body?: unknown;
-  readonly reportedErrorCode?: string;
-  readonly exchange?: Evidence;
-  readonly interaction?: "before" | "after";
   /** Present only when this binding already correlated the authorization answer with the request. */
   readonly authorization?: PublicRefusalAnswer;
+  readonly body?: unknown;
+  readonly exchange?: Evidence;
   /** Undefined means we did not capture whether it was present. */
   readonly hasLocation?: boolean;
+  readonly interaction?: "before" | "after";
+  readonly reportedErrorCode?: string;
+  readonly status: number;
 }
 
 type Reply = Pick<AnswerObservation, "status" | "body" | "reportedErrorCode">;
 export interface AnswerContract {
-  readonly authorizationResponseRequired?: true;
   readonly accepts: (reply: Reply) => boolean;
+  readonly authorizationResponseRequired?: true;
   readonly refusal: (reply: Reply) => { readonly code: string; readonly form?: RefusalForm } | undefined;
 }
 
@@ -50,10 +52,25 @@ export function observedProductAnswer(answer: ProductAnswer): AnswerObservation 
 }
 
 const PDPP_ERROR_CODES: ReadonlySet<string> = new Set([
-  "api_error", "authentication_error", "authorization_state.unsupported_legacy_shape", "blob_not_found",
-  "cursor_expired", "disclosure_unavailable", "field_not_granted", "grant_expired", "grant_invalid",
-  "grant_revoked", "grant_stream_not_allowed", "grant_time_range_exceeded", "insufficient_scope",
-  "invalid_cursor", "invalid_expand", "not_found", "rate_limit_exceeded", "unknown_field", "unsupported_version",
+  "api_error",
+  "authentication_error",
+  "authorization_state.unsupported_legacy_shape",
+  "blob_not_found",
+  "cursor_expired",
+  "disclosure_unavailable",
+  "field_not_granted",
+  "grant_expired",
+  "grant_invalid",
+  "grant_revoked",
+  "grant_stream_not_allowed",
+  "grant_time_range_exceeded",
+  "insufficient_scope",
+  "invalid_cursor",
+  "invalid_expand",
+  "not_found",
+  "rate_limit_exceeded",
+  "unknown_field",
+  "unsupported_version",
 ]);
 
 function reportableCode(code: string | undefined): string | undefined {
@@ -64,6 +81,7 @@ const transportOnly = (status: number): boolean =>
   !Number.isInteger(status) || status < 200 || status === 408 || status === 429 || status >= 500;
 
 /** Operation-specific success/refusal decoding; status alone never supplies a successful exchange. */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One ordered decode of an answer into the five kinds of §6.2.
 export function decodeAnswer(observed: AnswerObservation, contract: AnswerContract): DecodedAnswer {
   const { status, authorization, exchange } = observed;
   const result = (kind: AnswerKind, code?: string, form?: RefusalForm): DecodedAnswer => {
@@ -73,7 +91,10 @@ export function decodeAnswer(observed: AnswerObservation, contract: AnswerContra
   if (transportOnly(status)) {
     return result("non-decision");
   }
-  if (contract.authorizationResponseRequired && (status === 204 || (status === 302 && observed.hasLocation === false))) {
+  if (
+    contract.authorizationResponseRequired &&
+    (status === 204 || (status === 302 && observed.hasLocation === false))
+  ) {
     return result("malformed");
   }
   const refused = observed.interaction === "after" ? "refused-in-review" : "refused-public";
@@ -128,10 +149,14 @@ export function compareSentParameters(member: string, asked: SentParameters, sen
   if (sent === undefined) {
     return { kind: "unreported", member };
   }
-  const keys = [...new Set([...Object.keys(asked), ...Object.keys(sent)])].sort();
+  const keys = [...new Set([...Object.keys(asked), ...Object.keys(sent)])].sort((left, right) =>
+    left.localeCompare(right)
+  );
   for (const parameter of keys) {
-    if (Object.hasOwn(asked, parameter) !== Object.hasOwn(sent, parameter) ||
-      !isDeepStrictEqual(asked[parameter], sent[parameter])) {
+    if (
+      Object.hasOwn(asked, parameter) !== Object.hasOwn(sent, parameter) ||
+      !isDeepStrictEqual(asked[parameter], sent[parameter])
+    ) {
       return { kind: "mismatch", member, parameter, asked: asked[parameter], sent: sent[parameter] };
     }
   }
@@ -148,16 +173,16 @@ export type SentRequest =
   | { readonly kind: "invalid"; readonly recordId: string; readonly control: ProbeControl };
 
 interface RequestedExchange {
-  readonly requestClass: RequestClass;
-  readonly stage: AcceptanceDuty["stage"];
-  readonly sent: SentRequest;
-  readonly translation: Translation;
   readonly answer: DecodedAnswer;
+  readonly requestClass: RequestClass;
+  readonly sent: SentRequest;
+  readonly stage: AcceptanceDuty["stage"];
+  readonly translation: Translation;
 }
 
 interface ControlExchange {
-  readonly control: string;
   readonly answer: DecodedAnswer;
+  readonly control: string;
 }
 
 export type AttributionInput = RequestedExchange | ControlExchange;
@@ -179,19 +204,27 @@ function answerText(answer: DecodedAnswer): string {
 
 function requestEvidence(input: AttributionInput): EvidenceOfCondition {
   const source = "control" in input ? safeName(input.control, "adapter control") : input.requestClass;
-  const sent = "control" in input
-    ? "The adapter called the named setup control."
-    : `The suite used a ${input.sent.kind} request at the ${input.stage} stage (translation: ${input.translation.kind}).`;
+  const sent =
+    "control" in input
+      ? "The adapter called the named setup control."
+      : `The suite used a ${input.sent.kind} request at the ${input.stage} stage (translation: ${input.translation.kind}).`;
   return [
     { source, observation: sent },
     { source, observation: `The product answered ${answerText(input.answer)} (${input.answer.kind}).` },
   ];
 }
 
-const pass = (recordId: string | undefined, evidence: EvidenceOfCondition): Attribution =>
-  ({ proceed: true, ...(recordId !== undefined && { pass: { recordId, evidence } }) });
+const pass = (recordId: string | undefined, evidence: EvidenceOfCondition): Attribution => ({
+  proceed: true,
+  ...(recordId !== undefined && { pass: { recordId, evidence } }),
+});
 
-function violation(recordId: string, detail: string, evidence: EvidenceOfCondition, hasDependents: boolean): Attribution {
+function violation(
+  recordId: string,
+  detail: string,
+  evidence: EvidenceOfCondition,
+  hasDependents: boolean
+): Attribution {
   const fail = { recordId, detail, evidence };
   return {
     fail,
@@ -241,10 +274,13 @@ function attributeControl(input: ControlExchange): Attribution {
   ).outcome;
 }
 
-function attributeProbe(input: RequestedExchange & { readonly sent: Extract<SentRequest, { kind: "invalid" }> }): Attribution {
+function attributeProbe(
+  input: RequestedExchange & { readonly sent: Extract<SentRequest, { kind: "invalid" }> }
+): Attribution {
   const { answer, sent, translation } = input;
   if (translation.kind !== "direct" || parseReasonCode(`blocked-by:${sent.recordId}`) === undefined) {
-    return stop.suiteError("A refusal probe needs its own rule and the original, deliberately invalid request.").outcome;
+    return stop.suiteError("A refusal probe needs its own rule and the original, deliberately invalid request.")
+      .outcome;
   }
   const evidence = requestEvidence(input);
   if (answer.kind === "accepted") {
@@ -266,6 +302,7 @@ function attributeProbe(input: RequestedExchange & { readonly sent: Extract<Sent
 }
 
 /** Pure attribution. A known suite/adapter fault takes precedence over what the product answered. */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The §6.3 state table, one branch per row.
 export function attributeAnswer(input: AttributionInput): Attribution {
   if ("control" in input) {
     return attributeControl(input);
@@ -298,18 +335,32 @@ export function attributeAnswer(input: AttributionInput): Attribution {
     return pass(sent.kind === "valid" ? duty?.mustAccept?.recordId : undefined, evidence);
   }
   if (sent.kind === "owner-dependent") {
-    if (requestClass === "authorization-request" && stage === "public" && sent.when === "owner-dependent" &&
-      answer.kind === "refused-public" && answer.code === "invalid_authorization_details") {
-      return violation("AS-2c", "The public refusal treated owner-dependent eligibility as malformed authorization details.", evidence, true);
+    if (
+      requestClass === "authorization-request" &&
+      stage === "public" &&
+      sent.when === "owner-dependent" &&
+      answer.kind === "refused-public" &&
+      answer.code === "invalid_authorization_details"
+    ) {
+      return violation(
+        PUBLIC_OWNER_ELIGIBILITY_RECORD_ID,
+        "The public refusal treated owner-dependent eligibility as malformed authorization details.",
+        evidence,
+        true
+      );
     }
     const may = duty?.mayRefuse?.find(({ when }) => when === sent.when);
     if (answer.kind === "refused-in-review" && answer.form === "required" && answer.code === "access_denied" && may) {
-      return stop.fixture(may.fixture, `Core ${may.citation.coreLine} permits this refusal; arrange the named eligible fixture.`).outcome;
+      return stop.fixture(
+        may.fixture,
+        `Core ${may.citation.coreLine} permits this refusal; arrange the named eligible fixture.`
+      ).outcome;
     }
   } else if (duty?.mustAccept && (answer.kind !== "refused-in-review" || stage === "after-approval")) {
-    const detail = answer.kind === "malformed"
-      ? `The product answered ${answerText(answer)}, not the required authorization or operation response.`
-      : `The product refused the valid request with ${answerText(answer)}.`;
+    const detail =
+      answer.kind === "malformed"
+        ? `The product answered ${answerText(answer)}, not the required authorization or operation response.`
+        : `The product refused the valid request with ${answerText(answer)}.`;
     return violation(duty.mustAccept.recordId, detail, evidence, true);
   }
   return stop.suiteError(`No acceptance duty recorded for ${requestClass}/${stage} and this answer stage.`).outcome;
@@ -318,8 +369,24 @@ export function attributeAnswer(input: AttributionInput): Attribution {
 /** A registry member and suite-owned evidence are both needed: a status alone cannot prove a duty. */
 export function attributeProductAnswer(answer: ProductAnswer): Attribution | undefined {
   const member = adapterMember(answer.member);
-  const attribution = answer.attribution;
-  if (!member || !attribution) return undefined;
+  const { attribution } = answer;
+  if (member?.kind === "control") {
+    // A setup control is not a Core exchange: its answer needs no request provenance (rows K1 and K2).
+    // A thrown answer is, by construction, one the adapter did not accept; only a transport failure decides nothing.
+    const { status, exchange, reportedErrorCode } = observedProductAnswer(answer);
+    return attributeAnswer({
+      control: answer.member,
+      answer: {
+        kind: transportOnly(status) ? "non-decision" : "refused-public",
+        status,
+        ...(reportedErrorCode && { code: reportedErrorCode }),
+        ...(exchange && { exchange }),
+      },
+    });
+  }
+  if (!(member && attribution)) {
+    return undefined;
+  }
   const decoded = decodeAnswer(
     {
       ...observedProductAnswer(answer),
@@ -327,22 +394,19 @@ export function attributeProductAnswer(answer: ProductAnswer): Attribution | und
       ...(attribution.hasLocation === undefined ? {} : { hasLocation: attribution.hasLocation }),
     },
     {
-      ...(member.kind === "product" && member.requestClass === "authorization-request"
-        ? { authorizationResponseRequired: true as const }
-        : {}),
+      ...(member.requestClass === "authorization-request" ? { authorizationResponseRequired: true as const } : {}),
       accepts: () => false,
-      refusal: ({ reportedErrorCode }) => reportedErrorCode === undefined
-        ? undefined
-        : { code: reportedErrorCode, ...(attribution.refusalForm && { form: attribution.refusalForm }) },
+      refusal: ({ reportedErrorCode }) =>
+        reportedErrorCode === undefined
+          ? undefined
+          : { code: reportedErrorCode, ...(attribution.refusalForm && { form: attribution.refusalForm }) },
     }
   );
-  return member.kind === "control"
-    ? attributeAnswer({ control: answer.member, answer: decoded })
-    : attributeAnswer({
-        requestClass: member.requestClass,
-        stage: member.stage,
-        sent: attribution.request,
-        translation: attribution.translation,
-        answer: decoded,
-      });
+  return attributeAnswer({
+    requestClass: member.requestClass,
+    stage: member.stage,
+    sent: attribution.request,
+    translation: attribution.translation,
+    answer: decoded,
+  });
 }

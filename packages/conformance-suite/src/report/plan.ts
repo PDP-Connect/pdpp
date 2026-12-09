@@ -591,26 +591,37 @@ function undecidedOutcome(
   const base = { caseId, ...provenance };
   const stopped = result.reason;
   if (!stopped) {
-    return { ...base, outcome: "not-run", reason: reason.fixture("completed-observation", `A completed observation from ${legacyCaseId}`) };
+    return {
+      ...base,
+      outcome: "not-run",
+      reason: reason.fixture("completed-observation", `A completed observation from ${legacyCaseId}`),
+    };
   }
-  if (result.outcome === "inconclusive" && stopped?.code === "rerun") {
+  if (result.outcome === "inconclusive" && stopped.code === "rerun") {
     return { ...base, outcome: "inconclusive", reason: { code: stopped.code, text: stopped.text } };
   }
-  if (result.outcome === "error" && (stopped?.code === "adapter-error" || stopped?.code === "suite-error")) {
+  if (result.outcome === "error" && (stopped.code === "adapter-error" || stopped.code === "suite-error")) {
     return { ...base, outcome: "error", reason: { code: stopped.code, text: stopped.text } };
   }
   if (result.outcome === "not-run" && stopped) {
     const kind = kindOf(stopped.code);
     if (kind === "blocked-by" && result.violation?.recordId === keyOf(stopped.code) && result.violation) {
       return {
-        ...base, outcome: "not-run", reason: stopped as Reason<BlockedByCode>, violation: result.violation,
+        ...base,
+        outcome: "not-run",
+        reason: stopped as Reason<BlockedByCode>,
+        violation: result.violation,
       };
     }
     if (kind === "control" || kind === "input" || kind === "fixture" || kind === "product-answered") {
       return { ...base, outcome: "not-run", reason: stopped as Reason<NeedCode> };
     }
   }
-  return { ...base, outcome: "error", reason: reason.suiteError(`A typed stop with its required evidence from ${legacyCaseId}`) };
+  return {
+    ...base,
+    outcome: "error",
+    reason: reason.suiteError(`A typed stop with its required evidence from ${legacyCaseId}`),
+  };
 }
 
 /**

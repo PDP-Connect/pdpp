@@ -37,8 +37,8 @@ import type { RequirementRecord } from "../requirements/catalog.ts";
 import { declarationFor } from "../requirements/declared-outcomes.ts";
 import type { SeededStream, TargetAdapter } from "./adapter.ts";
 import { redactCredentials } from "./adapter.ts";
-import type { StopOutcome } from "./case-stop.ts";
 import { attributeProductAnswer } from "./answer-attribution.ts";
+import type { StopOutcome } from "./case-stop.ts";
 import { CaseStop, isStop, stop, stopEvidence, stopOutcomeOf } from "./case-stop.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
 import { CORE_QUERY_BASE, CORE_QUERY_ROUTES, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
@@ -161,6 +161,10 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
   return run();
 }
 
+/** The one record a case speaks for; a case that states several records apart gives each its own result instead. */
+const onlyRecordId = (testCase: { readonly requirements: readonly { readonly id: string }[] }): string | undefined =>
+  testCase.requirements.length === 1 ? testCase.requirements[0]?.id : undefined;
+
 export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   adapter: Pick<TargetAdapter, "families" | "applicability">
@@ -210,7 +214,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
         ],
       };
     }
-    return unjudged(caseId, error, testCase.requirements.length === 1 ? testCase.requirements[0]?.id : undefined);
+    return unjudged(caseId, error, onlyRecordId(testCase));
   }
 }
 
@@ -357,8 +361,12 @@ function recordOutcome(record: RequirementRecord, caseId: string, outcome: Asser
 function unjudged(caseId: string, error: unknown, recordId?: string): AssertionResult {
   if (error instanceof ProductAnswer) {
     const attributable = attributedProductOutcome(error, recordId);
-    if (attributable?.outcome === "fail") return { caseId, ...attributable };
-    if (attributable) return { caseId, ...redactedStop(attributable) };
+    if (attributable?.outcome === "fail") {
+      return { caseId, ...attributable };
+    }
+    if (attributable) {
+      return { caseId, ...redactedStop(attributable) };
+    }
   }
   const stopped = stopOutcomeOf(error);
   if (stopped) {
@@ -368,13 +376,23 @@ function unjudged(caseId: string, error: unknown, recordId?: string): AssertionR
 }
 
 function attributedProductOutcome(
-  error: ProductAnswer, recordId?: string
+  error: ProductAnswer,
+  recordId?: string
 ): StopOutcome | Extract<AssertionOutcome, { outcome: "fail" }> | undefined {
   const attribution = attributeProductAnswer(error);
-  if (!attribution || "proceed" in attribution) return undefined;
+  if (!attribution || "proceed" in attribution) {
+    return undefined;
+  }
   if ("fail" in attribution) {
-    if (attribution.fail.recordId !== recordId) return attribution.dependent;
-    return { outcome: "fail", detail: attribution.fail.detail, evidence: attribution.fail.evidence };
+    if (attribution.fail.recordId !== recordId) {
+      return attribution.dependent;
+    }
+    return {
+      outcome: "fail",
+      detail: attribution.fail.detail,
+      evidence: attribution.fail.evidence,
+      registeredDuty: true,
+    };
   }
   return attribution;
 }
@@ -760,7 +778,9 @@ function verdictOfThrown(error: unknown, recordId?: string): CaseVerdict {
     if (attributable?.outcome === "fail") {
       return { outcome: "fail", detail: redactCredentials(attributable.detail), evidence: stopEvidence(error) };
     }
-    if (attributable) return stopVerdict(redactedStop(attributable), stopEvidence(error));
+    if (attributable) {
+      return stopVerdict(redactedStop(attributable), stopEvidence(error));
+    }
   }
   if (error instanceof CaseStop || error instanceof ProductAnswer) {
     return verdictOfStop(error);
