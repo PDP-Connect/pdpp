@@ -34,6 +34,7 @@ import {
   renderMigratedMarkdown,
   renderMigratedText,
 } from "./report/legacy-import.ts";
+import { writeEvidencePack } from "./report/evidence-pack.ts";
 import { checkDestinations, ReportPathError, writePrivateReport } from "./report/local-files.ts";
 import { renderMarkdown } from "./report/markdown.ts";
 import { publicAssessmentReport } from "./report/publish.ts";
@@ -83,6 +84,8 @@ Options:
                        a module path whose default export returns a TargetAdapter
   --json <path>      Write the machine-readable report to this path.
   --markdown <path>  Write the human-readable report to this path.
+  --evidence-pack <dir>
+                     Save redacted report views and file hashes from a full run in a new directory.
   --assessment-json <path>
                      Write the assessment (one of Pass, Warning, Fail, Inconclusive, Not run, Error,
                      Not applicable or Uncovered per Core record) as JSON. A full run always prints it; these flags save it.
@@ -449,6 +452,7 @@ function parseCli() {
       json: { type: "string" },
       markdown: { type: "string" },
       "requirements-json": { type: "string" },
+      "evidence-pack": { type: "string" },
       "assessment-json": { type: "string" },
       "assessment-markdown": { type: "string" },
       "assessment-public": { type: "boolean" },
@@ -502,6 +506,9 @@ async function main(): Promise<number> {
 
 async function runTarget(values: ReturnType<typeof parseCli>["values"] & { target: string }): Promise<number> {
   const { cases, diagnosticOnly, selectedCase, selectedCaseId } = runScope(values);
+  if (values["evidence-pack"] !== undefined && (selectedCaseId !== undefined || diagnosticOnly)) {
+    throw new CliError("Use a full run to write an evidence pack.");
+  }
   const worksheets = readRunWorksheets({
     ...(values.pics !== undefined && { pics: values.pics }),
     ...(values.pixit !== undefined && { pixit: values.pixit }),
@@ -572,7 +579,8 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
     diagnostics,
     assessment,
     spec,
-    candidateForRun(values["core-candidate"], diagnostics, observed)
+    candidateForRun(values["core-candidate"], diagnostics, observed),
+    worksheets.pics?.answers
   );
 }
 
@@ -659,16 +667,36 @@ function writeRunOutputs(
   diagnostics: ConformanceReport,
   assessment: AssessmentReport | undefined,
   spec: ReturnType<typeof readSpecText>,
-  candidate: Candidate
+  candidate: Candidate,
+  capabilityAnswers?: object
 ): number {
   const report = shareableReport(withAssessedRecords(diagnostics, assessment));
   const heading = candidate ? candidate490Heading(candidate) : "";
   const markdown = renderMarkdown(report);
   // Built before any file is written, so a failure here leaves no partial output.
-  const requirements = values["requirements-json"]
+  const pack = values["evidence-pack"];
+  const requirements = values["requirements-json"] || pack !== undefined
     ? buildRequirementsReport(report, spec, undefined, assessment?.records)
     : undefined;
   const assessmentOptions = { public: values["assessment-public"] === true };
+
+  if (pack !== undefined) {
+    if (!assessment || !requirements) {
+      throw new CliError("The run did not produce a full assessment for the evidence pack.");
+    }
+    writeEvidencePack(pack, {
+      suite: { name: report.suite.name, version: report.suite.version, sha256: report.suite.sha256 },
+      spec: { sha256: report.spec.sha256, version: report.specVersion },
+      run: { startedAt: report.run.startedAt, finishedAt: report.run.finishedAt },
+      target: { id: report.target.id, version: report.target.version, roles: report.target.roles },
+      ...(capabilityAnswers === undefined ? {} : { capabilityAnswers }),
+    }, {
+      report: attachCandidate490(report, candidate),
+      markdown: heading + markdown,
+      assessment: attachCandidate490(publicAssessmentReport(assessment), candidate),
+      requirements,
+    });
+  }
 
   writeDiagnosticReports(values, report, diagnostics, requirements, candidate, heading, markdown);
   writeAssessmentReports(values, assessment, assessmentOptions, candidate, heading);

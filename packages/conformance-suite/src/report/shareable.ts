@@ -10,6 +10,7 @@ import { readTargetReviewIdentity } from "./review-evidence.ts";
 import { section9ProcedureById } from "./section9-scenarios.ts";
 import type { SubjectPins } from "./subject.ts";
 import { recordedExample } from "./tested-example.ts";
+import { publicHttpStatuses, type Worklist, worklistForReport } from "./worklist.ts";
 
 export type ReviewReceipt = ReviewScope &
   Pick<ReviewEvidence, "role" | "outcome" | "specSha256" | "suiteSha256"> & {
@@ -22,6 +23,7 @@ export type ReviewReceipt = ReviewScope &
 export interface ShareableReport extends Omit<ConformanceReport, "reviewEvidence"> {
   readonly disclosure: "shareable";
   readonly reviewEvidence: readonly ReviewReceipt[];
+  readonly worklist?: Worklist;
 }
 
 export type ReportView = ConformanceReport | ShareableReport;
@@ -128,13 +130,7 @@ const sampledCaseIds = new Set(
 function shareableCase(result: CaseResult): CaseResult {
   const testedExample =
     result.outcome === "pass" && sampledCaseIds.has(result.caseId) ? recordedExample(result) : undefined;
-  const statuses = [
-    ...new Set(
-      result.evidence
-        ?.map(({ response }) => response.status)
-        .filter((status) => Number.isInteger(status) && status >= 100 && status <= 599)
-    ),
-  ];
+  const statuses = publicHttpStatuses(result);
   const kind = result.observation?.kind;
   // Suite-authored basis for a verdict that is not a plain pass or fail: the Core condition that did not
   // hold, and the typed reason (a code that says who acts, and the suite's text). The applicability evidence,
@@ -179,6 +175,7 @@ export function shareableReport(report: ConformanceReport): ShareableReport {
     );
   }
   const reviewIdentity = readTargetReviewIdentity(report.target.reviewIdentity);
+  const worklist = worklistForReport(report);
   return {
     disclosure: "shareable",
     reportVersion: report.reportVersion,
@@ -251,6 +248,7 @@ export function shareableReport(report: ConformanceReport): ShareableReport {
     governanceReview: report.governanceReview,
     evidenceReadiness: report.evidenceReadiness,
     ...(report.records && { records: report.records }),
+    ...(worklist && { worklist }),
     summary: report.summary,
   };
 }

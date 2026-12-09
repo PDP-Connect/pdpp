@@ -17,6 +17,7 @@ import { exitCodeFor, testedCount } from "./result.ts";
 import type { RollUp } from "./roll-up.ts";
 import { isUndecidedRollUp } from "./roll-up.ts";
 import type { ReportView } from "./shareable.ts";
+import { type WorklistItem, worklistForReport } from "./worklist.ts";
 import {
   describeTestedExample,
   SAMPLED_PASS_NOTE,
@@ -513,13 +514,92 @@ function renderCapabilityConsistency(report: ReportView): string {
   ].join("\n");
 }
 
+const WORKLIST_ACTION: Readonly<Record<WorklistItem["action"], string>> = {
+  "fix-fail": "Fix failed requirement",
+  capability: "Check capability answer",
+  "supply-control": "Provide the setup control",
+  "supply-input": "Provide the input",
+  "supply-fixture": "Set up the fixture",
+  "judge-screen": "Review the screen",
+  "statement-list": "Provide the statement material",
+  rerun: "Run these checks again",
+  "product-answer": "Resolve the product's answer",
+  "fix-adapter": "Fix the adapter",
+  "fix-suite": "Report a suite problem",
+  "resolve-blocker": "Resolve the blocking requirement",
+  "inspect-record": "Check what this record still needs",
+  warning: "Review this warning",
+};
+
+function worklistItem(item: WorklistItem): string {
+  const qualifier = item.action === "rerun" ? "" : `: ${markdownText(item.key)}`;
+  const lines = [`- **${WORKLIST_ACTION[item.action]}${qualifier}.**`];
+  if (item.capability) {
+    lines.push(`  - Worksheet check: ${OUTCOME_MARKER[item.capability.outcome]}${item.capability.reasonCode ? ` (${markdownText(item.capability.reasonCode)})` : ""}.`);
+  }
+  for (const row of item.records) {
+    const id = markdownText(row.id);
+    const label = row.requirement ? `[${id}](${row.requirement.href})` : id;
+    const text = row.requirement ? ` ${markdownText(row.requirement.text)}` : "";
+    const codes = row.reasonCodes.length ? ` (${row.reasonCodes.map(markdownText).join(", ")})` : "";
+    lines.push(`  - ${label}: ${OUTCOME_MARKER[row.verdict]}${codes}.${text}`);
+  }
+  if (item.action === "fix-fail") {
+    if (!item.observed?.length) {
+      lines.push("  - No request or response metadata is available in the public report for this finding.");
+    }
+    for (const { caseId, httpStatuses } of item.observed ?? []) {
+      const observed = httpStatuses.length ? `observed HTTP status ${httpStatuses.join(", ")}` : "no published HTTP status";
+      lines.push(`  - Case ${markdownText(caseId)}: ${observed}. Request and response content is not included.`);
+    }
+  }
+  return lines.join("\n");
+}
+
+function renderWorklist(report: ReportView): string {
+  const list = worklistForReport(report);
+  if (!list) return "";
+  return [
+    "## Worklist",
+    "",
+    "Start with the fixes at the top. The full record ledger keeps all results and reasons; a record can still need more work after its first blocker is cleared.",
+    "",
+    ...(list.actions.length ? list.actions.map(worklistItem) : ["No blocking actions in the assessed records."]),
+    ...(list.warnings.length ? ["", "### Warnings (non-blocking)", "", ...list.warnings.map(worklistItem)] : []),
+  ].join("\n");
+}
+
+function renderRecordLedger(report: ReportView): string {
+  if (!report.records) return "";
+  const lines = [
+    "### Full record ledger",
+    "",
+    "| Core record | Verdict or state | Reason or basis | Evidence mode |",
+    "| --- | --- | --- | --- |",
+  ];
+  for (const row of report.records) {
+    const id = markdownText(row.id);
+    if (row.state === "selected") {
+      const reasons = row.reasons.map(({ code }) => markdownText(code)).join(", ") || "—";
+      lines.push(`| ${id} | ${OUTCOME_MARKER[row.verdict]} | ${reasons} | ${markdownText(row.evidenceMode)} |`);
+    } else if (row.state === "not-applicable") {
+      lines.push(`| ${id} | NOT APPLICABLE | ${markdownText(row.basis.code)} | — |`);
+    } else {
+      lines.push(`| ${id} | UNCOVERED | ${markdownText(row.why)} | — |`);
+    }
+  }
+  return lines.join("\n");
+}
+
 export function renderMarkdown(report: ReportView): string {
   const sections = [
+    renderWorklist(report),
     renderHeader(report),
     renderDisclaimer(),
     renderLegend(),
     renderCoverageTable(report.coverage),
     renderRecords(report),
+    renderRecordLedger(report),
     renderFailures(report),
     renderCapabilityConsistency(report),
     renderWarnings(report.requirements),
