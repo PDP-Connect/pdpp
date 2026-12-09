@@ -168,7 +168,12 @@ export type ProbeControl =
   | { readonly kind: "refused"; readonly violation: BlockingViolation };
 
 export type SentRequest =
-  | { readonly kind: "valid"; readonly grammarFinding?: string }
+  | {
+      readonly kind: "valid";
+      readonly grammarFinding?: string;
+      /** The suite proved that this review step is resolving a selection in the retained declaration. */
+      readonly reviewResolution?: "declared-selection";
+    }
   | { readonly kind: "owner-dependent"; readonly when: "owner-dependent" | "local-policy" }
   | { readonly kind: "invalid"; readonly recordId: string; readonly control: ProbeControl };
 
@@ -356,7 +361,10 @@ export function attributeAnswer(input: AttributionInput): Attribution {
         `Core ${may.citation.coreLine} permits this refusal; arrange the named eligible fixture.`
       ).outcome;
     }
-  } else if (duty?.mustAccept && (answer.kind !== "refused-in-review" || stage === "after-approval")) {
+  } else if (
+    duty?.mustAccept &&
+    (answer.kind !== "refused-in-review" || stage === "after-approval" || requestClass === "owner-review-resolution")
+  ) {
     const detail =
       answer.kind === "malformed"
         ? `The product answered ${answerText(answer)}, not the required authorization or operation response.`
@@ -364,6 +372,31 @@ export function attributeAnswer(input: AttributionInput): Attribution {
     return violation(duty.mustAccept.recordId, detail, evidence, true);
   }
   return stop.suiteError(`No acceptance duty recorded for ${requestClass}/${stage} and this answer stage.`).outcome;
+}
+
+/** An observed review refusal alone does not establish a duty to accept it. */
+function reviewEvidenceMissing(): StopOutcome {
+  return stop.input(
+    "owner-review-acceptance-evidence",
+    "The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  ).outcome;
+}
+
+function reviewRefusalClass(request: SentRequest, answer: DecodedAnswer): RequestClass {
+  // Owner-dependent denials reuse the existing authenticated authorization acceptance table.
+  if (request.kind === "owner-dependent") {
+    return "authorization-request";
+  }
+  // Core 1244 applies to a proved resolution step, not every owner's review request.
+  if (
+    request.kind === "valid" &&
+    request.reviewResolution === "declared-selection" &&
+    answer.kind === "refused-in-review" &&
+    answer.code === "invalid_authorization_details"
+  ) {
+    return "owner-review-resolution";
+  }
+  return "owner-review";
 }
 
 /** A registry member and suite-owned evidence are both needed: a status alone cannot prove a duty. */
@@ -384,13 +417,15 @@ export function attributeProductAnswer(answer: ProductAnswer): Attribution | und
       },
     });
   }
+  const ownerReview = member?.requestClass === "owner-review" && answer.status === 400;
   if (!(member && attribution)) {
-    return undefined;
+    return ownerReview ? reviewEvidenceMissing() : undefined;
   }
+  const interaction = ownerReview ? "after" : attribution.interaction;
   const decoded = decodeAnswer(
     {
       ...observedProductAnswer(answer),
-      ...(attribution.interaction === undefined ? {} : { interaction: attribution.interaction }),
+      ...(interaction === undefined ? {} : { interaction }),
       ...(attribution.hasLocation === undefined ? {} : { hasLocation: attribution.hasLocation }),
     },
     {
@@ -402,8 +437,18 @@ export function attributeProductAnswer(answer: ProductAnswer): Attribution | und
           : { code: reportedErrorCode, ...(attribution.refusalForm && { form: attribution.refusalForm }) },
     }
   );
+  const requestClass = ownerReview ? reviewRefusalClass(attribution.request, decoded) : member.requestClass;
+  if (
+    ownerReview &&
+    requestClass === "owner-review" &&
+    !(attribution.request.kind === "valid" && attribution.request.grammarFinding !== undefined) &&
+    attribution.translation.kind !== "mismatch" &&
+    attribution.translation.kind !== "unreported"
+  ) {
+    return reviewEvidenceMissing();
+  }
   return attributeAnswer({
-    requestClass: member.requestClass,
+    requestClass,
     stage: member.stage,
     sent: attribution.request,
     translation: attribution.translation,

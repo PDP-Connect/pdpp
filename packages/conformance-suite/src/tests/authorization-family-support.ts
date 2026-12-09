@@ -1578,6 +1578,16 @@ async function followToOwner(
       return { hop: "review", responses, review: next, said: "authenticated owner review" };
     }
   } catch (error) {
+    // A bound product answer goes to the per-record attribution path, not a generic missing review.
+    // Leave ordinary probes and unbound interruptions in the existing observation flow.
+    if (
+      error instanceof ProductAnswer &&
+      error.member === "authorization.review" &&
+      error.status === 400 &&
+      error.attribution
+    ) {
+      throw error;
+    }
     const missing = stopOutcomeOf(error);
     return unanswered(
       responses,

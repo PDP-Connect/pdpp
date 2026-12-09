@@ -6,6 +6,7 @@ import type { CoreCondition } from "./catalog.ts";
 export type RequestClass =
   | "authorization-request"
   | "owner-review"
+  | "owner-review-resolution"
   | "owner-approval"
   | "token-exchange"
   | "grant-issuance"
@@ -54,6 +55,8 @@ export const ACCEPTANCE_DUTIES: readonly AcceptanceDuty[] = [
   },
   // A general adapter's arrangement call does not establish a Core duty to accept that specific exchange.
   { requestClass: "owner-review", stage: "authenticated" },
+  // Core 1244: expand declared presets, views and wildcards before applying owner choices.
+  { requestClass: "owner-review-resolution", stage: "authenticated", mustAccept: { recordId: "6.13-1" } },
   { requestClass: "owner-approval", stage: "after-approval" },
   { requestClass: "token-exchange", stage: "after-approval" },
   { requestClass: "grant-issuance", stage: "after-approval" },
