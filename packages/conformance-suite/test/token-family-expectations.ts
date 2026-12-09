@@ -91,12 +91,12 @@ const unverifiedInCleanRun = (caseId: string) =>
 const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "AS-20": ["AS-20", "S10-token-security-18"],
   // A refused retired-token query breaks the aggregate duty and its own record (Core 1713).
-  "AS-39": ["AS-39", "7.21-6"],
+  "AS-39": ["AS-39", "7.21-6", "S10-revocation-19"],
   // An access token that survives its revocation also fails the revocation cases that revoke and then introspect.
   "AS-8": ["AS-8", "S10-revocation-20", "S10-revocation-4", "S10-revocation-5"],
   "AS-25": ["AS-25", "P4-2", "P4-6", "P4-8", "P4-9"],
-  "P4-5": ["P4-5"],
-  "P5-2": ["P4-5", "P5-1", "P5-2"],
+  "P4-5": ["P4-5", "S10-revocation-19"],
+  "P5-2": ["P4-5", "P5-1", "P5-2", "S10-revocation-19"],
   "P5-4": ["P5-4", "S10-revocation-6"],
   "P8-2": ["P8-2"],
   "P8-3": ["P8-3"],

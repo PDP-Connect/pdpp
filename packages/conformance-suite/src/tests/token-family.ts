@@ -718,13 +718,16 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
       ""
     );
   }
-  if (companion?.kind !== "known-absent" || !companion.inventoryObserved) {
+  // A refusal with invalid_authorization_details meets the duty whether or not a companion exists, so an unknown
+  // companion status does not stop the request; only a refusal-free answer needs the inventory to be judged.
+  const companionAbsent = companion?.kind === "known-absent" && companion.inventoryObserved;
+  const answer = await as.firstAnswer([family.ordinaryDetail, family.ordinaryDetail]).catch(() => undefined);
+  if (!companionAbsent && answer?.error !== "invalid_authorization_details") {
     return unresolved(
       boundEvidence,
       "An independently observed binding inventory declaring no companion binding, so a multi-detail refusal is owed"
     );
   }
-  const answer = await as.firstAnswer([family.ordinaryDetail, family.ordinaryDetail]).catch(() => undefined);
   if (!answer || isNonDecision(answer.status)) {
     return unresolved(
       "A request with two Core data-access details",
@@ -1526,7 +1529,14 @@ const hasInstruction = (answer: Readonly<Record<string, unknown>>) =>
 
 /** Stops the case at a duty only the named input can show; the run reads Not verified with that input. */
 function needsInput(lacks: string): never {
-  throw stop.suiteError(lacks);
+  // A known-missing prerequisite is Not run with a stable key built from what it lacks, never a suite error.
+  const key = lacks
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, "-")
+    .replace(/^-|-$/gu, "")
+    .slice(0, 60)
+    .replace(/-$/u, "");
+  throw stop.input(key, lacks);
 }
 
 const confidentialDisposition = defineCase(
@@ -3824,10 +3834,37 @@ const receiptTimeView = defineCase(
   "every-record"
 );
 
-const changedRetry = defineCase("S10-revocation-19", "token-family-retry-authorizes-no-new-disposition", async () =>
-  needsInput(
-    "A matching retry, by the client that recorded a revocation, that carries a new scope, disposition or report with the revoked credential"
-  )
+const changedRetry = defineCase(
+  "S10-revocation-19",
+  "token-family-retry-authorizes-no-new-disposition",
+  async (family) => {
+    // A confidential client authenticates every request itself, so a later request is not authorized by the revoked credential.
+    established(
+      family.client.authentication === "public",
+      reason.fixture(
+        "registered-public-client-without-token",
+        "Registered public client whose only authority is the revoked credential"
+      )
+    );
+    const as = await oauth(family);
+    const granted = await issue(family, as);
+    const refresh = needed(granted.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
+    const first = await as.revoke(refresh, { pdpp_disposition: "keep" });
+    const retry = await as.revoke(refresh, { pdpp_disposition: "delete" });
+    established(first.status === 200, reason.fixture("recorded-revocation", "A revocation recorded with its disposition"));
+    // The retry names a new disposition with a credential its own first request revoked; whatever it answers, no
+    // erasure instruction may exist afterwards.
+    const after = lifecycleObservation(await as.lifecycle(granted.id, granted.token), granted.id);
+    return lifecycleCheck(
+      `Lifecycle answer after a retry (HTTP ${retry.status}) names a new disposition with the revoked credential`,
+      after,
+      (answer) => answer.erasure === undefined && answer.held_data !== "erase",
+      "The retry with the revoked credential recorded no new disposition.",
+      "A retry authorized only by the revoked credential recorded an erasure instruction."
+    );
+  },
+  [],
+  undefined
 );
 
 const restoredHistory = defineCase(

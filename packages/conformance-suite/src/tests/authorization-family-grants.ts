@@ -1207,17 +1207,13 @@ export const AUTHORIZATION_GRANT_CASES = [
   // processing permissions and grant expiry when present. The expiry, if any, comes from the observed final review,
   // never from a fixture-imposed owner choice.
   defineAuthorizationCase(["7.3-4"], "issued-result-carries-every-listed-term", async (family) => {
-    const permission = requiredObservation(
-      family.processingPermission,
-      reason.control(
-        "processingPermission",
-        "A supported processing permission that the AS advertises and its owner review can approve, to request one and read it in the issued result"
-      )
-    );
+    // Core 1093: processing permissions are optional, and the result carries them "when present". An AS that
+    // supports none is judged on the other listed terms and on carrying no permission it was not asked for.
+    const permission = family.processingPermission;
     const key = "synthetic-record";
     const detail = selection({
       ...continuous,
-      processing_permissions: [permission],
+      ...(permission === undefined ? {} : { processing_permissions: [permission] }),
       purpose_description: PURPOSE_DESCRIPTION,
       retention: RETENTION,
       streams: [{ ...plain, resources: [key], time_range: DATE_RANGE }],
@@ -1246,7 +1242,11 @@ export const AUTHORIZATION_GRANT_CASES = [
         appendixPurposeDescription(grant) &&
         isDeepStrictEqual(grant.retention, RETENTION),
       "access mode": grant.access_mode === "continuous",
-      "processing permissions": isDeepStrictEqual(grant.processing_permissions, [permission]),
+      "processing permissions":
+        permission === undefined
+          ? grant.processing_permissions === undefined ||
+            (Array.isArray(grant.processing_permissions) && grant.processing_permissions.length === 0)
+          : isDeepStrictEqual(grant.processing_permissions, [permission]),
       "grant expiry": expiry.grant !== "fail",
     };
     const missing = Object.entries(terms)
