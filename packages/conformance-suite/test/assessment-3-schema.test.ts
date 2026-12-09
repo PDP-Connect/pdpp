@@ -139,6 +139,7 @@ test("the schema and parseReasonCode accept and refuse the same reason codes", (
     "control:owner-review.approve",
     "input:capability:owner-narrowing",
     "fixture:seeded-streams",
+    "product-answered:issueGrant",
     "adapter-error",
     "suite-error",
     "other-role",
