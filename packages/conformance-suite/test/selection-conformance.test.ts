@@ -1429,7 +1429,7 @@ it("a redirected invalid request fails when the owner's approval issues a grant 
     })
   );
   assert.equal(result.outcome, "fail", result.detail ?? "");
-  assert.ok(result.detail?.includes("issued a correlated grant"), result.detail);
+  assert.ok(result.detail?.includes("issued a correlated grant"), result.detail ?? "");
 });
 
 it("a redirected invalid request passes when the final answer is invalid_authorization_details", async () => {
@@ -1444,8 +1444,8 @@ it("a redirected invalid request refused with a different error fails as a wrong
     refusal: { outcome: { status: 400, errorCode: "access_denied" } },
   }));
   assert.equal(result.outcome, "fail", result.detail ?? "");
-  assert.ok(result.detail?.includes("terminal answer was access_denied"), result.detail);
-  assert.ok(!result.detail?.includes("reached owner review"), result.detail);
+  assert.ok(result.detail?.includes("terminal answer was access_denied"), result.detail ?? "");
+  assert.ok(!result.detail?.includes("reached owner review"), result.detail ?? "");
 });
 
 it("a redirected invalid request that cannot be followed is Not verified", async () => {
