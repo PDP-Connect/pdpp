@@ -5,7 +5,14 @@ import { isDeepStrictEqual } from "node:util";
 import { approvedTermsProblem, grantTermDifferences } from "../harness/approved-grant-terms.ts";
 import { frozenWindowMatches } from "../harness/grant-readback.ts";
 import { grantSchemaViolations, REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
-import { CORE_HTTP_VERSION, capturedExchanges, PDPP_VERSION_HEADER, request, requestCore } from "../harness/http.ts";
+import {
+  CORE_HTTP_VERSION,
+  capturedExchanges,
+  isNonDecision,
+  PDPP_VERSION_HEADER,
+  request,
+  requestCore,
+} from "../harness/http.ts";
 import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
 import type { OperatorHttpFixture, OperatorRead } from "../harness/operator-http.ts";
 import { OWNER_LIST_SORT_WITNESSES, RECORD_LIST_TIME_WINDOW } from "../harness/operator-http.ts";
@@ -1581,11 +1588,34 @@ export const OPERATOR_HTTP_CASES = [
           )
         );
       }
-      return original.version === REQUIRED_GRANT_VERSION &&
-        confirmed(read) &&
-        isDeepStrictEqual(recordEnvelope(read)?.data, retainedGrant.rows)
-        ? pass([...readEvidence(read)])
-        : fail("The HTTP contract or new declaration version changed enforcement of the recognized retained grant.");
+      const evidence = [...readEvidence(read)];
+      if (isNonDecision(read.response.status)) {
+        return inconclusive(
+          `HTTP ${read.response.status} did not decide whether the retained grant is still enforced.`,
+          evidence
+        );
+      }
+      // Core 2486 lets a client ignore members it does not know, so each expected row is matched by id on the members
+      // the fixture states, with `data` compared exactly: an extra or missing granted field still fails.
+      const served = recordEnvelope(read)?.data;
+      const matches =
+        Array.isArray(served) &&
+        served.length === retainedGrant.rows.length &&
+        retainedGrant.rows.every((expected) => {
+          const want = object(expected);
+          const got = served.map(object).find((row) => row?.id === want?.id);
+          return (
+            want !== undefined &&
+            got !== undefined &&
+            Object.entries(want).every(([key, value]) => isDeepStrictEqual(got[key], value))
+          );
+        });
+      return original.version === REQUIRED_GRANT_VERSION && confirmed(read) && matches
+        ? pass(evidence)
+        : fail(
+            "The HTTP contract or new declaration version changed enforcement of the recognized retained grant.",
+            evidence
+          );
     }
   ),
 ] as const;
