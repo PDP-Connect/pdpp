@@ -611,8 +611,9 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
       : undefined,
 
   // Client stream metadata discloses current declaration facts.
-  "RS-15a": ({ exchange, reply }) => {
-    if (!STREAM_METADATA.test(exchange.path) || reply.status !== 200) {
+  "RS-15a": ({ exchange, owner, reply }) => {
+    // Owner metadata is the whole stream and is compared with its own seed (RS-14); only a client's is made too wide.
+    if (owner || !STREAM_METADATA.test(exchange.path) || reply.status !== 200) {
       return;
     }
     return withJson(reply, {

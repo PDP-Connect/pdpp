@@ -183,8 +183,9 @@ export const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[
   "RS-1": ["8.L2345c"],
   "8.L2336a": ["8.L2345c"],
   // Widening the grant changes both stream and instance scope, and can invalidate a count.
-  "RS-2a": ["RS-30c", "4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7"],
-  "RS-26a": ["RS-30c", "8.L2212a", "8.L2255a", "RS-2b"],
+  // The matched unfiltered read the predicate case now takes (8.L1967a) is widened with them.
+  "RS-2a": ["RS-30c", "4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7", "8.L1967a"],
+  "RS-26a": ["RS-30c", "8.L2212a", "8.L2255a", "RS-2b", "8.L1967a"],
   "RS-30c": ["8.L2212a"],
   "RS-20c": ["8.L2255a"],
   // A tombstone for an unchanged record also falsifies the exact resumed delta.
