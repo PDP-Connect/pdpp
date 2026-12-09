@@ -996,6 +996,12 @@
     "row": "A8-carry:RS-23/owner-single-instance-read-allows-omitted-selector@8.13-5"
   },
   {
+    "key": "records 8.13-5",
+    "from": "inconclusive|rerun",
+    "to": "pass|-",
+    "row": "order-fix:RS-23/owner-single-instance-read-allows-omitted-selector"
+  },
+  {
     "key": "records 8.14-1",
     "from": "not-run|fixture:completed-observation",
     "to": "not-run|fixture:disposable-owner-records",
