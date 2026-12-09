@@ -29,8 +29,8 @@
 
 import type { DeclarationOutcome, SourceDeclarationSubmission, TargetAdapter } from "../harness/adapter.ts";
 import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { hasDecision } from "./declaration-admission.ts";
@@ -68,19 +68,31 @@ function baselineDeclaration(
 async function acceptedControl(
   adapter: TargetAdapter,
   declaration: SourceDeclarationSubmission
-): Promise<{ readonly outcome: DeclarationOutcome } | { readonly reason: string }> {
-  const outcome = await adapter.submitDeclaration?.(declaration);
+): Promise<{ readonly outcome: DeclarationOutcome } | { readonly verdict: CaseVerdict }> {
+  if (!adapter.submitDeclaration) {
+    return { verdict: notRun(reason.control("submitDeclaration", NO_HOOK)) };
+  }
+  const outcome = await adapter.submitDeclaration(declaration);
   if (!outcome) {
-    return { reason: NO_HOOK };
+    return { verdict: inconclusive("The declaration admission control returned no observation.") };
   }
   if (!(outcome.accepted && hasDecision(outcome))) {
     if (outcome.accepted) {
       return {
-        reason: `The positive control reported acceptance with status ${outcome.status ?? "none"}, which is not a 2xx admission decision, so no acceptance was observed and the negatives below cannot distinguish correct validation from blanket refusal.`,
+        verdict: inconclusive(
+          `The positive control reported acceptance with status ${outcome.status ?? "none"}, which is not a 2xx admission decision, so no acceptance was observed and the negatives below cannot distinguish correct validation from blanket refusal.`
+        ),
       };
     }
     return {
-      reason: `The positive control was refused (${outcome.errorCode ?? outcome.status ?? "no code"}), so this target refuses even a well-formed declaration under its own accepted authority and the negatives below cannot distinguish correct validation from blanket refusal.`,
+      verdict: hasDecision(outcome)
+        ? notRun(
+            reason.productAnswered(
+              "submitDeclaration",
+              `The positive control was refused (${outcome.errorCode ?? outcome.status ?? "no code"}), so this target refuses even a well-formed declaration under its own accepted authority and the negatives below cannot distinguish correct validation from blanket refusal.`
+            )
+          )
+        : inconclusive(NOT_A_DECISION),
     };
   }
   return { outcome };
@@ -108,8 +120,11 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       }
       const resourceId = adapter.providerNativeResourceId;
       if (!resourceId) {
-        return suiteError(
-          "The adapter did not establish the accepted resource identifier for a provider-native positive control."
+        return notRun(
+          reason.control(
+            "providerNativeResourceId",
+            "The adapter did not establish the accepted resource identifier for a provider-native positive control."
+          )
         );
       }
       const base = baselineDeclaration(seeded.name, seeded.fields, "conformance-provider-native");
@@ -117,8 +132,8 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         ...base,
         source: { kind: "provider_native", id: resourceId },
       });
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       // Derived from the accepted identifier itself: a fixed URI could be the
@@ -138,7 +153,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       }
       const evidence = outcomeEvidence(control.outcome, outcome);
       if (!hasDecision(outcome)) {
-        return suiteError(NOT_A_DECISION);
+        return inconclusive(NOT_A_DECISION);
       }
       if (outcome.accepted) {
         return fail(
@@ -176,8 +191,8 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       const version = "conformance-5.8-4-key";
       const first = baselineDeclaration(seeded.name, seeded.fields, version);
       const control = await acceptedControl(adapter, first);
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       // The SAME key, different content: one field dropped. Core assigns
@@ -194,7 +209,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       const evidence = outcomeEvidence(control.outcome, second);
 
       if (!hasDecision(second)) {
-        return suiteError(NOT_A_DECISION);
+        return inconclusive(NOT_A_DECISION);
       }
       if (second.accepted) {
         return fail(
@@ -207,8 +222,11 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       // clobbered what it held, which loses the content the owner consented
       // against just as surely as accepting would have.
       if (second.retainedContent === undefined) {
-        return suiteError(
-          "The refusal was correct, but this target does not report what it retains for the key, so the second half of the clause — that the previously accepted content survives — is unobserved. The suite will not assume retention from a refusal."
+        return notRun(
+          reason.control(
+            "submitDeclaration.retainedContent",
+            "The refusal was correct, but this target does not report what it retains for the key, so the second half of the clause — that the previously accepted content survives — is unobserved. The suite will not assume retention from a refusal."
+          )
         );
       }
       const [retained] = second.retainedContent;
@@ -260,8 +278,8 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         ...base,
         selectionPresets: [{ name: "conformance_ok", streams: [seeded.name] }],
       });
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       const duplicate = await adapter.submitDeclaration?.({
@@ -274,7 +292,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       }
       const evidence = outcomeEvidence(control.outcome, duplicate);
       if (!hasDecision(duplicate)) {
-        return suiteError(NOT_A_DECISION);
+        return inconclusive(NOT_A_DECISION);
       }
       if (duplicate.accepted) {
         return fail(

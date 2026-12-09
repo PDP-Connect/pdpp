@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily, AuthorizationReview } from "../src/harness/families/authorization.ts";
+import { legacyOutcomeName } from "../src/harness/runner.ts";
 import type { Sent } from "../src/tests/authorization-family-support.ts";
 import { decideSentRefusals, refusalOutcome } from "../src/tests/authorization-family-support.ts";
 
@@ -70,7 +71,7 @@ for (const viaPar of [false, true]) {
       const { control, family, probe, readReview } = exchange(viaPar, opening);
       const { decisions } = await decideSentRefusals(family, [control], [[probe]]);
       const verdict = refusalOutcome(decisions, [0], "Fixture public refusal");
-      assert.equal(verdict.outcome, expected, JSON.stringify(verdict));
+      assert.equal(legacyOutcomeName(verdict.outcome), expected, JSON.stringify(verdict));
       assert.equal(readReview.called, opening === "issued" ? 0 : 1);
     });
   }
@@ -79,7 +80,7 @@ for (const viaPar of [false, true]) {
 test("an uncorrelated refusal stays Not verified despite an observed valid review", async () => {
   const { control, family, probe } = exchange(false, "review", "unbound");
   const { decisions } = await decideSentRefusals(family, [control], [[probe]]);
-  assert.equal(refusalOutcome(decisions, [0], "Fixture public refusal").outcome, "not-verified");
+  assert.equal(legacyOutcomeName(refusalOutcome(decisions, [0], "Fixture public refusal").outcome), "not-verified");
 });
 
 test("correlated issuance for the invalid request without review remains Fail", async () => {
@@ -92,7 +93,7 @@ test("an observed review on the direct entry cannot stand in for a PAR control",
   const direct = exchange(false, "review");
   const pushed = exchange(true, "sign-in");
   const { decisions } = await decideSentRefusals(direct.family, [direct.control, pushed.control], [[pushed.probe]]);
-  assert.equal(refusalOutcome(decisions, [0], "Fixture public refusal").outcome, "not-verified");
+  assert.equal(legacyOutcomeName(refusalOutcome(decisions, [0], "Fixture public refusal").outcome), "not-verified");
 });
 
 test("an observed review on the same entry cannot stand in for a named control of another shape", async () => {
@@ -104,5 +105,5 @@ test("an observed review on the same entry cannot stand in for a named control o
     [[matched.probe]],
     [[matched.control]]
   );
-  assert.equal(refusalOutcome(decisions, [0], "Fixture public refusal").outcome, "not-verified");
+  assert.equal(legacyOutcomeName(refusalOutcome(decisions, [0], "Fixture public refusal").outcome), "not-verified");
 });

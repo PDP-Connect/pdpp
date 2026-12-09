@@ -8,9 +8,9 @@ import type {
   AuthorizationFault,
   AuthorizationReview,
 } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const purposeCase = AUTHORIZATION_CASES.find(({ caseId }) =>
   caseId.endsWith("/authorization-family-extension-purpose")
@@ -18,7 +18,7 @@ const purposeCase = AUTHORIZATION_CASES.find(({ caseId }) =>
 
 async function records(authorization: AuthorizationFamily) {
   assert.ok(purposeCase);
-  const results = await runFamilyAssertions(purposeCase, { families: { authorization } });
+  const results = await runLegacyFamilyAssertions(purposeCase, { families: { authorization } });
   return Object.fromEntries(results.map((result) => [result.caseId.split("@").at(-1), result.outcome]));
 }
 
@@ -81,7 +81,7 @@ test("a refusal observed wrong still fails AS-6b when the final review cannot be
   let complete: { body: string; headers: Headers } | undefined;
   const lenient: AuthorizationFamily = {
     ...standIn,
-    review: async (location, choice) => unreadable(await standIn.review?.(location, choice ?? {}) ?? null),
+    review: async (location, choice) => unreadable((await standIn.review?.(location, choice ?? {})) ?? null),
     async request(request) {
       if (request.method !== "POST") {
         return await standIn.request(request);

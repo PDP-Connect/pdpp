@@ -4,11 +4,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { FAMILY_AUDIT_PROOFS } from "./fixtures/proof-registry.ts";
+import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 const PRIVATE_NOTICE = /keep using its existing copy|erasure exclusions|Bearer /u;
 const cases = [
@@ -23,12 +23,12 @@ for (const [id, suffix] of cases) {
     const check = AUTHORIZATION_CASES.find((candidate) => candidate.caseId === caseId(id, suffix));
     assert.ok(check, "the suite must register the exact owner narrowing record");
     const clean = createAuthorizationStandIn();
-    const passed = await runFamilyCase(check, { families: { authorization: clean } });
+    const passed = await runLegacyFamilyCase(check, { families: { authorization: clean } });
     assert.equal(passed.outcome, "pass", JSON.stringify(passed));
     assert.doesNotMatch(JSON.stringify(passed), PRIVATE_NOTICE);
     const faulty = createAuthorizationStandIn();
     faulty.fault(id);
-    const failed = await runFamilyCase(check, { families: { authorization: faulty } });
+    const failed = await runLegacyFamilyCase(check, { families: { authorization: faulty } });
     assert.equal(failed.outcome, "fail", JSON.stringify(failed));
   });
 }
@@ -84,7 +84,7 @@ for (const [defect, option, text] of FAMILY_AUDIT_PROOFS.narrowingDisclosures) {
       const probe = AUTHORIZATION_CASES.find((candidate) => candidate.caseId === id);
       assert.ok(probe, id);
       // biome-ignore lint/performance/noAwaitInLoops: keep one faulted owner surface for this run.
-      results.set(id, (await runFamilyCase(probe, { families: { authorization } })).outcome);
+      results.set(id, (await runLegacyFamilyCase(probe, { families: { authorization } })).outcome);
     }
     assert.deepEqual(Object.fromEntries(results), {
       [ids[0] ?? ""]: "pass",
@@ -100,7 +100,7 @@ test("unreviewed owner copy leaves the narrowing disclosure Not verified", async
   const authorization = contradictDisclosure(option, text, false);
   const probe = AUTHORIZATION_CASES.find(({ caseId: id }) => id === caseId("7.12-3", "narrowing-explains-keep"));
   assert.ok(probe);
-  const verdict = await runFamilyCase(probe, { families: { authorization } });
+  const verdict = await runLegacyFamilyCase(probe, { families: { authorization } });
   assert.equal(verdict.outcome, "not-verified");
   if (verdict.outcome === "not-verified") {
     assert.ok(verdict.missingInput.includes("Independent review of the full owner-visible keep disclosure"));

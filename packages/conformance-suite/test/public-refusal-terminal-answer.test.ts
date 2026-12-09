@@ -8,6 +8,7 @@ import { createAuthorizationStandIn } from "../src/harness/standins/authorizatio
 import { refusalOutcome } from "../src/tests/authorization-family-support.ts";
 import type { PublicRefusalAnswer } from "../src/tests/public-refusal-answer.ts";
 import { reason, recordsOf, TYPED } from "./declaration-deferral-kit.ts";
+import { legacyStop } from "./legacy-outcome-kit.ts";
 
 const ISSUED_A_CODE = /issued a correlated authorization code/iu;
 const TERMINAL_ACCESS_DENIED = /terminal answer was access_denied/u;
@@ -54,7 +55,7 @@ for (const entry of ["direct", "PAR"] as const) {
   });
 
   test(`${entry}: review without a terminal answer remains target-owned Not verified`, () => {
-    const result = verdict(entry);
+    const result = legacyStop(verdict(entry));
     assert.equal(result.outcome, "not-verified");
     assert.ok(result.outcome === "not-verified");
     assert.equal(result.cause, "target");

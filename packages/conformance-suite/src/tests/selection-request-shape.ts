@@ -18,7 +18,7 @@ import {
   privacyEquivalenceGap,
 } from "../harness/selection-fixture.ts";
 import type { CaseScope } from "../report/result.ts";
-import { ownerOf, reason } from "../report/verdict.ts";
+import { INPUT, ownerOf, reason } from "../report/verdict.ts";
 import type { PublicRefusalAnswer } from "./public-refusal-answer.ts";
 import { classifyPublicRefusalAnswer, isErrorCode, isTemporaryError } from "./public-refusal-answer.ts";
 
@@ -146,7 +146,7 @@ interface ShapeVariation {
 async function validateControl(fixture: SelectionFixture, valid: readonly unknown[]): Promise<CaseVerdict | undefined> {
   const staged = await fixture.submit(valid);
   if (staged === null) {
-    return suiteError("No target observation for the valid control.", undefined);
+    return inconclusive("No target observation for the valid control.");
   }
   const opened = await openSelection(staged, valid);
   if (opened && "review" in opened) {
@@ -160,10 +160,16 @@ async function validateControl(fixture: SelectionFixture, valid: readonly unknow
   }
   // Every record these cases cite is a refusal duty. A refused valid control shows no refusal that the invalid
   // variant caused, so it decides none of them: the target must let a valid control reach owner review.
-  return suiteError(
-    `An authenticated review of the valid selection control or its terminal refusal: it answered HTTP ${staged.outcome.status} without showing the review, so a refusal of the invalid variants cannot be attributed to them.`,
-    undefined
-  );
+  return staged.outcome.status >= 400
+    ? notRun(
+        reason.productAnswered(
+          "selectionFixture.submit",
+          `An authenticated review of the valid selection control or its terminal refusal: it answered HTTP ${staged.outcome.status} without showing the review, so a refusal of the invalid variants cannot be attributed to them.`
+        )
+      )
+    : inconclusive(
+        `An authenticated review of the valid selection control or its terminal refusal: it answered HTTP ${staged.outcome.status} without showing the review, so a refusal of the invalid variants cannot be attributed to them.`
+      );
 }
 
 /** What the target did with one invalid variant before anything is known about whose state decides it. */
@@ -231,7 +237,7 @@ const FIXTURE_ENTRY = "the selection fixture's own request path";
 /** Owner authentication or an ordinary refusal is never privacy-equivalence evidence by itself. */
 function reviewOutcome(decision: SelectionDecision | null, variation: ShapeVariation): CaseVerdict {
   if (!decision) {
-    return suiteError(`The owner's decision on ${variation.label} was not observed.`, undefined);
+    return inconclusive(`The owner's decision on ${variation.label} was not observed.`);
   }
   if (
     decision.issuance?.some(({ grant }) => {
@@ -253,9 +259,11 @@ function reviewOutcome(decision: SelectionDecision | null, variation: ShapeVaria
     present(body.access_token) ||
     (Array.isArray(body.authorization_details) && body.authorization_details.length > 0)
   ) {
-    return suiteError(
-      `Issuance correlated to the request for ${variation.label}: the adapter did not supply transaction-specific grant evidence.`,
-      undefined
+    return notRun(
+      reason.fixture(
+        "transaction-specific-grant-evidence",
+        `Issuance correlated to the request for ${variation.label}: the adapter did not supply transaction-specific grant evidence.`
+      )
     );
   }
   return suiteError(privacyEquivalenceGap([FIXTURE_ENTRY]), undefined);
@@ -274,9 +282,11 @@ async function clientVisibleRefusal(
   // The refusal could be a public one of a capability the matched request does not use: only a valid request that uses it,
   // accepted into review, shows the target supports it.
   if (capability && (await validateControl(fixture, capability.witness))) {
-    return suiteError(
-      `Independent evidence that the target publicly supports ${capability.name}, so a client-visible refusal of ${variation.label} can be attributed to the source declaration and not to a public unsupported-capability refusal (Core 1218, 1222): no valid request that uses it was accepted into owner review.`,
-      undefined
+    return notRun(
+      reason.input(
+        INPUT.capability("minimum-time-range"),
+        `Independent evidence that the target publicly supports ${capability.name}, so a client-visible refusal of ${variation.label} can be attributed to the source declaration and not to a public unsupported-capability refusal (Core 1218, 1222): no valid request that uses it was accepted into owner review.`
+      )
     );
   }
   return fail(
@@ -290,9 +300,8 @@ function undecided(
   label: string
 ): CaseVerdict {
   if (observation.kind === "unobserved-entry") {
-    return suiteError(
-      `Authenticated owner review or a terminal refusal for ${label}: HTTP ${observation.status} did not establish either.`,
-      undefined
+    return inconclusive(
+      `Authenticated owner review or a terminal refusal for ${label}: HTTP ${observation.status} did not establish either.`
     );
   }
   let said = "no target observation";
@@ -303,7 +312,7 @@ function undecided(
         : "not a decision"
     }`;
   }
-  return suiteError(`A decision on ${label} from the target: ${said}.`, undefined);
+  return inconclusive(`A decision on ${label} from the target: ${said}.`);
 }
 
 /**
@@ -323,7 +332,7 @@ function variantVerdict(
   const acceptance = fixture.declarationAcceptance;
   if (declarationDependent) {
     if (!acceptance) {
-      return suiteError(DECLARATION_ACCEPTANCE_INPUT, undefined);
+      return notRun(reason.input("declaration-acceptance", DECLARATION_ACCEPTANCE_INPUT));
     }
     if (acceptance.scope === "owner") {
       if (observation.kind === "reached-review") {
@@ -410,7 +419,7 @@ async function publicVerdict(
       return controlVerdict ?? undecided(observation, label);
     default:
       // "unobserved": the fixture showed nothing for this variant.
-      return controlVerdict ?? suiteError(`No target observation for ${label}.`, undefined);
+      return controlVerdict ?? inconclusive(`No target observation for ${label}.`);
   }
   const result = classifyPublicRefusalAnswer(answer);
   if (result.kind === "accepted") {
@@ -422,7 +431,7 @@ async function publicVerdict(
   if (result.kind === "wrong-refusal") {
     return controlVerdict ?? fail(`${label}: ${result.detail}; expected invalid_authorization_details.`);
   }
-  return controlVerdict ?? suiteError(`A terminal answer for ${label}: ${result.detail}.`, undefined);
+  return controlVerdict ?? inconclusive(`A terminal answer for ${label}: ${result.detail}.`);
 }
 
 /**

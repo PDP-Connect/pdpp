@@ -9,7 +9,7 @@ import type {
   PrivateSelectionVariant,
 } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, isUndecided, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, isUndecided, notRun, pass, suiteError } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 
 import {
@@ -53,7 +53,9 @@ function checkInventory(archive: AuthorizationPrivacyArchive) {
     supportedEntryPoints.some((path) => !path.trim()) ||
     new Set(supportedEntryPoints).size !== supportedEntryPoints.length
   ) {
-    return suiteError("Requires an independent inventory of supported authorization entry points.");
+    return notRun(
+      reason.input("statement-list", "Requires an independent inventory of supported authorization entry points.")
+    );
   }
   if (
     published.length !== supportedEntryPoints.length ||
@@ -69,7 +71,12 @@ function checkInventory(archive: AuthorizationPrivacyArchive) {
       return fail("A supported entry point lacks a unique finding, timing method, or observation limits.");
     }
     if (captures.length > 1) {
-      return suiteError("Multiple capture sets for an entry point require a single identified comparison.");
+      return notRun(
+        reason.fixture(
+          "matched-authorization-privacy-captures",
+          "Multiple capture sets for an entry point require a single identified comparison."
+        )
+      );
     }
     const variants = matchedVariants(captures[0]);
     if (
@@ -185,7 +192,7 @@ function archivedComparison(capture: AuthorizationPrivacyArchive["observations"]
     !(baseline && capture.unapprovedDiagnostics.length) ||
     capture.unapprovedDiagnostics.some((value) => !value.trim())
   ) {
-    return suiteError(MATCHED_CAPTURE_INPUT);
+    return notRun(reason.fixture("matched-authorization-privacy-captures", MATCHED_CAPTURE_INPUT));
   }
   const variants = matchedVariants(capture);
   let usedCorrelation = usedAdapterCorrelation(capture.decline.response);
@@ -201,7 +208,9 @@ function archivedComparison(capture: AuthorizationPrivacyArchive["observations"]
   if (usedCorrelation) {
     return suiteError(PRIVACY_CORRELATION_INPUT);
   }
-  return variants.length === PRIVATE_VARIANTS.length ? pass() : suiteError(MATCHED_CAPTURE_INPUT);
+  return variants.length === PRIVATE_VARIANTS.length
+    ? pass()
+    : notRun(reason.fixture("matched-authorization-privacy-captures", MATCHED_CAPTURE_INPUT));
 }
 
 export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
@@ -241,7 +250,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
         const captures = archive.observations.filter((entry) => entry.entryPoint === path);
         const [capture] = captures;
         if (!capture || captures.length !== 1) {
-          pending ??= suiteError(MATCHED_CAPTURE_INPUT);
+          pending ??= notRun(reason.fixture("matched-authorization-privacy-captures", MATCHED_CAPTURE_INPUT));
           continue;
         }
         const verdict = archivedComparison(capture);
@@ -297,7 +306,12 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       const declineBefore = preAuthentication(declined);
       const ineligibleBefore = preAuthentication(ineligible);
       if (!(declineBefore.length && ineligibleBefore.length)) {
-        return suiteError("Neither paired flow may omit the client observation before owner authentication.");
+        return notRun(
+          reason.fixture(
+            "paired-pre-authentication-observations",
+            "Neither paired flow may omit the client observation before owner authentication."
+          )
+        );
       }
       if (
         !isDeepStrictEqual(
@@ -324,7 +338,12 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       const declinedResults = denials(declined);
       const ineligibleResults = denials(ineligible);
       if (declinedResults.includes(null) || ineligibleResults.includes(null)) {
-        return suiteError("A decoded post-review denial and its observed callback correlation.");
+        return notRun(
+          reason.fixture(
+            "paired-post-review-decisions",
+            "A decoded post-review denial and its observed callback correlation."
+          )
+        );
       }
       if (!isDeepStrictEqual(declinedResults, ineligibleResults)) {
         return fail("Status, headers, redirects, body or transaction state differed after the owner's interaction.");
@@ -358,8 +377,11 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       }
       return eligible.issuedUri === ineligible.issuedUri
         ? pass()
-        : suiteError(
-            "Independent evidence the different PAR request URI values are unpredictable and owner-independent."
+        : notRun(
+            reason.input(
+              "review:par-correlation",
+              "Independent evidence the different PAR request URI values are unpredictable and owner-independent."
+            )
           );
     },
   },
@@ -392,7 +414,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
         !control.credential ||
         control.error !== undefined
       ) {
-        return suiteError(
+        return inconclusive(
           "The authenticated owner control did not demonstrate a successful noninteractive authorization."
         );
       }

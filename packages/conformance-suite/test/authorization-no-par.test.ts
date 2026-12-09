@@ -6,7 +6,6 @@ import { test } from "node:test";
 import type { AuthorizationFault } from "../src/harness/families/authorization.ts";
 import { AUTHORIZATION_FAULTS } from "../src/harness/families/authorization.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import {
@@ -15,6 +14,7 @@ import {
   READS_ANOTHER_SURFACE,
   UNOBSERVABLE_UNDER,
 } from "./authorization-family-expectations.ts";
+import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 // Core Section 10 makes PAR a SHOULD. A server without it still owes every MUST, and the suite
 // must reach them through the authorization endpoint.
@@ -38,11 +38,11 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
   });
   authorization.fault(fault);
   if (testCase.verdict !== "per-record" && !testCase.unjudged) {
-    return await runFamilyCase(testCase, { families: { authorization } });
+    return await runLegacyFamilyCase(testCase, { families: { authorization } });
   }
   // A case that states its records apart fails when any record fails and passes only when every one passes.
   // A record the case declares it does not judge is Not verified by design; it neither passes nor fails the case.
-  const results = (await runFamilyAssertions(testCase, { families: { authorization } })).filter(
+  const results = (await runLegacyFamilyAssertions(testCase, { families: { authorization } })).filter(
     ({ caseId }) => !Object.keys(testCase.unjudged ?? {}).some((id) => caseId.endsWith(`@${id}`))
   );
   const chosen = chooseCaseResult(results);
@@ -86,7 +86,7 @@ test("the PAR recommendation fails without PAR and passes with it", async () => 
   assert.ok(recommendation);
   assert.equal((await run(recommendation)).outcome, "fail");
   const withPar = createAuthorizationStandIn();
-  assert.equal((await runFamilyCase(recommendation, { families: { authorization: withPar } })).outcome, "pass");
+  assert.equal((await runLegacyFamilyCase(recommendation, { families: { authorization: withPar } })).outcome, "pass");
 });
 
 for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATION)) {
@@ -121,7 +121,7 @@ test("a claimed test deployment is Not applicable for the PAR recommendation, wi
   Object.assign(authorization, {
     deployment: { purpose: "test", source: "https://fixture.invalid/deployment.json" },
   });
-  const [result] = await runFamilyAssertions(recommendation, { families: { authorization } });
+  const [result] = await runLegacyFamilyAssertions(recommendation, { families: { authorization } });
   assert.equal(result?.outcome, "not-applicable", JSON.stringify(result));
   assert.ok(result?.outcome === "not-applicable" && result.condition.coreLine === 2751);
   assert.ok(result?.outcome === "not-applicable" && result.evidence.length > 0);
@@ -132,7 +132,7 @@ test("an unresolvable test-deployment source cannot waive the PAR recommendation
   assert.ok(recommendation);
   const authorization = createAuthorizationStandIn(undefined, { pushedRequests: false, deploymentPurpose: "test" });
   Object.assign(authorization, { deployment: { purpose: "test", source: "trust me" } });
-  const result = await runFamilyCase(recommendation, { families: { authorization } });
+  const result = await runLegacyFamilyCase(recommendation, { families: { authorization } });
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
   assert.match(JSON.stringify(result), SOURCE_PATTERN);
 });
@@ -141,7 +141,7 @@ test("with no deployment claim the PAR recommendation is Not verified and names 
   const recommendation = AUTHORIZATION_CASES.find((testCase) => cites(testCase, PAR_RECOMMENDATION));
   assert.ok(recommendation);
   const authorization = createAuthorizationStandIn(undefined, { pushedRequests: false, deploymentPurpose: null });
-  const result = await runFamilyCase(recommendation, { families: { authorization } });
+  const result = await runLegacyFamilyCase(recommendation, { families: { authorization } });
   assert.equal(result.outcome, "not-verified");
   assert.match(JSON.stringify(result), PRODUCTION_DEPLOYMENT);
 });
@@ -164,7 +164,7 @@ test("without PAR, an arbitrary redirect for the valid hosted identity is not an
         : stand.request(request);
     },
   };
-  const results = await runFamilyAssertions(hostedCase(), { families: { authorization } });
+  const results = await runLegacyFamilyAssertions(hostedCase(), { families: { authorization } });
   for (const id of ["AS-50a", "6.R1023-1"]) {
     const result = results.find(({ caseId }) => caseId.endsWith(`@${id}`));
     assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
@@ -190,7 +190,7 @@ test("without PAR, the accepted valid-identity redirect is the one the owner rev
       return stand.request(request);
     },
   };
-  const results = await runFamilyAssertions(hostedCase(), { families: { authorization } });
+  const results = await runLegacyFamilyAssertions(hostedCase(), { families: { authorization } });
   const result = results.find(({ caseId }) => caseId.endsWith("@AS-50a"));
   assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
 });
@@ -211,7 +211,7 @@ for (const advertised of ["", "   ", "not a url", "/par", "ftp://as.example/par"
         return Response.json({ ...metadata, pushed_authorization_request_endpoint: advertised });
       },
     };
-    const result = await runFamilyCase(recommendation, { families: { authorization } });
+    const result = await runLegacyFamilyCase(recommendation, { families: { authorization } });
     assert.equal(result.outcome, "fail", JSON.stringify(result));
   });
 }

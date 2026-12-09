@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { CaseStop, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS } from "../harness/client-selection.ts";
 import type {
@@ -13,9 +14,9 @@ import { unavailableMember } from "../harness/family.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
@@ -26,7 +27,6 @@ import {
   defineAuthorizationCase,
   entryPointsOf,
   exchangeEvidence,
-  input,
   judgeRefusals,
   oauth,
   observeDeferral,
@@ -34,6 +34,8 @@ import {
   plain,
   record,
   refusalOutcome,
+  requireDecision,
+  requiredObservation,
   reviewFrom,
   selection,
   sendOn,
@@ -177,9 +179,11 @@ function reviewedBounds(wording: string, source: string): AssertionOutcome {
     );
   }
   return {
-    outcome: "not-verified",
-    missingInput: `A reading of the review's time explanation: it states neither bound's meaning in a phrasing the suite samples ('${since} (inclusive)' or 'at or after ${since}'; '${until} (exclusive)' or 'and before ${until}'), so whether it renders the exact bounds with their inclusive and exclusive meaning is not decided`,
-    cause: "suite",
+    outcome: "not-run" as const,
+    reason: reason.input(
+      "review:owner-temporal-explanation",
+      `A reading of the review's time explanation: it states neither bound's meaning in a phrasing the suite samples ('${since} (inclusive)' or 'at or after ${since}'; '${until} (exclusive)' or 'and before ${until}'), so whether it renders the exact bounds with their inclusive and exclusive meaning is not decided`
+    ),
   };
 }
 
@@ -198,10 +202,11 @@ function internalIdentifierHidden(
   }
   if (internalId === undefined) {
     return {
-      outcome: "not-verified",
-      missingInput:
-        "The subject_id the RS receives through introspection, to compare with the client-facing token body",
-      cause: "target",
+      outcome: "not-run" as const,
+      reason: reason.fixture(
+        "authenticated-introspection-context",
+        "The subject_id the RS receives through introspection, to compare with the client-facing token body"
+      ),
     };
   }
   if (internalId === subjectId) {
@@ -233,9 +238,11 @@ function floorOnEverySurface(grantsFrozen: boolean, wrongEvidence: boolean, abse
   }
   if (absentEvidence.length > 0) {
     return {
-      outcome: "not-verified" as const,
-      missingInput: `The required fields on the ${absentEvidence.join(" and ")} of the approved request`,
-      cause: "target" as const,
+      outcome: "not-run" as const,
+      reason: reason.fixture(
+        "approved-request-surfaces",
+        `The required fields on the ${absentEvidence.join(" and ")} of the approved request`
+      ),
     };
   }
   return observed(
@@ -261,7 +268,13 @@ function callbackBoundVerdict(
   }
   const registered = new URL(registeredRedirect).searchParams;
   return [...front.keys()].some((name) => !(KNOWN_OAUTH_CALLBACK_PARAMETERS.has(name) || registered.has(name)))
-    ? { outcome: "not-verified", missingInput: "Binding evidence for extra authorization callback parameters" }
+    ? {
+        outcome: "not-run" as const,
+        reason: reason.fixture(
+          "callback-binding-observation",
+          "Binding evidence for extra authorization callback parameters"
+        ),
+      }
     : verdict;
 }
 
@@ -280,7 +293,7 @@ function decide(source: string, success: string, failure: string, ...parts: read
   }
   const gap = parts.find((part): part is { readonly missing: string } => "missing" in part);
   return gap
-    ? { outcome: "not-verified", missingInput: gap.missing, cause: "target" }
+    ? { outcome: "not-run" as const, reason: reason.fixture("approval-terms-comparison", gap.missing) }
     : observed(source, true, success, failure);
 }
 
@@ -461,9 +474,12 @@ const grantorIds = (grant: Detail): string[] =>
  * revision before the client redeems the code, as the representative admission case does.
  */
 async function representativeGrant(family: AuthorizationFamily, identity: AuthorizationFamily["client"]) {
-  const sessions = input(
+  const sessions = requiredObservation(
     family.representativeSessions,
-    unavailableMember(family, "representativeSessions", "Authorized representative sessions")
+    reason.control(
+      "representativeSessions",
+      unavailableMember(family, "representativeSessions", "Authorized representative sessions")
+    )
   );
   const staged = await stage(
     family,
@@ -471,7 +487,10 @@ async function representativeGrant(family: AuthorizationFamily, identity: Author
     { representativeSessions: sessions.authorized, expiresAt: REPRESENTATIVE_EXPIRY },
     identity
   );
-  const representative = input(staged.review.representative, "Representative review and approval events");
+  const representative = requiredObservation(
+    staged.review.representative,
+    reason.fixture("representative-review-events", "Representative review and approval events")
+  );
   await Promise.all(sessions.authorized.map((session) => representative.approve(session, staged.review.revision)));
   const { code } = await staged.finish();
   const response = code ? await staged.client.redeem(code) : undefined;
@@ -493,8 +512,11 @@ function distinctAcrossClients(
   const subjects = [record(first.subject).id, record(separate.subject).id];
   if (!subjects.every((id) => text(id)) || firstHandles.length === 0 || separateHandles.length === 0) {
     return {
-      outcome: "not-verified",
-      missingInput: "A subject.id and instance handles in both clients' grants, to compare across clients",
+      outcome: "not-run" as const,
+      reason: reason.fixture(
+        "two-client-grants",
+        "A subject.id and instance handles in both clients' grants, to compare across clients"
+      ),
     };
   }
   const firstGrantors = representative?.issued ? grantorIds(representative.grant) : [];
@@ -517,10 +539,11 @@ function distinctAcrossClients(
   }
   if (!comparableGrantors) {
     return {
-      outcome: "not-verified",
-      missingInput:
-        "Distinct subject and instance identifiers were observed; representative grants for both clients are needed to compare grantor identifiers.",
-      cause: "target",
+      outcome: "not-run" as const,
+      reason: reason.fixture(
+        "representative-grantors",
+        "Distinct subject and instance identifiers were observed; representative grants for both clients are needed to compare grantor identifiers."
+      ),
     };
   }
   return observed(
@@ -626,15 +649,17 @@ async function exchangeGrant(
   const result = await attempt(family, detail, choice, identity, parameters);
   if (result.response && !result.issued) {
     if (isNonDecision(result.response.status)) {
-      throw new MissingFamilyInput(
-        `A protocol decision for the issued grant exchange (HTTP ${result.response.status})`,
-        { owner: "target" }
-      );
+      throw stop.rerun(`A protocol decision for the issued grant exchange (HTTP ${result.response.status})`);
     }
     if (result.response.status === 400 && result.body.error === "invalid_grant") {
       return result;
     }
-    throw new MissingFamilyInput("Successful token exchange for the issued grant", { owner: "target" });
+    throw result.response.status >= 400 && !isNonDecision(result.response.status)
+      ? new CaseStop({
+          outcome: "not-run",
+          reason: reason.productAnswered("request", "Successful token exchange for the issued grant"),
+        })
+      : stop.rerun("Successful token exchange for the issued grant");
   }
   return result;
 }
@@ -644,9 +669,12 @@ function requireGrantForDetails({
   issued,
   grant,
 }: Pick<Awaited<ReturnType<typeof attempt>>, "issued" | "grant">): void {
-  input(
+  requiredObservation(
     !issued || Object.keys(grant).length > 0,
-    "The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details."
+    reason.fixture(
+      "issued-grant-observation",
+      "The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details."
+    )
   );
 }
 
@@ -729,9 +757,8 @@ function notApplicableOn(
   }
   if (evidence.length === 0 || !evidence.every(({ decisive }) => decisive)) {
     return {
-      outcome: "not-verified",
-      missingInput: "Decoded authorization exchange bound to this record",
-      cause: "suite",
+      outcome: "error" as const,
+      reason: reason.suiteError("Decoded authorization exchange bound to this record"),
     };
   }
   return {
@@ -763,9 +790,8 @@ async function outsidePurposeRecord(family: AuthorizationFamily): Promise<Assert
   );
   if (!outside.issued) {
     return {
-      outcome: "not-verified",
-      missingInput: "An issued grant for a purpose code outside Appendix A",
-      cause: "target",
+      outcome: "inconclusive" as const,
+      reason: reason.rerun("An issued grant for a purpose code outside Appendix A"),
     };
   }
   return withExchangeEvidence(
@@ -830,9 +856,11 @@ function sectionSevenRows(
     "7-1379-5":
       shown === undefined
         ? {
-            outcome: "not-verified",
-            missingInput: "Requester metadata actually shown in the matched consent review.",
-            cause: "target",
+            outcome: "not-run" as const,
+            reason: reason.fixture(
+              "rendered-requester-metadata",
+              "Requester metadata actually shown in the matched consent review."
+            ),
           }
         : shapeRow(
             retainedDisplayMatches(record(grant.client).client_display, shown),
@@ -842,9 +870,11 @@ function sectionSevenRows(
     "7-1379-7":
       shown === undefined
         ? {
-            outcome: "not-verified",
-            missingInput: "Whether the matched consent review presented a policy_uri.",
-            cause: "target",
+            outcome: "not-run" as const,
+            reason: reason.fixture(
+              "rendered-requester-metadata",
+              "Whether the matched consent review presented a policy_uri."
+            ),
           }
         : shapeRow(
             record(record(grant.client).client_display).policy_uri === shown.policy_uri,
@@ -936,11 +966,30 @@ async function assessNarrowingDisclosure(
   const unreviewed = reviews.find(({ complete }) => complete !== true);
   if (unreviewed) {
     return {
-      outcome: "not-verified",
-      missingInput: `Independent review of the full owner-visible ${unreviewed.option} disclosure before confirmation`,
+      outcome: "not-run" as const,
+      reason: reason.input(
+        "review:grant-disposition",
+        `Independent review of the full owner-visible ${unreviewed.option} disclosure before confirmation`
+      ),
     };
   }
   return observed(source, true, "The owner review stated the required consequences.", "");
+}
+
+/** Stops the case when a token exchange answered without issuing: a refusal is the product's, anything else reruns. */
+function requireIssued(
+  results: readonly { readonly issued: boolean; readonly response?: Response | undefined }[]
+): void {
+  for (const result of results) {
+    if (result.response && !result.issued) {
+      throw result.response.status >= 400 && !isNonDecision(result.response.status)
+        ? new CaseStop({
+            outcome: "not-run",
+            reason: reason.productAnswered("request", "Successful token exchange for the issued grant"),
+          })
+        : stop.rerun("Successful token exchange for the issued grant");
+    }
+  }
 }
 
 export const AUTHORIZATION_GRANT_CASES = [
@@ -948,12 +997,24 @@ export const AUTHORIZATION_GRANT_CASES = [
   // exact strings come from the final review and its artifact, and the issued grant and the resource server's own
   // observation of it are searched for them at any depth.
   defineAuthorizationCase(["7.2-16"], "claims-and-bound-display-text-stay-outside-the-grant", async (family) => {
-    const introspect = input(family.introspect, "Authenticated RS grant observation");
+    const introspect = requiredObservation(
+      family.introspect,
+      reason.control("introspect", "Authenticated RS grant observation")
+    );
     const claim = "A distinctive client-authored commitment.";
     const issued = await issue(family, selection({ client_claims: { commitments: [claim] } }));
-    const token = input(text(issued.body.access_token), "Access token for the issued grant");
+    const token = requiredObservation(
+      text(issued.body.access_token),
+      reason.fixture("issued-grant-observation", "Access token for the issued grant")
+    );
     const label = issued.review.artifact?.declarationLabel?.text;
-    const boundText = input(label, "A declaration display value bound in the approval artifact of this review");
+    const boundText = requiredObservation(
+      label,
+      reason.fixture(
+        "bound-declaration-label",
+        "A declaration display value bound in the approval artifact of this review"
+      )
+    );
     const surfaces = [JSON.stringify(issued.grant), JSON.stringify(record(await introspect(token)))];
     const leaks = [claim, boundText].filter((value) => surfaces.some((surface) => surface.includes(value)));
     return observed(
@@ -968,9 +1029,12 @@ export const AUTHORIZATION_GRANT_CASES = [
   // processing permissions and grant expiry when present. One grant requests every one; each is compared with what
   // the request, the retained fixture declaration and the owner's choice establish.
   defineAuthorizationCase(["7.3-4"], "issued-result-carries-every-listed-term", async (family) => {
-    const permission = input(
+    const permission = requiredObservation(
       family.processingPermission,
-      "A supported processing permission that the AS advertises and its owner review can approve, to request one and read it in the issued result"
+      reason.control(
+        "processingPermission",
+        "A supported processing permission that the AS advertises and its owner review can approve, to request one and read it in the issued result"
+      )
     );
     const key = "synthetic-record";
     const detail = selection({
@@ -1018,16 +1082,34 @@ export const AUTHORIZATION_GRANT_CASES = [
   }),
 
   defineAuthorizationCase(["P3-1"], "prefinal-narrowing-disposition-effects", async (family) => {
-    const start = input(family.narrowing, "Owner narrowing and disposition surface");
-    const introspect = input(family.introspect, "Authenticated RS grant observation");
+    const start = requiredObservation(
+      family.narrowing,
+      reason.control("narrowing", "Owner narrowing and disposition surface")
+    );
+    const introspect = requiredObservation(
+      family.introspect,
+      reason.control("introspect", "Authenticated RS grant observation")
+    );
     const old = await issue(family, selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] }));
-    const id = input(text(old.grant.grant_id), "Existing grant ID");
-    const token = input(text(old.body.access_token), "Access token for the existing grant");
-    const view = input(await start(id), "Owner's narrowing review before final choice");
+    const id = requiredObservation(
+      text(old.grant.grant_id),
+      reason.fixture("issued-grant-observation", "Existing grant ID")
+    );
+    const token = requiredObservation(
+      text(old.body.access_token),
+      reason.fixture("issued-grant-observation", "Access token for the existing grant")
+    );
+    const view = requiredObservation(
+      await start(id),
+      reason.fixture("owner-narrowing-review", "Owner's narrowing review before final choice")
+    );
     if (record(await introspect(token)).active !== true) {
       return {
-        outcome: "not-verified",
-        missingInput: "An active old grant alongside the pre-final disposition review",
+        outcome: "not-run" as const,
+        reason: reason.fixture(
+          "active-narrowing-control",
+          "An active old grant alongside the pre-final disposition review"
+        ),
       };
     }
     return assessNarrowingDisclosure(family, id, view, ["keep", "delete"]);
@@ -1085,9 +1167,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           "grant" in refusedBody ||
           "authorization_details" in refusedBody);
       if (!leaked && refused && isNonDecision(refused.status)) {
-        throw new MissingFamilyInput(`A protocol decision for proof-less redemption (HTTP ${refused.status})`, {
-          owner: "target",
-        });
+        throw stop.rerun(`A protocol decision for proof-less redemption (HTTP ${refused.status})`);
       }
       if (
         !(
@@ -1095,7 +1175,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           (refused && (refused.status === 400 || refused.status === 401) && typeof refusedBody.error === "string")
         )
       ) {
-        throw new MissingFamilyInput("A decoded OAuth refusal for proof-less redemption", { owner: "target" });
+        throw stop.rerun("A decoded OAuth refusal for proof-less redemption");
       }
       const { grant } = control;
       const front = control.query;
@@ -1299,7 +1379,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       const approvedSpelling = decisions.probesRefused[0]
         ? undefined
         : await issue(family, withResource(noncanonical)).catch((error: unknown) => {
-            if (error instanceof MissingFamilyInput) {
+            if (stopOutcomeOf(error) !== undefined) {
               return null;
             }
             throw error;
@@ -1347,10 +1427,10 @@ export const AUTHORIZATION_GRANT_CASES = [
                 evidence
               )
             : {
-                outcome: "not-verified",
-                missingInput:
-                  "A resources selection requesting two independently observed eligible instance handles on one stream.",
-                cause: "suite",
+                outcome: "error" as const,
+                reason: reason.suiteError(
+                  "A resources selection requesting two independently observed eligible instance handles on one stream."
+                ),
               },
           "AS-11c": withExchangeEvidence(refusedKeys([0]), evidence),
           "4.6-7a": withExchangeEvidence(
@@ -1365,9 +1445,10 @@ export const AUTHORIZATION_GRANT_CASES = [
           "7-1403-4":
             spelled === null
               ? {
-                  outcome: "not-verified",
-                  missingInput:
-                    "An approved grant for the noncanonical resource spelling that reached review, to read its issued resources.",
+                  outcome: "inconclusive" as const,
+                  reason: reason.rerun(
+                    "An approved grant for the noncanonical resource spelling that reached review, to read its issued resources."
+                  ),
                 }
               : withExchangeEvidence(
                   observed(
@@ -1386,10 +1467,10 @@ export const AUTHORIZATION_GRANT_CASES = [
           // eligible instance cannot give. Without that request a stream that lists one handle shows nothing about it.
           "7-1403-5": oneHandle
             ? {
-                outcome: "not-verified",
-                missingInput:
-                  "A resources selection requesting two independently observed eligible instance handles on one stream.",
-                cause: "suite",
+                outcome: "error" as const,
+                reason: reason.suiteError(
+                  "A resources selection requesting two independently observed eligible instance handles on one stream."
+                ),
               }
             : withExchangeEvidence(
                 observed(
@@ -1663,7 +1744,10 @@ export const AUTHORIZATION_GRANT_CASES = [
     const client = await oauth(family);
     const detail = selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] });
     const staged = await client.stage([detail]);
-    const publish = input(family.controls?.publishNextDeclaration, "Install the next synthetic declaration");
+    const publish = requiredObservation(
+      family.controls?.publishNextDeclaration,
+      reason.control("controls.publishNextDeclaration", "Install the next synthetic declaration")
+    );
     const next = await publish();
     const pending = await staged.open();
     const oldReview = await reviewFrom(family, pending);
@@ -1678,15 +1762,15 @@ export const AUTHORIZATION_GRANT_CASES = [
     // token exchange that handed out usable credentials (RFC 6749 Section 5.1).
     const exchanged = (response: Response | undefined, body: Detail) =>
       response?.status === 200 && !!text(body.access_token);
-    input(
+    requireDecision(
       exchanged(oldToken, oldBody) && text(oldBody.refresh_token),
       "Successful token exchange for the issued grant"
     );
-    input(exchanged(issued.response, issued.body), "Successful token exchange for the later grant");
+    requireDecision(exchanged(issued.response, issued.body), "Successful token exchange for the later grant");
     const refresh = text(oldBody.refresh_token);
     const refreshResponse = refresh ? await client.refresh(refresh) : undefined;
     const refreshBody = record(await refreshResponse?.json());
-    input(exchanged(refreshResponse, refreshBody), "Successful refresh token exchange");
+    requireDecision(exchanged(refreshResponse, refreshBody), "Successful refresh token exchange");
     const refreshed = grantFrom(refreshBody);
     const currentFields = stream(newGrant).fields;
     const retainedRevision = record(oldGrant.source_declaration).version === FIXTURE.revision;
@@ -1748,25 +1832,29 @@ export const AUTHORIZATION_GRANT_CASES = [
           "AS-24a": declineIssued
             ? observed("One declined approval", false, "", "A declined approval still issued an authorization code.")
             : {
-                outcome: "not-verified",
-                missingInput:
-                  "One companion authorization with independently observed approvals and declines of separate details.",
-                cause: "suite",
+                outcome: "error" as const,
+                reason: reason.suiteError(
+                  "One companion authorization with independently observed approvals and declines of separate details."
+                ),
               },
           "AS-24c": matchingTerms
             ? withExchangeEvidence(identity, evidence)
             : {
-                outcome: "not-verified",
-                missingInput: "Two independently issued grants with the same observed subject, source and purpose.",
-                cause: "target",
+                outcome: "not-run" as const,
+                reason: reason.fixture(
+                  "comparable-issued-grants",
+                  "Two independently issued grants with the same observed subject, source and purpose."
+                ),
               },
           "7-1376-4":
             first.issued && second.issued
               ? withExchangeEvidence(identity, evidence)
               : {
-                  outcome: "not-verified",
-                  missingInput: "Two independently issued grants from the approved requests.",
-                  cause: "target",
+                  outcome: "not-run" as const,
+                  reason: reason.fixture(
+                    "comparable-issued-grants",
+                    "Two independently issued grants from the approved requests."
+                  ),
                 },
         },
       };
@@ -1794,9 +1882,11 @@ export const AUTHORIZATION_GRANT_CASES = [
     if (!wording?.trim()) {
       // A review the run could not read decides nothing about what the owner was shown.
       const missing: AssertionOutcome = {
-        outcome: "not-verified",
-        missingInput: "The time explanation of the final owner review for a time-bounded continuous request",
-        cause: "target",
+        outcome: "not-run" as const,
+        reason: reason.fixture(
+          "rendered-owner-review",
+          "The time explanation of the final owner review for a time-bounded continuous request"
+        ),
       };
       return { byRecord: { "AS-28a": missing, "AS-28c": missing, "AS-28d": missing } };
     }
@@ -1830,7 +1920,10 @@ export const AUTHORIZATION_GRANT_CASES = [
         streams: [{ name: SEEDS.period.stream, fields: [FIXTURE.floor], time_range: DATE_RANGE }],
       })
     );
-    const html = input(review.renderedHtml, "Captured consent output");
+    const html = requiredObservation(
+      review.renderedHtml,
+      reason.fixture("rendered-owner-review", "Captured consent output")
+    );
     return observed(
       "Rendered final review for a time-bounded continuous request",
       decodeEntities(html).includes(SEEDS.period.meaning),
@@ -1857,8 +1950,14 @@ export const AUTHORIZATION_GRANT_CASES = [
       ],
       "pairwise-identifiers",
       async (family) => {
-        const other = input(family.otherClient, "A second synthetic client for the same owner and instance");
-        const introspect = input(family.introspect, "Authenticated RS grant observation");
+        const other = requiredObservation(
+          family.otherClient,
+          reason.control("otherClient", "A second synthetic client for the same owner and instance")
+        );
+        const introspect = requiredObservation(
+          family.introspect,
+          reason.control("introspect", "Authenticated RS grant observation")
+        );
         const first = await attempt(family, selection());
         const again = await attempt(family, selection());
         const separate = await attempt(family, selection(), undefined, other);
@@ -1903,12 +2002,11 @@ export const AUTHORIZATION_GRANT_CASES = [
             },
           };
         }
-        for (const result of [first, again, separate]) {
-          if (result.response && !result.issued) {
-            throw new MissingFamilyInput("Successful token exchange for the issued grant", { owner: "target" });
-          }
-        }
-        const token = input(text(first.body.access_token), "First client's OAuth access token");
+        requireIssued([first, again, separate]);
+        const token = requiredObservation(
+          text(first.body.access_token),
+          reason.fixture("issued-grant-observation", "First client's OAuth access token")
+        );
         const resourceResult = record(await introspect(token));
         const subjectId = record(first.grant.subject).id;
         const stableForOneClient =
@@ -1938,10 +2036,11 @@ export const AUTHORIZATION_GRANT_CASES = [
             "7.4-1": distinct,
             "7.4-2": stableForOneClient
               ? (grantorStability ?? {
-                  outcome: "not-verified",
-                  missingInput:
-                    "Stable subject and instance identifiers were observed; repeated representative grants are needed to observe grantor stability.",
-                  cause: "target",
+                  outcome: "not-run" as const,
+                  reason: reason.fixture(
+                    "repeat-representative-grants",
+                    "Stable subject and instance identifiers were observed; repeated representative grants are needed to observe grantor stability."
+                  ),
                 })
               : observed(
                   "Two grants for one client",
@@ -1965,10 +2064,11 @@ export const AUTHORIZATION_GRANT_CASES = [
               distinct.outcome === "fail"
                 ? distinct
                 : {
-                    outcome: "not-verified",
-                    missingInput:
-                      "A representative exchange with correlated ID Token subject evidence, in addition to the observed pairwise grant identifiers.",
-                    cause: "target",
+                    outcome: "not-run" as const,
+                    reason: reason.fixture(
+                      "correlated-sign-in-and-grant-identifiers",
+                      "A representative exchange with correlated ID Token subject evidence, in addition to the observed pairwise grant identifiers."
+                    ),
                   },
             "AS-29b": observed(
               "Two client-facing grant series",
@@ -2018,7 +2118,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           try {
             return await (await stage(family, request, choice)).finish();
           } catch (error) {
-            if (!(error instanceof MissingFamilyInput)) {
+            if (stopOutcomeOf(error) === undefined) {
               throw error;
             }
             return { query: undefined, code: undefined };
@@ -2048,9 +2148,11 @@ export const AUTHORIZATION_GRANT_CASES = [
         const onRetained = (check: AssertionOutcome): AssertionOutcome =>
           issued && requiredRow === undefined
             ? {
-                outcome: "not-verified",
-                missingInput: "The approved grant holds no required stream to read.",
-                cause: "target",
+                outcome: "not-run" as const,
+                reason: reason.fixture(
+                  "issued-grant-observation",
+                  "The approved grant holds no required stream to read."
+                ),
               }
             : check;
         const timeWindow = requiredRow?.time_constraint;
@@ -2093,9 +2195,8 @@ export const AUTHORIZATION_GRANT_CASES = [
           }
           if (checks.includes(undefined)) {
             return {
-              outcome: "not-verified",
-              missingInput: `A decisive fixture response for ${source}.`,
-              cause: "target",
+              outcome: "inconclusive" as const,
+              reason: reason.rerun(`A decisive fixture response for ${source}.`),
             };
           }
           return observed(source, true, success, "");
@@ -2224,9 +2325,9 @@ export const AUTHORIZATION_GRANT_CASES = [
   // and the same two refusals observe it.
   defineAuthorizationCase(["AS-30d", "6.15-12"], "unmet-minimum-is-access-denied", async (family) => {
     const { detail, chosen, approved } = await minimaFixture(family);
-    input(
+    requiredObservation(
       approved.response?.status === 200 && Array.isArray(approved.grant.streams),
-      "A valid selection at the minimum that issues a grant"
+      reason.fixture("issued-minimum-grant", "A valid selection at the minimum that issues a grant")
     );
     const below = await stage(family, detail, {
       streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.floor, FIXTURE.removable] } },
@@ -2261,9 +2362,8 @@ export const AUTHORIZATION_GRANT_CASES = [
         isDeepStrictEqual(control.grant.retention, RETENTION);
       // An input the run lacks is Not verified naming it, never a mismatch: only terms that were observed can differ.
       const missing = (missingInput: string): AssertionOutcome => ({
-        outcome: "not-verified",
-        missingInput,
-        cause: "target",
+        outcome: "not-run" as const,
+        reason: reason.fixture("reviewed-and-retained-terms", missingInput),
       });
       const FINAL_REVIEW = "The terms the final owner review shows for the current request";
       const changed =
@@ -2354,10 +2454,16 @@ export const AUTHORIZATION_GRANT_CASES = [
   }),
 
   defineAuthorizationCase(["7.15-10"], "owner-ending-disposition-choice", async (family) => {
-    const open = input(family.narrowing, "Interactive owner ending review");
+    const open = requiredObservation(family.narrowing, reason.control("narrowing", "Interactive owner ending review"));
     const old = await issue(family, selection(continuous));
-    const grantId = input(text(old.grant.grant_id), "Issued grant for the owner review");
-    const review = input(await open(grantId), "Owner review before ending the grant");
+    const grantId = requiredObservation(
+      text(old.grant.grant_id),
+      reason.fixture("issued-grant-observation", "Issued grant for the owner review")
+    );
+    const review = requiredObservation(
+      await open(grantId),
+      reason.fixture("owner-narrowing-review", "Owner review before ending the grant")
+    );
     return observed(
       "Owner review before confirmation",
       review.keep.trim().length > 0 && review.delete.trim().length > 0 && review.preselected === null,
@@ -2367,12 +2473,24 @@ export const AUTHORIZATION_GRANT_CASES = [
   }),
 
   defineAuthorizationCase(["7.12-1"], "owner-revokes-before-narrower-grant", async (family) => {
-    const open = input(family.narrowing, "Owner withdrawal to narrow a grant");
-    const inspect = input(family.introspect, "Grant activity observation");
+    const open = requiredObservation(
+      family.narrowing,
+      reason.control("narrowing", "Owner withdrawal to narrow a grant")
+    );
+    const inspect = requiredObservation(family.introspect, reason.control("introspect", "Grant activity observation"));
     const old = await issue(family, selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] }));
-    const id = input(text(old.grant.grant_id), "Original grant");
-    const token = input(text(old.body.access_token), "Original issued access");
-    const review = input(await open(id), "Owner withdrawal decision");
+    const id = requiredObservation(
+      text(old.grant.grant_id),
+      reason.fixture("issued-grant-observation", "Original grant")
+    );
+    const token = requiredObservation(
+      text(old.body.access_token),
+      reason.fixture("issued-grant-observation", "Original issued access")
+    );
+    const review = requiredObservation(
+      await open(id),
+      reason.fixture("owner-narrowing-review", "Owner withdrawal decision")
+    );
     const before = record(await inspect(token)).active;
     await review.finish("keep");
     const after = record(await inspect(token)).active;
@@ -2402,8 +2520,8 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
     if (before !== true || after !== false || !distinct || !narrower) {
       return {
-        outcome: "not-verified",
-        missingInput: "An active original grant, its owner ending, and issuance of a distinct narrower grant.",
+        outcome: "inconclusive" as const,
+        reason: reason.rerun("An active original grant, its owner ending, and issuance of a distinct narrower grant."),
       };
     }
     return withExchangeEvidence({ outcome: "pass", evidence }, await exchangeEvidence(old.response, outcome.response));
@@ -2416,10 +2534,16 @@ export const AUTHORIZATION_GRANT_CASES = [
     ] as const
   ).map(([id, suffix, option]) =>
     defineAuthorizationCase([id], suffix, async (family) => {
-      const open = input(family.narrowing, "Owner-facing narrowing review");
+      const open = requiredObservation(family.narrowing, reason.control("narrowing", "Owner-facing narrowing review"));
       const old = await issue(family, selection(continuous));
-      const grantId = input(text(old.grant.grant_id), "Original grant for the owner choice");
-      const review = input(await open(grantId), "Owner review before final confirmation");
+      const grantId = requiredObservation(
+        text(old.grant.grant_id),
+        reason.fixture("issued-grant-observation", "Original grant for the owner choice")
+      );
+      const review = requiredObservation(
+        await open(grantId),
+        reason.fixture("owner-narrowing-review", "Owner review before final confirmation")
+      );
       return assessNarrowingDisclosure(family, grantId, review, [option]);
     })
   ),
@@ -2428,12 +2552,27 @@ export const AUTHORIZATION_GRANT_CASES = [
     ["AS-46a", "AS-46b", "AS-46c", "AS-46d"],
     "narrowing-by-revoke-and-reissue",
     async (family) => {
-      const start = input(family.narrowing, "Owner narrowing and disposition surface");
-      const introspect = input(family.introspect, "Authenticated RS grant observation");
+      const start = requiredObservation(
+        family.narrowing,
+        reason.control("narrowing", "Owner narrowing and disposition surface")
+      );
+      const introspect = requiredObservation(
+        family.introspect,
+        reason.control("introspect", "Authenticated RS grant observation")
+      );
       const old = await issue(family, selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] }));
-      const oldId = input(text(old.grant.grant_id), "Old grant ID");
-      const oldToken = input(text(old.body.access_token), "Old grant's access token");
-      const interfaceReview = input(await start(oldId), "Old grant narrowing review");
+      const oldId = requiredObservation(
+        text(old.grant.grant_id),
+        reason.fixture("issued-grant-observation", "Old grant ID")
+      );
+      const oldToken = requiredObservation(
+        text(old.body.access_token),
+        reason.fixture("issued-grant-observation", "Old grant's access token")
+      );
+      const interfaceReview = requiredObservation(
+        await start(oldId),
+        reason.fixture("owner-narrowing-review", "Old grant narrowing review")
+      );
       const activeBefore = record(await introspect(oldToken)).active;
       await interfaceReview.finish("keep");
       const reissued = await issue(family, selection(continuous));
@@ -2460,7 +2599,10 @@ export const AUTHORIZATION_GRANT_CASES = [
   // AS-51a is the floor frozen into the issued grant. AS-51b is the same floor on every surface that carries it: the
   // reviewed decision evidence, the client-visible grant and the grant returned through introspection.
   perRecordCase(["AS-51a", "AS-51b"], "required-fields-in-review-and-results", async (family) => {
-    const introspect = input(family.introspect, "Authenticated RS grant observation");
+    const introspect = requiredObservation(
+      family.introspect,
+      reason.control("introspect", "Authenticated RS grant observation")
+    );
     const issued = await issue(
       family,
       selection({
@@ -2473,7 +2615,10 @@ export const AUTHORIZATION_GRANT_CASES = [
         ],
       })
     );
-    const token = input(text(issued.body.access_token), "Grant access token");
+    const token = requiredObservation(
+      text(issued.body.access_token),
+      reason.fixture("issued-grant-observation", "Grant access token")
+    );
     const rs = grantFrom(record(await introspect(token)));
     const frozen = (grant: Detail) =>
       isDeepStrictEqual(stream(grant).required_fields, [FIXTURE.floor]) &&
@@ -2504,14 +2649,23 @@ export const AUTHORIZATION_GRANT_CASES = [
 
   {
     ...defineAuthorizationCase(["AS-51c", "7-1400-6"], "empty-required-floor-is-explicit", async (family) => {
-      const declare = input(
+      const declare = requiredObservation(
         family.controls?.declareEmptyRequiredFloor,
-        "Source declaration control for a stream whose schema requires no field"
+        reason.control(
+          "controls.declareEmptyRequiredFloor",
+          "Source declaration control for a stream whose schema requires no field"
+        )
       );
-      const introspect = input(family.introspect, "Authenticated RS grant observation");
+      const introspect = requiredObservation(
+        family.introspect,
+        reason.control("introspect", "Authenticated RS grant observation")
+      );
       const { stream: name, field } = await declare();
       const issued = await issue(family, selection({ streams: [{ name, fields: [field] }] }));
-      const token = input(text(issued.body.access_token), "Access token for the empty-floor grant");
+      const token = requiredObservation(
+        text(issued.body.access_token),
+        reason.fixture("issued-grant-observation", "Access token for the empty-floor grant")
+      );
       const rs = grantFrom(record(await introspect(token)));
       const rowOf = (surface: { readonly streams: readonly object[] } | null | undefined) =>
         surface?.streams.find((row) => record(row).name === name);
@@ -2541,8 +2695,11 @@ export const AUTHORIZATION_GRANT_CASES = [
       const grantFloor =
         issuedRow === undefined
           ? {
-              outcome: "not-verified" as const,
-              missingInput: "The issued grant row for the stream whose floor is empty.",
+              outcome: "not-run" as const,
+              reason: reason.fixture(
+                "issued-grant-observation",
+                "The issued grant row for the stream whose floor is empty."
+              ),
             }
           : observed(
               "Issued empty-floor grant",
@@ -2555,8 +2712,11 @@ export const AUTHORIZATION_GRANT_CASES = [
           "AS-51c":
             matches && present.length !== surfaces.length
               ? {
-                  outcome: "not-verified",
-                  missingInput: "Review, grant and introspection rows for the empty-floor stream",
+                  outcome: "not-run" as const,
+                  reason: reason.fixture(
+                    "approved-request-surfaces",
+                    "Review, grant and introspection rows for the empty-floor stream"
+                  ),
                 }
               : all,
           "7-1400-6": grantFloor,
@@ -2567,12 +2727,24 @@ export const AUTHORIZATION_GRANT_CASES = [
   },
 
   defineAuthorizationCase(["AS-51d"], "frozen-floor-survives-declaration-revision", async (family) => {
-    const publish = input(family.controls?.publishNextDeclaration, "Install the next synthetic declaration");
-    const introspect = input(family.introspect, "Authenticated RS grant observation");
+    const publish = requiredObservation(
+      family.controls?.publishNextDeclaration,
+      reason.control("controls.publishNextDeclaration", "Install the next synthetic declaration")
+    );
+    const introspect = requiredObservation(
+      family.introspect,
+      reason.control("introspect", "Authenticated RS grant observation")
+    );
     const detail = selection({ ...continuous, streams: [{ ...plain, fields: [FIXTURE.minimum] }] });
     const issued = await issue(family, detail);
-    const token = input(text(issued.body.access_token), "Grant access token");
-    const refresh = input(text(issued.body.refresh_token), "Refresh token of a continuous grant");
+    const token = requiredObservation(
+      text(issued.body.access_token),
+      reason.fixture("issued-grant-observation", "Grant access token")
+    );
+    const refresh = requiredObservation(
+      text(issued.body.refresh_token),
+      reason.fixture("issued-refresh-observation", "Refresh token of a continuous grant")
+    );
     const floorOf = (grant: Detail) => stream(grant).required_fields;
     const before = floorOf(issued.grant);
     const introspectedBefore = floorOf(grantFrom(record(await introspect(token))));
@@ -2588,7 +2760,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       );
     }
     const refreshed = await issued.client.refresh(refresh);
-    input(refreshed.status === 200, "Successful refresh token exchange");
+    requireDecision(refreshed.status === 200, "Successful refresh token exchange");
     const afterRefresh = floorOf(grantFrom(record(await refreshed.json())));
     // The revision is in force: a grant issued after it freezes the new floor.
     const later = floorOf((await issue(family, detail)).grant);
@@ -2603,7 +2775,10 @@ export const AUTHORIZATION_GRANT_CASES = [
   // One transcript, one predicate per record: optional omission (AS-53a), the required-stream refusal (AS-53b) and
   // the public refusal of malformed minimum syntax (AS-53c, AS-30e) against a control accepted before the change.
   perRecordCase(["AS-53a", "AS-53b", "AS-53c", "AS-30e"], "omission-and-required-ineligibility", async (family) => {
-    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
+    const setEligibility = requiredObservation(
+      family.controls?.setEligibility,
+      reason.control("controls.setEligibility", "Isolated owner eligibility control")
+    );
     const client = await oauth(family);
     const detail = selection({ streams: [required, optional] });
     const entryPoints = entryPointsOf(client);
@@ -2658,11 +2833,23 @@ export const AUTHORIZATION_GRANT_CASES = [
     const issued = await issue(family, selection(), {
       streams: { [FIXTURE.stream]: { fields: [FIXTURE.floor, FIXTURE.minimum] } },
     });
-    input(issued.issued, "A successful exchange for the earlier approval");
-    const earlier = input(issued.review.earlierSteps, "Earlier consent display observation");
-    const retained = input(await issued.review.retained(), "Retained consent evidence for the earlier approval");
+    requireDecision(issued.issued, "A successful exchange for the earlier approval");
+    const earlier = requiredObservation(
+      issued.review.earlierSteps,
+      reason.fixture("earlier-review-and-retained-consent", "Earlier consent display observation")
+    );
+    const retained = requiredObservation(
+      await issued.review.retained(),
+      reason.fixture("earlier-review-and-retained-consent", "Retained consent evidence for the earlier approval")
+    );
     const selected = earlier.filter(({ affectedChoice }) => affectedChoice);
-    input(selected.length > 0, "An earlier step whose declaration wording affected the owner's choice");
+    requiredObservation(
+      selected.length > 0,
+      reason.fixture(
+        "earlier-review-and-retained-consent",
+        "An earlier step whose declaration wording affected the owner's choice"
+      )
+    );
     return observed(
       "Earlier choice step, final review and retained approval",
       selected.every(({ label }) =>

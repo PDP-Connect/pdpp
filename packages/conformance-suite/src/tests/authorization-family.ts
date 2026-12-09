@@ -3,14 +3,16 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseLanguageTag } from "bcp-47";
+import type { StopOutcome } from "../harness/case-stop.ts";
+import { stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { requirementRecord, requirementRecords } from "../requirements/records/index.ts";
 import { AUTHORIZATION_ADMISSION_CASES } from "./authorization-family-admission.ts";
 import { CLIENT_VIEW_CASE } from "./authorization-family-client-view.ts";
@@ -28,7 +30,6 @@ import {
   discovery,
   entryPointsOf,
   exchangeEvidence,
-  input,
   nonDecision,
   oauth,
   observeDeferral,
@@ -38,6 +39,8 @@ import {
   record,
   refusalDescription,
   refusalOutcome,
+  requireDecision,
+  requiredObservation,
   selection,
   sendOn,
   shapeCase,
@@ -63,15 +66,16 @@ const RENDERED_PURPOSE_REVIEW =
 /** The grant_id of a grant the target issued to this client through owner review, or what it did not supply to issue one. */
 async function heldGrantOf(
   family: AuthorizationFamily
-): Promise<{ readonly id: string } | { readonly missing: MissingFamilyInput }> {
+): Promise<{ readonly id: string } | { readonly missing: StopOutcome }> {
   try {
     const id = text((await issue(family, selection())).grant.grant_id);
     return id === undefined
-      ? { missing: new MissingFamilyInput("An issued grant with a grant_id", { owner: "target" }) }
+      ? { missing: stop.fixture("issued-grant-observation", "An issued grant with a grant_id").outcome }
       : { id };
   } catch (error) {
-    if (error instanceof MissingFamilyInput) {
-      return { missing: error };
+    const diagnostic = stopOutcomeOf(error);
+    if (diagnostic) {
+      return { missing: diagnostic };
     }
     throw error;
   }
@@ -110,10 +114,12 @@ async function recoveryAcceptance(
   if ("missing" in held) {
     return {
       outcome: {
-        outcome: "not-verified",
-        missingInput: `A grant the target issued to the client, to name in a lifecycle recovery request: ${held.missing.message}`,
-        cause: held.missing.owner,
-      },
+        ...held.missing,
+        reason: {
+          ...held.missing.reason,
+          text: `A grant the target issued to the client, to name in a lifecycle recovery request: ${held.missing.reason.text}`,
+        },
+      } as StopOutcome,
       responses: [],
     };
   }
@@ -306,9 +312,10 @@ const pushedRequestBinding = defineAuthorizationCase(["6.12-25"], "pushed-reques
   }
   if (undecided.length > 0) {
     return {
-      outcome: "not-verified",
-      missingInput: `A decision from the pushed-request endpoint on a valid and a publicly invalid request: ${undecided.join("; ")}`,
-      cause: "target",
+      outcome: "inconclusive" as const,
+      reason: reason.rerun(
+        `A decision from the pushed-request endpoint on a valid and a publicly invalid request: ${undecided.join("; ")}`
+      ),
     };
   }
   return withExchangeEvidence(
@@ -326,33 +333,42 @@ const publicRegistration = defineAuthorizationCase(
   ["6.R1041-1"],
   "public-client-discovery-matches-registration-inventory",
   async (family) => {
-    const inventory = input(
+    const inventory = requiredObservation(
       family.publicRegistrationInventory,
-      "An independently classified client registration inventory with synthetic private values"
+      reason.control(
+        "publicRegistrationInventory",
+        "An independently classified client registration inventory with synthetic private values"
+      )
     );
-    const { clients, privateValues } = input(
+    const { clients, privateValues } = requiredObservation(
       await inventory(),
-      "The target's classified client registration inventory"
+      reason.fixture("classified-client-registration", "The target's classified client registration inventory")
     );
     const byId = new Map(clients.map((client) => [client.id, client]));
-    input(
+    requiredObservation(
       byId.size === clients.length &&
         new Set(clients.map(({ kind }) => kind)).size === 4 &&
         privateValues.length > 0 &&
         privateValues.every((value) => value.length > 0),
-      "Separate public pre-registration, dynamic, owner-scoped and private registration controls with private values"
+      reason.fixture(
+        "classified-client-registration",
+        "Separate public pre-registration, dynamic, owner-scoped and private registration controls with private values"
+      )
     );
     const response = await family.request(new Request(family.metadataUrl));
-    input(response.status === 200, "The issuer's public RFC 8414 discovery reply");
+    requireDecision(response.status === 200, "The issuer's public RFC 8414 discovery reply");
     const document = record(await response.json().catch(() => undefined));
     const issuer = typeof document.issuer === "string" ? URL.parse(document.issuer) : null;
     const issuerPath = issuer?.pathname.replace(TRAILING_SLASH, "");
-    input(
+    requiredObservation(
       issuer && new URL(FIXTURE_AS_PATHS.metadata + issuerPath, issuer).href === family.metadataUrl,
-      "RFC 8414 metadata attributable to the assessed issuer"
+      reason.fixture("issuer-metadata-binding", "RFC 8414 metadata attributable to the assessed issuer")
     );
     const entries = document.pdpp_pre_registered_public_clients;
-    input(entries !== undefined, "Public metadata publishing the pre-registered client field");
+    requiredObservation(
+      entries !== undefined,
+      reason.input("capability:pre-registered-public", "Public metadata publishing the pre-registered client field")
+    );
     const rows = Array.isArray(entries) ? entries.map(record) : [];
     const source = family.metadataUrl;
     const hasPrivateValue = privateValues.some((value) =>
@@ -374,9 +390,12 @@ const publicRegistration = defineAuthorizationCase(
         "Public client discovery carries a non-public entry or private registration material."
       );
     }
-    input(
+    requiredObservation(
       classified.length > 0 && classified.every((client) => client?.kind === "pre-registered-public"),
-      "Independent classification of each advertised client and a discovered public pre-registered control"
+      reason.fixture(
+        "classified-client-registration",
+        "Independent classification of each advertised client and a discovered public pre-registered control"
+      )
     );
     return observed(
       source,
@@ -488,9 +507,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const shownDescription = review?.shown?.purposeDescription;
         const boundCode = review?.shown?.purposeCode;
         const unobserved = (missingInput: string): AssertionOutcome => ({
-          outcome: "not-verified",
-          missingInput,
-          cause: "target",
+          outcome: "not-run" as const,
+          reason: reason.fixture("rendered-owner-review", missingInput),
         });
         // Core 1090 and 1091 say the AS displays the description: the review terms show what the AS holds, and only
         // the rendered page shows what the owner sees. Without the page the display leg is Not verified.
@@ -617,9 +635,11 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           );
         } else if (Array.isArray(supported) && supported.length > 0) {
           advertisement = {
-            outcome: "not-verified",
-            missingInput: "Conformance evidence for the complete defining contract of every advertised permission.",
-            cause: "target",
+            outcome: "not-run" as const,
+            reason: reason.input(
+              INPUT.capability("processing-permission"),
+              "Conformance evidence for the complete defining contract of every advertised permission."
+            ),
           };
         }
         const evidence = await exchangeEvidence(...controlResponses, ...probeResponses.flat());
@@ -638,9 +658,10 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           );
         } else if (undecidedProbes.length > 0) {
           noSubstitution = {
-            outcome: "not-verified",
-            missingInput: `The target's final answer to each unsupported-permission probe, including a terminal refusal or correlated issuance: ${undecidedProbes.join("; ")}`,
-            cause: "target",
+            outcome: "inconclusive" as const,
+            reason: reason.rerun(
+              `The target's final answer to each unsupported-permission probe, including a terminal refusal or correlated issuance: ${undecidedProbes.join("; ")}`
+            ),
           };
         } else {
           noSubstitution = observed(
@@ -723,9 +744,12 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   // server that refuses every time_range or every `resources` cannot pass.
   {
     ...defineAuthorizationCase(["5.3-7"], "unsupported-selection-parameter", async (family) => {
-      const declare = input(
+      const declare = requiredObservation(
         family.controls?.declareFieldsOnlySelection,
-        "Source declaration control for a stream whose selection supports only fields"
+        reason.control(
+          "controls.declareFieldsOnlySelection",
+          "Source declaration control for a stream whose selection supports only fields"
+        )
       );
       const { stream, field } = await declare();
       const client = await oauth(family);
@@ -745,7 +769,10 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       let probes = sentProbes.map((row) => row.map(({ response }) => response));
       // Both probes are invalid only through the stream's declaration: the time_range needs its consent_time_field and
       // `resources` needs its selection capability. Whose state that acceptance is decides where they are refused.
-      const acceptance = input(family.declarationAcceptance, ACCEPTANCE_INPUT);
+      const acceptance = requiredObservation(
+        family.declarationAcceptance,
+        reason.input("declaration-acceptance", ACCEPTANCE_INPUT)
+      );
       const source =
         "Selection requests that use time_range on a stream with no consent_time_field and resources on a fields-only stream";
       let verdict: AssertionOutcome;
@@ -932,10 +959,11 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const uiLocalesObservation: AssertionOutcome =
           uiLocales === undefined
             ? {
-                outcome: "not-verified",
-                missingInput:
-                  "ui_locales_supported in the metadata; the metadata alone does not show whether the AS supports ui_locales",
-                cause: "target",
+                outcome: "not-run" as const,
+                reason: reason.input(
+                  "capability:ui-locales",
+                  "ui_locales_supported in the metadata; the metadata alone does not show whether the AS supports ui_locales"
+                ),
               }
             : observed(
                 "RFC 8414 metadata",

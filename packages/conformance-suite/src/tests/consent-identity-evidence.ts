@@ -13,7 +13,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { unavailableHook } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { advisory, arrange, fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import { advisory, arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type {
   ConsentLogoRender,
   ConsentLogoVariant,
@@ -39,7 +39,7 @@ function consentCase(
   scope: Scope,
   slug: string,
   assertion: string,
-  hook: (fixture: SelectionFixture) => unknown,
+  member: keyof SelectionFixture,
   exercise: (fixture: SelectionFixture) => Promise<CaseVerdict>
 ): ConformanceCase {
   return {
@@ -52,7 +52,7 @@ function consentCase(
       if (!fixture) {
         return notRun(reason.control("selectionFixture", unavailableHook(adapter, "selectionFixture", MISSING)));
       }
-      return hook(fixture) ? exercise(fixture) : suiteError(MISSING);
+      return fixture[member] ? exercise(fixture) : notRun(reason.control(`selectionFixture.${member}`, MISSING));
     },
   };
 }
@@ -78,7 +78,7 @@ interface Capture {
 async function fetchTraces(fixture: SelectionFixture): Promise<{ verdict: CaseVerdict } | Capture> {
   const capture = fixture.declarationFetch;
   if (!capture) {
-    return { verdict: suiteError(MISSING) };
+    return { verdict: notRun(reason.control("selectionFixture.declarationFetch", MISSING)) };
   }
   const traces = new Map<DeclarationFetchScenario, DeclarationFetchTrace>();
   let gap: string | undefined;
@@ -135,17 +135,27 @@ function retrievalVerdict({ traces, gap }: Capture): CaseVerdict {
     return fail("A declaration requiring remote schema retrieval was accepted.");
   }
   if (gap !== undefined) {
-    return suiteError(gap);
+    return notRun(reason.fixture("declaration-retrieval-traces", gap));
   }
   if (!traces.get("accepted-pointer")?.attempts.some(validatedHttpsConnection)) {
-    return suiteError("The accepted control recorded no connected, policy-validated HTTPS retrieval to compare with.");
+    return notRun(
+      reason.fixture(
+        "validated-https-declaration-retrieval",
+        "The accepted control recorded no connected, policy-validated HTTPS retrieval to compare with."
+      )
+    );
   }
   if (!traces.get("remote-schema-reference")?.attempts.some(validatedHttpsConnection)) {
-    return suiteError("The remote-schema scenario never retrieved its pointer, so its refusal cannot be attributed.");
+    return notRun(
+      reason.fixture(
+        "remote-schema-retrieval-trace",
+        "The remote-schema scenario never retrieved its pointer, so its refusal cannot be attributed."
+      )
+    );
   }
   return outside?.attempts.some((attempt) => attempt.hop > 0)
     ? pass()
-    : suiteError("The outside-policy scenario recorded no redirect hop.");
+    : notRun(reason.fixture("declaration-redirect-trace", "The outside-policy scenario recorded no redirect hop."));
 }
 
 function fetchRetrievalCase(): ConformanceCase {
@@ -153,7 +163,7 @@ function fetchRetrievalCase(): ConformanceCase {
     { requirementId: "AS-48" },
     "retrieval-audit-shows-https-no-credentials-validated-hops-and-no-remote-schema",
     "The AS's retrieval audit for synthetic declaration pointers shows HTTPS, no credential headers, a policy decision on every connected hop, failure on an outside redirect, and no remote schema retrieval.",
-    (fixture) => fixture.declarationFetch,
+    "declarationFetch",
     async (fixture) => {
       const observed = await fetchTraces(fixture);
       return "verdict" in observed ? observed.verdict : retrievalVerdict(observed);
@@ -201,9 +211,16 @@ function addressVerdict({ traces, gap }: Capture): CaseVerdict {
     }
   }
   if (gap !== undefined) {
-    return suiteError(gap);
+    return notRun(reason.fixture("declaration-retrieval-traces", gap));
   }
-  return connections > 0 ? pass() : suiteError("The audit recorded no connection to compare with its policy decision.");
+  return connections > 0
+    ? pass()
+    : notRun(
+        reason.fixture(
+          "declaration-retrieval-traces",
+          "The audit recorded no connection to compare with its policy decision."
+        )
+      );
 }
 
 function fetchAddressCase(): ConformanceCase {
@@ -211,7 +228,7 @@ function fetchAddressCase(): ConformanceCase {
     { requirementId: "AS-48" },
     "each-connection-uses-an-address-from-its-own-fresh-policy-decision",
     "In the AS's retrieval audit every connection follows a policy decision recorded for that hop and uses only an address that decision allowed.",
-    (fixture) => fixture.declarationFetch,
+    "declarationFetch",
     async (fixture) => {
       const observed = await fetchTraces(fixture);
       return "verdict" in observed ? observed.verdict : addressVerdict(observed);
@@ -242,23 +259,30 @@ function unacceptedAuthorityCase(): ConformanceCase {
     { requirementId: "AS-52" },
     "request-naming-an-unaccepted-source-neither-retrieves-nor-accepts-it",
     "An ordinary request naming a source with no accepted authority causes no declaration retrieval for it and no new accepted authority, while a request for the accepted source still reaches review.",
-    (fixture) => fixture.declarationActivity,
+    "declarationActivity",
     async (fixture) => {
       const activity = fixture.declarationActivity;
       if (!activity) {
-        return suiteError(MISSING);
+        return notRun(reason.control("selectionFixture.declarationActivity", MISSING));
       }
       const before = await arrange("declaration activity before", activity);
       if (!before) {
-        return suiteError("No trust record and retrieval audit snapshot was captured.");
+        return notRun(
+          reason.fixture("declaration-activity-readback", "No trust record and retrieval audit snapshot was captured.")
+        );
       }
       if (before.accepted.includes(UNACCEPTED_SOURCE)) {
-        return suiteError("The synthetic source is already an accepted authority, so it is not a new one.");
+        return notRun(
+          reason.fixture(
+            "unaccepted-declaration-source",
+            "The synthetic source is already an accepted authority, so it is not a new one."
+          )
+        );
       }
       const control = await fixture.submit([both]);
       const named = await fixture.submit([detail(both.streams, { source: { id: UNACCEPTED_SOURCE } })]);
       if (!named) {
-        return suiteError("No target observation for the request naming an unaccepted source.");
+        return inconclusive("No target observation for the request naming an unaccepted source.");
       }
       // Offences first: a failure already observed is not discarded by a missing control or snapshot.
       // A neutral/authenticated review hop is permitted; only the audit can establish retrieval or acceptance.
@@ -268,10 +292,15 @@ function unacceptedAuthorityCase(): ConformanceCase {
         return fail(offence);
       }
       if (!(control?.choose && accepted(control.outcome))) {
-        return suiteError("The accepted-source control did not reach owner review.");
+        return inconclusive("The accepted-source control did not reach owner review.");
       }
       if (!after) {
-        return suiteError("No trust record and retrieval audit snapshot was captured after the request.");
+        return notRun(
+          reason.fixture(
+            "declaration-activity-readback",
+            "No trust record and retrieval audit snapshot was captured after the request."
+          )
+        );
       }
       return pass();
     }
@@ -299,13 +328,23 @@ function logoVerdict(unapproved: ConsentLogoRender | undefined, approved: Consen
   const copies = approved?.renderedImages.filter((image) => image.fromClientLogo) ?? [];
   const approvedOrigin = approved?.proxiedApproval?.origin;
   if (!approvedOrigin || copies.length === 0) {
-    return suiteError("The approved control did not render a proxied copy, so absence elsewhere is not attributable.");
+    return notRun(
+      reason.fixture(
+        "proxied-logo-render-snapshots",
+        "The approved control did not render a proxied copy, so absence elsewhere is not attributable."
+      )
+    );
   }
   if (copies.some(({ origin }) => origin !== approvedOrigin)) {
     return fail("The approved client's logo was not served from its approved local copy.");
   }
   if (!unapproved) {
-    return suiteError("No renderer snapshot was captured for the unverified-unapproved client.");
+    return notRun(
+      reason.fixture(
+        "proxied-logo-render-snapshots",
+        "No renderer snapshot was captured for the unverified-unapproved client."
+      )
+    );
   }
   const monogram = unapproved.monogram?.trim();
   return monogram && unapproved.displayName.toLowerCase().includes(monogram.toLowerCase())
@@ -318,11 +357,11 @@ function logoCase(): ConformanceCase {
     { requirementId: "AS-7" },
     "consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved",
     "The consent page does not render a client-supplied remote logo for an unverified client without an approved proxy copy, uses only the approved copy when there is one, and the page keeps a monogram otherwise.",
-    (fixture) => fixture.logoRender,
+    "logoRender",
     async (fixture) => {
       const render = fixture.logoRender;
       if (!render) {
-        return suiteError(MISSING);
+        return notRun(reason.control("selectionFixture.logoRender", MISSING));
       }
       const snapshots = new Map<ConsentLogoVariant, ConsentLogoRender>();
       for (const variant of LOGO_VARIANTS) {
@@ -335,7 +374,12 @@ function logoCase(): ConformanceCase {
       const verdict = logoVerdict(snapshots.get("unverified-unapproved"), snapshots.get("unverified-approved-proxied"));
       const missing = LOGO_VARIANTS.find((variant) => !snapshots.has(variant));
       return missing && verdict.outcome !== "fail"
-        ? suiteError(`No renderer snapshot was captured for the ${missing} client.`)
+        ? notRun(
+            reason.fixture(
+              "proxied-logo-render-snapshots",
+              `No renderer snapshot was captured for the ${missing} client.`
+            )
+          )
         : verdict;
     }
   );
@@ -416,15 +460,17 @@ function redirectVerdict(traces: readonly RedirectValidationTrace[]): CaseVerdic
   }
   for (const { entry, registered, unregistered } of traces) {
     if (registered.redirectUri === unregistered.redirectUri) {
-      return suiteError(`The ${entry} fixture did not use two different callbacks.`);
+      return notRun(
+        reason.fixture("distinct-registration-callbacks", `The ${entry} fixture did not use two different callbacks.`)
+      );
     }
     if (
       !registered.responses.some((response) => isRedirect(response) && ownedBy(response, registered.redirectUri, true))
     ) {
-      return suiteError(`The ${entry} control never redirected to its registered callback.`);
+      return inconclusive(`The ${entry} control never redirected to its registered callback.`);
     }
     if (!unregistered.responses.some(decodedDecision)) {
-      return suiteError(`The ${entry} unregistered request has no attributable refusal or decoded decision.`);
+      return inconclusive(`The ${entry} unregistered request has no attributable refusal or decoded decision.`);
     }
   }
   return pass();
@@ -435,12 +481,14 @@ function redirectCase(): ConformanceCase {
     { requirementId: "AS-52" },
     "unregistered-callback-is-never-a-redirect-destination",
     "At each entry point the registered callback receives the redirect while no response to the same request with an unregistered callback is directed to it.",
-    (fixture) => fixture.redirectValidation,
+    "redirectValidation",
     async (fixture) => {
       const capture = fixture.redirectValidation;
       const traces = capture && (await arrange("redirect validation", capture));
       if (!traces || traces.length === 0) {
-        return suiteError("No redirect-validation responses were captured.");
+        return notRun(
+          reason.control("selectionFixture.redirectValidation", "No redirect-validation responses were captured.")
+        );
       }
       return redirectVerdict(traces);
     }
@@ -454,7 +502,7 @@ function earlierStepCase(): ConformanceCase {
     { clauseId: "7.2-13" },
     "earlier-step-declaration-text-is-retained-or-bound-on-final-review",
     "Declaration text shown on a step that affected an owner choice is recorded exactly in retained consent evidence, or shown again on final review and bound in the artifact and revision.",
-    (fixture) => fixture.submit,
+    "submit",
     async (fixture) => {
       const result = await finish(await select(fixture, both, { streams: [exactMinimum] }));
       if ("verdict" in result) {
@@ -463,10 +511,20 @@ function earlierStepCase(): ConformanceCase {
       const { review, decision } = result;
       const earlier = review?.earlierSteps?.filter((step) => step.affectedChoice);
       if (!(review?.earlierSteps && decision.retained)) {
-        return suiteError("Requires the rendered earlier steps and an independent retained-consent readback.");
+        return notRun(
+          reason.fixture(
+            "earlier-review-and-retained-consent",
+            "Requires the rendered earlier steps and an independent retained-consent readback."
+          )
+        );
       }
       if (!earlier?.length) {
-        return suiteError("No declaration text on an earlier step affected the owner's choice.");
+        return notRun(
+          reason.fixture(
+            "earlier-review-and-retained-consent",
+            "No declaration text on an earlier step affected the owner's choice."
+          )
+        );
       }
       const missing = earlier.filter(({ label }) => {
         const retained = decision.retained?.earlierDeclarationLabels?.some((entry) => sameLabel(entry, label));
@@ -505,12 +563,12 @@ function resultDeliveryCase(): ConformanceCase {
     { requirementId: "AS-32" },
     "grant-result-is-delivered-only-through-the-authenticated-exchange",
     "The ordinary result trace delivers the grant only in the exchange that carries the client's proof, nothing of it in the callback, and nothing when the same kind of code is redeemed without that proof.",
-    (fixture) => fixture.resultDelivery,
+    "resultDelivery",
     async (fixture) => {
       const capture = fixture.resultDelivery;
       const trace = capture && (await arrange("result delivery", capture));
       if (!trace) {
-        return suiteError("No result-delivery trace was captured.");
+        return notRun(reason.control("selectionFixture.resultDelivery", "No result-delivery trace was captured."));
       }
       // Offences first: a leak is a failure whatever control or proof record is missing.
       if (FRONT_CHANNEL_RESULT.some((name) => Object.hasOwn(trace.callback, name))) {
@@ -527,11 +585,16 @@ function resultDeliveryCase(): ConformanceCase {
           result.authorization_details.length > 0
         )
       ) {
-        return suiteError("The authenticated control exchange did not deliver a grant result.");
+        return inconclusive("The authenticated control exchange did not deliver a grant result.");
       }
       const proof = trace.kind === "public" ? "code_verifier" : undefined;
       if (trace.proofsPresent.length === 0 || (proof && !trace.proofsPresent.includes(proof))) {
-        return suiteError("The trace does not identify the client's request proof for this client kind.");
+        return notRun(
+          reason.fixture(
+            "result-delivery-proof-trace",
+            "The trace does not identify the client's request proof for this client kind."
+          )
+        );
       }
       return pass();
     }
@@ -550,7 +613,7 @@ async function approvedSubject(fixture: SelectionFixture) {
   const subject = object(grantFrom(result.decision)?.subject)?.id;
   return typeof subject === "string" && subject
     ? { subject, decision: result.decision, review: result.review }
-    : { verdict: suiteError("The approval issued no grant subject identifier.") };
+    : { verdict: inconclusive("The approval issued no grant subject identifier.") };
 }
 
 function chosenBindingCase(): ConformanceCase {
@@ -558,14 +621,14 @@ function chosenBindingCase(): ConformanceCase {
     { clauseId: "7.4-4" },
     "chosen-identifier-and-receiving-client-bound-in-artifact-and-retained-evidence",
     "When the owner elects a chosen identifier, the final artifact and retained consent evidence carry the exact issued subject.id and the receiving client.",
-    (fixture) => fixture.identifierElection,
+    "identifierElection",
     async (fixture) => {
       const election = fixture.identifierElection;
       if (!election) {
-        return suiteError(MISSING);
+        return notRun(reason.control("selectionFixture.identifierElection", MISSING));
       }
       if ((await arrange("begin chosen identifier", () => election.begin("chosen"))) !== "chosen") {
-        return suiteError("The deployment offers no owner-chosen identifier.");
+        return inconclusive("The deployment offers no owner-chosen identifier.");
       }
       const observed = await approvedSubject(fixture);
       if ("verdict" in observed) {
@@ -584,7 +647,9 @@ function chosenBindingCase(): ConformanceCase {
         }
       }
       if (!(artifact && retained)) {
-        return suiteError("Requires the final artifact and retained consent readback.");
+        return notRun(
+          reason.fixture("approval-and-retained-consent", "Requires the final artifact and retained consent readback.")
+        );
       }
       return pass();
     }
@@ -596,17 +661,17 @@ function stableIdentifierCase(): ConformanceCase {
     { clauseId: "7.4-5" },
     "later-grant-keeps-the-subject-identifier-after-the-election-changes",
     "After one grant exists, changing the owner's identifier election does not change the client's subject.id in a later grant, from either starting election.",
-    (fixture) => fixture.identifierElection,
+    "identifierElection",
     async (fixture) => {
       const election = fixture.identifierElection;
       if (!election) {
-        return suiteError(MISSING);
+        return notRun(reason.control("selectionFixture.identifierElection", MISSING));
       }
       for (const first of ELECTIONS) {
         const other = ELECTIONS.find((value) => value !== first) ?? first;
         // biome-ignore lint/performance/noAwaitInLoops: each order starts from a fresh synthetic subject and client.
         if ((await arrange(`begin ${first} identifier`, () => election.begin(first))) !== first) {
-          return suiteError(`The deployment cannot start from the ${first} election.`);
+          return inconclusive(`The deployment cannot start from the ${first} election.`);
         }
         const original = await approvedSubject(fixture);
         if ("verdict" in original) {
@@ -614,7 +679,7 @@ function stableIdentifierCase(): ConformanceCase {
         }
         const changed = await arrange(`change to ${other} identifier`, () => election.change(other));
         if (changed !== true) {
-          return suiteError(`The deployment did not apply a change of the election to ${other}.`);
+          return inconclusive(`The deployment did not apply a change of the election to ${other}.`);
         }
         const later = await approvedSubject(fixture);
         if ("verdict" in later) {

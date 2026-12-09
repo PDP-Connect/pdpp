@@ -4,9 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily, AuthorizationReview } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const extensionPurpose = AUTHORIZATION_CASES.find(({ caseId }) =>
   caseId.endsWith("/authorization-family-extension-purpose")
@@ -33,7 +33,7 @@ function withReviewedPurpose(purposeCode: string | undefined): AuthorizationFami
 /** The extension-purpose case states each cited record apart, so the bound code is read on the record that displays it. */
 async function purposeRecords(authorization: AuthorizationFamily) {
   assert.ok(extensionPurpose);
-  const results = await runFamilyAssertions(extensionPurpose, { families: { authorization } });
+  const results = await runLegacyFamilyAssertions(extensionPurpose, { families: { authorization } });
   return Object.fromEntries(results.map((result) => [result.caseId.split("@").at(-1), result.outcome]));
 }
 

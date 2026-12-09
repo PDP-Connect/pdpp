@@ -7,9 +7,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily, AuthorizationFault } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const caseNamed = (prefix: string) => {
   const found = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith(`${prefix}/`));
@@ -25,7 +25,7 @@ function standIn(fault?: AuthorizationFault, supportsProcessingPermission = fals
 
 /** Each cited record's outcome, keyed by record id (a case that cites one record is keyed by its case id). */
 async function outcomes(prefix: string, family: AuthorizationFamily) {
-  const results = await runFamilyAssertions(caseNamed(prefix), { families: { authorization: family } });
+  const results = await runLegacyFamilyAssertions(caseNamed(prefix), { families: { authorization: family } });
   return Object.fromEntries(
     results.map((result) => [result.caseId.split("@").at(-1) ?? result.caseId, result] as const)
   );

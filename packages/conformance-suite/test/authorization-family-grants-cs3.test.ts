@@ -8,9 +8,9 @@ import type {
   AuthorizationFault,
   AuthorizationReview,
 } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 type Rewrite = (request: Request, response: Response) => Promise<Response> | Response;
 
@@ -47,7 +47,7 @@ const isToken = (request: Request) => request.method === "POST" && new URL(reque
 async function outcome(id: string, family: AuthorizationFamily, recordId = id) {
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith(`${id}/authorization-family-`));
   assert.ok(testCase, id);
-  const results = await runFamilyAssertions(testCase, { families: { authorization: family } });
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization: family } });
   const own = results.length === 1 ? results[0] : results.find(({ caseId }) => caseId.endsWith(`@${recordId}`));
   assert.ok(own, id);
   return own.outcome;

@@ -7,9 +7,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 const caseNamed = (suffix: string) => {
   const found = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith(suffix));
@@ -33,7 +33,7 @@ const unregistered = (request: Request) => request.url.includes("unregistered.co
 
 const recordsOf = async (family: AuthorizationFamily) =>
   Object.fromEntries(
-    (await runFamilyAssertions(entryPoints, { families: { authorization: family } })).map((result) => [
+    (await runLegacyFamilyAssertions(entryPoints, { families: { authorization: family } })).map((result) => [
       result.caseId.split("@").at(-1),
       result.outcome,
     ])
@@ -83,13 +83,13 @@ function withHtml(html: string): AuthorizationFamily {
 }
 
 test("5.10-8 passes against the stand-in", async () => {
-  const result = await runFamilyCase(inertText, { families: { authorization: createAuthorizationStandIn() } });
+  const result = await runLegacyFamilyCase(inertText, { families: { authorization: createAuthorizationStandIn() } });
   assert.equal(result.outcome, "pass", JSON.stringify(result));
 });
 
 test("5.10-8 does not pass when only one sink carries the escaped text, however often", async () => {
   const escaped = "Fiction &amp; &lt;history&gt;";
-  const result = await runFamilyCase(inertText, {
+  const result = await runLegacyFamilyCase(inertText, {
     families: { authorization: withHtml(`<h1>${escaped}</h1><p>${escaped}</p><p>${escaped}</p><p>${escaped}</p>`) },
   });
   assert.equal(result.outcome, "fail", JSON.stringify(result));
@@ -114,7 +114,7 @@ test("AS-52 does not pass a prompt=none 500 that carries a login_required Locati
 
 test("AS-49 accepts a declaration label preserved through numeric character references", async () => {
   const probe = caseNamed("/authorization-family-inert-declaration-review-text");
-  const result = await runFamilyCase(probe, {
+  const result = await runLegacyFamilyCase(probe, {
     families: { authorization: withHtml("<p>Fiction &#38; &#x3c;history&#62;</p>") },
   });
   assert.equal(result.outcome, "pass", JSON.stringify(result));
@@ -148,7 +148,7 @@ test("AS-56 permits an explicit statement that the duty does not technically pre
       };
     },
   };
-  const result = await runFamilyAssertions(probe, { families: { authorization } });
+  const result = await runLegacyFamilyAssertions(probe, { families: { authorization } });
   assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-56c"))?.outcome, "pass");
 });
 
@@ -180,7 +180,7 @@ test("localized review recognizes Unicode isolation around the chosen label", as
       return { ...observed, renderedHtml: `<div>⁨${label}⁩</div>` };
     },
   };
-  const result = await runFamilyAssertions(probe, { families: { authorization } });
+  const result = await runLegacyFamilyAssertions(probe, { families: { authorization } });
   assert.equal(result.find(({ caseId }) => caseId.endsWith("@6.5-5"))?.outcome, "pass");
 });
 
@@ -203,7 +203,7 @@ test("AS-7d compares the links presented in review against the same issued grant
       return Response.json(payload);
     },
   };
-  const result = await runFamilyAssertions(probe, { families: { authorization } });
+  const result = await runLegacyFamilyAssertions(probe, { families: { authorization } });
   assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-7d"))?.outcome, "fail");
   assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-7a"))?.outcome, "pass");
 });
@@ -233,14 +233,14 @@ test("the direct family comparison needs independent provenance for a labelled c
       return cookie && { cookie };
     },
   };
-  assert.equal((await runFamilyCase(probe, { families: { authorization } })).outcome, "not-verified");
+  assert.equal((await runLegacyFamilyCase(probe, { families: { authorization } })).outcome, "not-verified");
 });
 
 test("AS-34b judges the chosen language separately from the direction of its rendered text", async () => {
   const probe = caseNamed("/authorization-family-localized-display-binding");
   const standIn = createAuthorizationStandIn();
   standIn.fault("6.5-5");
-  const result = await runFamilyAssertions(probe, { families: { authorization: standIn } });
+  const result = await runLegacyFamilyAssertions(probe, { families: { authorization: standIn } });
   assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-34b"))?.outcome, "pass");
   assert.equal(result.find(({ caseId }) => caseId.endsWith("@6.5-5"))?.outcome, "fail");
 });
@@ -251,7 +251,7 @@ for (const [name, html] of [
 ]) {
   test(`AS-49 cannot credit an inert declaration label in a ${name}`, async () => {
     const probe = caseNamed("/authorization-family-inert-declaration-review-text");
-    const result = await runFamilyCase(probe, { families: { authorization: withHtml(html ?? "") } });
+    const result = await runLegacyFamilyCase(probe, { families: { authorization: withHtml(html ?? "") } });
     assert.equal(result.outcome, "fail");
   });
 }
@@ -276,7 +276,7 @@ test("final review cannot deny that a processor acts on the app's behalf", async
       return { ...result, shown: { ...result.shown, disclosureStatements } };
     },
   };
-  const result = await runFamilyAssertions(probe, { families: { authorization } });
+  const result = await runLegacyFamilyAssertions(probe, { families: { authorization } });
   // Core 2572: AS-56b, "Distinguishes parties acting for the client."
   assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-56b"))?.outcome, "fail");
 });
@@ -293,7 +293,7 @@ test("a final review that omits both recipient statements fails AS-56a and AS-56
       return result?.shown ? { ...result, shown: { ...result.shown, disclosureStatements: [] } } : result;
     },
   };
-  const result = await runFamilyAssertions(probe, { families: { authorization } });
+  const result = await runLegacyFamilyAssertions(probe, { families: { authorization } });
   const outcome = (record: string) => result.find(({ caseId }) => caseId.endsWith(`@${record}`))?.outcome;
   assert.equal(outcome("AS-56a"), "fail");
   assert.equal(outcome("AS-56b"), "fail");
@@ -321,7 +321,7 @@ test("final review may affirm the processor's role and say it is not an independ
       return { ...result, shown: { ...result.shown, disclosureStatements } };
     },
   };
-  const result = await runFamilyAssertions(probe, { families: { authorization } });
+  const result = await runLegacyFamilyAssertions(probe, { families: { authorization } });
   for (const record of ["AS-56a", "AS-56b", "AS-56c"]) {
     assert.equal(result.find(({ caseId }) => caseId.endsWith(`@${record}`))?.outcome, "pass", record);
   }

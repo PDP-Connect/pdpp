@@ -13,10 +13,10 @@ import type {
   AuthorizationReview,
   AuthorizationReviewTerms,
 } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import type { AssertionResult } from "../src/report/result.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 function standIn(fault?: AuthorizationFault) {
   const stand = createAuthorizationStandIn();
@@ -44,7 +44,7 @@ function reviewing(
 async function judged(caseId: string, family: AuthorizationFamily): Promise<Record<string, AssertionResult>> {
   const testCase = AUTHORIZATION_CASES.find((candidate) => candidate.caseId === caseId);
   assert.ok(testCase, caseId);
-  const results = await runFamilyAssertions(testCase, { families: { authorization: family } });
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization: family } });
   return Object.fromEntries(results.map((result) => [result.caseId.split("@").at(-1) ?? result.caseId, result]));
 }
 

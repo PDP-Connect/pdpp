@@ -4,16 +4,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { legacyOutcomeName } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { exchangeEvidence, oauth, withExchangeEvidence } from "../src/tests/authorization-family-support.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 test("authorization evidence binds accepted and refused purpose exchanges to different records", async () => {
   const authorization = createAuthorizationStandIn();
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-extension-purpose"));
   assert.ok(testCase);
-  const [acceptance, refusal] = await runFamilyAssertions(testCase, { families: { authorization } });
+  const [acceptance, refusal] = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
   assert.equal(acceptance?.outcome, "pass");
   assert.equal(refusal?.outcome, "pass");
   const accepted = acceptance.evidence.filter(({ source }) => source.endsWith("(POST)"));
@@ -30,7 +31,7 @@ test("authorization evidence reports the actual no-PAR response without exposing
   const authorization = createAuthorizationStandIn(undefined, { pushedRequests: false });
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-rar-envelope"));
   assert.ok(testCase);
-  const [result, unknownType] = await runFamilyAssertions(testCase, { families: { authorization } });
+  const [result, unknownType] = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
   assert.equal(result?.outcome, "pass");
   assert.equal(unknownType?.outcome, "pass");
   const sourceIsDirect = ({ source }: { source: string }) => source === "OAuth authorization endpoint (GET)";
@@ -61,7 +62,7 @@ test("a played client entry leaves AS-1 Not verified and labels its exchanges as
   };
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-rar-envelope"));
   assert.ok(testCase);
-  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
   const entry = results.find(({ caseId }) => caseId.endsWith("@AS-1"));
   assert.equal(entry?.outcome, "not-verified", JSON.stringify(entry));
   assert.equal(entry.missingInput, "A client-reachable authorization entry in the assessed deployment");
@@ -77,7 +78,7 @@ test("a public validation decision does not prove the retained declaration snaps
   const authorization = createAuthorizationStandIn();
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-public-capabilities"));
   assert.ok(testCase);
-  const evidence = await runFamilyAssertions(testCase, { families: { authorization } });
+  const evidence = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
   assert.equal(evidence[0]?.outcome, "pass");
   assert.equal(evidence[1]?.outcome, "not-verified");
   assert.ok(evidence[1].missingInput.includes("retained SourceDeclaration snapshot"));
@@ -100,7 +101,7 @@ test("an unavailable OAuth entry point blocks selection verdicts and retains ind
   const results = (slug: string) => {
     const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith(slug));
     assert.ok(testCase);
-    return runFamilyAssertions(testCase, { families: { authorization } });
+    return runLegacyFamilyAssertions(testCase, { families: { authorization } });
   };
   const envelope = await results("-rar-envelope");
   assert.equal(envelope.find(({ caseId }) => caseId.endsWith("@AS-1"))?.outcome, "fail");
@@ -133,8 +134,14 @@ test("authorization evidence refuses a Pass when only the control exchange was d
     outcome: "pass",
     evidence: [{ source: "Fixture verdict", observation: "The assertion claimed both exchanges were decoded." }],
   } as const;
-  assert.equal(withExchangeEvidence(verdict, await exchangeEvidence(decoded, opaque)).outcome, "not-verified");
-  assert.equal(withExchangeEvidence(verdict, await exchangeEvidence(decoded, undefined)).outcome, "not-verified");
+  assert.equal(
+    legacyOutcomeName(withExchangeEvidence(verdict, await exchangeEvidence(decoded, opaque)).outcome),
+    "not-verified"
+  );
+  assert.equal(
+    legacyOutcomeName(withExchangeEvidence(verdict, await exchangeEvidence(decoded, undefined)).outcome),
+    "not-verified"
+  );
 });
 
 test("a structured approval artifact cannot prove the owner disclosure was absent", async () => {
@@ -157,10 +164,10 @@ test("a structured approval artifact cannot prove the owner disclosure was absen
       };
       const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith(slug));
       assert.ok(testCase);
-      const [verdict] = await runFamilyAssertions(testCase, { families: { authorization } });
+      const [verdict] = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
       assert.equal(verdict?.outcome, "not-verified");
       assert.ok(verdict.missingInput.includes("rendered owner disclosure"));
-      const [control] = await runFamilyAssertions(testCase, { families: { authorization: standIn } });
+      const [control] = await runLegacyFamilyAssertions(testCase, { families: { authorization: standIn } });
       assert.equal(control?.outcome, "pass");
     })
   );
@@ -185,7 +192,7 @@ test("invalid-selection verdicts exercise PAR and direct requests when both are 
       return standIn.request(request);
     },
   };
-  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
   assert.ok(results.some(({ outcome }) => outcome === "pass"));
   assert.deepEqual(
     negativeMethods.toSorted((left, right) => left.localeCompare(right)),
@@ -211,7 +218,7 @@ test("the closed-permission case accepts an omitted empty advertisement", async 
       return Response.json(metadata);
     },
   };
-  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-14b"))?.outcome, "pass");
 });
 
@@ -231,7 +238,7 @@ test("the closed-permission case fails an unregistered permission independently 
         : response;
     },
   };
-  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-14b"))?.outcome, "fail");
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-14a"))?.outcome, "pass");
 });
@@ -254,7 +261,7 @@ test("only an explicit registry-membership refusal decides the extension-purpose
         return standIn.request(request);
       },
     };
-    const results = await runFamilyAssertions(probe, { families: { authorization } });
+    const results = await runLegacyFamilyAssertions(probe, { families: { authorization } });
     return results.find(({ caseId }) => caseId.endsWith("@6.R1090-6"))?.outcome;
   };
   assert.equal(await resultFor("This purpose code is not listed in Appendix A."), "fail");
@@ -282,6 +289,6 @@ test("extension-purpose refusal keeps explicit cause from the registered direct 
       return standIn.request(request);
     },
   };
-  const results = await runFamilyAssertions(probe, { families: { authorization } });
+  const results = await runLegacyFamilyAssertions(probe, { families: { authorization } });
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@6.R1090-6"))?.outcome, "fail");
 });

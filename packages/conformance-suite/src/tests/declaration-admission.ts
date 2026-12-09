@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { DeclarationOutcome } from "../harness/adapter.ts";
 import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { CaseScope, Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 
@@ -155,16 +155,28 @@ export function hasDecision(outcome: DeclarationOutcome | null): outcome is Decl
 
 function controlFailure(outcome: DeclarationOutcome | null, description: string): CaseVerdict | null {
   if (!hasDecision(outcome)) {
-    return suiteError(`Could not observe a declaration admission decision for ${description}.`);
+    return inconclusive(`Could not observe a declaration admission decision for ${description}.`);
   }
   if (outcome.accepted) {
     return null;
   }
   return description === "the baseline fixture"
-    ? suiteError(
-        "The valid baseline declaration was refused, so the invalid probes cannot be attributed to their changes."
+    ? notRun(
+        reason.productAnswered(
+          "submitDeclarationDocument",
+          "The valid baseline declaration was refused, so the invalid probes cannot be attributed to their changes."
+        )
       )
     : fail(`The target refused the valid declaration with ${description}.`);
+}
+
+/** The verdict for a repaired declaration the target did not accept at the same revision, or null when it did. */
+function repairFailure(repaired: DeclarationOutcome | null, description: string) {
+  if (hasDecision(repaired) && repaired.accepted) {
+    return null;
+  }
+  const text = `The repaired declaration was not accepted at the same revision after ${description}.`;
+  return hasDecision(repaired) ? notRun(reason.productAnswered("submitDeclarationDocument", text)) : inconclusive(text);
 }
 
 function rejectsDeclaration(
@@ -203,15 +215,15 @@ function rejectsDeclaration(
         // biome-ignore lint/performance/noAwaitInLoops: Admission is serial within one authority and source.
         const response = await adapter.submitDeclarationDocument(change(revision));
         if (!hasDecision(response)) {
-          return suiteError(`Could not observe a declaration admission decision for ${description}.`);
+          return inconclusive(`Could not observe a declaration admission decision for ${description}.`);
         }
         refusals.push(...capturedExchanges(outcomeExchange(response)));
         if (response.accepted) {
           return fail(`The target accepted the declaration with ${description}.`, refusals);
         }
-        const repaired = await adapter.submitDeclarationDocument(declaration(revision));
-        if (!(hasDecision(repaired) && repaired.accepted)) {
-          return suiteError(`The repaired declaration was not accepted at the same revision after ${description}.`);
+        const unrepaired = repairFailure(await adapter.submitDeclarationDocument(declaration(revision)), description);
+        if (unrepaired) {
+          return unrepaired;
         }
       }
       return pass(refusals);

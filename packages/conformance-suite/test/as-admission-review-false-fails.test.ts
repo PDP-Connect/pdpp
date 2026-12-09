@@ -5,13 +5,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
-import { makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { DECLARATION_ADMISSION_CASES } from "../src/tests/declaration-admission.ts";
 import { VIEW_CASES } from "../src/tests/views.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 async function familyCase(
   suffix: string,
@@ -26,7 +27,7 @@ async function familyCase(
       return (await edit(request.clone(), base)) ?? (await base.request(request));
     },
   };
-  const verdicts = await runFamilyAssertions(probe, { families: { authorization } });
+  const verdicts = await runLegacyFamilyAssertions(probe, { families: { authorization } });
   return Object.fromEntries(
     verdicts.map(({ caseId, outcome }) => [
       caseId.includes("@") ? caseId.split("@").at(-1) : caseId.split("/")[0],

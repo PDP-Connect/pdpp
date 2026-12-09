@@ -16,6 +16,7 @@ import { unavailableMember } from "../harness/family.ts";
 import type { DisclosureFacet, DisclosureStatement, IdentityNames } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import {
   callback,
   decideSentRefusals,
@@ -23,11 +24,11 @@ import {
   discovery,
   entryPointsOf,
   exchangeEvidence,
-  input,
   oauth,
   observed,
   record,
   refusalOutcome,
+  requiredObservation,
   reviewFrom,
   selection,
   sendOn,
@@ -61,12 +62,15 @@ function closedRulesVerdict(verdict: AssertionOutcome): AssertionOutcome {
       detail: `${verdict.detail} Core 1126 makes an unsupported permission end in a refusal, with no ordinary grant or substitute in its place.`,
     };
   }
-  return verdict.outcome === "not-verified"
-    ? {
-        ...verdict,
-        missingInput: `An accepted ordinary control, to tie the refusal of the independent-recipient permission request to the permission. ${verdict.missingInput}`,
-      }
-    : verdict;
+  const context =
+    "An accepted ordinary control, to tie the refusal of the independent-recipient permission request to the permission.";
+  if (verdict.outcome === "not-verified") {
+    return { ...verdict, missingInput: `${context} ${verdict.missingInput}` };
+  }
+  if ("reason" in verdict) {
+    return { ...verdict, reason: { ...verdict.reason, text: `${context} ${verdict.reason.text}` } } as typeof verdict;
+  }
+  return verdict;
 }
 
 async function capture(family: AuthorizationFamily, response: Response, normalize?: "par" | "interaction") {
@@ -191,7 +195,10 @@ async function comparison(
   stopBeforeReview = false,
   statusInventory?: AuthorizationPrivacyStatusInventory
 ) {
-  const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
+  const setEligibility = requiredObservation(
+    family.controls?.setEligibility,
+    reason.control("controls.setEligibility", "Isolated owner eligibility control")
+  );
   const client = await oauth(family);
   await setEligibility(eligibility);
   const before = performance.now();
@@ -199,7 +206,12 @@ async function comparison(
   if (stopBeforeReview && receipt && receipt.status !== 201) {
     return unreviewed(performance.now() - before, await capture(family, receipt, "par"));
   }
-  const handle = receipt && input(text(record(await receipt.clone().json()).request_uri), "PAR correlation URI");
+  const handle =
+    receipt &&
+    requiredObservation(
+      text(record(await receipt.clone().json()).request_uri),
+      reason.fixture("correlated-par-observation", "PAR correlation URI")
+    );
   const pending = handle ? await client.follow(handle) : await client.direct([detail]);
   const stagedMs = performance.now() - before;
   const prior = await capture(family, pending, "interaction");
@@ -242,7 +254,7 @@ function reliedOnAdapterCorrelation(trial: Awaited<ReturnType<typeof comparison>
 
 function privacyVerdict(verdict: AssertionOutcome, unproven: boolean): AssertionOutcome {
   return verdict.outcome === "pass" && unproven
-    ? { outcome: "not-verified", missingInput: PRIVACY_CORRELATION_INPUT, cause: "suite" }
+    ? { outcome: "error" as const, reason: reason.suiteError(PRIVACY_CORRELATION_INPUT) }
     : verdict;
 }
 
@@ -332,9 +344,11 @@ function statusChannelVerdict(
   const names = inventory?.channels.map(({ name }) => name) ?? [];
   if (!inventory?.source.trim() || names.some((name) => !name.trim()) || new Set(names).size !== names.length) {
     return {
-      outcome: "not-verified",
-      missingInput: "Independent inventory of client-visible transaction-status channels in the assessed scope",
-      cause: "target",
+      outcome: "not-run" as const,
+      reason: reason.control(
+        "privacyStatusChannels",
+        "Independent inventory of client-visible transaction-status channels in the assessed scope"
+      ),
     };
   }
   if (names.length === 0) {
@@ -374,16 +388,11 @@ function statusChannelVerdict(
       `Evidence that different transaction-status samples were owner-dependent for ${differences.join(", ")}`,
   ].filter(Boolean);
   if (gaps.length) {
-    return {
-      outcome: "not-verified",
-      missingInput: gaps.join("; "),
-      cause:
-        pending.length ||
-        differences.length ||
-        missing.every(({ missingObservationOwner }) => missingObservationOwner === "suite")
-          ? "suite"
-          : "target",
-    };
+    return pending.length ||
+      differences.length ||
+      missing.every(({ missingObservationOwner }) => missingObservationOwner === "suite")
+      ? { outcome: "error" as const, reason: reason.suiteError(gaps.join("; ")) }
+      : { outcome: "not-run" as const, reason: reason.fixture("transaction-status-observations", gaps.join("; ")) };
   }
   return observed(
     "Client transaction-status observation and independent channel inventory",
@@ -692,9 +701,11 @@ function bindsClaims({
   const source = "Final review, approval artifact, review revisions and retained consent evidence";
   if (artifact?.clientClaims === undefined || artifact.claimPresentation === undefined) {
     return {
-      outcome: "not-verified",
-      missingInput: "An approval artifact for a review that rendered client claims, with their client attribution",
-      cause: "target",
+      outcome: "not-run" as const,
+      reason: reason.fixture(
+        "approval-artifact-and-rendered-client-claim",
+        "An approval artifact for a review that rendered client claims, with their client attribution"
+      ),
     };
   }
   return observed(
@@ -771,7 +782,13 @@ export function hasPopulatedDeclarationDirection(html: string | undefined, label
 
 function directionVerdict(shown: boolean | undefined): AssertionOutcome {
   return shown === undefined
-    ? { outcome: "not-verified", missingInput: "Rendered capture showing isolation for the reviewed display values." }
+    ? {
+        outcome: "not-run" as const,
+        reason: reason.fixture(
+          "rendered-display-values",
+          "Rendered capture showing isolation for the reviewed display values."
+        ),
+      }
     : observed(
         "Rendered consent text and its direction",
         shown,
@@ -809,7 +826,13 @@ export const AUTHORIZATION_REVIEW_CASES = [
               "Both requested access modes had matching AS-authored prose.",
               "A requested access mode was missing or misstated in AS-authored prose."
             )
-          : { outcome: "not-verified" as const, missingInput: "A semantic capture of AS-authored access-mode prose" };
+          : {
+              outcome: "not-run" as const,
+              reason: reason.fixture(
+                "semantic-access-mode-capture",
+                "A semantic capture of AS-authored access-mode prose"
+              ),
+            };
       const languageMismatch =
         supportsFixtureLanguages &&
         captured.some(
@@ -824,8 +847,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
               "AS-authored prose selected a different advertised language than the priority list."
             )
           : {
-              outcome: "not-verified" as const,
-              missingInput: "Observed AS prose in both owner-preference and request-priority language controls",
+              outcome: "not-run" as const,
+              reason: reason.fixture(
+                "paired-language-controls",
+                "Observed AS prose in both owner-preference and request-priority language controls"
+              ),
             };
       return { byRecord: { "6.R1057-1": modeVerdict, "6.5-4": languageVerdict } };
     }),
@@ -834,9 +860,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
   defineAuthorizationCase(ATTRIBUTED_CLAIMS_RECORDS, "attributed-claims-and-requester-display", async (family) => {
     const client = await oauth(family);
     const policy = "https://client.conformance.invalid/privacy";
-    const setNames = input(
+    const setNames = requiredObservation(
       family.controls?.setClientIdentityNames,
-      unavailableMember(family, "setClientIdentityNames", "Isolated requester metadata and trust control")
+      reason.control(
+        "controls.setClientIdentityNames",
+        unavailableMember(family, "setClientIdentityNames", "Isolated requester metadata and trust control")
+      )
     );
     const detail = selection({ client_claims: { commitments: claims } });
     const decorate = async (names: IdentityNames, trusted: boolean, inline = true) => {
@@ -945,8 +974,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
             "The issued grant omitted, added or changed a link presented during consent."
           )
         : {
-            outcome: "not-verified",
-            missingInput: "The rendered links and the Core grant issued by that same approval.",
+            outcome: "not-run" as const,
+            reason: reason.fixture(
+              "rendered-links-and-issued-grant",
+              "The rendered links and the Core grant issued by that same approval."
+            ),
           };
     const direction = directionVerdict(
       review.renderedHtml === undefined
@@ -1029,13 +1061,19 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const client = await oauth(family);
         const limited = await reviewFrom(family, await client.direct([selection({ retention: RETENTION })]));
         const unlimited = await reviewFrom(family, await client.direct([selection()]));
-        const limitedRows = input(
+        const limitedRows = requiredObservation(
           limited.shown?.disclosureStatements,
-          "Captured rendered owner disclosure for the grant with a retention limit"
+          reason.fixture(
+            "consent-retention-variants",
+            "Captured rendered owner disclosure for the grant with a retention limit"
+          )
         );
-        const unlimitedRows = input(
+        const unlimitedRows = requiredObservation(
           unlimited.shown?.disclosureStatements,
-          "Captured rendered owner disclosure for the grant without a retention limit"
+          reason.fixture(
+            "consent-retention-variants",
+            "Captured rendered owner disclosure for the grant without a retention limit"
+          )
         );
         const limitedWording = limitedRetentionWording(limitedRows);
         const unlimitedWording = unlimitedRetentionWording(unlimitedRows);
@@ -1116,7 +1154,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
         client_display: JSON.stringify({ name: sinks.name }),
       })
     );
-    const html = input(review.renderedHtml, "Captured HTML consent output");
+    const html = requiredObservation(
+      review.renderedHtml,
+      reason.fixture("rendered-owner-review", "Captured HTML consent output")
+    );
     const escaped = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
     return observed(
       "HTML text sinks for requester name, purpose and client claim",
@@ -1146,7 +1187,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
         (entry === "direct" || (trial.pre.receipt?.status === 201 && trial.pre.consumed?.status === 400)) &&
         isDeepStrictEqual(trial.pre, ineligible.pre);
     }
-    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
+    const setEligibility = requiredObservation(
+      family.controls?.setEligibility,
+      reason.control("controls.setEligibility", "Isolated owner eligibility control")
+    );
     const withoutOwner = async (eligibility: OwnerEligibility, hint = false) => {
       await setEligibility(eligibility);
       const response = await client.direct([matchDetail], {
@@ -1187,9 +1231,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const noninteractiveUnproven = noninteractive.some(({ response }) => response.unprovenCorrelation);
     const source = "PAR, callback validation and noninteractive authorization";
     const undecided = (missingInput: string): AssertionOutcome => ({
-      outcome: "not-verified",
-      missingInput,
-      cause: "target",
+      outcome: "inconclusive" as const,
+      reason: reason.rerun(missingInput),
     });
     const entryVerdict = observed(
       source,
@@ -1313,9 +1356,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
         // claimed technical prevention (AS-56c), and vice versa.
         const reviewSource = "Final owner review for ordinary access";
         const noReview: AssertionOutcome = {
-          outcome: "not-verified",
-          cause: "target",
-          missingInput: "Captured rendered owner disclosure for independent recipients and processors",
+          outcome: "not-run" as const,
+          reason: reason.fixture(
+            "rendered-owner-disclosure",
+            "Captured rendered owner disclosure for independent recipients and processors"
+          ),
         };
         const restriction = rows
           ? reviewWordingOutcome(
@@ -1407,9 +1452,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
       "trust-signal-and-logo-rendering",
       async (family) => {
         const client = await oauth(family);
-        const setNames = input(
+        const setNames = requiredObservation(
           family.controls?.setClientIdentityNames,
-          unavailableMember(family, "setClientIdentityNames", "Isolated requester metadata and trust control")
+          reason.control(
+            "controls.setClientIdentityNames",
+            unavailableMember(family, "setClientIdentityNames", "Isolated requester metadata and trust control")
+          )
         );
         const logo = "https://logo.conformance.invalid/uncached.png";
         const display = JSON.stringify({ name: "Fixture Reader", logo_uri: logo });
@@ -1419,8 +1467,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
         };
         const trusted = await reviewAs({ binding: "Validated binding" }, true);
         const unverified = await reviewAs({}, false);
-        const trustedHtml = input(trusted.renderedHtml, "Captured trusted consent output");
-        const unverifiedHtml = input(unverified.renderedHtml, "Captured unverified consent output");
+        const trustedHtml = requiredObservation(
+          trusted.renderedHtml,
+          reason.fixture("rendered-owner-review", "Captured trusted consent output")
+        );
+        const unverifiedHtml = requiredObservation(
+          unverified.renderedHtml,
+          reason.fixture("rendered-owner-review", "Captured unverified consent output")
+        );
         const trustStatus = observed(
           "Final owner review for a registry-trusted client and for an unverified client",
           trustedHtml.includes('<p data-kind="trust">') &&
@@ -1471,9 +1525,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
       : undefined;
     if (!entries || entries.some((entry) => entry === undefined)) {
       return {
-        outcome: "not-verified",
-        missingInput: "An independently captured list of requested streams and fields on the final owner review",
-        cause: "target",
+        outcome: "not-run" as const,
+        reason: reason.fixture(
+          "rendered-requested-streams",
+          "An independently captured list of requested streams and fields on the final owner review"
+        ),
       };
     }
     return observed(

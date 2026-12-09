@@ -4,10 +4,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFault } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { oauth, reviewFrom, selection } from "../src/tests/authorization-family-support.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const id = "6.R1057-1/authorization-family-server-access-mode-prose-and-language";
 
@@ -16,7 +16,7 @@ async function observe(fault?: AuthorizationFault) {
   family.fault(fault);
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === id);
   assert.ok(testCase, "the case is registered");
-  const results = await runFamilyAssertions(testCase, { families: { authorization: family } });
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization: family } });
   return Object.fromEntries(results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]));
 }
 

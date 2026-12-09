@@ -6,8 +6,8 @@
 
 import type { SeededStream, SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 
 const NO_HOOK =
@@ -62,6 +62,12 @@ const acceptedNegative = (outcome: SelectionOutcome) => {
 };
 const isRefused = (outcome: SelectionOutcome) => outcome.status >= 400 || outcome.errorCode !== undefined;
 
+function selectionControlNotAccepted(outcome: SelectionOutcome | null | undefined, text: string): CaseVerdict {
+  return outcome && !isNonDecision(outcome.status) && isRefused(outcome)
+    ? notRun(reason.productAnswered("submitSelection", text), capturedExchanges(outcome))
+    : inconclusive(text, capturedExchanges(outcome));
+}
+
 /**
  * A selection request the server must accept, for use as a positive control.
  *
@@ -72,19 +78,27 @@ const isRefused = (outcome: SelectionOutcome) => outcome.status >= 400 || outcom
 async function positiveControl(
   adapter: TargetAdapter,
   streamName: string
-): Promise<{ readonly ok: true } | { readonly reason: string }> {
-  const outcome = await adapter.submitSelection?.({ streams: [{ name: streamName, fields: ["*"] }] });
+): Promise<{ readonly ok: true } | { readonly verdict: CaseVerdict }> {
+  if (!adapter.submitSelection) {
+    return { verdict: notRun(reason.control("submitSelection", NO_HOOK)) };
+  }
+  const outcome = await adapter.submitSelection({ streams: [{ name: streamName, fields: ["*"] }] });
   if (!outcome) {
-    return { reason: NO_HOOK };
+    return { verdict: inconclusive("The ordinary selection produced no observation.") };
   }
   if (isRefused(outcome)) {
     return {
-      reason: `The positive control was refused (${outcome.status}, "${outcome.errorCode ?? "no error code"}"), so this target refuses even a valid selection request and the negative cases below cannot distinguish correct validation from blanket refusal.`,
+      verdict: selectionControlNotAccepted(
+        outcome,
+        `The positive control was refused (${outcome.status}, "${outcome.errorCode ?? "no error code"}"), so this target refuses even a valid selection request and the negative cases below cannot distinguish correct validation from blanket refusal.`
+      ),
     };
   }
   if (!isAccepted(outcome)) {
     return {
-      reason: `The positive control returned ${outcome.status}, which is not an accepted decision, so the negative cases below cannot distinguish correct validation from a non-answer.`,
+      verdict: inconclusive(
+        `The positive control returned ${outcome.status}, which is not an accepted decision, so the negative cases below cannot distinguish correct validation from a non-answer.`
+      ),
     };
   }
   return { ok: true };
@@ -118,8 +132,8 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       const control = await positiveControl(adapter, seeded.name);
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       const outcome = await adapter.submitSelection?.({
@@ -136,7 +150,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(isAccepted(outcome) || isRefused(outcome))) {
-        return suiteError("The selection response did not decode as an acceptance or refusal.", evidence);
+        return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isAccepted(outcome)) {
         return fail(
@@ -173,8 +187,8 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return notRun(reason.fixture("seeded-streams", "No seeded stream, so there is no declared schema to exceed."));
       }
       const control = await positiveControl(adapter, seeded.name);
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       const outcome = await adapter.submitSelection?.({
@@ -191,7 +205,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(isAccepted(outcome) || isRefused(outcome))) {
-        return suiteError("The selection response did not decode as an acceptance or refusal.", evidence);
+        return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isAccepted(outcome)) {
         return fail(
@@ -230,8 +244,8 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       const control = await positiveControl(adapter, seeded.name);
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       const outcome = await adapter.submitSelection?.({
@@ -248,7 +262,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(isAccepted(outcome) || isRefused(outcome))) {
-        return suiteError("The selection response did not decode as an acceptance or refusal.", evidence);
+        return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isAccepted(outcome)) {
         return fail(
@@ -285,17 +299,25 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return notRun(reason.fixture("seeded-streams", "No seeded stream to build the both-present request from."));
       }
       const control = await positiveControl(adapter, seeded.name);
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       const selectionPreset = adapter.selectionPresetForControl;
       if (!selectionPreset) {
-        return suiteError("The adapter did not establish an eligible preset for the preset-only positive control.");
+        return notRun(
+          reason.control(
+            "selectionPresetForControl",
+            "The adapter did not establish an eligible preset for the preset-only positive control."
+          )
+        );
       }
       const presetOnly = await adapter.submitSelection?.({ selectionPreset });
       if (!(presetOnly && isAccepted(presetOnly))) {
-        return suiteError("Selection of the preset by itself did not succeed, so a both-present refusal is ambiguous.");
+        return selectionControlNotAccepted(
+          presetOnly,
+          "Selection of the preset by itself did not succeed, so a both-present refusal is ambiguous."
+        );
       }
 
       const outcome = await adapter.submitSelection?.({
@@ -313,7 +335,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(isAccepted(outcome) || isRefused(outcome))) {
-        return suiteError("The selection response did not decode as an acceptance or refusal.", evidence);
+        return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isAccepted(outcome)) {
         return fail(
@@ -344,8 +366,8 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       const control = await positiveControl(adapter, seeded.name);
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       const outcome = await adapter.submitSelection?.({});
@@ -360,7 +382,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(isAccepted(outcome) || isRefused(outcome))) {
-        return suiteError("The selection response did not decode as an acceptance or refusal.", evidence);
+        return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isAccepted(outcome)) {
         return fail(
@@ -391,8 +413,8 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       // The control isolates the variable: if a plain request is refused, a
       // refusal here says nothing about purpose handling.
       const control = await positiveControl(adapter, seeded.name);
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       const detail = {
@@ -414,7 +436,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(isAccepted(outcome) || isRefused(outcome))) {
-        return suiteError("The selection response did not decode as an acceptance or refusal.", evidence);
+        return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isRefused(outcome)) {
         // Core also lets the AS "MAY reject a purpose_code based on local
@@ -423,7 +445,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         // mention the registry), so fail only on the adapter's explicit,
         // independently observed classification.
         if (outcome.refusalReason !== "registry-membership") {
-          return suiteError(
+          return inconclusive(
             `The invented purpose_code was refused (${outcome.status}, "${outcome.errorCode ?? "no error code"}") and the adapter did not classify the cause as registry membership (refusalReason: ${outcome.refusalReason ?? "unset"}). Section 9 AS item 6 permits rejecting a purpose_code on local policy, so this refusal cannot be attributed to the MUST NOT.`
           );
         }
@@ -433,13 +455,16 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!isAccepted(outcome)) {
-        return suiteError(
+        return selectionControlNotAccepted(
+          outcome,
           `The complete detail with an unregistered purpose_code returned ${outcome.status}, which is not an accepted decision, so the refusal of the incomplete detail below cannot be attributed to purpose_description.`
         );
       }
       const incomplete = await adapter.submitSelection?.(detail);
       if (!incomplete) {
-        return suiteError("The adapter did not return an outcome for the unregistered purpose without a description.");
+        return inconclusive(
+          "The adapter did not return an outcome for the unregistered purpose without a description."
+        );
       }
       evidence.push(...capturedExchanges(incomplete));
       if (isNonDecision(incomplete.status)) {
@@ -449,7 +474,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(acceptedNegative(incomplete) || isRefused(incomplete))) {
-        return suiteError("The incomplete-selection response did not decode as an acceptance or refusal.", evidence);
+        return inconclusive("The incomplete-selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (acceptedNegative(incomplete) || incomplete.errorCode !== SELECTION_ERROR) {
         return fail(
@@ -484,7 +509,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       }
       const [field] = seeded.fields;
       if (!field) {
-        return suiteError("Seeded stream declares no fields to select.");
+        return notRun(reason.fixture("seeded-stream-with-fields", "Seeded stream declares no fields to select."));
       }
       const outcome = await adapter.submitSelection?.({
         streams: [
@@ -502,7 +527,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(isAccepted(outcome) || isRefused(outcome))) {
-        return suiteError("The selection response did not decode as an acceptance or refusal.", evidence);
+        return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isRefused(outcome)) {
         return seeded.expectedExplicitFieldSelection === true
@@ -541,8 +566,8 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return notRun(reason.fixture("seeded-streams", "No seeded stream, so there is no declared schema to exceed."));
       }
       const control = await positiveControl(adapter, seeded.name);
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       const outcome = await adapter.submitSelection?.({
@@ -559,7 +584,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(isAccepted(outcome) || isRefused(outcome))) {
-        return suiteError("The selection response did not decode as an acceptance or refusal.", evidence);
+        return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isAccepted(outcome)) {
         return fail(
@@ -590,11 +615,16 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       }
       const [field] = seeded.fields;
       if (!field) {
-        return suiteError("Seeded stream declares no fields to build a nested selector from.");
+        return notRun(
+          reason.fixture(
+            "seeded-stream-with-fields",
+            "Seeded stream declares no fields to build a nested selector from."
+          )
+        );
       }
       const control = await positiveControl(adapter, seeded.name);
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       const outcome = await adapter.submitSelection?.({
@@ -611,7 +641,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(isAccepted(outcome) || isRefused(outcome))) {
-        return suiteError("The selection response did not decode as an acceptance or refusal.", evidence);
+        return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isAccepted(outcome)) {
         return fail(
@@ -656,8 +686,8 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return notRun(reason.fixture("seeded-streams", "No seeded stream to pair with a wildcard entry."));
       }
       const control = await positiveControl(adapter, seeded.name);
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       const outcome = await adapter.submitSelection?.({
@@ -677,7 +707,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(isAccepted(outcome) || isRefused(outcome))) {
-        return suiteError("The selection response did not decode as an acceptance or refusal.", evidence);
+        return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isAccepted(outcome)) {
         return fail(
@@ -711,8 +741,8 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return notRun(reason.fixture("seeded-streams", "No seeded stream to name twice."));
       }
       const control = await positiveControl(adapter, seeded.name);
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       // The two entries carry DIFFERENT field lists where the stream declares
@@ -738,7 +768,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(isAccepted(outcome) || isRefused(outcome))) {
-        return suiteError("The selection response did not decode as an acceptance or refusal.", evidence);
+        return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isAccepted(outcome)) {
         return fail(
@@ -781,8 +811,11 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       }
       const incapable = streams.find((s) => s.consentTimeField === undefined);
       if (!incapable) {
-        return suiteError(
-          "Every seeded stream declares a consent_time_field, so a request asking for time_range on a time-range-incapable stream cannot be constructed. Closing this needs a target that seeds a stream omitting the field — absence is the normative signal, so it cannot be simulated by naming a bogus field."
+        return notRun(
+          reason.fixture(
+            "seeded-stream-without-consent-time",
+            "Every seeded stream declares a consent_time_field, so a request asking for time_range on a time-range-incapable stream cannot be constructed. Closing this needs a target that seeds a stream omitting the field — absence is the normative signal, so it cannot be simulated by naming a bogus field."
+          )
         );
       }
 
@@ -807,14 +840,16 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return notRun(reason.control("hook", NO_HOOK));
       }
       if (!isAccepted(control)) {
-        return suiteError(
+        return selectionControlNotAccepted(
+          control,
           `The positive control was not accepted (${control.status}, "${control.errorCode ?? "no error code"}"): this target does not accept time_range even on '${capable.name}', which declares consent_time_field '${capable.consentTimeField}'. A refusal on the incapable stream therefore proves nothing about this clause.`
         );
       }
       // The same stream must accept an ordinary selection, or the refusal below may have nothing to do with time_range.
       const ordinary = await adapter.submitSelection?.({ streams: [{ name: incapable.name, fields: ["*"] }] });
       if (!(ordinary && isAccepted(ordinary))) {
-        return suiteError(
+        return selectionControlNotAccepted(
+          ordinary,
           `Ordinary selection on '${incapable.name}' was not accepted (${ordinary?.status ?? "no outcome"}), so a refusal of time_range on it cannot be attributed to the missing consent_time_field.`
         );
       }
@@ -834,7 +869,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(isAccepted(outcome) || isRefused(outcome))) {
-        return suiteError("The selection response did not decode as an acceptance or refusal.", evidence);
+        return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isAccepted(outcome)) {
         return fail(
@@ -868,13 +903,19 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       const cursorOnly = streams.find((s) => s.cursorField !== undefined && s.consentTimeField === undefined);
       const capable = streams.find((s) => s.consentTimeField !== undefined && s.consentTimeFieldFormat !== undefined);
       if (!(cursorOnly && capable)) {
-        return suiteError(
-          "Requires a cursor-only stream and a consent-time stream with a known format for the control."
+        return notRun(
+          reason.fixture(
+            "cursor-only-and-consent-time-streams",
+            "Requires a cursor-only stream and a consent-time stream with a known format for the control."
+          )
         );
       }
       const ordinary = await adapter.submitSelection?.({ streams: [{ name: cursorOnly.name, fields: ["*"] }] });
       if (!(ordinary && isAccepted(ordinary))) {
-        return suiteError("The cursor-only stream could not be selected without time_range.");
+        return selectionControlNotAccepted(
+          ordinary,
+          "The cursor-only stream could not be selected without time_range."
+        );
       }
 
       const timeRange = {
@@ -885,7 +926,10 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         timeRange,
       });
       if (!(control && isAccepted(control))) {
-        return suiteError("The time_range control did not succeed on the stream that declares consent_time_field.");
+        return selectionControlNotAccepted(
+          control,
+          "The time_range control did not succeed on the stream that declares consent_time_field."
+        );
       }
 
       const outcome = await adapter.submitSelection?.({
@@ -903,7 +947,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(isAccepted(outcome) || isRefused(outcome))) {
-        return suiteError("The selection response did not decode as an acceptance or refusal.", evidence);
+        return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isAccepted(outcome) || outcome.errorCode !== SELECTION_ERROR) {
         return fail(

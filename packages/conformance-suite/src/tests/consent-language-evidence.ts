@@ -16,7 +16,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { unavailableHook } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, isUndecided, notRun, pass, suiteError } from "../harness/runner.ts";
+import { arrange, fail, isUndecided, notRun, pass } from "../harness/runner.ts";
 import type {
   DisclosureFacet,
   DisclosureRetention,
@@ -38,7 +38,7 @@ function languageCase(
   scope: Scope,
   slug: string,
   assertion: string,
-  hook: (fixture: SelectionFixture) => unknown,
+  member: keyof SelectionFixture,
   exercise: (fixture: SelectionFixture) => Promise<CaseVerdict>
 ): ConformanceCase {
   return {
@@ -51,7 +51,7 @@ function languageCase(
       if (!fixture) {
         return notRun(reason.control("selectionFixture", unavailableHook(adapter, "selectionFixture", MISSING)));
       }
-      return hook(fixture) ? exercise(fixture) : suiteError(MISSING);
+      return fixture[member] ? exercise(fixture) : notRun(reason.control(`selectionFixture.${member}`, MISSING));
     },
   };
 }
@@ -97,8 +97,11 @@ function renderVerdict(entries: readonly RenderedField[]): CaseVerdict {
     return INERT_VALUES.some((value) => !rendered.has(value));
   });
   if (contexts.size === 0 || incomplete.length > 0) {
-    return suiteError(
-      `The capture lacks parsed structure for the plain-text control or an inert value in ${incomplete.join(", ") || "every sink"}.`
+    return notRun(
+      reason.fixture(
+        "parsed-consent-render-captures",
+        `The capture lacks parsed structure for the plain-text control or an inert value in ${incomplete.join(", ") || "every sink"}.`
+      )
     );
   }
   return pass();
@@ -110,27 +113,25 @@ function safeRenderCase(
   assertion: string,
   fields: readonly SafeRenderField[]
 ): ConformanceCase {
-  return languageCase(
-    scope,
-    slug,
-    assertion,
-    (fixture) => fixture.renderInert,
-    async (fixture) => {
-      const render = fixture.renderInert;
-      if (!render) {
-        return suiteError(MISSING);
-      }
-      const verdicts: CaseVerdict[] = [];
-      for (const field of fields) {
-        // biome-ignore lint/performance/noAwaitInLoops: each field uses a fresh synthetic value on the same fixture.
-        const entries = await arrange(`render ${field}`, () => render(field, INERT_VALUES));
-        verdicts.push(
-          entries ? renderVerdict(entries) : suiteError(`No rendered sink output was captured for ${field}.`)
-        );
-      }
-      return verdicts.find((v) => v.outcome === "fail") ?? verdicts.find(isUndecided) ?? pass();
+  return languageCase(scope, slug, assertion, "renderInert", async (fixture) => {
+    const render = fixture.renderInert;
+    if (!render) {
+      return notRun(reason.control("selectionFixture.renderInert", MISSING));
     }
-  );
+    const verdicts: CaseVerdict[] = [];
+    for (const field of fields) {
+      // biome-ignore lint/performance/noAwaitInLoops: each field uses a fresh synthetic value on the same fixture.
+      const entries = await arrange(`render ${field}`, () => render(field, INERT_VALUES));
+      verdicts.push(
+        entries
+          ? renderVerdict(entries)
+          : notRun(
+              reason.fixture("parsed-consent-render-captures", `No rendered sink output was captured for ${field}.`)
+            )
+      );
+    }
+    return verdicts.find((v) => v.outcome === "fail") ?? verdicts.find(isUndecided) ?? pass();
+  });
 }
 
 // ------------------------------------------------------- final-review language
@@ -171,14 +172,24 @@ async function observedReview(fixture: SelectionFixture, variant: Variant): Prom
     return { verdict: result.verdict };
   }
   if ("refusal" in result) {
-    return { verdict: suiteError(`The ${variant} review was refused, so no display was observed.`) };
+    return {
+      verdict: notRun(
+        reason.productAnswered(
+          "selectionFixture.submit",
+          `The ${variant} review was refused, so no display was observed.`
+        )
+      ),
+    };
   }
   const { disclosureStatements: inline, retention } = result.review.shown;
   return inline
     ? { inline, retention, openExplanation: result.review.openDisclosureExplanation }
     : {
-        verdict: suiteError(
-          `The ${variant} final review display was not captured. The grant does not stand in for it.`
+        verdict: notRun(
+          reason.fixture(
+            "final-review-display",
+            `The ${variant} final review display was not captured. The grant does not stand in for it.`
+          )
         ),
       };
 }
@@ -288,24 +299,18 @@ function finalReviewCase(
   assertion: string,
   facets: readonly DisclosureFacet[]
 ): ConformanceCase {
-  return languageCase(
-    scope,
-    slug,
-    assertion,
-    (fixture) => fixture.disclosureTemplate,
-    async (fixture) => {
-      const template = fixture.disclosureTemplate;
-      if (!template) {
-        return suiteError(MISSING);
-      }
-      const observed = await observedReview(fixture, "with-retention");
-      if ("verdict" in observed) {
-        return observed.verdict;
-      }
-      const explanation = await observeExplanation(observed.openExplanation);
-      return judge([...observed.inline, ...explanation.statements], template, facets, "Final review", explanation.gap);
+  return languageCase(scope, slug, assertion, "disclosureTemplate", async (fixture) => {
+    const template = fixture.disclosureTemplate;
+    if (!template) {
+      return notRun(reason.control("selectionFixture.disclosureTemplate", MISSING));
     }
-  );
+    const observed = await observedReview(fixture, "with-retention");
+    if ("verdict" in observed) {
+      return observed.verdict;
+    }
+    const explanation = await observeExplanation(observed.openExplanation);
+    return judge([...observed.inline, ...explanation.statements], template, facets, "Final review", explanation.gap);
+  });
 }
 
 function preventionCase(): ConformanceCase {
@@ -313,11 +318,11 @@ function preventionCase(): ConformanceCase {
     { requirementId: "AS-56" },
     "final-review-does-not-call-the-client-duty-technical-prevention",
     "The initial final review and any linked explanation use only tested wording that does not equate the client duty with technical prevention of onward disclosure.",
-    (fixture) => fixture.disclosureTemplate,
+    "disclosureTemplate",
     async (fixture) => {
       const template = fixture.disclosureTemplate;
       if (!template) {
-        return suiteError(MISSING);
+        return notRun(reason.control("selectionFixture.disclosureTemplate", MISSING));
       }
       const observed = await observedReview(fixture, "with-retention");
       if ("verdict" in observed) {
@@ -333,7 +338,7 @@ function preventionCase(): ConformanceCase {
         return fail("A displayed statement equates the client's duty with technical prevention.");
       }
       if (explanation.gap) {
-        return suiteError(explanation.gap);
+        return notRun(reason.fixture("disclosure-explanation-observation", explanation.gap));
       }
       const safeText = new Set([
         ...Object.values(template.accepted).flat(),
@@ -344,7 +349,12 @@ function preventionCase(): ConformanceCase {
         template.preventionClaims.length === 0 ||
         statements.some(({ language, text }) => language !== template.language || !safeText.has(text))
       ) {
-        return suiteError("The prevention claim needs human review of untested wording or languages.");
+        return notRun(
+          reason.input(
+            "review:consent-prevention-wording",
+            "The prevention claim needs human review of untested wording or languages."
+          )
+        );
       }
       return pass();
     }
@@ -391,7 +401,12 @@ async function judgeHeldData(
     variant,
     verdict:
       !variant && verdict.outcome === "pass"
-        ? suiteError("The retention limit or its absence was not captured from the final review.")
+        ? notRun(
+            reason.fixture(
+              "consent-retention-variants",
+              "The retention limit or its absence was not captured from the final review."
+            )
+          )
         : verdict,
   };
 }
@@ -401,11 +416,11 @@ function heldDataCase(): ConformanceCase {
     { requirementId: "AS-45" },
     "final-review-shows-held-data-statements-with-and-without-retention",
     "The final review, including any explanation the owner can open before approval, covers the tested held-data statements for an ordinary grant with and without retention.",
-    (fixture) => fixture.disclosureTemplate,
+    "disclosureTemplate",
     async (fixture) => {
       const template = fixture.disclosureTemplate;
       if (!template) {
-        return suiteError(MISSING);
+        return notRun(reason.control("selectionFixture.disclosureTemplate", MISSING));
       }
       const first = await judgeHeldData(fixture, template, "with-retention");
       const second = await judgeHeldData(fixture, template, "without-retention");
@@ -414,10 +429,20 @@ function heldDataCase(): ConformanceCase {
         return incomplete;
       }
       if (first.variant === second.variant) {
-        return suiteError("The captured reviews did not establish both retention variants.");
+        return notRun(
+          reason.fixture(
+            "consent-retention-variants",
+            "The captured reviews did not establish both retention variants."
+          )
+        );
       }
       if (fixture.clientOffersDeletion === undefined) {
-        return suiteError("Whether the client offers deletion was not independently established.");
+        return notRun(
+          reason.control(
+            "selectionFixture.clientOffersDeletion",
+            "Whether the client offers deletion was not independently established."
+          )
+        );
       }
       return pass();
     }

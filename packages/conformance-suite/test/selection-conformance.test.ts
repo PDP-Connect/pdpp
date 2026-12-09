@@ -636,8 +636,8 @@ for (const testCase of SELECTION_REQUEST_SHAPE_CASES) {
     adapter.selectionFixture = async () => ({ ...fixture(), submit: async () => ({ outcome: INVALID }) });
     const blanket = await runCase(testCase, makeContext(adapter, []));
     assert.equal(blanket.outcome, "not-verified", blanket.detail ?? "");
-    // The call site still reads as an untyped stop (suite-error), so its cause is the suite until the site is typed by hand.
-    assert.equal(blanket.cause, "suite");
+    // The target refused the valid control, so the developer acts on its answer.
+    assert.equal(blanket.cause, "target");
   });
 }
 

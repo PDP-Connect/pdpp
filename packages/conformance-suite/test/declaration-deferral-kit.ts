@@ -8,8 +8,9 @@ import assert from "node:assert/strict";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
-import type { AssertionResult } from "../src/report/result.ts";
+import type { AssertionResult, LegacyAssertionResult } from "../src/report/result.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { legacyAssertion } from "./legacy-outcome-kit.ts";
 
 export type StandInOptions = NonNullable<Parameters<typeof createAuthorizationStandIn>[1]>;
 
@@ -47,20 +48,20 @@ export function family(options: StandInOptions = {}): AuthorizationFamily {
 export async function recordsOf(
   caseId: string,
   target: AuthorizationFamily
-): Promise<Record<string, AssertionResult | undefined>> {
+): Promise<Record<string, LegacyAssertionResult | undefined>> {
   const testCase = caseNamed(caseId);
   const results = await runFamilyAssertions(testCase, { families: { authorization: target } });
   // A case that judges one record keys its result by case id; a case that judges several, by `<case id>@<record id>`.
   const only = testCase.requirements.length === 1 ? testCase.requirements[0]?.id : undefined;
   return Object.fromEntries(
-    results.map((result) => [only ?? result.caseId.split("@").at(-1) ?? result.caseId, result])
+    results.map((result) => [only ?? result.caseId.split("@").at(-1) ?? result.caseId, legacyAssertion(result)])
   );
 }
 
-export const outcomes = (results: Record<string, AssertionResult | undefined>, ids: readonly string[]) =>
+export const outcomes = (results: Record<string, LegacyAssertionResult | undefined>, ids: readonly string[]) =>
   Object.fromEntries(ids.map((id) => [id, results[id]?.outcome ?? "absent"]));
 export const same = (ids: readonly string[], outcome: string) => Object.fromEntries(ids.map((id) => [id, outcome]));
-export const reason = (result: AssertionResult | undefined) => JSON.stringify(result);
+export const reason = (result: AssertionResult | LegacyAssertionResult | undefined) => JSON.stringify(result);
 
 /** The same target with the stated declaration acceptance removed. */
 export function withoutAcceptance(target: AuthorizationFamily): AuthorizationFamily {

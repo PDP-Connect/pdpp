@@ -8,10 +8,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily, AuthorizationFault } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const caseNamed = (prefix: string) => {
   const found = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith(`${prefix}/`));
@@ -48,7 +48,7 @@ function acceptingProbes(accepts: (details: string) => boolean): AuthorizationFa
 
 /** Each cited record's outcome, keyed by record id. */
 async function outcomes(caseId: string, family: AuthorizationFamily): Promise<Record<string, string>> {
-  const results = await runFamilyAssertions(caseNamed(caseId), { families: { authorization: family } });
+  const results = await runLegacyFamilyAssertions(caseNamed(caseId), { families: { authorization: family } });
   return Object.fromEntries(results.map(({ caseId: id, outcome }) => [id.split("@").at(-1) ?? id, outcome]));
 }
 
@@ -182,7 +182,7 @@ test("the clean stand-in passes 5.3-7, and a target without the declaration cont
 
   const base = standIn();
   const { declareFieldsOnlySelection: _control, ...controls } = base.controls ?? {};
-  const [result] = await runFamilyAssertions(caseNamed("5.3-7"), {
+  const [result] = await runLegacyFamilyAssertions(caseNamed("5.3-7"), {
     families: { authorization: { ...base, controls: { ...controls } } },
   });
   assert.equal(result?.outcome, "not-verified", JSON.stringify(result));

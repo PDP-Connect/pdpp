@@ -1,8 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { stop } from "../harness/case-stop.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
+import { INPUT } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import {
   accepted,
@@ -43,16 +44,16 @@ function usableDeploymentSource(value: string): boolean {
 export const AUTHORIZATION_PUSHED_REQUEST_CASES: readonly FamilyCase<"authorization">[] = [
   defineAuthorizationCase(["S10-grant-integrity-2"], "pushed-authorization-requests", async (family) => {
     if (!family.deployment) {
-      throw new MissingFamilyInput(
-        "Target claim that the assessed deployment is a production deployment or a test one",
-        { owner: "target" }
+      throw stop.input(
+        INPUT.roleManifest,
+        "Target claim that the assessed deployment is a production deployment or a test one"
       );
     }
     if (family.deployment.purpose === "test") {
       if (!usableDeploymentSource(family.deployment.source)) {
-        throw new MissingFamilyInput(
-          "A resolvable HTTPS deployment source for the test-deployment claim that makes the production PAR recommendation not applicable",
-          { owner: "target" }
+        throw stop.input(
+          INPUT.roleManifest,
+          "A resolvable HTTPS deployment source for the test-deployment claim that makes the production PAR recommendation not applicable"
         );
       }
       const { trigger } = requirementRecord("S10-grant-integrity-2");
@@ -91,7 +92,7 @@ export const AUTHORIZATION_PUSHED_REQUEST_CASES: readonly FamilyCase<"authorizat
     }
     const client = await oauth(family);
     if (!client.pushedRequests) {
-      throw new MissingFamilyInput("RFC 8414 pushed_authorization_request_endpoint", { owner: "target" });
+      throw stop.input(INPUT.httpTarget, "RFC 8414 pushed_authorization_request_endpoint");
     }
     return observed(
       "RFC 8414 metadata and a pushed request",

@@ -7,13 +7,14 @@ import { test } from "node:test";
 import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
-import { makeContext, runCase, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import type { AssertionResult } from "../src/report/result.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { PROCESSING_ABSENCE_RECORDS } from "../src/tests/authorization-profile-absence.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
+import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 const found = (id: string) => {
   const testCase = AUTHORIZATION_CASES.find(({ requirements }) => requirements[0]?.id === id);
@@ -27,9 +28,11 @@ const found = (id: string) => {
  */
 async function asCase(
   testCase: NonNullable<ReturnType<typeof found>>,
-  adapter: Parameters<typeof runFamilyAssertions>[1]
+  adapter: Parameters<typeof runLegacyFamilyAssertions>[1]
 ): Promise<AssertionResult> {
-  const judged = (await runFamilyAssertions(testCase, adapter)).filter(({ caseId }) => !caseId.endsWith("@7-1477-1"));
+  const judged = (await runLegacyFamilyAssertions(testCase, adapter)).filter(
+    ({ caseId }) => !caseId.endsWith("@7-1477-1")
+  );
   return (
     judged.find(({ outcome }) => outcome === "fail") ??
     judged.find(({ outcome }) => outcome !== "pass") ??
@@ -102,7 +105,7 @@ test("AS-21 fails an observed reconstruction of authority even when the route an
 const processingCase = () => found("AS-36d");
 const verdicts = async (family: AuthorizationFamily) =>
   Object.fromEntries(
-    (await runFamilyAssertions(processingCase(), { families: { authorization: family } })).map((result) => [
+    (await runLegacyFamilyAssertions(processingCase(), { families: { authorization: family } })).map((result) => [
       result.caseId.split("@")[1],
       result,
     ])
@@ -217,7 +220,7 @@ test("7.4-4 compares issued identifiers with an independent owner-election witne
       identifierForElection: async () => "did:example:independently-elected",
     },
   };
-  const result = await runFamilyCase(found("7.4-4"), { families: { authorization: family } });
+  const result = await runLegacyFamilyCase(found("7.4-4"), { families: { authorization: family } });
   assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 
@@ -225,13 +228,13 @@ test("7.4-4 remains not-verified when the owner-election identifier witness is m
   const stand = createAuthorizationStandIn();
   const { identifierForElection: _witness, ...controls } = stand.controls;
   const family = { ...stand, controls } as AuthorizationFamily;
-  const result = await runFamilyCase(found("7.4-4"), { families: { authorization: family } });
+  const result = await runLegacyFamilyCase(found("7.4-4"), { families: { authorization: family } });
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
 test("AS-14 reports an unregistered advertisement independently from reserved-permission refusal", async () => {
   const stand = createAuthorizationStandIn(undefined, { supportsProcessingPermission: true });
-  const results = await runFamilyAssertions(found("AS-14a"), { families: { authorization: stand } });
+  const results = await runLegacyFamilyAssertions(found("AS-14a"), { families: { authorization: stand } });
   const outcomes = Object.fromEntries(results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]));
   assert.deepEqual(outcomes, {
     "AS-14a": "pass",
@@ -257,11 +260,14 @@ test("AS-14 leaves a rate-limited reserved-permission probe not-verified", async
       return stand.request(request);
     },
   };
-  const results = await runFamilyAssertions(found("AS-14a"), { families: { authorization: family } });
+  const results = await runLegacyFamilyAssertions(found("AS-14a"), { families: { authorization: family } });
   // Every record the rate-limited probes decide reads Not verified. AS-14b is judged on the metadata alone (Core 2527):
   // the supported stand-in advertises a permission with no registered definition, which a rate limit cannot excuse.
   const probeJudged = results.filter(({ caseId }) => !caseId.endsWith("@AS-14b"));
-  assert.ok(probeJudged.length > 0 && probeJudged.every(({ outcome }) => outcome === "not-verified"), JSON.stringify(results));
+  assert.ok(
+    probeJudged.length > 0 && probeJudged.every(({ outcome }) => outcome === "not-verified"),
+    JSON.stringify(results)
+  );
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-14b"))?.outcome, "fail");
 });
 
@@ -377,7 +383,7 @@ test("AS-21 observes the fixture's structured persisted-state rejection with and
 test("historical narrowing injection witnesses AS-46c, not unexercised security revocation", async () => {
   const family = createAuthorizationStandIn();
   family.fault("AS-46a");
-  const results = await runFamilyAssertions(found("AS-46a"), { families: { authorization: family } });
+  const results = await runLegacyFamilyAssertions(found("AS-46a"), { families: { authorization: family } });
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-46a"))?.outcome, "not-verified");
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-46c"))?.outcome, "fail");
 });

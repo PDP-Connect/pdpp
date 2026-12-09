@@ -3,12 +3,12 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { RESOURCE_GRANT_METADATA_CASES } from "../src/tests/resource-family-separated.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const MISSING_AS_INPUT = /nullable .* field|classified client registration inventory/u;
 const MISSING_RS_INPUT = /selection preset can be revised|attach an unrecognized URI/u;
@@ -28,7 +28,7 @@ for (const [id, sibling] of [
     const peer = createAuthorizationStandIn();
     const probe = find(id);
     const check = async (scenario = probe, authorization = peer) => {
-      const results = await runFamilyAssertions(scenario, { families: { authorization } });
+      const results = await runLegacyFamilyAssertions(scenario, { families: { authorization } });
       return results.find(({ caseId }) => caseId.endsWith(`@${id}`)) ?? results[0];
     };
     const clean = await check();
@@ -37,7 +37,7 @@ for (const [id, sibling] of [
     peer.fault(id);
     const broken = await check();
     assert.equal(broken?.outcome, "fail", JSON.stringify(broken));
-    const siblingResults = await runFamilyAssertions(find(sibling), { families: { authorization: peer } });
+    const siblingResults = await runLegacyFamilyAssertions(find(sibling), { families: { authorization: peer } });
     const other = siblingResults.find(({ caseId }) => caseId.endsWith(`@${sibling}`)) ?? siblingResults[0];
     assert.equal(other?.outcome, "pass", JSON.stringify(other));
 
@@ -59,7 +59,8 @@ for (const [probe, sibling, fault] of [
     assert.ok(FAMILY_CASES.resources?.includes(probe));
     const clean = await startResourceStandIn();
     t.after(clean.close);
-    const run = (scenario = probe, resources = clean) => runFamilyAssertions(scenario, { families: { resources } });
+    const run = (scenario = probe, resources = clean) =>
+      runLegacyFamilyAssertions(scenario, { families: { resources } });
     const [passing] = await run();
     assert.equal(passing?.outcome, "pass", JSON.stringify(passing));
     assert.ok(
@@ -83,7 +84,7 @@ for (const [probe, sibling, fault] of [
         return facet;
       },
     };
-    const [missing] = await runFamilyAssertions(probe, { families: { resources: absent } });
+    const [missing] = await runLegacyFamilyAssertions(probe, { families: { resources: absent } });
     assert.equal(missing?.outcome, "not-verified", JSON.stringify(missing));
     assert.equal(missing.cause, "target");
     assert.match(missing.missingInput, MISSING_RS_INPUT);

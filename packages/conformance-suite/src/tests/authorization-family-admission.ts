@@ -9,6 +9,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import type { DeclarationFetchTrace } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { issue, stage } from "./authorization-family-grants.ts";
 import {
   acceptanceOutcome,
@@ -21,11 +22,11 @@ import {
   entryPointsOf,
   exchangeEvidence,
   finalAnswerOf,
-  input,
   oauth,
   observed,
   record,
   refusalOutcome,
+  requiredObservation,
   reviewFrom,
   selection,
   sendOn,
@@ -124,7 +125,13 @@ async function representativeStage(
   client = family.client
 ) {
   const staged = await stage(family, selection(), { representativeSessions, expiresAt: expiry }, client);
-  return { ...staged, observation: input(staged.review.representative, "Representative review and approval events") };
+  return {
+    ...staged,
+    observation: requiredObservation(
+      staged.review.representative,
+      reason.fixture("representative-review-events", "Representative review and approval events")
+    ),
+  };
 }
 
 type PermissionResult =
@@ -234,9 +241,10 @@ async function unsupportedPermissionVerdict(family: AuthorizationFamily): Promis
   const undecided = finals.flatMap(({ decision }) => (decision.kind === "unanswered" ? [decision.detail] : []));
   if (undecided.length > 0) {
     return {
-      outcome: "not-verified",
-      cause: "target",
-      missingInput: `A structured OAuth refusal or a final acceptance for a detail carrying an unsupported processing permission: ${undecided.join("; ")}`,
+      outcome: "inconclusive" as const,
+      reason: reason.rerun(
+        `A structured OAuth refusal or a final acceptance for a detail carrying an unsupported processing permission: ${undecided.join("; ")}`
+      ),
     };
   }
   return withExchangeEvidence(
@@ -272,8 +280,14 @@ const processingAuthority: FamilyCase<"authorization"> = {
           purpose_description: "Literal earlier-draft purpose for synthetic ordinary access.",
         })
       );
-      const inspected = input(family.introspect, "Authenticated RS grant observation");
-      const token = input(text(legacy.body.access_token), "An ordinary grant under the earlier purpose spelling");
+      const inspected = requiredObservation(
+        family.introspect,
+        reason.control("introspect", "Authenticated RS grant observation")
+      );
+      const token = requiredObservation(
+        text(legacy.body.access_token),
+        reason.fixture("ordinary-purpose-grant", "An ordinary grant under the earlier purpose spelling")
+      );
       const rs = record(await inspected(token));
       const result = Array.isArray(rs.authorization_details) ? record(record(rs.authorization_details[0]).grant) : {};
       const control = observed(
@@ -304,7 +318,7 @@ const processingAuthority: FamilyCase<"authorization"> = {
         byRecord: { ...withPermissionVerdict(control, permissionOutcome), ...duties },
       });
       if (issued.kind === "undecided") {
-        return verdict({ outcome: "not-verified", missingInput: issued.why, cause: "target" });
+        return verdict({ outcome: "inconclusive" as const, reason: reason.rerun(issued.why) });
       }
       if (issued.kind === "issued" && !exact(issued.grant)) {
         // A surplus or missing permission in the token result is itself the violation, whatever else is unobserved.
@@ -319,10 +333,11 @@ const processingAuthority: FamilyCase<"authorization"> = {
       }
       if (issued.kind === "issued" && !("introspected" in issued)) {
         return verdict({
-          outcome: "not-verified",
-          missingInput:
-            "A token for the grant issued with a processing permission, and its authenticated RS observation",
-          cause: "target",
+          outcome: "not-run" as const,
+          reason: reason.fixture(
+            "processing-grant-and-introspection",
+            "A token for the grant issued with a processing permission, and its authenticated RS observation"
+          ),
         });
       }
       return verdict(
@@ -342,14 +357,27 @@ const processingAuthority: FamilyCase<"authorization"> = {
 
 export const AUTHORIZATION_ADMISSION_CASES = [
   defineAuthorizationCase(["5.6-13"], "nullable-consent-time-exclusion", async (family) => {
-    const provision = input(
+    const provision = requiredObservation(
       family.controls?.declareNullableConsentTime,
-      "An eligible nullable date or date-time field from the target's retained source declaration"
+      reason.control(
+        "controls.declareNullableConsentTime",
+        "An eligible nullable date or date-time field from the target's retained source declaration"
+      )
     );
-    const { stream: name, field, schema } = input(await provision(), "The retained nullable consent-time field schema");
-    input(
+    const {
+      stream: name,
+      field,
+      schema,
+    } = requiredObservation(
+      await provision(),
+      reason.fixture("nullable-consent-time-schema", "The retained nullable consent-time field schema")
+    );
+    requiredObservation(
       schema.type.length === 2 && schema.type.includes("string") && schema.type.includes("null"),
-      "A retained consent-time field schema admitting date or date-time strings and null"
+      reason.fixture(
+        "nullable-consent-time-schema",
+        "A retained consent-time field schema admitting date or date-time strings and null"
+      )
     );
     const time_range = schema.format === "date" ? DATE_RANGE : INSTANT_RANGE;
     const { review, grant, response } = await issue(
@@ -359,14 +387,23 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     );
     const grantedStream = record(Array.isArray(grant.streams) ? grant.streams[0] : undefined);
     const resolved = record(grantedStream.time_constraint);
-    input(
+    requiredObservation(
       grantedStream.name === name && isDeepStrictEqual(resolved, { field, type: schema.format, ...time_range }),
-      "An issued grant resolving the sampled time window against the nullable field"
+      reason.fixture(
+        "nullable-consent-time-grant",
+        "An issued grant resolving the sampled time window against the nullable field"
+      )
     );
-    const html = input(review.renderedHtml, "Rendered owner review of the nullable consent-time window");
-    input(
+    const html = requiredObservation(
+      review.renderedHtml,
+      reason.fixture("rendered-owner-review", "Rendered owner review of the nullable consent-time window")
+    );
+    requiredObservation(
       review.shown?.timeExplanationLanguage === "en",
-      "An English rendered consent-time explanation for the sampled wording"
+      reason.fixture(
+        "english-temporal-explanation",
+        "An English rendered consent-time explanation for the sampled wording"
+      )
     );
     return withExchangeEvidence(
       observed(
@@ -380,7 +417,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   }),
 
   defineAuthorizationCase(["AS-12"], "declared-view-field-membership", async (family) => {
-    const registry = input(family.declarations, "Operator declaration admission control");
+    const registry = requiredObservation(
+      family.declarations,
+      reason.control("declarations", "Operator declaration admission control")
+    );
     const withView = (field: string) => ({
       ...declaration,
       streams: [{ ...books, views: [{ id: "overview", label: "Overview", fields: [field] }] }],
@@ -397,11 +437,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       return observed("Declaration admission", false, "", "A view naming a field absent from the schema was admitted.");
     }
     if (valid !== "accepted" || !retained) {
-      return {
-        outcome: "not-verified",
-        missingInput: `A valid view the target admits and reads back unchanged: the control was ${valid}${valid === "accepted" ? " but read back changed" : ""}, so the refusal of the out-of-schema view cannot be attributed to its missing field`,
-        cause: "target",
-      };
+      const detail = `A valid view the target admits and reads back unchanged: the control was ${valid}${valid === "accepted" ? " but read back changed" : ""}, so the refusal of the out-of-schema view cannot be attributed to its missing field`;
+      return valid === "accepted"
+        ? { outcome: "not-run", reason: reason.fixture("retained-declaration-readback", detail) }
+        : { outcome: "inconclusive", reason: reason.rerun(detail) };
     }
     return observed(
       "Declaration acceptance and readback",
@@ -415,11 +454,20 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     ["AS-21a", "AS-21b", "7-1477-0", "7-1477-1", "7-1477-2"],
     "invalid-persisted-state-fails-closed",
     async (family) => {
-      const load = input(family.controls?.loadAuthorizationState, "Isolated persisted authorization state loader");
-      const introspect = input(family.introspect, "Authenticated RS state observation");
+      const load = requiredObservation(
+        family.controls?.loadAuthorizationState,
+        reason.control("controls.loadAuthorizationState", "Isolated persisted authorization state loader")
+      );
+      const introspect = requiredObservation(
+        family.introspect,
+        reason.control("introspect", "Authenticated RS state observation")
+      );
       const client = await oauth(family);
       const before = await issue(family, selection());
-      const previous = input(text(before.body.access_token), "Previously issued access token");
+      const previous = requiredObservation(
+        text(before.body.access_token),
+        reason.fixture("issued-grant-observation", "Previously issued access token")
+      );
       const { active } = record(await introspect(previous));
       const wrongVersion = await load({ version: "unsupported", grants: [before.grant] });
       const blockedRoutes = await client.submit([selection()]);
@@ -443,11 +491,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "The AS used unsupported authorization facts or reconstructed authority without fresh consent."
       );
       if (verdict.outcome === "pass" && (route.decision === "non-decision" || route.decision === "undecodable")) {
-        return {
-          outcome: "not-verified",
-          missingInput: route.missingInput,
-          cause: "target",
-        };
+        return { outcome: "inconclusive" as const, reason: reason.rerun(route.missingInput) };
       }
       return verdict;
     }
@@ -457,7 +501,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     ["AS-22a", "AS-22b", "5.R798-2"],
     "closed-declaration-enums-and-languages",
     async (family) => {
-      const registry = input(family.declarations, "Operator declaration admission control");
+      const registry = requiredObservation(
+        family.declarations,
+        reason.control("declarations", "Operator declaration admission control")
+      );
       const bad = [
         { ...declaration, source: { ...source, kind: "unrecognized" } },
         { ...declaration, streams: [{ ...books, semantics: "unrecognized" }] },
@@ -535,9 +582,12 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       ],
       "same-revision-representative-approval",
       async (family) => {
-        const sessions = input(
+        const sessions = requiredObservation(
           family.representativeSessions,
-          unavailableMember(family, "representativeSessions", "Authorized and unauthorized representative sessions")
+          reason.control(
+            "representativeSessions",
+            unavailableMember(family, "representativeSessions", "Authorized and unauthorized representative sessions")
+          )
         );
         const [first] = sessions.authorized;
         const outsider = await representativeStage(family, [sessions.unauthorized]);
@@ -545,13 +595,13 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         const outsiderResult = await outsider.finish();
         const incomplete = await representativeStage(family, sessions.authorized);
         const firstApproved = await incomplete.observation.approve(
-          input(first, "First representative session"),
+          requiredObservation(first, reason.fixture("representative-review-events", "First representative session")),
           incomplete.review.revision
         );
         const incompleteResult = await incomplete.finish();
         const together = await representativeStage(family, sessions.authorized);
         const staleRejected = !(await together.observation.approve(
-          input(first, "First representative session"),
+          requiredObservation(first, reason.fixture("representative-review-events", "First representative session")),
           "different-revision"
         ));
         const acceptedApprovals = await Promise.all(
@@ -682,7 +732,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   },
 
   defineAuthorizationCase(["AS-27a"], "ineligible-consent-time-declaration-refused", async (family) => {
-    const registry = input(family.declarations, "Operator declaration admission control");
+    const registry = requiredObservation(
+      family.declarations,
+      reason.control("declarations", "Operator declaration admission control")
+    );
     const withBooks = (revision: string, changes: Record<string, unknown> = {}) => ({
       ...declaration,
       declaration_version: revision,
@@ -720,7 +773,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   }),
 
   defineAuthorizationCase(["AS-27c"], "public-validation-error-only-for-public-invalidity", async (family) => {
-    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
+    const setEligibility = requiredObservation(
+      family.controls?.setEligibility,
+      reason.control("controls.setEligibility", "Isolated owner eligibility control")
+    );
     const client = await oauth(family);
     const timed = (time_range: unknown) => [
       selection({ streams: [{ name: FIXTURE.dateTime, fields: [FIXTURE.instantField], time_range }] }),
@@ -772,10 +828,22 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     ["AS-48a", "AS-48b", "AS-48c", "AS-48d", "5.R942-1", "5.R942-2", "5.R942-3a", "5.R942-3b", "5.R944-1", "5.R944-2"],
     "retrieval-policy-audit",
     async (family) => {
-      const registry = input(family.declarations, "Declaration retrieval and address-policy audit");
-      const allowed = input(await registry.fetch("accepted-pointer"), "Accepted HTTPS declaration capture");
-      const outside = input(await registry.fetch("redirect-outside-policy"), "Out-of-policy redirect capture");
-      const remote = input(await registry.fetch("remote-schema-reference"), "Remote schema refusal capture");
+      const registry = requiredObservation(
+        family.declarations,
+        reason.control("declarations", "Declaration retrieval and address-policy audit")
+      );
+      const allowed = requiredObservation(
+        await registry.fetch("accepted-pointer"),
+        reason.fixture("declaration-retrieval-traces", "Accepted HTTPS declaration capture")
+      );
+      const outside = requiredObservation(
+        await registry.fetch("redirect-outside-policy"),
+        reason.fixture("declaration-retrieval-traces", "Out-of-policy redirect capture")
+      );
+      const remote = requiredObservation(
+        await registry.fetch("remote-schema-reference"),
+        reason.fixture("declaration-retrieval-traces", "Remote schema refusal capture")
+      );
       const traces = [allowed, outside, remote];
       const shape = `${auditShape("accepted pointer", allowed)}; ${auditShape("redirect outside policy", outside)}; ${auditShape("remote schema", remote)}`;
       const aggregate = observed(
@@ -856,10 +924,16 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   defineAuthorizationCase(["AS-49"], "inert-declaration-review-text", async (family) => {
     const client = await oauth(family);
     const inert = "Fiction & <history>";
-    const setLabel = input(family.controls?.setDeclarationLabel, "Synthetic declaration display control");
+    const setLabel = requiredObservation(
+      family.controls?.setDeclarationLabel,
+      reason.control("controls.setDeclarationLabel", "Synthetic declaration display control")
+    );
     await setLabel(inert);
     const review = await reviewFrom(family, await client.direct([selection()]));
-    const html = input(review.renderedHtml, "Captured declaration label sink");
+    const html = requiredObservation(
+      review.renderedHtml,
+      reason.fixture("rendered-owner-review", "Captured declaration label sink")
+    );
     return observed(
       "HTML declaration display sink",
       review.shown?.declarationLabel?.text === inert &&
@@ -873,7 +947,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   // Core 6.R1023-1: the valid unregistered identity is accepted, which is the one observation this case makes of it.
   {
     ...defineAuthorizationCase(["AS-50a", "AS-50b", "6.R1023-1"], "hosted-identity-and-policy", async (family) => {
-      const identities = input(family.hostedClients, "Synthetic valid, malformed and policy-denied hosted client IDs");
+      const identities = requiredObservation(
+        family.hostedClients,
+        reason.control("hostedClients", "Synthetic valid, malformed and policy-denied hosted client IDs")
+      );
       const valid = await oauth(family, identities.valid);
       const mismatch = await oauth(family, identities.invalid);
       const denied = await oauth(family, identities.policyDenied);
@@ -891,7 +968,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       const policy = await denied.direct([selection()]);
       const evidenceSource = "Client ID metadata document, PAR and direct policy decisions";
       // Core distinguishes the reason, not a fixed HTTP status or one rendering.
-      const reason = async (response: Response, identity: typeof identities.valid) => {
+      const denialReason = async (response: Response, identity: typeof identities.valid) => {
         if (response.status < 200 || response.status === 408 || response.status === 429 || response.status >= 500) {
           return;
         }
@@ -907,15 +984,14 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         }
         return reply?.get("error") ?? text(body.error);
       };
-      const invalidReason = await reason(invalid, identities.invalid);
-      const policyReason = await reason(policy, identities.policyDenied);
+      const invalidReason = await denialReason(invalid, identities.invalid);
+      const policyReason = await denialReason(policy, identities.policyDenied);
       const policyDenial = (code: string | undefined) => code === "access_denied" || code === "unauthorized_client";
       // Acceptance of the valid identity decides AS-50a and 6.R1023-1 alone (judged by its final answer). AS-50b asks only
       // whether identity-form refusal stays apart from policy denial.
       let distinguished: AssertionOutcome = {
-        outcome: "not-verified",
-        missingInput: "Terminal decisions that distinguish hosted identity refusal from local policy denial.",
-        cause: "target",
+        outcome: "inconclusive" as const,
+        reason: reason.rerun("Terminal decisions that distinguish hosted identity refusal from local policy denial."),
       };
       if (invalidReason === "invalid_client" && policyDenial(policyReason)) {
         distinguished = observed(
@@ -944,7 +1020,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   },
 
   defineAuthorizationCase(["5.R936-2"], "provider-native-resource-binding", async (family) => {
-    const registry = input(family.declarations, "Provider-native declaration admission");
+    const registry = requiredObservation(
+      family.declarations,
+      reason.control("declarations", "Provider-native declaration admission")
+    );
     const provider = {
       ...declaration,
       source: { id: "https://provider.conformance.invalid/data", kind: "provider_native" },
@@ -959,7 +1038,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   }),
 
   defineAuthorizationCase(["5.10-4", "5.10-4-mn"], "declaration-equivocation", async (family) => {
-    const registry = input(family.declarations, "Accepted declaration revision readback");
+    const registry = requiredObservation(
+      family.declarations,
+      reason.control("declarations", "Accepted declaration revision readback")
+    );
     const equivocated = { ...declaration, display: { name: "Changed at the same key" } };
     // 'r1' sorts before the retained 'r9', so admitting it tests whether declaration_version is read as an order.
     const opaque = { ...equivocated, declaration_version: "r1" };
@@ -990,11 +1072,14 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   }),
 
   defineAuthorizationCase(["7.4-4"], "chosen-identifier-binding", async (family) => {
-    const choose = input(family.controls?.setIdentifierElection, "Owner identifier election control");
+    const choose = requiredObservation(
+      family.controls?.setIdentifierElection,
+      reason.control("controls.setIdentifierElection", "Owner identifier election control")
+    );
     const arranged = await choose(family.client.id, "chosen");
-    const expectedIdentifier = input(
+    const expectedIdentifier = requiredObservation(
       await family.controls?.identifierForElection?.(family.client.id),
-      "Independent witness for the identifier selected by the owner"
+      reason.control("controls.identifierForElection", "Independent witness for the identifier selected by the owner")
     );
     const approved = await issue(family, selection());
     const id = text(record(approved.grant.subject).id);
@@ -1014,8 +1099,14 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   }),
 
   defineAuthorizationCase(["7.4-5"], "stable-identifier-election", async (family) => {
-    const choose = input(family.controls?.setIdentifierElection, "Owner identifier election control");
-    const other = input(family.otherClient, "A second client for the opposite identifier election");
+    const choose = requiredObservation(
+      family.controls?.setIdentifierElection,
+      reason.control("controls.setIdentifierElection", "Owner identifier election control")
+    );
+    const other = requiredObservation(
+      family.otherClient,
+      reason.control("otherClient", "A second client for the opposite identifier election")
+    );
     const clients = [
       [family.client, "pairwise", "chosen"],
       [other, "chosen", "pairwise"],

@@ -8,13 +8,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import {
   SELECTION_FIXTURE as FIXTURE,
   DECLARATION_SELECTION_FIXTURE as SEEDS,
 } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const CASE_ID = "AS-13a/authorization-family-resolved-views-and-frozen-sort";
 const RECORDS = [
@@ -74,7 +74,7 @@ function rewritingGrants(
 async function outcomes(family: AuthorizationFamily): Promise<Record<string, string>> {
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === CASE_ID);
   assert.ok(testCase, CASE_ID);
-  const results = await runFamilyAssertions(testCase, { families: { authorization: family } });
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization: family } });
   return Object.fromEntries(
     RECORDS.map((id) => {
       const own = results.find(({ caseId }) => caseId.endsWith(`@${id}`));

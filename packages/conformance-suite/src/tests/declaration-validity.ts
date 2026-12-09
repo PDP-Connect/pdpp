@@ -39,8 +39,8 @@
 
 import type { DeclarationOutcome, SourceDeclarationSubmission, TargetAdapter } from "../harness/adapter.ts";
 import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { hasDecision } from "./declaration-admission.ts";
@@ -107,13 +107,19 @@ function validDeclaration(streamName: string, fields: readonly string[], version
 async function acceptedControl(
   adapter: TargetAdapter,
   declaration: SourceDeclarationSubmission
-): Promise<{ readonly outcome: DeclarationOutcome } | { readonly reason: string }> {
-  const outcome = await adapter.submitDeclaration?.(declaration);
+): Promise<{ readonly outcome: DeclarationOutcome } | { readonly verdict: CaseVerdict }> {
+  if (!adapter.submitDeclaration) {
+    return { verdict: notRun(reason.control("submitDeclaration", NO_HOOK)) };
+  }
+  const outcome = await adapter.submitDeclaration(declaration);
   if (!outcome) {
-    return { reason: NO_HOOK };
+    return { verdict: inconclusive("The declaration admission control returned no observation.") };
   }
   if (!(hasDecision(outcome) && outcome.accepted)) {
-    return { reason: "The positive control did not produce a corroborated acceptance of a well-formed declaration." };
+    const text = "The positive control did not produce a corroborated acceptance of a well-formed declaration.";
+    return {
+      verdict: hasDecision(outcome) ? notRun(reason.productAnswered("submitDeclaration", text)) : inconclusive(text),
+    };
   }
   return { outcome };
 }
@@ -132,7 +138,12 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
       }
       const [firstField] = seeded.fields;
       if (firstField === undefined) {
-        return suiteError(`Stream '${seeded.name}' declares no fields, so no key reference can be built.`);
+        return notRun(
+          reason.fixture(
+            "seeded-stream-with-fields",
+            `Stream '${seeded.name}' declares no fields, so no key reference can be built.`
+          )
+        );
       }
       const version = `key-ref-${Date.now()}`;
       const base = validDeclaration(seeded.name, seeded.fields, version);
@@ -142,8 +153,8 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
       }
 
       const control = await acceptedControl(adapter, base);
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       // Identical to the control except that cursor_field names a field the
@@ -159,7 +170,7 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
       }
       const evidence = outcomeEvidence(control.outcome, outcome);
       if (!hasDecision(outcome)) {
-        return suiteError(NOT_A_DECISION);
+        return inconclusive(NOT_A_DECISION);
       }
       if (outcome.accepted) {
         return fail(
@@ -189,7 +200,12 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
       }
       const [firstField] = seeded.fields;
       if (firstField === undefined) {
-        return suiteError(`Stream '${seeded.name}' declares no fields, so no consent boundary can be named.`);
+        return notRun(
+          reason.fixture(
+            "seeded-stream-with-fields",
+            `Stream '${seeded.name}' declares no fields, so no consent boundary can be named.`
+          )
+        );
       }
       const version = `consent-time-ref-${Date.now()}`;
       const base = validDeclaration(seeded.name, seeded.fields, version);
@@ -199,8 +215,8 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
       }
 
       const control = await acceptedControl(adapter, base);
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       const outcome = await adapter.submitDeclaration?.({
@@ -213,7 +229,7 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
       }
       const evidence = outcomeEvidence(control.outcome, outcome);
       if (!hasDecision(outcome)) {
-        return suiteError(NOT_A_DECISION);
+        return inconclusive(NOT_A_DECISION);
       }
       if (outcome.accepted) {
         return fail(
@@ -227,11 +243,11 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         streams: [{ ...stream, schema: schemaFor(seeded.fields) }],
       });
       if (!ineligible) {
-        return suiteError("The adapter did not observe a declaration with an ineligible consent_time_field format.");
+        return inconclusive("The adapter did not observe a declaration with an ineligible consent_time_field format.");
       }
       evidence.push(...outcomeEvidence(ineligible));
       if (!hasDecision(ineligible)) {
-        return suiteError(NOT_A_DECISION);
+        return inconclusive(NOT_A_DECISION);
       }
       if (ineligible.accepted) {
         return fail("A consent_time_field must have the date or date-time format in its stream schema.", evidence);
@@ -266,8 +282,8 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
       }
 
       const control = await acceptedControl(adapter, base);
-      if ("reason" in control) {
-        return suiteError(control.reason);
+      if ("verdict" in control) {
+        return control.verdict;
       }
 
       // The schema is otherwise identical and still declares the right dialect;
@@ -301,7 +317,7 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
       }
       const evidence = outcomeEvidence(control.outcome, outcome);
       if (!hasDecision(outcome)) {
-        return suiteError(NOT_A_DECISION);
+        return inconclusive(NOT_A_DECISION);
       }
       if (outcome.accepted) {
         return fail(

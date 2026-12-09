@@ -4,12 +4,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationReview } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import type { DisclosureStatement } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionResult } from "../src/report/result.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const HELD = "AS-45/authorization-family-post-ending-disclosure";
 const PROCESSORS = "AS-56a/authorization-family-independent-recipient-disclosure";
@@ -49,7 +49,7 @@ function observe(prefix: string, edit: EditReview = (review) => review) {
       return response === null || response instanceof Response ? response : edit(response);
     },
   };
-  return runFamilyAssertions(probe, { families: { authorization } });
+  return runLegacyFamilyAssertions(probe, { families: { authorization } });
 }
 
 function needsReview(result: AssertionResult, rawText: string) {

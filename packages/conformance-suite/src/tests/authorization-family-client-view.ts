@@ -4,50 +4,63 @@
 import { describeResourceExchange } from "../harness/families/resources.ts";
 import { isNonDecision, requestCore } from "../harness/http.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
+import { reason } from "../report/verdict.ts";
 import { issue } from "./authorization-family-grants.ts";
-import { defineAuthorizationCase, selection } from "./authorization-family-support.ts";
 import {
-  dataOf,
-  decodedListReply,
-  input,
-  matchesResourceError,
-  Observation,
-  object,
-  rows,
-} from "./resource-family-kit.ts";
+  defineAuthorizationCase,
+  requireDecision,
+  requiredObservation,
+  selection,
+} from "./authorization-family-support.ts";
+import { dataOf, decodedListReply, matchesResourceError, Observation, object, rows } from "./resource-family-kit.ts";
 
 export const CLIENT_VIEW_CASE = defineAuthorizationCase(
   ["AS-13c"],
   "client-read-refuses-current-view",
   async (family) => {
     const missing = "A companion Resource Server that trusts the assessed issuer and serves a published current view";
-    const open = input(family.openClientView, missing);
-    const peer = input(await open().catch(() => undefined), missing);
+    const open = requiredObservation(family.openClientView, reason.control("openClientView", missing));
+    const peer = requiredObservation(
+      await open().catch(() => undefined),
+      reason.fixture("companion-resource-server", missing)
+    );
     try {
       const stream = `/streams/${encodeURIComponent(FIXTURE.stream)}`;
       const owner = await requestCore(peer.queryBase, `${peer.queryBase}${stream}`, { token: peer.ownerToken });
       const meta = object(owner.json);
-      input(
+      requiredObservation(
         owner.status === 200 &&
           meta.name === FIXTURE.stream &&
           rows(meta.views)
             .map(object)
             .some(({ id, fields }) => id === peer.view && rows(fields).length > 0),
-        "An ordinary owner metadata reply identifying the valid, current named view"
+        reason.fixture(
+          "companion-current-view",
+          "An ordinary owner metadata reply identifying the valid, current named view"
+        )
       );
       const issued = await issue(family, selection());
-      const token = input(
+      const token = requiredObservation(
         issued.issued && typeof issued.body.access_token === "string" && issued.body.access_token,
-        "A usable client credential issued by the assessed authorization server"
+        reason.fixture(
+          "issued-grant-observation",
+          "A usable client credential issued by the assessed authorization server"
+        )
       );
       const url = `${peer.queryBase}${stream}/records`;
       const baseline = await requestCore(peer.queryBase, url, { token });
-      input(
+      requiredObservation(
         decodedListReply(baseline) && dataOf(baseline).length > 0,
-        "A successful ordinary resource read using the assessed issuer's exact client token"
+        reason.fixture(
+          "companion-current-view",
+          "A successful ordinary resource read using the assessed issuer's exact client token"
+        )
       );
       const reply = await requestCore(peer.queryBase, url, { token, query: { view: peer.view } });
-      input(!isNonDecision(reply.status), "The companion resource server's observed decision on the query-time view");
+      requireDecision(
+        !isNonDecision(reply.status),
+        "The companion resource server's observed decision on the query-time view"
+      );
       const seen = new Observation("Companion resource read under an ordinary OAuth client grant", true);
       for (const exchange of [owner, baseline, reply]) {
         seen.cite(describeResourceExchange(exchange));

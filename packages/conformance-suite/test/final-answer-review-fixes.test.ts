@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily, AuthorizationReview } from "../src/harness/families/authorization.ts";
+import { legacyOutcomeName } from "../src/harness/runner.ts";
 import type { RefusalDecisions, Sent } from "../src/tests/authorization-family-support.ts";
 import {
   acceptanceOutcome,
@@ -124,14 +125,14 @@ test("a direct matched control earns refusal credit only after its review finish
     open(),
     probe()
   );
-  assert.equal(declined.semantic.outcome, "not-verified");
-  assert.equal(declined.binding.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(declined.semantic.outcome), "not-verified");
+  assert.equal(legacyOutcomeName(declined.binding.outcome), "not-verified");
   const stalled = await evaluate(
     family(() => Promise.reject(new Error("No final owner answer was observed."))),
     open(),
     probe()
   );
-  assert.equal(stalled.semantic.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(stalled.semantic.outcome), "not-verified");
 });
 
 test("a pushed receipt alone does not establish the matched valid control", async () => {
@@ -139,7 +140,7 @@ test("a pushed receipt alone does not establish the matched valid control", asyn
   const done = await evaluate(family(), receipt(initialPar(), true, issued()), rejected());
   assert.equal(done.semantic.outcome, "pass");
   const stalled = await evaluate(family(), receipt(initialPar(), true, redirected(OWNER_REVIEW)), rejected());
-  assert.equal(stalled.semantic.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(stalled.semantic.outcome), "not-verified");
 });
 
 test("an observed grant in a mixed response contradicts refusal despite its error field", async () => {
@@ -160,8 +161,8 @@ test("a mixed correlated callback observes issuance, but an unrelated callback d
   assert.equal(positive.semantic.outcome, "fail");
   const unrelated = callback([["error", EXPECTED]], "https://elsewhere.fixture.invalid/callback");
   const unknown = await evaluate(family(), receipt(issued()), receipt(unrelated));
-  assert.equal(unknown.semantic.outcome, "not-verified");
-  assert.equal(unknown.binding.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(unknown.semantic.outcome), "not-verified");
+  assert.equal(legacyOutcomeName(unknown.binding.outcome), "not-verified");
 });
 
 test("direct error delivery faults belong to AS-1, not the independently observed refusal meaning", async () => {
@@ -174,7 +175,7 @@ test("direct error delivery faults belong to AS-1, not the independently observe
   assert.equal(wrongDelivery.binding.outcome, "fail");
   assert.ok(wrongDelivery.binding.outcome === "fail" && wrongDelivery.binding.detail.includes("§4.1.2.1"));
   const noKnownRedirect = await evaluate(family(), valid, receipt(response(), false, undefined, false));
-  assert.equal(noKnownRedirect.binding.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(noKnownRedirect.binding.outcome), "not-verified");
 });
 
 test("a wrong-form pushed error fails its binding record, and a later authorization callback is not a pushed error", async () => {
@@ -215,7 +216,7 @@ test("a duplicate pushed error member is not a proof of its terminal meaning", a
     headers: { "Content-Type": "application/json" },
   });
   const result = await evaluate(family(), valid, receipt(repeated, true));
-  assert.equal(result.semantic.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.semantic.outcome), "not-verified");
   assert.equal(result.binding.outcome, "fail");
 });
 
@@ -233,16 +234,16 @@ test("an authorization callback that changes a registered query value is not the
     ...receipt(callback([["error", EXPECTED]], mismatch)),
     registeredRedirectUri: expected,
   });
-  assert.equal(result.semantic.outcome, "not-verified");
-  assert.equal(result.binding.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.semantic.outcome), "not-verified");
+  assert.equal(legacyOutcomeName(result.binding.outcome), "not-verified");
 });
 
 test("a relative Location with no observed replying origin is not verification of the registered callback", async () => {
   const absolute = new URL(invalid().headers.get("Location") ?? REGISTERED);
   const relative = receipt(redirected(`${absolute.pathname}${absolute.search}`));
   const result = await evaluate(family(), receipt(issued()), relative);
-  assert.equal(result.semantic.outcome, "not-verified");
-  assert.equal(result.binding.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.semantic.outcome), "not-verified");
+  assert.equal(legacyOutcomeName(result.binding.outcome), "not-verified");
 });
 
 test("a direct short answer remains an AS-1 control defect, not proof of correct refusal", async () => {
@@ -250,17 +251,28 @@ test("a direct short answer remains an AS-1 control defect, not proof of correct
     [204, 302].map((status) => evaluate(family(), receipt(new Response(null, { status })), receipt(invalid())))
   );
   for (const result of results) {
-    assert.equal(result.semantic.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.semantic.outcome), "not-verified");
     assert.equal(result.binding.outcome, "fail");
   }
 });
 
 test("empty observation collections never provide acceptance or refusal credit", async () => {
-  assert.equal((await acceptanceOutcome(family(), [], SOURCE, "the request")).outcome.outcome, "not-verified");
-  assert.equal(refusalOutcome({ ...EMPTY, controlsAccepted: [true] }, [], SOURCE).outcome, "not-verified");
-  assert.equal(refusalOutcome({ ...EMPTY, controlsAccepted: [true] }, [0], SOURCE).outcome, "not-verified");
   assert.equal(
-    refusalOutcome({ ...EMPTY, publicAnswers: [[{ kind: "terminal-error", code: EXPECTED }]] }, [0], SOURCE).outcome,
+    legacyOutcomeName((await acceptanceOutcome(family(), [], SOURCE, "the request")).outcome.outcome),
+    "not-verified"
+  );
+  assert.equal(
+    legacyOutcomeName(refusalOutcome({ ...EMPTY, controlsAccepted: [true] }, [], SOURCE).outcome),
+    "not-verified"
+  );
+  assert.equal(
+    legacyOutcomeName(refusalOutcome({ ...EMPTY, controlsAccepted: [true] }, [0], SOURCE).outcome),
+    "not-verified"
+  );
+  assert.equal(
+    legacyOutcomeName(
+      refusalOutcome({ ...EMPTY, publicAnswers: [[{ kind: "terminal-error", code: EXPECTED }]] }, [0], SOURCE).outcome
+    ),
     "not-verified"
   );
 });

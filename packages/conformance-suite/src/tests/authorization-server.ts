@@ -35,7 +35,6 @@ import {
   unverified as notVerified,
   pass,
   shareObservation,
-  suiteError,
 } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
@@ -294,7 +293,7 @@ const observeRevokedIntrospection = shareObservation(async ({ adapter, streams }
     streams: [{ name: stream.name, fields: [...stream.fields] }],
   });
   if (!grant) {
-    return suiteError("The target could not issue a grant for a seeded stream.");
+    return notRun(reason.control("issueGrant", "The target could not issue a grant for a seeded stream."));
   }
 
   // Establish that introspection reports this token active first; otherwise a
@@ -306,19 +305,22 @@ const observeRevokedIntrospection = shareObservation(async ({ adapter, streams }
 
   const before = await arrange("introspection (prerequisite)", () => doIntrospect(grant.accessToken));
   if (!before) {
-    return suiteError(
-      "AS-8 applies to this target regardless of topology, but it publishes no RFC 8414 introspection_endpoint the suite can authenticate to (none, or one that refused the suite's credentials with 401/403) and the adapter names no known co-located equivalent, so this suite has no mechanism to observe revocation reflection here. Missing evidence, not an inapplicable requirement."
+    return notRun(
+      reason.control(
+        "coLocatedIntrospect",
+        "AS-8 applies to this target regardless of topology, but it publishes no RFC 8414 introspection_endpoint the suite can authenticate to (none, or one that refused the suite's credentials with 401/403) and the adapter names no known co-located equivalent, so this suite has no mechanism to observe revocation reflection here. Missing evidence, not an inapplicable requirement."
+      )
     );
   }
   if (before.status !== 200 || (before.json as IntrospectionBody | undefined)?.active !== true) {
-    return suiteError("Introspection did not report the fresh token as active, so revocation cannot be isolated.");
+    return inconclusive("Introspection did not report the fresh token as active, so revocation cannot be isolated.");
   }
 
   await adapter.revokeGrant(grant.grantId);
 
   const after = await doIntrospect(grant.accessToken);
   if (!after) {
-    return suiteError(
+    return inconclusive(
       "The adapter could not observe introspection after revocation; the token state remains unverified."
     );
   }
@@ -358,7 +360,12 @@ const captureTokenResult = shareObservation(async ({ adapter, streams }: CaseCon
   if (!issued || issued.tokenResponseBody === undefined) {
     return {
       kind: "unavailable" as const,
-      verdict: suiteError("Requires the token endpoint's response body for one issued client grant."),
+      verdict: notRun(
+        reason.fixture(
+          "issued-client-token-response",
+          "Requires the token endpoint's response body for one issued client grant."
+        )
+      ),
     };
   }
   const details = (issued.tokenResponseBody as { authorization_details?: unknown } | null)?.authorization_details;
@@ -399,8 +406,11 @@ const captureTokenAndRsGrants = shareObservation(async (context: CaseContext) =>
   if (response?.status !== 200 || !reported || grantSchemaViolations(reported).length > 0) {
     return {
       kind: "unavailable" as const,
-      verdict: notVerified(
-        "A complete grant from authenticated RS introspection to compare with the client's.",
+      verdict: notRun(
+        reason.fixture(
+          "authenticated-introspection-context",
+          "A complete grant from authenticated RS introspection to compare with the client's."
+        ),
         evidence
       ),
     };
@@ -443,12 +453,15 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return suiteError("The target could not issue a grant for a seeded stream.");
+        return notRun(reason.control("issueGrant", "The target could not issue a grant for a seeded stream."));
       }
       const response = await introspectByAnyRoute(adapter, grant.accessToken);
       if (!response) {
-        return suiteError(
-          "AS-9 applies to this target regardless of topology, but it publishes no RFC 8414 introspection_endpoint the suite can authenticate to (none, or one that refused the suite's credentials with 401/403) and the adapter names no known co-located equivalent, so this suite has no mechanism to observe grant-bound token claims here. Missing evidence, not an inapplicable requirement."
+        return notRun(
+          reason.control(
+            "coLocatedIntrospect",
+            "AS-9 applies to this target regardless of topology, but it publishes no RFC 8414 introspection_endpoint the suite can authenticate to (none, or one that refused the suite's credentials with 401/403) and the adapter names no known co-located equivalent, so this suite has no mechanism to observe grant-bound token claims here. Missing evidence, not an inapplicable requirement."
+          )
         );
       }
       if (response.status !== 200) {
@@ -486,12 +499,15 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return suiteError("The target could not issue a grant for a seeded stream.");
+        return notRun(reason.control("issueGrant", "The target could not issue a grant for a seeded stream."));
       }
       const response = await introspectByAnyRoute(adapter, grant.accessToken);
       if (!response) {
-        return suiteError(
-          "AS-3 applies to this target regardless of topology, but it publishes no RFC 8414 introspection_endpoint the suite can authenticate to (none, or one that refused the suite's credentials with 401/403) and the adapter names no known co-located equivalent, so this suite has no mechanism to observe the resolved grant here. Missing evidence, not an inapplicable requirement."
+        return notRun(
+          reason.control(
+            "coLocatedIntrospect",
+            "AS-3 applies to this target regardless of topology, but it publishes no RFC 8414 introspection_endpoint the suite can authenticate to (none, or one that refused the suite's credentials with 401/403) and the adapter names no known co-located equivalent, so this suite has no mechanism to observe the resolved grant here. Missing evidence, not an inapplicable requirement."
+          )
         );
       }
       if (response.status !== 200) {
@@ -532,7 +548,9 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const exchange = await observeRevokedIntrospection(context);
       if (!("body" in exchange)) {
-        return suiteError("No inactive introspection response after revocation.");
+        return exchange.outcome === "fail"
+          ? inconclusive("No inactive introspection response after revocation.")
+          : exchange;
       }
       const disclosed = (["subject_id", "client_id", "grant_id", "authorization_details"] as const).filter(
         (key) => exchange.body[key] !== undefined
@@ -577,11 +595,14 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!staged) {
-        return suiteError("The target could not stage an authorization request.");
+        return notRun(reason.control("stageApproval", "The target could not stage an authorization request."));
       }
       if (!staged.reviewRevision) {
-        return suiteError(
-          "The target publishes no review revision or digest, so there is no binding to test. Section 9 item 15 assumes one exists."
+        return notRun(
+          reason.control(
+            "stageApproval.reviewRevision",
+            "The target publishes no review revision or digest, so there is no binding to test. Section 9 item 15 assumes one exists."
+          )
         );
       }
 
@@ -609,7 +630,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         return fresh?.reviewRevision ? await fresh.approve(fresh.reviewRevision) : null;
       });
       if (!genuine) {
-        return suiteError("No separately staged approval with the server-issued genuine revision worked.");
+        return inconclusive("No separately staged approval with the server-issued genuine revision worked.");
       }
       const refusal = attempted.approvalRefusal;
       if (
@@ -619,7 +640,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
           (refusal.code === "stale_review" || refusal.revisionField === true)
         )
       ) {
-        return suiteError("No decoded revision refusal was observed at the approval endpoint.");
+        return inconclusive("No decoded revision refusal was observed at the approval endpoint.");
       }
       // The refusal's own request and status. An adapter that decides in its own process sent no request.
       return pass(
@@ -661,22 +682,25 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!staged) {
-        return suiteError("The target could not stage an authorization request.");
+        return notRun(reason.control("stageApproval", "The target could not stage an authorization request."));
       }
       if (!staged.replayLastCode) {
-        return suiteError(
-          "The adapter has no replayLastCode hook, so a genuine second token-endpoint redemption of the same code cannot be observed."
+        return notRun(
+          reason.control(
+            "stageApproval.replayLastCode",
+            "The adapter has no replayLastCode hook, so a genuine second token-endpoint redemption of the same code cannot be observed."
+          )
         );
       }
 
       const first = await arrange("staged.approve", () => staged.approve(staged.reviewRevision));
       if (!first) {
-        return suiteError("The first approval did not succeed, so code redemption cannot be isolated.");
+        return inconclusive("The first approval did not succeed, so code redemption cannot be isolated.");
       }
 
       const replayed = await staged.replayLastCode();
       if (!replayed) {
-        return suiteError(
+        return inconclusive(
           "The replay attempt did not reach the token endpoint intelligibly (transport failure), so it cannot be distinguished from a correct refusal."
         );
       }
@@ -709,19 +733,22 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return suiteError("The target could not issue a grant for a seeded stream.");
+        return notRun(reason.control("issueGrant", "The target could not issue a grant for a seeded stream."));
       }
       const endpoint = adapter.authorizationServerUrl
         ? await discoverIntrospectionEndpoint(adapter.authorizationServerUrl)
         : null;
       if (!endpoint) {
-        return suiteError(
-          "The target declares a separated deployment but publishes no introspection_endpoint in its RFC 8414 authorization server metadata."
+        return notRun(
+          reason.input(
+            "http-target",
+            "The target declares a separated deployment but publishes no introspection_endpoint in its RFC 8414 authorization server metadata."
+          )
         );
       }
       const authenticated = await introspect(endpoint, grant.accessToken, adapter.introspectionCredentials);
       if (!(authenticated.status === 200 && (authenticated.json as IntrospectionBody | undefined)?.active === true)) {
-        return suiteError(
+        return inconclusive(
           "The same introspection endpoint did not return a decoded active grant to its authenticated control."
         );
       }
@@ -765,10 +792,15 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         const control = authenticated.json as IntrospectionBody;
         const incomplete = incompleteClientContext(control, grant.grantId, true);
         return control.pdpp_token_kind !== "client" || incomplete
-          ? suiteError("The authenticated control did not return complete client-grant enforcement context.")
+          ? notRun(
+              reason.fixture(
+                "authenticated-introspection-context",
+                "The authenticated control did not return complete client-grant enforcement context."
+              )
+            )
           : pass(evidenceOf(response));
       }
-      return suiteError("No decoded introspection authentication result attributable to this endpoint was observed.");
+      return inconclusive("No decoded introspection authentication result attributable to this endpoint was observed.");
     },
   },
 
@@ -781,7 +813,19 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       const [stream] = streams;
       const submitSelection = adapter.submitSelection?.bind(adapter);
       if (!(stream && submitSelection)) {
-        return suiteError("A seeded stream and submitSelection are needed to observe the reserved permission refusal.");
+        return stream
+          ? notRun(
+              reason.control(
+                "submitSelection",
+                "A seeded stream and submitSelection are needed to observe the reserved permission refusal."
+              )
+            )
+          : notRun(
+              reason.fixture(
+                "seeded-streams",
+                "A seeded stream and submitSelection are needed to observe the reserved permission refusal."
+              )
+            );
       }
 
       const ordinary = {
@@ -795,7 +839,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         processingPermissions: [AI_TRAINING_PERMISSION],
       });
       if (!denied) {
-        return suiteError("The adapter did not observe a response to the training-permission detail.");
+        return inconclusive("The adapter did not observe a response to the training-permission detail.");
       }
       // A decoded acceptance of the reserved permission is a violation whether or not the control reached review.
       if (reachedReview(denied)) {
@@ -805,7 +849,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(control && reachedReview(control))) {
-        return suiteError(
+        return inconclusive(
           "The ordinary selection did not reach review (no decoded pushed-request success), so a training-permission refusal would be inconclusive."
         );
       }
@@ -842,11 +886,13 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const observed = await observeProcessingAdvertisement(adapter.authorizationServerUrl);
       if (!observed) {
-        return suiteError("The authorization server's metadata document is unobserved.");
+        return notRun(
+          reason.control("authorizationServerUrl", "The authorization server's metadata document is unobserved.")
+        );
       }
       const { permissions, evidence } = observed;
       if (permissions !== undefined && !Array.isArray(permissions)) {
-        return suiteError(
+        return inconclusive(
           "The malformed permission advertisement cannot establish absence of the reserved permission."
         );
       }
@@ -875,21 +921,23 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const observed = await observeProcessingAdvertisement(adapter.authorizationServerUrl);
       if (!observed) {
-        return suiteError("The authorization server's metadata document is unobserved.");
+        return notRun(
+          reason.control("authorizationServerUrl", "The authorization server's metadata document is unobserved.")
+        );
       }
       const { permissions, evidence } = observed;
       if (permissions === undefined) {
         return pass([evidence]);
       }
       if (!Array.isArray(permissions)) {
-        return suiteError("The permission advertisement is malformed.");
+        return inconclusive("The permission advertisement is malformed.");
       }
       const uris = permissions.filter((value): value is string => typeof value === "string" && URL.canParse(value));
       if (uris.some((uri) => !isRegisteredProcessingPermission(uri))) {
         return fail("Metadata advertised an unregistered processing permission.", [evidence]);
       }
       if (uris.length !== permissions.length) {
-        return suiteError("The permission advertisement contains malformed identifiers.");
+        return inconclusive("The permission advertisement contains malformed identifiers.");
       }
       return pass([evidence]);
     },
@@ -936,11 +984,14 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
-        return suiteError("The target issued no grant, so there is no artifact to validate.");
+        return notRun(reason.control("issueGrant", "The target issued no grant, so there is no artifact to validate."));
       }
       if (grant.rawGrant === undefined) {
-        return suiteError(
-          "The target's approval response carried no grant artifact, so Section 7's full field tables are unobserved. The suite will not synthesize a grant body from its own request to stand in for one."
+        return notRun(
+          reason.control(
+            "issueGrant.rawGrant",
+            "The target's approval response carried no grant artifact, so Section 7's full field tables are unobserved. The suite will not synthesize a grant body from its own request to stand in for one."
+          )
         );
       }
       const violations = grantSchemaViolations(grant.rawGrant);
@@ -982,12 +1033,17 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const grant = await issueTokenGrant(adapter, { streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
-        return suiteError("The target issued no grant, so there is no token response to inspect.");
+        return notRun(
+          reason.control("issueGrant", "The target issued no grant, so there is no token response to inspect.")
+        );
       }
       const headers = grant.tokenResponseHeaders;
       if (!headers) {
-        return suiteError(
-          "The adapter does not surface the token endpoint's response headers (IssuedGrant.tokenResponseHeaders), so this deployment's token response is unobserved. An absent header map is not an absent header, and the suite will not read one as the other."
+        return notRun(
+          reason.control(
+            "issueGrant.tokenResponseHeaders",
+            "The adapter does not surface the token endpoint's response headers (IssuedGrant.tokenResponseHeaders), so this deployment's token response is unobserved. An absent header map is not an absent header, and the suite will not read one as the other."
+          )
         );
       }
 
@@ -1098,7 +1154,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         return result.verdict;
       }
       if (result.client.grant_id !== result.resource.grant_id) {
-        return notVerified("An authenticated RS result bound to the client's grant.", result.evidence);
+        return inconclusive("An authenticated RS result bound to the client's grant.", result.evidence);
       }
       return isDeepStrictEqual(requiredFieldsByStream(result.client), requiredFieldsByStream(result.resource))
         ? pass(result.evidence)
@@ -1132,13 +1188,16 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter }) {
       const asUrl = adapter.authorizationServerUrl;
       if (!asUrl) {
-        return suiteError(
-          "The adapter publishes no authorizationServerUrl, so the RFC 8414 metadata document cannot be located and the registration modes this clause is conditional on are unobserved."
+        return notRun(
+          reason.control(
+            "authorizationServerUrl",
+            "The adapter publishes no authorizationServerUrl, so the RFC 8414 metadata document cannot be located and the registration modes this clause is conditional on are unobserved."
+          )
         );
       }
       const metadata = await fetchAsMetadata(asUrl);
       if (metadata?.status !== 200) {
-        return suiteError(
+        return inconclusive(
           "A decoded RFC 8414 metadata document bound to the assessed issuer is needed to judge public client registration."
         );
       }
@@ -1151,16 +1210,22 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       const modes = body?.pdpp_registration_modes_supported;
       const advertises = Array.isArray(modes) && modes.includes("pre_registered_public");
       if (!advertises) {
-        return suiteError(
-          "This AS does not advertise `pre_registered_public` in `pdpp_registration_modes_supported`, so the obligations on `pdpp_pre_registered_public_clients` do not bind it."
+        return notRun(
+          reason.input(
+            "capability:pre-registered-public",
+            "This AS does not advertise `pre_registered_public` in `pdpp_registration_modes_supported`, so the obligations on `pdpp_pre_registered_public_clients` do not bind it."
+          )
         );
       }
 
       const entries = body?.pdpp_pre_registered_public_clients;
       const evidence = [metadata.evidence];
       if (entries === undefined) {
-        return suiteError(
-          "This deployment omitted the reference deployment's public client advertisement; there are no entries to inspect."
+        return notRun(
+          reason.fixture(
+            "public-client-registration-advertisement",
+            "This deployment omitted the reference deployment's public client advertisement; there are no entries to inspect."
+          )
         );
       }
       if (!Array.isArray(entries)) {

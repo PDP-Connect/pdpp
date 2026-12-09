@@ -8,11 +8,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
-import { makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const RECORDS = ["7-1692-0", "6.5-2", "O7-2"] as const;
 
@@ -24,7 +25,7 @@ const detailMetadata = () => {
 
 /** The outcome of each record the detail-metadata case reports, keyed by record id. */
 async function outcomesOf(family: AuthorizationFamily) {
-  const results = await runFamilyAssertions(detailMetadata(), { families: { authorization: family } });
+  const results = await runLegacyFamilyAssertions(detailMetadata(), { families: { authorization: family } });
   return new Map(results.map((result) => [result.caseId.split("@").at(-1), result]));
 }
 

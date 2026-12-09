@@ -551,8 +551,7 @@ test("legacy: a record decided by several Not verified variants keeps every caus
   } as unknown as SelectionFixture;
   const { byRecord } = await legacyRecords(FIELD_MINIMA, unseen);
   const record = byRecord["6.15-16"] as { cause?: string; detail?: string } | undefined;
-  // The target-side gap call site still reads as an untyped stop (suite-error), so both gaps read as the suite until typed by hand.
-  assert.equal(record?.cause, "suite", JSON.stringify(record));
+  assert.equal(record?.cause, "target", JSON.stringify(record));
   assert.match(record?.detail ?? "", PRIVACY_EQUIVALENCE);
   assert.match(record?.detail ?? "", NO_OBSERVATION);
 });

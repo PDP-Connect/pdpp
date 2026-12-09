@@ -73,9 +73,14 @@ test("AS-8 passes the Core MUST and separately reports the RFC advisory from the
 
 test("the RFC recommendation can pass but cannot convert failed or missing revocation evidence", async () => {
   const scenarios = [
-    [response({ active: false }), ["pass", "pass"]],
-    [response({ active: true }), ["fail", "not-verified"]],
-    [null, ["not-verified", "not-verified"]],
+    [response({ active: false }), ["pass", "pass"], undefined],
+    [response({ active: true }), ["fail", "not-verified"], "No inactive introspection response after revocation."],
+    // The recommendation reports the observation the Core MUST was left without, in that observation's own words.
+    [
+      null,
+      ["not-verified", "not-verified"],
+      "The adapter could not observe introspection after revocation; the token state remains unverified.",
+    ],
   ] as const;
   const runs = await Promise.all(scenarios.map(([after]) => verdicts(after)));
   runs.forEach(({ results }, index) => {
@@ -84,10 +89,7 @@ test("the RFC recommendation can pass but cannot convert failed or missing revoc
       scenarios[index]?.[1]
     );
     if (index > 0) {
-      assert.equal(
-        results.find(({ caseId }) => caseId === advisoryId)?.detail,
-        "No inactive introspection response after revocation."
-      );
+      assert.equal(results.find(({ caseId }) => caseId === advisoryId)?.detail, scenarios[index]?.[2]);
     }
   });
 });

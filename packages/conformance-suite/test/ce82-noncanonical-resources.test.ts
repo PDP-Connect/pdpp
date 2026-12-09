@@ -8,10 +8,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { DECLARATION_SELECTION_FIXTURE as SEEDS, SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 type Detail = Record<string, unknown>;
 
@@ -87,7 +87,7 @@ const withResources = (resources: string[]) => async (response: Response) => {
 async function outcomeOf(recordId: string, family: AuthorizationFamily) {
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith("AS-11a/authorization-family-"));
   assert.ok(testCase);
-  const results = await runFamilyAssertions(testCase, { families: { authorization: family } });
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization: family } });
   const own = results.find(({ caseId }) => caseId.endsWith(`@${recordId}`));
   assert.ok(own, recordId);
   return own;

@@ -40,9 +40,9 @@ import type {
 import { capturedExchanges } from "../harness/http.ts";
 import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { AssertionOutcome, Evidence } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 
 const NO_STAGING_HOOK =
   "The adapter cannot stage an authorization request short of approval, so the final approval artifact is not observable. This needs a harness hook, not a different assertion.";
@@ -85,9 +85,11 @@ export function reviewWordingOutcome(
 ): AssertionOutcome {
   if (wording === "review") {
     return {
-      outcome: "not-verified",
-      cause: "suite",
-      missingInput: `This duty needs review of the captured page: wording about ${topic} was not recognized.`,
+      outcome: "not-run",
+      reason: reason.input(
+        INPUT.review("owner-review-wording"),
+        `This duty needs review of the captured page: wording about ${topic} was not recognized.`
+      ),
     };
   }
   const observation = {
@@ -183,7 +185,7 @@ function checkReferenceClaimBinding(
     response.batch !== false ||
     response.request_uri !== handle
   ) {
-    return suiteError(
+    return inconclusive(
       "The review response does not carry the single approval artifact for this pending request.",
       evidence
     );
@@ -201,20 +203,23 @@ function checkReferenceClaimBinding(
   });
   const digest = createHash("sha256").update(canonical).digest("base64url");
   if (response.approval_review_revision !== `${REFERENCE_APPROVAL_REVIEW_VERSION}:sha256:${digest}`) {
-    return suiteError("The issued review revision does not digest the returned approval artifact.", evidence);
+    return inconclusive("The issued review revision does not digest the returned approval artifact.", evidence);
   }
   if (review.client_claims === null || review.client_claims === undefined) {
-    return suiteError(
+    return inconclusive(
       "The approval artifact carries no client claims, and final presentation is unobserved.",
       evidence
     );
   }
   if (review.client?.client_id !== requestClientId) {
-    return suiteError("The approval artifact attributes commitments to a different client than the request.", evidence);
+    return inconclusive(
+      "The approval artifact attributes commitments to a different client than the request.",
+      evidence
+    );
   }
   return isDeepStrictEqual(review.client_claims, { commitments: [...COMMITMENTS] })
     ? pass(evidence)
-    : suiteError("The approval artifact does not bind the exact submitted client commitments.", evidence);
+    : inconclusive("The approval artifact does not bind the exact submitted client commitments.", evidence);
 }
 
 const LOCALIZED_LABEL: LocalizedConsentInput = {
@@ -255,20 +260,22 @@ function artifactEvidence(
 async function stagedArtifact(
   adapter: TargetAdapter,
   request: Parameters<NonNullable<TargetAdapter["stageApproval"]>>[0]
-): Promise<{ readonly staged: StagedApproval; readonly artifact: unknown } | { readonly reason: string }> {
+): Promise<{ readonly staged: StagedApproval; readonly artifact: unknown } | { readonly verdict: CaseVerdict }> {
   if (!adapter.stageApproval) {
-    return { reason: NO_STAGING_HOOK };
+    return { verdict: notRun(reason.control("stageApproval", NO_STAGING_HOOK)) };
   }
   const staged = await adapter.stageApproval(request);
   if (!staged) {
-    return { reason: "The target refused to stage this authorization request, so there is no artifact to inspect." };
+    return {
+      verdict: inconclusive("No staged authorization response was observed, so there is no artifact to inspect."),
+    };
   }
   if (!staged.approvalArtifact) {
-    return { reason: NO_ARTIFACT_HOOK };
+    return { verdict: notRun(reason.control("stageApproval.approvalArtifact", NO_ARTIFACT_HOOK)) };
   }
   const artifact = await arrange("staged.approvalArtifact", () => staged.approvalArtifact?.() ?? Promise.resolve(null));
   if (artifact === null || artifact === undefined) {
-    return { reason: NO_ARTIFACT_HOOK };
+    return { verdict: notRun(reason.fixture("staged-approval-artifact", NO_ARTIFACT_HOOK)) };
   }
   return { artifact, staged };
 }
@@ -616,7 +623,7 @@ function reviewLifecycleTerms(
           root.request_uri === staged.handle))
     )
   ) {
-    return suiteError(unobserved, evidence);
+    return notRun(reason.control("stageApproval.approvalArtifact", unobserved), evidence);
   }
   const heldRetention = reviewObject(review.retention);
   const heldDuration = heldRetention?.max_duration ?? heldRetention?.maxDuration;
@@ -634,7 +641,7 @@ function reviewLifecycleTerms(
       typeof heldExpiry !== "string" ||
       (time !== undefined && !(typeof field === "string" && typeof since === "string" && typeof until === "string")))
   ) {
-    return suiteError(unobserved, evidence);
+    return notRun(reason.control("stageApproval.approvalArtifact", unobserved), evidence);
   }
   if (heldDuration !== retention.maxDuration || heldExpiry !== retention.onExpiry) {
     return fail(
@@ -702,8 +709,11 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         new Set(unapproved).size < 2 ||
         unapproved.some((value) => !value || Object.values(approved).includes(value))
       ) {
-        return suiteError(
-          "The privacy fixture did not distinguish the approved result from unapproved synthetic inventory."
+        return notRun(
+          reason.fixture(
+            "distinct-authorization-privacy-inventory",
+            "The privacy fixture did not distinguish the approved result from unapproved synthetic inventory."
+          )
         );
       }
       const body = tokenResponse as { authorization_details?: unknown } | null;
@@ -790,8 +800,11 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         return fail("The final review did not render the fixture's selected Spanish label.");
       }
       if (!(review.boundDisplay && review.revisionDisplay && review.approveAndReadRetainedDisplay)) {
-        return suiteError(
-          "The adapter cannot read all three binding surfaces: approval artifact, revision input, and retained consent evidence."
+        return notRun(
+          reason.control(
+            "renderLocalizedConsent",
+            "The adapter cannot read all three binding surfaces: approval artifact, revision input, and retained consent evidence."
+          )
         );
       }
       const retained = await review.approveAndReadRetainedDisplay();
@@ -838,8 +851,8 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         ...(timeConstraint && { timeConstraint }),
       };
       const staged = await stagedArtifact(adapter, request);
-      if ("reason" in staged) {
-        return suiteError(staged.reason);
+      if ("verdict" in staged) {
+        return staged.verdict;
       }
       const evidence = artifactEvidence(adapter.reviewExchange?.(staged.staged.handle), staged.artifact);
 
@@ -923,13 +936,19 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         streams: [{ name: seeded.name, fields: [...seeded.fields] }],
         clientClaims: { commitments: [...COMMITMENTS] },
       });
-      if ("reason" in staged) {
-        return suiteError(staged.reason);
+      if ("verdict" in staged) {
+        return staged.verdict;
       }
       const evidence = artifactEvidence(adapter.reviewExchange?.(staged.staged.handle), staged.artifact);
       const { approvalArtifactFormat, handle, requestClientId, reviewRevision } = staged.staged;
       if (!requestClientId) {
-        return suiteError("The initiating client ID is unavailable independently of the review response.", evidence);
+        return notRun(
+          reason.control(
+            "stageApproval.requestClientId",
+            "The initiating client ID is unavailable independently of the review response."
+          ),
+          evidence
+        );
       }
 
       if (approvalArtifactFormat === "reference-approval-review-v1") {
@@ -937,8 +956,11 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       }
 
       if (approvalArtifactFormat !== "synthetic-approval-review") {
-        return suiteError(
-          "The staged artifact has no independently identified review format for checking claim binding.",
+        return notRun(
+          reason.control(
+            "stageApproval.approvalArtifactFormat",
+            "The staged artifact has no independently identified review format for checking claim binding."
+          ),
           evidence
         );
       }
@@ -948,8 +970,11 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       };
       const bound = response.client_claims;
       if (!(bound && reviewRevision) || response.review_revision !== reviewRevision) {
-        return suiteError(
-          "The staged response does not expose claims together with its issued review revision.",
+        return notRun(
+          reason.control(
+            "stageApproval.approvalArtifact",
+            "The staged response does not expose claims together with its issued review revision."
+          ),
           evidence
         );
       }
@@ -977,13 +1002,19 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         clientClaims: { commitments: [...COMMITMENTS] },
       });
       if (!issued) {
-        return suiteError(
-          "The target issued no grant for a request carrying client claims, so there is nothing to inspect."
+        return notRun(
+          reason.control(
+            "issueGrant",
+            "The target issued no grant for a request carrying client claims, so there is nothing to inspect."
+          )
         );
       }
       if (issued.rawGrant === undefined) {
-        return suiteError(
-          "The target's approval surface returned no grant artifact, so whether client claims reached the resolved grant is unobserved. The suite will not treat an unreadable grant as evidence of their absence."
+        return notRun(
+          reason.control(
+            "issueGrant.rawGrant",
+            "The target's approval surface returned no grant artifact, so whether client claims reached the resolved grant is unobserved. The suite will not treat an unreadable grant as evidence of their absence."
+          )
         );
       }
       const evidence = artifactEvidence(issued.rawGrantExchange, issued.rawGrant);

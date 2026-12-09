@@ -3,10 +3,11 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { stop } from "../src/harness/case-stop.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
-import { MissingFamilyInput } from "../src/harness/runner.ts";
 import type { Sent } from "../src/tests/authorization-family-support.ts";
 import { deferralOutcome, observeDeferral } from "../src/tests/authorization-family-support.ts";
+import { legacyStop } from "./legacy-outcome-kit.ts";
 
 for (const owner of ["suite", "target"] as const) {
   test(`a missing non-callback redirect observation remains ${owner}-owned`, async () => {
@@ -16,7 +17,7 @@ for (const owner of ["suite", "target"] as const) {
       client: { id: "inert-fixture", redirectUri: "https://fixture.invalid/callback" },
       observeReviewEntry: (location) => {
         assert.equal(location, "/sign-in");
-        return Promise.reject(new MissingFamilyInput(missing, { owner }));
+        return Promise.reject(owner === "suite" ? stop.suiteError(missing) : stop.control("review", missing));
       },
     };
     const sent: Sent = {
@@ -33,7 +34,7 @@ for (const owner of ["suite", "target"] as const) {
     }
     assert.equal(deferral.undecided.length, 1);
     assert.equal(deferral.undecided[0]?.cause, owner);
-    const outcome = deferralOutcome([deferral], "fixture", { scope: "owner", source: "inert fixture" });
+    const outcome = legacyStop(deferralOutcome([deferral], "fixture", { scope: "owner", source: "inert fixture" }));
     assert.equal(outcome.outcome, "not-verified");
     if (outcome.outcome !== "not-verified") {
       assert.fail("The record must not acquire a terminal verdict from the redirect");

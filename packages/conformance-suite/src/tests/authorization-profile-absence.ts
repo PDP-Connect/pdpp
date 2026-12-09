@@ -3,6 +3,7 @@
 
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { CapturedAuthorizationExchange } from "./authorization-family-support.ts";
 import { hasRegisteredProcessingPermissions, isRegisteredProcessingPermission } from "./processing-profiles.ts";
@@ -100,7 +101,12 @@ export function processingProfileDuty(
         { source: "Processing-permission registry (Core 1146)", observation: evidence },
         { source: discovery.source, observation: `Observed processing advertisement. ${shape}` }
       );
-  return outcome ?? { outcome: "not-verified", cause: "target", missingInput: profileInput };
+  return (
+    outcome ?? {
+      outcome: "not-run" as const,
+      reason: reason.input(INPUT.capability("processing-permission"), profileInput),
+    }
+  );
 }
 
 export function processingAbsenceOutcomes(
@@ -129,8 +135,11 @@ export function processingAbsenceOutcomes(
       return [
         id,
         notApplicable ?? {
-          outcome: "not-verified",
-          missingInput: `A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. ${profileInput}`,
+          outcome: "not-run" as const,
+          reason: reason.input(
+            INPUT.capability("processing-permission"),
+            `A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. ${profileInput}`
+          ),
         },
       ];
     })

@@ -24,13 +24,7 @@ import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import type { PdppResponse } from "../src/harness/http.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import {
-  legacyOutcomeName,
-  MissingFamilyInput,
-  makeContext,
-  runCase,
-  runFamilyAssertions,
-} from "../src/harness/runner.ts";
+import { legacyOutcomeName, MissingFamilyInput, makeContext, runCase } from "../src/harness/runner.ts";
 import type { SelectionFixture } from "../src/harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
@@ -49,12 +43,13 @@ import { SELECTION_REQUEST_SHAPE_CASES } from "../src/tests/selection-request-sh
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const PATTERN_1 = /accepted invalid request 8 \(of 8\)/u;
 const PATTERN_2 = /retained consent evidence.*\(target\)/u;
 const PATTERN_3 = /rendered final owner review.*\(target\)/u;
 const PATTERN_4 = /time explanation of the final owner review.*\(target\)/u;
-const PATTERN_5 = /phrasing the suite samples.*\(suite\)/u;
+const PATTERN_5 = /phrasing the suite samples.*\(target\)/u;
 const PATTERN_6 = /omits a field the unprojected read carries/u;
 const PATTERN_8 = /A valid control the target accepts: the target refused valid control 7 \(of 8\).*\(target\)/u;
 
@@ -75,7 +70,7 @@ const byRecord = (results: readonly AssertionResult[]) =>
 
 async function authorization(caseId: string, wrap: (family: Family) => Family = (family) => family) {
   const family = wrap(createAuthorizationStandIn(undefined, {}) as unknown as Family);
-  return byRecord(await runFamilyAssertions(authorizationCase(caseId), { families: { authorization: family } }));
+  return byRecord(await runLegacyFamilyAssertions(authorizationCase(caseId), { families: { authorization: family } }));
 }
 
 const outcome = (result: AssertionResult | undefined) => result?.outcome;
@@ -182,7 +177,10 @@ test("AS-12 is Not verified when the valid view is not admitted, and fails when 
   const view = (document: unknown) =>
     JSON.stringify(document).includes('"fields":["outside"]') ? ("outside" as const) : ("valid" as const);
   const refusesAll = await run(() => "rejected", undefined);
-  assert.ok("outcome" in refusesAll && refusesAll.outcome === "not-verified", JSON.stringify(refusesAll));
+  assert.ok(
+    "outcome" in refusesAll && legacyOutcomeName(refusesAll.outcome) === "not-verified",
+    JSON.stringify(refusesAll)
+  );
   const admitsOutside = await run((document) => (view(document) === "outside" ? "accepted" : "rejected"), undefined);
   assert.ok("outcome" in admitsOutside && admitsOutside.outcome === "fail", JSON.stringify(admitsOutside));
 });
@@ -214,8 +212,7 @@ test("a legacy minimum case is Not verified when its valid control does not reac
     adapter: { selectionFixture: () => Promise.resolve(refusedVariants) },
   } as never);
   assert.equal(legacyOutcomeName(verdict.outcome), "not-verified", JSON.stringify(verdict));
-  // The call site still reads as an untyped stop (suite-error), so its cause is the suite until the site is typed by hand.
-  assert.equal("reason" in verdict && legacyUndecided(verdict.reason).cause, "suite");
+  assert.equal("reason" in verdict && legacyUndecided(verdict.reason).cause, "target");
   // A request the target accepted is not a review: the fixture must show the transaction's review (Core 1218).
   const enteredVariants = legacyFixture(() => ({
     outcome: { status: 201, body: JSON.stringify({ request_uri: "urn:fixture" }) },
@@ -235,7 +232,7 @@ test("a legacy minimum case is Not verified when its valid control does not reac
     adapter: { selectionFixture: () => Promise.resolve(reviewedVariants) },
   } as never);
   assert.equal(legacyOutcomeName(unfinished.outcome), "not-verified", JSON.stringify(unfinished));
-  assert.equal("reason" in unfinished && legacyUndecided(unfinished.reason).cause, "suite");
+  assert.equal("reason" in unfinished && legacyUndecided(unfinished.reason).cause, "target");
   // A grant the owner's approval issued for an invalid request is the acceptance that fails.
   const issuingVariants = legacyFixture(() => ({
     outcome: { status: 201, body: JSON.stringify({ request_uri: "urn:fixture" }) },
@@ -326,7 +323,7 @@ test("AS-29e passes when the RS-side subject_id equals the pairwise subject.id (
 async function resourceResults(caseId: string, edit: Parameters<typeof behind>[0]) {
   let results: Record<string, AssertionResult> = {};
   await behind(edit, async (family) => {
-    results = byRecord(await runFamilyAssertions(resourceCase(caseId), { families: { resources: family } }));
+    results = byRecord(await runLegacyFamilyAssertions(resourceCase(caseId), { families: { resources: family } }));
   });
   return results;
 }
@@ -621,7 +618,7 @@ test("HEAD without a size leaves 8.L2380a Not verified, and a wrong size fails i
   // The edit proxy drops Content-Length as a hop header, so the clean control reads the stand-in directly.
   const peer = await startResourceStandIn();
   try {
-    const intact = byRecord(await runFamilyAssertions(resourceCase(blobCase), { families: { resources: peer } }));
+    const intact = byRecord(await runLegacyFamilyAssertions(resourceCase(blobCase), { families: { resources: peer } }));
     assert.equal(outcome(intact["8.L2380a"]), "pass", missing(intact["8.L2380a"]));
   } finally {
     await peer.close();
@@ -646,7 +643,7 @@ test("the atomic refresh supersession pass says it was shown by sequential excha
   assert.ok(refresh);
   const peer = await startClientFixture();
   try {
-    const results = byRecord(await runFamilyAssertions(refresh, { families: { tokens: peer.tokenLifecycle } }));
+    const results = byRecord(await runLegacyFamilyAssertions(refresh, { families: { tokens: peer.tokenLifecycle } }));
     const result = results["S10-token-security-15"];
     assert.equal(outcome(result), "pass", missing(result));
     assert.ok(result?.outcome === "pass" && result.sampleNote !== undefined, "no sample note");
@@ -764,7 +761,7 @@ async function provenanceWith(rewrite: (reply: PdppResponse) => PdppResponse) {
         };
       },
     };
-    const [result] = await runFamilyAssertions(resourceCase(RS17), { families: { resources: family } });
+    const [result] = await runLegacyFamilyAssertions(resourceCase(RS17), { families: { resources: family } });
     return result;
   } finally {
     await peer.close();
@@ -801,7 +798,7 @@ test("a target module that names a missing input without an owner is the target'
     run: () => Promise.reject(error),
   });
   const input = "An owner review of the pending request (review answered 403)";
-  const [family] = await runFamilyAssertions(caseOf(named(input)), { families: { resources: {} } } as never);
+  const [family] = await runLegacyFamilyAssertions(caseOf(named(input)), { families: { resources: {} } } as never);
   assert.equal(family?.outcome, "not-verified", JSON.stringify(family));
   assert.equal(family?.outcome === "not-verified" ? family.cause : undefined, "target", JSON.stringify(family));
   assert.equal(family?.outcome === "not-verified" ? family.missingInput : undefined, input);
@@ -815,12 +812,12 @@ test("a missing input's owner is typed: the suite's own gaps and per-record omis
     requirements: requirementRecords(["RS-1"]),
     run: () => Promise.reject(error),
   });
-  const [suite] = await runFamilyAssertions(
+  const [suite] = await runLegacyFamilyAssertions(
     throwing(new MissingFamilyInput("The case's own observation", { owner: "suite" })),
     { families: { resources: {} } } as never
   );
   assert.equal(suite?.outcome === "not-verified" ? suite.cause : undefined, "suite");
-  const [target] = await runFamilyAssertions(
+  const [target] = await runLegacyFamilyAssertions(
     throwing(new MissingFamilyInput("An adapter member", { owner: "target" })),
     {
       families: { resources: {} },

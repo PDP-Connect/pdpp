@@ -37,7 +37,7 @@ import type { TargetAdapter, UrlHostedClientDocument, UrlHostedClientOutcome } f
 import { capturedExchanges, isNonDecision, outcomeExchange } from "../harness/http.ts";
 import { closeLoopback, listenLoopback } from "../harness/loopback.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 
@@ -122,7 +122,12 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
       }
       const hosted = await identityFixture(adapter);
       if (!hosted) {
-        return suiteError("A trusted HTTPS host that can serve a controlled client identity document.");
+        return notRun(
+          reason.fixture(
+            "trusted-https-client-document",
+            "A trusted HTTPS host that can serve a controlled client identity document."
+          )
+        );
       }
       try {
         const document = validDocument(hosted.url, REDIRECT_URI);
@@ -138,7 +143,13 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         const evidence = outcomeEvidence(outcome);
 
         if (!isHttps(hosted) || outcome.documentFetched !== true) {
-          return suiteError("A valid client identity document fetched over HTTPS from its client_id URL.", evidence);
+          return notRun(
+            reason.fixture(
+              "trusted-https-client-document",
+              "A valid client identity document fetched over HTTPS from its client_id URL."
+            ),
+            evidence
+          );
         }
         if (
           outcome.policyDenied ||
@@ -156,7 +167,7 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         }
         return outcome.errorCode === "unregistered_client"
           ? fail("The server refused the valid HTTPS identity solely because it was unregistered.", evidence)
-          : suiteError("The reason for refusal of the valid HTTPS identity.", evidence);
+          : inconclusive("The reason for refusal of the valid HTTPS identity.", evidence);
       } finally {
         await hosted.close();
       }
@@ -179,7 +190,12 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
       }
       const hosted = await identityFixture(adapter);
       if (!hosted) {
-        return suiteError("A trusted HTTPS host that can serve the valid and mismatched identities.");
+        return notRun(
+          reason.fixture(
+            "trusted-https-client-document",
+            "A trusted HTTPS host that can serve the valid and mismatched identities."
+          )
+        );
       }
       try {
         const document = validDocument(hosted.url, REDIRECT_URI);
@@ -196,7 +212,7 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           return notRun(reason.control("hook", NO_HOOK));
         }
         if (!(control.accepted && control.documentFetched === true) || control.policyDenied) {
-          return suiteError(
+          return inconclusive(
             "Acceptance of the matching client identity after a completed document fetch on the same host."
           );
         }
@@ -242,7 +258,7 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         ) {
           return pass(evidence);
         }
-        return suiteError(
+        return inconclusive(
           "An HTTPS identity validation control and an observed refusal specifically for the mismatched client_id.",
           evidence
         );

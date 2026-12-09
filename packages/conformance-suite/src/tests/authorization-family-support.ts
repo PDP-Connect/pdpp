@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, randomBytes } from "node:crypto";
+import { needed, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, object } from "../harness/client-selection.ts";
 import type {
@@ -10,8 +11,9 @@ import type {
   AuthorizationOwnerChoice,
   AuthorizationReview,
 } from "../harness/families/authorization.ts";
+import { isProductAnswerNonDecision, ProductAnswer } from "../harness/product-answer.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
+import { isUndecided, MissingFamilyInput } from "../harness/runner.ts";
 import type { DeclarationAcceptance } from "../harness/selection-fixture.ts";
 import {
   DECLARATION_ACCEPTANCE_INPUT,
@@ -19,6 +21,8 @@ import {
   privacyEquivalenceGap,
 } from "../harness/selection-fixture.ts";
 import type { AssertionEvidence, AssertionOutcome, NotVerifiedCause } from "../report/result.ts";
+import type { NeedCode, Reason } from "../report/verdict.ts";
+import { INPUT, ownerOf, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import type { PublicAnswerForm, PublicRefusalAnswer, PublicRefusalDecision } from "./public-refusal-answer.ts";
 import {
@@ -217,7 +221,7 @@ export function withExchangeEvidence(
   evidence: readonly CapturedAuthorizationExchange[],
   judgeEntryAvailability = false
 ): AssertionOutcome {
-  if (verdict.outcome !== "pass" && verdict.outcome !== "fail" && verdict.outcome !== "not-verified") {
+  if (verdict.outcome !== "pass" && verdict.outcome !== "fail" && !isUndecided(verdict)) {
     return verdict;
   }
   // An unavailable route decides whether the entry point works. It cannot
@@ -233,16 +237,15 @@ export function withExchangeEvidence(
   // judged on the server's own validation keep their verdicts; the entry record is not shown by it.
   const played = evidence.find(({ playedEntry }) => playedEntry !== undefined)?.playedEntry;
   if (judgeEntryAvailability && verdict.outcome === "pass" && played !== undefined) {
-    return { outcome: "not-verified", missingInput: played };
+    return { outcome: "not-run" as const, reason: reason.input("http-target", played) };
   }
   if (verdict.outcome === "pass" && (evidence.length === 0 || !evidence.every(({ decisive }) => decisive))) {
     return {
-      outcome: "not-verified",
-      missingInput: "Decoded authorization exchange bound to this record",
-      cause: "suite",
+      outcome: "error" as const,
+      reason: reason.suiteError("Decoded authorization exchange bound to this record"),
     };
   }
-  if (verdict.outcome === "not-verified") {
+  if (isUndecided(verdict)) {
     return verdict;
   }
   return {
@@ -256,7 +259,7 @@ export const record = (value: unknown): Detail => object(value) ?? {};
 export async function discovery(family: AuthorizationFamily) {
   const response = await family.request(new Request(family.metadataUrl));
   if (response.status !== 200) {
-    throw new MissingFamilyInput("Authorization Server metadata response", { owner: "target" });
+    throw new ProductAnswer("request", { status: response.status });
   }
   return record(await response.json());
 }
@@ -266,7 +269,7 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
   function endpoint(name: string) {
     const address = metadata[name];
     if (typeof address !== "string") {
-      throw new MissingFamilyInput(`RFC 8414 ${name}`, { owner: "target" });
+      throw stop.input(INPUT.httpTarget, `RFC 8414 ${name}`);
     }
     return new URL(address);
   }
@@ -335,7 +338,12 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
     if (usePar) {
       const response = await push(details, changes);
       const uri = response.status === 201 ? text(record(await response.clone().json()).request_uri) : undefined;
-      return { response, open: () => follow(input(uri, "PAR request URI")), url: undefined, registeredRedirectUri };
+      return {
+        response,
+        open: () => follow(requiredObservation(uri, reason.fixture("correlated-par-observation", "PAR request URI"))),
+        url: undefined,
+        registeredRedirectUri,
+      };
     }
     const response = await direct(details, changes);
     const shaped = pushedShape(response, client);
@@ -406,6 +414,12 @@ function pushedShape(response: Response, client: AuthorizationFamily["client"]):
   return Response.json({ request_uri: "direct-authorization-request", expires_in: 1 }, { status: 201 });
 }
 
+/** Require an observation; false was already an absent witness on this family path. */
+export function requiredObservation<T>(value: T | null | undefined | false, need: Reason<NeedCode>): T {
+  return needed(value === false ? undefined : value, need);
+}
+
+/** Compatibility for the unconverted v1-12 caller; A2 cases use typed diagnostics. */
 export function input<T>(value: T | null | undefined | false, name: string): T {
   if (value === undefined || value === null || value === false) {
     throw new MissingFamilyInput(name, { owner: "target" });
@@ -413,38 +427,31 @@ export function input<T>(value: T | null | undefined | false, name: string): T {
   return value;
 }
 
+export function requireDecision(value: unknown, needText: string): void {
+  if (value === false || value === null || value === undefined) {
+    throw stop.rerun(needText);
+  }
+}
+
 export function text(value: unknown): string | undefined {
   return typeof value === "string" && value.length ? value : undefined;
 }
 
-/**
- * Why a request reached no owner interaction. A refusal is named with its status and OAuth error, so a
- * reader sees that the authorization server declined the request before review, not that a hook is absent.
- */
-async function interactionGap(response: Response): Promise<string> {
-  if (response.status < 400 || response.status >= 500 || response.bodyUsed) {
-    // Name what the authorization step answered, so a refused request is not read as a missing redirect.
-    return `Owner interaction location (the authorization request answered HTTP ${response.status} without one)`;
-  }
-  let body: Record<string, unknown> = {};
-  try {
-    body = record(await response.clone().json());
-  } catch {
-    // An undecodable refusal still names its status below.
-  }
-  const error = text(body.error) ?? text(record(body.error).code);
-  const description = text(body.error_description) ?? text(record(body.error).message);
-  const said = description ? ` and said "${description.slice(0, 240)}"` : "";
-  return `Owner review of this request: the authorization server refused it before owner interaction (HTTP ${response.status}${error ? ` ${error}` : ""})${said}.`;
-}
-
 export async function reviewFrom(family: AuthorizationFamily, response: Response, choice?: AuthorizationOwnerChoice) {
-  const review = input(family.review, "Authenticated owner review control");
+  const review = requiredObservation(family.review, reason.control("review", "Authenticated owner review control"));
   const location = response.headers.get("location");
   if (!location) {
-    throw new MissingFamilyInput(await interactionGap(response), { owner: "target" });
+    if (response.status >= 400 || isProductAnswerNonDecision(response.status)) {
+      throw new ProductAnswer("request", { status: response.status });
+    }
+    throw stop.rerun(
+      `Owner interaction location (the authorization request answered HTTP ${response.status} without one)`
+    );
   }
-  const result = input(await review(location, choice), "Authenticated owner review observation");
+  const result = requiredObservation(
+    await review(location, choice),
+    reason.fixture("authenticated-owner-review", "Authenticated owner review observation")
+  );
   return {
     ...result,
     finish: async (decision: "approve" | "decline", revision: string) =>
@@ -579,12 +586,12 @@ async function finishSent(family: AuthorizationFamily, sent: Sent): Promise<Earl
         };
     }
   } catch (error) {
-    const missing = error instanceof MissingFamilyInput ? error : undefined;
+    const missing = stopOutcomeOf(error);
     return {
       ...unanswered(
         opened.responses,
-        `the owner's review could not be finished: ${missing?.message ?? errorText(error)}`,
-        missing?.owner
+        `the owner's review could not be finished: ${missing?.reason.text ?? errorText(error)}`,
+        missing && (ownerOf(missing.reason.code) === "suite" ? "suite" : "target")
       ),
       reviewed: true,
     };
@@ -1030,9 +1037,10 @@ export async function acceptanceOutcome(
   if (undecided.length > 0) {
     return {
       outcome: {
-        outcome: "not-verified",
-        missingInput: `The target's final answer to ${subject}, with the owner approving it (a correlated authorization code): ${undecided.join("; ")}`,
-        cause: "target",
+        outcome: "inconclusive" as const,
+        reason: reason.rerun(
+          `The target's final answer to ${subject}, with the owner approving it (a correlated authorization code): ${undecided.join("; ")}`
+        ),
       },
       responses,
     };
@@ -1095,17 +1103,20 @@ function refusalControlBarrier(
           `The AS refused valid control ${numbered(refusedControls)} (of ${decisions.controlsAccepted.length}).`
         )
       : {
-          outcome: "not-verified",
-          missingInput: `A valid control the target accepts: the target refused valid control ${numbered(refusedControls)} (of ${decisions.controlsAccepted.length}), so a refusal of the invalid requests cannot be attributed to what makes them invalid`,
-          cause: "target",
+          outcome: "not-run" as const,
+          reason: reason.productAnswered(
+            "request",
+            `A valid control the target accepts: the target refused valid control ${numbered(refusedControls)} (of ${decisions.controlsAccepted.length}), so a refusal of the invalid requests cannot be attributed to what makes them invalid`
+          ),
         };
   }
   const unobservedControls = decisions.controlsUnanswered?.filter(Boolean);
   if (unobservedControls?.length) {
     return {
-      outcome: "not-verified",
-      missingInput: `The target's decision on the valid control, including a correlated terminal authorization code: ${unobservedControls.join("; ")}`,
-      cause: "target",
+      outcome: "inconclusive" as const,
+      reason: reason.rerun(
+        `The target's decision on the valid control, including a correlated terminal authorization code: ${unobservedControls.join("; ")}`
+      ),
     };
   }
   return undefined;
@@ -1122,12 +1133,12 @@ function undecidedProbes(
     return typeof detail === "string" ? [detail] : [];
   });
   return {
-    outcome: "not-verified",
-    missingInput:
+    outcome: "inconclusive" as const,
+    reason: reason.rerun(
       details.length > 0
         ? `The target's decision on invalid request ${numbered(undecided)} (of ${decisions.probesUnanswered.length}), including a terminal refusal or correlated issuance: ${details.join("; ")}`
-        : `A decision from the AS on invalid request ${numbered(undecided)} (of ${decisions.probesUnanswered.length}): it answered with a rate limit, a timeout, a server error or no status, which neither accepts nor refuses the request`,
-    cause: "target",
+        : `A decision from the AS on invalid request ${numbered(undecided)} (of ${decisions.probesUnanswered.length}): it answered with a rate limit, a timeout, a server error or no status, which neither accepts nor refuses the request`
+    ),
   };
 }
 
@@ -1137,9 +1148,11 @@ function missingPendingReview(decisions: RefusalDecisions, indexes: readonly num
   return missing.size === 0
     ? undefined
     : {
-        outcome: "not-verified",
-        missingInput: `A matched valid control observed pending in authenticated owner review on ${[...missing].join(", ")}; an opening receipt, sign-in redirect or issued result is not that observation.`,
-        cause: "target",
+        outcome: "not-run" as const,
+        reason: reason.fixture(
+          "authenticated-owner-review",
+          `A matched valid control observed pending in authenticated owner review on ${[...missing].join(", ")}; an opening receipt, sign-in redirect or issued result is not that observation.`
+        ),
       };
 }
 
@@ -1180,14 +1193,16 @@ export function refusalOutcome(
   // A record whose own duty is to accept the controls has no invalid request to judge, so its Pass is the controls' own.
   if (decisions.controlsAccepted.length === 0 || (indexes.length === 0 && !acceptance)) {
     return {
-      outcome: "not-verified",
-      missingInput: "An observed valid control and at least one selected invalid request.",
-      cause: "target",
+      outcome: "not-run" as const,
+      reason: reason.fixture(
+        "matched-authorization-requests",
+        "An observed valid control and at least one selected invalid request."
+      ),
     };
   }
   const unknownForms = forms.filter(({ kind }) => kind === "unverified").map(({ detail }) => detail);
   if (acceptance && unknownForms.length > 0) {
-    return { outcome: "not-verified", missingInput: unknownForms.join("; "), cause: "target" };
+    return { outcome: "inconclusive" as const, reason: reason.rerun(unknownForms.join("; ")) };
   }
   const controls = refusalControlBarrier(decisions, source, acceptance);
   if (controls) {
@@ -1241,9 +1256,9 @@ export function entryPointsOf(client: Oauth): readonly EntryPoint[] {
     ...(client.directRequests ? [{ name: "authorization request", viaPar: false }] : []),
   ];
   if (entries.length === 0) {
-    throw new MissingFamilyInput(
-      "RFC 8414 metadata that offers a client a way to start an authorization request: it requires pushed authorization requests and advertises no pushed_authorization_request_endpoint",
-      { owner: "target" }
+    throw stop.input(
+      INPUT.httpTarget,
+      "RFC 8414 metadata that offers a client a way to start an authorization request: it requires pushed authorization requests and advertises no pushed_authorization_request_endpoint"
     );
   }
   return entries;
@@ -1271,12 +1286,7 @@ export async function sendOn(client: Oauth, entry: EntryPoint, details: readonly
     staged = await client.stage(details, { state }, entry.viaPar);
   } catch (error) {
     // A request that got no answer says nothing about the declaration; it is the target's to answer, never a verdict.
-    throw error instanceof MissingFamilyInput
-      ? error
-      : new MissingFamilyInput(`An answer from the ${entry.name}: the request failed (${errorText(error)})`, {
-          owner: "target",
-          cause: error,
-        });
+    throw stopOutcomeOf(error) ? error : new ProductAnswer("request", { cause: error });
   }
   let opened: Promise<Response> | undefined;
   return {
@@ -1389,11 +1399,11 @@ async function followToOwner(
       return { hop: "review", responses, review: next, said: "authenticated owner review" };
     }
   } catch (error) {
-    const missing = error instanceof MissingFamilyInput ? error : undefined;
+    const missing = stopOutcomeOf(error);
     return unanswered(
       responses,
-      `${unfollowed}: ${missing?.message ?? "the review adapter could not follow it"}`,
-      missing?.owner
+      `${unfollowed}: ${missing?.reason.text ?? "the review adapter could not follow it"}`,
+      missing && (ownerOf(missing.reason.code) === "suite" ? "suite" : "target")
     );
   }
   return unanswered(responses, unfollowed);
@@ -1566,7 +1576,10 @@ async function judgeApproved(
 ): Promise<PairResult> {
   const { name } = probe.entry;
   try {
-    const reviewed = input(mine.review, "Authenticated owner review of this authorization request");
+    const reviewed = requiredObservation(
+      mine.review,
+      reason.fixture("authenticated-owner-review", "Authenticated owner review of this authorization request")
+    );
     const finished = observeExchange(
       await reviewed.finish("approve", reviewed.revision),
       "owner decision",
@@ -1591,10 +1604,11 @@ async function judgeApproved(
         })
       : pair(probe, responses, { kind: "deferred" });
   } catch (error) {
-    if (error instanceof MissingFamilyInput) {
+    const missing = stopOutcomeOf(error);
+    if (missing) {
       return pair(probe, mine.responses, {
         kind: "undecided",
-        missingInput: `Owner review of ${label} on the ${name}: ${error.message}`,
+        missingInput: `Owner review of ${label} on the ${name}: ${missing.reason.text}`,
       });
     }
     throw error;
@@ -1714,6 +1728,14 @@ export function withAcceptanceScope(outcome: AssertionOutcome, acceptance: Decla
  * observed violation, otherwise Not verified with the fixed reason. Never a Pass. A pair the target left undecided makes the
  * gap the target's to close; the rest is the suite's.
  */
+/** Where an outcome sits in `VERDICT_SEVERITY`: an undecided legacy outcome reads as a missing need, and N/A as a pass. */
+function severityKey(part: AssertionOutcome): keyof typeof VERDICT_SEVERITY {
+  if (part.outcome === "not-verified") {
+    return "not-run";
+  }
+  return part.outcome === "not-applicable" ? "pass" : part.outcome;
+}
+
 export function deferralOutcome(
   deferrals: readonly Deferral[],
   source: string,
@@ -1733,13 +1755,24 @@ export function deferralOutcome(
     ...new Map(unverified.flatMap((deferral) => deferral.undecided).map((each) => [each.missingInput, each])).values(),
   ];
   const gap = privacyEquivalenceGap(entries);
-  return {
-    outcome: "not-verified",
-    missingInput:
-      undecided.length > 0 ? `${gap} Undecided: ${undecided.map(({ missingInput }) => missingInput).join("; ")}.` : gap,
-    // The gap is the target's to close when any pair it left undecided is; otherwise only the suite can.
-    cause: undecided.some(({ cause }) => cause === "target") ? "target" : "suite",
-  };
+  return undecided.some(({ cause }) => cause === "target")
+    ? {
+        outcome: "not-run" as const,
+        reason: reason.fixture(
+          "owner-eligibility-states",
+          undecided.length > 0
+            ? `${gap} Undecided: ${undecided.map(({ missingInput }) => missingInput).join("; ")}.`
+            : gap
+        ),
+      }
+    : {
+        outcome: "error" as const,
+        reason: reason.suiteError(
+          undecided.length > 0
+            ? `${gap} Undecided: ${undecided.map(({ missingInput }) => missingInput).join("; ")}.`
+            : gap
+        ),
+      };
 }
 
 /** One verdict from the parts that decide a record: any Fail stands, then any Not verified, else the parts' passes together. */
@@ -1748,14 +1781,20 @@ export function combineOutcomes(parts: readonly AssertionOutcome[]): AssertionOu
   if (failed) {
     return failed;
   }
-  const unverified = parts.find((part) => part.outcome === "not-verified");
+  const severity = (part: AssertionOutcome) => VERDICT_SEVERITY[severityKey(part)];
+  const unverified = parts
+    .filter(isUndecided)
+    .reduce<AssertionOutcome | undefined>(
+      (lead, part) => (lead === undefined || severity(part) > severity(lead) ? part : lead),
+      undefined
+    );
   if (unverified) {
     return unverified;
   }
   const [first, ...rest] = parts.flatMap((part) => (part.outcome === "pass" ? part.evidence : []));
   return first
     ? { outcome: "pass", evidence: [first, ...rest] }
-    : { outcome: "not-verified", missingInput: "A decided part of this record", cause: "suite" };
+    : { outcome: "error" as const, reason: reason.suiteError("A decided part of this record") };
 }
 
 /**
@@ -1789,11 +1828,11 @@ export function judgeRefusals(
   }
   if (declared.length > 0) {
     if (acceptance === undefined) {
-      parts.push({ outcome: "not-verified", missingInput: ACCEPTANCE_INPUT, cause: "target" });
+      parts.push({ outcome: "not-run" as const, reason: reason.input("declaration-acceptance", ACCEPTANCE_INPUT) });
     } else if (acceptance.scope === "public") {
       parts.push(withAcceptanceScope(refusalOutcome(decisions, declared, source, acceptanceDuty), acceptance));
     } else if (publicOnly) {
-      parts.push({ outcome: "not-verified", missingInput: NO_PUBLIC_PROBE, cause: "suite" });
+      parts.push({ outcome: "error" as const, reason: reason.suiteError(NO_PUBLIC_PROBE) });
     } else {
       parts.push(
         deferralOutcome(
@@ -1906,7 +1945,7 @@ export function shapeCase(
     const entries = await Promise.all(
       Object.entries(bindings).map(async ([id, binding]): Promise<[string, AssertionOutcome]> => {
         if (typeof binding === "string") {
-          return [id, { outcome: "not-verified", missingInput: binding, cause: "suite" }];
+          return [id, { outcome: "error" as const, reason: reason.suiteError(binding) }];
         }
         return [
           id,

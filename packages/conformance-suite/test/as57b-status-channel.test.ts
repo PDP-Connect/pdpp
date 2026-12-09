@@ -3,9 +3,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const MISSING_INVENTORY = /inventory of client-visible transaction-status channels/u;
 const MISSING_STATUS = /"status timeline" \(target\)/u;
@@ -72,7 +72,7 @@ async function assess(
   if (!channelInventory) {
     Reflect.deleteProperty(authorization, "privacyStatusChannels");
   }
-  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
   const differential = results.find(({ caseId }) => caseId.endsWith("@AS-57a"));
   const status = results.find(({ caseId }) => caseId.endsWith("@AS-57b"));
   assert.ok(differential);
