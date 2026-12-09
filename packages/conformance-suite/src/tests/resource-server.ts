@@ -2386,9 +2386,10 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (isNonDecision(response.status)) {
         return unverified(`HTTP ${response.status} did not decide this resource-server check.`, evidence);
       }
-      return response.status === 400
-        ? pass(evidence)
-        : fail(`Expected 400 for an unknown query parameter, got ${response.status}.`, evidence);
+      if (response.status !== 400) {
+        return fail(`Expected 400 for an unknown query parameter, got ${response.status}.`, evidence);
+      }
+      return pass(evidence);
     },
   },
 
