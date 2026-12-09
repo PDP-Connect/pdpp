@@ -9,6 +9,7 @@ import type { TargetAdapter } from "./harness/adapter.ts";
 import type { FamilyAdapters } from "./harness/family.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
 import { assertionId, makeContext, notRun, runCases, runFamilyAssertions } from "./harness/runner.ts";
+import { isMultiInstanceCondition, withMultiInstanceDeclaration } from "./report/multi-instance-applicability.ts";
 import { assessPlan, buildAssessmentPlan, legacyAssertionResults, legacyLinkedRecords } from "./report/plan.ts";
 import type { AssertionResult, AssessmentReport, CaseResult, ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, buildReport, validateTargetRoles, withAssessedRecords } from "./report/result.ts";
@@ -17,11 +18,13 @@ import { readTargetReviewIdentity } from "./report/review-evidence.ts";
 import { shareableAssessmentSubject } from "./report/shareable.ts";
 import { byCode } from "./report/subject.ts";
 import { INPUT, reason } from "./report/verdict.ts";
+import type { TargetDeclarations } from "./requirements/declared-outcomes.ts";
 import { DEFAULT_SPEC_VERSION } from "./requirements/matrix.ts";
 import { CORE_RECORDS } from "./requirements/records/index.ts";
 import { readSuiteRevision } from "./suite-revision.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "./tests/authorization-review-privacy.ts";
 import { AUTHORIZATION_SERVER_CASES } from "./tests/authorization-server.ts";
+import type { CapabilityObservations } from "./tests/capability-consistency.ts";
 import { capabilityConsistencyReport } from "./tests/capability-consistency.ts";
 import { CLIENT_CASES } from "./tests/client.ts";
 import { CLIENT_CLAIMS_ENFORCEMENT_CASES } from "./tests/client-claims-enforcement.ts";
@@ -302,20 +305,24 @@ export async function assessFamiliesObserved(
   options: {
     readonly legacyResults?: readonly CaseResult[];
     readonly capabilityAnswers?: GuidedCapabilityAnswers | undefined;
+    readonly capabilityResourceRead?: CapabilityObservations["resourceRead"];
     readonly rerun?: { readonly caseIds: ReadonlySet<string>; readonly previous: readonly FamilyCaseResults[] };
   } = {}
 ): Promise<{ readonly assessment: AssessmentReport; readonly family: readonly FamilyCaseResults[] }> {
   // A supplied declaration puts the source-declaration records in scope, assessed against it.
   const artifacts = adapter.families?.sourceArtifacts ? (["source-declaration"] as const) : [];
-  const plan = buildAssessmentPlan({
-    roles: [...roles, ...artifacts],
-    artifacts,
-    declarations: adapter.declarations,
-  });
+  const makePlan = (declarations: TargetDeclarations | undefined) =>
+    buildAssessmentPlan({
+      roles: [...roles, ...artifacts],
+      artifacts,
+      declarations,
+    });
+  const plan = makePlan(adapter.declarations);
   const deselected = new Map(
     plan.cases.flatMap(({ caseId, requirement }) => {
       const item = options.capabilityAnswers && guidedDeselection(requirement, options.capabilityAnswers);
-      return item ? [[caseId, item] as const] : [];
+      // A multi-instance No is a declaration fallback, not authority to hide an applicable case outcome.
+      return item && item !== "multi-instance" ? [[caseId, item] as const] : [];
     })
   );
   const planned = new Set(plan.cases.filter(({ caseId }) => !deselected.has(caseId)).map(({ caseId }) => caseId));
@@ -349,6 +356,21 @@ export async function assessFamiliesObserved(
     ...(adapter.limits ?? []),
     ...Object.values(adapter.families ?? {}).flatMap((member) => member?.limits ?? []),
   ];
+  const multiCaseIds = new Set(
+    plan.cases.filter(({ requirement }) => isMultiInstanceCondition(requirement)).map(({ caseId }) => caseId)
+  );
+  const decidedMultiCondition = results.some(
+    ({ caseId, outcome }) => multiCaseIds.has(caseId) && (outcome === "pass" || outcome === "fail")
+  );
+  const effectiveDeclarations = decidedMultiCondition
+    ? adapter.declarations
+    : withMultiInstanceDeclaration(
+        CORE_RECORDS,
+        adapter.declarations,
+        options.capabilityAnswers,
+        options.capabilityResourceRead,
+        options.legacyResults
+      );
   const assessment = assessPlan({
     suite: { ...SUITE, ...readSuiteRevision() },
     subject: shareableAssessmentSubject({
@@ -356,7 +378,8 @@ export async function assessFamiliesObserved(
       version: adapter.targetVersion,
       limits: [...new Set(limits)],
     }),
-    plan,
+    // Existing report folding preserves an observed Fail, Warning, Pass, or Not applicable.
+    plan: effectiveDeclarations === adapter.declarations ? plan : makePlan(effectiveDeclarations),
     results,
   });
   return { assessment, family };
@@ -443,7 +466,7 @@ function legacyWorksheetHolds(
       const scoped = [...(linked.get(entry.caseId) ?? []), ...(direct ? [direct] : [])];
       const items = scoped.map((record) => guidedDeselection(record, answers));
       const [first] = items;
-      return first && items.every(Boolean) ? [[entry.caseId, first] as const] : [];
+      return first && items.every((item) => item && item !== "multi-instance") ? [[entry.caseId, first] as const] : [];
     })
   );
 }
@@ -471,7 +494,7 @@ async function observeCapabilities(adapter: TargetAdapter) {
 
 /**
  * Run the planned cases. Cases a worksheet No holds back are reported as not run, and the worksheet answers are compared
- * with what setup observed before any case runs. With no worksheet answers this is a plain run.
+ * with what setup observed before any case runs. Multi-instance No is resolved after observations instead.
  */
 async function runWithWorksheets(
   adapter: TargetAdapter,
@@ -480,20 +503,22 @@ async function runWithWorksheets(
   answers: GuidedCapabilityAnswers | undefined,
   context: Parameters<typeof runCases>[1]
 ) {
+  const captured = answers === undefined ? undefined : await observeCapabilities(adapter);
   const capabilityConsistency =
-    answers === undefined ? undefined : capabilityConsistencyReport(answers, await observeCapabilities(adapter));
+    answers === undefined ? undefined : capabilityConsistencyReport(answers, captured ?? {});
   const held = answers && legacyWorksheetHolds(planned, roles, answers);
   const ran = await runCases(held ? planned.filter(({ caseId }) => !held.has(caseId)) : planned, context);
   const holds = planned.flatMap((entry) => {
     const item = held?.get(entry.caseId);
     return item ? [legacyWorksheetResult(entry, item)] : [];
   });
-  return { capabilityConsistency, results: [...ran, ...holds] };
+  return { capabilityConsistency, capabilityResourceRead: captured?.resourceRead, results: [...ran, ...holds] };
 }
 
 interface RunParts {
   readonly adapter: TargetAdapter;
   readonly capabilityConsistency: ConformanceReport["capabilityConsistency"] | undefined;
+  readonly capabilityResourceRead: CapabilityObservations["resourceRead"];
   readonly fixedTime: string | undefined;
   readonly options: SuiteOptions;
   /** The cases this invocation ran. */
@@ -508,6 +533,7 @@ interface RunParts {
 async function assembleRun({
   adapter,
   capabilityConsistency,
+  capabilityResourceRead,
   fixedTime,
   options,
   results,
@@ -538,6 +564,7 @@ async function assembleRun({
     ? await assessFamiliesObserved(adapter, roles, {
         legacyResults: legacy,
         capabilityAnswers: options.capabilityAnswers,
+        capabilityResourceRead,
         ...(rerun && { rerun: { caseIds: rerun.caseIds.family, previous: rerun.previous.family } }),
       })
     : undefined;
@@ -604,7 +631,7 @@ export async function runAssessedSuite(
     const planned = roles.includes("client")
       ? isolateAccessorCases(scopedCases, adapter, target, options.createClientTarget)
       : scopedCases;
-    const { capabilityConsistency, results } = await runWithWorksheets(
+    const { capabilityConsistency, capabilityResourceRead, results } = await runWithWorksheets(
       adapter,
       planned,
       roles,
@@ -614,6 +641,7 @@ export async function runAssessedSuite(
     return await assembleRun({
       adapter,
       capabilityConsistency,
+      capabilityResourceRead,
       fixedTime,
       options,
       results,
