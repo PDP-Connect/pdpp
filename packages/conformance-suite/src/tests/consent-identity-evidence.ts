@@ -628,7 +628,12 @@ function chosenBindingCase(): ConformanceCase {
         return notRun(reason.control("selectionFixture.identifierElection", MISSING));
       }
       if ((await arrange("begin chosen identifier", () => election.begin("chosen"))) !== "chosen") {
-        return inconclusive("The deployment offers no owner-chosen identifier.");
+        return notRun(
+          reason.control(
+            "selectionFixture.identifierElection",
+            "The fixture could not begin an owner-chosen identifier election. A deployment with no such election declares 7.4-4 inapplicable with its source; the fixture's refusal alone is not evidence."
+          )
+        );
       }
       const observed = await approvedSubject(fixture);
       if ("verdict" in observed) {
@@ -671,7 +676,12 @@ function stableIdentifierCase(): ConformanceCase {
         const other = ELECTIONS.find((value) => value !== first) ?? first;
         // biome-ignore lint/performance/noAwaitInLoops: each order starts from a fresh synthetic subject and client.
         if ((await arrange(`begin ${first} identifier`, () => election.begin(first))) !== first) {
-          return inconclusive(`The deployment cannot start from the ${first} election.`);
+          return notRun(
+            reason.control(
+              "selectionFixture.identifierElection",
+              `The fixture could not begin the ${first} identifier election. A deployment with no identifier election declares 7.4-5 inapplicable with its source; the fixture's refusal alone is not evidence.`
+            )
+          );
         }
         const original = await approvedSubject(fixture);
         if ("verdict" in original) {

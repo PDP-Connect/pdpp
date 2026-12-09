@@ -26,18 +26,21 @@ import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, evidenceOf, isNonDecision, request } from "../harness/http.ts";
-import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
+import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import {
   arrange,
   fail,
   inconclusive,
+  notApplicable,
   notRun,
   pass,
   shareObservation,
   stopVerdict,
   warning,
 } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 import { reachedReview } from "./selection-validation.ts";
 
@@ -1226,6 +1229,10 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         | undefined;
       const modes = body?.pdpp_registration_modes_supported;
       const advertises = Array.isArray(modes) && modes.includes("pre_registered_public");
+      const absent = publicRegistrationAbsent(modes, body?.pdpp_pre_registered_public_clients, metadata.evidence);
+      if (absent) {
+        return absent;
+      }
       if (!advertises) {
         return notRun(
           reason.input(
@@ -1281,6 +1288,37 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     },
   },
 ];
+
+/**
+ * Core 1039-1041 bind only entries of the published field, which the reference publishes when the metadata advertises
+ * the mode. Metadata that advertises no such mode and publishes no entry leaves the duty nothing to bind.
+ */
+function publicRegistrationAbsent(modes: unknown, entries: unknown, evidence: Evidence): CaseVerdict | undefined {
+  const { trigger } = requirementRecord("6.R1041-1");
+  if (
+    !(
+      trigger.kind === "core-condition" &&
+      (modes === undefined || (Array.isArray(modes) && !modes.includes("pre_registered_public"))) &&
+      entries === undefined
+    )
+  ) {
+    return;
+  }
+  return notApplicable(
+    `Core line ${trigger.coreLine}: the issuer publishes no pre-registered public client entry.`,
+    {
+      condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+      evidence: [
+        {
+          source: "RFC 8414 metadata",
+          observation:
+            "The metadata does not advertise pre_registered_public in pdpp_registration_modes_supported, and no pdpp_pre_registered_public_clients entry is published.",
+        },
+      ],
+    },
+    [evidence]
+  );
+}
 
 /** The three fields Core says a `pdpp_pre_registered_public_clients` entry contains. */
 const ALLOWED_PUBLIC_CLIENT_KEYS: ReadonlySet<string> = new Set([

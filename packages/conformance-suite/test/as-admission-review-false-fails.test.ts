@@ -189,3 +189,20 @@ test("an omitted reference advertisement is Not verified but published malformed
   published = { pdpp_pre_registered_public_clients: [{}] };
   assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "fail");
 });
+
+test("metadata that does not advertise the public pre-registration mode and publishes no entry is Not applicable", async (t) => {
+  const find = AUTHORIZATION_SERVER_CASES.find(({ caseId }) =>
+    caseId.endsWith("/pre-registered-public-clients-carry-no-private-state")
+  );
+  assert.ok(find);
+  const issuer = "https://fixture.invalid";
+  const target = Object.defineProperty(new SelfTestAdapter(), "authorizationServerUrl", { value: issuer });
+  let published: object = {};
+  t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json({ issuer, ...published })));
+  assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "not-applicable");
+  published = { pdpp_registration_modes_supported: ["dynamic"] };
+  assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "not-applicable");
+  // An entry published without the mode is not Not applicable: the duty may bind it, so the case stays Not verified.
+  published = { pdpp_pre_registered_public_clients: [{}] };
+  assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "not-verified");
+});
