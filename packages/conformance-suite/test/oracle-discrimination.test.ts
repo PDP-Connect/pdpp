@@ -2391,7 +2391,9 @@ describe("signed fixture URL lifetime", () => {
     | "outside-fixture"
     | "unsigned"
     | "rate-limited"
-    | "temporarily-unavailable";
+    | "temporarily-unavailable"
+    | "clock-refused"
+    | "readback-mismatch";
   const STORAGE_PATH = "/signed-fixture";
 
   async function runExpiryCase(kind: SignedBlobDeadline, mode: Mode) {
@@ -2447,7 +2449,10 @@ describe("signed fixture URL lifetime", () => {
         sha256: createHash("sha256").update(bytes).digest("hex"),
         timing: () => Promise.resolve({ now, introspectionSentAt: 1000, ...bound.observed }),
         advanceClock: (time) => {
-          now = time;
+          if (mode === "clock-refused") {
+            return Promise.resolve(false);
+          }
+          now = mode === "readback-mismatch" ? time + 1 : time;
           return Promise.resolve(true);
         },
         controlUrl: () =>
@@ -2524,6 +2529,18 @@ describe("signed fixture URL lifetime", () => {
   it("does not report early storage refusal as excessive signature lifetime", async () => {
     const result = await runExpiryCase("cache", "early-denial");
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  });
+
+  it("names the control it lacks when the clock refuses the advance or reads back a different instant", async () => {
+    for (const kind of ["cache", "introspection", "token", "grant"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: isolate each controlled clock and signing authority.
+      const refused = await runExpiryCase(kind, "clock-refused");
+      assert.equal(refused.outcome, "not-run", kind);
+      assert.equal(refused.reason?.code, "control:signedBlobExpiryFixture.advanceClock", kind);
+      const skewed = await runExpiryCase(kind, "readback-mismatch");
+      assert.equal(skewed.outcome, "not-run", kind);
+      assert.equal(skewed.reason?.code, "control:signedBlobExpiryFixture.timing", kind);
+    }
   });
 
   it("does not mistake unrelated deadline bytes for the fixture blob when a staging control is healthy", async () => {
