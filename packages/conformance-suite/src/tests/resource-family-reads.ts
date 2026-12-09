@@ -906,7 +906,7 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
     }
     const error = errorOf(response);
     const message = typeof error.message === "string" ? error.message : "";
-    const identifiers = message.match(/[\p{L}\p{N}_-]+/gu) ?? [];
+    const identifiers: readonly string[] = message.match(/[\p{L}\p{N}_-]+/gu) ?? [];
     // An unquoted common word such as "body" may be ordinary prose, not an additional field name.
     const namesAnother = [...candidates].some(
       (name) =>

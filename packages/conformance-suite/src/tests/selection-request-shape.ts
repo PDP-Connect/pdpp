@@ -483,8 +483,8 @@ function requestShape(
   scope: CaseScope,
   name: string,
   assertion: string,
-  validDetail: readonly unknown[],
   validDetail: readonly unknown[] | ((fixture: SelectionFixture) => Promise<CaseVerdict | undefined>),
+  variants: readonly ShapeVariation[],
   additionalControls: readonly (readonly unknown[])[] = [],
   /** Each record this case decides, with the variants (by position) whose answers decide it. Absent: one verdict. */
   records?: Readonly<Record<string, readonly number[]>>
