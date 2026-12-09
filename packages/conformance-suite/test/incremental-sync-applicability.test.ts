@@ -141,6 +141,10 @@ it("an empty fixture inventory is missing evidence, not append-only inapplicabil
 
 // Core §4.4 requires the resume field to be absent until the terminal page.
 // The existing first-page defect cannot detect a walk that misses page two.
+// The continuation requests repeat changes_since=beginning with the cursor
+// (Core §8: a page cursor is bound to the first page's context), and a refused
+// continuation under that full context fails RS-7 (serving a correct continuation) but is not run for RS-8
+// (blocked by the product's answer, judged by RS-7), because no delivered page carried an early checkpoint.
 // This loopback server serves the same pages in both runs, with one field
 // added on page two in the defective run. A null value still exposes the field.
 for (const [scenario, pageCount, outcome, observedPages] of [
@@ -154,7 +158,7 @@ for (const [scenario, pageCount, outcome, observedPages] of [
   ["walk exceeds the continuation budget", 52, "not-verified", 51],
   ["no non-terminal page", 1, "not-verified", 1],
   ["terminal page omits the checkpoint", 3, "not-verified", 3],
-  ["continuation is refused", 3, "fail", 2],
+  ["continuation is refused", 3, "not-verified", 2],
   ["continuation is rejected as unauthorized", 3, "not-verified", 2],
 ] as const) {
   it(`RS-8 ordinary sync reports ${scenario}`, async (t) => {
@@ -170,7 +174,8 @@ for (const [scenario, pageCount, outcome, observedPages] of [
       const cursor = url.searchParams.get("cursor");
       const page = cursor === null ? 1 : Number(cursor.slice("page-".length));
       url.searchParams.sort();
-      const expectedQuery = page === 1 ? "changes_since=beginning&limit=1" : `cursor=page-${page}&limit=1`;
+      const expectedQuery =
+        page === 1 ? "changes_since=beginning&limit=1" : `changes_since=beginning&cursor=page-${page}&limit=1`;
       response.setHeader("PDPP-Version", "0.1");
       response.setHeader("Content-Type", "application/json");
       if (
@@ -293,6 +298,21 @@ for (const [scenario, pageCount, outcome, observedPages] of [
           scenario !== "page two drops a record and omits a checkpoint"
         );
       }
+    }
+    if (scenario === "continuation is refused") {
+      // No delivered page carried an early checkpoint, so RS-8 does not score the refusal as early issuance. RS-7
+      // covers a correct continuation being served, so the same stable refusal fails it.
+      assert.ok(legacyDetail(result).includes("returned 400"), legacyDetail(result));
+      assert.ok(legacyDetail(result).includes("delivered pages carried no early checkpoint"), legacyDetail(result));
+      assert.ok(legacyDetail(result).includes("RS-7 beginning-sync judges"), legacyDetail(result));
+      assert.equal(result.outcome, "not-run");
+      assert.equal(result.reason?.code, "product-answered:records.next_cursor-continuation-refused");
+      const enumeration = await runCase(
+        caseById("RS-7/beginning-sync-returns-known-visible-records"),
+        makeContext(adapter, [stream])
+      );
+      assert.equal(legacyOutcomeName(enumeration.outcome), "fail", legacyDetail(enumeration));
+      assert.ok(legacyDetail(enumeration).includes("returned 400"), legacyDetail(enumeration));
     }
     if (outcome === "fail") {
       assert.ok(

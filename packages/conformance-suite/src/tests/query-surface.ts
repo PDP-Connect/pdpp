@@ -185,11 +185,18 @@ async function drainSyncSession(options: {
   recordsPath: string;
   token: string;
   cursor: string;
+  /** The `changes_since` value the session was opened with; a page cursor is bound to it. */
+  changesSince: string;
   limit?: string;
   evidence: Evidence[];
   checkPage?: (body: ListBody, page: number) => string | undefined;
-}): Promise<{ terminalToken: string | undefined } | { fail: string; violatedCheck?: true } | { unavailable: string }> {
-  const { adapter, recordsPath, token, evidence, limit, checkPage } = options;
+}): Promise<
+  | { terminalToken: string | undefined }
+  | { fail: string; violatedCheck?: true }
+  | { refused: string }
+  | { unavailable: string }
+> {
+  const { adapter, recordsPath, token, evidence, limit, checkPage, changesSince } = options;
   const followed = new Set<string>();
   let { cursor } = options;
 
@@ -201,9 +208,11 @@ async function drainSyncSession(options: {
     // biome-ignore lint/performance/noAwaitInLoops: pagination is inherently sequential.
     const next = await requestCore(adapter.baseUrl, recordsPath, {
       token,
-      // Core Section 8: pass `changes_since` on the first request only, then
-      // follow `next_cursor` alone; the cursor carries the session.
-      query: { limit, cursor },
+      // Core Section 8: a page cursor is bound to the query context of the first
+      // page, including its `changes_since` token, and a client MUST follow a
+      // `next_cursor` with the same context that produced it. So the follow-up
+      // repeats the session's `changes_since` alongside the cursor.
+      query: { changes_since: changesSince, limit, cursor },
     });
     evidence.push(next.evidence);
     if (isCursorExpired(next)) {
@@ -215,12 +224,11 @@ async function drainSyncSession(options: {
       return { unavailable: `HTTP ${next.status} did not decide the resumed sync.` };
     }
     if (next.status !== 200) {
-      // Core Section 8: follow `next_cursor` alone. A 400 refuses that Core-complete request and is the product's
-      // answer. Any other status (401, 403, 404, ...) may mean access ended between pages, which decides neither
-      // checkpoint placement nor record enumeration.
+      // The follow-up repeats the first page's context (Core Section 8), so a stable refusal of it is the
+      // product's answer, not a request-shape gap. It is its own outcome, not a failed page assertion: only a case
+      // whose assertion covers continuation may score it, and no page here showed anything about early tokens.
       return {
-        fail: `Following next_cursor within a changes_since session returned ${next.status}.`,
-        ...(next.status === 400 && { violatedCheck: true as const }),
+        refused: `Following next_cursor within a changes_since session, repeating the changes_since it was issued under, returned ${next.status}.`,
       };
     }
     const body = asList(next.json);
@@ -264,10 +272,11 @@ async function grantForFirstStream(
 
 /** Open and drain a beginning session, applying the same check to each observed page. */
 async function walkBeginningSync(
-  options: Omit<Parameters<typeof drainSyncSession>[0], "cursor" | "limit">
+  options: Omit<Parameters<typeof drainSyncSession>[0], "cursor" | "limit" | "changesSince">
 ): Promise<
   | { paged: boolean; terminalToken: string | undefined }
   | { fail: string; violatedCheck?: true }
+  | { refused: string }
   | { unavailable: string }
 > {
   const { adapter, recordsPath, token, evidence, checkPage } = options;
@@ -291,7 +300,12 @@ async function walkBeginningSync(
     if (!isPresentToken(first.next_cursor)) {
       return { fail: "The opening synchronization page did not carry a usable next_cursor." };
     }
-    const drained = await drainSyncSession({ ...options, cursor: first.next_cursor, limit: "1" });
+    const drained = await drainSyncSession({
+      ...options,
+      cursor: first.next_cursor,
+      changesSince: "beginning",
+      limit: "1",
+    });
     return "terminalToken" in drained ? { paged: true, terminalToken: drained.terminalToken } : drained;
   } catch (error) {
     if (isStop(error)) {
@@ -350,6 +364,20 @@ async function checkStreamBeginningSync(
   const walk = await walkBeginningSync({ adapter, recordsPath, token, evidence, checkPage });
   if ("unavailable" in walk) {
     return incomplete(walk.unavailable);
+  }
+  if ("refused" in walk) {
+    // RS-7 (record-enumeration) covers a correct continuation being served, so a stable refusal fails it. RS-8
+    // judges early checkpoint issuance, and every delivered page was already checked: none carried one. The walk
+    // cannot go further because the product refused a correct continuation, which RS-7 judges, so RS-8 is not run.
+    return obligation === "record-enumeration"
+      ? fail(walk.refused, evidence)
+      : notRun(
+          reason.productAnswered(
+            "records.next_cursor-continuation-refused",
+            `The walk was blocked by the product's refusal of a correct continuation, which RS-7 beginning-sync judges. ${walk.refused} The delivered pages carried no early checkpoint.`
+          ),
+          evidence
+        );
   }
   if ("fail" in walk) {
     return walk.violatedCheck ? fail(walk.fail, evidence) : incomplete(walk.fail);
@@ -1208,6 +1236,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         recordsPath,
         token: grant.accessToken,
         cursor: nextCursor,
+        changesSince: "beginning",
         evidence,
         checkPage: (page) =>
           page.data?.some(({ id }) => id === writtenRecordId)
@@ -1216,6 +1245,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       });
       if ("unavailable" in drained) {
         return inconclusive(drained.unavailable, evidence);
+      }
+      if ("refused" in drained) {
+        return fail(drained.refused, evidence);
       }
       if ("fail" in drained) {
         return fail(drained.fail, evidence);
@@ -1558,9 +1590,19 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         if (!body.next_cursor) {
           return fail("A non-terminal synchronization page did not carry next_cursor.", evidence);
         }
-        const drained = await drainSyncSession({ adapter, recordsPath, token, cursor: body.next_cursor, evidence });
+        const drained = await drainSyncSession({
+          adapter,
+          recordsPath,
+          token,
+          cursor: body.next_cursor,
+          changesSince: "beginning",
+          evidence,
+        });
         if ("unavailable" in drained) {
           return inconclusive(drained.unavailable, evidence);
+        }
+        if ("refused" in drained) {
+          return fail(drained.refused, evidence);
         }
         if ("fail" in drained) {
           return fail(drained.fail, evidence);
