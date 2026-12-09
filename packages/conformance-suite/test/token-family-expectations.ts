@@ -33,9 +33,6 @@ export function expectedCleanOutcome(caseId: string): string {
  * A case on this list has no seeded fault, because a named-input case cannot pass.
  */
 export const NOT_VERIFIED_CLEAN = [
-  // The binding case needs a refusal of a multi-detail request without a companion binding; a token positively resolved to
-  // another grant or client is the only Fail, covered by token-family-false-fails.test.ts (Core 2028, 2522).
-  "AS-9/",
   "AS-26/",
   "P4-3/",
   "S10-revocation-19/",
@@ -50,6 +47,13 @@ export const NOT_VERIFIED_CLEAN = [
   "7-1822-0/",
 ] as const;
 /** Cases whose every assertion is Not verified in a clean run, by design. */
+/**
+ * The AS-9 binding case passes on the clean stand-in (it sends the two-detail request itself). When a seeded fault removes or
+ * garbles introspection members it cannot tell the tokens apart, so it is Not verified there; the member records fail instead
+ * (Core 2028, 2522). It is not Not verified in a clean run.
+ */
+export const UNVERIFIED_WHEN_MEMBERS_FAULTED = ["AS-9/"] as const;
+
 export const UNVERIFIED_PREFIXES = [...NOT_VERIFIED_CLEAN] as const;
 /**
  * The AS-10 record stays Not verified on a clean run; its sibling 8.L2000a is observed and passes.
@@ -264,7 +268,9 @@ export function isAllowedFaultOutcome(result: LegacyAssertionResult, fault: stri
   return (
     result.outcome === "pass" ||
     result.outcome === "fail" ||
-    (([...UNVERIFIED_PREFIXES, "AS-35/", "AS-20/"].some((prefix) => result.caseId.startsWith(prefix)) ||
+    (([...UNVERIFIED_PREFIXES, ...UNVERIFIED_WHEN_MEMBERS_FAULTED, "AS-35/", "AS-20/"].some((prefix) =>
+      result.caseId.startsWith(prefix)
+    ) ||
       UNVERIFIED_RECORDS.includes(result.caseId as (typeof UNVERIFIED_RECORDS)[number])) &&
       result.outcome === "not-verified") ||
     // Without a boolean active member, every case that starts from an active token is not verified, with its missing input named.

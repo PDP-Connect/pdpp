@@ -24,6 +24,10 @@ import {
 const now = Date.parse("2026-12-01T00:00:00Z");
 const subject = { id: "Core client peer", version: "0.1", limits: [TOKEN_LIFECYCLE_MEMORY_LIMIT] };
 const plan = TOKEN_LIFECYCLE_CASES.flatMap(familyPlanItems);
+// Without PAR the stand-in's direct authorization endpoint gives no decodable refusal of a two-detail request, so the AS-9
+// binding case stays Not verified here and passes only on the PAR journey (test/token-family.test.ts). The case sends the
+// request itself and names that missing answer; it does not wait for a binding inventory (Core 1333, 2522).
+const UNMODELLED_WITHOUT_PAR = "AS-9/token-family-one-grant-token-binding";
 
 async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) {
   const registration = CONFIDENTIAL.has(testCase.requirements[0].id)
@@ -48,7 +52,11 @@ test("each token and lifecycle case passes on the clean stand-in without PAR", a
     .flat()
     .map(legacyAssertion);
   for (const result of results) {
-    assert.equal(result.outcome, expectedCleanOutcome(result.caseId), JSON.stringify(result));
+    assert.equal(
+      result.outcome,
+      result.caseId === UNMODELLED_WITHOUT_PAR ? "not-verified" : expectedCleanOutcome(result.caseId),
+      JSON.stringify(result)
+    );
   }
   assert.equal(results.filter(({ outcome }) => outcome === "pass").length, 79);
   // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
@@ -66,7 +74,11 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
       JSON.stringify(results)
     );
     for (const result of results.map(legacyAssertion)) {
-      assert.ok(isAllowedFaultOutcome(result, fault), JSON.stringify(result));
+      assert.ok(
+        isAllowedFaultOutcome(result, fault) ||
+          (result.caseId === UNMODELLED_WITHOUT_PAR && result.outcome === "not-verified"),
+        JSON.stringify(result)
+      );
     }
   });
 }

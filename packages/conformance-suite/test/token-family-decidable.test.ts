@@ -69,7 +69,9 @@ test("lifecycle answer shape and request order are decided without a controlled 
 test("a wrong token kind in the second exchange fails binding even without companion evidence", async () => {
   const fixture = await startClientFixture(undefined, confidential, undefined, undefined, { clock: () => CLOCK });
   try {
-    assert.equal(legacyOutcomeName((await run(BINDING, fixture.tokenLifecycle))["AS-9"]), "not-verified");
+    // Clean stand-in: both tokens bound and the two-detail request refused as invalid_authorization_details, so the case
+    // decides without a companion inventory (Core 1333, 2522).
+    assert.equal(legacyOutcomeName((await run(BINDING, fixture.tokenLifecycle))["AS-9"]), "pass");
     let received = 0;
     const altered: TokenLifecycleFamily = {
       ...fixture.tokenLifecycle,

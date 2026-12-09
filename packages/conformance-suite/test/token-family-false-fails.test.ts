@@ -59,7 +59,9 @@ test("a malformed same-grant detail does not become a token binding failure", as
     "AS-9",
     introspection((raw) => ({ ...raw, authorization_details: [{ type: core, grant: {} }] }))
   );
-  assert.equal(legacyOutcomeName(result["AS-9"]?.outcome), "not-verified");
+  // Not a failure. The binding case now also sends the two-detail request, and the stand-in refuses it, so the binding
+  // and the refusal the record names both hold; the malformed detail is judged by the introspection shape records (Core 1333, 2522).
+  assert.equal(legacyOutcomeName(result["AS-9"]?.outcome), "pass");
 });
 
 test("a positively wrong grant binding still fails AS-9", async () => {

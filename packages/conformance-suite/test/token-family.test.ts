@@ -31,6 +31,7 @@ import {
   expectedFailingCaseIds,
   isAllowedFaultOutcome,
   NOT_VERIFIED_CLEAN,
+  UNVERIFIED_WHEN_MEMBERS_FAULTED,
 } from "./token-family-expectations.ts";
 
 const UNEXPECTED_503 = /HTTP 503/u;
@@ -103,7 +104,13 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   }
   for (const testCase of TOKEN_LIFECYCLE_CASES) {
     const seeded = TOKEN_LIFECYCLE_FAULTS.some((fault) => expectedFailingCaseIds(fault, [testCase]).length > 0);
-    assert.ok(seeded || NOT_VERIFIED_CLEAN.some((prefix) => testCase.caseId.startsWith(prefix)), testCase.caseId);
+    assert.ok(
+      seeded ||
+        [...NOT_VERIFIED_CLEAN, ...UNVERIFIED_WHEN_MEMBERS_FAULTED].some((prefix) =>
+          testCase.caseId.startsWith(prefix)
+        ),
+      testCase.caseId
+    );
   }
   const cleanTyped = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase)))).flat();
   const clean = cleanTyped.map(legacyAssertion);
@@ -112,9 +119,11 @@ test("each token and lifecycle case passes clean and contributes to a complete s
     assert.equal(result.outcome, expected, JSON.stringify(result));
   }
   assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 3);
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 79);
+  // The AS-9 binding case now sends the two-detail request itself, so the clean stand-in passes it (it refuses two details as
+  // invalid_authorization_details); it no longer waits for a binding inventory (Core 1333, 2522).
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 80);
   // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 53);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 52);
   for (const result of clean) {
     // A pass cites a captured reply with its HTTP status. Object bodies are not required: RFC 7009 acknowledges with an empty 200.
     if (result.outcome === "pass") {
