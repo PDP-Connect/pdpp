@@ -257,7 +257,7 @@ test("guided init worksheets decide case execution, and contradictory attached e
   const held = report.requirements
     .find(({ requirement }) => requirement.id === "AS-25")
     ?.cases.find(({ caseId }) => caseId === "AS-25/advertises-supported-revocation-endpoint");
-  assert.equal(held?.outcome, "not-verified");
+  assert.equal(held?.outcome, "not-run");
 
   renameSync(join(dir, "pics.yaml"), join(dir, "capabilities.yaml"));
   renameSync(join(dir, "pixit.yaml"), join(dir, "deployment.yaml"));

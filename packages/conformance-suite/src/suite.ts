@@ -9,7 +9,6 @@ import type { TargetAdapter } from "./harness/adapter.ts";
 import type { FamilyAdapters } from "./harness/family.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
 import { assertionId, makeContext, notRun, runCases, runFamilyAssertions } from "./harness/runner.ts";
-import { interimLegacyCaseVerdict } from "./report/interim-legacy.ts";
 import { assessPlan, buildAssessmentPlan, legacyAssertionResults, legacyLinkedRecords } from "./report/plan.ts";
 import type { AssertionResult, AssessmentReport, CaseResult, ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, buildReport, validateTargetRoles, withAssessedRecords } from "./report/result.ts";
@@ -379,7 +378,8 @@ function legacyWorksheetHolds(
 function legacyWorksheetResult(entry: ConformanceCase, item: GuidedItem): CaseResult {
   return {
     ...(entry.requirementId === undefined ? { clauseId: entry.clauseId } : { requirementId: entry.requirementId }),
-    ...interimLegacyCaseVerdict({ outcome: "not-run", reason: worksheetHold(item) }),
+    outcome: "not-run",
+    reason: worksheetHold(item),
     caseId: entry.caseId,
     assertion: entry.assertion,
     ...(entry.observation && { observation: entry.observation }),
