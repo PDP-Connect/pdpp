@@ -8,10 +8,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ResourceFault } from "../src/harness/families/resources.ts";
+import type { FamilyCase } from "../src/harness/runner.ts";
 import { assertionId, runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
-import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 
 /** Records this group closed, each with the case whose one verdict judges it. */
 const CLOSED: Readonly<Record<string, string>> = {
@@ -30,11 +31,7 @@ const CLOSED: Readonly<Record<string, string>> = {
   "8.L2110a": "RS-15a/client-stream-metadata-is-a-grant-projection",
   "8.L2110c": "RS-15a/client-stream-metadata-is-a-grant-projection",
   "8.L2110f": "RS-15a/client-stream-metadata-is-a-grant-projection",
-};
-
-/** A record a case cites whose unobserved clause is named, so it stays Not verified with that reason. */
-const NAMED: Readonly<Record<string, string>> = {
-  "8.L2110g": "RS-15a/client-stream-metadata-is-a-grant-projection",
+  "8.L2110g": "7-1381-5/issued-grant-outlives-source-declaration-update",
 };
 
 /** Each seeded fault and the record it must flip to Fail, in the case that judges that record. */
@@ -60,12 +57,12 @@ const FAULT_CASES: readonly (readonly [ResourceFault, string, string])[] = [
 const RESOURCE_SERVER_GAPS_BEFORE = 240;
 
 const caseOf = (caseId: string) => {
-  const testCase = RESOURCE_CASES.find((entry) => entry.caseId === caseId);
+  const testCase = FAMILY_CASES.resources?.find((entry) => entry.caseId === caseId);
   assert.ok(testCase, `${caseId} is registered`);
   return testCase;
 };
 
-test("every closed record is cited by the case that judges it, and every named clause is left unjudged with its reason", () => {
+test("every closed record is cited by the case that judges it", () => {
   for (const [id, caseId] of Object.entries(CLOSED)) {
     const testCase = caseOf(caseId);
     assert.ok(
@@ -74,31 +71,22 @@ test("every closed record is cited by the case that judges it, and every named c
     );
     assert.equal(testCase.unjudged?.[id], undefined, `${caseId} judges ${id}`);
   }
-  for (const [id, caseId] of Object.entries(NAMED)) {
-    const testCase = caseOf(caseId);
-    assert.ok(
-      testCase.requirements.some((record) => record.id === id),
-      `${caseId} cites ${id}`
-    );
-    const reason = testCase.unjudged?.[id];
-    assert.ok(reason && reason.length > 0, `${caseId} names why ${id} is not judged`);
-  }
 });
 
 test("the plan no longer reports the closed records as suite gaps, and the resource-server gap count drops by at least them", () => {
   const plan = buildAssessmentPlan({ roles: ["resource-server"] });
-  for (const id of [...Object.keys(CLOSED), ...Object.keys(NAMED)]) {
+  for (const id of Object.keys(CLOSED)) {
     const entry = plan.entries.find((planned) => planned.record.id === id);
     assert.ok(entry, `${id} is in the resource-server plan`);
     assert.notEqual(entry.kind, "gap", `${id} is not a suite gap`);
   }
   const gaps = plan.entries.filter((entry) => entry.kind === "gap" && entry.cause === "suite").length;
   // Other groups close records too once merged, so the count can only be at or below this group's own drop.
-  assert.ok(gaps <= RESOURCE_SERVER_GAPS_BEFORE - Object.keys({ ...CLOSED, ...NAMED }).length);
+  assert.ok(gaps <= RESOURCE_SERVER_GAPS_BEFORE - Object.keys(CLOSED).length);
 });
 
 test("each seeded fault flips its record to fail in the judging case, and the clean stand-in passes it", async () => {
-  const outcomeOf = async (testCase: (typeof RESOURCE_CASES)[number], id: string, seeded?: ResourceFault) => {
+  const outcomeOf = async (testCase: FamilyCase<"resources">, id: string, seeded?: ResourceFault) => {
     const record = testCase.requirements.find((entry) => entry.id === id);
     assert.ok(record, `${testCase.caseId} cites ${id}`);
     const peer = await startResourceStandIn();
@@ -121,20 +109,18 @@ test("each seeded fault flips its record to fail in the judging case, and the cl
   );
 });
 
-test("the named clause stays Not verified with its reason on the clean stand-in", async () => {
-  await Promise.all(
-    Object.entries(NAMED).map(async ([id, caseId]) => {
-      const testCase = caseOf(caseId);
-      const record = testCase.requirements.find((entry) => entry.id === id);
-      assert.ok(record);
-      const peer = await startResourceStandIn();
-      try {
-        const results = await runFamilyAssertions(testCase, { families: { resources: peer } });
-        const result = results.find((entry) => entry.caseId === assertionId(testCase, record));
-        assert.equal(result?.outcome, "not-verified", `${id} stays Not verified`);
-      } finally {
-        await peer.close();
-      }
-    })
-  );
+test("metadata stability stays Not verified without an independent declaration revision", async () => {
+  const testCase = caseOf("7-1381-5/issued-grant-outlives-source-declaration-update");
+  const record = testCase.requirements.find(({ id }) => id === "8.L2110g");
+  assert.ok(record);
+  const peer = await startResourceStandIn();
+  const { publishTimeRevision: _noRevision, ...noRevision } = peer;
+  try {
+    const results = await runFamilyAssertions(testCase, { families: { resources: noRevision } });
+    const result = results.find((entry) => entry.caseId === assertionId(testCase, record));
+    assert.equal(result?.outcome, "not-verified");
+    assert.ok(result.missingInput.includes("republish"));
+  } finally {
+    await peer.close();
+  }
 });

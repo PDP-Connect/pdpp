@@ -16,9 +16,8 @@ import { PROFILE_EVIDENCE_CASE } from "../src/tests/resource-family-evidence-pro
 import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
 
 const OLD_CLAIM = /No evidence was delivered\./u;
+const EMPTY_INVENTORY = /Complete empty evidence-type inventory/u;
 const SECOND_INSTANCE = /second stored instance/u;
-const ONE_READ = /ordinary client read of record/u;
-const NOT_OBSERVED = /not observed/u;
 const MANIFEST = /role-manifest: boot file/u;
 
 const caseOf = (caseId: string) => {
@@ -94,32 +93,52 @@ test("a server that ignores the resources filter fails 8.L1962a and leaves 8.L19
   assert.equal(result("8.L1959b").outcome, "pass");
 });
 
-// Item 5: evidence delivery without a profile is a sample, and its Not applicable records say what the sample showed.
-test("without an evidence profile the delivery records are sampled and the Not applicable evidence names the one read", async () => {
+// Item 5: evidence delivery without a profile gives no credit for the item duties; the conditional duties are Not
+// applicable only on an independently read, empty evidence-type inventory (Core 466).
+test("without an evidence profile the item duties are Not verified and the conditions need an empty inventory", async () => {
   const testCase = PROFILE_EVIDENCE_CASE;
   const peer = await startResourceStandIn();
   try {
     const { openEvidenceProfile: _open, ...rest } = peer;
-    const results = await runFamilyAssertions(testCase, { families: { resources: rest as ResourcesFamily } });
-    const result = (id: string) => {
-      const record = testCase.requirements.find((entry) => entry.id === id);
-      assert.ok(record, id);
-      const found = results.find((entry) => entry.caseId === assertionId(testCase, record));
-      assert.ok(found, id);
-      return found;
+    const run = async (family: ResourcesFamily) => {
+      const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+      return (id: string) => {
+        const record = testCase.requirements.find((entry) => entry.id === id);
+        assert.ok(record, id);
+        const found = results.find((entry) => entry.caseId === assertionId(testCase, record));
+        assert.ok(found, id);
+        return found;
+      };
     };
-    for (const id of ["4.7-28.1", "4.7-28.2a", "4.7-28.2b", "4.7-28.3", "4.7-28.4", "RS-28a"]) {
-      const sampled = result(id);
-      assert.equal(sampled.outcome, "pass", id);
-      assert.ok("testedOn" in sampled && (sampled.testedOn?.length ?? 0) > 0, `${id} is a sampled pass`);
+    const without = await run(rest as ResourcesFamily);
+    for (const id of [
+      "4.7-28.1",
+      "4.7-28.2a",
+      "4.7-28.2b",
+      "4.7-28.3",
+      "4.7-28.4",
+      "RS-28a",
+      "4.7-8a",
+      "4.7-8b",
+      "4.7-29a",
+      "RS-28b",
+    ]) {
+      assert.equal(without(id).outcome, "not-verified", id);
     }
+    const inventory = { types: [], source: "Independent evidence-type inventory", sha256: "b".repeat(64) } as const;
+    const empty = await run({
+      ...rest,
+      fixture: { ...rest.fixture, evidenceTypeInventory: inventory },
+    } as ResourcesFamily);
     for (const id of ["4.7-8a", "4.7-8b", "4.7-29a", "RS-28b"]) {
-      const applicability = result(id);
+      const applicability = empty(id);
       assert.equal(applicability.outcome, "not-applicable", id);
       const text = JSON.stringify(applicability);
-      assert.match(text, ONE_READ, id);
-      assert.match(text, NOT_OBSERVED, id);
+      assert.match(text, EMPTY_INVENTORY, id);
       assert.doesNotMatch(text, OLD_CLAIM, id);
+    }
+    for (const id of ["4.7-28.1", "RS-28a"]) {
+      assert.equal(empty(id).outcome, "not-verified", id);
     }
   } finally {
     await peer.close();

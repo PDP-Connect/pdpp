@@ -237,7 +237,7 @@ const sourceAbsenceCase = legacyFamilyCase({
       const control = await absenceControl.run(context);
       return control.outcome === "pass"
         ? unverified(
-            "The caller's claims after an incremental tombstone and under contrasting freshness. The decoder covered the populated and empty terminal lists and the record miss.",
+            "The caller's claims under contrasting freshness. The decoder covered the populated and empty terminal lists, record miss and tombstone.",
             control.evidence
           )
         : control;

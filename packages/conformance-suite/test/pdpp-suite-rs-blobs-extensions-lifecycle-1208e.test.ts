@@ -11,6 +11,7 @@ import type { Answer } from "./fixtures/edit-proxy.ts";
 import { bearer, behind } from "./fixtures/resource-front.ts";
 
 const DETAIL = "8.3-17a";
+const OWNER_DETAIL = "8.L2014c";
 const CASE = "8.3-17a/separated-reads-need-introspected-bindings";
 const HTTP_REPLY = /HTTP 200/u;
 const AS_OMISSION = /captured AS answer omitted/u;
@@ -58,10 +59,14 @@ for (const fault of [undefined, "client", DETAIL]) {
         },
       }),
       async (family) => {
-        const [outcome] = await runFamilyAssertions(testCase, { families: { resources: family } });
-        assert.equal(outcome?.outcome, fault ? "fail" : "pass", JSON.stringify(outcome));
-        if (outcome?.outcome === "pass") {
-          const evidence = JSON.stringify(outcome.evidence);
+        const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+        const client = results.find(({ caseId }) => caseId.endsWith(`@${DETAIL}`));
+        const owner = results.find(({ caseId }) => caseId.endsWith(`@${OWNER_DETAIL}`));
+        // The client read decides 8.3-17a and the owner detail read decides 8.L2014c, each on its own.
+        assert.equal(client?.outcome, fault === "client" ? "fail" : "pass", JSON.stringify(client));
+        assert.equal(owner?.outcome, fault === DETAIL ? "fail" : "pass", JSON.stringify(owner));
+        if (client?.outcome === "pass") {
+          const evidence = JSON.stringify(client.evidence);
           assert.match(evidence, AS_OMISSION);
           assert.match(evidence, HTTP_REPLY);
           assert.ok(!evidence.includes(family.fixture.cast.records.shared));
@@ -91,7 +96,11 @@ test("an owner-binding change without a matching captured answer cannot decide t
         },
       },
     };
-    const [outcome] = await runFamilyAssertions(testCase, { families: { resources: observed } });
-    assert.equal(outcome?.outcome, "not-verified", JSON.stringify(outcome));
+    const results = await runFamilyAssertions(testCase, { families: { resources: observed } });
+    const owner = results.find(({ caseId }) => caseId.endsWith(`@${OWNER_DETAIL}`));
+    const client = results.find(({ caseId }) => caseId.endsWith(`@${DETAIL}`));
+    assert.equal(owner?.outcome, "not-verified", JSON.stringify(owner));
+    // A missing owner fixture does not erase the observed client result.
+    assert.equal(client?.outcome, "pass", JSON.stringify(client));
   });
 });

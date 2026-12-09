@@ -8,7 +8,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { PreconditionFailed } from "../harness/adapter.ts";
-import type { ClientRequest, ClientUnderTest } from "../harness/client-adapter.ts";
+import type { ClientActionResult, ClientRequest, ClientUnderTest } from "../harness/client-adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import { givenSelection, observedRecordReads, requestAfter } from "./client-observation.ts";
@@ -31,12 +31,45 @@ const clientThrew = (error: unknown) => {
 const recordReads = (client: ClientUnderTest, index: number): readonly ClientRequest[] =>
   requestAfter(client, index).filter(({ method, path }) => method === "GET" && path.endsWith(RECORDS_ROUTE));
 
-const bearersOf = (requests: readonly ClientRequest[]): readonly string[] =>
-  requests.flatMap((request) => {
-    const header: string | undefined = request.headers.authorization;
-    const token = BEARER.exec(header ?? "")?.groups?.token;
-    return token ? [token] : [];
-  });
+async function grantedControl(
+  client: ClientUnderTest,
+  approve: () => Promise<ClientActionResult>,
+  read: () => Promise<ClientActionResult>
+) {
+  const issuanceStart = client.fixture.issuedAuthorizations?.().length;
+  if (issuanceStart === undefined) {
+    return;
+  }
+  const approved = await approve().catch(clientThrew);
+  if ("threw" in approved || !approved.ok) {
+    return;
+  }
+  const before = client.fixture.requestLog().length;
+  const result = await read().catch(clientThrew);
+  if ("threw" in result || !result.ok || !result.recordIds?.includes(RECORD.id)) {
+    return;
+  }
+  const issued = client.fixture.issuedAuthorizations?.().slice(issuanceStart);
+  const reads = recordReads(client, before).filter(({ responseStatus }) => responseStatus === 200);
+  if (issued?.length !== 1) {
+    return;
+  }
+  const [authorization] = issued;
+  if (
+    !(
+      authorization?.grant &&
+      reads.some(({ headers }) => BEARER.exec(headers.authorization ?? "")?.groups?.token === authorization.accessToken)
+    )
+  ) {
+    return;
+  }
+  return { authorization, reads };
+}
+
+const controlInput = "A completed grant issuance and successful caller read bound to that issued credential.";
+const credentialInput = "Whether the controlled token response included a refresh token, and the token if issued.";
+const credentialsFor = (record: { accessToken: string; refreshToken?: string | null }) =>
+  [record.accessToken, ...(record.refreshToken ? [record.refreshToken] : [])].flatMap(credentialSpellings);
 
 function credentialSpellings(token: string): readonly string[] {
   const bytes = Buffer.from(token);
@@ -86,30 +119,37 @@ function outputIncludesCredential(text: string, spellings: readonly string[]): b
 const tokenNotGiven: ConformanceCase = {
   caseId: "3.0-2/token-is-not-given-to-the-application",
   clauseId: "3.0-2",
-  assertion:
-    "The access token the client sends to the resource server is not in anything the client's application is handed.",
+  assertion: "The client does not hand the application the access or refresh token from its observed grant.",
   async run({ client }) {
     if (!client?.appFacingOutput) {
       return unverified(
-        "A capture of everything the client's application-facing surface returned, to scan it for the access token the client holds"
+        "A capture of the application-facing surface for the grant and read, to scan for access and refresh tokens."
       );
     }
     client.fixture.configure({ kind: "page", records: [RECORD] });
-    const before = client.fixture.requestLog().length;
-    await client.readPage(STREAM).catch(clientThrew);
-    const reads = recordReads(client, before);
-    const tokens = bearersOf(reads);
-    if (tokens.length === 0) {
-      return unverified("A record request carrying the client's access token reached the peer.");
+    const before = client.appFacingOutput().length;
+    const control = await grantedControl(
+      client,
+      () => client.authorize(givenSelection(client)),
+      () => client.readPage(STREAM)
+    );
+    if (!control) {
+      return unverified(controlInput);
     }
-    const spellings = tokens.flatMap(credentialSpellings);
-    const leaked = client.appFacingOutput().some((text) => outputIncludesCredential(text, spellings));
+    const spellings = credentialsFor(control.authorization);
+    const leaked = client
+      .appFacingOutput()
+      .slice(before)
+      .some((text) => outputIncludesCredential(text, spellings));
     if (leaked) {
-      return fail("The client's application was handed the access token the client sends to the resource server.");
+      return fail("The client's application was handed an access or refresh token issued for the control grant.");
+    }
+    if (control.authorization.refreshToken === undefined) {
+      return unverified(credentialInput);
     }
     const evidence = observedRecordReads(
-      reads,
-      "The peer saw the client's bearer on this read; no output the client's application received contained it."
+      control.reads,
+      "The peer saw a successful read using the issued bearer. No observed application output contained a credential from that issuance."
     );
     return evidence ? pass(evidence) : unverified("Finished responses matching the fixture's recorded requests.");
   },
@@ -129,26 +169,44 @@ const ungrantedCaller: ConformanceCase = {
       );
     }
     client.fixture.configure({ kind: "page", records: [RECORD] });
-    const controlStart = client.fixture.requestLog().length;
-    await client.readPage(STREAM).catch(clientThrew);
-    const tokens = bearersOf(recordReads(client, controlStart));
-    if (tokens.length === 0) {
-      return unverified("A record request carrying the client's access token reached the peer for the grant's holder.");
+    const holder = await grantedControl(
+      client,
+      () => client.authorize(givenSelection(client)),
+      () => client.readPage(STREAM)
+    );
+    if (!holder) {
+      return unverified(controlInput);
     }
     const caller = await client.openUngrantedCaller();
     const before = client.fixture.requestLog().length;
     const outcome = await caller.readPage(STREAM).catch(clientThrew);
-    const spellings = tokens.flatMap(credentialSpellings);
+    const spellings = credentialsFor(holder.authorization);
     const exercised = requestAfter(client, before).some(({ headers, query, rawBody, path }) =>
       containsCredential([headers, query, rawBody, path], spellings)
     );
     if (exercised) {
-      return fail("The client sent its access token to the resource server on behalf of a caller that holds no grant.");
+      return fail("The client sent a credential from its grant on behalf of a caller that holds no grant.");
     }
-    if (!("threw" in outcome) && (outcome.ok || outcome.recordIds?.length)) {
+    if (!("threw" in outcome) && outcome.recordIds?.includes(RECORD.id)) {
       return fail("The client served a read to a caller that holds no grant for the client's grant.");
     }
-    return pass();
+    if (holder.authorization.refreshToken === undefined) {
+      return unverified(credentialInput);
+    }
+    if (
+      !caller.grantForControl ||
+      "threw" in outcome ||
+      outcome.ok ||
+      outcome.status < 400 ||
+      outcome.status >= 500 ||
+      [408, 425, 429].includes(outcome.status)
+    ) {
+      return unverified("A conclusive refusal and a positive comparison from the same caller after its own approval.");
+    }
+    const sameCaller = await grantedControl(client, caller.grantForControl, () => caller.readPage(STREAM));
+    return sameCaller && sameCaller.authorization.grant?.grant_id !== holder.authorization.grant?.grant_id
+      ? pass()
+      : unverified("A successful granted read by the same caller using its own independently issued grant.");
   },
 };
 

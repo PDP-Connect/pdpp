@@ -42,12 +42,14 @@ export type SeparatedResourceFault =
 
 export type Bindings = NonNullable<ResourceIntrospectionCall["context"]>["bindings"];
 
-export function separatedIssuer() {
+export function separatedIssuer(options: { readonly omitExpiry?: boolean } = {}) {
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ: "at+jwt" })).toString("base64url");
   return {
     issue(grant: FixtureGrant, expires: number) {
-      const claims = Buffer.from(JSON.stringify({ jti: randomUUID(), exp: Math.floor(expires / 1000), grant }));
+      const claims = Buffer.from(
+        JSON.stringify({ jti: randomUUID(), ...(!options.omitExpiry && { exp: Math.floor(expires / 1000) }), grant })
+      );
       const payload = `${header}.${claims.toString("base64url")}`;
       return `${payload}.${sign(null, Buffer.from(payload), privateKey).toString("base64url")}`;
     },
@@ -64,14 +66,14 @@ export function separatedIssuer() {
         return;
       }
       const { exp, grant } = JSON.parse(Buffer.from(payload, "base64url").toString()) as {
-        readonly exp: number;
+        readonly exp?: number;
         readonly grant: FixtureGrant;
       };
-      return now < exp
+      return exp === undefined || now < exp
         ? {
             active: true,
             pdpp_token_kind: "client",
-            exp,
+            ...(exp === undefined ? {} : { exp }),
             authorization_details: [{ type: DATA_ACCESS, grant }],
           }
         : undefined;

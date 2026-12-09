@@ -20,6 +20,7 @@ import {
 } from "../src/report/attestation.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
+import { declarationFor } from "../src/requirements/declared-outcomes.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 
 const UNKNOWN_OPTION = /Unknown option/u;
@@ -522,11 +523,19 @@ assert.ok(HOLDER_RECORD && HOLDER_RECORD.level === "must");
 const declarations = {
   hostedClientService: { dataHolder: "the app", holdsRecordPayload: false as const, source: "test declaration" },
 };
+// The app's own pass must be on a duty the declaration leaves with the app: a pass on a duty the service holds
+// names no part the suite assessed, so it is not the app's own pass.
+const OWN_RECORD = CORE_RECORDS.find(
+  (r) =>
+    r.role === "client" && r.level === "must" && r.evidenceMethod === "exchange" && !declarationFor(r, declarations)
+);
+assert.ok(OWN_RECORD);
+const ownRequired = { caseId: "executed", requirement: OWN_RECORD };
 const otherPartyPacket = (withOwnPass: boolean) => {
-  const records = withOwnPass ? [required.requirement, HOLDER_RECORD] : [HOLDER_RECORD];
+  const records = withOwnPass ? [ownRequired.requirement, HOLDER_RECORD] : [HOLDER_RECORD];
   const plan = buildAssessmentPlan({
     roles: ["client"],
-    cases: withOwnPass ? [required] : [],
+    cases: withOwnPass ? [ownRequired] : [],
     records,
     declarations,
   });
@@ -574,8 +583,8 @@ test("level by report kind: another party's duty neither blocks Registered nor c
   // The declaration counts only through the maintainer-bound plan: against the undeclared plan the rows differ.
   const plain = buildAssessmentPlan({
     roles: ["client"],
-    cases: [required],
-    records: [required.requirement, HOLDER_RECORD],
+    cases: [ownRequired],
+    records: [ownRequired.requirement, HOLDER_RECORD],
   });
   const unbound = fixtureAdmissions(withOwn.report, intake, { plan: plain });
   assert.equal(unbound.roles[0]?.registered.eligible, false);

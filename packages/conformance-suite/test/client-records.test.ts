@@ -77,6 +77,19 @@ function openReader(defect?: string, omitUnbound = false, unprofiled = false): O
                 ...(omitUnbound ? {} : { unbound: proofItem({ ...record, id: `${record.id}-other` }, TYPE, ROLE) }),
               }),
           }),
+      async readSyncPage(stream, changesSince) {
+        const query = new URLSearchParams({ changes_since: changesSince });
+        const reply = await fetch(`${fixtureUrl}/v1/streams/${stream}/records?${query}`, {
+          headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
+        });
+        const body = reply.ok ? ((await reply.json()) as { data: SyncRecord[] }) : undefined;
+        return {
+          ok: reply.ok,
+          status: reply.status,
+          records: body?.data.filter((row) => !("deleted" in row)) ?? [],
+          sourceClaims: { recordAbsent: false, collectionComplete: false },
+        };
+      },
       async readRecord(stream, id, instanceId) {
         const rs = await fetch(
           `${fixtureUrl}/v1/streams/${stream}/records/${encodeURIComponent(id)}?instance_id=${encodeURIComponent(instanceId)}`,

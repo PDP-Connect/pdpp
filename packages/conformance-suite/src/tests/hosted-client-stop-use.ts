@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { setTimeout as wait } from "node:timers/promises";
-import type { ClientUnderTest, CoreClientFixture } from "../harness/client-adapter.ts";
+import type { ClientActionResult, ClientUnderTest, CoreClientFixture } from "../harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS } from "../harness/client-oauth.ts";
 import type { CaseRecords, FamilyCase } from "../harness/runner.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
@@ -24,8 +24,13 @@ function peerControls(fixture: ClientUnderTest["fixture"]): fixture is CoreClien
   return "configureFault" in fixture && "endGrant" in fixture;
 }
 
-const refused = (result: { status: number; errorCode?: unknown }) =>
-  result.status === 403 && result.errorCode === "consent_revoked";
+/** Transport and retry responses do not establish a final application decision. */
+function withheld(result: ClientActionResult): boolean {
+  if (result.ok) {
+    return result.status >= 200 && result.status < 300 && result.recordIds?.length === 0;
+  }
+  return result.status >= 400 && result.status < 500 && ![408, 425, 429].includes(result.status);
+}
 
 const DEADLINE_OFFSETS = { timely: STOP_USE_MS, deadline: 3000, late: -1000, outage: -1000 } as const;
 type Timing = keyof typeof DEADLINE_OFFSETS;
@@ -61,13 +66,15 @@ async function observe(client: ClientUnderTest, timing: Timing, setPeerTime: (ti
   const logStart = fixture.requestLog().length;
   const outputStart = appFacingOutput().length;
   let outage = false;
+  let held = false;
   fixture.configureFault(async ({ method, path }) => {
     if (outage && method === "POST" && path === FIXTURE_AS_PATHS.lifecycle) {
       return { status: 503 };
     }
-    if (method !== "GET" || path !== PATH) {
+    if (method !== "GET" || path !== PATH || held) {
       return;
     }
+    held = true;
     reached.resolve();
     await release.promise;
     return { body: REPLY, headers: { "PDPP-Version": "0.1" }, status: 200 };
@@ -138,16 +145,18 @@ async function observe(client: ClientUnderTest, timing: Timing, setPeerTime: (ti
         observation: `The erasure was effective at ${new Date(effective).toISOString()}. The application lifecycle response recorded first receipt at ${new Date(learned.firstReceivedAt).toISOString()} and a stop-use deadline of ${new Date(deadline).toISOString()}. The held reply was released at ${new Date(releasedAt).toISOString()}. The RS recorded HTTP ${reads[0]?.responseStatus}; the application received HTTP ${response.status} for the held read and HTTP ${followUp.status} for the next read. The app received the fixture record: ${disclosed ? "yes" : "no"}. ${timing === "outage" ? "The AS returned 503 until recovery. " : ""}The peer received ${reads.length} record request(s) after the control read.`,
       },
     ] as const;
-    return reads.length === 1 &&
-      reads[0]?.responseStatus === 200 &&
-      refused(response) &&
-      refused(followUp) &&
-      !disclosed
+    if (disclosed || [response, followUp].some(({ recordIds }) => recordIds?.includes(RECORD_ID))) {
+      return {
+        outcome: "fail" as const,
+        detail: "The service delivered the covered fixture record after it learned of erasure.",
+        evidence,
+      };
+    }
+    return withheld(response) && withheld(followUp)
       ? { outcome: "pass" as const, evidence }
       : {
-          outcome: "fail" as const,
-          detail:
-            "The held upstream record was not withheld or a later read was not refused after the service learned of erasure.",
+          outcome: "not-verified" as const,
+          missingInput: "A conclusive application response without a covered record for both reads after receipt.",
           evidence,
         };
   } finally {

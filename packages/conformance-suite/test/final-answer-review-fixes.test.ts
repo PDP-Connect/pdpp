@@ -77,8 +77,32 @@ const issued = () => callback([["code", ARTIFACT]]);
 const invalid = () => callback([["error", EXPECTED]]);
 const initialPar = () => Response.json({ request_uri: "offline-receipt", expires_in: 120 }, { status: 201 });
 
-async function evaluate(target: AuthorizationFamily, control: Sent, probe: Sent) {
-  const { decisions } = await decideSentRefusals(target, [control], [[probe]]);
+/**
+ * A control that ends in a code is credited only when the owner's review was observed pending first (a code with no review
+ * is not that observation). The fixtures state the control's end; this gives it the review that precedes the end.
+ */
+async function throughReview(target: AuthorizationFamily, control: Sent): Promise<[AuthorizationFamily, Sent]> {
+  const ending = await control.open();
+  if (!ending.headers.get("Location")?.includes("code=")) {
+    return [target, control];
+  }
+  const review: AuthorizationReview = {
+    artifact: null,
+    shown: null,
+    retained: () => Promise.resolve(null),
+    revision: "fixture-revision",
+    finish: () => Promise.resolve(ending),
+  };
+  const opened = redirected(OWNER_REVIEW);
+  return [
+    { ...target, observeReviewEntry: (location) => Promise.resolve(location === OWNER_REVIEW ? review : null) },
+    { ...control, response: control.entry.viaPar ? control.response : opened, open: () => Promise.resolve(opened) },
+  ];
+}
+
+async function evaluate(target: AuthorizationFamily, valid: Sent, probe: Sent) {
+  const [family, control] = await throughReview(target, valid);
+  const { decisions } = await decideSentRefusals(family, [control], [[probe]]);
   return {
     semantic: refusalOutcome(decisions, [0], SOURCE),
     binding: refusalOutcome(decisions, [0], SOURCE, true),

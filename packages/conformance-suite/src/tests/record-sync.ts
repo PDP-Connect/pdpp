@@ -4,12 +4,25 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ResourceReferenceFixture, SparseProjectionFixture } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
+import { errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { object, rows } from "./record-wire.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
+
+/** A still-unobserved resumed read is not a verdict on its contents (Core 321, 2226, 2599). */
+function undecidedResume(response: PdppResponse) {
+  if (isCursorExpired(response)) {
+    return "The resumed sync reported 410 cursor_expired; the required rows were not observed.";
+  }
+  return isNonDecision(response.status) ? `HTTP ${response.status} did not decide the resumed sync.` : undefined;
+}
+
+function failedOrUnobservedResume(response: PdppResponse, contradiction: string, evidence: readonly Evidence[]) {
+  const missing = undecidedResume(response);
+  return missing ? unverified(missing, evidence) : fail(contradiction, evidence);
+}
 
 function terminal(response: PdppResponse) {
   const data = rows(response.json);
@@ -93,7 +106,11 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
     evidence.push(delta.evidence);
     const closed = terminal(delta);
     if (!closed) {
-      return fail("The valid sparse checkpoint did not resume to a terminal page.", evidence);
+      return failedOrUnobservedResume(
+        delta,
+        "The valid sparse checkpoint did not resume to a terminal page.",
+        evidence
+      );
     }
     const matching = closed.data.filter((row) => matches(row, record.id, record.instanceId));
     if (eligible ? matching.length !== 1 || !isDeepStrictEqual(matching[0]?.data, expectedData) : matching.length > 0) {
@@ -171,6 +188,10 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
   }
   const delta = await read(initial.checkpoint);
   evidence.push(delta.evidence);
+  const missing = undecidedResume(delta);
+  if (missing) {
+    return unverified(missing, evidence);
+  }
   const closed = terminal(delta);
   const matching = closed?.data.filter((row) => matches(row, record.id, record.instanceId)) ?? [];
   if (!closed || matching.length !== 1) {
@@ -225,6 +246,10 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
   }
   const unchanged = await list({ changes_since: baseline.checkpoint, limit: "2" });
   evidence.push(unchanged.evidence);
+  const controlMissing = undecidedResume(unchanged);
+  if (controlMissing) {
+    return unverified(controlMissing, evidence);
+  }
   const noChange = terminal(unchanged);
   if (!noChange || noChange.data.some(identity)) {
     return fail("The unchanged control session redelivered the referring row or failed to complete.", evidence);
@@ -257,14 +282,23 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
     return fail("The deleted disposable target was still directly visible.", evidence);
   }
   const resumedPage = await list({ cursor: nextCursor, limit: "1" });
-  const changed = await list({ changes_since: baseline.checkpoint, limit: "2" });
-  evidence.push(resumedPage.evidence, changed.evidence);
+  evidence.push(resumedPage.evidence);
+  const continuationMissing = undecidedResume(resumedPage);
+  if (continuationMissing) {
+    return unverified(continuationMissing, evidence);
+  }
   const later = terminal(resumedPage);
-  const delta = terminal(changed);
   const redactedData = { ...original, [referring.field]: redacted };
   if (!(later && isDeepStrictEqual(later.data.find(identity)?.data, redactedData))) {
     return fail("A continuation did not keep the referring row with the deleted target redacted in place.", evidence);
   }
+  const changed = await list({ changes_since: baseline.checkpoint, limit: "2" });
+  evidence.push(changed.evidence);
+  const deltaMissing = undecidedResume(changed);
+  if (deltaMissing) {
+    return unverified(deltaMissing, evidence);
+  }
+  const delta = terminal(changed);
   if (!(delta && isDeepStrictEqual(delta.data.find(identity)?.data, redactedData))) {
     return fail(
       "Target-only deletion did not redeliver the referring row from the completed control session.",
@@ -281,9 +315,12 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
   if (!targetIdentity(restored)) {
     return fail("The restored reference target could not be read back.", evidence);
   }
+  const replayMissing = undecidedResume(replay);
+  if (replayMissing) {
+    return unverified(replayMissing, evidence);
+  }
   if (!checkHistory) {
     return referenceReplayVerdict(
-      replay,
       Boolean(replayed && isDeepStrictEqual(replayed.data.find(identity)?.data, original)),
       [resumedPage.evidence, restored.evidence, replay.evidence]
     );
@@ -303,17 +340,14 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
   );
 }
 
-function referenceReplayVerdict(replay: PdppResponse, redelivered: boolean, evidence: readonly Evidence[]) {
+function referenceReplayVerdict(redelivered: boolean, evidence: readonly Evidence[]) {
   const verdict = redelivered
     ? pass(evidence)
     : fail(
         "The next session did not redeliver the resolved row that its previous page served with a redaction.",
         evidence
       );
-  const record = isNonDecision(replay.status)
-    ? unverified("A decided sync response from the checkpoint that served the redaction.", [replay.evidence])
-    : verdict;
-  return { ...verdict, byRecord: { "RS-23c": record } };
+  return { ...verdict, byRecord: { "RS-23c": verdict } };
 }
 
 async function checkDependencyHistory(
@@ -337,8 +371,9 @@ async function checkDependencyHistory(
   if (expired.status !== 410 || errorBody(expired)?.code !== "cursor_expired") {
     return fail("Removing the reference dependency history did not expire the original checkpoint.", evidence);
   }
-  if (isNonDecision(control.status)) {
-    return unverified(`HTTP ${control.status} did not decide the fresh-checkpoint control.`, evidence);
+  const missing = undecidedResume(control);
+  if (missing) {
+    return unverified(missing, evidence);
   }
   return terminal(control)
     ? pass(evidence)

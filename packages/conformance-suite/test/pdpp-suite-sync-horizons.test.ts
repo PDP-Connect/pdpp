@@ -25,8 +25,8 @@ test("late inserts are held until the next sync and a synthetic early insert fai
       const results: readonly AssertionResult[] = await runFamilyAssertions(testCase, {
         families: { resources: peer },
       });
-      assert.equal(results.length, 1);
-      const [result] = results;
+      assert.equal(results.length, 2);
+      const result = results.find(({ caseId }) => caseId.endsWith(`@${RECORD}`));
       assert.equal(result?.outcome, fault ? "fail" : "pass");
       assert.match(JSON.stringify(result), CONTINUATION_CAPTURE);
       assert.ok(!JSON.stringify(result).includes("synthetic write after page one"));

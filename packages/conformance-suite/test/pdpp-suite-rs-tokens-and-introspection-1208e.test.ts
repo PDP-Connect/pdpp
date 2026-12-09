@@ -9,6 +9,7 @@ import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import type { SeparatedResourceFault } from "../src/harness/standins/resources-separated.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionResult } from "../src/report/result.ts";
+import type { ApplicabilityDeclarations } from "../src/requirements/applicability.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { AUTHENTICATED_SCOPE_CASES } from "../src/tests/resource-family-authenticated-scope.ts";
 import { SEPARATED_RESOURCE_CASES } from "../src/tests/resource-family-separated.ts";
@@ -81,12 +82,28 @@ for (const fault of [false, true]) {
 
 const separatedIds = SEPARATED_RESOURCE_CASES.flatMap(({ requirements }) => requirements.map(({ id }) => id));
 
-async function runSeparated(family: ResourcesFamily, cases = SEPARATED_RESOURCE_CASES) {
+function roleManifest(state: "separated" | "co-located"): ApplicabilityDeclarations {
+  return {
+    topology: {
+      state,
+      evidence: [
+        { kind: "role-manifest", observedState: state, source: "fixture deployment manifest", sha256: "a".repeat(64) },
+      ],
+    },
+  };
+}
+
+async function runSeparated(
+  family: ResourcesFamily,
+  cases = SEPARATED_RESOURCE_CASES,
+  applicability?: ApplicabilityDeclarations
+) {
   const decisions: AssertionResult[] = [];
   for (const probe of cases) {
     assert.ok(FAMILY_CASES.resources?.includes(probe));
+    const adapter = { families: { resources: family }, ...(applicability && { applicability }) };
     // biome-ignore lint/performance/noAwaitInLoops: each case owns the clock and captures in turn.
-    decisions.push(...(await runFamilyAssertions(probe, { families: { resources: family } })));
+    decisions.push(...(await runFamilyAssertions(probe, adapter)));
   }
   return decisions;
 }
@@ -128,7 +145,11 @@ test("a target without separated controls names the missing input and a known co
       assert.match(result.missingInput, MISSING_SEPARATED);
       assert.notEqual(result.cause, "suite");
     }
-    const decisions = await runSeparated({ ...absent, resourceTopology: "co-located" });
+    const decisions = await runSeparated(
+      { ...absent, resourceTopology: "co-located" },
+      SEPARATED_RESOURCE_CASES,
+      roleManifest("co-located")
+    );
     for (const result of decisions) {
       if (result.outcome === "not-verified") {
         assert.ok(result.missingInput.includes("local-equivalent"), result.missingInput);
@@ -160,7 +181,7 @@ function resultFor(results: readonly AssertionResult[], id: string) {
   return result;
 }
 
-test("a separated declaration and an opened seam preserve the co-located exclusion even with missing input", async () => {
+test("only manifested or actually captured separation excludes the local-equivalent duty", async () => {
   const fixture = await startResourceStandIn();
   try {
     const authority = SEPARATED_RESOURCE_CASES.filter(({ requirements }) =>
@@ -168,7 +189,9 @@ test("a separated declaration and an opened seam preserve the co-located exclusi
     );
     const { openSeparatedResources: _open, ...absent } = fixture;
     const declared = await runSeparated({ ...absent, resourceTopology: "separated" }, authority);
-    assert.equal(resultFor(declared, "RS-3b").outcome, "not-applicable");
+    assert.equal(resultFor(declared, "RS-3b").outcome, "not-verified");
+    const evidenced = await runSeparated(absent, authority, roleManifest("separated"));
+    assert.equal(resultFor(evidenced, "RS-3b").outcome, "not-applicable");
     assert.equal(resultFor(declared, "RS-3a").outcome, "not-verified");
 
     const opened = await runSeparated({ ...fixture, resourceTopology: "co-located" }, authority);
@@ -182,7 +205,7 @@ test("a separated declaration and an opened seam preserve the co-located exclusi
       },
       authority
     );
-    assert.equal(resultFor(failedIssue, "RS-3b").outcome, "not-applicable");
+    assert.equal(resultFor(failedIssue, "RS-3b").outcome, "not-verified");
     assert.equal(resultFor(failedIssue, "RS-3a").outcome, "not-verified");
   } finally {
     await fixture.close();

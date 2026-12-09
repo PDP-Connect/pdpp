@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isDeepStrictEqual } from "node:util";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
@@ -224,22 +225,23 @@ const ownerScope: Inspect = async (probe) => {
   probe.decision(local, hasExactlyIds(local, [inside]), "an owner list restricted by subject, source, and connection");
 };
 
+function firstOwnerRecord(probe: OwnerProbe, reply: PdppResponse) {
+  const { records, instances } = probe.family.fixture.cast;
+  return dataOf(reply).find(({ id, instance_id }) => id === records.shared && instance_id === instances.first);
+}
+
 const noClientProjection: Inspect = async (probe) => {
   const { instances, records } = probe.family.fixture.cast;
+  const required = probe.family.fixture.streams.find(({ name }) => name === probe.primary)?.requiredFields ?? [];
+  input(!required.includes("body"), "An optional stored body outside the narrow client field selection");
   const { token } = await grantOf(probe.family, [
-    { name: probe.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    { name: probe.primary, fields: [...new Set([...required, "id", "title"])], instanceIds: [instances.first] },
   ]);
   const client = await probe.list(probe.primary, {}, token);
   const baseline = await probe.list(probe.primary);
   const sparse = await probe.list(probe.primary, { fields: "body" });
-  const { document } = await probe.metadata(probe.primary);
   const clientData = object(rowWith(client, records.shared)?.data);
-  const fullRecord = object(rowWith(baseline, records.shared)?.data);
-  const { body } = fullRecord;
-  const required = rows(object(document.schema).required).filter(
-    (field): field is string => typeof field === "string" && Object.hasOwn(fullRecord, field)
-  );
-  const expected = [...new Set(["body", ...required])].sort(compareCodePoints);
+  const { body } = object(firstOwnerRecord(probe, baseline)?.data);
   probe.control(
     ownerList(client) && typeof clientData.title === "string" && !Object.hasOwn(clientData, "body"),
     "a narrow client grant",
@@ -248,14 +250,33 @@ const noClientProjection: Inspect = async (probe) => {
   probe.control(ownerList(baseline) && typeof body === "string", "a populated owner read", baseline);
   probe.decision(
     sparse,
-    ownerList(sparse) &&
-      dataOf(sparse).some(
-        (row) =>
-          row.id === records.shared &&
-          object(row.data).body === body &&
-          same(Object.keys(object(row.data)).sort(compareCodePoints), expected)
-      ),
+    ownerList(sparse) && object(firstOwnerRecord(probe, sparse)?.data).body === body,
     "an owner field selection outside the client grant"
+  );
+};
+
+// Core 410, 449 and 2223: judge the schema floor separately from the absence of a client grant.
+const ownerSchemaFloor: Inspect = async (probe) => {
+  const required = input(
+    probe.family.fixture.streams.find(({ name }) => name === probe.primary)?.requiredFields,
+    "An independently seeded stream schema-required field inventory"
+  );
+  input(required.length > 0 && !required.includes("body"), "A nonempty schema floor distinct from the selected field");
+  const baseline = await probe.list(probe.primary);
+  const full = object(firstOwnerRecord(probe, baseline)?.data);
+  probe.control(
+    ownerList(baseline) && typeof full.body === "string" && required.every((field) => Object.hasOwn(full, field)),
+    "a populated owner record with the independently seeded required fields",
+    baseline
+  );
+  const sparse = await probe.list(probe.primary, { fields: "body" });
+  const sparseRecord = firstOwnerRecord(probe, sparse);
+  probe.control(ownerList(sparse) && Boolean(sparseRecord), "the same decoded owner record on a sparse read", sparse);
+  const selected = object(sparseRecord?.data);
+  probe.decision(
+    sparse,
+    required.every((field) => Object.hasOwn(selected, field) && isDeepStrictEqual(selected[field], full[field])),
+    "the schema-required fields and their original values in an owner sparse projection"
   );
 };
 
@@ -747,6 +768,7 @@ export const OWNER_QUERY_CASES = [
     ["8.L2236a", ownerScope],
     ["8.L2236b", noClientProjection],
   ]),
+  ownerCase("owner-schema-required-floor", [["8.L2223e", ownerSchemaFloor]]),
   ownerCase("owner-declared-range", [["8.L2241a", declaredRange]]),
   ownerCase("owner-typed-range", [
     ["8.L2241b", typedRange],

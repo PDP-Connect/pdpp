@@ -34,6 +34,7 @@ import {
   hasClauseCheck,
 } from "../requirements/matrix.ts";
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
+import { CLIENT_RECORD_COMPONENTS } from "../requirements/other-party.ts";
 import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import type { RefusedStatement, SlotAttestation } from "./attestation.ts";
@@ -195,6 +196,7 @@ export interface RecordAssessment extends Partial<SampledPass> {
     | "stale-declaration"
     | "no-case"
     | "signed-statement"
+    | "aggregate"
     | "external-artifact"
     | "not-tested"
     | "optional"
@@ -411,10 +413,6 @@ function caseRecord(
   };
 }
 
-/** The part a scoped pass names when the declaration describes none: fixed text, never a case's evidence. */
-export const UNDECLARED_SERVICE_PART =
-  "The part of this duty the service holds (the deployment declaration does not describe it further).";
-
 /**
  * A declaration fills in an unobserved outcome or identifies the scope of an observed pass.
  */
@@ -444,7 +442,16 @@ function declaredRecord(
   switch (declaration.kind) {
     case "other-party":
       return observed.outcome === "pass"
-        ? { ...observed, assessedPart: UNDECLARED_SERVICE_PART, otherParty: declaration.duty }
+        ? {
+            ...unverifiedRecord(
+              record,
+              "cases",
+              "target",
+              "A deployment declaration identifying the service's part and the cases that observe it."
+            ),
+            caseIds: observed.caseIds,
+            otherParty: declaration.duty,
+          }
         : otherPartyRecord(record, declaration.duty, observed.caseIds);
     case "not-applicable":
       return {
@@ -466,6 +473,40 @@ function declaredRecord(
   }
 }
 
+function checkRecordComponents(rows: readonly RecordAssessment[]): readonly RecordAssessment[] {
+  const byId = new Map(rows.map((row) => [row.record.id, row]));
+  return rows.map((row) => {
+    const componentIds = CLIENT_RECORD_COMPONENTS[row.record.id];
+    if (!(row.outcome === "pass" && componentIds)) {
+      return row;
+    }
+    const unresolved = componentIds.flatMap((id) => {
+      const component = byId.get(id);
+      if (
+        component?.outcome === "not-verified" &&
+        component.assessedPart === row.assessedPart &&
+        component.otherParty?.dataHolder === row.otherParty?.dataHolder
+      ) {
+        return [component];
+      }
+      return [];
+    });
+    if (unresolved.length === 0) {
+      return row;
+    }
+    const { testedOn: _testedOn, sampleNote: _sampleNote, ...judgment } = row;
+    return {
+      ...judgment,
+      outcome: "not-verified",
+      cause: unresolved.some(({ cause }) => cause === "suite") ? "suite" : "target",
+      blockedBy: [...new Set([...(row.blockedBy ?? []), ...unresolved.flatMap(({ caseIds }) => caseIds)])],
+      missingInputs: unresolved.flatMap((component) =>
+        component.missingInputs.map((input) => `${component.record.id}: ${input}`)
+      ),
+    };
+  });
+}
+
 /** Join planned records to the assessed cases. A record takes the worst outcome of its cases. */
 export function assessRecords(
   entries: readonly PlannedRecord[],
@@ -474,7 +515,7 @@ export function assessRecords(
   omitted: ReadonlySet<string>,
   signedStatements: readonly SignedStatement[]
 ): readonly RecordAssessment[] {
-  return entries.map((entry): RecordAssessment => {
+  const rows = entries.map((entry): RecordAssessment => {
     switch (entry.kind) {
       case "gap":
         return unverifiedRecord(
@@ -482,6 +523,13 @@ export function assessRecords(
           entry.cause === "suite" ? "no-case" : "external-artifact",
           entry.cause,
           entry.missingInput
+        );
+      case "aggregate":
+        return unverifiedRecord(
+          entry.record,
+          "aggregate",
+          "suite",
+          "Complete independent cross-deployment Resource Server operation coverage; sampled atomic checks cannot establish the whole interface."
         );
       case "statement-slot":
         return statementSlot(entry.record, signedStatements);
@@ -514,6 +562,30 @@ export function assessRecords(
       default:
         throw new Error("Unknown planned record.");
     }
+  });
+  const checked = checkRecordComponents(rows);
+  // A demonstrated required Section 8 failure contradicts the lead-in. No finite set of sampled
+  // positive responses here establishes complete implementation of the cross-deployment interface.
+  const rsFailures = rows.filter(
+    ({ record, outcome, basis }) =>
+      record.id.startsWith("8.") &&
+      record.role === "resource-server" &&
+      isRequiredLevel(record.level) &&
+      outcome === "fail" &&
+      basis === "cases"
+  );
+  return checked.map((row) => {
+    if (row.basis !== "aggregate" || rsFailures.length === 0) {
+      return row;
+    }
+    return {
+      record: row.record,
+      basis: "aggregate",
+      caseIds: [],
+      outcome: "fail",
+      missingInputs: [],
+      reason: `Contradicted by observed required Section 8 records: ${rsFailures.map(({ record }) => record.id).join(", ")}.`,
+    };
   });
 }
 

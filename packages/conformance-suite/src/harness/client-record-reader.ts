@@ -62,6 +62,8 @@ export interface IsolatedRecordReader {
   /** Invoke a new ordinary application read, also after refusal or a previous HTTP error. */
   readPage: (stream: string) => Promise<ClientRecordOutput>;
   readRecord?: (stream: string, id: string, instanceId: string) => Promise<ClientRecordOutput>;
+  /** Run an incremental application read and report its own source-level conclusions. */
+  readSyncPage?: (stream: string, changesSince: string) => Promise<ClientRecordOutput>;
   /** When supported, invoke ordinary refresh of this reader's credential and ingest the reply before returning. */
   refresh?: () => Promise<ClientActionResult>;
 }

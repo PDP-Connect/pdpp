@@ -27,9 +27,11 @@ const issue = (result: Awaited<ReturnType<typeof read>>, id: string) => {
   return row;
 };
 
+const EMPTY_INVENTORY = { types: [], source: "Independent evidence-type inventory", sha256: "a".repeat(64) } as const;
+
 function fixture(
   t: TestContext,
-  options: { unknownItem?: boolean; tombstoneEvidence?: boolean } = {}
+  options: { unknownItem?: boolean; tombstoneEvidence?: boolean; emptyInventory?: boolean } = {}
 ): ResourcesFamily {
   let current = "";
   let deleted = false;
@@ -69,6 +71,7 @@ function fixture(
       blobs: [],
       streams: [],
       sourceId: ORIGIN,
+      ...(options.emptyInventory && { evidenceTypeInventory: EMPTY_INVENTORY }),
       storedInstances: [STORE],
       cast: {
         streams: { primary: "items", related: "related", unrelated: "unrelated" },
@@ -103,13 +106,17 @@ function read(family: ResourcesFamily) {
   return runFamilyAssertions(PROFILE_EVIDENCE_CASE, { families: { resources: family } });
 }
 
-test("no item establishes the Core 466 condition is absent, not a pass for 4.7-29a", async (t) => {
-  const result = await read(fixture(t));
+test("no item and an empty independent inventory establish the Core 466 condition is absent for 4.7-29a", async (t) => {
+  const result = await read(fixture(t, { emptyInventory: true }));
   const row = issue(result, "4.7-29a");
-  assert.equal(row.outcome, "not-applicable");
   assert.ok(row.outcome === "not-applicable");
   assert.deepEqual(row.condition, { coreLine: 466, condition: "an item that it cannot check" });
   assert.ok(CORE[465]?.includes(row.condition.condition));
+});
+
+test("no item and no independent inventory leave 4.7-29a Not verified, never a pass or an excuse", async (t) => {
+  const result = await read(fixture(t));
+  assert.equal(issue(result, "4.7-29a").outcome, "not-verified");
 });
 
 test("an unexplained fixture item is unresolved without its profile, not absent or sampled", async (t) => {
@@ -118,13 +125,12 @@ test("an unexplained fixture item is unresolved without its profile, not absent 
   assert.equal(issue(result, "RS-28c").outcome, "not-verified");
 });
 
-test("the no-profile report cites only the observed read and tombstone samples", async (t) => {
+test("with no delivered item only the tombstone sample passes; the ordinary read gives no credit", async (t) => {
   const result = await read(fixture(t));
   const ordinary = issue(result, "RS-28c");
   const tombstone = issue(result, "RS-28d");
-  assert.ok(ordinary.outcome === "pass");
+  assert.equal(ordinary.outcome, "not-verified");
   assert.ok(tombstone.outcome === "pass");
-  assert.ok(ordinary.testedOn?.[0].assertion.includes("item shape, references and verification were not exercised"));
   assert.ok(tombstone.testedOn?.[0].assertion.includes("evidence-only change eligibility was not exercised"));
 });
 

@@ -59,6 +59,25 @@ export function isReportableErrorCode(code: unknown): code is string {
   return typeof code === "string" && REPORTABLE_ERRORS.has(code);
 }
 
+/** A control may admit the request, but only an observed pending review can support a refusal Pass. */
+export interface PublicRefusalControl {
+  readonly entry: string;
+  readonly observation: string;
+  readonly pendingOwnerReview: boolean;
+}
+
+export function missingPendingPublicRefusalControl(
+  entry: string,
+  controls: readonly PublicRefusalControl[]
+): string | undefined {
+  const matching = controls.filter((control) => control.entry === entry);
+  if (matching.some((control) => control.pendingOwnerReview)) {
+    return;
+  }
+  const observations = [...new Set(matching.map(({ observation }) => observation))];
+  return observations.length ? `${entry} (${observations.join("; ")})` : entry;
+}
+
 export function isErrorCode(code: string): boolean {
   return code.length > 0 && !NON_ERROR_CHARACTER.test(code);
 }

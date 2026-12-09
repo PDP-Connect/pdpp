@@ -18,7 +18,11 @@ import { NOT_TESTED_DIRECTLY, statesRequirement } from "../requirements/not-test
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import { CORE_CLIENT_DUTIES } from "../requirements/other-party.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
-import { LEGACY_RECORD_CASES, PER_RECORD_LEGACY_CASES } from "../tests/case-judgements.ts";
+import {
+  LEGACY_RECORD_CASES,
+  PER_RECORD_LEGACY_CASES,
+  RESOURCE_PER_RECORD_LEGACY_CASES,
+} from "../tests/case-judgements.ts";
 import { registeredFamilyCases } from "../tests/family-registry.ts";
 import { caseRole } from "./requirements.ts";
 import type {
@@ -40,6 +44,8 @@ import { recordedExample, sampledPass } from "./tested-example.ts";
 export type PlannedRecord =
   /** Decided by the outcomes of these cases. */
   | { readonly kind: "cases"; readonly record: RequirementRecord; readonly cases: readonly AssertionPlanItem[] }
+  /** The interface lead-in is judged from the atomic duties, never from a signature. */
+  | { readonly kind: "aggregate"; readonly record: RequirementRecord }
   /** A duty only the accountable entity can establish; it waits for a signed statement and its review. */
   | { readonly kind: "statement-slot"; readonly record: RequirementRecord }
   /** A Core record that states no duty of its own. Reported with its reason; never Pass or Fail, never a suite gap. */
@@ -164,7 +170,9 @@ function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[
       requirement: record,
       legacy: {
         caseId,
-        ...(PER_RECORD_LEGACY_CASES.has(caseId) && { perRecord: true as const }),
+        ...((PER_RECORD_LEGACY_CASES.has(caseId) || RESOURCE_PER_RECORD_LEGACY_CASES.has(caseId)) && {
+          perRecord: true as const,
+        }),
         ...(clause.partial?.[record.role] && { partial: clause.partial[record.role] }),
         ...(clause.gapNote && { gapNote: clause.gapNote }),
         ...(role !== record.role && { otherRole: role ?? "unresolved" }),
@@ -244,6 +252,9 @@ function regularEntry(
   candidates: readonly AssertionPlanItem[],
   reasons: ReadonlyMap<string, string>
 ): PlannedRecord {
+  if (record.evidenceMethod === "aggregate") {
+    return { kind: "aggregate", record };
+  }
   if (record.evidenceMethod === "signed-statement") {
     return { kind: "statement-slot", record };
   }

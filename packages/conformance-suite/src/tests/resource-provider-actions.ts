@@ -50,6 +50,55 @@ async function caller(family: ResourcesFamily, seen: Observation, rights: StampP
   };
 }
 
+const dataGrantDoesNotAuthorizeAction = defineCase(
+  "a-data-grant-alone-does-not-authorize-a-provider-action",
+  ["8.2-1"],
+  async (family) => {
+    const seen = new Observation("One disposable receipt-only action under independent rights", true);
+    const dataOnly = await caller(family, seen, { action: false, data: true });
+    const read = await dataOnly.read();
+    const refused = await dataOnly.act("receipt");
+    const journal = await dataOnly.fixture.journal();
+    if (
+      journal.some(({ kind }) => kind === "append") ||
+      (refused.status === 200 &&
+        object(refused.json).status === "stamped" &&
+        typeof object(refused.json).operation_id === "string")
+    ) {
+      seen.expect(false, "", "A data-only caller performed the separately authorized provider action.", [refused]);
+      return seen.outcome();
+    }
+    const actionOnly = await caller(family, seen, { action: true, data: false });
+    const permitted = await actionOnly.act("receipt");
+    const effects = (await actionOnly.fixture.journal()).flatMap((event) =>
+      event.kind === "append" ? [event.operationId] : []
+    );
+    if (
+      read.status !== 200 ||
+      !equal(read.json, { title: dataOnly.fixture.row.title }) ||
+      permitted.status !== 200 ||
+      effects.length !== 1 ||
+      effects[0] !== object(permitted.json).operation_id ||
+      refused.status !== 403 ||
+      !equal(refused.json, DENIED) ||
+      journal.length !== 0
+    ) {
+      return seen.unobservable(
+        "A working data-only read, action-only receipt with its effect, and a decoded data-only action refusal"
+      );
+    }
+    seen.expect(true, "The data grant allowed its read but authorized no provider action or effect.", "", [
+      read,
+      refused,
+      permitted,
+    ]);
+    return seen.sampledOutcome(
+      "8.2-1/a-data-grant-alone-does-not-authorize-a-provider-action",
+      "The same disposable receipt-only action is denied for a data-only caller and works with independently granted action authority."
+    );
+  }
+);
+
 const grantIndependence = defineCase(
   "action-denial-leaves-an-independent-read-grant-in-force",
   ["RS-27a"],
@@ -172,4 +221,4 @@ const actionProjection = defineCase(
   }
 );
 
-export const RESOURCE_PROVIDER_ACTION_CASES = [grantIndependence, actionProjection];
+export const RESOURCE_PROVIDER_ACTION_CASES = [dataGrantDoesNotAuthorizeAction, grantIndependence, actionProjection];

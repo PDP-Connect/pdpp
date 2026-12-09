@@ -21,7 +21,7 @@ import {
 } from "../src/report/attestation.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import type { SubjectPins } from "../src/report/subject.ts";
-import { SEC8_RECORDS } from "../src/requirements/records/sec8.ts";
+import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 
 const SIGNATURE_WORD = /signature/iu;
 const MAX_AGE_WORD = /maxAgeDays/u;
@@ -42,11 +42,11 @@ const SUBJECT: SubjectPins = {
 const OTHER_SUBJECT: SubjectPins = { ...SUBJECT, artifactSha256: [hex("other-image")] };
 
 const requirement = (id: string) => {
-  const found = SEC8_RECORDS.find((record) => record.id === id);
+  const found = CORE_RECORDS.find((record) => record.id === id);
   assert.ok(found, id);
   return found;
 };
-const STATEMENT_SLOT = requirement("8.0-1"); // evidence method: signed-statement
+const STATEMENT_SLOT = requirement("8.17-2"); // evidence method: signed-statement
 const EXECUTABLE = requirement("8.L1957a"); // evidence method: exchange
 assert.equal(STATEMENT_SLOT.evidenceMethod, "signed-statement");
 assert.equal(EXECUTABLE.evidenceMethod, "exchange");

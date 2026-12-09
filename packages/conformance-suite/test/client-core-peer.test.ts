@@ -211,7 +211,13 @@ test("form PAR binds the selection, PKCE and callback to a single redemption", a
   const tokens = await json<Tokens>(await redeem(as, code));
   await error(await redeem(as, code), 400, "invalid_grant");
   assert.deepEqual(peer.issuedAuthorizations(), [
-    { selection: BASIC, grant: granted(tokens), accessToken: tokens.access_token },
+    {
+      selection: BASIC,
+      grant: granted(tokens),
+      accessToken: tokens.access_token,
+      // The fixture records the refresh token it issued, or null when the reply carried none.
+      refreshToken: tokens.refresh_token ?? null,
+    },
   ]);
   const eventuallyExpired = await form(as.pushed_authorization_request_endpoint, params);
   const { request_uri: expiredUri } = await json<{ request_uri: string }>(eventuallyExpired);

@@ -42,6 +42,7 @@ import {
 const TRAILING_SLASH = /\/$/u;
 const CONTROL_CHARACTER = /\p{Cc}/u;
 const BEARER_WORD = /\bBearer\b/iu;
+const INACTIVE_BEARER = /(?:^|,\s*)Bearer\s+[^\r\n]*?\berror=(?:"invalid_token"|invalid_token)(?=\s|,|$)/iu;
 async function observeBlobFetch(
   family: ResourcesFamily,
   seen: Observation,
@@ -498,7 +499,7 @@ const errors = defineCase(
       {
         label: "malformed limit",
         path: `/streams/${names.primary}/records`,
-        options: { token, query: { limit: "0" } },
+        options: { token, query: { limit: "abc" } },
         status: 400,
         type: "invalid_request_error",
         code: "invalid_request",
@@ -522,7 +523,7 @@ const errors = defineCase(
       seen.expectResponse(
         response,
         response.status === probe.status && error.type === probe.type && matchesResourceError(response, probe.code),
-        `The ${probe.label} error carried type, code, message and request_id.`,
+        `The ${probe.label} error matched the expected HTTP status, type and code.`,
         `The ${probe.label} response had status ${response.status} but did not match the expected error envelope.`,
         `A resource response to the ${probe.label} probe`
       );
@@ -705,6 +706,14 @@ const unknownParameters = defineCase(
     const { token } = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
+    const path = `/streams/${names.primary}/records`;
+    const control = new Observation("The same granted record list without unsupported parameters", true);
+    const ordinary = await control.get(family, path, { token });
+    if (!decodedListReply(ordinary) || dataOf(ordinary).length === 0) {
+      return control.unobservable(
+        "A populated list for the same grant, path and supported request before judging query rejection"
+      );
+    }
     for (const query of [
       { bogus: "1" },
       { view: "basic" },
@@ -713,8 +722,10 @@ const unknownParameters = defineCase(
     ]) {
       const name = Object.keys(query)[0] ?? "";
       const seen = probeFor(name);
+      seen.adopt(control, ordinary);
+      seen.expect(true, "The same grant returned an ordinary populated list before the probe.", "", [ordinary]);
       // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-      const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
+      const response = await seen.get(family, path, { token, query });
       const matches =
         name === "bogus" || name === "view"
           ? response.status === 400
@@ -722,7 +733,7 @@ const unknownParameters = defineCase(
       seen.expectResponse(
         response,
         matches,
-        `${name} was rejected with 400.`,
+        `${name} was rejected with the required 400.`,
         `${name} returned ${response.status} without the required refusal.`,
         "A resource response to the unsupported parameter"
       );
@@ -840,6 +851,15 @@ function servedExactAlternate(response: PdppResponse, alias: string): boolean {
   );
 }
 
+/** A 400 from version validation did not establish that the operation selected a contract. */
+function versionFieldRefusal(response: PdppResponse): boolean {
+  const error = errorOf(response);
+  return (
+    response.status === 400 &&
+    (error.code === "unsupported_version" || (error.code === "invalid_request" && error.param === "PDPP-Version"))
+  );
+}
+
 const versioning = defineCase(
   "version-selection-and-rejection",
   [
@@ -854,6 +874,10 @@ const versioning = defineCase(
     "8.L2442e",
     "8.L2498c",
     "8.L2484c",
+    "8.17-10",
+    "8.17-11",
+    "8.17-12",
+    "8.17-13",
     "8.17-18",
   ],
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Arrange and capture each independent version duty before combining its result.
@@ -971,6 +995,8 @@ const versioning = defineCase(
     }
 
     const malformedSeen = new Observation("Malformed PDPP-Version on client reads", true);
+    const malformedParam = new Observation("Error parameter on malformed PDPP-Version", true);
+    const malformedOmission = new Observation("No selected contract on malformed PDPP-Version", true);
     const malformedDisclosure = new Observation("Refused malformed PDPP-Version reply carries no record data", true);
     for (const malformed of ['"0.1"', "", "0.1, 0.1"]) {
       // biome-ignore lint/performance/noAwaitInLoops: each malformed value is one exchange, made in the probe order.
@@ -983,11 +1009,32 @@ const versioning = defineCase(
       const error = errorOf(response);
       malformedSeen.expectResponse(
         response,
-        response.status === 400 && error.code === "invalid_request" && error.param === "PDPP-Version",
+        response.status === 400 && error.code === "invalid_request",
         `${JSON.stringify(malformed)} was rejected as invalid_request.`,
         `${JSON.stringify(malformed)} returned ${response.status}, not 400 invalid_request.`,
         "A protocol decision for the response resource-server reply"
       );
+      malformedParam.adopt(malformedSeen, response);
+      malformedOmission.adopt(malformedSeen, response);
+      // The request isolates a malformed version. A recognized version error decides the parameter and
+      // omission independently of whether the classification or the parameter itself was correct.
+      if (response.status === 400 && (error.code === "invalid_request" || error.code === "unsupported_version")) {
+        malformedParam.expect(
+          error.param === "PDPP-Version",
+          "The malformed-version error named PDPP-Version.",
+          "The malformed-version error did not name PDPP-Version.",
+          [response]
+        );
+        malformedOmission.expect(
+          !response.headers.has("pdpp-version"),
+          "The malformed-version error omitted PDPP-Version.",
+          "The malformed-version error included PDPP-Version without selecting a contract.",
+          [response]
+        );
+      } else {
+        malformedParam.unresolved("A version-field error on the malformed request");
+        malformedOmission.unresolved("A failed version validation without contract selection");
+      }
       malformedDisclosure.adopt(malformedSeen, response);
       malformedDisclosure.expectResponse(
         response,
@@ -1004,13 +1051,17 @@ const versioning = defineCase(
       observeVersion: true,
       headers: { "PDPP-Version": "0.1" },
     });
-    main.expectResponse(
-      refused,
-      refused.status === 403 && refused.headers.get("pdpp-version") === "0.1",
-      "An error response reported the selected contract.",
-      "An error response omitted the selected PDPP-Version.",
-      "A protocol decision for the refused resource-server reply"
-    );
+    if (versionFieldRefusal(refused)) {
+      main.unresolved("An authorization refusal after the ungranted request selects the supported 0.1 contract");
+    } else {
+      main.expectResponse(
+        refused,
+        refused.status === 403 && refused.headers.get("pdpp-version") === "0.1",
+        "An authorization error response reported the selected contract.",
+        "An authorization error response did not report the selected PDPP-Version.",
+        "A protocol decision for the refused resource-server reply"
+      );
+    }
     const metadataVersion = new Observation("Default contract in protected resource metadata", true);
     const metadata = await metadataVersion.raw(family, protectedResourceMetadataUrl(family.resource));
     metadataVersion.expectResponse(
@@ -1028,6 +1079,8 @@ const versioning = defineCase(
     const aliasOutcomes = joinOutcomes([aliasCode.outcome(), aliasParam.outcome(), aliasFallback.outcome()]);
     const disclosure = joinOutcomes([aliasDisclosure.outcome(), malformedDisclosure.outcome()]);
     const malformedOutcome = malformedSeen.outcome();
+    const malformedParamOutcome = malformedParam.outcome();
+    const malformedOmissionOutcome = malformedOmission.outcome();
     return {
       byRecord: {
         "RS-11a": joinOutcomes([
@@ -1036,6 +1089,8 @@ const versioning = defineCase(
           alternate.outcome(),
           aliasOutcomes,
           malformedOutcome,
+          malformedParamOutcome,
+          malformedOmissionOutcome,
           disclosure,
           main.outcome(),
           metadataVersion.outcome(),
@@ -1050,6 +1105,13 @@ const versioning = defineCase(
         "8.L2417c": aliasFallback.outcome(),
         "8.L2442e": malformedSeen.sampledOutcome(caseId, "A quoted, empty, and comma-separated HTTP version value"),
         "8.L2484c": disclosure,
+        "8.17-10": malformedSeen.sampledOutcome(
+          caseId,
+          "Invalid version status and code on three malformed list requests"
+        ),
+        "8.17-11": joinOutcomes([aliasParam.outcome(), malformedParamOutcome]),
+        "8.17-12": joinOutcomes([exactOutcome, main.outcome()]),
+        "8.17-13": joinOutcomes([aliasFallback.outcome(), malformedOmissionOutcome]),
         "8.17-18": binding,
       },
     };
@@ -1058,7 +1120,7 @@ const versioning = defineCase(
 
 const clientMetadata = defineCase(
   "client-stream-metadata-is-a-grant-projection",
-  ["RS-15a", "8.L2110a", "8.L2110b", "8.L2110c", "8.L2110d", "8.L2110f", "8.L2110g", "RS-15b", "RS-15c"],
+  ["RS-15a", "8.L2110a", "8.L2110b", "8.L2110c", "8.L2110d", "8.L2110f", "RS-15b", "RS-15c"],
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const seen = new Observation("Stream metadata read with a client token", true);
@@ -1246,7 +1308,7 @@ function expectCoreChallenge(
   success: string,
   failure: string
 ): void {
-  const versionRefusal = response.status === 400 && errorOf(response).code === "unsupported_version";
+  const versionRefusal = versionFieldRefusal(response);
   observation.expectResponse(
     response,
     response.status === 401 && matches,
@@ -1260,7 +1322,7 @@ function expectCoreChallenge(
 
 const protectedMetadata = defineCase(
   "protected-resource-metadata-and-challenge",
-  ["RS-16a", "RS-16c", "8.L2036a", "8.L2036b", "8.L2036c", "8.L2038a"],
+  ["RS-16a", "RS-16c", "8.L2036a", "8.L2036b", "8.L2036c", "8.L2038a", "8.16-7"],
   async (family) => {
     const document = new Observation("RFC 9728 metadata document", true);
     const unauthenticated = new Observation("Unauthenticated request for the protected resource", true);
@@ -1317,6 +1379,32 @@ const protectedMetadata = defineCase(
       "A rejected token was challenged with error=invalid_token.",
       `The rejected token received HTTP ${refused.status} without the required 401 invalid_token challenge.`
     );
+    const inactiveVersion = new Observation(
+      "Inactive bearer across supported, unsupported and malformed versions",
+      true
+    );
+    inactiveVersion.adopt(rejected, refused);
+    expectCoreChallenge(
+      inactiveVersion,
+      refused,
+      INACTIVE_BEARER.test(refusedChallenge),
+      "The inactive bearer received its 401 challenge on the supported contract request.",
+      "The inactive bearer did not receive its 401 Bearer invalid_token challenge."
+    );
+    for (const version of ["0.1.0", '"0.1"']) {
+      // biome-ignore lint/performance/noAwaitInLoops: Preserve the order of the two independent precedence observations.
+      const result = await inactiveVersion.raw(family, family.protectedUrl, {
+        headers: { "PDPP-Version": version },
+        token: "not-an-issued-token",
+      });
+      expectCoreChallenge(
+        inactiveVersion,
+        result,
+        INACTIVE_BEARER.test(result.headers.get("www-authenticate") ?? ""),
+        "The inactive bearer received its 401 challenge before version validation.",
+        "A request with an inactive bearer and a version error did not receive its 401 Bearer invalid_token challenge."
+      );
+    }
     const challengeOutcome = joinOutcomes([scheme.outcome(), pointer.outcome()]);
     return {
       byRecord: {
@@ -1326,6 +1414,10 @@ const protectedMetadata = defineCase(
         "8.L2036b": rejected.outcome(),
         "8.L2036c": pointer.outcome(),
         "8.L2038a": identity.outcome(),
+        "8.16-7": inactiveVersion.sampledOutcome(
+          "RS-16a/protected-resource-metadata-and-challenge",
+          "An inactive bearer with the supported contract, an unsupported version and a quoted version"
+        ),
       },
     };
   }

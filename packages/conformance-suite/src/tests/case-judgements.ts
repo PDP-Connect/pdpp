@@ -26,8 +26,22 @@ export const PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "AS-53/minimum-time-window-requires-declared-time-field",
 ]);
 
+/** These resource cases split related wire observations without running a destructive fixture again. */
+export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
+  "RS-11/http-contract-confirmation-on-read",
+  "RS-11/unsupported-version-rejected",
+  "RS-20/time-window-tombstones-only-for-visible-records",
+]);
+
 /** Legacy cases that make an isolated observation for a Core record. The aggregate verdict never substitutes for it. */
 export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly string[]; sample?: string }>> = {
+  "4.7-23": {
+    caseIds: [
+      "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+      "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+    ],
+    sample: "Independent grants and changed requested fields only; stream, order and opening inputs are separate.",
+  },
   "4.2-1a": {
     caseIds: [
       "4.2-1/append-only-retry-preserves-record-and-history",
@@ -303,8 +317,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "the probe shows a client filter on an undeclared field is refused with 400 invalid_request; a refusal made after a declaration check returns the same reply, so the order is not visible on the wire",
   },
   "RS-15a/client-stream-metadata-is-a-grant-projection": {
-    "8.L2110g":
-      "the clause that a source-declaration change after grant issuance is not visible here needs a declaration change between issuance and the read, and the family has no control for one; the probe reads the client metadata of an unchanged declaration",
     "RS-15b":
       "the probe shows the client metadata carries no query, view or relationship capability; the clause that no source-declaration change made after grant issuance reaches the metadata needs a declaration change between issuance and the read, and the family has no control for one",
     "RS-15c":

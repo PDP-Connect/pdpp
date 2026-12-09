@@ -872,6 +872,47 @@ async function checkOwnerFilterNarrows({ adapter, streams, path }: CaseContext):
       );
 }
 
+function versionErrorOnProbe(response: PdppResponse): boolean {
+  const code = errorBody(response)?.code;
+  return response.status === 400 && (code === "invalid_request" || code === "unsupported_version");
+}
+
+function versionErrorParam(response: PdppResponse, evidence: readonly Evidence[]): CaseVerdict {
+  if (!versionErrorOnProbe(response)) {
+    return unverified("A version-field error for the version probe", evidence);
+  }
+  return errorBody(response)?.param === "PDPP-Version"
+    ? pass(evidence)
+    : fail("The version-field error did not name PDPP-Version.", evidence);
+}
+
+function versionSelection(responses: readonly PdppResponse[], evidence: readonly Evidence[]): CaseVerdict {
+  if (responses.some((read) => isNonDecision(read.status))) {
+    return unverified("Deciding responses to the implicit and explicit 0.1 controls", evidence);
+  }
+  return responses.every((read) => read.status === 200 && read.headers.get("pdpp-version") === "0.1")
+    ? pass(evidence)
+    : fail("A successful read without a version and with exact 0.1 must confirm 0.1.", evidence);
+}
+
+function quotedVersionStatus(response: PdppResponse, evidence: readonly Evidence[]): CaseVerdict {
+  if (isNonDecision(response.status)) {
+    return unverified("A deciding response to the quoted version", evidence);
+  }
+  return response.status === 400 && errorBody(response)?.code === "invalid_request"
+    ? pass(evidence)
+    : fail("A quoted version must return 400 invalid_request.", evidence);
+}
+
+function rejectedVersionHeader(response: PdppResponse, evidence: readonly Evidence[]): CaseVerdict {
+  if (!versionErrorOnProbe(response)) {
+    return unverified("A failed version validation without contract selection", evidence);
+  }
+  return response.headers.has("pdpp-version")
+    ? fail("The version error included PDPP-Version without selecting a contract.", evidence)
+    : pass(evidence);
+}
+
 export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-30/sparse-fieldset-preserves-frozen-required-data",
@@ -2329,25 +2370,26 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return unverified("The target could not issue a grant for a seeded stream.");
       }
-      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+      const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+      const control = await verifyPositiveRecordsRead(adapter, recordsPath, grant.accessToken);
+      if (control.outcome !== "pass") {
+        return unverified(
+          "A populated list on the same granted path before judging an unknown parameter",
+          control.evidence
+        );
+      }
+      const response = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
         query: { pdpp_conformance_unknown_param: "1" },
       });
+      const evidence = [...(control.evidence ?? []), response.evidence];
       if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
-      }
-      if (response.status === 200) {
-        return fail("An unknown query parameter was silently ignored and the request served. Section 8 requires 400.", [
-          response.evidence,
-        ]);
-      }
-      if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, evidence);
       }
       if (response.status !== 400) {
-        return fail(`Expected 400 for an unknown query parameter, got ${response.status}.`, [response.evidence]);
+        return fail(`Expected 400 for an unknown query parameter, got ${response.status}.`, evidence);
       }
-      return pass([response.evidence]);
+      return pass(evidence);
     },
   },
 
@@ -2392,19 +2434,14 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (isNonDecision(response.status)) {
         return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
-      if (response.status !== 400 || error?.code !== "unsupported_version" || error.param !== "PDPP-Version") {
-        return fail(
-          "Expected 400 unsupported_version naming PDPP-Version for the unsupported 0.1.0 identifier.",
-          evidence
-        );
-      }
-      if (response.headers.has("pdpp-version")) {
-        return fail(
-          "The version error selected a PDPP-Version even though the requested contract was unsupported.",
-          evidence
-        );
-      }
-      return pass(evidence);
+      const unsupported =
+        response.status === 400 && error?.code === "unsupported_version"
+          ? pass(evidence)
+          : fail("Expected 400 unsupported_version for the unsupported 0.1.0 identifier.", evidence);
+      const param = versionErrorParam(response, evidence);
+      const omission = rejectedVersionHeader(response, evidence);
+      const result = [unsupported, param, omission].find(({ outcome }) => outcome !== "pass") ?? pass(evidence);
+      return { ...result, byRecord: { "8.17-7": unsupported, "8.17-11": param, "8.17-13": omission } };
     },
   },
   {
@@ -2426,26 +2463,21 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const implicit = await request(adapter.baseUrl, endpoint, { token });
       const explicit = await request(adapter.baseUrl, endpoint, { token, headers: { "PDPP-Version": "0.1" } });
       const malformed = await request(adapter.baseUrl, endpoint, { token, headers: { "PDPP-Version": '"0.1"' } });
-      const evidence = [implicit.evidence, explicit.evidence, malformed.evidence];
-      if ([implicit, explicit].some((read) => read.status !== 200 || read.headers.get("pdpp-version") !== "0.1")) {
-        return fail(
-          "A successful read without a version and with exact 0.1 must confirm a single selected 0.1 value.",
-          evidence
-        );
-      }
-      const error = errorBody(malformed);
-      if (
-        malformed.status !== 400 ||
-        error?.code !== "invalid_request" ||
-        error.param !== "PDPP-Version" ||
-        malformed.headers.has("pdpp-version")
-      ) {
-        return fail(
-          "A quoted version must return 400 invalid_request naming PDPP-Version, with no version selected.",
-          evidence
-        );
-      }
-      return pass(evidence);
+      const selectionEvidence = [implicit.evidence, explicit.evidence];
+      const selected = versionSelection([implicit, explicit], selectionEvidence);
+      const evidence = [malformed.evidence];
+      const status = quotedVersionStatus(malformed, evidence);
+      const param = versionErrorParam(malformed, evidence);
+      const omission = rejectedVersionHeader(malformed, evidence);
+      const outcomes = [selected, status, param, omission];
+      const result =
+        outcomes.find(({ outcome }) => outcome === "fail") ??
+        outcomes.find(({ outcome }) => outcome === "not-verified") ??
+        pass([...selectionEvidence, ...evidence]);
+      return {
+        ...result,
+        byRecord: { "8.17-7": selected, "8.17-10": status, "8.17-11": param, "8.17-13": omission },
+      };
     },
   },
 

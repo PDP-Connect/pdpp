@@ -32,6 +32,7 @@ import {
   object,
   observeLeg,
 } from "./resource-family-kit.ts";
+import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
 
 const FORM = "application/x-www-form-urlencoded";
 const CACHE_SECONDS = 60;
@@ -127,7 +128,22 @@ function onlyCall(seen: Observation, { calls }: Read, what: string): ResourceInt
 const oneAuthenticatedCall = defineCase(
   "rs-resolves-each-request-with-one-authenticated-introspection",
   ["8.L2006c", "8.3-1", "8.L1957a"],
-  async (family) => {
+  async (family, context) => {
+    const colocated = topologyEvidence(context, "co-located");
+    if (
+      !(family.introspection || family.openSeparatedResources) &&
+      family.resourceTopology !== "separated" &&
+      colocated
+    ) {
+      const uncaptured = { outcome: "not-verified", missingInput: CAPTURE } as const;
+      return {
+        byRecord: {
+          "8.L2006c": observedConditionAbsent("8.L2006c", colocated),
+          "8.3-1": uncaptured,
+          "8.L1957a": uncaptured,
+        },
+      };
+    }
     facetOf(family);
     const token = await freshGrant(family);
     const lookups = new Observation("RS-to-AS introspection calls for one client read");
@@ -202,40 +218,89 @@ const oneAuthenticatedCall = defineCase(
 // ---------------------------------------------------------------------------------------------------
 // Caching: a cached positive answer ages out by 60 seconds, and never outlives exp.
 
-/** After `wait` seconds on the RS clock, a second read of the same bearer must be resolved again. */
+/** Judge the reply after the fixture establishes inactivity and the applicable cache bound elapses. */
+export function inactiveReadDecision(response: PdppResponse): boolean | undefined {
+  if (
+    response.status === 401 &&
+    (challengesInvalidToken(response) || matchesResourceError(response, "authentication_error"))
+  ) {
+    return true;
+  }
+  if (servedFixtureData(response)) {
+    return false;
+  }
+  return undefined;
+}
+
+function servedFixtureData(response: PdppResponse): boolean {
+  return (
+    decodedListReply(response) &&
+    dataOf(response).some((record) => typeof record.id === "string" && typeof record.instance_id === "string")
+  );
+}
+
 async function agesOut(
   family: ResourcesFamily,
   seen: Observation,
   change: IntrospectionAnswerChange,
-  wait: (first: ResourceIntrospectionCall) => number | undefined,
+  wait: (first: ResourceIntrospectionCall | undefined) => number | undefined,
   rule: string
 ): Promise<void> {
   const facet = facetOf(family);
-  const token = await freshGrant(family);
+  const { instances, streams } = family.fixture.cast;
+  const { primary } = streams;
+  const declared = family.fixture.streams.find(({ name }) => name === primary);
+  const fields = [...new Set([...(declared?.requiredFields ?? []), "id", "title"])];
+  const grant = await grantOf(family, [{ name: primary, fields, instanceIds: [instances.first] }]);
+  const { token } = grant;
   await facet.answer(token, change);
-  const { primary } = family.fixture.cast.streams;
   const first = await readIntrospected(family, seen, token, primary);
-  const call = onlyCall(seen, first, "the first read");
-  if (!(call.active && decodedListReply(first.response))) {
-    throw new MissingFamilyInput("A first read the RS served on an active introspection answer", { owner: "target" });
+  for (const each of first.calls) {
+    seen.cite(describeIntrospectionCall(each));
+  }
+  const call = first.calls.find((each) => each.active);
+  if (!servedFixtureData(first.response) || (!call && first.calls.length > 0)) {
+    throw new MissingFamilyInput("A first read that served granted fixture data from an active authorization", {
+      owner: "target",
+    });
   }
   const seconds = wait(call);
   if (seconds === undefined) {
     throw new MissingFamilyInput(`An active answer whose exp lets the ${rule} be told apart`, { owner: "target" });
+  }
+  if (call) {
+    await facet.answer(token, "inactive");
+  } else if (facet.revoke) {
+    await facet.revoke(grant);
+  } else {
+    seen.unresolved("A fixture control that establishes revocation for a locally resolved grant");
+    return;
   }
   await facet.advance(seconds);
   const later = await readIntrospected(family, seen, token, primary);
   for (const each of later.calls) {
     seen.cite(describeIntrospectionCall(each));
   }
-  if (!(decodedListReply(later.response) || challengesInvalidToken(later.response))) {
-    seen.unresolved(`a deciding resource response after the ${rule}`);
+  const decision = inactiveReadDecision(later.response);
+  if (decision === undefined || later.calls.some((each) => each.active)) {
+    seen.unresolved(`a deciding resource response on an inactive bearer after the ${rule}`);
+    return;
+  }
+  if (!decision && later.calls.length > 0) {
+    // The RS asked again after the bound, so the cached answer did not outlive it. Serving after a fresh inactive
+    // answer breaks the activity duty (8.1-4), which has its own case; it is not a cache-age failure.
+    seen.expect(
+      true,
+      `After ${seconds} s the RS resolved the same bearer again instead of using its cached answer (${rule}).`,
+      "",
+      [later.response]
+    );
     return;
   }
   seen.expect(
-    later.calls.length > 0,
-    `After ${seconds} s the RS resolved the same bearer again instead of using its cached answer (${rule}).`,
-    `After ${seconds} s the RS still served the bearer from a cached positive answer (${rule}).`,
+    decision,
+    `After ${seconds} s the RS refused the inactive bearer (${rule}).`,
+    `After ${seconds} s the RS still served granted records to the inactive bearer (${rule}).`,
     [later.response]
   );
 }
@@ -257,8 +322,10 @@ const cacheAgesOut = defineCase(
         family,
         expiry,
         "exp-soon",
-        ({ expiresIn }) =>
-          expiresIn !== undefined && expiresIn >= 0 && expiresIn + 1 < CACHE_SECONDS ? expiresIn + 1 : undefined,
+        (first) => {
+          const expiresIn = first?.expiresIn;
+          return expiresIn !== undefined && expiresIn >= 0 && expiresIn + 1 < CACHE_SECONDS ? expiresIn + 1 : undefined;
+        },
         "exp bound"
       )
     );
@@ -467,23 +534,42 @@ async function changedArrayFloor(
   }
 }
 
+const GRANT_CONTEXT_RECORDS = [
+  "8.L2006b",
+  "8.L2002d",
+  "8.3-7",
+  "8.3-17b",
+  "8.L2014b",
+  "8.3-12",
+  "8.3-13",
+  "8.3-14",
+  "8.3-15",
+  "8.L2426a",
+  "RS-30a",
+  "RS-30b",
+] as const;
+
 const grantContext = defineCase(
   "rs-enforces-the-grant-context-from-the-answer",
-  [
-    "8.L2006b",
-    "8.L2002d",
-    "8.3-7",
-    "8.3-17b",
-    "8.L2014b",
-    "8.3-12",
-    "8.3-13",
-    "8.3-14",
-    "8.3-15",
-    "8.L2426a",
-    "RS-30a",
-    "RS-30b",
-  ],
-  async (family) => {
+  GRANT_CONTEXT_RECORDS,
+  async (family, context) => {
+    const colocated = topologyEvidence(context, "co-located");
+    if (
+      !(family.introspection || family.openSeparatedResources) &&
+      family.resourceTopology !== "separated" &&
+      colocated
+    ) {
+      return {
+        byRecord: Object.fromEntries(
+          GRANT_CONTEXT_RECORDS.map((id) => [
+            id,
+            id === "8.L2006b"
+              ? observedConditionAbsent(id, colocated)
+              : ({ outcome: "not-verified", missingInput: CAPTURE } as const),
+          ])
+        ),
+      };
+    }
     facetOf(family);
     await control(family);
     const { primary } = family.fixture.cast.streams;
@@ -616,10 +702,10 @@ async function ownerBindingReads(
   }
 }
 
-function ownerHandleDecision(family: ResourcesFamily, path: string): Promise<AssertionOutcome> {
+async function ownerHandleDecision(family: ResourcesFamily, path: string): Promise<AssertionOutcome> {
   const { instances, records } = family.fixture.cast;
   const seen = new Observation("Owner record read with and without an introspected instance binding", true);
-  return observeLeg(seen, async () => {
+  await observeLeg(seen, async () => {
     const detail = `${path}/${encodeURIComponent(records.shared)}`;
     const { before, after } = await ownerBindingReads(family, seen, detail, { instance_id: instances.first });
     const servedTarget = (reply: PdppResponse) =>
@@ -634,14 +720,18 @@ function ownerHandleDecision(family: ResourcesFamily, path: string): Promise<Ass
       "A deciding owner read after withdrawing its binding"
     );
   });
+  return seen.sampledOutcome(
+    "8.3-17a/separated-reads-need-introspected-bindings",
+    "An owner detail request with a missing binding."
+  );
 }
 
 export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
-  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a"], async (family) => {
+  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "8.L2014c"], async (family) => {
     const { instances, streams } = family.fixture.cast;
     const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
     const seen = new Observation("Client read under an introspection answer with an omitted binding", true);
-    const client = await observeLeg(seen, async () => {
+    await observeLeg(seen, async () => {
       await control(family);
       const read = await changedRead(family, "Client read missing an introspected handle", "binding-missing");
       if ("missing" in read) {
@@ -658,38 +748,55 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
       expectRefused(seen, read.response, "a grant missing the target instance binding", GRANT_INVALID);
     });
     const owner = await ownerHandleDecision(family, path);
-    return joinOutcomes([client, owner]);
+    return {
+      byRecord: {
+        "8.3-17a": seen.sampledOutcome(
+          "8.3-17a/separated-reads-need-introspected-bindings",
+          "A client list read with a missing binding."
+        ),
+        "8.L2014c": owner,
+      },
+    };
   }),
+  verdict: "per-record",
 };
 
-export const OWNER_BINDING_LIST_CASE = defineCase("owner-list-follows-remaining-bindings", ["8.L2014c"], (family) => {
-  const { instances, records, streams } = family.fixture.cast;
-  const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
-  const seen = new Observation("Owner record list with one of its bindings omitted", true);
-  const has = (reply: PdppResponse, instance: string) =>
-    dataOf(reply).some((row) => row.instance_id === instance && row.id === records.shared);
-  const complete = (reply: PdppResponse) => decodedListReply(reply) && object(reply.json).has_more === false;
-  return observeLeg(seen, async () => {
-    const { before, after } = await ownerBindingReads(family, seen, path, { limit: "100" });
-    input(
-      complete(before) && has(before, instances.first) && has(before, instances.second),
-      "A complete owner-list response showing both fixture instances before removing a binding"
+export const OWNER_BINDING_LIST_CASE = defineCase(
+  "owner-list-follows-remaining-bindings",
+  ["8.L2014c"],
+  async (family) => {
+    const { instances, records, streams } = family.fixture.cast;
+    const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
+    const seen = new Observation("Owner record list with one of its bindings omitted", true);
+    const has = (reply: PdppResponse, instance: string) =>
+      dataOf(reply).some((row) => row.instance_id === instance && row.id === records.shared);
+    const complete = (reply: PdppResponse) => decodedListReply(reply) && object(reply.json).has_more === false;
+    await observeLeg(seen, async () => {
+      const { before, after } = await ownerBindingReads(family, seen, path, { limit: "100" });
+      input(
+        complete(before) && has(before, instances.first) && has(before, instances.second),
+        "A complete owner-list response showing both fixture instances before removing a binding"
+      );
+      seen.expect(true, "The original owner list showed both bound instances.", "", [before]);
+      const leaked = dataOf(after).some(({ instance_id }) => instance_id === instances.first);
+      if (!leaked && decodedListReply(after) && !complete(after)) {
+        seen.unresolved("the complete owner list after removing one binding");
+        return;
+      }
+      seen.expectResponse(
+        after,
+        decodedListReply(after) && has(after, instances.second) && !leaked,
+        "The unchanged bound sibling remained visible and no row from the unbound instance was returned.",
+        "The owner list included the unbound instance or lost the unchanged bound sibling.",
+        "A deciding owner list after withdrawing one binding"
+      );
+    });
+    return seen.sampledOutcome(
+      "8.L2014c/owner-list-follows-remaining-bindings",
+      "A complete owner list when one of two known bindings is absent."
     );
-    seen.expect(true, "The original owner list showed both bound instances.", "", [before]);
-    const leaked = dataOf(after).some(({ instance_id }) => instance_id === instances.first);
-    if (!leaked && decodedListReply(after) && !complete(after)) {
-      seen.unresolved("the complete owner list after removing one binding");
-      return;
-    }
-    seen.expectResponse(
-      after,
-      decodedListReply(after) && has(after, instances.second) && !leaked,
-      "The unchanged bound sibling remained visible and no row from the unbound instance was returned.",
-      "The owner list included the unbound instance or lost the unchanged bound sibling.",
-      "A deciding owner list after withdrawing one binding"
-    );
-  });
-});
+  }
+);
 
 export const INTROSPECTION_CASES: readonly FamilyCase<"resources">[] = [
   oneAuthenticatedCall,

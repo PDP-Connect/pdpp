@@ -198,7 +198,7 @@ test("a transient reply to a malformed request leaves its structured-error row u
   await behind(
     {
       edit: ({ url }, answer) =>
-        url.searchParams.get("limit") === "0" || url.searchParams.get("limit") === "not-an-integer"
+        url.searchParams.get("limit") === "abc" || url.searchParams.get("limit") === "not-an-integer"
           ? { ...answer, status: 503, body: "{}" }
           : answer,
     },
@@ -1121,7 +1121,7 @@ test("the bundled stand-in refuses a client DELETE with a complete structured er
   });
 });
 
-test("a client DELETE refusal fails RS-1 when its structured error omits request_id", async () => {
+test("a client DELETE refusal passes RS-1 without body request_id, because Core makes the Request-Id header the identifier (2500)", async () => {
   await behind(
     {
       edit: ({ method }, answer) => {
@@ -1130,6 +1130,24 @@ test("a client DELETE refusal fails RS-1 when its structured error omits request
         }
         const { request_id: _omitted, ...error } = parseAnswer(answer).error as Record<string, unknown>;
         return json(answer, { error });
+      },
+    },
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-1"), { families: { resources: family } });
+      assert.equal(result.outcome, "pass");
+    }
+  );
+});
+
+test("a client DELETE refusal fails RS-1 when it carries the wrong error code", async () => {
+  await behind(
+    {
+      edit: ({ method }, answer) => {
+        if (method !== "DELETE" || answer.status !== 403) {
+          return answer;
+        }
+        const { code: _code, ...error } = parseAnswer(answer).error as Record<string, unknown>;
+        return json(answer, { error: { ...error, code: "invalid_request" } });
       },
     },
     async (family) => {

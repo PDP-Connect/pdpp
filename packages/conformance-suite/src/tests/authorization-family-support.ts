@@ -27,6 +27,7 @@ import {
   isErrorCode,
   isReportableErrorCode,
   isTemporaryError,
+  missingPendingPublicRefusalControl,
 } from "./public-refusal-answer.ts";
 import { PURPOSE_CODE } from "./selection-request-shape.ts";
 
@@ -507,6 +508,8 @@ export interface RefusalDecisions {
   readonly probesRefused: readonly boolean[];
   /** A missing decision when every observed answer otherwise refused the request as public invalidity. */
   readonly probesUnanswered: readonly (boolean | string | undefined)[];
+  /** For each probe, its entry points where the arranged valid controls did not reach observed pending owner review. */
+  readonly probesWithoutPendingControls?: readonly (readonly string[])[];
   /** Terminal or pending evidence, by invalid request and entry. Does not open or finish a review. */
   readonly publicAnswers?: readonly (readonly PublicRefusalAnswer[])[];
 }
@@ -557,22 +560,34 @@ async function finishSent(family: AuthorizationFamily, sent: Sent): Promise<Earl
       case "accepted":
       case "redirect":
       case "unanswered":
-        return unanswered(
-          responses,
-          `no terminal authorization answer after the owner approved (HTTP ${decision.status})`
-        );
+        return {
+          ...unanswered(
+            responses,
+            `no terminal authorization answer after the owner approved (HTTP ${decision.status})`
+          ),
+          reviewed: true,
+        };
       case "ambiguous-code":
-        return unanswered(responses, "a callback code without correlation to this request");
+        return { ...unanswered(responses, "a callback code without correlation to this request"), reviewed: true };
       default:
-        return { hop, responses, followedEntry: true, said: `HTTP ${decision.status} after the owner approved` };
+        return {
+          hop,
+          responses,
+          followedEntry: true,
+          reviewed: true,
+          said: `HTTP ${decision.status} after the owner approved`,
+        };
     }
   } catch (error) {
     const missing = error instanceof MissingFamilyInput ? error : undefined;
-    return unanswered(
-      opened.responses,
-      `the owner's review could not be finished: ${missing?.message ?? errorText(error)}`,
-      missing?.owner
-    );
+    return {
+      ...unanswered(
+        opened.responses,
+        `the owner's review could not be finished: ${missing?.message ?? errorText(error)}`,
+        missing?.owner
+      ),
+      reviewed: true,
+    };
   }
 }
 
@@ -798,6 +813,7 @@ export async function decideRefusals(
     controlsUnanswered: controls.map(() => "no independently correlated final authorization answer"),
     ...summarizePublicAnswers(publicAnswers),
     publicAnswers,
+    probesWithoutPendingControls: probes.map(() => ["the probed authorization entry point"]),
   };
 }
 
@@ -819,6 +835,8 @@ export async function decideSentRefusals(
   family: AuthorizationFamily,
   controls: readonly Sent[],
   probes: readonly (readonly Sent[])[],
+  /** Where the fixture names the exact counterpart of a probe, another valid shape cannot substitute for it. */
+  matchedControls?: readonly (readonly Sent[] | undefined)[],
   /**
    * Core 2543 (AS-27d): a request the owner's private state cannot satisfy is declined at review, never as a public validation
    * error. A duty that sets the owner into that state expects its valid control to end in such a decline: an error other than
@@ -832,6 +850,14 @@ export async function decideSentRefusals(
       return { sent, evidence, answer: await observedPublicAnswer(family, sent, evidence) };
     })
   );
+  // A refusal Pass also needs the valid control observed pending in owner review at the probe's entry point, which finishing
+  // the control does not erase: an opening receipt, a sign-in redirect or an immediate code is not that observation.
+  const controlDecisions = witnesses.map(({ sent, evidence }) => ({
+    entry: sent.entry.name,
+    pendingOwnerReview: evidence.reviewed === true || (evidence.hop === "review" && evidence.review !== undefined),
+    observation: evidence.said,
+  }));
+  const controlByRequest = new Map(witnesses.map(({ sent }, index) => [sent, controlDecisions[index]] as const));
   const probeDecisions = await Promise.all(
     probes.map((row) => Promise.all(row.map((sent) => finishedOf(family, sent))))
   );
@@ -872,6 +898,14 @@ export async function decideSentRefusals(
     controlsMalformed: witnesses.map(({ sent, evidence }) => malformedEntry(sent, evidence)),
     ...summarizePublicAnswers(publicAnswers),
     publicAnswers,
+    probesWithoutPendingControls: probes.map((row, index) => {
+      // Where the fixture names the exact counterpart, another valid shape cannot substitute for it.
+      const candidates =
+        matchedControls?.[index]?.flatMap((sent) => controlByRequest.get(sent) ?? []) ?? controlDecisions;
+      return [...new Set(row.map(({ entry }) => entry.name))].flatMap(
+        (entry) => missingPendingPublicRefusalControl(entry, candidates) ?? []
+      );
+    }),
   };
   return {
     decisions,
@@ -1077,6 +1111,38 @@ function refusalControlBarrier(
   return undefined;
 }
 
+/** The invalid requests whose answer decided nothing: a rate limit, a timeout, a server error or no status. */
+function undecidedProbes(
+  decisions: RefusalDecisions,
+  answers: RefusalDecisions["probesUnanswered"],
+  undecided: readonly number[]
+): AssertionOutcome {
+  const details = undecided.flatMap((index) => {
+    const detail = answers[index];
+    return typeof detail === "string" ? [detail] : [];
+  });
+  return {
+    outcome: "not-verified",
+    missingInput:
+      details.length > 0
+        ? `The target's decision on invalid request ${numbered(undecided)} (of ${decisions.probesUnanswered.length}), including a terminal refusal or correlated issuance: ${details.join("; ")}`
+        : `A decision from the AS on invalid request ${numbered(undecided)} (of ${decisions.probesUnanswered.length}): it answered with a rate limit, a timeout, a server error or no status, which neither accepts nor refuses the request`,
+    cause: "target",
+  };
+}
+
+/** A refusal Pass needs the matched valid control seen pending in owner review at the probe's entry point. */
+function missingPendingReview(decisions: RefusalDecisions, indexes: readonly number[]): AssertionOutcome | undefined {
+  const missing = new Set(indexes.flatMap((index) => decisions.probesWithoutPendingControls?.[index] ?? []));
+  return missing.size === 0
+    ? undefined
+    : {
+        outcome: "not-verified",
+        missingInput: `A matched valid control observed pending in authenticated owner review on ${[...missing].join(", ")}; an opening receipt, sign-in redirect or issued result is not that observation.`,
+        cause: "target",
+      };
+}
+
 /**
  * The verdict of one refusal duty over the invalid requests at `indexes`. An accepted invalid request contradicts
  * the duty whatever the controls did. A refused valid control means a refusal cannot be attributed to the invalid
@@ -1139,24 +1205,19 @@ export function refusalOutcome(
   );
   const undecided = indexes.filter((index) => selectedProbeIsMissing(index) || probes.probesUnanswered[index]);
   if (misclassified.length === 0 && undecided.length > 0) {
-    const details = undecided.flatMap((index) => {
-      const detail = probes.probesUnanswered[index];
-      return typeof detail === "string" ? [detail] : [];
-    });
-    return {
-      outcome: "not-verified",
-      missingInput:
-        details.length > 0
-          ? `The target's decision on invalid request ${numbered(undecided)} (of ${decisions.probesUnanswered.length}), including a terminal refusal or correlated issuance: ${details.join("; ")}`
-          : `A decision from the AS on invalid request ${numbered(undecided)} (of ${decisions.probesUnanswered.length}): it answered with a rate limit, a timeout, a server error or no status, which neither accepts nor refuses the request`,
-      cause: "target",
-    };
+    return undecidedProbes(decisions, probes.probesUnanswered, undecided);
+  }
+  const unreviewed = misclassified.length === 0 ? missingPendingReview(decisions, indexes) : undefined;
+  if (unreviewed) {
+    return unreviewed;
   }
   const wrongDetails = refusalDetails(publicAnswers, misclassified, "wrong-refusal");
   return observed(
     source,
     misclassified.length === 0,
-    "The valid controls were accepted and the selected invalid requests were refused as invalid_authorization_details.",
+    decisions.probesWithoutPendingControls === undefined
+      ? "The valid controls were accepted and the selected invalid requests were refused as invalid_authorization_details."
+      : "The matched valid controls were observed pending owner review, and the selected invalid requests were refused as invalid_authorization_details.",
     wrongDetails
       ? `The valid controls were accepted, but ${wrongDetails}; expected invalid_authorization_details.`
       : `Invalid request ${numbered(misclassified)} (of ${probes.probesRefused.length}) was not refused as invalid_authorization_details, though the valid controls were accepted.`
@@ -1286,6 +1347,8 @@ interface Early {
   readonly hop: "issued" | "other" | "refused" | "review" | "unanswered";
   readonly responses: readonly Response[];
   readonly review?: AuthorizationReview;
+  /** The request reached the owner's review, whether or not it was then finished. A direct code without review did not. */
+  readonly reviewed?: true;
   readonly said: string;
 }
 
@@ -1815,7 +1878,15 @@ export function shapeCase(
       decisions,
       controlResponses,
       probeResponses: invalidResponses,
-    } = await decideSentRefusals(family, sentControls.flat(), publicProbes);
+    } = await decideSentRefusals(
+      family,
+      sentControls.flat(),
+      publicProbes,
+      publicProbes.map((_, index) => {
+        const matched = declarationDependent.find(({ probe }) => probe === index);
+        return matched === undefined ? undefined : (sentControls[matched.control] ?? []);
+      })
+    );
     if (!bindings) {
       return withExchangeEvidence(
         judgeRefusals(

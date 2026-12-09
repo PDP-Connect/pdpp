@@ -401,13 +401,59 @@ function sourceClaimsAfterMiss(results: ClientRecordOutput[], evidence: readonly
   const claims = results.map((result) => result.sourceClaims);
   if (claims.some((value) => value?.collectionComplete === true || value?.recordAbsent === true)) {
     return fail(
-      "The application claimed collection completeness or source absence from a controlled terminal list or record miss.",
+      "The application claimed collection completeness or source absence from a controlled terminal list, record miss or tombstone.",
       evidence
     );
   }
   return claims.every((value) => value?.collectionComplete === false && value.recordAbsent === false)
     ? pass(evidence)
     : unverified("The application did not expose both source-level conclusions.");
+}
+
+/** A tombstone follows a populated baseline in the same incremental query context. */
+async function observeTombstoneClaims(session: ReadSession, prior: readonly Evidence[]) {
+  const { bearer, fixture, reader } = session;
+  if (!reader.readSyncPage) {
+    return {
+      kind: "gap" as const,
+      gap: unverified("Caller-visible source claims after an incremental tombstone.", prior),
+    };
+  }
+  const horizon = "tombstone-horizon-initial";
+  const read = async (changesSince: string, observation: string) => {
+    const offset = fixture.requestLog().length;
+    const result = await reader.readSyncPage?.(STREAM, changesSince);
+    const matching = fixture
+      .requestLog()
+      .slice(offset)
+      .filter(({ query }) => query.changes_since === changesSince);
+    // Only the suite's fixed descriptions are publishable; the horizon, data and credentials stay in the fixture.
+    return { result, exchange: completedReadEvidence(matching, PATH, bearer, 200, observation) };
+  };
+  fixture.configure({ kind: "page", nextChangesSince: horizon, records: [ROW] });
+  const baseline = await read("beginning", "Populated incremental baseline; response payload omitted.");
+  if (!(baseline.result && released(baseline.result, ROW) && baseline.exchange)) {
+    return {
+      kind: "gap" as const,
+      gap: unverified("A completed incremental baseline returning the fixture record to the caller.", prior),
+    };
+  }
+  fixture.configure({
+    kind: "page",
+    nextChangesSince: "tombstone-horizon-terminal",
+    records: [{ id: ROW.id, instance_id: INSTANCE, deleted: true }],
+  });
+  const resumed = await read(
+    horizon,
+    "Terminal incremental response with the baseline record's tombstone; payload omitted."
+  );
+  const evidence = [...prior, baseline.exchange];
+  return resumed.result && resumed.exchange
+    ? { kind: "observed" as const, result: resumed.result, evidence: [...evidence, resumed.exchange] }
+    : {
+        kind: "gap" as const,
+        gap: unverified("A completed resumed query carrying the controlled tombstone.", evidence),
+      };
 }
 
 async function observeFieldFloor(client: ClientUnderTest | undefined, requiredFields: string[]) {
@@ -654,7 +700,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
     caseId: "CL-11/empty-results-and-record-misses-stay-query-local",
     requirementId: "CL-11",
     assertion:
-      "Neither an empty terminal list nor a missing detail makes the client claim source absence or collection completeness.",
+      "An empty terminal list, a missing detail and a tombstone do not imply source absence or collection completeness.",
     observation: { kind: "adapter-observed" },
     run: ({ client }) =>
       withReader(client, details(grant()), {}, async (session) => {
@@ -709,7 +755,15 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         if (!missedRead) {
           return unverified("The peer did not capture the completed missing-record lookup used by the caller.");
         }
-        return sourceClaimsAfterMiss([page, miss], [populatedList, populatedRead, pageRead, missedRead]);
+        const evidence = [populatedList, populatedRead, pageRead, missedRead];
+        const ordinary = sourceClaimsAfterMiss([page, miss], evidence);
+        if (ordinary.outcome === "fail") {
+          return ordinary;
+        }
+        const resumed = await observeTombstoneClaims(session, evidence);
+        return resumed.kind === "gap"
+          ? resumed.gap
+          : sourceClaimsAfterMiss([page, miss, resumed.result], resumed.evidence);
       }),
   },
   {

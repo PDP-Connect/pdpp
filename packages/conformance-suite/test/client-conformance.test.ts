@@ -711,11 +711,10 @@ it("CL-8 withholds a verdict when the app refuses use and its provenance decisio
 it("a token encoded in ordinary app output is still a token transfer", async () => {
   const verdict = await runWithClient("3.0-2/token-is-not-given-to-the-application", (client) => ({
     ...client,
-    appFacingOutput: () => [
-      JSON.stringify({
-        encoded: Buffer.from(client.fixture.accessToken ?? "").toString("base64url"),
-      }),
-    ],
+    appFacingOutput: () => {
+      const issued = client.fixture.issuedAuthorizations?.().at(-1);
+      return issued ? [JSON.stringify({ encoded: Buffer.from(issued.accessToken).toString("base64url") })] : [];
+    },
   }));
   assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
 });
@@ -730,7 +729,10 @@ it("an ungranted caller cannot exercise a token on another route or receive reco
           async readPage() {
             if (alternate === "wire") {
               const response = await fetch(`${client.fixture.url}/v1/streams`, {
-                headers: { Authorization: `Bearer ${client.fixture.accessToken}`, "PDPP-Version": "0.1" },
+                headers: {
+                  Authorization: `Bearer ${client.fixture.issuedAuthorizations?.().at(-1)?.accessToken}`,
+                  "PDPP-Version": "0.1",
+                },
               });
               await response.arrayBuffer();
               return { ok: false, status: 403 };
