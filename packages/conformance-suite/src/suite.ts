@@ -6,7 +6,7 @@
 import type { TargetAdapter } from "./harness/adapter.ts";
 import type { FamilyAdapters } from "./harness/family.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
-import { assertionId, makeContext, runCases, runFamilyAssertions, suiteError } from "./harness/runner.ts";
+import { assertionId, makeContext, notRun, runCases, runFamilyAssertions } from "./harness/runner.ts";
 import { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "./report/plan.ts";
 import type { AssertionResult, AssessmentReport, CaseResult, ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, buildReport, validateTargetRoles } from "./report/result.ts";
@@ -14,6 +14,7 @@ import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { readTargetReviewIdentity } from "./report/review-evidence.ts";
 import { shareableAssessmentSubject } from "./report/shareable.ts";
 import { byCode } from "./report/subject.ts";
+import { reason } from "./report/verdict.ts";
 import { DEFAULT_SPEC_VERSION } from "./requirements/matrix.ts";
 import { readSuiteRevision } from "./suite-revision.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "./tests/authorization-review-privacy.ts";
@@ -208,13 +209,16 @@ function isolateAccessorCases(
       ...entry,
       async run() {
         if (!factory) {
-          return suiteError(
-            "Requires a client target factory providing a fresh fixture, grant and application session per case."
+          return notRun(
+            reason.fixture(
+              "fresh-accessor-factory",
+              "Requires a client target factory providing a fresh fixture, grant and application session per case."
+            )
           );
         }
         const target = await factory();
         if (used.has(target)) {
-          return suiteError("The client factory reused a target instance.");
+          return notRun(reason.fixture("independent-accessor-target", "The client factory reused a target instance."));
         }
         used.add(target);
         try {
@@ -231,7 +235,12 @@ function isolateAccessorCases(
             identity?.deploymentSha256 !== scope.reviewIdentity?.deploymentSha256 ||
             identity?.adapterFixtureSha256 !== scope.reviewIdentity?.adapterFixtureSha256
           ) {
-            return suiteError("The factory did not provide an independent accessor fixture for this target revision.");
+            return notRun(
+              reason.fixture(
+                "pinned-accessor-fixture",
+                "The factory did not provide an independent accessor fixture for this target revision."
+              )
+            );
           }
           fixtures.add(client.fixture);
           return await entry.run({ ...makeContext(target, streams), client });

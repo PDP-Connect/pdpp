@@ -24,6 +24,7 @@ import {
   RESOURCE_PER_RECORD_LEGACY_CASES,
 } from "../tests/case-judgements.ts";
 import { registeredFamilyCases } from "../tests/family-registry.ts";
+import { interimLegacyCaseVerdict } from "./interim-legacy.ts";
 import { caseRole } from "./requirements.ts";
 import type {
   AssertionEvidence,
@@ -39,6 +40,7 @@ import type {
 } from "./result.ts";
 import { buildAssessmentReport, observationProvenance } from "./result.ts";
 import { recordedExample, sampledPass } from "./tested-example.ts";
+import { INPUT, reason } from "./verdict.ts";
 
 /** One in-scope record and what will decide it. */
 export type PlannedRecord =
@@ -191,9 +193,9 @@ function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[
  * row links or that judge the record separately, else optional for a MAY record, else a suite gap.
  */
 function uncoveredEntry(record: RequirementRecord, reasons: ReadonlyMap<string, string>): PlannedRecord {
-  const reason = reasons.get(record.id);
-  if (reason !== undefined) {
-    return { kind: "not-tested", record, reason };
+  const untestedReason = reasons.get(record.id);
+  if (untestedReason !== undefined) {
+    return { kind: "not-tested", record, reason: untestedReason };
   }
   const legacy = legacyPlanItems(record);
   if (legacy.length > 0) {
@@ -359,21 +361,19 @@ function legacyOutcome(item: AssertionPlanItem, result: AssertionResult): Assert
   if (legacy.otherRole) {
     return {
       caseId: result.caseId,
-      outcome: "not-verified",
-      cause: "suite",
-      missingInput: `A ${item.requirement.role} case for ${item.requirement.id}; ${legacy.caseId} is filed under ${legacy.otherRole} and earns no ${item.requirement.role} credit`,
+      outcome: "error",
+      reason: reason.suiteError(
+        `A ${item.requirement.role} case for ${item.requirement.id}; ${legacy.caseId} is filed under ${legacy.otherRole} and earns no ${item.requirement.role} credit`
+      ),
     };
   }
   if (legacy.partial && legacy.partial.scope !== "sample" && result.outcome === "pass") {
-    return {
-      ...observationProvenance(result),
-      caseId: result.caseId,
-      outcome: "not-verified",
-      // A `statement` row's missing part is the implementer's own account of an internal property, which no exchange
-      // shows: the target supplies it. A `distinct` row's missing part is an observation this suite could still make.
-      cause: legacy.partial.scope === "statement" ? "target" : "suite",
-      missingInput: legacy.gapNote ?? legacy.partial.reason,
-    };
+    const base = { ...observationProvenance(result), caseId: result.caseId };
+    const text = legacy.gapNote ?? legacy.partial.reason;
+    // A statement is supplied by its author; a distinct observation needs another suite case.
+    return legacy.partial.scope === "statement"
+      ? { ...base, outcome: "not-run", reason: reason.input(INPUT.statementList, text) }
+      : { ...base, outcome: "error", reason: reason.suiteError(text) };
   }
   return result;
 }
@@ -389,15 +389,18 @@ function withoutExchange(item: AssertionPlanItem, legacyCaseId: string, answersI
   return answersInProcess
     ? {
         caseId: item.caseId,
-        outcome: "not-verified",
-        cause: "target",
-        missingInput: `A target reached over HTTP: this target decided ${item.requirement.id} in its own process through ${legacyCaseId}, so no exchange was sent to record`,
+        outcome: "not-run",
+        reason: reason.input(
+          INPUT.httpTarget,
+          `A target reached over HTTP: this target decided ${item.requirement.id} in its own process through ${legacyCaseId}, so no exchange was sent to record`
+        ),
       }
     : {
         caseId: item.caseId,
-        outcome: "not-verified",
-        cause: "suite",
-        missingInput: `A recorded exchange from the same run that decides ${item.requirement.id}; ${legacyCaseId} passed without recording one`,
+        outcome: "error",
+        reason: reason.suiteError(
+          `A recorded exchange from the same run that decides ${item.requirement.id}; ${legacyCaseId} passed without recording one`
+        ),
       };
 }
 
@@ -451,11 +454,12 @@ function missingRecordVerdict(
       detail: aggregate.detail ?? `A completed observation of ${item.requirement.id} from ${legacy.caseId}`,
     };
   }
-  return {
-    outcome: "not-verified",
-    cause: "suite",
-    detail: `A per-record verdict for ${item.requirement.id} from ${legacy.caseId}, which decided its run but returned none for this record`,
-  };
+  return interimLegacyCaseVerdict({
+    outcome: "error",
+    reason: reason.suiteError(
+      `A per-record verdict for ${item.requirement.id} from ${legacy.caseId}, which decided its run but returned none for this record`
+    ),
+  });
 }
 
 function legacyRecordVerdict(
@@ -467,9 +471,10 @@ function legacyRecordVerdict(
     return {
       caseId: legacy.caseId,
       assertion: item.requirement.text,
-      outcome: "not-verified",
-      cause: "suite",
-      detail: `Same-run legacy case result for ${legacy.caseId} deciding ${item.requirement.id}`,
+      ...interimLegacyCaseVerdict({
+        outcome: "error",
+        reason: reason.suiteError(`Same-run legacy case result for ${legacy.caseId} deciding ${item.requirement.id}`),
+      }),
     };
   }
   if (!legacy.perRecord) {
@@ -503,7 +508,7 @@ export function legacyAssertionResults(
       return [];
     }
     if (legacy.otherRole) {
-      return [legacyOutcome(item, { caseId: item.caseId, outcome: "not-verified", missingInput: legacy.caseId })];
+      return [legacyOutcome(item, { caseId: item.caseId, outcome: "error", reason: reason.suiteError(legacy.caseId) })];
     }
     const aggregate = byCaseId.get(legacy.caseId);
     const result = legacyRecordVerdict(item, legacy, aggregate);
@@ -544,9 +549,10 @@ export function legacyAssertionResults(
           : [
               {
                 caseId: item.caseId,
-                outcome: "not-verified",
-                cause: "suite",
-                missingInput: `Evidence for the planned Core condition of ${item.requirement.id}; ${legacy.caseId} reported not applicable without it`,
+                outcome: "error",
+                reason: reason.suiteError(
+                  `Evidence for the planned Core condition of ${item.requirement.id}; ${legacy.caseId} reported not applicable without it`
+                ),
               },
             ];
       }
@@ -554,24 +560,41 @@ export function legacyAssertionResults(
         return [
           {
             caseId: item.caseId,
-            outcome: "not-verified",
-            cause: "suite",
-            missingInput: `A pass/fail verdict for ${item.requirement.id}; ${legacy.caseId} reported only an advisory`,
+            outcome: "error",
+            reason: reason.suiteError(
+              `A pass/fail verdict for ${item.requirement.id}; ${legacy.caseId} reported only an advisory`
+            ),
           },
         ];
       default:
-        return [
-          {
-            caseId: item.caseId,
-            outcome: "not-verified",
-            ...provenance,
-            missingInput: result.detail ?? `A completed observation from ${legacy.caseId}`,
-            ...(result.blockedBy && { blockedBy: result.blockedBy }),
-            ...(result.cause && { cause: result.cause }),
-          },
-        ];
+        return [undecidedOutcome(item.caseId, provenance, legacy.caseId, result)];
     }
   });
+}
+
+/** A legacy case that decided nothing, typed by who owns the missing observation. */
+function undecidedOutcome(
+  caseId: string,
+  provenance: ReturnType<typeof observationProvenance>,
+  legacyCaseId: string,
+  result: CaseVerdictForRecord
+): AssertionResult {
+  const text = result.detail ?? `A completed observation from ${legacyCaseId}`;
+  const base = { caseId, ...provenance };
+  if (result.blockedBy) {
+    // An old CaseResult only carries the blocker ID, not its violation. Preserve
+    // that link until the shared runner can hand us the structured violation.
+    return {
+      ...base,
+      outcome: "not-verified",
+      missingInput: text,
+      blockedBy: result.blockedBy,
+      ...(result.cause && { cause: result.cause }),
+    };
+  }
+  return result.cause === "suite"
+    ? { ...base, outcome: "error", reason: reason.suiteError(text) }
+    : { ...base, outcome: "not-run", reason: reason.fixture("completed-observation", text) };
 }
 
 /**
@@ -585,7 +608,7 @@ function notTestedReasons(
 ): ReadonlyMap<string, string> {
   const byId = new Map(records.map((record) => [record.id, record]));
   const reasons = new Map<string, string>();
-  for (const { id, reason, negated } of notTested) {
+  for (const { id, reason: untestedReason, negated } of notTested) {
     const record = byId.get(id);
     if (!record) {
       // A caller may plan over a subset of the Core records; an entry outside that subset is unchecked here.
@@ -600,10 +623,10 @@ function notTestedReasons(
     if (byRecord.has(id)) {
       throw new Error(`Not-tested record ${id} is asserted by a case; a record is either tested or not tested.`);
     }
-    if (reason.trim().length === 0) {
+    if (untestedReason.trim().length === 0) {
       throw new Error(`Not-tested record ${id} has no reason.`);
     }
-    reasons.set(id, reason);
+    reasons.set(id, untestedReason);
   }
   return reasons;
 }

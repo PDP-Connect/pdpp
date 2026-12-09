@@ -3,6 +3,9 @@
 
 import { validateListEnvelope } from "@pdpp/list-envelope";
 import suitePackage from "../../package.json" with { type: "json" };
+import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
+import type { ErrorCode, NeedCode, Reason, RerunCode } from "../report/verdict.ts";
+import { reason } from "../report/verdict.ts";
 import { SPEC_SOURCE } from "../requirements/catalog.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import { isConsentTimeValue } from "./consent-time.ts";
@@ -15,10 +18,12 @@ import type { SourceTarget } from "./target.ts";
 import { parseJson, readTarget, sha256 } from "./target.ts";
 
 type Status = "pass" | "fail" | "not-tested";
+type SourceCheckReason = Reason<ErrorCode | NeedCode | RerunCode>;
 interface Check {
   code?: string;
   diagnostic?: true;
   http_status?: number;
+  reason?: SourceCheckReason;
   status: Status;
 }
 type StreamCheck = Check & {
@@ -38,6 +43,13 @@ interface SourceReport {
   deployment_revision_basis: "declared";
   endpoint_inventory: Check & { probes: Array<Check & { index: number }> };
   governance: "review-and-registration-external";
+  not_tested_reasons?: {
+    readonly declaration?: SourceCheckReason;
+    readonly endpoint_inventory?: SourceCheckReason;
+    readonly endpoint_probes?: readonly { readonly index: number; readonly reason: SourceCheckReason }[];
+    readonly records?: SourceCheckReason;
+    readonly record_streams?: readonly { readonly index: number; readonly reason: SourceCheckReason }[];
+  };
   protocol_version: "0.1.0";
   records: Check & { streams: StreamCheck[] };
   spec_sha256: string;
@@ -53,6 +65,64 @@ type CheckedStream = Extract<DeclarationCheck, { status: "pass" }>["streams"][nu
 const MAX_RECORD_PAGES = 20;
 const PAGE_SIZE = "25";
 const trailingSlash = /\/$/u;
+
+/** The typed reason only describes an undecided check. Existing verdicts, counters and diagnostics are unchanged. */
+export function sourceCheckWithReason<T extends Check>(check: T): T & { readonly reason?: SourceCheckReason } {
+  if (check.status !== "not-tested" || check.reason) {
+    return check;
+  }
+  return { ...check, reason: sourceCheckReason(check.code, check.http_status) };
+}
+
+function stripCheckReason<T extends Check>({ reason: _why, ...check }: T): Omit<T, "reason"> {
+  return check;
+}
+
+// Report suite-authored actions and numeric status only, never the response body or deployment URL.
+function sourceCheckReason(code: string | undefined, status: number | undefined): SourceCheckReason {
+  switch (code) {
+    case "owner-read-not-configured":
+      return reason.control("source.owner-read", "Configure an owner read for this run.");
+    case "owner-record-scope-unconfirmed":
+      return reason.input("owner-record-scope", "Provide a record whose owner-read scope can be confirmed.");
+    case "endpoint-inventory-incomplete":
+      return reason.input("endpoint-inventory", "Provide a complete inventory of the source endpoints.");
+    case "unsupported-protocol-version":
+      return reason.input("core-version", "Supply a deployment using the Core version this suite checks.");
+    case "no-served-records":
+      return reason.fixture("served-records", "Seed a record that the owner read can serve.");
+    case "declared-endpoint-inaccessible":
+      return status !== undefined && !isProductAnswerNonDecision(status)
+        ? reason.productAnswered(
+            "source.endpoint",
+            `The declared endpoint answered HTTP ${status}. Make that check reachable before running again.`
+          )
+        : reason.rerun("The declared endpoint did not give a deciding answer. Run the check again.");
+    case "owner-read-unavailable":
+      return reason.rerun("The owner read did not give a deciding answer. Run the check again.");
+    case "declaration-unavailable":
+    case "declaration-unavailable-for-record-check":
+      return reason.rerun("The published declaration could not be read. Run the check again.");
+    case "public-endpoint-response-unverified":
+      return reason.rerun("The public endpoint response did not decide this check. Run it again.");
+    case "transport-error":
+      return reason.rerun("The source connection did not complete. Run the check again.");
+    case "body-limit":
+      return reason.suiteError("The source response exceeded the suite's observation limit.");
+    case "record-page-limit":
+    case "cursor-size-limit":
+      return reason.suiteError("The suite's pagination limits prevented it from finishing the record check.");
+    case "record-validator-error":
+    case "declaration-validator-undecided":
+      return reason.suiteError("The suite's schema validator could not decide this check.");
+    case "repeated-record-identity":
+      return reason.suiteError("The suite could not account for distinct records across all pages.");
+    case "unsupported-stream-path":
+      return reason.suiteError("The suite cannot address this stream with its record-path builder.");
+    default:
+      return reason.suiteError("The suite did not classify why this check could not finish.");
+  }
+}
 
 export function outcome(checks: readonly Check[]): Status {
   if (checks.some(({ status }) => status === "fail")) {
@@ -326,40 +396,68 @@ export function sourceReportPins(target: SourceTarget) {
 }
 
 export async function runSourceSuite(target: SourceTarget, ownerToken?: string): Promise<SourceReport> {
-  const { check: declaration, streams } = await checkServedDeclaration(target);
+  const { check, streams } = await checkServedDeclaration(target);
+  const declaration = sourceCheckWithReason(
+    check.status === "not-tested" && !check.code && check.issues?.length
+      ? { ...check, reason: sourceCheckReason("declaration-validator-undecided", undefined) }
+      : check
+  );
   const probes: SourceReport["endpoint_inventory"]["probes"] = [];
   for (const [index, endpoint] of target.endpoints.entries()) {
     // biome-ignore lint/performance/noAwaitInLoops: Keep probes serial to bound load on the deployment.
-    probes.push({ index, ...(await probeEndpoint(endpoint)) });
+    probes.push({ index, ...sourceCheckWithReason(await probeEndpoint(endpoint)) });
   }
   const publicProbes = probes.filter(({ index }) => target.endpoints[index]?.public === true);
   let inventory: Check = { status: "pass" };
-  if (publicProbes.some(({ status }) => status === "fail")) {
+  if (publicProbes.some((probe) => probe.status === "fail")) {
     inventory = { status: "fail", code: "declared-public-endpoint-missing" };
   } else if (!target.endpointInventoryComplete) {
     inventory = { status: "not-tested", code: "endpoint-inventory-incomplete" };
-  } else if (publicProbes.some(({ status }) => status !== "pass")) {
+  } else if (publicProbes.some((probe) => probe.status !== "pass")) {
     inventory = { status: "not-tested", code: "public-endpoint-response-unverified" };
   }
-  const endpoint_inventory = { ...inventory, probes };
+  const endpoint_inventory = { ...sourceCheckWithReason(inventory), probes };
 
   const recordChecks: StreamCheck[] = [];
   for (const stream of streams) {
     // biome-ignore lint/performance/noAwaitInLoops: Keep owner reads serial to bound load on the deployment.
-    recordChecks.push(await checkStream(stream, target.queryBase, ownerToken));
+    recordChecks.push(sourceCheckWithReason(await checkStream(stream, target.queryBase, ownerToken)));
   }
+  const statusOfRecords = outcome(recordChecks);
+  const recordReason =
+    statusOfRecords === "not-tested"
+      ? (recordChecks.find(({ reason: why }) => why !== undefined)?.reason ??
+        reason.fixture("served-records", "Supply a declared stream and a record the owner read can serve."))
+      : undefined;
   const records: SourceReport["records"] =
     declaration.status === "pass"
-      ? { status: outcome(recordChecks), streams: recordChecks }
-      : { status: "not-tested", code: "declaration-unavailable-for-record-check", streams: recordChecks };
+      ? { status: statusOfRecords, streams: recordChecks, ...(recordReason && { reason: recordReason }) }
+      : sourceCheckWithReason({
+          status: "not-tested",
+          code: "declaration-unavailable-for-record-check",
+          streams: recordChecks,
+        });
+  const status = outcome([declaration, endpoint_inventory, records]);
+  // Keep the former check objects intact. The additive inventory points to their stable
+  // positions and carries only the suite's action, not endpoint or record contents.
+  const probeReasons = probes.flatMap(({ index, reason: why }) => (why ? [{ index, reason: why }] : []));
+  const streamReasons = recordChecks.flatMap(({ reason: why }, index) => (why ? [{ index, reason: why }] : []));
+  const reasons = {
+    ...(declaration.reason && { declaration: declaration.reason }),
+    ...(endpoint_inventory.reason && { endpoint_inventory: endpoint_inventory.reason }),
+    ...(probeReasons.length > 0 && { endpoint_probes: probeReasons }),
+    ...(records.reason && { records: records.reason }),
+    ...(streamReasons.length > 0 && { record_streams: streamReasons }),
+  };
   return {
     ...sourceReportPins(target),
-    status: outcome([declaration, endpoint_inventory, records]),
-    declaration,
+    status,
+    ...(Object.keys(reasons).length > 0 && { not_tested_reasons: reasons }),
+    declaration: stripCheckReason(declaration),
     declaration_evidence: declarationEvidence(declaration),
     deployment_revision_basis: "declared",
-    endpoint_inventory,
-    records,
+    endpoint_inventory: { ...stripCheckReason(endpoint_inventory), probes: probes.map(stripCheckReason) },
+    records: { ...stripCheckReason(records), streams: recordChecks.map(stripCheckReason) },
     governance: "review-and-registration-external",
   };
 }

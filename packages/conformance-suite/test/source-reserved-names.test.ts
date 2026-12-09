@@ -3,10 +3,10 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runFamilyCase } from "../src/harness/runner.ts";
 import { createSourceArtifactStandIn } from "../src/harness/standins/source-artifacts.ts";
 import { SOURCE_ARTIFACT_CASES } from "../src/source/family.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 const PLATFORM_FIELD_NAMES = /platformFieldNames/u;
 
@@ -30,7 +30,7 @@ test("the reserved timestamp passes, and the declaration-only fault fails only 4
   const run = () =>
     Promise.all(
       [candidate, ...SOURCE_ARTIFACT_CASES].map((item) =>
-        runFamilyCase(item, { families: { sourceArtifacts: fixture } })
+        runLegacyFamilyCase(item, { families: { sourceArtifacts: fixture } })
       )
     );
   const clean = await run();
@@ -47,7 +47,7 @@ test("the reserved timestamp passes, and the declaration-only fault fails only 4
 });
 
 test("missing platform evidence is target Not verified, not inferred from the declaration", async () => {
-  const result = await runFamilyCase(registeredCase(), {
+  const result = await runLegacyFamilyCase(registeredCase(), {
     families: { sourceArtifacts: createSourceArtifactStandIn() },
   });
   assert.ok(result.outcome === "not-verified");
@@ -58,7 +58,7 @@ test("missing platform evidence is target Not verified, not inferred from the de
 test("an observed update time must use source_updated_at; no timestamps is Not applicable", async () => {
   const candidate = registeredCase();
   const run = (declaredField: string, platformFieldNames: readonly string[]) =>
-    runFamilyCase(candidate, {
+    runLegacyFamilyCase(candidate, {
       families: {
         sourceArtifacts: {
           kind: "sourceArtifacts",

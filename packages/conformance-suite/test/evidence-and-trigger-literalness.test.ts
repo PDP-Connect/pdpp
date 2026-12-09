@@ -234,7 +234,8 @@ test("every condition a case or fixture writes out is a record's planned trigger
   for (const root of SOURCE_ROOTS) {
     const base = new URL(root, import.meta.url);
     for (const file of readdirSync(base, { recursive: true, encoding: "utf8" })) {
-      if (!file.endsWith(".ts") || file.includes("requirements/records/")) {
+      // The acceptance table cites the Core sentence that lets a product refuse; a citation is no record's trigger.
+      if (!file.endsWith(".ts") || file.includes("requirements/records/") || file.endsWith("acceptance-duties.ts")) {
         continue;
       }
       const source = readFileSync(new URL(file, base), "utf8");

@@ -60,7 +60,9 @@ test("needed returns a present value and stops the case for an absent one, whate
   assert.equal(needed("value", need), "value");
   assert.equal(needed(0, need), 0);
   assert.equal(needed("", need), "");
-  for (const absent of [undefined, null, false] as const) {
+  // False is an observed value, not an absent one.
+  assert.equal(needed(false, need), false);
+  for (const absent of [undefined, null] as const) {
     assert.throws(
       () => needed(absent, need),
       (error: unknown) => error instanceof CaseStop && error.outcome.reason.code === "control:clock.advance"
@@ -125,15 +127,16 @@ test("adapterStep returns a success unread and throws any other answer unchanged
 });
 
 test("an answer that decides nothing is Inconclusive; any other answer to an adapter call is Not run for that member", () => {
-  for (const status of [0, 408, 429, 502, 503, 504, 302]) {
+  for (const status of [0, 408, 429, 500, 502, 503, 504]) {
     const outcome = stopOutcomeOf(new ProductAnswer("m", { status }));
     assert.equal(outcome.outcome, "inconclusive", String(status));
     assert.equal(outcome.reason.code, "rerun");
   }
-  for (const status of [400, 401, 403, 404, 409, 422, 500]) {
+  // A redirect is a product answer (Core 1218, 1236, 2372-2384), never a non-decision.
+  for (const status of [302, 400, 401, 403, 404, 409, 422]) {
     const outcome = stopOutcomeOf(new ProductAnswer("authorization.review", { status }));
     assert.equal(outcome.outcome, "not-run", String(status));
-    assert.equal(outcome.reason.code, "control:authorization.review");
+    assert.equal(outcome.reason.code, "product-answered:authorization.review");
   }
   assert.equal(stopOutcomeOf(new Error("plain")), undefined);
   assert.equal(stopOutcomeOf(new PreconditionFailed("plain")), undefined);

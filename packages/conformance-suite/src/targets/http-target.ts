@@ -40,8 +40,10 @@ import type {
   TargetReviewIdentity,
 } from "../harness/adapter.ts";
 import { PreconditionFailed } from "../harness/adapter.ts";
+import { stop } from "../harness/case-stop.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { request } from "../harness/http.ts";
+import { ProductAnswer } from "../harness/product-answer.ts";
 import type { Role } from "../requirements/catalog.ts";
 
 /** A grant the operator minted out of band, described so cases can match it. */
@@ -271,7 +273,7 @@ export class HttpTargetAdapter implements TargetAdapter {
 
     const response = await this.arrange(endpoint, JSON.stringify(wanted));
     if (response.status < 200 || response.status >= 300) {
-      throw new PreconditionFailed(`grant issue endpoint ${endpoint} was refused: HTTP ${response.status}`);
+      throw new ProductAnswer("issueGrant", { status: response.status });
     }
     const body = response.json as { grant_id?: unknown; access_token?: unknown; grant?: unknown } | undefined;
     if (
@@ -282,8 +284,9 @@ export class HttpTargetAdapter implements TargetAdapter {
         body.access_token
       )
     ) {
-      throw new PreconditionFailed(
-        `grant issue endpoint ${endpoint} answered ${response.status} without grant_id/access_token`
+      throw stop.fixture(
+        "issued-grant-result",
+        `The grant issue step answered HTTP ${response.status} without grant_id/access_token`
       );
     }
     return {
@@ -303,11 +306,11 @@ export class HttpTargetAdapter implements TargetAdapter {
       // Without a revocation path the AS-8 case cannot establish its precondition
       // and reports Not verified. A silent return would let it judge a grant that was
       // never revoked.
-      throw new PreconditionFailed("no grants.revokeEndpoint is configured, so the grant cannot be revoked");
+      throw stop.control("revokeGrant", "no grants.revokeEndpoint is configured, so the grant cannot be revoked");
     }
     const response = await this.arrange(endpoint, JSON.stringify({ grant_id: grantId }));
     if (response.status < 200 || response.status >= 300) {
-      throw new PreconditionFailed(`revoke endpoint ${endpoint} was refused: HTTP ${response.status}`);
+      throw new ProductAnswer("revokeGrant", { status: response.status });
     }
   }
 

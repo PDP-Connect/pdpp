@@ -6,9 +6,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runFamilyCase } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
+import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 const CASE_ID = "CL-5/ordinary-read-record-replaces-fields-and-preserves-null";
 
@@ -38,7 +38,7 @@ async function run(wrongSecondCopy: boolean, thirdReadAnswers: boolean) {
       };
     },
   };
-  return await runFamilyCase(testCase, { families: { heldData: family } });
+  return await runLegacyFamilyCase(testCase, { families: { heldData: family } });
 }
 
 test("CL-5c keeps a copy mismatch seen after the second read when the third read gets no response", async () => {
@@ -73,6 +73,6 @@ test("CL-5c judges replacement within the sampled projection and permits unrelat
       };
     },
   };
-  const verdict = await runFamilyCase(testCase, { families: { heldData: family } });
+  const verdict = await runLegacyFamilyCase(testCase, { families: { heldData: family } });
   assert.equal(verdict.outcome, "pass");
 });

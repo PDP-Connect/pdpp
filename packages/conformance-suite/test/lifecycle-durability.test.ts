@@ -8,6 +8,7 @@ import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
+import { interimLegacyOutcome } from "../src/report/interim-legacy.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
@@ -120,7 +121,7 @@ it("the crash-and-retry case states P4-7, and leaves S10-revocation-16 and -17 t
   const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
   const outcomes = async (adapter: TargetAdapter) => {
     const result = await runCase(scenario, makeContext(adapter, []));
-    const assertions = legacyAssertionResults(plan, [result]);
+    const assertions = legacyAssertionResults(plan, [result]).map(interimLegacyOutcome);
     return Object.fromEntries(
       ["P4-7", "S10-revocation-16", "S10-revocation-17"].map((id) => [
         id,

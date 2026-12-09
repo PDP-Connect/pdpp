@@ -8,13 +8,22 @@ import type { FamilyAdapters } from "../src/harness/family.ts";
 import { assertionId, familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
 import { createPassThroughStandIn } from "../src/harness/standins/pass-through-client.ts";
-import { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
+import { interimLegacyOutcome } from "../src/report/interim-legacy.ts";
+import {
+  assessPlan,
+  buildAssessmentPlan,
+  legacyAssertionResults as typedAssertionResults,
+} from "../src/report/plan.ts";
 import type { AssertionResult, CaseResult, SignedStatement } from "../src/report/result.ts";
 import { CORE_ROLES } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import { FIXTURE_AUDITED_REVISION, hostedClientFixtureDeclarations } from "./fixtures/hosted-client-target.ts";
+
+// The plan now types its stops; these tests assert the report label, which the interim projection keeps unchanged.
+const legacyAssertionResults = (...args: Parameters<typeof typedAssertionResults>) =>
+  typedAssertionResults(...args).map(interimLegacyOutcome);
 
 const SUITE_CASE = /suite case/iu;
 const ARTIFACT = /artifact/iu;
@@ -482,7 +491,8 @@ test("family assessments give sampled credit only for the duty actually observed
     const results = await runFamilyAssertions(testCase, fixture);
     const requirement = testCase.requirements.find((candidate) => candidate.id === id);
     assert.ok(requirement, id);
-    const result = results.find((candidate) => candidate.caseId === assertionId(testCase, requirement));
+    const typed = results.find((candidate) => candidate.caseId === assertionId(testCase, requirement));
+    const result = typed && interimLegacyOutcome(typed);
     assert.equal(result?.outcome, expected, JSON.stringify(result));
     if (result.outcome === "pass") {
       assert.ok(result.testedOn?.[0].exchanges.length, id);

@@ -4,14 +4,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ResourceFault, ResourcesFamily } from "../src/harness/families/resources.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RECORD_READ_CASES } from "../src/tests/resource-family-record-reads.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 async function run(family: ResourcesFamily, record: string) {
   const probe = RECORD_READ_CASES.find(({ requirements }) => requirements[0]?.id === record);
   assert.ok(probe, record);
-  const [result] = await runFamilyAssertions(probe, { families: { resources: family } });
+  const [result] = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
   assert.ok(result, record);
   return result;
 }

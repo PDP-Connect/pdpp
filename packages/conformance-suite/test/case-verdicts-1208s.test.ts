@@ -29,7 +29,7 @@ import type { SelectionFixture } from "../src/harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
-import { legacyUndecided } from "../src/report/interim-legacy.ts";
+import { interimLegacyOutcome, legacyUndecided } from "../src/report/interim-legacy.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import type { AssertionResult } from "../src/report/result.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
@@ -827,10 +827,12 @@ test("a missing input's owner is typed: the suite's own gaps and per-record omis
   // A per-record legacy case that decided its run but gave a record no verdict has a suite defect.
   const plan = buildAssessmentPlan({ roles: ["client", "authorization-server", "resource-server"] });
   const sibling = "AS-26/P2-package-sibling-remains-readable";
-  const recordOf = (aggregate: object) =>
-    legacyAssertionResults(plan, [{ caseId: sibling, ...aggregate } as never]).find(
+  const recordOf = (aggregate: object) => {
+    const typed = legacyAssertionResults(plan, [{ caseId: sibling, ...aggregate } as never]).find(
       ({ caseId }) => caseId === `${sibling}@P2-1`
     );
+    return typed && interimLegacyOutcome(typed);
+  };
   const decided = recordOf({ outcome: "pass", evidence: [], byRecord: {} });
   assert.equal(decided?.outcome === "not-verified" ? decided.cause : undefined, "suite", JSON.stringify(decided));
   const blocked = recordOf({ outcome: "not-verified", cause: "target", detail: "A target fixture" });

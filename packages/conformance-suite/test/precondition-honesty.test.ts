@@ -19,6 +19,7 @@ import type { GrantRequest, SeededStream } from "../src/harness/adapter.ts";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
 import { CoreContractUnavailable } from "../src/harness/http.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import {
   fail,
@@ -371,15 +372,17 @@ it("http-target grant issue and revoke refusals report the status without copyin
     await assert.rejects(
       () => adapter.issueGrant({ streams: [{ name: STREAM.name, fields: [...STREAM.fields] }] }),
       (error: unknown) =>
-        error instanceof PreconditionFailed &&
-        error.message === "grant issue endpoint /issue was refused: HTTP 401" &&
+        error instanceof ProductAnswer &&
+        error.member === "issueGrant" &&
+        error.status === 401 &&
         !error.message.includes(marker)
     );
     await assert.rejects(
       () => adapter.revokeGrant("grant_1"),
       (error: unknown) =>
-        error instanceof PreconditionFailed &&
-        error.message === "revoke endpoint /revoke was refused: HTTP 401" &&
+        error instanceof ProductAnswer &&
+        error.member === "revokeGrant" &&
+        error.status === 401 &&
         !error.message.includes(marker)
     );
   } finally {

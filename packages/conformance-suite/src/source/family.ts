@@ -8,6 +8,8 @@ import {
   sourceArtifactEvidence,
 } from "../harness/families/source-artifacts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { legacyUndecided } from "../report/interim-legacy.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { isObject, SOURCE_ARTIFACT_ORACLES } from "./family-oracles.ts";
 import { repeatedLanguageKeyPointers } from "./raw-language-keys.ts";
@@ -61,11 +63,18 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
       requirements: [requirement],
       // biome-ignore lint/suspicious/useAwait: the family case interface types `run` as returning a Promise.
       async run(family) {
+        // Current direct family callers still consume the legacy label. The reason
+        // constructor chooses the owner and action before the sanctioned projection.
         const { id } = definition;
         const needsText = id === "5.5-2";
         const { declaration, text } = captureSourceArtifact(family, needsText);
         if (!isObject(declaration)) {
-          return { outcome: "not-verified", missingInput: `A captured declaration object to evaluate ${id}` };
+          return {
+            outcome: "not-verified",
+            ...legacyUndecided(
+              reason.input(INPUT.artifact("source-declaration"), `A captured declaration object to evaluate ${id}`)
+            ),
+          };
         }
 
         const parsed = oracle(declaration);
@@ -89,7 +98,15 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
           };
         }
         if (needsText && text.kind !== "matched" && parsed !== "inapplicable") {
-          return { outcome: "not-verified", missingInput: `${declarationTextMissingInput(text)} (Core ${id})` };
+          return {
+            outcome: "not-verified",
+            ...legacyUndecided(
+              reason.input(
+                INPUT.artifact("published-declaration-text"),
+                `${declarationTextMissingInput(text)} (Core ${id})`
+              )
+            ),
+          };
         }
 
         const verdict = textFinding === undefined ? parsed : oracle(declaration, textFinding.repeated);
@@ -101,7 +118,15 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
               evidence: sourceArtifactEvidence(id, verdict, textFinding),
             };
           case "unreadable":
-            return { outcome: "not-verified", missingInput: `A captured declaration with readable members for ${id}` };
+            return {
+              outcome: "not-verified",
+              ...legacyUndecided(
+                reason.input(
+                  INPUT.artifact("source-declaration"),
+                  `A captured declaration with readable members for ${id}`
+                )
+              ),
+            };
           case "inapplicable":
             if (requirement.trigger.kind !== "unconditional") {
               const { condition, coreLine } = requirement.trigger;
@@ -113,7 +138,12 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
             }
             return {
               outcome: "not-verified",
-              missingInput: `A captured declaration with members that ${id} governs`,
+              ...legacyUndecided(
+                reason.fixture(
+                  "declaration-with-governed-members",
+                  `A captured declaration with members that ${id} governs`
+                )
+              ),
             };
           default:
             return { outcome: "pass", evidence: sourceArtifactEvidence(id, verdict, textFinding) };
