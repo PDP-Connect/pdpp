@@ -35,6 +35,7 @@ import {
   successfulRead,
   unboundCapture,
 } from "./owner-lifecycle-kit.ts";
+import { deleteNotice, outageWarning } from "./owner-notice-observation.ts";
 import {
   absentProcessingArm,
   acquiredRecord,
@@ -96,60 +97,10 @@ const endingSurface = (fixture: OwnerHistoryFixture, kind: "programmatic" | "int
     reason.fixture("owner-ending-surface", `An owner ${kind} ending surface`)
   );
 
-const DELETE_CONTENT = [
-  /(?:all|every) (?:covered |received )?data|all data received/iu,
-  /derivatives?/iu,
-  /(?:model|training) examples/iu,
-  /copies/iu,
-  /backups/iu,
-  /legally required|legal obligations?/iu,
-  /learned parameters/iu,
-  /non-identifiable|no longer identifiable/iu,
-  /independently acquired|acquired independently/iu,
-  /(?:only when|until).*(?:answer|responds?)/iu,
-  /daily|every (?:day|24 hours)/iu,
-  /while (?:it )?(?:runs|running|operating)/iu,
-  /(?:attempt|try).*(?:is not|does not count as|isn't).*(?:answer|receipt|delivery)/iu,
-  /no maximum (?:delivery )?delay|no upper (?:limit|bound) on (?:the )?(?:delivery )?delay/iu,
-  /never (?:answers|responds|replies)|stops (?:answering|responding) for good/iu,
-  /approved purpose/iu,
-  /retention (?:ceiling|limit)|retain until/iu,
-  /indefinitely|no time limit/iu,
-  /as soon as practicable|as soon as (?:reasonably )?(?:possible|feasible)/iu,
-  /48 hours|two days/iu,
-  /effective (?:time|date|event)/iu,
-  /at once|immediately/iu,
-  /earlier|whichever (?:comes|is) first/iu,
-  /30 days|thirty days/iu,
-  /first authenticated receipt|first receives? (?:an |the )?authenticated/iu,
-  /duties of conforming clients|conforming clients must/iu,
-  /not proof|does not prove/iu,
-];
-const CONTRARY_DELETE =
-  /(?:need not|must not|should not) (?:stop|delete)|(?:not all|only some) (?:covered |received )?data|(?:attempt|try) counts as receipt|(?:request|instruction) proves (?:remote )?deletion/iu;
-const UNKNOWN_UNDELIVERED = /undelivered|not (?:yet )?(?:delivered|received)|still pending/iu;
-const CANNOT_DELIVER =
-  /cannot (?:reach|learn|receive|deliver)|will (?:not|never) (?:reach|learn|receive|deliver)|no longer.*(?:deliver|receive)/iu;
-const FINAL_OUTAGE = /stops? (?:answering|responding)|shuts? down|goes offline for good/iu;
 const COMPROMISED = /\bcompromis(?:e|ed)\b/iu;
 const NOT_COMPROMISED = /(?:not|never) (?:been )?compromised/iu;
 const ORDINARY_USE = /approved purpose/iu;
 const USE_LIMIT = /(?:only|within|limited to)/iu;
-
-const listText = (value: unknown) => (Array.isArray(value) ? value.filter((item) => typeof item === "string") : []);
-
-// These reviews concern ordinary grants. The processing-specific outage statement is judged by 7.18-28.
-function labelledNotice(value: unknown): boolean {
-  const text = Object.values(object(value))
-    .flatMap((part) => {
-      if (typeof part === "string") {
-        return [part];
-      }
-      return listText(part);
-    })
-    .join("\n");
-  return !CONTRARY_DELETE.test(text) && DELETE_CONTENT.every((criterion) => criterion.test(text));
-}
 
 function withoutProcessing(outcome: ReturnType<typeof observed>, fixture: OwnerHistoryFixture, missingInput: string) {
   if (outcome.outcome !== "pass") {
@@ -176,7 +127,7 @@ function withoutProcessing(outcome: ReturnType<typeof observed>, fixture: OwnerH
     : ({ outcome: "not-run", reason: reason.fixture("processing-profile-control", missingInput) } as const);
 }
 
-const choices = ownerCase(
+const ownerChoices = ownerCase(
   "owner-disconnect-shows-complete-affected-set",
   ["P1-1", "7.15-11", "7.15-12", "AS-41b"],
   async (fixture, query) => {
@@ -247,12 +198,16 @@ const choices = ownerCase(
                 "Captured OAuth token responses for each issued grant and its approved keep terms."
               ),
             } as const),
-      "7.15-12": observed(
-        labelledNotice(a.delete) && labelledNotice(b.delete),
-        "Delete discloses scope, exceptions, delivery, use, and deletion duties",
-        [response],
-        decodedOwner(response)
-      ),
+      "7.15-12":
+        !decodedOwner(response) || unboundCapture(response)
+          ? ({
+              outcome: "not-run",
+              reason: reason.fixture("bound-owner-delete-review", "A decoded, bound owner delete review."),
+            } as const)
+          : joinOwnerOutcomes([
+              deleteNotice(a.delete, active.grantId, await fixture.erasureEvidence?.ownerNotice?.(active.grantId)),
+              deleteNotice(b.delete, consumed.grantId, await fixture.erasureEvidence?.ownerNotice?.(consumed.grantId)),
+            ]),
     };
     let ended: LifecycleGrantFixture;
     try {
@@ -315,6 +270,24 @@ const choices = ownerCase(
     return { ...coreReview, "AS-41b": completeRoster };
   }
 );
+
+const choices = {
+  ...ownerChoices,
+  async run(...args: Parameters<typeof ownerChoices.run>) {
+    const [family] = args;
+    const pages = await family.capturedOwnerDeleteNotices?.();
+    if (!pages?.length) {
+      return await ownerChoices.run(...args);
+    }
+    return {
+      byRecord: {
+        "7.15-12": joinOwnerOutcomes(
+          pages.map(({ sections, grantId, structured }) => deleteNotice(sections, grantId, structured))
+        ),
+      },
+    };
+  },
+};
 
 const noDefault = ownerCase(
   "owner-ending-requires-per-grant-choices",
@@ -585,12 +558,13 @@ const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["A
   );
   const response = await review({ grantId: grant.grantId });
   const row = ownerRow(response, grant.grantId);
-  const notice = observed(
-    labelledNotice(row.delete),
-    "The owner sees the applicable stop-use and deletion statements",
-    [response],
-    decodedOwner(response)
-  );
+  const notice: AssertionOutcome =
+    decodedOwner(response) && !unboundCapture(response)
+      ? deleteNotice(row.delete, grant.grantId, await fixture.erasureEvidence?.ownerNotice?.(grant.grantId))
+      : {
+          outcome: "not-run",
+          reason: reason.fixture("bound-owner-delete-review", "A decoded, bound owner delete review."),
+        };
   if (notice.outcome !== "pass") {
     return { "AS-43a": notice };
   }
@@ -695,28 +669,39 @@ const decommission = ownerCase(
         : undefined;
     const last = await fixture.ownerHistory.view("decommission");
     const row = (grant: LifecycleGrantFixture) => ownerRow(last, grant.grantId);
-    const warned = (grant: LifecycleGrantFixture) =>
-      typeof row(grant).deliveryWarning === "string" &&
-      UNKNOWN_UNDELIVERED.test(String(row(grant).deliveryWarning)) &&
-      CANNOT_DELIVER.test(String(row(grant).deliveryWarning)) &&
-      FINAL_OUTAGE.test(String(row(grant).deliveryWarning));
+    const warning =
+      decodedOwner(last) && !unboundCapture(last)
+        ? joinOwnerOutcomes([
+            outageWarning(row(recorded).deliveryWarning ?? ""),
+            outageWarning(row(sent).deliveryWarning ?? ""),
+          ])
+        : ({
+            outcome: "not-run",
+            reason: reason.fixture("bound-owner-decommission-view", "A decoded, bound owner decommission view."),
+          } as const);
     return {
       "P9-1": roster,
-      "P9-2": observed(
-        status(sentReply, sent.grantId, "revoked", "erase") &&
-          status(delivered, received.grantId, "revoked", "erase") &&
-          !!report &&
-          status(report, received.grantId, "revoked", "erase") &&
-          stage(row(offered).stage) === "offered" &&
-          stage(row(recorded).stage) === "recorded" &&
-          stage(row(sent).stage) === "sent" &&
-          stage(row(received).stage) === "receipt-reported" &&
-          warned(recorded) &&
-          warned(sent),
-        "Decommission shows distinct disposition stages and warns about undelivered instructions",
-        [sentReply, delivered, ...(report ? [report] : []), last],
-        decodedOwner(last)
-      ),
+      "P9-2":
+        decodedOwner(last) && available(sentReply) && available(delivered) && report && available(report)
+          ? joinOwnerOutcomes([
+              warning,
+              observed(
+                status(sentReply, sent.grantId, "revoked", "erase") &&
+                  status(delivered, received.grantId, "revoked", "erase") &&
+                  status(report, received.grantId, "revoked", "erase") &&
+                  stage(row(offered).stage) === "offered" &&
+                  stage(row(recorded).stage) === "recorded" &&
+                  stage(row(sent).stage) === "sent" &&
+                  stage(row(received).stage) === "receipt-reported",
+                "Decommission shows distinct disposition stages",
+                [sentReply, delivered, report, last],
+                decodedOwner(last)
+              ),
+            ])
+          : ({
+              outcome: "inconclusive",
+              reason: reason.rerun("Decided owner decommission and lifecycle stage observations."),
+            } as const),
     };
   }
 );

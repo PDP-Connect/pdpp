@@ -14,7 +14,10 @@ import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
+import { refusalHeaders } from "./field-refusal.ts";
+import { CLIENT_ORDER_CASE } from "./resource-family-client-order.ts";
 import {
+  rows as arrayRows,
   clientInstanceQuery,
   dataOf,
   decodedListReply,
@@ -34,7 +37,6 @@ import {
   observeBlobDelivery,
   observeLeg,
   servedHandle,
-  worst,
 } from "./resource-family-kit.ts";
 
 /** Equal as multisets: a value listed twice is not the same as two different values. */
@@ -662,19 +664,55 @@ const requiredFloor = defineCase(
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const seen = new Observation("Sparse fieldset under a grant", true);
-    const { token } = await grantOf(family, [
-      { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.first] },
-    ]);
-    const path = `/streams/${names.primary}/records`;
-    const baseline = await seen.get(family, path, { token, query: { limit: "100" } });
-    const originalById = new Map(dataOf(baseline).map((row) => [row.id, object(row.data)]));
-    if (!decodedListReply(baseline) || originalById.size === 0) {
-      return seen.unobservable("A client list showing the stored members before sparse projection");
+    const declared = needed(
+      family.fixture.streams.find(({ name }) => name === names.primary),
+      reason.fixture("source-schema", "A source-schema fixture for the sparse client read")
+    );
+    const floor = declared.requiredFields;
+    const requested = needed(
+      ["title", "body", ...declared.fields].find((field) => declared.fields.includes(field) && !floor.includes(field)),
+      reason.fixture(
+        "declared-field-outside-required-floor",
+        "One declared client field outside the known schema-required floor"
+      )
+    );
+    needed(
+      floor.length > 0 || undefined,
+      reason.fixture("schema-required-floor", "A non-empty required floor independently known at grant issuance")
+    );
+    const omitted = needed(
+      ["body", "created_at", ...declared.fields].find(
+        (field) => declared.fields.includes(field) && field !== requested && !floor.includes(field)
+      ),
+      reason.fixture("narrowable-declared-field", "An additional declared field that can be granted and narrowed away")
+    );
+    const granted = [...new Set([...floor, requested, omitted])];
+    const grant = await grantOf(family, [{ name: names.primary, fields: granted, instanceIds: [instances.first] }]);
+    const issued = arrayRows(object(grant.issuedGrant).streams)
+      .map(object)
+      .find(({ name }) => name === names.primary);
+    if (issued && !(Array.isArray(issued.required_fields) && sameSet(floor, issued.required_fields))) {
+      return seen.unobservable("An issued grant with the expected fixture-required floor");
     }
-    const list = await seen.get(family, `/streams/${names.primary}/records`, {
-      token,
-      query: { fields: "title", limit: "100" },
+    const projection = new Set([...floor, requested]);
+    const path = `/streams/${names.primary}/records`;
+    const baseline = await seen.get(family, path, { token: grant.token, query: { limit: "100" } });
+    const originalById = new Map(dataOf(baseline).map((row) => [row.id, object(row.data)]));
+    if (
+      !decodedListReply(baseline) ||
+      originalById.size === 0 ||
+      ![...originalById.values()].every((data) => floor.every((field) => Object.hasOwn(data, field))) ||
+      ![...originalById.values()].some((data) => Object.keys(data).some((field) => !projection.has(field)))
+    ) {
+      return seen.unobservable("A client list showing the required members and a populated field to narrow away");
+    }
+    const list = await seen.get(family, path, {
+      token: grant.token,
+      query: { fields: requested, limit: "100" },
     });
+    if (list.status >= 500) {
+      return seen.unobservable("A protocol decision for the sparse client list");
+    }
     seen.expectResponse(
       list,
       list.status === 200 &&
@@ -686,7 +724,7 @@ const requiredFloor = defineCase(
             original !== undefined &&
             isDeepStrictEqual(
               data,
-              Object.fromEntries(Object.entries(original).filter(([name]) => name === "id" || name === "title"))
+              Object.fromEntries(Object.entries(original).filter(([name]) => projection.has(name)))
             )
           );
         }),
@@ -696,7 +734,7 @@ const requiredFloor = defineCase(
     );
     return seen.sampledOutcome(
       "RS-30c/required-fields-survive-narrowing",
-      "Record data in a sparse client list compared with the stored fields visible before narrowing"
+      "Record data in a sparse client list, compared with the fixture-required fields and the stored members visible before narrowing; does not exercise evidence items or declaration changes."
     );
   }
 );
@@ -786,13 +824,14 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
   const shape = (response: PdppResponse) => {
-    const { error, ...body } = object(response.json);
-    const { request_id: _id, message, ...classification } = object(error);
-    // The required field name can change the byte length of an otherwise identical error.
-    const headers = Object.fromEntries(
-      [...response.headers].filter(([header]) => !["date", "request-id", "content-length"].includes(header))
-    );
-    return { status: response.status, headers, body: { ...body, error: classification }, message };
+    const { request_id: _responseId, error, ...body } = object(response.json);
+    const { request_id: _errorId, message, ...classification } = object(error);
+    return {
+      status: response.status,
+      headers: refusalHeaders(response),
+      body: { ...body, error: classification },
+      message,
+    };
   };
   const existing = await seen.get(family, `/streams/${names.primary}/records`, {
     token,
@@ -805,6 +844,10 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
   const refused = (response: PdppResponse) =>
     matchesResourceError(response, "field_not_granted") && noReturnedRecords(response);
   for (const response of [existing, invented]) {
+    if (response.status >= 500) {
+      seen.unresolved("The resource field refusal returned no protocol decision");
+      continue;
+    }
     seen.expectResponse(
       response,
       refused(response),
@@ -826,94 +869,11 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
       [existing, invented]
     );
   }
-  return seen.outcome();
+  return seen.sampledOutcome(
+    "RS-32a/existing-and-invented-names-refused-alike",
+    "Two outside-grant names (one declared and one invented) under the same grant; the case compares stable replies, normalizing only the named field in error.message. It does not stage a change to the current schema."
+  );
 });
-
-// Three observations: the default key order decides RS-33a, 8.L2245d and 8.L2220a (its direction
-// judged with the explicit `order=asc`); the frozen sort field decides 8.L2245b.
-const defaultOrder: FamilyCase<"resources"> = {
-  ...defineCase(
-    "list-order-follows-the-frozen-sort-field",
-    ["RS-33a", "8.L2245d", "8.L2220a", "8.L2245b", "8.L2245c", "8.L2245h", "7-1401-5", "RS-33b"],
-    async (family) => {
-      const { instances, streams: names, orders } = family.fixture.cast;
-      const keyed = new Observation("List order without the cursor field", true);
-      const direction = new Observation("List order under order=asc without the cursor field", true);
-      const dated = new Observation("List order with the cursor field granted", true);
-      const byKey = await grantOf(family, [
-        { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first, instances.second] },
-      ]);
-      const byDate = await grantOf(family, [
-        {
-          name: names.primary,
-          fields: ["id", "title", "created_at"],
-          instanceIds: [instances.first, instances.second],
-        },
-      ]);
-      const order = (response: PdppResponse) => idsOf(response).join(" ");
-      const withoutField = await keyed.get(family, `/streams/${names.primary}/records`, {
-        token: byKey.token,
-        query: { limit: "100" },
-      });
-      const keyDesc = orders.key.join(" ");
-      keyed.expectResponse(
-        withoutField,
-        withoutField.status === 200 && order(withoutField) === keyDesc,
-        "Without the cursor field the list followed descending instance and key.",
-        "The list did not fall back to descending record-key order.",
-        "A protocol decision for the withoutField resource-server reply"
-      );
-      const ascending = await direction.get(family, `/streams/${names.primary}/records`, {
-        token: byKey.token,
-        query: { limit: "100", order: "asc" },
-      });
-      direction.expectResponse(
-        ascending,
-        ascending.status === 200 && order(ascending) === keyDesc.split(" ").reverse().join(" "),
-        "order=asc reversed the key order.",
-        "Ascending order did not follow the expected key order.",
-        "A protocol decision for the ascending resource-server reply"
-      );
-      const descending = await direction.get(family, `/streams/${names.primary}/records`, {
-        token: byKey.token,
-        query: { limit: "100", order: "desc" },
-      });
-      direction.expectResponse(
-        descending,
-        descending.status === 200 && order(descending) === keyDesc,
-        "Explicit order=desc used the same key order as the default.",
-        "Explicit order=desc did not follow descending record-key order.",
-        "A protocol response to explicit order=desc"
-      );
-      const withField = await dated.get(family, `/streams/${names.primary}/records`, {
-        token: byDate.token,
-        query: { limit: "100" },
-      });
-      const dateDesc = orders.time.join(" ");
-      dated.expectResponse(
-        withField,
-        withField.status === 200 && order(withField) === dateDesc,
-        "With the cursor field granted the list followed the frozen sort field, invalid values last.",
-        "The list did not follow the expected time order when the sort field was granted.",
-        "A protocol decision for the withField resource-server reply"
-      );
-      const defaultDirection = worst(keyed.outcome(), direction.outcome());
-      return {
-        byRecord: {
-          "RS-33a": keyed.outcome(),
-          "8.L2245d": defaultDirection,
-          "8.L2220a": defaultDirection,
-          "8.L2245b": dated.outcome(),
-          "8.L2245c": dated.outcome(),
-          "8.L2245h": dated.outcome(),
-          "7-1401-5": keyed.outcome(),
-          "RS-33b": dated.outcome(),
-        },
-      };
-    }
-  ),
-  verdict: "per-record",
-};
 
 // A list without `limit` is one page of 25; a `limit` above 100 is bounded to 100 with a limit_clamped warning.
 // The store is filled past 100 records for the probe and emptied again, so the page sizes are observable.
@@ -1107,7 +1067,7 @@ export const READ_CASES: readonly FamilyCase<"resources">[] = [
   requiredFloor,
   mixedFields,
   sameRefusal,
-  defaultOrder,
+  CLIENT_ORDER_CASE,
   pageSize,
   topLevelFields,
   grantAndRequestedProjection,

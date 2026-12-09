@@ -4,13 +4,20 @@
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { PreconditionFailed } from "../harness/adapter.ts";
-import type { TokenLifecycleFamily, TokenOwnerChoice, TokenRoute } from "../harness/families/tokens.ts";
+import type {
+  CapturedIntrospectionEnding,
+  CapturedLifecycleDuties,
+  CapturedTokenIntrospectionLifecycle,
+  TokenLifecycleFamily,
+  TokenOwnerChoice,
+  TokenRoute,
+} from "../harness/families/tokens.ts";
 import { TokenFamilyCapture } from "../harness/families/tokens.ts";
 import { unavailableMember } from "../harness/family.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { arrange, MissingFamilyInput } from "../harness/runner.ts";
+import { arrange, isUndecided, MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
 import type { TestedExample } from "../report/tested-example.ts";
 import { SAMPLED_PASS_NOTE } from "../report/tested-example.ts";
@@ -465,35 +472,112 @@ function defineCase(
   };
 }
 
+function capturedEnding(label: string, evidence?: CapturedIntrospectionEnding): AssertionOutcome {
+  if (
+    !evidence?.sameCredential ||
+    evidence.before.status !== 200 ||
+    evidence.before.active !== true ||
+    evidence.after.status !== 200 ||
+    typeof evidence.after.active !== "boolean" ||
+    ![evidence.before.at, evidence.endedAt, evidence.after.at].every(Number.isFinite) ||
+    !(evidence.before.at < evidence.endedAt && evidence.after.at >= evidence.endedAt)
+  ) {
+    return unresolved(
+      label,
+      "Correlated active status before and a decided status at or after the independently recorded ending"
+    );
+  }
+  return observed(
+    label,
+    !evidence.after.active,
+    "Initially active; inactive after ending.",
+    "Still active after the independently observed ending."
+  );
+}
+
+function capturedCompanion(capture: CapturedTokenIntrospectionLifecycle["companion"]): AssertionOutcome {
+  if (capture?.kind === "known-absent" && capture.inventoryObserved) {
+    return observed(
+      "Companion credential binding",
+      true,
+      "An independently observed binding inventory declared no companion binding.",
+      ""
+    );
+  }
+  if (capture?.kind === "declared" && capture.coveredGrants > 1 && capture.allCoveredGrantsEnded) {
+    return capturedEnding("An observed companion token after all its grants ended", capture.status);
+  }
+  return unresolved(
+    "Companion credential binding",
+    "An independent binding inventory or a correlated multi-grant token observed after all grants ended"
+  );
+}
+
+function lifecycleArms(outcomes: readonly AssertionOutcome[]): AssertionOutcome {
+  const failed = outcomes.find((outcome) => outcome.outcome === "fail");
+  if (failed) {
+    return failed;
+  }
+  // A typed stop decides nothing and must not be passed over for the evidence of the other arms.
+  const stopped = outcomes.find((outcome) => "reason" in outcome);
+  if (stopped) {
+    return stopped;
+  }
+  const gaps = outcomes.flatMap((outcome) => (outcome.outcome === "not-verified" ? [outcome.missingInput] : []));
+  if (gaps.length > 0) {
+    return { outcome: "not-verified", cause: "target", missingInput: gaps.join("; ") };
+  }
+  const evidence = outcomes.flatMap((outcome) => (outcome.outcome === "pass" ? outcome.evidence : []));
+  const [first, ...rest] = evidence;
+  return first
+    ? { outcome: "pass", evidence: [first, ...rest] }
+    : unresolved("Introspection and grant lifecycle", "A deciding capture from the authorized issuer");
+}
+
+async function observeLiveRevocation(family: CapturingTokenFamily): Promise<AssertionOutcome> {
+  const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
+  const as = await oauth(family);
+  const granted = await issue(family, as);
+  input(tokenObservation(await family.introspect(granted.token)).active === true, "Initially active token status");
+  await end(granted.id, "keep");
+  const after = tokenObservation(await family.introspect(granted.token));
+  if (after.active === undefined) {
+    return unresolved("Access-token status after owner revocation", "A decoded post-revocation active decision");
+  }
+  return family.capture.attach(
+    observed(
+      "Local token status or RFC 7662 response after owner revocation",
+      !after.active,
+      "The previously active token became inactive as soon as its grant was revoked.",
+      "Introspection still reported the revoked grant's token active."
+    ),
+    "case",
+    ["Token introspection"]
+  );
+}
+
 const revocationStatus = defineCase(
   "AS-8",
   "token-family-immediate-introspection-revocation",
   async (family) => {
-    const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
-    const as = await oauth(family);
-    const granted = await issue(family, as);
-    input(tokenObservation(await family.introspect(granted.token)).active === true, "Initially active token status");
-    await end(granted.id, "keep");
-    const after = tokenObservation(await family.introspect(granted.token));
-    if (after.active === true) {
-      return observed(
-        "Local token status or RFC 7662 response after owner revocation",
-        false,
-        "",
-        "Introspection still reported the revoked grant's token active."
-      );
-    }
-    if (after.active !== false) {
-      return unresolved("Token status after owner revocation", "A decoded post-revocation active decision");
-    }
-    return observed(
-      "Local token status or RFC 7662 response after owner revocation",
-      true,
-      "The previously active token became inactive as soon as its grant was revoked.",
-      "Introspection did not report the revoked grant's token inactive."
-    );
+    const known = await family.capturedIntrospectionLifecycle?.();
+    const access = known
+      ? capturedEnding("Access-token revocation", known.revokedAccess)
+      : await observeLiveRevocation(family);
+    return {
+      byRecord: {
+        "AS-8": lifecycleArms([
+          access,
+          capturedEnding("Access-token expiry", known?.expiredAccess),
+          capturedEnding("Refresh-token introspection after revocation", known?.revokedRefresh),
+          capturedCompanion(known?.companion),
+        ]),
+        "S10-revocation-20": access,
+      },
+    };
   },
-  ["S10-revocation-20"]
+  ["S10-revocation-20"],
+  "per-record"
 );
 
 function bindingMismatch(status: ReturnType<typeof tokenObservation>, id: string, clientId: string): boolean {
@@ -553,6 +637,49 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
   );
 });
 
+const WHOLE_SECOND_MS = 1000;
+
+/** The first instant strictly beyond all subsecond values represented by the reported whole second. */
+function afterReportedExpiry(deadline: number): number {
+  return deadline + WHOLE_SECOND_MS;
+}
+
+function capturedSingleUse(known: NonNullable<CapturedTokenIntrospectionLifecycle["singleUse"]>) {
+  const { initial, reportedExp, after } = known;
+  const expiration = reportedExp * WHOLE_SECOND_MS;
+  const bounded = Number.isSafeInteger(reportedExp) && Number.isSafeInteger(expiration) && expiration > initial.at;
+  const activeInitial =
+    known.sameCredential && initial.status === 200 && initial.active === true && Number.isFinite(initial.at);
+  const disclosure = activeInitial
+    ? observed(
+        "First working single-use token's introspection",
+        bounded,
+        "The positive response reported an integral expiry.",
+        "The positive response had no finite future integral expiry."
+      )
+    : unresolved("Single-use expiry at issuance", "An initially active correlated token");
+  let decision = unresolved(
+    "Single-use deadline",
+    "A decided post-deadline response and observations of first-token consumption, successor issuance and replay"
+  );
+  if (
+    activeInitial &&
+    bounded &&
+    after?.status === 200 &&
+    Number.isFinite(after.at) &&
+    after.at >= afterReportedExpiry(expiration) &&
+    after.active === true
+  ) {
+    decision = observed(
+      "Single-use deadline",
+      false,
+      "",
+      "The first token was still active after the full reported expiry second."
+    );
+  }
+  return { disclosure, decision };
+}
+
 /** The single-use window decision. `expiry` receives the 8.L2000a observation from the positive introspection. */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep the ordered clock, token and replay observations together so their precedence stays visible.
 async function singleUseWindowDecision(
@@ -603,14 +730,14 @@ async function singleUseWindowDecision(
       "The first single-use token lacked a finite future expiry within its grant's expiry."
     );
   }
-  await advance(deadline);
+  await advance(afterReportedExpiry(deadline));
   const after = tokenObservation(await family.introspect(granted.token));
   if (after.active === true) {
     return observed(
       "Single-use read, introspection and a second issuance attempt across the original token deadline",
       false,
       "",
-      "The first token remained active at the end of its read window."
+      "The first token remained active after the full reported expiry second."
     );
   }
   const read = await family.read(granted.token).catch(() => undefined);
@@ -667,6 +794,11 @@ const singleUseWindow = defineCase(
   "AS-10",
   "token-family-first-single-use-window",
   async (family) => {
+    const known = (await family.capturedIntrospectionLifecycle?.())?.singleUse;
+    if (known) {
+      const { disclosure, decision } = capturedSingleUse(known);
+      return { byRecord: { "AS-10": decision, "8.L2000a": disclosure } };
+    }
     const expiry: { exp?: AssertionOutcome } = {};
     const decision = await singleUseWindowDecision(family, expiry);
     const { capture } = family;
@@ -679,7 +811,7 @@ const singleUseWindow = defineCase(
               "Positive introspection response for the first single-use token",
               "A decoded positive introspection response"
             ),
-          "case",
+          "first-introspection",
           ["Token introspection"]
         ),
       },
@@ -1458,7 +1590,7 @@ function expiresInAgreesWithExp(
   if (issuedAt === undefined) {
     return unresolved(source, "An observed issuance time for the access token itself, not the grant's timestamp");
   }
-  const agrees = Math.abs(issuedAt + lifetime * 1000 - exp * 1000) <= EXPIRY_TOLERANCE_MS;
+  const agrees = exp * 1000 > issuedAt && Math.abs(issuedAt + lifetime * 1000 - exp * 1000) <= EXPIRY_TOLERANCE_MS;
   return observed(
     source,
     agrees,
@@ -1558,7 +1690,11 @@ async function continuousRenewal(
   family: CapturingTokenFamily,
   as: OAuth,
   first: Awaited<ReturnType<typeof issue>>
-): Promise<{ renewal: AssertionOutcome; successorExpiry?: AssertionOutcome }> {
+): Promise<{
+  renewal: AssertionOutcome;
+  successorExpiry?: AssertionOutcome;
+  successorStatedLifetime?: AssertionOutcome;
+}> {
   const source = "Continuous token refresh-family renewal";
   const unknown = unresolved(source, "A decoded response that renews the same grant with a successor access token");
   if (!first.refresh) {
@@ -1568,7 +1704,11 @@ async function continuousRenewal(
   const body = object(next?.json);
   const bearer = text(body.access_token);
   if (next?.status !== 200 || !bearer) {
-    return { renewal: unknown };
+    return {
+      renewal: next
+        ? unresolved(source, `A decoded successor access token; renewal replied HTTP ${next.status} without one`)
+        : unknown,
+    };
   }
   const status = tokenObservation(await family.introspect(bearer).catch(() => undefined));
   const grant = object(object(rows(body.authorization_details)[0]).grant);
@@ -1591,7 +1731,30 @@ async function continuousRenewal(
       ? ["POST token endpoint (refresh)"]
       : ["POST token endpoint (refresh)", "Token introspection"]
   );
-  return { renewal, successorExpiry };
+  // The absence of an expiry observation is not a wrong stated lifetime.
+  // When the successor actually claims expires_in, judge Core 2736 on that token.
+  const successorStatedLifetime =
+    "expires_in" in body
+      ? family.capture.attach(expiresInAgreesWithExp(body, status, issuedAt), "case", [
+          "POST token endpoint (refresh)",
+          "Token introspection",
+        ])
+      : undefined;
+  return { renewal, successorExpiry, ...(successorStatedLifetime && { successorStatedLifetime }) };
+}
+
+/** Core 2736 on the initial and the renewed token: a contradiction or a gap in either decides the record first. */
+function combinedStatedLifetime(first: AssertionOutcome, successor: AssertionOutcome | undefined): AssertionOutcome {
+  if (first.outcome === "fail") {
+    return first;
+  }
+  if (successor && (successor.outcome === "fail" || isUndecided(successor))) {
+    return successor;
+  }
+  if (first.outcome === "pass" && successor?.outcome === "pass") {
+    return { ...first, evidence: [first.evidence[0], ...first.evidence.slice(1), ...successor.evidence] };
+  }
+  return first;
 }
 
 const finiteExpiration = defineCase(
@@ -1618,15 +1781,20 @@ const finiteExpiration = defineCase(
       "S10-token-security-8": capture.attach(noExpiryOmitsExpiresIn(first.body, status), "case", INITIAL_EXPIRY_ROUTES),
       "S10-token-security-9": capture.attach(noExpiresInOmitsExp(first.body, status), "case", INITIAL_EXPIRY_ROUTES),
     };
-    const { renewal, successorExpiry } = await continuousRenewal(family, as, first);
+    const { renewal, successorExpiry, successorStatedLifetime } = await continuousRenewal(family, as, first);
     // Evidence that the initial token expires cannot settle the lifetime of a token issued on renewal.
     const observedLifetimes = successorExpiry ? [finite, successorExpiry] : [finite];
-    const expiry: AssertionOutcome =
+    const observedExpiry: AssertionOutcome =
       observedLifetimes.find(({ outcome }) => outcome === "fail") ??
       observedLifetimes.find(({ outcome }) => outcome !== "pass") ??
       (finite.outcome === "pass" && successorExpiry?.outcome === "pass"
         ? { ...finite, evidence: [finite.evidence[0], ...finite.evidence.slice(1), ...successorExpiry.evidence] }
         : finite);
+    // A successor whose stated lifetime contradicts its own persisted expiration (Core 2736) shows no usable expiry.
+    const expiry: AssertionOutcome =
+      observedExpiry.outcome === "pass" && successorStatedLifetime?.outcome === "fail"
+        ? unresolved("Renewed continuous token expiry", "A successor with a lifetime consistent with its stated expiry")
+        : observedExpiry;
     const renewed = capture.attach(renewal, "case", ["POST token endpoint (refresh)"]);
     // Core 1484 and 2551 give the finite expiration and the refresh-family renewal in one sentence: a token with no
     // expiration fails both halves, and an unobserved renewal leaves the sentence Not verified, never Passed.
@@ -1634,6 +1802,8 @@ const finiteExpiration = defineCase(
       [expiry, renewed].find(({ outcome }) => outcome === "fail") ??
       [expiry, renewed].find(({ outcome }) => outcome !== "pass") ??
       renewed;
+    const firstStatedLifetime = expiryFields["S10-token-security-7"];
+    const statedLifetime = combinedStatedLifetime(firstStatedLifetime, successorStatedLifetime);
     return {
       byRecord: {
         "AS-35": expiry,
@@ -1641,6 +1811,7 @@ const finiteExpiration = defineCase(
         "AS-35b": sentence,
         "7-1484-4b": sentence,
         ...expiryFields,
+        "S10-token-security-7": statedLifetime,
       },
     };
   },
@@ -1656,53 +1827,239 @@ const finiteExpiration = defineCase(
   "per-record"
 );
 
-const historicalQuery = defineCase("AS-39", "token-family-retired-public-query-only", async (family) => {
-  input(family.client.authentication === "public", "Public client for historical lifecycle query");
-  const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
-  const as = await oauth(family);
-  const first = await issue(family, as);
-  await end(first.id, "keep");
-  const queryResponse = await as.lifecycle(first.id, first.token).catch(() => undefined);
-  const writeResponse = await as
-    .lifecycle(first.id, first.token, { pdpp_disposition: "delete" })
-    .catch(() => undefined);
-  const query = queryResponse ? lifecycleObservation(queryResponse, first.id) : undefined;
-  const write = writeResponse ? lifecycleObservation(writeResponse, first.id) : undefined;
-  const writeOutcome = write ? lifecycleWriteOutcome(write) : "not-verified";
-  if (writeOutcome === "fail") {
+/** Core 1718 permits only stored digests; no token values enter the assessment. */
+function capturedTokenDigestStorage(storage: CapturedLifecycleDuties["storage"]): AssertionOutcome {
+  return storage &&
+    Number.isSafeInteger(storage.inspected) &&
+    storage.inspected > 0 &&
+    (storage.representation === "digests-only" || storage.representation === "raw-token-retained")
+    ? observed(
+        "Authorized inspection of the lifecycle credential store",
+        storage.representation === "digests-only",
+        "The inspected lifecycle credentials were retained only as digests.",
+        "The inspected lifecycle store retained a raw token."
+      )
+    : unresolved(
+        "Lifecycle credential storage",
+        "An independent snapshot of how issued lifecycle credentials were stored"
+      );
+}
+
+function capturedLifecycleDisablement(disablement: CapturedLifecycleDuties["disablement"]): AssertionOutcome {
+  if (disablement?.coveredIssuedCredential && disablement.decision === "accepted-after-disable") {
     return observed(
-      "Retired-token query, disposition write and authenticated held-data query",
+      "Lifecycle disablement (Core 1716)",
       false,
       "",
-      "The retired public client successfully changed held-data disposition."
+      "A disabled credential still authenticated the lifecycle operation."
     );
   }
-  const heldResponse = await as
-    .lifecycle(first.id, input(first.refresh, "Current refresh credential"))
-    .catch(() => undefined);
-  const held = heldResponse ? lifecycleObservation(heldResponse, first.id) : undefined;
-  const queryOutcome = query ? lifecycleFieldOutcome(query, "read_state", "revoked", "active") : "not-verified";
-  const heldOutcome = held ? lifecycleFieldOutcome(held, "held_data", "permitted", "erase") : "not-verified";
-  const outcome = combines([queryOutcome, writeOutcome, heldOutcome]);
-  if (outcome === "not-verified") {
-    return unresolved(
-      "Retired-token query, disposition write and authenticated held-data query",
-      "Decoded query, write and held-data decisions; a rate-limited or unavailable write remains open"
-    );
-  }
-  if (outcome === "fail") {
+  if (
+    disablement?.coveredIssuedCredential &&
+    !disablement.previouslyPresented &&
+    disablement.decision === "refused-because-disabled"
+  ) {
     return observed(
-      "Retired-token query, disposition write and authenticated held-data query",
-      false,
-      "",
-      "The retired token was refused for its own query, its disposition write was accepted, or held data changed."
+      "Lifecycle disablement (Core 1716)",
+      true,
+      "A previously unused issued credential could be disabled and was refused.",
+      ""
     );
   }
   return unresolved(
-    "Retired-token query, disposition write and authenticated held-data query",
-    "Adapter evidence that lifecycle tokens are stored as digests, can be disabled, and meet the per-client retry interval"
+    "Lifecycle disablement",
+    "A decided observation for an issued credential not previously used for lifecycle"
   );
-});
+}
+
+function capturedLifecycleRetry(retry: CapturedLifecycleDuties["retry"]): AssertionOutcome {
+  if (
+    !(retry?.coveredFullRetryIntervals && Number.isSafeInteger(retry.independentClientGrantPairs)) ||
+    retry.independentClientGrantPairs < 1
+  ) {
+    return unresolved("Lifecycle query admission", "A complete retry interval for a qualifying grant and client");
+  }
+  if (retry.admission === "excluded-by-policy") {
+    return observed(
+      "Lifecycle query admission (Core 1739)",
+      false,
+      "",
+      "The policy excluded a qualifying client-grant pair throughout a retry interval."
+    );
+  }
+  if (retry.admission === "each-admitted" && retry.independentClientGrantPairs > 1) {
+    return observed(
+      "Lifecycle query admission (Core 1739)",
+      true,
+      "Each separately observed client-grant pair admitted a query inside its interval.",
+      ""
+    );
+  }
+  return unresolved(
+    "Lifecycle query admission",
+    "Independent, decided query admission for more than one client-grant pair"
+  );
+}
+
+function capturedLifecycleClause(label: string, result: boolean | undefined): AssertionOutcome {
+  return typeof result === "boolean"
+    ? observed(label, result, "The captured result met this duty.", "The captured result contradicted this duty.")
+    : unresolved(label, "A separately captured deciding observation");
+}
+
+/** Only complete observations decide the aggregate Core 2555 duty; narrower records remain independent. */
+export function retiredPublicLifecycleOutcomes(
+  query: AssertionOutcome,
+  write: AssertionOutcome,
+  held: AssertionOutcome,
+  queryState: AssertionOutcome = query,
+  captured?: CapturedLifecycleDuties | null
+) {
+  const writeContradiction = [write, held].find(({ outcome }) => outcome === "fail");
+  const writeRecord: AssertionOutcome =
+    writeContradiction ??
+    (write.outcome === "pass" && held.outcome === "pass"
+      ? { outcome: "pass", evidence: [...write.evidence, ...held.evidence] }
+      : unresolved("Retired-token write", "Decoded current-authentication refusal and unchanged held-data readback"));
+  const aggregateContradiction = [query, queryState, writeRecord].find(({ outcome }) => outcome === "fail");
+  return {
+    byRecord: {
+      "AS-39":
+        aggregateContradiction ??
+        (captured
+          ? lifecycleArms([
+              query,
+              queryState,
+              writeRecord,
+              capturedTokenDigestStorage(captured.storage),
+              capturedLifecycleDisablement(captured.disablement),
+              capturedLifecycleRetry(captured.retry),
+              capturedLifecycleClause("Lifecycle operation is provided and advertised", captured.advertisedAndProvided),
+              capturedLifecycleClause(
+                "Covering access and refresh token queries in every specified state",
+                captured.coveringQueryStates
+              ),
+              capturedLifecycleClause(
+                "Current public and confidential write authentication",
+                captured.currentWriteAuthentication
+              ),
+              capturedLifecycleClause(
+                "Indistinguishable invalid-grant answers",
+                captured.indistinguishableInvalidGrant
+              ),
+              capturedLifecycleClause(
+                "The delete report records only the first receipt",
+                captured.firstReceiptReportedOnly
+              ),
+            ])
+          : unresolved(
+              "Retired-token query, disposition write and authenticated held-data query",
+              "Complete lifecycle decisions and separate digest-storage, disablement and per-client retry interval evidence"
+            )),
+      "7.21-6": query,
+      "7-1714-0": writeRecord,
+      "7-1714-3": writeRecord,
+    },
+  };
+}
+
+function capturedHistoricalDecision(
+  capture: TokenFamilyCapture,
+  decision: Decision,
+  source: string,
+  affirmative: string,
+  contradiction: string
+): AssertionOutcome {
+  return decision === "not-verified"
+    ? unresolved(source, "Decoded grant-bound reply for this observation")
+    : capture.attach(observed(source, decision === "pass", affirmative, contradiction), "late-lifecycle");
+}
+
+const historicalQuery = defineCase(
+  "AS-39",
+  "token-family-retired-public-query-only",
+  async (family) => {
+    input(family.client.authentication === "public", "Public client for historical lifecycle query");
+    const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
+    const as = await oauth(family);
+    const first = await issue(family, as);
+    await end(first.id, "keep");
+    const queryResponse = await as.lifecycle(first.id, first.token).catch(() => undefined);
+    const query = queryResponse ? lifecycleObservation(queryResponse, first.id) : undefined;
+    const state =
+      query?.status === 200 ? lifecycleFieldOutcome(query, "read_state", "revoked", "active") : "not-verified";
+    const acceptedQuery = query?.bound && query.status === 200 && query.answer?.read_state === "active";
+    let acceptance: Decision = "not-verified";
+    // Core 1713: a decoded refusal of a retired token the client was issued for this grant breaks the duty to accept it.
+    if (
+      query?.decodedRefusal ||
+      (query?.bound && query.answer?.error === "invalid_grant" && (query.status === 200 || query.status === 400))
+    ) {
+      acceptance = "fail";
+    } else if (state === "pass" || acceptedQuery) {
+      acceptance = "pass";
+    }
+    const queryRecord = capturedHistoricalDecision(
+      family.capture,
+      acceptance,
+      "Retired-token own-grant query",
+      "The public client's covering retired token was accepted for its own grant.",
+      "The grant-bound query refused the public client's covering retired token."
+    );
+    const queryState = capturedHistoricalDecision(
+      family.capture,
+      state,
+      "Retired-token query state",
+      "The queried grant reported revoked read state.",
+      "The retired-token query did not preserve the expected grant binding and revoked state."
+    );
+    const writeResponse = await as
+      .lifecycle(first.id, first.token, { pdpp_disposition: "delete" })
+      .catch(() => undefined);
+    const write = writeResponse ? lifecycleObservation(writeResponse, first.id) : undefined;
+    const writeDecision = write ? lifecycleWriteOutcome(write) : "not-verified";
+    const acceptedWrite =
+      write?.status === 200 &&
+      write.bound &&
+      write.answer?.error === undefined &&
+      (write.answer?.held_data === "erase" || write.answer?.held_data === "permitted");
+    const nonAcceptance: Decision = writeDecision === "pass" ? "pass" : "not-verified";
+    const writeRecord = capturedHistoricalDecision(
+      family.capture,
+      acceptedWrite ? "fail" : nonAcceptance,
+      "Retired-token disposition write",
+      "The grant-bound write required current authentication.",
+      "The retired token received a successful disposition-write decision."
+    );
+    if (writeDecision === "fail") {
+      return retiredPublicLifecycleOutcomes(
+        queryRecord,
+        writeRecord,
+        unresolved("Held-data readback", "Not observed after a contradictory write decision"),
+        queryState
+      );
+    }
+    const heldResponse = await as
+      .lifecycle(first.id, input(first.refresh, "Current refresh credential"))
+      .catch(() => undefined);
+    const held = heldResponse ? lifecycleObservation(heldResponse, first.id) : undefined;
+    const heldState =
+      held?.status === 200 && held.bound
+        ? lifecycleFieldOutcome(held, "held_data", "permitted", "erase")
+        : "not-verified";
+    const heldRecord = capturedHistoricalDecision(
+      family.capture,
+      heldState,
+      "Authenticated held-data readback",
+      "Held-data disposition stayed permitted.",
+      "Authenticated readback contradicted the expected unchanged held-data disposition."
+    );
+    const captured = await family.capturedLifecycleDuties?.();
+    return retiredPublicLifecycleOutcomes(queryRecord, writeRecord, heldRecord, queryState, captured);
+  },
+  ["7.21-6", "7-1714-0", "7-1714-3"],
+  "per-record"
+);
 
 const orderedAssessment = defineCase(
   "AS-40",
@@ -3239,8 +3596,8 @@ const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", a
   needsInput("An owner action that ends several grants at once, with the result recorded for each grant")
 );
 
-const tokenDigests = defineCase("7-1718-0", "token-digests-at-rest", async () =>
-  needsInput("Inspection of the AS's token store, to see the representation it keeps for each issued token")
+const tokenDigests = defineCase("7-1718-0", "token-digests-at-rest", async (family) =>
+  capturedTokenDigestStorage((await family.capturedLifecycleDuties?.())?.storage)
 );
 
 const historyCompaction = defineCase("7.23-36b", "token-history-compaction", async () =>

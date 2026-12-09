@@ -74,9 +74,6 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   // The binding-neutral AS-5a record stays unjudged; AS-5b and AS-5c observe its OAuth refusal (Core 2518).
   "AS-5a": ["AS-5a/authorization-family-one-selection-form"],
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
-  // The AS-24a fault reuses one grant_id for two approvals. AS-24a and AS-24b stay unjudged (they need a companion
-  // request), so the identity records AS-24c and 7-1376-4 in the same case observe the shared identifier.
-  "AS-24a": ["AS-24a/authorization-family-independent-grant-identities"],
   // The AS-31a fault ignores a retention duration of P1M. The grammar case owns that probe (AS-31b, 7.24-2, 7.24-3);
   // the commitments case no longer sends it, so the fault no longer fails that case (Core 7.24).
   "AS-31a": ["7.24-3/authorization-family-retention-duration-is-whole-days"],
@@ -132,8 +129,6 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "O7-2": ["AS-14a/authorization-family-closed-processing-permissions"],
   // The 6.9-7 fault advertises and accepts the reserved identifier, which the AS-14a processing case also observes.
   "6.9-7": ["AS-14a/authorization-family-closed-processing-permissions"],
-  // The AS-29a record is unjudged for its pass, but a shared identifier between clients still fails it (fail wins).
-  "AS-29a": ["AS-29a/authorization-family-pairwise-identifiers"],
   // Review-side and grant-side faults that change terms the grant also carries: the cases that compare the
   // review with the issued grant, or the artifact with the review, observe the same disagreement.
   // The S11-data-minimization-2 fault empties the structured shown streams the review observation returns.

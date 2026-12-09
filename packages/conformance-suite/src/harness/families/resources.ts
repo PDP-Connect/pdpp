@@ -11,6 +11,7 @@ import type { OpenProviderAction } from "../provider-action.ts";
 import type { FixtureRecordWrite } from "../record-operator-fixture.ts";
 import type { ResourceCollectionTimeline } from "../resource-collection.ts";
 import type { ProvenanceClass, ResourceProvenanceProbe } from "../resource-provenance.ts";
+import type { ResourceReviewReceipts } from "../resource-review-receipts.ts";
 
 /** Selects a fixture exchange without changing its Core query parameters. */
 export const RESOURCE_PROBE_HEADER = "x-pdpp-conformance-control";
@@ -87,6 +88,12 @@ export interface ResourceGrant {
 export interface ResourceStreamFixture {
   /** Time field and format the stream declares for consent. */
   readonly consentTime?: { readonly field: string; readonly type: "date" | "date-time" };
+  /** Current capabilities arranged independently of the owner stream-metadata reply under test. */
+  readonly expectedOwnerMetadata?: {
+    readonly query: Readonly<Record<string, unknown>>;
+    readonly views: readonly unknown[];
+    readonly relationships: readonly unknown[];
+  };
   readonly fields: readonly string[];
   readonly instanceIds: readonly string[];
   readonly name: string;
@@ -302,8 +309,11 @@ export interface ResourceIntrospectionCall {
 
 /** One protected request the resource server answered. */
 export interface ResourceProtectedRequest {
+  /** Resource clock in seconds at the protected request. */
   readonly at: number;
   readonly inbound: number;
+  /** Local resolution of the bearer on this exact request, observed independently of its HTTP response. */
+  readonly localAuthorization?: { readonly active: boolean; readonly expiresIn?: number };
   /** An actual authorization-path trace for an owner request, including grant synthesis if performed. */
   readonly ownerAuthorization?: { readonly clientGrantConstructed: boolean };
   readonly path: string;
@@ -316,6 +326,27 @@ export interface ResourceProtectedRequest {
  * The resource server's calls to its authorization server, captured at that boundary, with the
  * controls a cooperating deployment offers. Absent means the target cannot supply the capture.
  */
+/** Observation of actual local validation and resource-server use, not a deployment topology declaration. */
+export interface CapturedLocalTokenValidation {
+  readonly kinds?: readonly {
+    readonly independentlyCorrelated: boolean;
+    readonly returnedKind: "client" | "owner" | "other";
+    readonly dispatchedAs: "client" | "owner" | "refused";
+    readonly source: "local-validation" | "token-syntax" | "another-source";
+    readonly status: number;
+  }[];
+  readonly lifetime?: {
+    readonly independentlyCorrelated: boolean;
+    readonly validationStartedAt: number;
+    readonly decisionAt: number;
+    /** Milliseconds on the same clock; null means the absence of expiry was verified. */
+    readonly expiresAt: number | null;
+    readonly withinWindowControl: boolean;
+    readonly use: "used-original-result" | "refused-expired-result" | "not-established";
+    readonly status: number;
+  };
+}
+
 export interface ResourceIntrospectionFacet {
   /** Move the resource server's clock forward, so cached introspection results age. */
   advance: (seconds: number) => void | Promise<void>;
@@ -554,6 +585,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * own writes stay in place for its grants and reads.
    */
   readonly beforeCase?: () => Promise<void>;
+  /** Read completed, redacted local-validation observations. It never makes a request or uses a credential. */
+  readonly capturedLocalTokenValidation?: () => Promise<CapturedLocalTokenValidation | null>;
   /** What the store holds, as the adapter declares it. */
   readonly fixture: {
     readonly blobs: readonly {
@@ -699,6 +732,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly resource: string;
   /** Explicit topology evidence for Core-conditioned rows when the separated probe is unavailable. */
   readonly resourceTopology?: "separated" | "co-located";
+  /** Independent, already captured scoped controls. This cannot initiate a request. */
+  readonly reviewReceipts?: ResourceReviewReceipts;
   /**
    * Submit one exact RECORD envelope through the target's producer interface. Return the
    * captured response, including refusals. In particular, do not derive key from data or

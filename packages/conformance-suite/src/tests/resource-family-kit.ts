@@ -12,6 +12,7 @@ import { MissingFamilyInput } from "../harness/runner.ts";
 import { decodeWireDecision, recordDecodedFailure } from "../harness/verdict-policy.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { recordedExample, sampledPass } from "../report/tested-example.ts";
+import { VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 
 export const object = (value: unknown): Readonly<Record<string, unknown>> =>
@@ -210,6 +211,7 @@ export async function settleResourceRequests<const Runs extends readonly unknown
 export function worst(...outcomes: readonly AssertionOutcome[]): AssertionOutcome {
   return (
     outcomes.find(({ outcome }) => outcome === "fail") ??
+    worstTypedStop(outcomes) ??
     outcomes.find(({ outcome }) => outcome === "not-verified") ??
     (outcomes[0] as AssertionOutcome)
   );
@@ -244,7 +246,8 @@ export function decodedRecordReply(reply: Pick<PdppResponse, "status" | "json">,
   );
 }
 
-// Core's resource error table fixes both the status and the type for each code.
+// The status/code pairing is authoritative for code-only duties. A duty about a
+// full error-table entry also checks that entry's type.
 const CORE_RESOURCE_REFUSALS = new Map<string, number>([
   ["invalid_cursor", 400],
   ["invalid_request", 400],
@@ -278,18 +281,29 @@ const CORE_RESOURCE_ERROR_TYPES = new Map<number, string>([
   [500, "api_error"],
 ]);
 
-function coreResourceErrorCode(response: Pick<PdppResponse, "status" | "json">): string | undefined {
+function coreResourceErrorCode(
+  response: Pick<PdppResponse, "status" | "json">,
+  requireTableType = false
+): string | undefined {
   const { code, type } = object(object(response.json).error);
-  return typeof code === "string" &&
-    CORE_RESOURCE_REFUSALS.get(code) === response.status &&
-    CORE_RESOURCE_ERROR_TYPES.get(response.status) === type
-    ? code
-    : undefined;
+  if (typeof code !== "string" || CORE_RESOURCE_REFUSALS.get(code) !== response.status) {
+    return undefined;
+  }
+  // Core 2417 expressly defines the unsupported-version type. Do not turn
+  // omission of that type into a protocol decision for version validation.
+  return (requireTableType || code === "unsupported_version") && CORE_RESOURCE_ERROR_TYPES.get(response.status) !== type
+    ? undefined
+    : code;
 }
 
-/** Judge a named Core error on a probe whose arrangement is already established. */
+/** Judge the status/code duty, not a type introduced by a different Core sentence. */
 export function matchesResourceError(response: PdppResponse, expected = coreResourceErrorCode(response)): boolean {
   return expected !== undefined && coreResourceErrorCode(response) === expected;
+}
+
+/** A Core error-table assertion, where the cited table row specifies the type as well. */
+export function matchesResourceErrorTable(response: PdppResponse, expected: string): boolean {
+  return coreResourceErrorCode(response, true) === expected;
 }
 
 /** Admit only a decoded protocol refusal or an operation-specific decoded success. */
@@ -464,6 +478,11 @@ export function joinOutcomes(parts: readonly AssertionOutcome[]): AssertionOutco
       evidence: nonEmptyEvidence(failed.flatMap(({ evidence }) => evidence)),
     };
   }
+  // A typed stop decides nothing and must never join into a Pass; the worst one keeps its reason.
+  const stop = worstTypedStop(parts);
+  if (stop) {
+    return stop;
+  }
   const gaps = parts.flatMap((part) => (part.outcome === "not-verified" ? [part.missingInput] : []));
   if (gaps.length > 0) {
     return { outcome: "not-verified", missingInput: gaps.join("; ") };
@@ -473,6 +492,18 @@ export function joinOutcomes(parts: readonly AssertionOutcome[]): AssertionOutco
     evidence: nonEmptyEvidence(parts.flatMap((part) => (part.outcome === "pass" ? part.evidence : []))),
     ...sampledPass(parts.flatMap((part) => (part.outcome === "pass" ? (part.testedOn ?? []) : []))),
   };
+}
+
+type TypedStop = Extract<AssertionOutcome, { outcome: "not-run" | "inconclusive" | "error" }>;
+
+function worstTypedStop(parts: readonly AssertionOutcome[]): TypedStop | undefined {
+  let severest: TypedStop | undefined;
+  for (const part of parts) {
+    if ("reason" in part && (!severest || VERDICT_SEVERITY[part.outcome] > VERDICT_SEVERITY[severest.outcome])) {
+      severest = part;
+    }
+  }
+  return severest;
 }
 
 function nonEmptyEvidence(list: readonly AssertionEvidence[]): [AssertionEvidence, ...AssertionEvidence[]] {

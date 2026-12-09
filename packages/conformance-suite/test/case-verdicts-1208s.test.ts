@@ -654,15 +654,19 @@ test("the atomic refresh supersession pass says it was shown by sequential excha
   }
 });
 
-const PRESENCE_ONLY = /presence and type only/u;
+const COMPARED_OWNER_CAPABILITIES = /compared with independent fixture evidence/u;
 const CLAUSE_NOT_EXERCISED = /current declaration never decides the comparison is not exercised/u;
 
-test("owner capability members and the frozen-type clause are disclosed as not compared or not exercised", async () => {
+test("owner metadata compares seeded capabilities; the frozen-type clause names what remains unexercised", async () => {
   const owner = await resourceResults("RS-14/owner-stream-metadata-is-whole", { edit: (_exchange, answer) => answer });
   for (const id of ["RS-14", "8.L2109a"]) {
     const result = owner[id];
     assert.equal(outcome(result), "pass", missing(result));
-    assert.match(result?.outcome === "pass" ? (result.testedOn?.[0]?.assertion ?? "") : "", PRESENCE_ONLY, id);
+    assert.match(
+      result?.outcome === "pass" ? (result.testedOn?.[0]?.assertion ?? "") : "",
+      COMPARED_OWNER_CAPABILITIES,
+      id
+    );
   }
   const time = await resourceResults("RS-22a/time-bounds-follow-the-frozen-type", {
     edit: (_exchange, answer) => answer,

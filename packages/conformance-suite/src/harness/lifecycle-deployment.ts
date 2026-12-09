@@ -86,11 +86,25 @@ export interface LifecycleErasureEvidence {
     readonly maximumDeliveryDelayMs: number | null;
     readonly onPermanentOutage: string;
     readonly retentionCeilingDays: number | null;
+    /** Additional owner-visible facts, when the adapter can normalize them from the same captured display. */
+    readonly stopUseBoundMs?: number;
+    readonly deletionBoundMs?: number;
   } | null>;
   /** Read the synthetic source value through the ordinary granted RS lifecycle. */
   readSourceSentinel?: (accessToken: string) => Promise<string | null>;
   /** Read the full ordinary parsed terminal record. Do not project away payload fields. */
   readTerminalRecord?: (grantId: string) => Promise<unknown>;
+}
+
+export type StructuredOwnerDeleteNotice = NonNullable<
+  Awaited<ReturnType<NonNullable<LifecycleErasureEvidence["ownerNotice"]>>>
+>;
+
+export interface CapturedOwnerDeleteNotice {
+  readonly grantId: string;
+  /** A capture of the actual rendered section; empty and missing are deliberately distinct. */
+  readonly sections: Readonly<Record<string, string | readonly string[]>>;
+  readonly structured?: StructuredOwnerDeleteNotice;
 }
 
 export type LifecycleDisposition = "keep" | "delete";

@@ -19,6 +19,7 @@ import {
   input,
   joinOutcomes,
   matchesResourceError,
+  matchesResourceErrorTable,
   Observation,
   object,
   observeLeg,
@@ -571,7 +572,7 @@ const invalidExpandError: Inspect = async (probe) => {
   const refused = await probe.list(stream, { "expand[]": structural });
   probe.refusal(
     refused,
-    matchesResourceError(refused, "invalid_expand"),
+    matchesResourceErrorTable(refused, "invalid_expand"),
     "HTTP 400 invalid_expand with type invalid_request_error for a non-expandable relation"
   );
 };

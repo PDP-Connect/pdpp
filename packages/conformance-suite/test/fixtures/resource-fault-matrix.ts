@@ -107,14 +107,6 @@ export async function through(
   };
 }
 
-const RS6_MISSING = [
-  ["8.L2334a/single-read-returns-the-chosen-key", "decoded deciding resource exchange"],
-  // A bare 404 cannot establish that a successful delete removed the selected record.
-  ["8.L2345c/owner-delete-obeys-instance-selector", "decoded deciding resource exchange"],
-  ["8.L2356b/blob-authorization-is-rechecked-after-removal", "decoded deciding resource exchange"],
-  ["8.L2359a/blob-reference-respects-frozen-record-filter", "decoded deciding resource exchange"],
-] as const;
-
 const SYNC_INSERT_MISSING = [
   [
     "8.L2255b/mid-session-insert-waits-for-terminal-checkpoint",
@@ -138,26 +130,10 @@ export const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[
   [FAMILY_AUDIT_PROOFS.pinnedHorizon.defect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
   [FAMILY_AUDIT_PROOFS.pinnedHorizon.nextSessionDefect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
   "8.3-2b": ["RS-12b"],
-  // These probes require a particular Core refusal, so stripping its type breaks that probe too.
-  "RS-6": [
-    "RS-1",
-    "RS-2a/grant-constraints-bound-every-read",
-    "RS-5b",
-    "8.L2416a",
-    "RS-22c",
-    "RS-10",
-    "RS-18a",
-    "RS-21a",
-    // The expansion refusal is typed; the horizon case that also cites RS-21b judges no error type.
-    "RS-21b/session-order-expansion-and-opaque-tokens",
-    "RS-23a",
-    "RS-23e",
-    "RS-31a",
-    "RS-32a",
-    "8.L2416b",
-    // The unsupported_version refusal is a typed Core 2417 error, so a store that strips the type fails it.
-    "RS-11a",
-  ],
+  // Stripping an error's type fails the duties that are the error-table row itself (Core 2413 to 2434): the table sweep and
+  // the explicit-type refusals of Core 2416 and 2417. Core 2234, 2247, 2257 and 2580 name a status and a code only, and
+  // Core 2402 to 2403 make an absent type opaque, so the cases that judge those sentences stay green.
+  "RS-6": ["8.L2416a", "8.L2416b", "RS-11a"],
   // Ignoring `view` skips the syntax check that Core 2223 and 2414 put before the stream decision.
   "RS-10": ["4.7-14a"],
   "RS-31a": ["RS-32a", "8.L2416b"],
@@ -183,8 +159,9 @@ export const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[
   "RS-1": ["8.L2345c"],
   "8.L2336a": ["8.L2345c"],
   // Widening the grant changes both stream and instance scope, and can invalidate a count.
-  "RS-2a": ["RS-30c", "4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7"],
-  "RS-26a": ["RS-30c", "8.L2212a", "8.L2255a", "RS-2b"],
+  // The matched unfiltered read the predicate case now takes (8.L1967a) is widened with them.
+  "RS-2a": ["RS-30c", "4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7", "8.L1967a"],
+  "RS-26a": ["RS-30c", "8.L2212a", "8.L2255a", "RS-2b", "8.L1967a"],
   "RS-30c": ["8.L2212a"],
   "RS-20c": ["8.L2255a"],
   // A tombstone for an unchanged record also falsifies the exact resumed delta.
@@ -216,7 +193,6 @@ function casesDecidingFault(fault: ResourceFault): readonly string[] {
 
 // A fault can also remove a prerequisite for a different oracle. Each disappearance has to name that input.
 const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonly [string, string])[]>>> = {
-  "RS-6": RS6_MISSING,
   // Without the action denial RS-27a has no refusal to compare its read with.
   "8.2-1": [["RS-27a/action-denial-leaves-an-independent-read-grant-in-force", "a decoded provider action denial"]],
   "8.L2197a": [["8.L2197a/sync-session-repeats-its-freshness-snapshot", "carrying the optional freshness array"]],

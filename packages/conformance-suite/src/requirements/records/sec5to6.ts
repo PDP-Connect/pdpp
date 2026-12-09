@@ -319,7 +319,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 877,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "isolated-control",
     id: "5.6-4",
     level: "must",
     role: "source-declaration",
@@ -909,7 +909,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 1057,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "exchange",
     id: "6.R1057-2",
     level: "should-not",
     role: "client",
@@ -1092,12 +1092,12 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 1091,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "exchange",
     id: "6.L1091-1",
     level: "should",
     role: "client",
     text: "Clients SHOULD provide this field for Appendix A codes, and MUST provide a non-empty description that the owner can understand for any other code.",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 1091, condition: "for Appendix A codes" },
   },
   {
     coreLine: 1091,

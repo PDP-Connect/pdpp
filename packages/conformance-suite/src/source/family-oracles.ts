@@ -9,22 +9,22 @@
 import { parse } from "bcp-47";
 import type { SourceArtifactFault } from "../harness/families/source-artifacts.ts";
 
-export type Verdict = "violation" | "ok" | "inapplicable" | "unreadable";
+export type Verdict = "violation" | "ok" | "inapplicable" | "unreadable" | "malformed-optional";
 export type Oracle = (declaration: Record<string, unknown>, repeatedTextKey?: boolean) => Verdict;
 
 export function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Violation beats unreadable beats ok beats inapplicable. */
+/** A violation wins; a witnessed malformed option is more informative than an unreadable arm. */
 export function fold(verdicts: Iterable<Verdict>): Verdict {
   let result: Verdict = "inapplicable";
   for (const verdict of verdicts) {
     if (verdict === "violation") {
       return "violation";
     }
-    if (verdict === "unreadable") {
-      result = "unreadable";
+    if (verdict === "malformed-optional" || (verdict === "unreadable" && result !== "malformed-optional")) {
+      result = verdict;
     } else if (verdict === "ok" && result === "inapplicable") {
       result = "ok";
     }
@@ -360,7 +360,7 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       if (!Object.hasOwn(stream, "display")) {
         return "inapplicable";
       }
-      return isObject(stream.display) ? "ok" : "violation";
+      return isObject(stream.display) ? "ok" : "malformed-optional";
     }),
   "5.4-4-sd": (declaration) =>
     eachStream(declaration, (stream) => {
@@ -442,9 +442,10 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       if (types === undefined || !types.includes("null")) {
         return "inapplicable";
       }
+      // The MAY permits null; the non-null type restriction belongs to 5.R875-1.
       return types.includes("string") && types.every((type) => type === "string" || type === "null")
         ? "ok"
-        : "violation";
+        : "malformed-optional";
     }),
   "5.8-1": (declaration) =>
     eachStream(declaration, (stream) => {
@@ -458,6 +459,6 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
         view.id !== "" &&
         Array.isArray(view.fields) &&
         view.fields.every((field: unknown) => typeof field === "string");
-      return Array.isArray(views) && views.every(wellFormed) ? "ok" : "violation";
+      return Array.isArray(views) && views.every(wellFormed) ? "ok" : "malformed-optional";
     }),
 };

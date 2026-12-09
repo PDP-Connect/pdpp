@@ -5627,7 +5627,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     coreLine: 2890,
     level: "must",
     role: "source-declaration",
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "isolated-control",
     trigger: { kind: "unconditional" },
     text: "Stream names MUST NOT encode predicate logic or synthesize per-request subsets; derived streams MUST be statically declared in the SourceDeclaration.",
   },

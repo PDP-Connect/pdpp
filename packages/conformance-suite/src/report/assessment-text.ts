@@ -37,6 +37,12 @@ export function findingLines(item: Finding): string[] {
     [findingLabel(item), item.requirementId, `Core line ${item.coreLine}`, item.caseId, ...inline].join(" · "),
   ];
   lines.push(`  Core: ${item.coreText}`);
+  if (item.provenanceNote) {
+    lines.push(`  Evidence: ${item.provenanceNote}`);
+  }
+  if (item.configurationDigest) {
+    lines.push(`  Build/configuration digest: ${item.configurationDigest}`);
+  }
   if (item.wireTraceSource) {
     lines.push(`  Evidence: ${item.wireTraceSource} wire trace (source: target and suite peer captures)`);
   }

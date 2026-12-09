@@ -862,6 +862,7 @@ export function buildAssessmentReport({
 /** Declared probe coverage. Reports carry labels only, never target captures. */
 export interface DeploymentObservation {
   readonly adapterId: string;
+  readonly configurationDigest?: string;
   readonly failureDomains: readonly string[];
   readonly operationSurfaces: readonly string[];
   readonly storageSurfaces: readonly string[];
@@ -878,14 +879,18 @@ export const ACCOUNT_MODEL_LABELS: Readonly<Record<AccountModel, string>> = {
 
 interface ObservationProvenance {
   readonly accountModel?: AccountModel;
+  readonly configurationDigest?: string;
+  readonly provenanceNote?: string;
   readonly wireTraceSource?: "live" | "seeded";
 }
 
 export function observationProvenance(observation: ObservationProvenance | undefined): ObservationProvenance {
-  const { accountModel, wireTraceSource } = observation ?? {};
+  const { accountModel, wireTraceSource, configurationDigest, provenanceNote } = observation ?? {};
   return {
     ...(accountModel && { accountModel }),
     ...(wireTraceSource && { wireTraceSource }),
+    ...(configurationDigest && { configurationDigest }),
+    ...(provenanceNote && { provenanceNote }),
   };
 }
 
@@ -903,6 +908,8 @@ export interface CaseApplicability {
   readonly condition?: CoreCondition;
   readonly contradiction?: string;
   readonly evidence?: readonly AssertionEvidence[];
+  /** A narrower case was inapplicable; name the independent observation still needed for the wider record. */
+  readonly recordEvidenceGap?: string;
 }
 
 /**

@@ -102,14 +102,21 @@ test("each token and lifecycle case passes clean and contributes to a complete s
     assert.equal(result.outcome, expected, JSON.stringify(result));
   }
   assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 3);
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 77);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 79);
   // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 52);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 53);
   for (const result of clean) {
     // A pass cites a captured reply with its HTTP status. Object bodies are not required: RFC 7009 acknowledges with an empty 200.
     if (result.outcome === "pass") {
+      // 8.L2000a is judged from the first token's introspection alone (the other exchanges say nothing about its expiry),
+      // and the in-process family hands back that decoded reply without its HTTP status line.
+      const introspectionOnly = result.caseId.endsWith("token-family-first-single-use-window@8.L2000a");
       assert.ok(
-        result.evidence.some(({ observation }) => HTTP_STATUS_LINE.test(observation)),
+        result.evidence.some(({ source, observation }) =>
+          introspectionOnly
+            ? source === "Token introspection" && observation.includes("Decoded object reply")
+            : HTTP_STATUS_LINE.test(observation)
+        ),
         result.caseId
       );
     }
@@ -144,14 +151,14 @@ test("an omitted family adapter yields a named unverified assertion", async () =
   assert.ok(testCase);
   const result = await runCaseResult(testCase, {});
   assert.deepEqual(result, {
-    caseId: testCase.caseId,
+    caseId: testCase.verdict === "per-record" ? `${testCase.caseId}@${testCase.requirements[0]?.id}` : testCase.caseId,
     outcome: "not-verified",
     missingInput: "Family adapter: tokens",
   });
 });
 
 test("the report keeps evidenced inapplicability, empty slots and statements visible", async () => {
-  const first = plan.find(({ requirement }) => requirement.id === "AS-8");
+  const first = plan.find(({ requirement }) => requirement.id === "S10-revocation-20");
   const second = plan.find(({ requirement }) => requirement.id === "AS-25");
   assert.ok(first && second);
   const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => first.caseId.startsWith(`${caseId}@`));
@@ -180,7 +187,7 @@ test("the report keeps evidenced inapplicability, empty slots and statements vis
       kind: "reviewed",
       signer: "Operator",
       reviewer: "Reviewer",
-      requirementIds: ["AS-8"],
+      requirementIds: ["S10-revocation-20"],
       statement: "All endings observed.",
       signature: "test-signature",
     },
@@ -384,7 +391,7 @@ test("token-family evidence captures exchange shape without copying wire data", 
     (family) => family,
     true
   );
-  const result = results.find(({ caseId }) => caseId === `${testCase.caseId}@AS-8`);
+  const result = results.find(({ caseId }) => caseId === `${testCase.caseId}@S10-revocation-20`);
   assert.ok(result);
   assert.equal(result.outcome, "pass", JSON.stringify(result));
   const { evidence } = result;
@@ -1645,8 +1652,11 @@ test("an introspection expiry that is not later than issuance does not show a fi
       introspect: async (token: string) => ({ ...((await introspect(token)) as object), exp: 1 }),
     };
     const results = await runFamilyAssertions(testCase, { families: { tokens: past } });
-    const result = results.find(({ caseId: resultCaseId }) => resultCaseId === `${expiryCaseId}@AS-35`);
-    assert.equal(result?.outcome, "fail", JSON.stringify(results));
+    const byRecord = (id: string) => results.find(({ caseId }) => caseId === `${expiryCaseId}@${id}`);
+    assert.equal(byRecord("AS-35")?.outcome, "fail", JSON.stringify(results));
+    // Core 2736: an expires_in the persisted expiration contradicts also fails the stated-lifetime MUST.
+    assert.equal(byRecord("S10-token-security-7")?.outcome, "fail", JSON.stringify(results));
+    assert.equal(byRecord("S10-token-security-9")?.outcome, "fail", JSON.stringify(results));
   } finally {
     globalThis.fetch = realFetch;
     await peer.close();

@@ -219,6 +219,7 @@ export interface LifecycleWireTrace {
    */
   readonly provenance: {
     readonly captureId: string;
+    readonly configurationDigest?: string;
     readonly source?: "live" | "seeded";
     readonly origin: "operator-ordinary-traffic" | "suite-peer-observed" | "synthetic-fixture";
   };

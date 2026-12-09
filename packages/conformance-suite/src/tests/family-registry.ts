@@ -9,6 +9,8 @@ import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
 import { AUTHORIZATION_CASES } from "./authorization-family.ts";
 import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
 import { HOSTED_CLIENT_PROTOCOL_CASES } from "./hosted-client-protocol.ts";
+import { OBSERVED_CLIENT_CONSENT_CASES } from "./observed-client-consent.ts";
+import { OBSERVED_CLIENT_PROOF_CASES } from "./observed-client-proof.ts";
 import { OWNER_DIRECT_READ_CASES } from "./owner-direct-reads.ts";
 import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "./owner-lifecycle-authority.ts";
 import { OWNER_ENDING_CASES } from "./owner-lifecycle-ending.ts";
@@ -34,6 +36,7 @@ import {
   SEPARATED_RESOURCE_CASES,
 } from "./resource-family-separated.ts";
 import { STORAGE_DECISION_CASES } from "./resource-family-storage-decisions.ts";
+import { OBSERVED_SOURCE_SNAPSHOT_CASES } from "./source-observed-snapshots.ts";
 import { PROVIDER_NATIVE_SOURCE_CASES } from "./source-provider-native.ts";
 import { RESERVED_SOURCE_NAME_CASES } from "./source-reserved-names.ts";
 import { withTargetInputs } from "./target-inputs.ts";
@@ -47,7 +50,12 @@ import { V1_10_SOURCE_ARTIFACT_CASES } from "./v1-10-migrate-sourceartifacts.ts"
  */
 export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
   authorization: AUTHORIZATION_CASES,
-  heldData: [...HELD_DATA_FAMILY_CASES, ...HOSTED_CLIENT_PROTOCOL_CASES],
+  heldData: [
+    ...HELD_DATA_FAMILY_CASES,
+    ...HOSTED_CLIENT_PROTOCOL_CASES,
+    ...OBSERVED_CLIENT_CONSENT_CASES,
+    ...OBSERVED_CLIENT_PROOF_CASES,
+  ],
   resources: [
     ...RESOURCE_CASES,
     ...RECORD_READ_CASES,
@@ -69,6 +77,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
   ],
   sourceArtifacts: [
     ...SOURCE_ARTIFACT_CASES,
+    ...OBSERVED_SOURCE_SNAPSHOT_CASES,
     ...V1_10_SOURCE_ARTIFACT_CASES,
     ...PROVIDER_NATIVE_SOURCE_CASES,
     ...RESERVED_SOURCE_NAME_CASES,

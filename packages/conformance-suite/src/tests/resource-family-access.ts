@@ -3,6 +3,7 @@
 //
 // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
 
+import { isDeepStrictEqual } from "node:util";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import {
@@ -12,9 +13,11 @@ import {
   UNISSUED_TOKEN_PROBE,
 } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
+import { CoreContractUnavailable, isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
+import { canonicalJson } from "../harness/lifecycle-wire-trace.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
+import { judgePreLookup } from "../harness/resource-review-receipts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -31,6 +34,7 @@ import {
   instanceQuery,
   joinOutcomes,
   matchesResourceError,
+  matchesResourceErrorTable,
   Observation,
   object,
   observeBlobDelivery,
@@ -432,14 +436,39 @@ const predicate = defineCase(
   "client-request-predicates-rejected",
   ["RS-5b", "8.L1967a", "8.L2234a", "8.L2234b", "8.L2221a"],
   async (family) => {
-    const { instances, streams: names } = family.fixture.cast;
-    const seen = new Observation("Client record list with request-time predicates", true);
-    const { token } = await grantOf(family, [
-      { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
-    ]);
+    const { instances, records, streams: names } = family.fixture.cast;
+    const fields = ["id", "title", "created_at"];
+    const path = `/streams/${encodeURIComponent(names.primary)}/records`;
+    const seen = new Observation("Client predicate refusal with a matched unfiltered read", true);
+    const scope = new Observation("Frozen grant projection on the matched unfiltered client read", true);
+    const grant = await grantOf(family, [{ name: names.primary, fields, instanceIds: [instances.first] }]);
+    const { token } = grant;
+    const control = await scope.get(family, path, { token, query: { limit: "100" } });
+    const handle = servedHandle(grant, instances.first);
+    const explicitFields = issuedFields(issuedStream(grant, names.primary), fields);
+    const decodedControl = decodedListReply(control);
+    const matched =
+      decodedControl && dataOf(control).some(({ id, instance_id }) => id === records.shared && instance_id === handle);
+    if (matched) {
+      seen.adopt(scope, control);
+      seen.expect(true, "The same grant read the known fixture record without the predicates.", "", [control]);
+    } else {
+      seen.unresolved("A readable matched unfiltered control under the same grant, with the known fixture record");
+      scope.unresolved("A readable matched unfiltered control with the known granted record");
+    }
+    if (decodedControl) {
+      scope.expect(
+        dataOf(control).every(
+          ({ instance_id, data }) => instance_id === handle && keys(data).every((key) => explicitFields.includes(key))
+        ),
+        "The matched read disclosed only the granted instance and the frozen field projection.",
+        "The matched read disclosed an instance or field outside the frozen grant projection.",
+        [control]
+      );
+    }
     for (const query of [{ "filter[title]": "Alpha" }, { "filter[created_at][gte]": "2026-02-01T00:00:00Z" }]) {
       // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-      const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
+      const response = await seen.get(family, path, { token, query: { limit: "100", ...query } });
       seen.expectResponse(
         response,
         matchesResourceError(response, "invalid_request"),
@@ -448,7 +477,24 @@ const predicate = defineCase(
         "A resource response to the client predicate"
       );
     }
-    return seen.outcome();
+    const caseId = "RS-5b/client-request-predicates-rejected";
+    const refusal = seen.sampledOutcome(
+      caseId,
+      "Exact and range client predicates, compared with the same unfiltered grant."
+    );
+    const combined = joinOutcomes([
+      refusal,
+      scope.sampledOutcome(caseId, "The matched client grant's instance and field projection."),
+    ]);
+    return {
+      byRecord: {
+        "RS-5b": combined,
+        "8.L1967a": combined,
+        "8.L2234a": judgePreLookup(family.reviewReceipts?.preLookup),
+        "8.L2234b": refusal,
+        "8.L2221a": refusal,
+      },
+    };
   }
 );
 
@@ -514,6 +560,7 @@ const errors = defineCase(
       },
     ];
     const structured = new Map<string, AssertionOutcome>();
+    const inactiveCode = new Observation("The inactive-token code under Core 2434", true);
     const requestIds = new Observation("Request-Id on sampled success and error replies", true);
     for (const probe of probes) {
       const seen = new Observation(`Error from the ${probe.label} read`, true);
@@ -532,6 +579,16 @@ const errors = defineCase(
         probe.label,
         seen.sampledOutcome("RS-6/structured-errors", `The ${probe.label} probe, refused ${probe.status} ${probe.code}`)
       );
+      if (probe.label === "missing token" || probe.label === "invalid token") {
+        inactiveCode.adopt(seen, response);
+        inactiveCode.expectResponse(
+          response,
+          matchesResourceError(response, "authentication_error"),
+          "The refusal uses the required authentication_error code with HTTP 401.",
+          "The refusal did not return HTTP 401 authentication_error.",
+          "A deciding authentication refusal"
+        );
+      }
       requestIds.adopt(seen, response);
       requestIds.expectResponse(
         response,
@@ -568,7 +625,7 @@ const errors = defineCase(
         "8.L2384a": every,
         "8.L2414a": outcomeOf("malformed limit"),
         "8.L2418a": auth,
-        "8.L2434b": auth,
+        "8.L2434b": inactiveCode.outcome(),
         "8.L2422a": outcomeOf("stream outside the grant"),
         "8.L2429a": outcomeOf("unknown record"),
         "8.L2500a": requestIds.sampledOutcome(
@@ -614,7 +671,7 @@ const ownerCurrentFieldError = defineCase("owner-current-field-error", ["8.L2416
   });
   seen.expectResponse(
     reply,
-    matchesResourceError(reply, "unknown_field"),
+    matchesResourceErrorTable(reply, "unknown_field"),
     "An unknown field on an owner-current read returned 400 unknown_field.",
     "An unknown field on an owner-current read did not return 400 unknown_field.",
     "A deciding owner-current reply after the title control"
@@ -651,7 +708,7 @@ const clientFieldErrors = {
       }
       coreError.expectResponse(
         reply,
-        matchesResourceError(reply, "field_not_granted"),
+        matchesResourceErrorTable(reply, "field_not_granted"),
         "The well-formed ungranted field returned 403 field_not_granted.",
         "The well-formed ungranted field did not return 403 field_not_granted.",
         "A resource response to the ungranted field"
@@ -1125,132 +1182,298 @@ const versioning = defineCase(
   }
 );
 
+const CLIENT_METADATA_DIAGNOSTIC_MEMBERS = [
+  "cursor_field",
+  "query",
+  "views",
+  "relationships",
+  "filters",
+  "expansions",
+  "aggregations",
+] as const;
+const CLIENT_METADATA_MEMBERS = new Set([
+  "object",
+  "name",
+  "schema",
+  "sort_field",
+  "freshness",
+  "availability",
+  ...CLIENT_METADATA_DIAGNOSTIC_MEMBERS,
+]);
+
+/** Current capability placeholders may be empty; a value that advertises capability is not grant metadata. */
+function hasNoCurrentMetadataCapabilities(body: Readonly<Record<string, unknown>>): boolean {
+  const emptyObject = (value: unknown) =>
+    value === undefined ||
+    (value !== null && typeof value === "object" && !Array.isArray(value) && !keys(value).length);
+  const emptyArray = (value: unknown) => value === undefined || (Array.isArray(value) && !value.length);
+  return (
+    emptyObject(body.query) &&
+    emptyArray(body.views) &&
+    emptyArray(body.relationships) &&
+    !["filters", "expansions", "aggregations"].some((member) => Object.hasOwn(body, member))
+  );
+}
+
+type ClientMetadataObservations = Readonly<
+  Record<"read" | "closed" | "frozen" | "cursor" | "capabilities" | "freshness", Observation>
+>;
+
+function observeMetadataMembers(
+  { read, closed, frozen, cursor, capabilities, freshness }: ClientMetadataObservations,
+  reply: PdppResponse,
+  body: Readonly<Record<string, unknown>>,
+  { grant, label, instance, stream }: { grant: ResourceGrant; label: string; instance: string; stream: string }
+): void {
+  for (const observation of [closed, frozen, cursor, capabilities, freshness]) {
+    observation.adopt(read, reply);
+  }
+  const noUnknownMembers = keys(body).every((member) => CLIENT_METADATA_MEMBERS.has(member));
+  const properties = keys(object(body.schema).properties);
+  const grantedStream = issuedStream(grant, stream);
+  const grantedFields = grantedStream?.fields;
+  const hasFieldEvidence = Array.isArray(grantedFields) && grantedFields.every((field) => typeof field === "string");
+  const hasGrantedProjection = hasFieldEvidence && sameSet(properties, grantedFields);
+
+  if (!hasFieldEvidence) {
+    closed.unresolved("An independently captured issued stream field set");
+    frozen.unresolved("Independently captured issued stream fields and optional frozen sort field");
+  }
+  if (hasFieldEvidence || !noUnknownMembers) {
+    closed.expect(
+      noUnknownMembers && hasGrantedProjection,
+      `The client metadata ${label} kept its stream envelope and granted schema properties.`,
+      `The client metadata ${label} exposed an unrecognized member or a schema outside the grant.`,
+      [reply]
+    );
+    frozen.expect(
+      noUnknownMembers && hasGrantedProjection && body.sort_field === grantedStream?.sort_field,
+      "The client metadata matched the fields and frozen sort field of its issued grant.",
+      "The client metadata changed the granted fields, exposed an unfrozen declaration fact, or changed the frozen sort field.",
+      [reply]
+    );
+  }
+  cursor.expect(
+    !Object.hasOwn(body, "cursor_field"),
+    "The client metadata omitted the current cursor field.",
+    "The client metadata exposed the current cursor field.",
+    [reply]
+  );
+  capabilities.expect(
+    hasNoCurrentMetadataCapabilities(body),
+    "The client metadata advertised no current query, view, relationship, filter, expansion or aggregation capabilities.",
+    "The client metadata advertised current capabilities that its Core grant does not freeze.",
+    [reply]
+  );
+
+  const entries = rows(body.freshness).map(object);
+  freshness.expect(
+    body.freshness === undefined ||
+      (Array.isArray(body.freshness) &&
+        entries.length <= 1 &&
+        entries.every(({ instance_id: id }) => id === servedHandle(grant, instance)) &&
+        entries.every((entry) => !Object.hasOwn(entry, "last_failure_at"))),
+    "The client metadata omitted freshness or kept it within its authorized instance.",
+    "The freshness in client metadata did not match the granted instance or carried a failure timestamp.",
+    [reply]
+  );
+}
+
 const clientMetadata = defineCase(
   "client-stream-metadata-is-a-grant-projection",
   ["RS-15a", "8.L2110a", "8.L2110b", "8.L2110c", "8.L2110d", "8.L2110f", "RS-15b", "RS-15c"],
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
-    const seen = new Observation("Stream metadata read with a client token", true);
-    const facts = new Observation("Client stream metadata held against the grant's frozen sort field", true);
-    const freshness = new Observation("Freshness in client stream metadata", true);
+    const read = new Observation("Stream metadata read with a client token", true);
+    const closed = new Observation("Closed metadata projection", true);
+    const frozen = new Observation("Metadata fields and immutable facts of the issued grant", true);
+    const cursor = new Observation("No declaration cursor field in client metadata", true);
+    const capabilities = new Observation("No current capabilities in client metadata", true);
+    const freshness = new Observation("Freshness scoped to the issued client grant", true);
     const sorted = await grantOf(family, [
       { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
     ]);
     const unsorted = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
-    const closed = ["object", "name", "schema", "sort_field", "query", "views", "relationships", "freshness"];
-    for (const [label, grant, fields] of [
-      ["with created_at granted", sorted, ["id", "title", "created_at"]],
-      ["without created_at granted", unsorted, ["id", "title"]],
+    let presentSort = false;
+    let absentSort = false;
+    for (const [label, grant] of [
+      ["with created_at granted", sorted],
+      ["without created_at granted", unsorted],
     ] as const) {
-      // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-      const response = await seen.get(family, `/streams/${names.primary}`, { token: grant.token });
-      const body = object(response.json);
-      const properties = keys(object(body.schema).properties);
-      const grantedStream = issuedStream(grant, names.primary);
-      const hasGrantProjection =
-        response.status === 200 &&
-        body.object === "stream_metadata" &&
-        body.name === names.primary &&
-        sameSet(properties, issuedFields(grantedStream, fields));
-      const capabilities = keys(body.query).length + rows(body.views).length + rows(body.relationships).length;
-      seen.expectResponse(
-        response,
-        hasGrantProjection && capabilities === 0 && keys(body).every((member) => closed.includes(member)),
-        `The client projection ${label} listed only granted fields and frozen facts.`,
-        `The client stream metadata ${label} was an unexpected decoded projection (HTTP ${response.status}); it must carry only granted fields and frozen facts.`,
-        "A protocol decision for the response resource-server reply"
-      );
-      freshness.adopt(seen, response);
-      const entries = rows(body.freshness).map(object);
-      const scoped =
-        body.freshness === undefined ||
-        (Array.isArray(body.freshness) &&
-          entries.length <= 1 &&
-          entries.every(({ instance_id: id }) => id === servedHandle(grant, instances.first)) &&
-          entries.every((entry) => !Object.hasOwn(entry, "last_failure_at")));
-      freshness.expectResponse(
-        response,
-        response.status === 200 && scoped,
-        "The client metadata omitted freshness or kept it within its authorized instance.",
-        "The freshness in client metadata did not match the granted instance or carried a failure timestamp.",
-        "A client metadata reply for the freshness observation"
-      );
-      if (!grantedStream) {
-        facts.unresolved(
-          "An independently captured issued grant for the stream metadata, including any frozen sort_field"
-        );
+      // biome-ignore lint/performance/noAwaitInLoops: capture each independently granted metadata exchange in order.
+      const reply = await read.get(family, `/streams/${names.primary}`, { token: grant.token }).catch((error) => {
+        if (!(error instanceof CoreContractUnavailable)) {
+          throw error;
+        }
+      });
+      const body = object(reply?.json);
+      const scoped = body.object === "stream_metadata" && body.name === names.primary;
+      if (reply?.status !== 200 || !scoped) {
+        if (reply?.status === 200) {
+          closed.adopt(read, reply);
+          closed.expectResponse(
+            reply,
+            false,
+            "",
+            `The client metadata ${label} did not identify its stream metadata envelope.`,
+            "A decoded metadata response"
+          );
+        } else {
+          closed.unresolved("A successful client stream metadata reply");
+        }
+        for (const observation of [frozen, cursor, capabilities, freshness]) {
+          observation.unresolved("A successful decoded metadata reply for the intended granted stream");
+        }
         continue;
       }
-      facts.adopt(seen, response);
-      facts.expectResponse(
-        response,
-        hasGrantProjection && body.sort_field === grantedStream.sort_field,
-        "The metadata named the granted stream and fields and matched its frozen sort_field.",
-        "The metadata did not match the granted stream, fields or frozen sort_field.",
-        "A resource response to the client metadata request"
-      );
+
+      const issued = issuedStream(grant, names.primary);
+      const sort = issued?.sort_field;
+      if (issued && sort === undefined) {
+        absentSort = true;
+      } else if (
+        issued &&
+        typeof sort === "string" &&
+        sort.length > 0 &&
+        Array.isArray(issued.fields) &&
+        issued.fields.includes(sort)
+      ) {
+        presentSort = true;
+      } else if (issued) {
+        frozen.unresolved("An interpretable frozen sort_field in the captured issued stream grant");
+      }
+      observeMetadataMembers({ read, closed, frozen, cursor, capabilities, freshness }, reply, body, {
+        grant,
+        label,
+        instance: instances.first,
+        stream: names.primary,
+      });
     }
-    const projection = seen.outcome();
-    const frozen = facts.outcome();
+    if (!(presentSort && absentSort)) {
+      frozen.unresolved("A captured issued grant with a frozen sort_field and a comparable issued grant without one");
+    }
+    const projection = closed.outcome();
+    const frozenFacts = frozen.outcome();
+    const cursorOmission = cursor.outcome();
+    const capabilityOmission = capabilities.outcome();
+    const nature = joinOutcomes([frozenFacts, capabilityOmission, freshness.outcome()]);
     return {
       byRecord: {
-        "RS-15a": joinOutcomes([projection, frozen, freshness.outcome()]),
+        "RS-15a": joinOutcomes([projection, cursorOmission, nature]),
         "8.L2110a": projection,
-        "8.L2110b": joinOutcomes([projection, frozen]),
-        "8.L2110c": projection,
-        "8.L2110d": projection,
-        "8.L2110f": joinOutcomes([projection, freshness.outcome()]),
+        "8.L2110b": frozenFacts,
+        "8.L2110c": cursorOmission,
+        "8.L2110d": capabilityOmission,
+        "8.L2110f": nature,
       },
     };
   }
 );
 
-// The owner reads the whole stream: every declared field, and the query, view and relationship capabilities it holds.
+/** Metadata advertises sets of capabilities; object member order and array order do not change them. */
+function orderedCapabilities(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value
+      .map(orderedCapabilities)
+      .sort((left, right) => compareCodePoints(canonicalJson(left), canonicalJson(right)));
+  }
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, orderedCapabilities(entry)]));
+  }
+  return value;
+}
+
+const matchesOwnerCapabilities = (actual: unknown, expected: unknown) =>
+  isDeepStrictEqual(orderedCapabilities(actual), orderedCapabilities(expected));
+
+// A readable owner scope and the contents of the owner metadata document are separate observations.
 const ownerMetadata = defineCase(
   "owner-stream-metadata-is-whole",
   ["RS-14", "8.L2109a", "8.L2107b"],
   async (family) => {
     const { streams: names } = family.fixture.cast;
-    const seen = new Observation("Stream metadata read with the owner token", true);
+    const scope = new Observation("Owner stream metadata access within the fixture's store", true);
+    const contents = new Observation("Owner stream metadata versus independently arranged current capabilities", true);
     const owner = input(family.ownerToken, "Owner token for the store");
-    const declared = input(
-      family.fixture.streams.find(({ name }) => name === names.primary),
-      "The independently arranged declaration of the primary stream"
+    let populatedQuery = false;
+    for (const name of [names.primary, names.related]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each observation binds its response to its own seeded stream.
+      const response = await scope.get(family, `/streams/${encodeURIComponent(name)}`, { token: owner });
+      const body = object(response.json);
+      const readable = response.status === 200 && body.object === "stream_metadata" && body.name === name;
+      scope.expectResponse(
+        response,
+        readable,
+        "The owner read the metadata of a stream independently seeded in the store.",
+        "The owner could not read the correct metadata of a stream in the fixture store.",
+        "A deciding reply for an owner metadata read"
+      );
+      contents.adopt(scope, response);
+      contents.expectResponse(
+        response,
+        readable &&
+          body.query !== null &&
+          typeof body.query === "object" &&
+          !Array.isArray(body.query) &&
+          Array.isArray(body.views) &&
+          Array.isArray(body.relationships),
+        "The owner response had the expected metadata type and capability containers.",
+        "The owner response did not carry the metadata type or its query, view and relationship containers.",
+        "A deciding reply for the requested owner stream's metadata"
+      );
+      const declared = family.fixture.streams.find((stream) => stream.name === name);
+      if (!declared) {
+        contents.unresolved("An independently seeded stream schema and owner capability inventory");
+        continue;
+      }
+      contents.expectResponse(
+        response,
+        readable &&
+          sameSet(keys(object(body.schema).properties), declared.fields) &&
+          sameSet(rows(object(body.schema).required).map(String), declared.requiredFields),
+        "Owner stream metadata included the independently seeded schema fields and required set.",
+        "Owner stream metadata omitted or changed the independently seeded schema fields or required set.",
+        "A deciding owner metadata reply to compare with the seeded fields"
+      );
+      const expected = declared.expectedOwnerMetadata;
+      if (!expected) {
+        contents.unresolved(
+          "Independently seeded current owner query capabilities, views, and relationships for each sampled stream"
+        );
+        continue;
+      }
+      populatedQuery ||= Object.keys(expected.query).length > 0;
+      contents.expectResponse(
+        response,
+        readable &&
+          matchesOwnerCapabilities(
+            { query: body.query, views: body.views, relationships: body.relationships },
+            expected
+          ),
+        "The response's query, view and relationship capabilities matched the independent current seed.",
+        "The response omitted, changed or added query, view or relationship capabilities relative to the independent current seed.",
+        "A deciding owner metadata reply to compare with the seeded capabilities"
+      );
+    }
+    if (!populatedQuery) {
+      contents.unresolved(
+        "An independent positive seed of current owner query capabilities, rather than empty container shape only"
+      );
+    }
+    const caseId = "RS-14/owner-stream-metadata-is-whole";
+    const full = contents.sampledOutcome(
+      caseId,
+      "Two seeded owner streams: schema fields and required set, and current query, view and relationship capabilities compared with independent fixture evidence."
     );
-    const response = await seen.get(family, `/streams/${names.primary}`, { token: owner });
-    const body = object(response.json);
-    seen.expectResponse(
-      response,
-      response.status === 200 &&
-        body.object === "stream_metadata" &&
-        body.name === declared.name &&
-        sameSet(keys(object(body.schema).properties), declared.fields) &&
-        sameSet(rows(object(body.schema).required).map(String), declared.requiredFields) &&
-        typeof body.query === "object" &&
-        body.query !== null &&
-        Array.isArray(body.views) &&
-        Array.isArray(body.relationships),
-      "Owner stream metadata listed every declared field with its query, view and relationship capabilities.",
-      `Owner stream metadata returned ${response.status} without every declared field, or without its query, view and relationship capabilities.`,
-      "A protocol decision for the owner metadata resource-server reply"
-    );
-    // The owner token is scoped to the whole store, so a second stream of the store is readable too.
-    const related = await seen.get(family, `/streams/${names.related}`, { token: owner });
-    seen.expectResponse(
-      related,
-      related.status === 200 && object(related.json).object === "stream_metadata",
-      "Owner stream metadata read the related stream of the store.",
-      `Owner stream metadata for the related stream returned ${related.status}.`,
-      "A protocol decision for the related owner metadata resource-server reply"
-    );
-    // The stream fixture carries no declared capabilities to compare with, so the capability members are read for
-    // presence and type only, and the pass says so.
-    return seen.sampledOutcome(
-      "RS-14/owner-stream-metadata-is-whole",
-      "Owner metadata of two streams: schema fields and required list compared with the declaration; query, views and relationships checked for presence and type only, not compared with a declaration."
-    );
+    return {
+      byRecord: {
+        "RS-14": full,
+        "8.L2109a": full,
+        "8.L2107b": scope.sampledOutcome(caseId, "Independent owner access to two seeded stream metadata paths."),
+      },
+    };
   }
 );
 

@@ -285,10 +285,29 @@ test("an empty optional freshness list is not a client metadata failure", async 
         object: "stream_metadata",
         name: "items",
         schema: { properties: Object.fromEntries(fields.map((field) => [field, {}])) },
+        ...(fields.includes("created_at") && { sort_field: "created_at" }),
         freshness: [],
       })
     );
   });
-  const found = await records("RS-15a/client-stream-metadata-is-a-grant-projection");
+  // The metadata is judged against the grant as issued, so the fixture reports each issued stream with its fields and
+  // the frozen sort field only when created_at is granted.
+  const issuing = {
+    ...FAMILY,
+    grant: (streams: readonly { name: string; fields: readonly string[] }[]) =>
+      Promise.resolve({
+        token: "inert-fixture",
+        grantId: "fixture-grant",
+        issuedGrant: {
+          grant_id: "fixture-grant",
+          streams: streams.map(({ name, fields }) => ({
+            name,
+            fields,
+            ...(fields.includes("created_at") && { sort_field: "created_at" }),
+          })),
+        },
+      }),
+  } as unknown as ResourcesFamily;
+  const found = await records("RS-15a/client-stream-metadata-is-a-grant-projection", issuing);
   assert.equal(found["8.L2110f"]?.outcome, "pass");
 });

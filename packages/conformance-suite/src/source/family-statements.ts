@@ -33,7 +33,6 @@ const declarationSlotReasons: ReadonlyMap<string, string> = new Map([
     "Core expresses a design preference for named streams with human-readable semantics. No exchange can establish why the implementation chose named streams or predicates.",
   ],
   ["S12-predicate-based-grant-scoping-4", predicateNameReason],
-  ["S12-predicate-based-grant-scoping-4-m", predicateNameReason],
 ]);
 
 export const sourceDeclarationSlotReason = (id: string): string | undefined => declarationSlotReasons.get(id);
@@ -46,10 +45,6 @@ export const SOURCE_DECLARATION_STATEMENT_DUTIES: readonly SignedStatementDuty[]
     "Whether a field must be in every disclosed record is the publisher's intent; the schema shows only what the publisher wrote."
   ),
   duty("5.5-4", "Sameness of meaning across languages is a judgment about the text, not a property of the JSON."),
-  duty(
-    "5.6-4",
-    "Whether a stream's records can contain data from outside their own time value depends on the source's records, which a declaration does not show."
-  ),
   duty("5.L877-1", "Whether a stream mixes in summary records depends on the records the source emits."),
 ];
 

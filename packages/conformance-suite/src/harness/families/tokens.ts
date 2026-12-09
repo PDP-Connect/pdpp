@@ -5,7 +5,7 @@ import { legacyUndecided } from "../../report/interim-legacy.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../../report/result.ts";
 import { reason } from "../../report/verdict.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
-import type { LifecycleFixture } from "../lifecycle-deployment.ts";
+import type { CapturedOwnerDeleteNotice, LifecycleFixture } from "../lifecycle-deployment.ts";
 import type { OwnerLifecycleFixture } from "../owner-lifecycle.ts";
 
 export type TokenRoute =
@@ -99,18 +99,25 @@ export class TokenFamilyCapture {
   /** Excludes setup exchanges when a particular record judges only lifecycle answers. */
   attach(
     outcome: AssertionOutcome,
-    scope: "case" | "lifecycle" | "late-lifecycle" = "case",
+    scope: "case" | "lifecycle" | "late-lifecycle" | "first-introspection" = "case",
     decisiveRoutes: readonly TokenRoute[] = []
   ): AssertionOutcome {
     if (outcome.outcome !== "pass" && outcome.outcome !== "fail") {
       return outcome;
     }
-    const captured =
-      scope === "case" ? this.exchanges : this.exchanges.filter(({ route }) => route === "POST lifecycle endpoint");
-    const selected = scope === "late-lifecycle" ? captured.slice(-1) : captured;
+    let selected = this.exchanges;
+    if (scope === "first-introspection") {
+      selected = selected.filter(({ route }) => route === "Token introspection").slice(0, 1);
+    } else if (scope !== "case") {
+      selected = selected.filter(({ route }) => route === "POST lifecycle endpoint");
+      if (scope === "late-lifecycle") {
+        selected = selected.slice(-1);
+      }
+    }
     const scoped = selected.filter(({ route }) => !SETUP_ROUTES.has(route));
     const final = new Map(scoped.map((item) => [item.route, item]));
-    const required = scope === "case" ? decisiveRoutes : ["POST lifecycle endpoint" as const];
+    const required =
+      scope === "case" || scope === "first-introspection" ? decisiveRoutes : ["POST lifecycle endpoint" as const];
     if (
       outcome.outcome === "pass" &&
       (required.length === 0 || !required.every((route) => final.get(route)?.decoded))
@@ -217,6 +224,65 @@ export interface OwnerErasureConfirmation {
   readonly remoteDeletionUnproven: boolean;
 }
 
+/** Shape-only facts from already captured ordinary issuer observations. Never supply a bearer or raw claim. */
+export interface CapturedIntrospectionState {
+  readonly active?: boolean;
+  readonly at: number;
+  readonly status: number;
+}
+export interface CapturedIntrospectionEnding {
+  readonly after: CapturedIntrospectionState;
+  readonly before: CapturedIntrospectionState;
+  /** Independently measured grant expiry/revocation on the issuer clock. */
+  readonly endedAt: number;
+  /** The adapter correlated both responses to the same independently observed credential. */
+  readonly sameCredential: boolean;
+}
+export interface CapturedTokenIntrospectionLifecycle {
+  readonly companion?:
+    | { readonly kind: "known-absent"; readonly inventoryObserved: boolean }
+    | {
+        readonly kind: "declared";
+        readonly coveredGrants: number;
+        /** Every covered grant's ending was independently observed. */
+        readonly allCoveredGrantsEnded: boolean;
+        readonly status: CapturedIntrospectionEnding;
+      };
+  readonly expiredAccess?: CapturedIntrospectionEnding;
+  readonly revokedAccess?: CapturedIntrospectionEnding;
+  readonly revokedRefresh?: CapturedIntrospectionEnding;
+  readonly singleUse?: {
+    readonly sameCredential: boolean;
+    readonly initial: CapturedIntrospectionState;
+    readonly reportedExp: number;
+    readonly after?: CapturedIntrospectionState;
+  };
+}
+
+/** Shape-only, separately captured observations from an authorized lifecycle adapter. No credentials or raw responses. */
+export interface CapturedLifecycleDuties {
+  /** Other duties in the same Core 2555 sentence, previously observed by the adapter. */
+  readonly advertisedAndProvided?: boolean;
+  /** Access and refresh query coverage across active, expired, superseded, and revoked states. */
+  readonly coveringQueryStates?: boolean;
+  /** Current public and confidential write authentication, beyond the retired write observed here. */
+  readonly currentWriteAuthentication?: boolean;
+  readonly disablement?: {
+    readonly coveredIssuedCredential: boolean;
+    readonly previouslyPresented: boolean;
+    readonly decision: "refused-because-disabled" | "accepted-after-disable" | "non-decision";
+  };
+  readonly firstReceiptReportedOnly?: boolean;
+  readonly indistinguishableInvalidGrant?: boolean;
+  readonly retry?: {
+    readonly independentClientGrantPairs: number;
+    readonly coveredFullRetryIntervals: boolean;
+    /** A policy exclusion is independently established; one HTTP 429 must remain a non-decision. */
+    readonly admission: "each-admitted" | "excluded-by-policy" | "non-decision";
+  };
+  readonly storage?: { readonly inspected: number; readonly representation: "digests-only" | "raw-token-retained" };
+}
+
 export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenLifecycleControls> {
   /**
    * The owner's approval of a pending authorization request. It receives the authorization URL
@@ -228,6 +294,12 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   readonly approve?: (authorizationUrl: string, choice?: TokenOwnerChoice) => Promise<string | null>;
   /** How to start the setup exchange for token probes. Defaults to using PAR when advertised. */
   readonly authorizationEntry?: "direct";
+  /** Read finished, correlated observations only; this hook must not generate a request or use a credential. */
+  readonly capturedIntrospectionLifecycle?: () => Promise<CapturedTokenIntrospectionLifecycle | null>;
+  /** Read completed, redacted evidence only. This must not use a credential or generate a request. */
+  readonly capturedLifecycleDuties?: () => Promise<CapturedLifecycleDuties | null>;
+  /** Return a previously observed ordinary delete review, never navigate or fetch a new page. */
+  readonly capturedOwnerDeleteNotices?: () => Promise<readonly CapturedOwnerDeleteNotice[] | null>;
   readonly client: {
     readonly id: string;
     readonly redirectUri: string;

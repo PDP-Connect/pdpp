@@ -20,7 +20,11 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const FIXTURE_OPTIONS = { supportsProcessingPermission: false } as const;
 
 test("two like single-detail approvals decide grant identity, not independent approval within one companion request", async () => {
-  const rows = await recordsOf(IDENTITY, createAuthorizationStandIn(undefined, FIXTURE_OPTIONS));
+  const { companionAuthorization: _unobserved, ...singleDetailOnly } = createAuthorizationStandIn(
+    undefined,
+    FIXTURE_OPTIONS
+  );
+  const rows = await recordsOf(IDENTITY, singleDetailOnly);
   assert.equal(rows["AS-24c"]?.outcome, "pass", reason(rows["AS-24c"]));
   assert.equal(rows["AS-24a"]?.outcome, "not-verified", reason(rows["AS-24a"]));
   assert.equal(rows["AS-24b"]?.outcome, "not-verified", reason(rows["AS-24b"]));

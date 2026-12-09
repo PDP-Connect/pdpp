@@ -7,8 +7,10 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { judgeScopedFreshness, withReviewReceipt } from "../harness/resource-review-receipts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { parseRfc3339Instant } from "../source/consent-time.ts";
 import {
   dataOf,
@@ -25,7 +27,8 @@ import {
 
 /** The least granularity Core allows a server to declare (8.L2048a). */
 const LEAST_GRANULARITY = 3600;
-const UTC = /(?:Z|\+00:00)$/iu;
+const FRESHNESS_INSTANCE_CASE = "8.10-1/freshness-lists-each-authorized-instance-once";
+const UTC = /(?:Z|[+-]00:00)$/iu;
 const ZERO_FRACTION = /^0*$/u;
 const FAILURE_MEMBER = /(?:^|[_-])(?:fail(?:ed|ure)?|error|outage|unavailable|down)(?:$|[_-])/iu;
 const INSTANT_MEMBER = /(?:^|[_-])(?:at|timestamp|time|since|until)(?:$|[_-])/iu;
@@ -75,6 +78,43 @@ export function usesUtcBoundary(value: unknown, granularity: number): boolean {
   );
 }
 
+/**
+ * The receiver's observed time and a valid HTTP Date give a conservative interval:
+ * the HTTP timestamp has whole-second precision and either clock can be ahead.
+ * If they do not place the boundary on the same side, do not infer an early value.
+ */
+function intervalHadEnded(end: number, response: PdppResponse, receivedAt: number): boolean | undefined {
+  const field = response.headers.get("date");
+  const date = field ? new Date(field) : undefined;
+  const serverSecond = date && date.toUTCString() === field ? date.getTime() / 1000 : undefined;
+  const earliest = serverSecond === undefined ? receivedAt - 1 : Math.min(receivedAt, serverSecond);
+  const latest = serverSecond === undefined ? receivedAt + 1 : Math.max(receivedAt, serverSecond + 1);
+  if (end <= earliest) {
+    return true;
+  }
+  return end > latest ? false : undefined;
+}
+
+function expectIntervalEnded(
+  seen: Observation,
+  surface: Listed,
+  document: PdppResponse,
+  at: number,
+  receivedAt: number
+): void {
+  const ended = intervalHadEnded(at, surface.response, receivedAt);
+  if (ended === undefined) {
+    seen.unresolved(`An unambiguous publication time for ${surface.label} near the interval boundary.`);
+    return;
+  }
+  seen.expect(
+    ended,
+    `last_success_at on ${surface.label} denoted an interval that had ended.`,
+    `last_success_at on ${surface.label} denoted an interval that had not ended.`,
+    [surface.response, document]
+  );
+}
+
 const floorTo = (seconds: number, granularity: number) => Math.floor(seconds / granularity) * granularity;
 const freshnessOf = (response: PdppResponse) => (response.status === 200 ? object(response.json).freshness : undefined);
 const byName = (a: string, b: string) => Number(a > b) - Number(a < b);
@@ -121,12 +161,14 @@ function judge(label: string, from: Observation, responses: readonly PdppRespons
 }
 
 /**
- * The owner's view: its freshness names the instance identifiers its records carry (8.L2183a), and last_failure_at
- * is null or an instant (8.10-10).
+ * The owner's view: freshness names the owner instance handles (8.L2183a). When last_failure_at is
+ * used, the conditional table shape under Core 2185 is separate from permission to include it (8.10-10).
  */
-async function ownerFreshness(
-  family: ResourcesFamily
-): Promise<{ readonly sameIds: AssertionOutcome; readonly failure: AssertionOutcome }> {
+async function ownerFreshness(family: ResourcesFamily): Promise<{
+  readonly sameIds: AssertionOutcome;
+  readonly failure: AssertionOutcome;
+  readonly failureShape?: AssertionOutcome;
+}> {
   const { streams: names } = family.fixture.cast;
   const fetched = new Observation("Owner stream metadata and sync page", true);
   const got: { metadata?: PdppResponse; page?: PdppResponse } = {};
@@ -181,7 +223,21 @@ async function ownerFreshness(
       [surface.response]
     );
   }
-  return { sameIds: same.outcome(), failure: failure.outcome() };
+  const shape = failure.outcome();
+  return {
+    sameIds: same.outcome(),
+    failure:
+      shape.outcome === "fail"
+        ? {
+            outcome: "not-run",
+            reason: reason.input(
+              "optional-owner-failure-timestamp",
+              "A decoded optional owner failure timestamp (Core 2193)"
+            ),
+          }
+        : shape,
+    ...(stated.length > 0 && { failureShape: shape }),
+  };
 }
 
 // One grant over two instances, read on the listing, the stream metadata and a records page: what each freshness
@@ -223,7 +279,13 @@ const instancesCase: FamilyCase<"resources"> = {
       const responses = carried.map(({ response }) => response);
       const listed = arraysOf(carried);
       const ids = (entries: readonly Entry[]) => entries.map(({ instance_id }) => instance_id);
-      const each = (label: string, holds: (entries: readonly Entry[]) => boolean, success: string, failure: string) => {
+      const each = (
+        label: string,
+        holds: (entries: readonly Entry[]) => boolean,
+        success: string,
+        failure: string,
+        sample?: string
+      ) => {
         const seen = judge(label, fetched, responses);
         if (listed.length < carried.length) {
           seen.unresolved("A freshness array on each client response that carries freshness");
@@ -233,7 +295,7 @@ const instancesCase: FamilyCase<"resources"> = {
             surface.response,
           ]);
         }
-        return seen.outcome();
+        return sample ? seen.sampledOutcome(FRESHNESS_INSTANCE_CASE, sample) : seen.outcome();
       };
       const kind = judge("The type of each freshness member", fetched, responses);
       for (const surface of carried) {
@@ -251,30 +313,50 @@ const instancesCase: FamilyCase<"resources"> = {
         named.unresolved("A client records page that carries a record and a freshness array");
       } else {
         named.expect(
-          ids(pageEntries).includes(pageInstance),
-          "Freshness on the records page named the instance_id its records carry.",
-          "Freshness on the records page did not name the instance_id its records carry.",
+          authorizedHandles.includes(pageInstance) && ids(pageEntries).includes(pageInstance),
+          "The record and freshness named the same independently issued client handle.",
+          "The record or freshness did not use the independently issued client handle.",
           [page]
         );
       }
       const owned = await ownerFreshness(family);
+      const shape = kind.outcome();
+      const clientFailureTime = each(
+        "last_failure_at in client freshness",
+        (entries) => entries.every((entry) => !("last_failure_at" in entry)),
+        "No client freshness entry carried last_failure_at",
+        "A client freshness entry carried last_failure_at"
+      );
       return {
         byRecord: {
-          "8.10-1": kind.outcome(),
-          "8.L2179a": each(
-            "Instances freshness names",
-            (entries) => {
-              const actual = new Set(ids(entries));
-              return entries.length === authorizedHandles.length && authorizedHandles.every((id) => actual.has(id));
-            },
-            "Freshness named exactly the instances the grant authorizes, once each",
-            "Freshness omitted, repeated or added an instance outside the authorized inventory"
+          // Core 2175 permits attaching the array. A malformed array is judged by the
+          // separate conditional instance-entry contract (Core 2179), not by permission to attach.
+          "8.10-1":
+            shape.outcome === "fail"
+              ? {
+                  outcome: "not-run",
+                  reason: reason.input("optional-freshness-array", "A decoded optional freshness array (Core 2175)"),
+                }
+              : shape,
+          "8.L2179a": worst(
+            shape,
+            each(
+              "Instances freshness names",
+              (entries) => {
+                const actual = new Set(ids(entries));
+                return entries.length === authorizedHandles.length && authorizedHandles.every((id) => actual.has(id));
+              },
+              "Freshness named exactly the instances the grant authorizes, once each",
+              "Freshness omitted, repeated or added an instance outside the authorized inventory",
+              "Authorized handles on the sampled client freshness surfaces."
+            )
           ),
           "8.L2179b": each(
             "Authorized instances freshness leaves out",
             (entries) => authorizedHandles.every((id) => ids(entries).includes(id)),
             "Freshness named every authorized instance",
-            "Freshness left out an authorized instance"
+            "Freshness left out an authorized instance",
+            "The sampled client freshness arrays list the authorized handles even on a page that holds one record."
           ),
           "8.L2179c": each(
             "Instances freshness repeats",
@@ -288,19 +370,20 @@ const instancesCase: FamilyCase<"resources"> = {
             "No freshness entry carried a stream member",
             "A freshness entry carried a stream member"
           ),
-          "8.L2185a": each(
-            "last_failure_at in client freshness",
-            (entries) => entries.every((entry) => !("last_failure_at" in entry)),
-            "No client freshness entry carried last_failure_at",
-            "A client freshness entry carried last_failure_at"
-          ),
+          "8.L2185a": owned.failureShape ? worst(clientFailureTime, owned.failureShape) : clientFailureTime,
           "8.L2193a": each(
             "Failure timestamps in client freshness",
             (entries) => entries.every((entry) => !carriesFailureTime(entry)),
             "No recognized failure-time member was found in the observed client freshness",
             "A client freshness entry carried a failure timestamp"
           ),
-          "8.L2183a": worst(named.outcome(), owned.sameIds),
+          "8.L2183a": worst(
+            named.sampledOutcome(
+              FRESHNESS_INSTANCE_CASE,
+              "Pairwise handle equality on the sampled client record and freshness."
+            ),
+            owned.sameIds
+          ),
           "8.10-10": owned.failure,
         },
       };
@@ -325,9 +408,16 @@ const granularityCase: FamilyCase<"resources"> = {
         { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
       ]);
       const listing = await fetched.get(family, "/streams", { token });
+      const listingAt = Date.now() / 1000;
       const metadata = await fetched.get(family, `/streams/${names.primary}`, { token });
+      const metadataAt = Date.now() / 1000;
       const before = await fetched.get(family, path, { token, query: { limit: "10" } });
       const receivedAt = Date.now() / 1000;
+      const received = new Map([
+        [listing, listingAt],
+        [metadata, metadataAt],
+        [before, receivedAt],
+      ]);
       const carried = carriedOn(listing, names.primary, [
         ["the stream metadata", metadata],
         ["the records page", before],
@@ -415,12 +505,7 @@ const granularityCase: FamilyCase<"resources"> = {
         ended.unresolved("A declared granularity and a readable last_success_at on a client records page");
       } else {
         for (const { surface, at } of pageValues) {
-          ended.expect(
-            at + granularity <= receivedAt,
-            `last_success_at on ${surface.label} began an interval that had ended when it was read.`,
-            `last_success_at on ${surface.label} began an interval that had not ended when it was read.`,
-            [surface.response, document]
-          );
+          expectIntervalEnded(ended, surface, document, at + granularity, receivedAt);
         }
       }
 
@@ -447,11 +532,12 @@ const granularityCase: FamilyCase<"resources"> = {
         } else if (granularity === undefined) {
           stated.unresolved("A declared granularity to place last_success_at in its interval");
         } else {
-          stated.expect(
-            floorTo(at, granularity) + granularity <= receivedAt,
-            `last_success_at on ${surface.label} was an instant in an interval that had ended.`,
-            `last_success_at on ${surface.label} was an instant in an interval that had not ended.`,
-            [surface.response, document]
+          expectIntervalEnded(
+            stated,
+            surface,
+            document,
+            floorTo(at, granularity) + granularity,
+            received.get(surface.response) ?? receivedAt
           );
         }
       }
@@ -499,6 +585,7 @@ const granularityCase: FamilyCase<"resources"> = {
 
       const acrossSurfaces = aligned.outcome();
       const lastSuccess = stated.outcome();
+      const receipts = judgeScopedFreshness(family.reviewReceipts?.freshness);
       return {
         byRecord: {
           "RS-16b": member.outcome(),
@@ -507,15 +594,8 @@ const granularityCase: FamilyCase<"resources"> = {
           "8.L2195a": acrossSurfaces,
           "8.L2195e": acrossSurfaces,
           "8.10-6": ended.outcome(),
-          "8.L2195d":
-            lastSuccess.outcome === "fail"
-              ? lastSuccess
-              : {
-                  outcome: "not-verified",
-                  missingInput:
-                    "Observation of 8.L2195d: independently timed successful collections within the authorized scope and completed intervals",
-                },
-          "8.L2187a": kept,
+          "8.L2195d": lastSuccess.outcome === "fail" ? lastSuccess : receipts["8.L2195d"],
+          "8.L2187a": withReviewReceipt(kept, receipts["8.L2187a"]),
         },
       };
     }

@@ -45,11 +45,9 @@ const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   "AS-21a/authorization-family-invalid-persisted-state-fails-closed": ["7-1477-1"],
   // Core 1403: the fixture holds one eligible instance, so no request pairs resources with several handles (AS-11b, 7-1403-5).
   "AS-11a/authorization-family-canonical-resource-keys": ["7-1403-5", "AS-11b"],
-  // Core 1376: AS-24a/AS-24b judge approvals and declines of separate details inside one companion request; two separate single-detail requests do not observe that, and the stand-in offers no companion package request.
-  "AS-24a/authorization-family-independent-grant-identities": ["AS-24a", "AS-24b"],
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": ["AS-28b"],
-  // Core 2545: grantors[].id and the ID Token sub are not observed by this exchange (AS-29a); AS-29b's reversal clause is not probed.
-  "AS-29a/authorization-family-pairwise-identifiers": ["7-1398-5", "7.4-2b", "AS-29a", "AS-29b", "AS-29c", "AS-29d"],
+  // Core 2545: the representative exchange observes AS-29a; AS-29b's reversal clause is not probed.
+  "AS-29a/authorization-family-pairwise-identifiers": ["7-1398-5", "7.4-2b", "AS-29b", "AS-29c", "AS-29d"],
   "AS-34a/authorization-family-localized-display-binding": ["AS-34d"],
   // Core 6.R1033-1-m is a MAY and 6.R1033-2 governs a domain-control status this stand-in never presents.
   "6.R1032-1/authorization-family-trust-signal-and-logo-rendering": ["6.R1033-1-m", "6.R1033-2"],

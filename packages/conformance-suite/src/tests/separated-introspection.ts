@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { unavailableHook } from "../harness/adapter.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
-import { capturedExchanges } from "../harness/http.ts";
+import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, isUndecided, notRun, pass } from "../harness/runner.ts";
 import type {
@@ -17,8 +17,9 @@ import type {
   TimeReadEvidence,
 } from "../harness/separated-introspection.ts";
 import { INTROSPECTION_TIME_VECTORS } from "../harness/separated-introspection.ts";
+import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
 import type { CaseScope } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { topologyDecision } from "../requirements/applicability.ts";
 import type { CoreCondition } from "../requirements/catalog.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
@@ -40,13 +41,31 @@ function separatedGate(adapter: Parameters<typeof topologyDecision>[1], cite?: C
     case "applies":
       return;
     case "not-applicable":
+      if (!cite) {
+        return notRun(
+          reason.fixture(
+            "local-equivalent-capture",
+            "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+          )
+        );
+      }
       return {
         outcome: "not-applicable",
         detail: `Core line ${decision.condition.coreLine}: ${decision.condition.condition}. Not applicable on this evidence.`,
-        applicability: { condition: decision.condition, evidence: decision.evidence },
+        applicability: {
+          condition: decision.condition,
+          evidence: decision.evidence,
+          recordEvidenceGap:
+            "A correlated local-equivalent observation of this Core duty; topology only excludes the separated exchange.",
+        },
       };
     default:
-      return { outcome: "not-verified", detail: `Missing input: ${decision.missingInput}`, cause: "target" };
+      return notRun(
+        reason.input(
+          INPUT.roleManifest,
+          `Missing input: ${decision.missingInput} Set applicability.topology with the observed topology evidence, or expose a separatedIntrospectionFixture when the separated boundary exists.`
+        )
+      );
   }
 }
 
@@ -142,6 +161,31 @@ function includesPrivate(value: unknown, syntheticInternalId?: string): boolean 
     ? Object.hasOwn(node, "pdpp_instance_bindings") ||
         Object.values(node).some((member) => includesPrivate(member, syntheticInternalId))
     : syntheticInternalId !== undefined && value === syntheticInternalId;
+}
+
+const PUBLIC_LINK_HEADERS = new Set(["content-location", "link", "location"]);
+
+function capturedDisclosure(evidence: FrozenReadEvidence): boolean {
+  const { control, internalSubject, afterDeclarationChange, clientResults = [] } = evidence;
+  const before = includesPrivate(control.result.body, internalSubject);
+  const later =
+    afterDeclarationChange &&
+    sameFrozenContext(control, afterDeclarationChange) &&
+    includesPrivate(afterDeclarationChange.result.body, internalSubject);
+  return (
+    before ||
+    later === true ||
+    clientResults.some(
+      ({ result }) =>
+        includesPrivate(result.body, internalSubject) ||
+        // Inspect only the supplied, readable pointer against the known fixture marker. Never
+        // decode an opaque cursor or credential, make a subsequent request, or report its value.
+        exposesIdentity(String(object(result.body)?.next_cursor ?? ""), internalSubject) ||
+        result.headers?.some(
+          ([name, value]) => PUBLIC_LINK_HEADERS.has(name.toLowerCase()) && exposesIdentity(value, internalSubject)
+        )
+    )
+  );
 }
 
 /** Check disclosed components against independently observed synthetic identities. */
@@ -462,9 +506,19 @@ function frozenProjection(evidence: FrozenReadEvidence, stream: Json): CaseVerdi
         : "The AS did not supply the original grant and bindings after the declaration change."
     );
   }
-  return allowedRead(afterDeclarationChange) &&
-    queryMatches(control, afterDeclarationChange) &&
-    isDeepStrictEqual(projected(afterDeclarationChange), expected)
+  if (
+    !queryMatches(control, afterDeclarationChange) ||
+    isNonDecision(afterDeclarationChange.result.status) ||
+    afterDeclarationChange.result.status >= 500 ||
+    (afterDeclarationChange.result.status === 410 &&
+      object(object(afterDeclarationChange.result.body)?.error)?.code === "cursor_expired")
+  ) {
+    return inconclusive("A decided post-change sparse list using the same query and frozen grant.", [
+      ...readExchanges(control),
+      ...readExchanges(afterDeclarationChange),
+    ]);
+  }
+  return allowedRead(afterDeclarationChange) && isDeepStrictEqual(projected(afterDeclarationChange), expected)
     ? pass([...readExchanges(control), ...readExchanges(afterDeclarationChange)])
     : fail("The captured sparse read or its authorization context changed the grant's frozen projection.");
 }
@@ -509,9 +563,35 @@ function capturedConstraint(evidence: TimeReadEvidence, type: TimeType) {
   return isDeepStrictEqual(stream?.time_constraint, { ...constraint, type }) ? stream : undefined;
 }
 
+function timeRecordResult(overall: CaseVerdict, comparison: CaseVerdict, validity: CaseVerdict): CaseVerdict {
+  return { ...overall, byRecord: { "7.10-1": comparison, "7.10-2": validity } };
+}
+
+function timeContextMatches(control: IntrospectedRead, constrained: IntrospectedRead): boolean {
+  const controlGrant = coreGrant(control.introspection.body);
+  const boundedGrant = coreGrant(constrained.introspection.body);
+  if (!(controlGrant && boundedGrant)) {
+    return false;
+  }
+  const unbounded = (normalizeGrant(controlGrant).streams as Json[]).find(
+    ({ name }) => name === control.selection.stream
+  );
+  const bounded = (normalizeGrant(boundedGrant).streams as Json[]).find(
+    ({ name }) => name === constrained.selection.stream
+  );
+  const { time_constraint: _, ...scope } = bounded ?? {};
+  return (
+    !!unbounded &&
+    unbounded.time_constraint === undefined &&
+    isDeepStrictEqual(scope, unbounded) &&
+    ["client", "subject", "source", "source_declaration"].every((key) =>
+      isDeepStrictEqual(controlGrant[key], boundedGrant[key])
+    )
+  );
+}
+
 function timedRead(evidence: TimeReadEvidence, type: TimeType): CaseVerdict {
   const { control, constrained, constraint, records } = evidence;
-  const distinct = Object.values(records);
   const { since, until, values: expectedValues } = INTROSPECTION_TIME_VECTORS[type];
   if (constraint.since !== since || constraint.until !== until) {
     return notRun(
@@ -527,6 +607,7 @@ function timedRead(evidence: TimeReadEvidence, type: TimeType): CaseVerdict {
     const data = object(row?.data);
     return !!data && data[constraint.field] === expectedValues[name as keyof typeof expectedValues];
   });
+  const distinct = Object.values(records);
   if (
     !(
       allowedRead(control) &&
@@ -543,43 +624,94 @@ function timedRead(evidence: TimeReadEvidence, type: TimeType): CaseVerdict {
       )
     );
   }
-  const controlGrant = coreGrant(control.introspection.body);
-  const boundedGrant = coreGrant(constrained.introspection.body);
-  if (grantSchemaViolations(controlGrant).length) {
+  const exchanges = [...readExchanges(control), ...readExchanges(constrained)];
+  if (grantSchemaViolations(coreGrant(control.introspection.body)).length) {
     return notRun(
-      reason.fixture("unbounded-control-grant", "The AS did not supply the expected unbounded control grant.")
+      reason.fixture("unbounded-control-grant", "The AS did not supply the expected unbounded control grant."),
+      exchanges
     );
   }
-  const before = (normalizeGrant(controlGrant as Json).streams as Json[]).find(
-    ({ name }) => name === control.selection.stream
-  );
-  const after = capturedConstraint(evidence, type);
-  if (!(after && before) || before.time_constraint !== undefined) {
+  if (!capturedConstraint(evidence, type)) {
+    return notRun(
+      reason.fixture("approved-time-constraint", "Requires the exact owner-approved typed constraint from the AS."),
+      exchanges
+    );
+  }
+  if (!timeContextMatches(control, constrained)) {
     return notRun(
       reason.fixture(
-        "approved-time-constraint",
-        "Requires the exact owner-approved typed constraint from the AS and the unbounded control context."
-      )
+        "comparable-active-grants",
+        "Requires comparable active grants from the AS: the bounded grant must match the unbounded control except for its time constraint."
+      ),
+      exchanges
     );
   }
-  const normalizedBounded = (normalizeGrant(boundedGrant as Json).streams as Json[]).find(
-    ({ name }) => name === constrained.selection.stream
-  );
-  const { time_constraint: _, ...scope } = normalizedBounded ?? {};
-  const matchesScope =
-    isDeepStrictEqual(scope, before) &&
-    ["client", "subject", "source", "source_declaration"].every((key) =>
-      isDeepStrictEqual(controlGrant?.[key], boundedGrant?.[key])
-    );
+
   const boundedIds = rows(constrained.result.body)?.map(({ id }) => id);
-  return allowedRead(constrained) &&
-    matchesScope &&
-    object(constrained.result.body)?.has_more === false &&
-    sameSet(boundedIds, [records.atSince, records.inside])
-    ? pass([...readExchanges(control), ...readExchanges(constrained)])
-    : fail(
-        "The separated RS did not produce exactly the inclusive-lower, exclusive-upper result for the captured typed constraint."
-      );
+  const unresolved = inconclusive("A decoded separated read with the independently observed window.", exchanges);
+  if (cannotDecideFromWire(constrained.result.status)) {
+    return timeRecordResult(unresolved, unresolved, unresolved);
+  }
+  if (!(allowedRead(constrained) && boundedIds)) {
+    return timeRecordResult(
+      fail("The independently authorized bounded read did not return its normal record-list response.", exchanges),
+      unresolved,
+      unresolved
+    );
+  }
+
+  return judgeTimeSelection(
+    boundedIds,
+    records,
+    object(constrained.result.body)?.has_more === false,
+    unresolved,
+    exchanges
+  );
+}
+
+function judgeTimeSelection(
+  boundedIds: readonly unknown[],
+  records: TimeReadEvidence["records"],
+  terminal: boolean,
+  unresolved: CaseVerdict,
+  exchanges: NonNullable<CaseVerdict["evidence"]>
+): CaseVerdict {
+  const returned = new Set(boundedIds);
+  const atSince = returned.has(records.atSince);
+  const inside = returned.has(records.inside);
+  const wrongSide = returned.has(records.before) || returned.has(records.atUntil);
+  const invalid = returned.has(records.invalid);
+  let comparison = unresolved;
+  if (wrongSide || (terminal && !(atSince && inside))) {
+    comparison = fail(
+      "The bounded read did not apply the sampled start and end boundaries in their calendar or instant order.",
+      exchanges
+    );
+  } else if (atSince && inside && terminal) {
+    comparison = pass(exchanges);
+  }
+  let validity = inconclusive(
+    "A completed bounded result that serves a valid control and excludes the invalid value.",
+    exchanges
+  );
+  if (invalid) {
+    validity = fail(
+      "The bounded read returned the independently observed invalid value of the grant's frozen temporal type.",
+      exchanges
+    );
+  } else if (terminal && (atSince || inside)) {
+    validity = pass(exchanges);
+  }
+  let overall = unresolved;
+  if (terminal && sameSet(boundedIds, [records.atSince, records.inside])) {
+    overall = pass(exchanges);
+  } else if (terminal || comparison.outcome === "fail" || validity.outcome === "fail") {
+    overall = fail(
+      "The separated RS did not produce the exact membership for the captured typed constraint.",
+      exchanges
+    );
+  }
+  return timeRecordResult(overall, comparison, validity);
 }
 
 export const SEPARATED_INTROSPECTION_CASES = [
@@ -721,6 +853,11 @@ export const SEPARATED_INTROSPECTION_CASES = [
         );
       }
       const { introspection } = client;
+      if (isNonDecision(introspection.status)) {
+        return inconclusive(
+          "A deciding authenticated introspection response for the independently identified expiring token."
+        );
+      }
       const context = object(introspection.body);
       return introspection.status === 200 && context?.active === true && context.exp === tokenExpiry
         ? pass(capturedExchanges(introspection))
@@ -756,12 +893,14 @@ export const SEPARATED_INTROSPECTION_CASES = [
   separatedCase(
     { clauseId: "7.4-6" },
     "separated-client-records-omit-internal-subject",
-    "Ordinary client record results omit the distinct internal subject identifier observed in separated introspection.",
+    "Sample: the observed client list and any already-captured detail or continuation results omit the distinct internal subject; available public location and link headers are checked without replay.",
     ({ frozenRead }) => {
       // A leaked RS-only binding or seeded internal subject is an observed failure whatever else could not be shown,
       // including a refused read whose body carries it.
-      if (frozenRead && includesPrivate(frozenRead.control.result.body, frozenRead.internalSubject)) {
-        return fail("The client record result exposed the internal subject or RS-only bindings.");
+      if (frozenRead && capturedDisclosure(frozenRead)) {
+        return fail(
+          "A captured client record, continuation or public link exposed the internal subject or RS-only bindings."
+        );
       }
       const stream = frozenRead && controlRow(frozenRead);
       if (!(frozenRead && stream)) {
@@ -776,7 +915,16 @@ export const SEPARATED_INTROSPECTION_CASES = [
       const context = object(control.introspection.body);
       const client = object(coreGrant(context)?.subject)?.id;
       return internalSubject && context?.subject_id === internalSubject && client !== internalSubject
-        ? pass(readExchanges(control))
+        ? pass([
+            ...readExchanges(control),
+            ...capturedExchanges(
+              ...(frozenRead.clientResults ?? []).map(({ result }) => ({
+                body: result.body,
+                status: result.status,
+                request: result.request,
+              }))
+            ),
+          ])
         : notRun(
             reason.fixture(
               "distinct-internal-subject",
@@ -788,7 +936,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
   capturedRead(
     { requirementId: "RS-30" },
     "separated-sparse-read-follows-frozen-introspected-floor",
-    "Sparse list reads still follow the original required-field floor after an independently observed current declaration change.",
+    "Sample: change the current schema's required-field floor for a sparse separated list only; the same frozen grant still governs the result. Does not test other fallback inputs or read surfaces.",
     frozenProjection,
     separatedFloorCondition()
   ),

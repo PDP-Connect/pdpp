@@ -5,6 +5,7 @@
 
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { lacking } from "./fixtures/lacking.ts";
 
 const UNOBSERVED = /^Observation of /u;
 
@@ -25,9 +26,8 @@ export async function collapsedFamilyCase(
     }
     return { ...only, caseId: testCase.caseId };
   }
-  const judged = results.filter(
-    (result) => !(result.outcome === "not-verified" && UNOBSERVED.test(result.missingInput))
-  );
+  // An undecided record states what it lacks, in the old `missingInput` or in the typed reason.
+  const judged = results.filter((result) => !UNOBSERVED.test(lacking(result)));
   const chosen =
     judged.find(({ outcome }) => outcome === "fail") ?? judged.find(({ outcome }) => outcome !== "pass") ?? judged[0];
   if (chosen === undefined) {

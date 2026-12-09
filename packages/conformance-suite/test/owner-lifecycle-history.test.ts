@@ -57,11 +57,16 @@ const mutations: readonly {
   { fault: "negate-deletion-duty", fails: ["7.15-12", "AS-43a"] },
   { fault: "extra-history-metadata", fails: [] },
   { fault: "extra-decommission-grant", fails: ["P9-1"] },
-  { fault: "malformed-owner-review", fails: ["P1-1", "7.15-11", "7.15-12", "AS-41b", "AS-43a"] },
+  // A notice the suite cannot read is Not verified; only a contradiction or an observed empty section fails (Core 1652).
+  {
+    fault: "malformed-owner-review",
+    fails: ["P1-1", "7.15-11", "AS-41b"],
+    unverified: ["7.15-12", "AS-43a"],
+  },
   { fault: "preselect-disposition", fails: ["P1-1", "AS-41b", "P7-2", "7.15-4b", "P9-1"] },
-  { fault: "omit-single-use", fails: ["P1-1", "7.15-11", "7.15-12", "AS-41b"] },
+  { fault: "omit-single-use", fails: ["P1-1", "7.15-11", "AS-41b"], unverified: ["7.15-12"] },
   { fault: "omit-retention-limit", fails: ["7.15-11"] },
-  { fault: "omit-delete-scope", fails: ["7.15-12", "AS-43a"] },
+  { fault: "omit-delete-scope", fails: [], unverified: ["7.15-12", "AS-43a"] },
   { fault: "apply-one-choice-to-all", fails: ["7.15-9b", "AS-41a", "P1-2", "P1-3", "AS-41b"], unverified: ["P1-5"] },
   { fault: "ignore-erasure-after-keep", fails: ["P1-5"] },
   { fault: "hide-security-reason", fails: ["7.15-4b", "P7-2"] },
@@ -227,7 +232,8 @@ test("a failed erasure setup cannot hide the already observed decommission roste
     ownerErase: () => Promise.resolve({ acknowledged: false }),
   }));
   assert.equal(outcomes["P9-1"]?.outcome, "pass");
-  assert.equal(outcomes["P9-2"]?.outcome, "fail");
+  // With the erasure unacknowledged, the sent and received stages cannot be observed: not a decision.
+  assert.equal(outcomes["P9-2"]?.outcome, "not-verified");
 });
 
 test("the sent verdict and timing evidence survive a missing recovery input", async () => {

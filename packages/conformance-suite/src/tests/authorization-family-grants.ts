@@ -9,6 +9,8 @@ import type {
   AuthorizationFamily,
   AuthorizationFault,
   AuthorizationOwnerChoice,
+  CompanionAuthorization,
+  CompanionDetailOutcome,
 } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
@@ -327,6 +329,95 @@ function perRecordCase(
   return { ...defineAuthorizationCase(ids, slug, run), verdict: "per-record" as const };
 }
 
+/** No companion binding is a control the target lacks; a companion that answered without deciding is a rerun. */
+function missingCompanion(companion: CompanionAuthorization | undefined, property: string): AssertionOutcome {
+  const needed = `A companion authorization with ${property}.`;
+  return companion
+    ? { outcome: "inconclusive", reason: reason.rerun(needed) }
+    : { outcome: "not-run", reason: reason.control("companionAuthorization", needed) };
+}
+
+function companionDetail(
+  outcomes: readonly CompanionDetailOutcome[] | null,
+  detailIndex: number
+): CompanionDetailOutcome | undefined {
+  const correlated = outcomes?.filter((outcome) => outcome.detailIndex === detailIndex);
+  return correlated?.length === 1 ? correlated[0] : undefined;
+}
+
+async function companionDecision(companion: CompanionAuthorization | undefined): Promise<AssertionOutcome> {
+  const missing = missingCompanion(companion, "independent approval and decline of two details");
+  const outcomes = await companion?.authorize([
+    { detail: selection(), approve: true },
+    { detail: selection({ streams: [optional] }), approve: false },
+  ]);
+  const accepted = companionDetail(outcomes ?? null, 0);
+  const declined = companionDetail(outcomes ?? null, 1);
+  if (declined && (declined.codeIssued || declined.grantIds.length > 0)) {
+    return observed(
+      "Declined detail of one companion request",
+      false,
+      "",
+      "The declined detail issued a code or grant."
+    );
+  }
+  if (accepted?.decision !== "approved" || declined?.decision !== "declined") {
+    return missing;
+  }
+  return observed(
+    "Separate owner decisions in one companion request",
+    accepted.grantIds.length === 1 && !!text(accepted.grantIds[0]),
+    "The approved detail yielded one grant and the declined detail yielded no grant or code.",
+    "The approved detail did not yield exactly one grant."
+  );
+}
+
+async function companionLifecycles(companion: CompanionAuthorization | undefined): Promise<AssertionOutcome> {
+  const missing = missingCompanion(companion, "two separately approved details and independent lifecycle reads");
+  if (!companion) {
+    return missing;
+  }
+  const outcomes = await companion.authorize([
+    { detail: selection(), approve: true },
+    { detail: selection({ streams: [optional] }), approve: true },
+  ]);
+  const pair = [companionDetail(outcomes, 0), companionDetail(outcomes, 1)];
+  if (!pair.every((row) => row?.decision === "approved")) {
+    return missing;
+  }
+  const [first, second] = pair.map((row) => text(row?.grantIds[0]));
+  const separate = !!first && !!second && first !== second && pair.every((row) => row?.grantIds.length === 1);
+  if (!separate) {
+    return observed(
+      "Two approved details in one companion request",
+      false,
+      "",
+      "The approved details did not produce separate grants with distinct identifiers."
+    );
+  }
+  const before = await Promise.all([companion.read(first), companion.read(second)]);
+  if (before.some((state) => state !== "active") || !(await companion.end(first))) {
+    return missing;
+  }
+  const [ended, remaining] = await Promise.all([companion.read(first), companion.read(second)]);
+  if (ended === "active" || remaining === "ended") {
+    return observed(
+      "Separate lifecycle reads after ending one companion grant",
+      false,
+      "",
+      "The selected grant did not end or ending it also ended the other grant."
+    );
+  }
+  return ended === "ended" && remaining === "active"
+    ? observed(
+        "Separate lifecycle reads after ending one companion grant",
+        true,
+        "Ending one of the two grants left the other active.",
+        ""
+      )
+    : missing;
+}
+
 /** Whether `value` is an object whose members are exactly `keys`, no more and no fewer. */
 function exactKeys(value: unknown, keys: readonly string[]): boolean {
   return (
@@ -484,22 +575,56 @@ async function representativeGrant(family: AuthorizationFamily, identity: Author
   const staged = await stage(
     family,
     selection(),
-    { representativeSessions: sessions.authorized, expiresAt: REPRESENTATIVE_EXPIRY },
-    identity
+    {
+      representativeSessions: sessions.authorized,
+      expiresAt: sessions.approvalExpiresAt?.() ?? REPRESENTATIVE_EXPIRY,
+    },
+    identity,
+    family.observeRepresentativeIdentities ? { scope: "openid" } : {}
   );
   const representative = requiredObservation(
     staged.review.representative,
     reason.fixture("representative-review-events", "Representative review and approval events")
   );
-  await Promise.all(sessions.authorized.map((session) => representative.approve(session, staged.review.revision)));
+  const approved = await Promise.all(
+    sessions.authorized.map((session) => representative.approve(session, staged.review.revision))
+  );
+  if (!(approved.length && approved.every(Boolean))) {
+    return { issued: false, grant: {}, grantors: undefined, authenticated: undefined };
+  }
   const { code } = await staged.finish();
   const response = code ? await staged.client.redeem(code) : undefined;
-  const body = record(await response?.json());
-  const issued = response?.status === 200 && !!text(body.access_token);
-  return { issued, grant: issued ? grantFrom(body) : {} };
+  const body = record(response?.status === 200 ? await response.json().catch(() => undefined) : undefined);
+  const issued = !!text(body.access_token);
+  const identities = issued && response ? await family.observeRepresentativeIdentities?.(response) : undefined;
+  const grant = issued ? grantFrom(body) : {};
+  const authenticated = text(body.id_token) ? identities?.idToken : undefined;
+  const grantors = identities?.grantors;
+  const correlated =
+    grantors &&
+    sessions.authorized.every((session) => !!text(grantors[session])) &&
+    sameFields(Object.values(grantors), grantorIds(grant));
+  return {
+    issued,
+    grant,
+    grantors: correlated ? grantors : undefined,
+    authenticated: authenticated && correlated ? authenticated : undefined,
+  };
 }
 
 type RepresentativeGrant = Awaited<ReturnType<typeof representativeGrant>>;
+
+/** An unobservable representative exchange cannot erase earlier ordinary subject/instance evidence. */
+async function tryRepresentativeGrant(family: AuthorizationFamily, identity: AuthorizationFamily["client"]) {
+  try {
+    return await representativeGrant(family, identity);
+  } catch (error) {
+    if (error instanceof CaseStop && error.outcome.outcome !== "error") {
+      return { issued: false, grant: {}, grantors: undefined, authenticated: undefined };
+    }
+    throw error;
+  }
+}
 
 /** Core 1429: the second client's subject.id, instance handles and grantor ids differ from the first client's. */
 function distinctAcrossClients(
@@ -528,7 +653,7 @@ function distinctAcrossClients(
   const duplicate =
     subjects[0] === subjects[1] ||
     firstHandles.some((handle) => separateHandles.includes(handle)) ||
-    (comparableGrantors && firstGrantors.some((id) => secondGrantors.includes(id)));
+    firstGrantors.some((id) => !!id && secondGrantors.includes(id));
   if (duplicate) {
     return observed(
       "Grants issued to two clients",
@@ -560,11 +685,56 @@ function representativeStability([first, again]: readonly RepresentativeGrant[])
     return undefined;
   }
   const firstIds = grantorIds(first.grant);
+  const againIds = grantorIds(again.grant);
+  if (!(firstIds.length && againIds.length && [...firstIds, ...againIds].every(Boolean))) {
+    return undefined;
+  }
+  const sameSet = sameFields(firstIds, againIds);
+  if (sameSet && !(first.grantors && again.grantors)) {
+    return undefined;
+  }
   return observed(
     "Two representative grants for one client",
-    firstIds.length > 0 && firstIds.every(Boolean) && sameFields(firstIds, grantorIds(again.grant)),
+    sameSet && isDeepStrictEqual(first.grantors, again.grantors),
     "The same representative grantor identifiers appeared in both grants for this client.",
-    "A representative grantor identifier changed or was missing in the repeated grant."
+    "A representative grantor identifier changed in the repeated grant."
+  );
+}
+
+/** Core 1431 and 2545: compare the same authenticated person's observed ID Token subject across client sectors. */
+function pairwiseIdToken(
+  distinct: AssertionOutcome,
+  [first, , other]: readonly RepresentativeGrant[]
+): AssertionOutcome {
+  if (distinct.outcome === "fail") {
+    return distinct;
+  }
+  const left = first?.authenticated;
+  const right = other?.authenticated;
+  if (left && right && left.authenticatedSession === right.authenticatedSession && left.subject === right.subject) {
+    return observed("Two client ID Token subject claims", false, "", "Two clients received the same ID Token subject.");
+  }
+  if (
+    distinct.outcome !== "pass" ||
+    !left ||
+    !right ||
+    left.authenticatedSession !== right.authenticatedSession ||
+    first?.grantors?.[left.authenticatedSession] !== left.subject ||
+    other?.grantors?.[right.authenticatedSession] !== right.subject
+  ) {
+    return {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "correlated-sign-in-and-grant-identifiers",
+        "Representative grants and correlated ID Token subjects for the same authenticated person in both clients."
+      ),
+    };
+  }
+  return observed(
+    "Two client grant and ID Token exchanges",
+    true,
+    "The sampled subject, grantor, instance and authenticated ID Token subject identifiers differed across clients.",
+    ""
   );
 }
 
@@ -1804,66 +1974,56 @@ export const AUTHORIZATION_GRANT_CASES = [
     };
   }),
 
-  {
-    ...perRecordCase(["AS-24a", "AS-24b", "AS-24c", "7-1376-4"], "independent-grant-identities", async (family) => {
-      const first = await issue(family, selection());
-      const second = await issue(family, selection());
-      const firstId = text(first.grant.grant_id);
-      const secondId = text(second.grant.grant_id);
-      const grantKey = (grant: Detail) =>
-        [record(grant.subject).id, record(grant.source).id, grant.purpose_code].map(text);
-      const matchingTerms =
-        grantKey(first.grant).every((member) => member !== undefined) &&
-        isDeepStrictEqual(grantKey(first.grant), grantKey(second.grant));
-      const evidence = await exchangeEvidence(first.response, second.response);
-      // A decline that still issues a code violates AS-24a whatever else is unobserved: an observed offence is a Fail.
-      const declined = await stage(family, selection());
-      const closed = await declined.review.finish("decline", declined.review.revision);
-      const declinedCallback = callback(closed, family.client);
-      const declineIssued = !!declinedCallback?.get("code");
-      const identity = observed(
-        "Grants issued by two independent approvals",
-        firstId !== undefined && secondId !== undefined && firstId !== secondId,
-        "Each grant carries a non-empty grant_id, and the two approvals issued different identifiers.",
-        "A grant has no grant_id, or two independent approvals issued the same one."
-      );
-      return {
-        byRecord: {
-          "AS-24a": declineIssued
-            ? observed("One declined approval", false, "", "A declined approval still issued an authorization code.")
-            : {
-                outcome: "error" as const,
-                reason: reason.suiteError(
-                  "One companion authorization with independently observed approvals and declines of separate details."
-                ),
-              },
-          "AS-24c": matchingTerms
+  perRecordCase(["AS-24a", "AS-24b", "AS-24c", "7-1376-4"], "independent-grant-identities", async (family) => {
+    const first = await issue(family, selection());
+    const second = await issue(family, selection());
+    const firstId = text(first.grant.grant_id);
+    const secondId = text(second.grant.grant_id);
+    const grantKey = (grant: Detail) =>
+      [record(grant.subject).id, record(grant.source).id, grant.purpose_code].map(text);
+    const matchingTerms =
+      grantKey(first.grant).every((member) => member !== undefined) &&
+      isDeepStrictEqual(grantKey(first.grant), grantKey(second.grant));
+    const evidence = await exchangeEvidence(first.response, second.response);
+    // A decline that still issues a code violates AS-24a whatever else is unobserved: an observed offence is a Fail.
+    const declined = await stage(family, selection());
+    const closed = await declined.review.finish("decline", declined.review.revision);
+    const declinedCallback = callback(closed, family.client);
+    const declineIssued = !!declinedCallback?.get("code");
+    const identity = observed(
+      "Grants issued by two independent approvals",
+      firstId !== undefined && secondId !== undefined && firstId !== secondId,
+      "Each grant carries a non-empty grant_id, and the two approvals issued different identifiers.",
+      "A grant has no grant_id, or two independent approvals issued the same one."
+    );
+    return {
+      byRecord: {
+        "AS-24a": declineIssued
+          ? observed("One declined approval", false, "", "A declined approval still issued an authorization code.")
+          : await companionDecision(family.companionAuthorization),
+        "AS-24b": await companionLifecycles(family.companionAuthorization),
+        "AS-24c": matchingTerms
+          ? withExchangeEvidence(identity, evidence)
+          : {
+              outcome: "not-run" as const,
+              reason: reason.fixture(
+                "comparable-issued-grants",
+                "Two independently issued grants with the same observed subject, source and purpose."
+              ),
+            },
+        "7-1376-4":
+          first.issued && second.issued
             ? withExchangeEvidence(identity, evidence)
             : {
                 outcome: "not-run" as const,
                 reason: reason.fixture(
                   "comparable-issued-grants",
-                  "Two independently issued grants with the same observed subject, source and purpose."
+                  "Two independently issued grants from the approved requests."
                 ),
               },
-          "7-1376-4":
-            first.issued && second.issued
-              ? withExchangeEvidence(identity, evidence)
-              : {
-                  outcome: "not-run" as const,
-                  reason: reason.fixture(
-                    "comparable-issued-grants",
-                    "Two independently issued grants from the approved requests."
-                  ),
-                },
-        },
-      };
-    }),
-    unjudged: {
-      "AS-24a": "One companion authorization with independently observed approvals and declines of separate details.",
-      "AS-24b": "One companion authorization with separate issued grants and lifecycle for its approved details.",
-    },
-  },
+      },
+    };
+  }),
 
   // Each record is its own predicate over one review. AS-28b needs a relative label no review shows (case-judgements).
   perRecordCase(["AS-28a", "AS-28b", "AS-28c", "AS-28d"], "reviewed-time-meaning-and-bounds", async (family) => {
@@ -2018,9 +2178,9 @@ export const AUTHORIZATION_GRANT_CASES = [
         // stable. Absent when the family holds no representative sessions, so those records are not observed.
         const representatives: RepresentativeGrant[] = family.representativeSessions
           ? [
-              await representativeGrant(family, family.client),
-              await representativeGrant(family, family.client),
-              await representativeGrant(family, other),
+              await tryRepresentativeGrant(family, family.client),
+              await tryRepresentativeGrant(family, family.client),
+              await tryRepresentativeGrant(family, other),
             ]
           : [];
         const representedRecords = representativeOutcomes(first.grant, representatives);
@@ -2060,16 +2220,7 @@ export const AUTHORIZATION_GRANT_CASES = [
               "A client's instance handles are the same in its two grants and differ for a second client.",
               "An instance handle is not pairwise for the grant's client."
             ),
-            "AS-29a":
-              distinct.outcome === "fail"
-                ? distinct
-                : {
-                    outcome: "not-run" as const,
-                    reason: reason.fixture(
-                      "correlated-sign-in-and-grant-identifiers",
-                      "A representative exchange with correlated ID Token subject evidence, in addition to the observed pairwise grant identifiers."
-                    ),
-                  },
+            "AS-29a": pairwiseIdToken(distinct, representatives),
             "AS-29b": observed(
               "Two client-facing grant series",
               stableForOneClient,

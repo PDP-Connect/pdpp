@@ -30,7 +30,13 @@ export const PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
 export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "RS-11/http-contract-confirmation-on-read",
   "RS-11/unsupported-version-rejected",
+  "RS-7/tombstone-envelope-survives-sparse-fields",
+  "RS-20/append_only-delta-compares-horizons-in-key-order",
+  "RS-20/mutable_state-delta-compares-horizons-in-key-order",
   "RS-20/time-window-tombstones-only-for-visible-records",
+  "RS-22/separated-date-time-window-uses-introspected-constraint",
+  "RS-22/separated-date-window-uses-introspected-constraint",
+  "RS-28/served-evidence-stays-inside-record-envelope",
 ]);
 
 /** Legacy cases that make an isolated observation for a Core record. The aggregate verdict never substitutes for it. */
@@ -167,12 +173,10 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "the exchange shows one client keeps its subject and instance identifiers across two grants; it cannot show the AS never reassigns an identifier to another subject, because the family holds one subject. A changed identifier still fails this record",
     "7-1398-5":
       "the exchange shows one client's instance handles stay the same and differ for a second client; it reads one stream of one source, so it cannot show each handle is unique across sources, names the same instance in every stream, or is scoped to issuer, subject and client. A shared handle still fails this record",
-    "AS-29a":
-      "the exchange observes subject.id and instance handles differ between clients, but AS-29a also states that grantors[].id and the ID Token sub differ; the exchange has no representative grant and returns no ID Token, so a Pass would claim what was not observed. A shared identifier still fails this record",
     "AS-29b":
       "the exchange sees two grants of one client keep the same subject.id and instance handles, but not whether a client can reverse the identifier; no probe derives the internal identifier from the client's value. A shared or changed identifier still fails this record",
     "AS-29c":
-      "needs a controlled representative login and the signed ID Token issued to it, to compare its sub with the authenticated grantor and not the represented subject; the family returns no ID Token and its representative sessions only approve a review",
+      "needs a controlled representative login and the signed ID Token issued to it, to compare its sub with the authenticated grantor and not the represented subject; the pairwise sample does not independently validate which person authenticated on the target",
     "AS-29d":
       "needs an owner choice to disclose a global subject identifier to one client, compared with the default pairwise identifier, and the retained consent evidence for that choice; the grant alone cannot show that the owner chose it or what was retained (setIdentifierElection covers the 7.4 identifier records, not this binding evidence)",
   },
@@ -308,10 +312,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "8.L2222a":
       "the probe names the view 'basic', which the target may not publish; a 400 for an unknown view does not show that a valid view is refused on a client read, and the names the target publishes need an owner read this case does not make. An accepted view still fails this record",
   },
-  "RS-5b/client-request-predicates-rejected": {
-    "8.L2234a":
-      "the probe shows exact and range client filters on declared fields are refused with 400 invalid_request; the refusal before the resource server consults current declaration or serving metadata is not visible on the wire",
-  },
   "RS-9a/filter-rejected-before-declaration": {
     "RS-9a-lookup-order":
       "the probe shows a client filter on an undeclared field is refused with 400 invalid_request; a refusal made after a declaration check returns the same reply, so the order is not visible on the wire",
@@ -323,9 +323,7 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "the probe shows the client metadata carries no query, view or relationship capability; the clause that no source-declaration change made after grant issuance reaches the metadata needs a declaration change between issuance and the read, and the family has no control for one",
   },
   "RS-13/owner-reads-records-without-a-grant": ALL,
-  "RS-14/owner-stream-metadata-is-whole": ALL,
   "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,
-  "AS-8/token-family-immediate-introspection-revocation": ALL,
   // AS-20/token-family-no-single-use-refresh-token is per-record (listed in PER_RECORD_CASES): its case decides each
   // record separately and lists here only the records no exchange in the stand-in can show.
   "AS-35/token-family-continuous-token-finite-expiration": {
@@ -409,6 +407,8 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   // The PDPP-Version exchanges: absent, exact, alias and malformed values are separate observations.
   "RS-11a/version-selection-and-rejection",
   "RS-15a/client-stream-metadata-is-a-grant-projection",
+  "RS-14/owner-stream-metadata-is-whole",
+  "RS-5b/client-request-predicates-rejected",
   // One blob exchange decides the instance selector (8.15-1, 8.15-2) as separate observations.
   "RS-23e/blob-fetch-requires-instance-id",
   // One challenge exchange decides the RFC 9728 pointer, scheme and rejected-token clauses as separate observations.
@@ -423,6 +423,7 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   // One positive introspection exchange decides the client-facing members (8.L1995a and siblings) and S10-token-security-3 as separate observations.
   "8.L1995a/token-family-introspection-response-members",
   // One single-use exchange decides the first token's window (AS-10) and its positive introspection's exp (8.L2000a) as separate observations.
+  "AS-8/token-family-immediate-introspection-revocation",
   "AS-10/token-family-first-single-use-window",
   // One expiry exchange decides the continuous token's finite expiration and the agreement of expires_in with exp as separate observations.
   "AS-35/token-family-continuous-token-finite-expiration",

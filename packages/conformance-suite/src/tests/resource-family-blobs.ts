@@ -413,6 +413,10 @@ async function ownerExportList(
   for (let index = 0; index < 25; index += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: the next owner page needs the preceding cursor.
     const page = await seen.get(family, path, { token, query: { limit: "100", ...(cursor && { cursor }) } });
+    if (page.status >= 500) {
+      seen.unresolved("A protocol decision for the independently arranged owner list");
+      return null;
+    }
     if (!hasOwnerRecordList(page.status, page.json)) {
       seen.expectResponse(
         page,
@@ -452,6 +456,10 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13", "
   const { streams: names } = family.fixture.cast;
   const seen = new Observation("Owner self-export", true);
   const owner = input(family.ownerToken, "Owner token for the store");
+  input(
+    family.introspection?.ownerSelfExport !== false || undefined,
+    "An owner self-export surface the deployment supports"
+  );
   const known = family.fixture.ownerExportRecords?.[names.primary];
   const witnesses = input(
     known?.length ? known : undefined,
@@ -466,6 +474,10 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13", "
       token: owner,
       query: { instance_id: detail.instance_id },
     });
+    if (reply.status >= 500) {
+      seen.unresolved("A protocol decision for the independently arranged owner detail read");
+      return seen.outcome();
+    }
     const row = object(reply.json);
     seen.expectResponse(
       reply,

@@ -42,6 +42,12 @@ export const SOURCE_ARTIFACT_CHECKS: readonly CheckDefinition[] = [
   { id: "5.8-1", slug: "suggested-views-shape" },
 ];
 
+const OPTIONAL_SHAPE: Partial<Record<SourceArtifactFault, string>> = {
+  "5.4-1": "stream display is not an object",
+  "5.R875-2": "a nullable schema has an incompatible non-null type; 5.R875-1 judges the required type",
+  "5.8-1": "an advisory view suggestion does not have the expected shape",
+};
+
 function observeExactRepeat(
   text: ReturnType<typeof captureSourceArtifact>["text"]
 ): { repeated: boolean; origin?: "fixture" } | undefined {
@@ -116,6 +122,16 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
               outcome: "fail",
               detail: `Declaration violates ${id}.`,
               evidence: sourceArtifactEvidence(id, verdict, textFinding),
+            };
+          case "malformed-optional":
+            return {
+              outcome: "not-verified",
+              ...legacyUndecided(
+                reason.input(
+                  INPUT.artifact("source-declaration"),
+                  `The captured declaration shows an observed malformed optional member (${OPTIONAL_SHAPE[id] ?? id}); this MAY is not a failing requirement.`
+                )
+              ),
             };
           case "unreadable":
             return {

@@ -535,7 +535,7 @@ export function legacyAssertionResults(
           },
         ];
       case "not-applicable": {
-        const { condition } = result.applicability ?? {};
+        const { condition, recordEvidenceGap } = result.applicability ?? {};
         const [first, ...rest] = result.applicability?.evidence ?? [];
         const { trigger } = item.requirement;
         const applies =
@@ -551,7 +551,8 @@ export function legacyAssertionResults(
                 caseId: item.caseId,
                 outcome: "error",
                 reason: reason.suiteError(
-                  `Evidence for the planned Core condition of ${item.requirement.id}; ${legacy.caseId} reported not applicable without it`
+                  (condition && first && recordEvidenceGap) ||
+                    `Evidence for the planned Core condition of ${item.requirement.id}; ${legacy.caseId} reported not applicable without it`
                 ),
               },
             ];

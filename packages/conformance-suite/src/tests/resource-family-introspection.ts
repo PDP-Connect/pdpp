@@ -7,19 +7,24 @@
 // shape-only, together with what the RS then answered the client. A target that cannot hand back the
 // capture leaves every record here Not verified.
 
+import { stop } from "../harness/case-stop.ts";
 import type {
   IntrospectionAnswerChange,
   ResourceIntrospectionCall,
   ResourceIntrospectionFacet,
+  ResourceProtectedRequest,
   ResourcesFamily,
 } from "../harness/families/resources.ts";
 import { unavailableMember } from "../harness/family.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { isCursorExpired, isNonDecision } from "../harness/http.ts";
 import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import {
+  clientInstanceQuery,
   dataOf,
   decodedListReply,
   decodedRecordReply,
@@ -28,12 +33,14 @@ import {
   input,
   joinOutcomes,
   matchesResourceError,
+  matchesResourceErrorTable,
   Observation,
   object,
   observeLeg,
 } from "./resource-family-kit.ts";
 import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
 
+const TRAILING_SLASH = /\/$/u;
 const FORM = "application/x-www-form-urlencoded";
 const CACHE_SECONDS = 60;
 const CAPTURE = "The resource server's RS-to-AS introspection capture, with a cooperating authorization server";
@@ -73,6 +80,7 @@ export function describeIntrospectionCall(call: ResourceIntrospectionCall): stri
 
 interface Read {
   readonly calls: readonly ResourceIntrospectionCall[];
+  readonly protectedRequest?: ResourceProtectedRequest;
   readonly response: PdppResponse;
 }
 
@@ -81,16 +89,17 @@ async function readIntrospected(
   family: ResourcesFamily,
   seen: Observation,
   token: string,
-  stream: string
+  stream: string,
+  detail?: { readonly id: string; readonly query: Readonly<Record<string, string>> }
 ): Promise<Read> {
   const facet = facetOf(family);
   const before = facet.calls().length;
   const handled = facet.requests().length;
-  const response = await seen.get(family, `/streams/${encodeURIComponent(stream)}/records`, {
-    token,
-    query: { limit: "1" },
-  });
-  const inbound = facet.requests().slice(handled).at(-1)?.inbound;
+  const records = `/streams/${encodeURIComponent(stream)}/records`;
+  const path = detail ? `${records}/${encodeURIComponent(detail.id)}` : records;
+  const response = await seen.get(family, path, { token, query: detail ? detail.query : { limit: "1" } });
+  const trace = facet.requests().slice(handled);
+  const inbound = trace.at(-1)?.inbound;
   const calls =
     inbound === undefined
       ? []
@@ -98,7 +107,11 @@ async function readIntrospected(
           .calls()
           .slice(before)
           .filter((call) => call.inbound === inbound);
-  return { calls, response };
+  const [request] = trace;
+  const expectedPath = new URL(family.queryBase).pathname.replace(TRAILING_SLASH, "") + path;
+  const protectedRequest =
+    trace.length === 1 && request?.path === expectedPath && request.status === response.status ? request : undefined;
+  return { calls, response, ...(protectedRequest && { protectedRequest }) };
 }
 
 /** A fresh client grant over the primary stream's first instance, with the fields the stream requires. */
@@ -125,6 +138,89 @@ function onlyCall(seen: Observation, { calls }: Read, what: string): ResourceInt
 // ---------------------------------------------------------------------------------------------------
 // The call itself: one authenticated RFC 7662 request per protected request.
 
+function decidedRead(response: PdppResponse): boolean {
+  return !isNonDecision(response.status) && response.status < 500 && !isCursorExpired(response);
+}
+
+function observeLookup(seen: Observation, read: Read, label: string, decoded: boolean): boolean {
+  for (const each of read.calls) {
+    seen.cite(describeIntrospectionCall(each));
+  }
+  if (!decidedRead(read.response)) {
+    seen.unresolved(`A decided ${label} from which to judge the introspection boundary.`);
+    return false;
+  }
+  if (read.calls.length > 1) {
+    seen.expect(false, "", `The RS made ${read.calls.length} introspection calls while handling one ${label}.`, [
+      read.response,
+    ]);
+    return false;
+  }
+  if (!(decoded && read.calls[0]?.status === 200)) {
+    return false;
+  }
+  seen.expect(true, `The RS made one introspection call while handling the ${label}.`, "", [read.response]);
+  return true;
+}
+
+async function proveSingleLookup(family: ResourcesFamily, seen: Observation, list: Read): Promise<AssertionOutcome> {
+  const [first] = dataOf(list.response);
+  const listObserved = observeLookup(seen, list, "client list", decodedListReply(list.response));
+  if (!listObserved) {
+    // Only this record is open; the same read still decides how the RS authenticated and formed its request.
+    return seen.failed
+      ? seen.outcome()
+      : {
+          outcome: "inconclusive",
+          reason: reason.rerun("A decoded client list with its correlated successful introspection response"),
+        };
+  }
+  const recordDetail = new Observation("RS-to-AS introspection calls for a client record detail");
+  let detailObserved = false;
+  const { instances, streams } = family.fixture.cast;
+  if (typeof first?.id === "string") {
+    await observeLeg(recordDetail, async () => {
+      const declared = family.fixture.streams.find(({ name }) => name === streams.primary);
+      const grant = await grantOf(family, [
+        {
+          name: streams.primary,
+          fields: [...new Set([...(declared?.requiredFields ?? []), "id", "title"])],
+          instanceIds: [instances.first],
+        },
+      ]);
+      const id = first.id as string;
+      const detail = await readIntrospected(family, recordDetail, grant.token, streams.primary, {
+        id,
+        query: clientInstanceQuery(family, grant, instances.first),
+      });
+      detailObserved = observeLookup(
+        recordDetail,
+        detail,
+        "client record detail",
+        decodedRecordReply(detail.response, id)
+      );
+      if (recordDetail.failed || detailObserved) {
+        for (const call of detail.calls) {
+          seen.cite(describeIntrospectionCall(call));
+        }
+        seen.adopt(recordDetail, detail.response);
+        seen.expect(
+          !recordDetail.failed,
+          "The RS made one corresponding AS lookup for the client record detail.",
+          "The RS made more than one AS lookup for the same client record detail.",
+          [detail.response]
+        );
+      }
+    });
+  }
+  return seen.sampledOutcome(
+    "8.L2006c/rs-resolves-each-request-with-one-authenticated-introspection",
+    detailObserved
+      ? "One successful AS introspection response per observed client list and record detail, each using a fresh grant; other routes were not sampled."
+      : "One successful AS introspection response for one observed client list with a fresh grant; no qualifying record detail or other route was observed."
+  );
+}
+
 const oneAuthenticatedCall = defineCase(
   "rs-resolves-each-request-with-one-authenticated-introspection",
   ["8.L2006c", "8.3-1", "8.L1957a"],
@@ -150,16 +246,9 @@ const oneAuthenticatedCall = defineCase(
     const authenticated = new Observation("RS authentication at the introspection endpoint");
     const form = new Observation("RS-to-AS introspection request form");
     const served = await readIntrospected(family, lookups, token, family.fixture.cast.streams.primary);
+    const onlyLookup = await proveSingleLookup(family, lookups, served);
     const outcomes = {
-      "8.L2006c": await observeLeg(lookups, () => {
-        onlyCall(lookups, served, "a client read with a token the RS had not seen");
-        lookups.expect(
-          served.calls.length === 1,
-          "The RS made one introspection call while handling the read.",
-          `The RS made ${served.calls.length} introspection calls while handling one read.`
-        );
-        return Promise.resolve();
-      }),
+      "8.L2006c": onlyLookup,
       "8.3-1": await observeLeg(authenticated, () => {
         for (const call of served.calls) {
           authenticated.cite(describeIntrospectionCall(call));
@@ -243,7 +332,7 @@ async function agesOut(
   family: ResourcesFamily,
   seen: Observation,
   change: IntrospectionAnswerChange,
-  wait: (first: ResourceIntrospectionCall | undefined) => number | undefined,
+  wait: (first: { readonly expiresIn?: number }) => number | undefined,
   rule: string
 ): Promise<void> {
   const facet = facetOf(family);
@@ -259,12 +348,15 @@ async function agesOut(
     seen.cite(describeIntrospectionCall(each));
   }
   const call = first.calls.find((each) => each.active);
-  if (!servedFixtureData(first.response) || (!call && first.calls.length > 0)) {
-    throw new MissingFamilyInput("A first read that served granted fixture data from an active authorization", {
-      owner: "target",
-    });
+  const local = first.calls.length === 0 ? first.protectedRequest?.localAuthorization : undefined;
+  const initial = call ?? local;
+  if (!(servedFixtureData(first.response) && initial?.active)) {
+    throw stop.fixture(
+      "active-introspected-read",
+      "A first read that served granted fixture data with an observed active authorization"
+    );
   }
-  const seconds = wait(call);
+  const seconds = wait(initial);
   if (seconds === undefined) {
     throw new MissingFamilyInput(`An active answer whose exp lets the ${rule} be told apart`, { owner: "target" });
   }
@@ -280,6 +372,19 @@ async function agesOut(
   const later = await readIntrospected(family, seen, token, primary);
   for (const each of later.calls) {
     seen.cite(describeIntrospectionCall(each));
+  }
+  if (local) {
+    const firstAt = first.protectedRequest?.at;
+    const laterAt = later.protectedRequest?.at;
+    if (firstAt === undefined || laterAt === undefined || laterAt - firstAt < seconds || later.calls.length > 0) {
+      seen.unresolved(
+        "Correlated local protected-read observations across the required clock advance, with no external introspection call"
+      );
+      return;
+    }
+    seen.cite(
+      "The fixture recorded local active resolution before revocation and a protected reply after the clock bound."
+    );
   }
   const decision = inactiveReadDecision(later.response);
   if (decision === undefined || later.calls.some((each) => each.active)) {
@@ -314,7 +419,13 @@ const cacheAgesOut = defineCase(
     const expiry = new Observation("Cached introspection after exp");
     // No exp: only the 60-second bound applies.
     const boundedAge = await observeLeg(sixty, () =>
-      agesOut(family, sixty, "exp-absent", () => CACHE_SECONDS + 1, "60-second bound")
+      agesOut(
+        family,
+        sixty,
+        "exp-absent",
+        ({ expiresIn }) => (expiresIn === undefined || expiresIn > CACHE_SECONDS + 1 ? CACHE_SECONDS + 1 : undefined),
+        "60-second bound"
+      )
     );
     // exp a few seconds out: the exp bound applies well inside 60 seconds.
     const boundedExpiry = await observeLeg(expiry, () =>
@@ -323,7 +434,7 @@ const cacheAgesOut = defineCase(
         expiry,
         "exp-soon",
         (first) => {
-          const expiresIn = first?.expiresIn;
+          const { expiresIn } = first;
           return expiresIn !== undefined && expiresIn >= 0 && expiresIn + 1 < CACHE_SECONDS ? expiresIn + 1 : undefined;
         },
         "exp bound"
@@ -377,9 +488,12 @@ function expectRefused(
   seen: Observation,
   response: PdppResponse,
   what: string,
-  exact?: { readonly code: string; readonly status: number }
+  exact?: { readonly code: string; readonly status: number; readonly tableType?: true }
 ): void {
-  const matches = exact ? matchesResourceError(response, exact.code) : response.status >= 400 && response.status < 500;
+  const matches = exact
+    ? response.status === exact.status &&
+      (exact.tableType ? matchesResourceErrorTable(response, exact.code) : matchesResourceError(response, exact.code))
+    : response.status >= 400 && response.status < 500;
   const wanted = exact ? `${exact.status} ${exact.code}` : "a refusal";
   seen.expectResponse(
     response,
@@ -407,7 +521,7 @@ function refused(
 function refusedExactly(
   source: string,
   reads: readonly (readonly [Leg | { readonly missing: string }, string])[],
-  exact: { readonly code: string; readonly status: number }
+  exact: { readonly code: string; readonly status: number; readonly tableType?: true }
 ): AssertionOutcome {
   const seen = new Observation(source);
   const gaps: string[] = [];
@@ -448,7 +562,7 @@ const activityAndKind = defineCase(
     facetOf(family);
     await control(family);
     const underInactive = await changedRead(family, "Read under an inactive answer", "inactive");
-    if (!("missing" in underInactive)) {
+    if (!("missing" in underInactive) && decidedRead(underInactive.response)) {
       const { seen, response } = underInactive;
       seen.expectResponse(
         response,
@@ -458,26 +572,25 @@ const activityAndKind = defineCase(
         "a response to the inactive bearer"
       );
     }
-    const inactive = refused(underInactive, "an answer with active: false", {
-      status: 401,
-      code: "authentication_error",
-    });
+    const inactive =
+      "missing" in underInactive || decidedRead(underInactive.response)
+        ? refused(underInactive, "an answer with active: false", { status: 401, code: "authentication_error" })
+        : ({
+            outcome: "inconclusive",
+            reason: reason.rerun("A decided protected reply for the captured inactive answer."),
+          } as const);
     const noGrant = refused(
       await changedRead(family, "Read under an answer with no grant", "grant-absent"),
       "an active client answer with no authorization_details"
     );
-    const companion = refused(
+    const kindArms = [
       await changedRead(family, "Read under an unrecognized kind", "kind-unknown"),
-      "an answer whose pdpp_token_kind is a companion-profile URI the RS does not know"
-    );
-    const casing = refused(
       await changedRead(family, "Read under a kind that differs only in case", "kind-case"),
-      'an answer whose pdpp_token_kind is "Client"'
-    );
-    const absent = refused(
       await changedRead(family, "Read under an answer with no kind", "kind-absent"),
-      "an answer with no pdpp_token_kind"
-    );
+    ] as const;
+    const companion = refused(kindArms[0], "an unrecognized companion-profile kind");
+    const casing = refused(kindArms[1], 'a kind spelled "Client"');
+    const absent = refused(kindArms[2], "an answer with no pdpp_token_kind");
     return {
       byRecord: {
         "8.1-4": inactive,
@@ -640,7 +753,11 @@ const grantContext = defineCase(
           GRANT_INVALID
         ),
         "8.3-14": malformedGrant,
-        "8.L2426a": malformedGrant,
+        "8.L2426a": refusedExactly(
+          "Error-table classification of the malformed grant",
+          [...arrayProblems, [notGranted, NOT_GRANTED]],
+          { ...GRANT_INVALID, tableType: true }
+        ),
         "8.3-12": malformedRefused,
         "8.3-13": outsideRefused,
         "8.3-15": absentRefused,

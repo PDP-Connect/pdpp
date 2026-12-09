@@ -4,7 +4,8 @@
 import { createHash } from "node:crypto";
 import type { SignedBlobDeadline, SignedBlobExpiryFixture } from "../harness/adapter.ts";
 import { isNonDecision, requestBytes, requestCoreBytes } from "../harness/http.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
+import { judgeSignedLinkExpiry } from "../harness/resource-review-receipts.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
@@ -166,7 +167,25 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
   observation: { kind: "adapter-observed" },
   assertion: `An independently reachable fixture signed URL expires by the binding ${kind} deadline.`,
   appliesWhen: (adapter) => adapter.capabilities.blobs === true,
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the receipt branch and the live-link branch return the same verdict shape in order.
   async run({ adapter, path }) {
+    const record = kind === "cache" || kind === "introspection" ? "RS-18c" : "RS-18d";
+    const receipts = adapter.families?.resources?.reviewReceipts?.signedLinkExpiry;
+    if (receipts) {
+      const observation = judgeSignedLinkExpiry(kind, receipts[kind]);
+      const verdict: CaseVerdict =
+        observation.outcome === "not-run"
+          ? notRun(observation.reason)
+          : { outcome: observation.outcome, detail: observation.evidence[0].observation };
+      return {
+        ...verdict,
+        observation: {
+          kind: "adapter-observed",
+          provenanceNote: "Receipt already captured independently; this case did not access a link.",
+        },
+        byRecord: { [record]: verdict },
+      };
+    }
     const fixture = await adapter.signedBlobExpiryFixture?.(kind);
     if (!fixture) {
       return notRun(
@@ -211,7 +230,6 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
       );
     }
     const verdict = await checkStorageLifetime(fixture, signed, deadline, evidence);
-    const record = kind === "cache" || kind === "introspection" ? "RS-18c" : "RS-18d";
     return { ...verdict, byRecord: { [record]: verdict } };
   },
 }));

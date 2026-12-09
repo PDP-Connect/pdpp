@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { TargetAdapter } from "../harness/adapter.ts";
-import { unavailableHook } from "../harness/adapter.ts";
+import { redactCredentials, unavailableHook } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
 import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
@@ -13,8 +13,8 @@ import type {
   LifecycleGrantFixture,
 } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { inconclusive, notRun, suiteError } from "../harness/runner.ts";
-import type { Evidence } from "../report/result.ts";
+import { inconclusive, notApplicable, notRun, suiteError } from "../harness/runner.ts";
+import type { CaseObservation, Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, T0 } from "./held-data.ts";
 
@@ -58,9 +58,21 @@ export function capabilityAbsent(
   name: keyof NonNullable<LifecycleDeployment["capabilities"]>
 ): CaseVerdict | undefined {
   const claim = deployment.capabilities?.[name];
-  return claim?.supported === false && claim.source.trim()
-    ? notRun(reason.input(INPUT.capability(name), `The adapter declares ${name} absent (${claim.source}).`))
-    : undefined;
+  if (!(claim?.supported === false && typeof claim.source === "string" && claim.source.trim())) {
+    return;
+  }
+  const source = redactCredentials(claim.source.trim());
+  if (name !== "device-code" && name !== "token-redelivery") {
+    return notRun(reason.input(INPUT.capability(name), `The adapter declares ${name} absent (${source}).`));
+  }
+  const label = name === "device-code" ? "device-code issuance" : "token re-delivery";
+  // Core 2560 applies to every deployed path, not to an optional endpoint the deployment does not offer.
+  return notApplicable(`Core line 2560: this deployment declares no ${label} path.`, {
+    condition: { coreLine: 2560, condition: `${label} is a deployed issuance or assessment path` },
+    evidence: [{ source, observation: `The lifecycle deployment declaration identifies ${label} as absent.` }],
+    recordEvidenceGap:
+      "A deciding observation of the remaining applicable issuance paths; the declared absence applies only to this optional probe.",
+  });
 }
 
 const HTTP_ENDPOINT = /^https?:\/\//iu;
@@ -165,6 +177,44 @@ export async function recorded<T>(
 const noDeploymentReason = (adapter: TargetAdapter): string =>
   unavailableHook(adapter, "lifecycleDeployment", "No declared isolated lifecycle deployment and failure domains.");
 
+const CONFIG_DIGEST = /^(?:sha256:)?[a-f0-9]{64}$/iu;
+
+export function lifecycleProvenance(value: unknown) {
+  if (typeof value === "string" && CONFIG_DIGEST.test(value)) {
+    return {
+      configurationDigest: value,
+      provenanceNote: "This Pass describes the sampled observations for the supplied build or configuration digest.",
+    };
+  }
+  return {
+    provenanceNote: "This Pass describes the supplied fixture or records, not the deployed product.",
+  };
+}
+
+function scopedLifecycleVerdict(
+  verdict: CaseVerdict,
+  observation: CaseObservation,
+  digest: string | undefined,
+  incomplete: boolean
+): CaseVerdict {
+  if (verdict.outcome !== "pass") {
+    return { ...verdict, observation };
+  }
+  if (incomplete) {
+    return {
+      ...notRun(
+        reason.control(
+          "lifecycleDeployment.observationFor",
+          "The adapter did not observe every required operation, storage or failure-domain probe."
+        )
+      ),
+      observation,
+    };
+  }
+  const provenance = verdict.observation?.provenanceNote ? verdict.observation : lifecycleProvenance(digest);
+  return { ...verdict, observation: { ...observation, ...provenance } };
+}
+
 export function deploymentCase(
   requirementId: string,
   suffix: string,
@@ -188,6 +238,7 @@ export function deploymentCase(
         storageSurfaces,
         failureDomains,
         unverified: gaps,
+        configurationDigest,
       } = deployment.observationFor?.(caseId) ?? deployment;
       const observation = {
         kind,
@@ -227,20 +278,14 @@ export function deploymentCase(
           observation,
         };
       }
-      const missing =
+      return scopedLifecycleVerdict(
+        verdict,
+        observation,
+        configurationDigest ?? deployment.configurationDigest,
         !(operationSurfaces.length && failureDomains.length) ||
-        gaps?.length ||
-        (kind === "adapter-observed" && !storageSurfaces.length);
-      const verified =
-        verdict.outcome === "pass" && missing
-          ? notRun(
-              reason.control(
-                "lifecycleDeployment.observationFor",
-                "The adapter did not observe every required operation, storage or failure-domain probe."
-              )
-            )
-          : verdict;
-      return { ...verified, observation };
+          !!gaps?.length ||
+          (kind === "adapter-observed" && !storageSurfaces.length)
+      );
     },
   };
 }

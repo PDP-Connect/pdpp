@@ -135,6 +135,35 @@ export type AuthorizationPrivacyStatusRead = {
   readonly receipt: Response | undefined;
 } & ({ readonly phase: "before-review" } | { readonly phase: "after-review"; readonly decision: Response });
 
+/** Observed terminal result for one requested detail within the same companion authorization. */
+export interface CompanionDetailOutcome {
+  readonly codeIssued: boolean;
+  readonly decision: "approved" | "declined";
+  readonly detailIndex: number;
+  readonly grantIds: readonly string[];
+}
+
+export interface CompanionAuthorization {
+  /** Resolve and review both entries together, then correlate each terminal result to its requested position. */
+  authorize: (
+    details: readonly { readonly detail: Readonly<Record<string, unknown>>; readonly approve: boolean }[]
+  ) => Promise<readonly CompanionDetailOutcome[] | null>;
+  /** End only the selected grant with its lifecycle control; null/false is not evidence that it ended. */
+  end: (grantId: string) => Promise<boolean | null>;
+  /** Observe the grant's lifecycle separately. Unavailable, temporary or indeterminate reads return null. */
+  read: (grantId: string) => Promise<"active" | "ended" | null>;
+}
+
+/**
+ * Evidence associated with the exact issued response. Opaque, isolated fixture sessions label the known people;
+ * callers must not record session labels, identifiers or token contents in the report.
+ */
+export interface RepresentativeIdentityEvidence {
+  readonly grantors: Readonly<Record<string, string>>;
+  /** Only after verification of the ID Token of this successful exchange and its authenticated person. */
+  readonly idToken?: { readonly authenticatedSession: string; readonly subject: string };
+}
+
 export interface AuthorizationFamily extends ConformanceFamily<"authorization", AuthorizationControls> {
   /** Entry point for binding-neutral selection probes. Explicit endpoint probes use the advertised routes. */
   readonly authorizationEntry?: "direct";
@@ -144,6 +173,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly id: string;
     readonly redirectUri: string;
   };
+  /** Opt-in companion binding; single-detail or publicly refused requests are not a substitute. */
+  readonly companionAuthorization?: CompanionAuthorization;
   /**
    * Whose state the acceptance of the fixture source's declaration is (Core 1214). With `owner`, a request that only the
    * declaration makes invalid must be deferred to the owner's review and refused there as `access_denied`. With `public`
@@ -193,6 +224,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     channel: string,
     read: AuthorizationPrivacyStatusRead
   ) => Promise<AuthorizationPrivacyStatusCapture | readonly unknown[] | null>;
+  /** Read only verified identity facts from this representative exchange. */
+  readonly observeRepresentativeIdentities?: (reply: Response) => Promise<RepresentativeIdentityEvidence | null>;
   /**
    * Follow an authorization entry through the adapter's isolated owner session. Return that transaction's
    * authenticated review, its terminal refusal response, or null if neither could be observed.
@@ -230,7 +263,12 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   readonly processingPermission?: string;
   /** Classify every registration in the disposable issuer, including the private controls. */
   readonly publicRegistrationInventory?: () => Promise<PublicRegistrationInventory | null>;
-  readonly representativeSessions?: { readonly authorized: readonly string[]; readonly unauthorized: string };
+  readonly representativeSessions?: {
+    readonly authorized: readonly string[];
+    readonly unauthorized: string;
+    /** An expiry permitted by this deployment's fixture clock and representative policy. */
+    readonly approvalExpiresAt?: () => string;
+  };
   /** Ordinary OAuth exchanges. The adapter may connect to a deployment or dispatch in process. */
   readonly request: (request: Request) => Promise<Response>;
   /** Start the authenticated owner interaction through the adapter's isolated fixture. */
@@ -283,8 +321,10 @@ export const AUTHORIZATION_FAULTS = [
   "AS-15a",
   "AS-16a",
   "AS-24a",
+  "AS-24b",
   "AS-28a",
   "AS-29a",
+  "7.4-1",
   "AS-30a",
   "6.11-1a",
   "6.11-1b",

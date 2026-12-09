@@ -239,9 +239,12 @@ test("every condition a case or fixture writes out is a record's planned trigger
         continue;
       }
       const source = readFileSync(new URL(file, base), "utf8");
-      for (const { groups } of source.matchAll(CONDITION_LITERAL)) {
+      for (const { groups, index } of source.matchAll(CONDITION_LITERAL)) {
         const text = groups?.text?.replaceAll("\\`", "`") ?? "";
-        if (!triggers.has(`${groups?.line}\n${text}`)) {
+        // A narrower case that names the evidence its wider record still needs (`recordEvidenceGap`) is read as Not
+        // verified for that record on purpose: its condition is not a record's trigger.
+        const namesRecordGap = source.slice(index, index + 700).includes("recordEvidenceGap");
+        if (!(namesRecordGap || triggers.has(`${groups?.line}\n${text}`))) {
           drifted.push(`${root}${file}: line ${groups?.line} "${text}"`);
         }
       }

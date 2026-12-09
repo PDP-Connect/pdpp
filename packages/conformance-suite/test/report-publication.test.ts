@@ -269,13 +269,13 @@ describe("a statement is screened before the report shows it", () => {
       assert.match(output, EXECUTABLE_OBSERVATION_REQUIRED);
       assert.match(output, ATTESTED_NOT_REVIEWED);
     }
-    const client = assessmentView(published).roles.find(({ role }) => role === "client");
-    assert.equal(client?.counts.attested, 1);
+    const slotRole = assessmentView(published).roles.find(({ role }) => role === slot.record.role);
+    assert.equal(slotRole?.counts.attested, 1);
   });
 
   it("does not count a statement that was never screened", () => {
     const unscreened = { ...report, signedStatements: [statement([slot.record.id])] };
-    assert.equal(assessmentView(unscreened).roles.find(({ role }) => role === "client")?.counts.attested, 0);
+    assert.equal(assessmentView(unscreened).roles.find(({ role }) => role === slot.record.role)?.counts.attested, 0);
     assert.match(renderAssessmentText(unscreened), NOT_SCREENED);
   });
 });
