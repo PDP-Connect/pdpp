@@ -277,7 +277,7 @@ function pairedTimeScope({ bounded, unbounded, field }: NonNullable<OperatorHttp
     grantSchemaViolations(narrowedGrant).length ||
     controlGrant.grant_id === narrowedGrant.grant_id
   ) {
-    return;
+    return { problem: "the two captures did not carry two distinct, schema-valid issued grants" };
   }
   const controlTerms = frozenTerms(controlGrant);
   const narrowedTerms = frozenTerms(narrowedGrant);
@@ -293,18 +293,26 @@ function pairedTimeScope({ bounded, unbounded, field }: NonNullable<OperatorHttp
     !Array.isArray(control.fields) ||
     !control.fields.includes(field) ||
     control.resources !== undefined ||
-    control.time_constraint !== undefined ||
+    control.time_constraint !== undefined
+  ) {
+    return { problem: "the unbounded grant was not one stream, one instance, the tested field and no window" };
+  }
+  if (
     !isDeepStrictEqual(
       { ...controlTerms, streams: [{ ...control, time_constraint: narrowed.time_constraint }] },
       narrowedTerms
-    ) ||
+    )
+  ) {
+    return { problem: "the two grants differed in more than the time window" };
+  }
+  if (
     !frozenWindowMatches(bounded.grant, narrowedGrant.grant_id, control.name, "date-time", {
       field,
       from: since,
       to: until,
     })
   ) {
-    return;
+    return { problem: "the bounded grant's frozen time_constraint was not the exact date-time window on the tested field" };
   }
   return {
     stream: control.name,
@@ -367,11 +375,11 @@ function boundedListMembership(
     );
   }
   const scope = pairedTimeScope(recordListTimeWindow);
-  if (!scope) {
+  if ("problem" in scope) {
     return notRun(
       reason.fixture(
         "bounded-record-list-captures",
-        "The issued grants did not establish matching client scope and the exact frozen date-time window."
+        `The issued grants did not establish matching client scope and the exact frozen date-time window: ${scope.problem}.`
       )
     );
   }
