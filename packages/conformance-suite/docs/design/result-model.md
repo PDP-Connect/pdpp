@@ -394,8 +394,8 @@ by cases (`caseRecord`, `result.ts:367`):
 ```
 
 Two behaviour changes follow from Rule 1 ("every selected test ... ends Pass or Warning"). A selected SHOULD or MAY
-record that is not run now blocks exit 0; today only required levels count. A MAY-level Fail now gives exit 1. Error
-keeps exit 2, so product scripts that use exit 3 for an expectation diff (`data-connect/conformance/run.sh:93`) keep
+record that is not run now blocks exit 0; today only required levels count. A Fail observed against a MAY record or a
+plain statement does not give exit 1 (rule 1 of §3.4); it is an Error and keeps exit 2. Error keeps exit 2, so product scripts that use exit 3 for an expectation diff (`data-connect/conformance/run.sh:93`) keep
 working.
 
 ### 3.3 Planned-record kinds
@@ -419,6 +419,55 @@ working.
 | `scoped`, no service case and `uncoveredCause: "suite"`                     | `uncovered`, `why: "no-case"`, with the remainder named in `text`                                                                                                                                                                                                             |
 | Record of a role the subject does not claim (was `outOfScope`)              | `not-applicable`, `role:<role>`                                                                                                                                                                                                                                               |
 | Retired Section 9 item (legacy report only)                                 | `not-applicable`, `role:<role>`, text "retired"                                                                                                                                                                                                                               |
+
+### 3.4 Decided rules for the written report (step A8)
+
+Two rules decide what a failing case contributes to a record by the record's level. `foldFailForLevel`
+(`src/report/verdict.ts`) is the only place that applies them. The legacy report (`report.json`, `requirements.json`,
+`report.md`) and the assessment use the same function, so they cannot disagree.
+
+1. **A Fail on a MAY record or a plain-statement record is a suite error that names the governing MUST.** A permission
+   or a normative statement cannot itself be broken. When a case observes product behaviour against one, the
+   behaviour is real, but this record cannot judge it. The record is `error` with reason `suite-error`. Its text says
+   to file the observation under the governing MUST record, and names that record when it is known. The release gate
+   treats this as work for the suite, never as a failure of the product, and exit code 2 follows. Applied for
+   `must` and `must-not` it gives `fail` + `violation`.
+2. **A SHOULD departure is a Warning and never blocks.** A Fail on a `should` or `should-not` record becomes
+   `warning` with reason `should-departure`. A Warning does not block a claim (`blocksClaim`), so a run with only
+   Warnings still exits 0. The same fold applies in the numbered view, the clause view and a scenario assertion.
+   A case that returns a Warning on a MUST-level duty is not a departure that the duty allows. That is `error`
+   with `suite-error`: the case should have failed or passed.
+
+The words the written report uses beside the verdicts, in one table:
+
+| Where                                  | Value                                                                                                          |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Item, clause and scenario assertion    | `pass`, `warning`, `fail`, `inconclusive`, `not-run`, `error`; `not-applicable`; `uncovered`                      |
+| A clause of a role the target omits    | `not-applicable` with basis `role:<role>` (was `out-of-scope`)                                                  |
+| A clause no case decides               | `uncovered`                                                                                                    |
+| A clause whose case left no result     | `error` + `suite-error` ("The report holds no result for case X")                                              |
+| A review-only clause, review missing   | `not-run` + `input:review:<clauseId>`                                                                          |
+| A statement-scoped partial pass        | `not-run` + `input:statement-list`                                                                             |
+| Any other partial or unsampled pass    | `error` + `suite-error` (the suite owes another case)                                                           |
+| `againstDeployedAccount`               | `not-run` + `input:deployed-account`                                                                           |
+| `RoleCoverage`                         | `{ applicable, notApplicable, role, total, uncovered, verdicts }` with one count for each verdict                |
+| `summary`                              | one list for each of fail, warning, inconclusive, not-run, error and uncovered requirements, plus the MUST gate |
+| Roll-up severity                       | not-applicable < pass < warning < uncovered < inconclusive < not-run < error < fail (`src/report/roll-up.ts`)  |
+
+`allApplicableMustsTestedAndPassed` is true only when every applicable MUST clause is `pass`, `warning` or
+`not-applicable`. `uncovered` blocks it.
+
+Every file carries one result per record. `report.json` and `requirements.json` hold a `records` summary taken from the
+assessment (`summarizeRecord`), so the three files cannot differ on a record's verdict, reasons or applicability. Their
+clause and item views may legitimately differ from a record, because a clause can be wider than one record or carry a
+gap note. `test/result-model-one-cohort.test.ts` runs the production writer and compares the three files record by
+record.
+
+A published case carries its typed `reason` (code and suite text, with credentials redacted). Its private `detail`,
+`evidence` and the old `cause`/`blockedBy` fields are not published. The importer of old reports
+(`src/report/legacy-import.ts`) is the one place that still reads the old words, as input. Its output is typed:
+`pass`, `fail`, `warning` (from `advisory`, reason `should-departure`) and `error` (every other old outcome, with a
+reason that says the old report carried no typed reason).
 
 ---
 
@@ -459,8 +508,8 @@ Notation: `NR` = not-run, `INC` = inconclusive, `ERR` = error, `N/A` = not-appli
 | `requirementOutcome` (`:1425`)                                                                                  | fail / NV / case outcome                                     | worst verdict; retired → N/A role                                                                                                                                                                                  |
 | `assessClause` / `ClauseResult` (`requirements.ts:46, 260`)                                                     | NV, out-of-scope, and "not-run" for an unclaimed role's case | `ClauseResult = Verdict                                                                                                                                                                                            | "not-applicable"                                                        | "uncovered"`. **The old clause value "not-run" (a case of an unclaimed role) becomes "not-applicable"**, because the new verdict `not-run`means something else. A clause with no case and a gapNote →`uncovered` |
 | Section 9 scenarios (`section9-scenarios.ts:201`)                                                               | PASS/FAIL/UNVERIFIED/NOT APPLICABLE                          | `Verdict                                                                                                                                                                                                           | "not-applicable"`; UNVERIFIED → worst undecided verdict of its evidence |
-| `clauseEvidenceOutcome`, `RoleCoverage.notVerified`, `summary.notVerifiedRequirements`, `incompleteMustClauses` | NV counts                                                    | `undecided` = verdict ∈ {inconclusive, not-run, error}; field names `undecided*`                                                                                                                                   |
-| `legacy-import.ts` / `classification.ts`                                                                        | old files → NV                                               | Still reads old vocabulary as input (that is its job). Output: pass/fail as is, advisory → warning + `should-departure`, every other old outcome → ERR `suite-error` "imported from a report with no typed reason" |
+| `clauseEvidenceOutcome`, `RoleCoverage.notVerified`, `summary.notVerifiedRequirements`, `incompleteMustClauses` | NV counts                                                    | One count and one list for each verdict (§3.4). As built in A8; there is no `undecided*` field                                                                                                                                   |
+| `legacy-import.ts` / `classification.ts`                                                                        | old files → NV                                               | Still reads old vocabulary as input (that is its job). Output: pass/fail as is, advisory → warning + `should-departure`, every other old outcome → ERR `suite-error` "imported from a report with no typed reason" (as built in A8; counts are `pass`, `fail`, `warning`, `notApplicable: 0`, `error`) |
 
 ### 4.2 Runner (`src/harness/runner.ts`)
 
@@ -843,8 +892,9 @@ pins no record of `assessment.json`, so record-level regressions go unseen today
 
 1. **A7 adds a `records` section.** Its value is `recordId → "<verdict>|<first reason code>"`, or `"n/a|<basis code>"`,
    or `"uncovered|<why>"`. Pinning the code catches a reason that changes its class.
-2. **`scripts/migrate-expectations.ts <old-expected> <old-assessment.json> <new-run-dir> [--allow <file>]`** (new,
-   deleted after B2) compares every key old→new against a permitted-transition table. It prints a count per
+2. **`scripts/migrate-expectations.ts <old-expected> <old-run-dir> <new-run-dir> [--allow <file>]`** (new,
+   deleted after B2) compares every key old→new against a permitted-transition table. It also reads each old case's
+   cause and blocker from the old run directory, and checks they equal the owner and blocker of the new typed reason. It prints a count per
    transition and fails on any transition outside the table that has no allowlist entry. Only then does it write the
    new expected file.
 
@@ -859,8 +909,10 @@ pins no record of `assessment.json`, so record-level regressions go unseen today
    | PASS / FAIL / NOT APPLICABLE                    | pass / fail / not-applicable                                                                                        |
    | identity.reportVersion "2"                      | "3"                                                                                                                 |
 
-   Not permitted without an allowlist entry: anything → pass, and not-verified → fail. Old assessment records feed the
-   same check for the new `records` section, so a record-level verdict cannot flip silently either.
+   Not permitted without an allowlist entry: anything → pass, and not-verified → fail. The `records` and
+   `governanceByRole` sections may not change at all, and the old and new `assessment.json` must hold equal records, so a
+   record-level verdict cannot flip silently either. The two legacy files must carry one record summary for every
+   assessed record.
 3. **B2 is the only commit that changes outcomes on purpose** (refusal → fail, violation folds). It ships an
    allowlist file. Each entry has the key, from → to, and the state-table row (A2, B2, P4, ...) or "fold:<caseId>"
    that justifies it. Review reads the allowlist, not the diff of the expected file.
@@ -885,7 +937,7 @@ change, because the interim projection derives it from the reason owner.
 | **A6** harness, source, report helpers                      | `src/harness/**` except runner/case-stop (families, `lifecycle-wire-trace.ts`, `passive-findings.ts`, `owner-view-sync-evidence.ts`, `http.ts` CoreContractUnavailable → stop), `src/source/**` (§4.6), `src/report/plan.ts` legacy conversions (§4.1), `src/targets/**` + tests                                                                                                                                                                                                                                                                                                                                                                                                                           | same                                                                                                                                                                             | A1                     |
 | **B1** attribution core                                     | `acceptance-duties.ts`, `adapter-members.ts` (absorbs `ARRANGEMENT_HOOKS`), `answer-attribution.ts`, `pending-errata.ts` + one test per state-table row + the citation test. No callers yet.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | all row tests pass                                                                                                                                                               | A1                     |
 | **A7** contract: record layer                               | Delete `not-verified`, `advisory`, `missingInput`, `cause`, string `blockedBy`, `NotVerifiedCause`, `MissingFamilyInput`, `PreconditionFailed`, `IncompleteExchange`, `describeRefusedStep`, `unverified`, the old `index.ts` exports. `RecordResult`, `AssessmentCounts`, exit code (§3.2), `assessmentVersion: "3"`, `outOfScope` folded into records, blocked-by resolution without fold (§5.2), `assessment-view.ts` / `assessment-text.ts` / `assessment-markdown.ts` / `admissions.ts` / `shareable.ts` rewritten, `schema/assessment-3.schema.json` + test. Expectations: add the `records` section through `migrate-expectations.ts`. The legacy report still goes through `interimLegacyOutcome`. | `tsc` passes with no old variant (completeness proof); `rg '"not-verified"\|missingInput\|NotVerifiedCause\|MissingFamilyInput' src` shows only `legacy-import.ts` input parsing | A2–A6 merged           |
-| **A8** contract: legacy report                              | `Outcome`, `ClauseResult`, scenario verdicts, `RoleCoverage`, `summary.*`, `exitCodeFor`, `markdown.ts`, `requirements.ts` to the new vocabulary; `reportVersion: "3"`; delete `interimLegacyOutcome` and the codemod scripts; rewrite `docs/verdict-model.md` and the README/OPERATORS vocabulary; migrate every pinned section of the expectations                                                                                                                                                                                                                                                                                                                                                       | migrate script passes with no allowlist; grep shows no old vocabulary outside `legacy-import.ts`                                                                                 | A7                     |
+| **A8** contract: legacy report                              | `Outcome`, `ClauseResult`, scenario verdicts, `RoleCoverage`, `summary.*`, `exitCodeFor`, `markdown.ts`, `requirements.ts` to the new vocabulary; `reportVersion: "3"`; delete `interimLegacyOutcome` and the codemod scripts; rewrite `docs/verdict-model.md` and the README/OPERATORS vocabulary; migrate every pinned section of the expectations                                                                                                                                                                                                                                                                                                                                                       | migrate script passes with no allowlist; grep shows no old vocabulary outside `legacy-import.ts`. **Built.** Left for B2: the assessment record of a legacy case that decided nothing still carries the generic `fixture:completed-observation` reason (the case's own typed reason reaches the clause and item views, not the record, so that A8 moves no record verdict or reason code); the tests keep a test-only reading of typed results in the oldest words (`test/legacy-view.ts`); the source runner keeps its own `not-tested` status                                                                                 | A7                     |
 | **B2** refusal wiring                                       | runner: `ProductAnswer` → member registry → `attributeAnswer`. Authorization support: `interactionGap` deleted, `reviewFrom(sent)`, `refusalOutcome`/`judgeRefusals` take the duty. `PlayedEntry.sentParameters` + translation check. Blocked-by producers carry violations; fold enabled (§5.2). Self-test stand-ins (`src/targets/self-test-families.ts`) report `sent`. Expectations via the allowlist (§9.3).                                                                                                                                                                                                                                                                                          | allowlist reviewed; each entry cites a row; self-test passes                                                                                                                     | A8, B1                 |
 | **B3-PS / B3-DC / B3-app** (product repos, one change each) | pin bump; adapter API migration (§8.3); PS `client_display` fix; product tests; regenerate reports; DC baseline via migrate script                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | product tests pass; no `stop.*` inside a non-2xx branch; the PS run shows no `adapter-error` for `client_display`                                                                | B2 on the suite branch |
 | **B4-site / B4-app-page**                                   | page view migration (§8.4) with the refreshed v3 report                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | page tests pass; refresh validates against the schema                                                                                                                            | the matching B3        |

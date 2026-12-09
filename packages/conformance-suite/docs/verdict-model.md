@@ -12,9 +12,31 @@
    evidence.
 3. **Not run, Inconclusive or Error** when transport or evidence did not decide the predicate.
    Name the missing witness; distinguish target evidence from a harness error.
+   **Not run** needs something first (a control, an input, a fixture or a review) and the typed reason names it.
+   **Inconclusive** ran and did not decide; run it again. **Error** means the suite or the adapter broke, or the suite
+   owes another case for the record.
 4. **Not applicable** requires evidence that the named locked Core condition
    does not apply. An adapter flag, missing route or unsupported guess is not
    independent evidence. Report the condition and evidence.
+5. **Warning** is a SHOULD-level departure. It never blocks a claim. A Fail contribution
+   against a SHOULD or SHOULD NOT record becomes a Warning with the reason `should-departure`.
+6. **A Fail against a MAY or a plain statement is an Error.** Those records cannot themselves be broken. The
+   observation is real, so the record reads `error` with reason `suite-error`, and the text names the governing
+   MUST record to file it under. Exit code 2 follows, not 1.
+7. **Uncovered** is not a verdict. It says that no case in this suite release decides the record. It never reads as
+   a pass, and it blocks the run from claiming that every applicable MUST was tested.
+
+## One vocabulary in every file
+
+`report.json`, `requirements.json`, `report.md` and `assessment.json` use the same six verdicts: `pass`, `warning`,
+`fail`, `inconclusive`, `not-run` and `error`. Each verdict other than Pass carries a typed reason. A reason is a code
+that says who acts, such as `control:<operation>`, `input:<name>`, `fixture:<name>`, `blocked-by:<record>`,
+`should-departure`, `adapter-error` or `suite-error`, and a line of suite-authored text. A published case carries its
+reason and no private detail. Roll-ups of cases (a numbered item, a clause, a scenario assertion) take the most severe
+of their cases in one order: Not applicable, Pass, Warning, Uncovered, Inconclusive, Not run, Error, Fail.
+
+Each of the three JSON files states one result for each record, and the results are equal. The design record is
+[the result model](design/result-model.md).
 
 “Testing cannot guarantee conformance to a specification since it detects
 errors rather than their absence.” [ISO/IEC 9646-1 / ITU-T X.290](https://www.itu.int/rec/dologin_pub.asp?lang=e&id=T-REC-X.290-199504-I!!PDF-E&type=items)
@@ -37,5 +59,7 @@ affected duty. Unwrapped `ObservedConformanceFailure` remains a failure
 across prerequisite and applicability checks, while a typed stop
 (`stop.incomplete`) keeps the missing observation and wire evidence.
 
-The runner and report are still being migrated. This contract is not proof that
-every case uses the decoder or every report-layer orphaned outcome is resolved.
+A reader of an old report finds the old words (`not-verified`, `advisory`, `out-of-scope`, `UNVERIFIED`) only in
+`src/report/legacy-import.ts`, which reads them as input and writes the typed vocabulary.
+
+This contract is not proof that every case uses the decoder. Each case's own tests show how it decodes.

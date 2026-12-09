@@ -45,12 +45,12 @@ node --import tsx packages/conformance-suite/src/cli.ts --target ./rs-target.jso
 node --import tsx packages/conformance-suite/src/cli.ts --target ./rs-target.json --json rs-report.json
 ```
 
-A configuration without issuance or revocation arrangements can still run checks that fit an existing grant. Record the skipped arrangements and any missing positive controls. Where a case requires independent record inventory, supply it from the fixture seed and approved grant.
+A configuration without issuance or revocation arrangements can still run checks that fit an existing grant. Record the arrangements you left out and any missing positive controls; the cases that need them report Not run. Where a case requires independent record inventory, supply it from the fixture seed and approved grant.
 
 ## Read and reproduce a result
 
 - `--check-target` validates the declared role, identity fields and adapter shape. JSON configuration resolves credential placeholders and makes no request to the deployment. A module's factory and teardown may start and stop resources. Conformance cases exercise the fixture and record the deployment's behavior.
-- `--case` runs one case. A passing case can exit 2 because it leaves the role incomplete. A skipped case means the required observation was unavailable. A configuration or execution error can exit 1 without a report.
+- `--case` runs one case. A passing case can exit 2 because it leaves the role incomplete. A Not run case needs something first, and its reason says what; an Inconclusive case ran and did not decide, so run it again; an Error means the suite or the adapter broke. A configuration or execution error can exit 1 without a report.
 - After repairing a failure, keep the original report and write the case rerun and full run to separate files. The full run exercises every role declared by that target.
 - To reproduce a saved Core report on the same build, add `--match-report ./original.json` to either command. The runner checks the suite, Core revision, role set, target and reported deployment and fixture pins before cases run. Setup may start the disposable fixture first. The runner states the matched fields on stderr. Reports without deployment and fixture pins can only establish a match on the recorded target identity and run scope. A client-only rerun does not verify the peer endpoint. For a repaired build, use the same case ID with the new target and save a new report.
 - Share the `--json` report with the fixture recipe, deployment and adapter revision, enabled capabilities and exact invocation. Remove credentials and private target paths from the shared recipe. Keep files from `--private-diagnostics` private.

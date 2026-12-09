@@ -95,7 +95,7 @@ For independent stream lookups, supply the source-only, target-only and time-bou
 For grant narrowing, capture both complete owner-visible disposition explanations
 before confirmation. Use `reviewNarrowingDisclosure` to bind an independent
 review of the displayed words to the same grant and option. A capture whose
-meaning has not been reviewed leaves the disclosure Not verified. The bundled
+meaning has not been reviewed leaves the disclosure Not run until that review is supplied. The bundled
 stand-in reviews only its own synthetic examples.
 
 ### Representative approval and erasure records
@@ -135,7 +135,7 @@ deployment's profile inventory, independently of its metadata document. Use
 an empty array for a Core-only resource. For each implemented profile kind,
 provide an authorized synthetic bearer and a protected read-only profile path
 relative to the Core query base. Without this inventory the case can still
-report an observed omission of a Core kind, and the full list remains unverified.
+report an observed omission of a Core kind, and the full list stays undecided.
 
 Set `multiInstanceOwnerNamespaceDisposable` only when the whole namespace reachable by the fixture's owner credential is disposable, including unlisted records. The fan-in case requires this declaration before sending any owner DELETE.
 
@@ -203,7 +203,7 @@ referenced item or the attester's record identifier changed. It credits a pass
 only when the unedited record verifies, the verifier rejects a changed covered
 value, and every edit is rejected at the mapping item. An absent item, failed
 control or edit that does not isolate the mapping link leaves the clause
-`skip`. Record the pins in the adapter fixture manifest.
+Not run. Record the pins in the adapter fixture manifest.
 The resource-family evidence tests use `resources.openEvidenceProfile` to stage
 challenges through the target's evidence producer. Return the pinned synthetic
 fixture or a `TargetEvidenceProfileFixture` for the deployed profile. For a
@@ -218,7 +218,7 @@ profile's clock and trust state stable during comparison reads.
 If the target serves no evidence type, ordinary reads can show the Core
 no-delivery outcome without an evidence producer fixture. The sync case still
 needs an observed tombstone. An implemented profile with missing inputs stays
-Not verified and the report names the input.
+Not run and the report names the input.
 
 Use `unrecognizedSemanticsFixture` for `4.2-4`: a disposable stream whose stored
 semantics value the RS cannot recognize, arranged through the registration path
@@ -233,7 +233,7 @@ one record that differ only in `source.kind` (one known, one unrecognized), and
 `known:<path>`, `unknown-class` or `refused`. The known sibling must take the
 named path. The unrecognized sibling passes when treated as unknown or refused
 and fails when it takes a known path. Core does not require refusal. No policy
-or missing evidence leaves the clause `skip`. The fixture makes no network
+or missing evidence leaves the clause Not run. The fixture makes no network
 request and changes no production state.
 `resourceReferenceFixture.ownerLookup` supplies two owner scopes over the
 same referring row. Its optional `sync.removeDependencyHistory` control
@@ -314,7 +314,7 @@ it departs in exactly one way and the same client and credential kind has an
 accepted valid request, and an ordinary request counts only when the client's
 own capture carries the same claim digest. Synthetic fixture traffic is
 diagnostic and never verifies a deployment (`provenance.origin`). A client-only adapter supplies the same records through `lifecycleWireTrace` on `TargetAdapter` or `ClientUnderTest`, plus the configured endpoint and issuer; the client cases `CL-21/observed-client-...` read only the client's own captures, including `recoveryRequests`, the recovery authorization requests the client sent (detail types and whether read or processing authority was requested). Two more optional captures serve the client's revocation and report duties: `clientRevocations`, the revocation requests the client sent (the `pdpp_disposition` and `reported_at` they carried, beside the owner's choice and its time as the operator recorded them), and, on a credential control, `expiredAt` with the report `instructionId` of a lifecycle write, which let the suite see a report refused for an expired credential and whether it was sent again once a later credential existed. A request's form parameters appear as presence, counts and non-secret values (`LifecycleForm`), never the credential. A condition the
-records never exercised stays unverified and is named in the result.
+records never exercised stays undecided and is named in the result.
 `passiveOperatorEvidence` is also passive. It returns records the operator
 already holds, under the explicit field contracts in
 `src/harness/signed-token-status.ts` and `src/harness/live-upstream-scope.ts`.
@@ -331,7 +331,7 @@ token expiry. `liveUpstreamScope` covers Core 3.0-1 with a synthetic upstream's
 grant record and complete request log, unique seeded markers, and a wide and an
 allowed downstream read. A read with no upstream request in its window is served
 from held data and is never judged. `grantIntegrity` covers the machine half of Core 10.3-1: an archived audit of one synthetic corrupted grant, with digests for the original, the corrupted and an independent wider grant, and each role's own decision per digest (`AS-3/corrupted-grant-...`, `RS-2/corrupted-grant-...`). A role fails only if it accepts or serves the corrupted record beyond the original scope. Clause 10.3-1 stays review-only: integrity at every other boundary is a review finding, and a passing trial earns no clause credit. All are partial: they show one token or
-route, and a missing control leaves the case unverified.
+route, and a missing control leaves the case Not run.
 
 For Core 8.12-25, supply `passiveOperatorEvidence.ownerViewSync` from
 ordinary owner reads of a disposable stream. Archive both resolved field sets
@@ -360,7 +360,7 @@ changed-view control independent of the recovery request and record its final
 resume at or after the next client send. Capture the actual outgoing query,
 including a digest for any cursor sent, even an empty one. Omit trials with
 additional or repeated query parameters. Missing delivery, uncertain order or
-a broken control leaves the client result unverified.
+a broken control leaves the client result undecided.
 [Owner view sync evidence contract](src/harness/owner-view-sync-evidence.ts)
 
 For Core 8.12-28, return two independent owner trials in `withheldRecord` from
@@ -402,7 +402,7 @@ inside the isolated run.
 
 The report's `section9Scenarios` field lists the P, C, D, and O scenarios with
 protocol-visible or adapter-observed assertions. Missing hooks, unselected cases,
-and variants that still need the listed procedure read as `UNVERIFIED`. Report
+and variants that still need the listed procedure read as Not run or Inconclusive and name what they need. Report
 an optional surface as absent using the adapter's capability flag and its
 claim or metadata source. The proof fixtures under `test/fixtures` exercise the
 passing and controlled-defect paths. Deployment adapters supply the corresponding
@@ -440,13 +440,26 @@ The case result identifies the observation. The requirements report records each
 | 1            | A failure was observed or the command could not produce a valid run. Require fresh, valid reports before interpreting a target verdict. |
 | 2            | Evidence or target identity is incomplete. The run observed no blocking failure.                                                        |
 
-**Pass** means every tested example passed. For a duty the suite can exercise on samples, the JSON and Markdown reports list the cases and their recorded observations under **Tested on**. A failed example fails the duty. Missing examples, a distinct unchecked part of the duty, or a required maker statement leave the duty Not verified.
+Every file the suite writes uses the same six verdicts for a case, a record, a clause and a numbered item. Each verdict that is not Pass carries a typed reason: a code that says who acts, and a line of suite text.
+
+| Verdict          | Meaning                                                                                                          | Blocks a claim |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------- | -------------- |
+| `pass`           | Every tested example passed.                                                                                     | No             |
+| `warning`        | A SHOULD-level departure was observed. It never blocks a claim.                                                  | No             |
+| `fail`           | A MUST-level violation was observed.                                                                             | Yes            |
+| `inconclusive`   | The case ran, but the answer did not decide the predicate. Run it again.                                         | Yes            |
+| `not-run`        | The case needs something first: a control, an input, a fixture or a review. The reason names it.                 | Yes            |
+| `error`          | The suite or the adapter broke, or the suite owes another case for this record.                                  | Yes            |
+
+Two more words are not verdicts. `not-applicable` means evidence shows the record does not apply to the target, with a capability or role as its basis. `uncovered` means no case in this suite release decides the record; it is a fact about the suite release, and it never reads as a pass. A failing observation against a MAY or a plain statement is an `error` that names the governing MUST, because those records cannot themselves be broken. See [the verdict model](docs/verdict-model.md).
+
+**Pass** means every tested example passed. For a duty the suite can exercise on samples, the JSON and Markdown reports list the cases and their recorded observations under **Tested on**. A failed example fails the duty. Missing examples, a distinct unchecked part of the duty, or a required maker statement leave the duty undecided: Not run when the maker owes a statement or a review, Error when the suite owes another case.
 
 “Testing cannot guarantee conformance to a specification since it detects errors rather than their absence.” [ISO/IEC 9646-1 / ITU-T X.290](https://www.itu.int/rec/dologin_pub.asp?lang=e&id=T-REC-X.290-199504-I!!PDF-E&type=items)
 
 The numbered item’s `outcome` accounts for the registered cases and the MUST clauses for the claimed role. `caseOutcome` describes its case evidence, and `missingCaseIds` lists registered cases missing from the run.
 
-Missing cases, missing adapter hooks, partial observations and pending judgments remain visible. A requirement stated with MAY that no case observes is listed as optional, not as missing work: it is never a pass, it does not make the run incomplete, and the report counts it apart from the records that need evidence. A hosted client service, which runs the protocol for the apps that use it and keeps no record payload, can declare so on its adapter (`declarations.hostedClientService`, with who holds the data and where the maker says so). Its held-data duties that no case observed are then reported as Other party: never a pass, counted apart, and each one cites the Core lines that put the duty on the holder and the declaration. A Core condition the adapter shows false, with sourced evidence, reports Not applicable, and a duty only the maker can warrant shows the statement text to sign. A declaration fills only what no case observed: an observed Pass, Fail or Not applicable always stands. A deployment claiming an optional capability needs evidence that the preconditions for its cases hold. Read the supplied procedure for each unverified scenario. The [review manifest](REVIEW.md) binds a review outcome to the target, role, locked specification and hashes of the evidence files. An approved human finding is recorded separately from automated proof.
+Missing cases, missing adapter hooks, partial observations and pending judgments remain visible. A requirement stated with MAY that no case observes is listed as Uncovered with the reason that it states a permission, not as missing work: it is never a pass, it does not make the run incomplete, and the report counts it apart from the records that need evidence. A hosted client service, which runs the protocol for the apps that use it and keeps no record payload, can declare so on its adapter (`declarations.hostedClientService`, with who holds the data and where the maker says so). Its held-data duties that no case observed are then reported as Not applicable with the data-holder role as the basis: never a pass, counted apart, and each one cites the Core lines that put the duty on the holder and the declaration. A Core condition the adapter shows false, with sourced evidence, reports Not applicable, and a duty only the maker can warrant shows the statement text to sign. A declaration fills only what no case observed: an observed Pass, Fail or Not applicable always stands. A deployment claiming an optional capability needs evidence that the preconditions for its cases hold. Read the supplied procedure for each unverified scenario. The [review manifest](REVIEW.md) binds a review outcome to the target, role, locked specification and hashes of the evidence files. An approved human finding is recorded separately from automated proof.
 
 The [role coverage table](../../docs/reference/conformance-normative-matrix.md#what-each-role-can-demonstrate) identifies limits of the published plan before you configure an adapter. Each of the AS, RS and client plans still has unconditional MUSTs that need distinct evidence. Those duties can keep the automated admission result incomplete even when every tested example passes. A maintainer can close an executable gap by adding the missing control and case to the versioned suite. The Source runner reports separately under the three Source admission checks.
 
@@ -516,7 +529,7 @@ endpoints to the deployment and publish the complete ending-interface
 inventory, including any programmatic and MCP interfaces. The suite checks
 that the replies agree with the captured HTTP responses. It reports owner
 views and stored history as adapter-observed. An unavailable or mismatched
-capture leaves the dependent records Not verified. The report includes
+capture leaves the dependent records Not run. The report includes
 synthetic roster counts, stages, and dates without publishing raw views.
 
 The durability probe covers an injected instruction write failure, reopen,
