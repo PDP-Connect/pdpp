@@ -167,12 +167,10 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "the exchange shows one client keeps its subject and instance identifiers across two grants; it cannot show the AS never reassigns an identifier to another subject, because the family holds one subject. A changed identifier still fails this record",
     "7-1398-5":
       "the exchange shows one client's instance handles stay the same and differ for a second client; it reads one stream of one source, so it cannot show each handle is unique across sources, names the same instance in every stream, or is scoped to issuer, subject and client. A shared handle still fails this record",
-    "AS-29a":
-      "the exchange observes subject.id and instance handles differ between clients, but AS-29a also states that grantors[].id and the ID Token sub differ; the exchange has no representative grant and returns no ID Token, so a Pass would claim what was not observed. A shared identifier still fails this record",
     "AS-29b":
       "the exchange sees two grants of one client keep the same subject.id and instance handles, but not whether a client can reverse the identifier; no probe derives the internal identifier from the client's value. A shared or changed identifier still fails this record",
     "AS-29c":
-      "needs a controlled representative login and the signed ID Token issued to it, to compare its sub with the authenticated grantor and not the represented subject; the family returns no ID Token and its representative sessions only approve a review",
+      "needs a controlled representative login and the signed ID Token issued to it, to compare its sub with the authenticated grantor and not the represented subject; the pairwise sample does not independently validate which person authenticated on the target",
     "AS-29d":
       "needs an owner choice to disclose a global subject identifier to one client, compared with the default pairwise identifier, and the retained consent evidence for that choice; the grant alone cannot show that the owner chose it or what was retained (setIdentifierElection covers the 7.4 identifier records, not this binding evidence)",
   },

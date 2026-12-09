@@ -3,7 +3,8 @@
 
 // biome-ignore-all lint/suspicious/useAwait: The family contract is async and this stand-in runs in process.
 
-import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import type { KeyObject } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { clientCredentials } from "../client-authentication.ts";
 import { createFixtureGrants } from "../client-grants.ts";
 import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../client-oauth.ts";
@@ -13,7 +14,10 @@ import type {
   AuthorizationFault,
   AuthorizationReviewTerms,
   AuthorizationStandIn,
+  CompanionAuthorization,
+  CompanionDetailOutcome,
   OwnerEligibility,
+  RepresentativeIdentityEvidence,
 } from "../families/authorization.ts";
 import { AUTHORIZATION_MEMORY_LIMIT } from "../families/authorization.ts";
 import type { IdentifierElection, IdentityNames } from "../selection-fixture.ts";
@@ -561,6 +565,17 @@ export function createAuthorizationStandIn(
   const elections = new Map<string, IdentifierElection>();
   const grantedClients = new Set<string>();
   const identifierKey = randomBytes(32);
+  // Synthetic issuer only: created lazily, never installed, shared or used outside the in-process stand-in.
+  let fixtureOidcKey: KeyObject | undefined;
+  const representativeExchanges = new WeakMap<Response, RepresentativeIdentityEvidence>();
+  const encodeClaims = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  function fixtureIdToken(clientId: string, sub: string): string {
+    fixtureOidcKey ??= generateKeyPairSync("ed25519").privateKey;
+    const iat = Math.floor(now / 1000);
+    const claims = { iss: ORIGIN, aud: clientId, sub, iat, exp: iat + 60 };
+    const contents = `${encodeClaims({ alg: "EdDSA", typ: "JWT" })}.${encodeClaims(claims)}`;
+    return `${contents}.${sign(null, Buffer.from(contents), fixtureOidcKey).toString("base64url")}`;
+  }
   const subject = "fixture-internal-owner";
   const pairwise = (kind: string, id: string, clientId: string) =>
     createHmac("sha256", identifierKey)
@@ -609,7 +624,12 @@ export function createAuthorizationStandIn(
   );
   const codes = new Map<
     string,
-    { readonly grant: Omit<FixtureGrant, "issued_at">; readonly challenge: string; readonly expiresAt: number }
+    {
+      readonly grant: Omit<FixtureGrant, "issued_at">;
+      readonly challenge: string;
+      readonly expiresAt: number;
+      readonly representative?: RepresentativeIdentityEvidence;
+    }
   >();
   const pushed = new Map<
     string,
@@ -751,7 +771,16 @@ export function createAuthorizationStandIn(
     const server = existing ?? createFixtureGrants(clock, clientCredentials({ clientId }));
     grants.set(clientId, server);
     const issued = server.issue({ ...pending.grant, issued_at: new Date(now).toISOString() });
-    return issued ? json(200, issued) : json(400, { error: "invalid_grant" });
+    if (!issued) {
+      return json(400, { error: "invalid_grant" });
+    }
+    const { representative } = pending;
+    const oidcSubject = representative?.idToken?.subject;
+    const response = json(200, oidcSubject ? { ...issued, id_token: fixtureIdToken(clientId, oidcSubject) } : issued);
+    if (representative) {
+      representativeExchanges.set(response, representative);
+    }
+    return response;
   }
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Each binding refusal precedes creation of the owner transaction.
@@ -895,7 +924,58 @@ export function createAuthorizationStandIn(
     };
   }
 
+  // A private companion binding for this in-process fixture only. It does not extend the public OAuth API.
+  const companionAuthorization: CompanionAuthorization = {
+    async authorize(choices) {
+      const store = grants.get(client.id);
+      if (!(running && stateReadable && store) || choices.length < 2) {
+        return null;
+      }
+      const resolved = choices.map(({ detail }) =>
+        approveDetail(detail, eligibleDeclaration(currentDeclaration, client.id), {})
+      );
+      if (resolved.some((terms) => terms === undefined)) {
+        return null;
+      }
+      const reusedId = fault === "AS-24b" ? randomUUID() : undefined;
+      return choices.flatMap<CompanionDetailOutcome>(({ approve }, detailIndex) => {
+        const terms = resolved[detailIndex];
+        if (!terms) {
+          return [];
+        }
+        if (!approve) {
+          // The test fault changes only the observed result; it never mints a credential for a decline.
+          return [{ detailIndex, decision: "declined" as const, codeIssued: fault === "AS-24a", grantIds: [] }];
+        }
+        const grantId = reusedId ?? randomUUID();
+        const issued = store.issue({
+          ...terms,
+          version: "0.1.0",
+          grant_id: grantId,
+          issued_at: new Date(now).toISOString(),
+          subject: { id: pairwise("subject", subject, client.id) },
+          client: { client_id: client.id },
+        });
+        return issued ? [{ detailIndex, decision: "approved" as const, codeIssued: true, grantIds: [grantId] }] : [];
+      });
+    },
+    async read(id) {
+      const status = grants
+        .get(client.id)
+        ?.owner.knownGrants()
+        .find(({ grant }) => grant.grant_id === id)?.status;
+      if (status?.read_state === "active") {
+        return "active";
+      }
+      return status?.read_state === "revoked" ? "ended" : null;
+    },
+    async end(id) {
+      return grants.get(client.id)?.owner.end(id, "keep") ?? null;
+    },
+  };
+
   const family: AuthorizationStandIn = {
+    companionAuthorization,
     kind: "authorization",
     limits: [AUTHORIZATION_MEMORY_LIMIT],
     client,
@@ -909,7 +989,13 @@ export function createAuthorizationStandIn(
         () => fault === "AS-13c"
       ),
     declarations,
-    representativeSessions: REPRESENTATIVE_SESSIONS,
+    representativeSessions: {
+      ...REPRESENTATIVE_SESSIONS,
+      approvalExpiresAt: () => new Date(now + 60 * 60 * 1000).toISOString(),
+    },
+    async observeRepresentativeIdentities(reply) {
+      return representativeExchanges.get(reply) ?? null;
+    },
     ...(options.supportsProcessingPermission ? { processingPermission: SUPPORTED_PERMISSION } : {}),
     async introspect(token) {
       if (!(running && stateReadable)) {
@@ -1035,7 +1121,7 @@ export function createAuthorizationStandIn(
       const representatives =
         sessions &&
         prepareRepresentatives(sessions, policyAllowsRepresentatives, (session) =>
-          pairwise("grantor", session, clientId)
+          pairwise("grantor", session, fault === "7.4-1" ? client.id : clientId)
         );
       const authorized = representatives?.authorized ?? true;
       const grantors = representatives?.grantors;
@@ -1275,7 +1361,32 @@ export function createAuthorizationStandIn(
                   }
                 : {}),
             });
-            codes.set(code, { grant, challenge: params.get("code_challenge") ?? "", expiresAt: now + 60_000 });
+            const grantorBySession =
+              grantors && sessions
+                ? Object.fromEntries(
+                    sessions.flatMap((session, index) => {
+                      const id = grantors[index]?.id;
+                      return id ? [[session, id] as const] : [];
+                    })
+                  )
+                : undefined;
+            const authenticatingSession = sessions?.[0];
+            const authenticatedSubject = authenticatingSession && grantorBySession?.[authenticatingSession];
+            codes.set(code, {
+              grant,
+              challenge: params.get("code_challenge") ?? "",
+              expiresAt: now + 60_000,
+              ...(grantorBySession && {
+                representative: {
+                  grantors: grantorBySession,
+                  ...(authenticatingSession &&
+                  authenticatedSubject &&
+                  params.get("scope")?.split(" ").includes("openid")
+                    ? { idToken: { authenticatedSession: authenticatingSession, subject: authenticatedSubject } }
+                    : {}),
+                },
+              }),
+            });
             return redirect(params, { code });
           }
           const measured = privateVariants.find((variant) => variant === reviewedEligibility);
