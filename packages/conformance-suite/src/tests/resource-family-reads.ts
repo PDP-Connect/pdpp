@@ -13,7 +13,6 @@ import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
-import { refusalHeaders } from "./field-refusal.ts";
 import { CLIENT_ORDER_CASE } from "./resource-family-client-order.ts";
 import {
   rows as arrayRows,
@@ -43,7 +42,6 @@ const sameSet = (a: readonly string[], b: readonly string[]) => {
   const [left, right] = [sorted(a), sorted(b)];
   return left.length === right.length && left.every((value, index) => value === right[index]);
 };
-const INVENTED_FIELD = /\bzzzzzz\b/gu;
 const keys = (value: unknown) => Object.keys(object(value));
 const ids = (response: PdppResponse) => dataOf(response).map((row) => String(row.id));
 
@@ -876,20 +874,10 @@ const mixedFields: FamilyCase<"resources"> = {
 
 const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS-32a", "4.7-18"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Two refusals that differ only in the ungranted name", true);
+  const seen = new Observation("Independent refusals of a declared field and an invented field", true);
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
-  const shape = (response: PdppResponse) => {
-    const { request_id: _responseId, error, ...body } = object(response.json);
-    const { request_id: _errorId, message, ...classification } = object(error);
-    return {
-      status: response.status,
-      headers: refusalHeaders(response),
-      body: { ...body, error: classification },
-      message,
-    };
-  };
   const existing = await seen.get(family, `/streams/${names.primary}/records`, {
     token,
     query: { fields: "title,body" },
@@ -898,38 +886,60 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
     token,
     query: { fields: "title,zzzzzz" },
   });
-  const refused = (response: PdppResponse) =>
-    matchesResourceError(response, "field_not_granted") && noReturnedRecords(response);
-  for (const response of [existing, invented]) {
+  const declared = family.fixture.streams.find(({ name }) => name === names.primary)?.fields ?? [];
+  const candidates = new Set(["title", "body", "zzzzzz", ...declared]);
+  // Exact wire identifiers can be tested without imposing particular wording on two different requests.
+  const carriesRecord = (value: unknown): boolean => {
+    if (Array.isArray(value)) {
+      return value.some(carriesRecord);
+    }
+    const row = object(value);
+    return (
+      (row.object === "record" && typeof row.id === "string" && ("data" in row || row.deleted === true)) ||
+      Object.values(row).some(carriesRecord)
+    );
+  };
+  for (const [response, denied] of [[existing, "body"], [invented, "zzzzzz"]] as const) {
     if (response.status >= 500) {
       seen.unresolved("The resource field refusal returned no protocol decision");
       continue;
     }
+    const error = errorOf(response);
+    const message = typeof error.message === "string" ? error.message : "";
+    const identifiers = message.match(/[\p{L}\p{N}_-]+/gu) ?? [];
+    // An unquoted common word such as "body" may be ordinary prose, not an additional field name.
+    const namesAnother = [...candidates].some(
+      (name) =>
+        name !== denied &&
+        (name === "zzzzzz" || name.includes("_")
+          ? identifiers.includes(name)
+          : ['"', "'", "`"].some((quote) => message.includes(`${quote}${name}${quote}`)))
+    );
     seen.expectResponse(
       response,
-      refused(response),
-      "The request was refused as field_not_granted with no records.",
-      `An ungranted field request returned HTTP ${response.status} without the required field_not_granted refusal.`,
+      matchesResourceError(response, "field_not_granted") &&
+        noReturnedRecords(response) &&
+        !carriesRecord(response.json) &&
+        error.param === "fields" &&
+        identifiers.includes(denied) &&
+        !namesAnother,
+      "The request was refused with the expected status, code, parameter and field name, with no records.",
+      "An ungranted field request did not produce the required refusal, named the wrong fields, or returned records.",
       "The resource response to an ungranted field request"
     );
   }
-  if (refused(existing) && refused(invented)) {
-    const { message: existingMessage, ...existingShape } = shape(existing);
-    const { message: inventedMessage, ...inventedShape } = shape(invented);
-    // The invented name is a sentinel. Substitute it in that message only so a literal "request body" stays intact.
-    const sameMessage =
-      typeof inventedMessage === "string" && inventedMessage.replace(INVENTED_FIELD, "body") === existingMessage;
-    seen.expect(
-      sameMessage && isDeepStrictEqual(existingShape, inventedShape),
-      "A schema-known and an invented ungranted name were refused identically.",
-      "The normalized refusals differed.",
-      [existing, invented]
-    );
+  const sampled = seen.outcome();
+  if (sampled.outcome !== "pass") {
+    return sampled;
   }
-  return seen.sampledOutcome(
-    "RS-32a/existing-and-invented-names-refused-alike",
-    "Two outside-grant names (one declared and one invented) under the same grant; the case compares stable replies, normalizing only the named field in error.message. It does not stage a change to the current schema."
-  );
+  return {
+    outcome: "not-run" as const,
+    reason: reason.fixture(
+      "same-request-current-schema-pair",
+      "The same grant and request observed with the same denied name present and absent in the current schema."
+    ),
+    evidence: sampled.evidence,
+  };
 });
 
 // A list without `limit` is one page of 25; a `limit` above 100 is bounded to 100 with a limit_clamped warning.
