@@ -26,7 +26,6 @@ import {
   expectBlobRefusal,
   fetchUrlOf,
   grantOf,
-  idsOf,
   instanceQuery,
   joinOutcomes,
   matchesResourceError,
@@ -1065,9 +1064,44 @@ const grantAndRequestedProjection = defineCase(
     // The client's rows name the handle its own grant serves (Core 1429), which a pairwise server gives apart.
     const firstHandle = servedHandle(narrowGrant, instances.first);
     const seen = new Observation("Client stream list with an explicit sparse fieldset", true);
+    // Independent evidence from the owner's own read: which records sit under each instance in the assessed store.
+    // The client's lists are judged against it, so two lists that drop the same in-scope record cannot agree into a pass.
+    const ownerToken = needed(
+      family.ownerToken,
+      reason.control("resources.ownerToken", "An owner bearer that reads both instances of the stream")
+    );
+    const authorized = family.fixture.ownerAuthorizedInstances?.[streams.primary] ?? [];
+    established(
+      authorized.includes(instances.first) && authorized.includes(instances.second),
+      reason.fixture("owner-reads-both-instances", "An owner bearer authorized for both instances of the stream")
+    );
+    const owned = await seen.get(family, path, { token: ownerToken, query: { limit: "100" } });
+    const ownerRows = dataOf(owned);
+    established(
+      decodedListReply(owned) &&
+        object(owned.json).has_more === false &&
+        ownerRows.some((row) => row.id === records.secondOnly && row.instance_id === instances.second),
+      reason.fixture(
+        "owner-read-shows-second-only-record",
+        "An exhausted owner read that shows the second-instance-only record in the second instance"
+      )
+    );
+    // The records the cast seeds under the first instance, as far as the owner still reads them there.
+    const castFirst = [records.shared, records.blobbed, records.deletable, records.nullTime, records.invalidTime];
+    const expectedIds = castFirst.filter((id) =>
+      ownerRows.some((row) => row.id === id && row.instance_id === instances.first)
+    );
+    established(
+      expectedIds.includes(records.shared),
+      reason.fixture(
+        "owner-read-shows-granted-record",
+        "An owner read that shows the shared record in the first instance"
+      )
+    );
     const first = await seen.get(family, path, { token: narrow, query: { limit: SPARSE_LIST_PROBE_LIMIT } });
     if (
       object(first.json).has_more !== false ||
+      object(first.json).next_cursor ||
       !decodedListReply(first) ||
       !dataOf(first).some(
         (row) =>
@@ -1082,25 +1116,28 @@ const grantAndRequestedProjection = defineCase(
       );
     }
     seen.expect(
-      dataOf(first).every((row) => row.id !== records.secondOnly && row.instance_id === firstHandle),
-      "The unprojected list served only the granted instance.",
-      "The list served a record from an instance the grant does not name.",
+      dataOf(first).every((row) => row.id !== records.secondOnly && row.instance_id === firstHandle) &&
+        sameSet(ids(first), expectedIds),
+      "The unprojected list served exactly the granted instance's records, and not the second instance's.",
+      "The list omitted a granted-instance record or served a record from an instance the grant does not name.",
       [first]
     );
     const projected = await seen.get(family, path, {
       token: narrow,
       query: { limit: SPARSE_LIST_PROBE_LIMIT, fields: "id" },
     });
-    if (decodedListReply(projected) && object(projected.json).has_more === true) {
+    if (
+      decodedListReply(projected) &&
+      (object(projected.json).has_more === true || object(projected.json).next_cursor)
+    ) {
       return seen.unobservable(
         reason.fixture("complete-sparse-list-narrowed-fixture", "A complete sparse list for the narrowed fixture grant")
       );
     }
-    const expected = dataOf(first).map((row) => `${row.instance_id}/${row.id}`);
     seen.expectResponse(
       projected,
       decodedListReply(projected) &&
-        sameSet(idsOf(projected), expected) &&
+        sameSet(ids(projected), expectedIds) &&
         dataOf(projected).every(
           (row) =>
             row.instance_id === firstHandle &&
