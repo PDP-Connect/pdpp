@@ -1046,3 +1046,28 @@ test("AS-13c uses the issued credential on the companion resource boundary", asy
     assert.ok(missing.missingInput.includes("companion Resource Server"));
   }
 });
+
+async function withoutIdentityControl(prefix: string) {
+  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith(prefix));
+  assert.ok(testCase, prefix);
+  const stand = createAuthorizationStandIn();
+  const { setClientIdentityNames: _removed, ...controls } = stand.controls;
+  const results = await runFamilyAssertions(testCase, {
+    families: { authorization: { ...stand, controls } as unknown as typeof stand },
+  });
+  return Object.fromEntries(results.map((result) => [result.caseId.split("@")[1], result.outcome]));
+}
+
+test("6.1-7 is judged without the requester-identity control; the baseline-dependent records stay not-run", async () => {
+  const outcomes = await withoutIdentityControl("6.1-7/");
+  assert.equal(outcomes["6.1-7"], "pass");
+  for (const id of ["6.1-12", "6.L1032-1", "6.L1034-1"]) {
+    assert.equal(outcomes[id], "not-run", id);
+  }
+});
+
+test("6.R1034-1 is judged without the requester-identity control; the trust record stays not-run", async () => {
+  const outcomes = await withoutIdentityControl("6.R1032-1/");
+  assert.equal(outcomes["6.R1034-1"], "pass");
+  assert.equal(outcomes["6.R1032-1"], "not-run");
+});

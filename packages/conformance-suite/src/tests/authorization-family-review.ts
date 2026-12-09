@@ -1459,19 +1459,50 @@ export const AUTHORIZATION_REVIEW_CASES = [
       "trust-signal-and-logo-rendering",
       async (family) => {
         const client = await oauth(family);
-        const setNames = requiredObservation(
-          family.controls?.setClientIdentityNames,
-          reason.control(
-            "controls.setClientIdentityNames",
-            unavailableMember(family, "setClientIdentityNames", "Isolated requester metadata and trust control")
-          )
-        );
+        const setNames = family.controls?.setClientIdentityNames;
         const logo = "https://logo.conformance.invalid/uncached.png";
         const display = JSON.stringify({ name: "Fixture Reader", logo_uri: logo });
         const reviewAs = async (names: IdentityNames, registryTrusted: boolean) => {
-          await setNames(names, registryTrusted);
+          await setNames?.(names, registryTrusted);
           return reviewFrom(family, await client.direct([selection()], { client_display: display }));
         };
+        if (!setNames) {
+          // Without a way to register a trusted client only the logo leg can be observed, and only for a client the
+          // review itself shows as unverified (no positive trust indicator): a verified client may show its logo.
+          const unlabelled = await reviewAs({}, false);
+          const html = requiredObservation(
+            unlabelled.renderedHtml,
+            reason.fixture("rendered-owner-review", "Captured consent output")
+          );
+          const shownIndicator = unlabelled.shown?.positiveTrustIndicator;
+          const notRun = {
+            outcome: "not-run" as const,
+            reason: reason.control(
+              "controls.setClientIdentityNames",
+              "An isolated requester metadata and trust control to register a client with a positive trust signal"
+            ),
+          };
+          return {
+            byRecord: {
+              "6.R1032-1": notRun,
+              "6.R1034-1":
+                shownIndicator === null
+                  ? observed(
+                      "Final owner review for a client the review shows as unverified that supplies a logo_uri",
+                      !html.includes(logo),
+                      "The unverified client's client-supplied logo is not rendered in consent.",
+                      "The consent UI rendered the unverified client's client-supplied logo."
+                    )
+                  : {
+                      outcome: "not-run" as const,
+                      reason: reason.fixture(
+                        "rendered-owner-review",
+                        "An owner review that shows the requester as unverified (no positive trust indicator)"
+                      ),
+                    },
+            },
+          };
+        }
         const trusted = await reviewAs({ binding: "Validated binding" }, true);
         const unverified = await reviewAs({}, false);
         const trustedHtml = requiredObservation(
@@ -1518,21 +1549,40 @@ export const AUTHORIZATION_REVIEW_CASES = [
       "observable-requester-presentation",
       async (family) => {
         const client = await oauth(family);
-        const setNames = requiredObservation(
-          family.controls?.setClientIdentityNames,
-          reason.control("controls.setClientIdentityNames", "An isolated requester metadata and trust control")
-        );
-        await setNames({}, false);
+        // The baseline reset (no registered name, untrusted) only matters to the fallback and indicator records.
+        const setNames = family.controls?.setClientIdentityNames;
+        await setNames?.({}, false);
         const review = async (display?: Readonly<Record<string, string>>) =>
           reviewFrom(
             family,
-            await client.direct([selection()], display ? { client_display: JSON.stringify(display) } : {}),
-            { language: "en" }
+            await client.direct([selection()], {
+              ui_locales: "en",
+              ...(display && { client_display: JSON.stringify(display) }),
+            })
           );
         const links = {
           policy_uri: "https://client.conformance.invalid/privacy",
           tos_uri: "https://client.conformance.invalid/terms",
         };
+        if (!setNames) {
+          // 6.1-7 judges the links the request's own client_display resolves; the other records need the empty baseline.
+          const withLinks = await review({ name: "Fixture Reader", ...links });
+          const needsBaseline = {
+            outcome: "not-run" as const,
+            reason: reason.control(
+              "controls.setClientIdentityNames",
+              "An isolated requester metadata and trust control to reset the requester to no registered name and untrusted"
+            ),
+          };
+          return {
+            byRecord: {
+              "6.1-7": requesterLinks(withLinks, links),
+              "6.1-12": needsBaseline,
+              "6.L1032-1": needsBaseline,
+              "6.L1034-1": needsBaseline,
+            },
+          };
+        }
         const [withLinks, fallback, first, second] = await Promise.all([
           review({ name: "Fixture Reader", ...links }),
           review(),

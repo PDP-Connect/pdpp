@@ -396,7 +396,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     const { review, grant, response } = await issue(
       family,
       selection({ access_mode: "continuous", streams: [{ name, fields: [field], time_range }] }),
-      { language: "en" }
+      undefined,
+      undefined,
+      // Core (display language): the request's ui_locales forms the priority list; an owner preference is optional.
+      { ui_locales: "en" }
     );
     const grantedStream = record(Array.isArray(grant.streams) ? grant.streams[0] : undefined);
     const resolved = record(grantedStream.time_constraint);
