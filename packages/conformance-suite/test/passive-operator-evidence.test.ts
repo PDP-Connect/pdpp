@@ -1487,10 +1487,9 @@ it("requires sync validation at the resource server named by the target", async 
     const result = await syncOutcome(trace);
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   }
-  // Core 8.12-27 forbids this sync combination. The working control isolates
-  // expand[] as the cause even when the server labels its refusal incorrectly.
+  // An unrelated parameter label is not evidence about the forbidden combination.
   const mismatchedRefusal = await syncOutcome(wrongParam);
-  assert.equal(legacyOutcomeName(mismatchedRefusal.outcome), "fail", legacyDetail(mismatchedRefusal));
+  assert.equal(legacyOutcomeName(mismatchedRefusal.outcome), "not-verified", legacyDetail(mismatchedRefusal));
   assert.match(legacyDetail(mismatchedRefusal), WRONG_SYNC_REFUSAL_PARAM);
 });
 
@@ -1504,6 +1503,19 @@ it("accepts an error that identifies either member of the forbidden sync combina
   });
   const result = await syncOutcome(trace);
   assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
+it("does not decide sync refusal from an alternate optional parameter label", async () => {
+  const trace = syncTranscript();
+  trace.client.withExpandLimit.response.body = JSON.stringify({
+    error: { ...INVALID_REQUEST.error, param: "query.expansionLimit" },
+  });
+  const undecided = await syncOutcome(trace);
+  assert.equal(legacyOutcomeName(undecided.outcome), "not-verified", legacyDetail(undecided));
+
+  trace.owner.withExpandLimit.response.status = 422;
+  const violation = await syncOutcome(trace);
+  assert.equal(legacyOutcomeName(violation.outcome), "fail", legacyDetail(violation));
 });
 
 it("keeps a proved owner sync violation when the client sync control is unavailable", async () => {
