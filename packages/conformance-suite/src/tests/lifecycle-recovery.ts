@@ -29,9 +29,10 @@ const detail = (ids: readonly string[]) => ({ type: RECOVERY, grant_ids: ids });
 const sorted = (ids: readonly string[]) => ids.toSorted((a, b) => a.localeCompare(b, "en"));
 
 async function liveAndEnded(
-  fixture: LifecycleFixture
+  fixture: LifecycleFixture,
+  refresh = false
 ): Promise<readonly [LifecycleGrantFixture, LifecycleGrantFixture] | null> {
-  const live = await fixture.issue({ client: CLIENT, ownerId: OWNER });
+  const live = await fixture.issue({ client: CLIENT, ownerId: OWNER, ...(refresh && { refresh }) });
   const ended = await fixture.issue({ client: CLIENT, ownerId: OWNER });
   if (!(live && ended) || live.clientId !== ended.clientId || live.grantId === ended.grantId) {
     return null;
@@ -252,7 +253,7 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       const reply = await read(credential);
       return reply.decodedDecision && reply.status === 200;
     };
-    const pair = await liveAndEnded(fixture);
+    const pair = await liveAndEnded(fixture, true);
     if (!pair) {
       return notRun(
         reason.fixture("active-and-revoked-same-client-grants", "No active and revoked same-client grants.")
@@ -278,7 +279,19 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       );
     }
     const before = await probe.inventory(OWNER, live.clientId);
-    if (!([live, ended, spent].every(({ grantId }) => before.includes(grantId)) && (await canRead(live.accessToken)))) {
+    // The live grant's first access token was issued at T0 and ends by the server's own stated expiry well before
+    // this point on the clock, so the positive control reads with a fresh token for the same grant, from its
+    // ordinary refresh token. The product's answer to that read decides whether the grant is still readable.
+    const refreshed =
+      live.refreshToken && fixture.exchangeRefresh ? await fixture.exchangeRefresh(live.refreshToken) : null;
+    const liveToken = refreshed?.status === 200 ? refreshed.accessToken : undefined;
+    if (
+      !(
+        liveToken &&
+        [live, ended, spent].every(({ grantId }) => before.includes(grantId)) &&
+        (await canRead(liveToken))
+      )
+    ) {
       return notRun(
         reason.fixture(
           "matching-inventory-and-working-read",
@@ -329,7 +342,7 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       return newAuthority();
     }
     // The denials only isolate recovery if the same read surface still works and answers with a refusal.
-    if (!(await canRead(live.accessToken))) {
+    if (!(await canRead(liveToken))) {
       return notRun(
         reason.fixture(
           "successful-unchanged-live-grant-read",
