@@ -27,7 +27,7 @@ import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { noteCandidate490OwnerViews } from "../report/candidate-490.ts";
 import type { Evidence } from "../report/result.ts";
-import { isUndecidedOutcome, reason } from "../report/verdict.ts";
+import { INPUT, isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { object, rows } from "./record-wire.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
@@ -916,9 +916,9 @@ async function checkOwnerFilterNarrows({ adapter, streams, path }: CaseContext):
   });
   if (filtered.status === 400) {
     return notRun(
-      reason.productAnswered(
-        "resource-records.owner-filter",
-        `The target rejects an owner exact filter on declared field "${choice.field}" (400). Owner filters are optional in v0.1, so the narrowing property does not apply.`
+      reason.input(
+        INPUT.capability("owner-filters"),
+        `The target rejects an owner exact filter on declared field "${choice.field}" (400). Owner filters are optional in v0.1 (Core 2888), so the narrowing property does not apply.`
       )
     );
   }
@@ -1300,8 +1300,8 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       });
       if (response.status === 200) {
         return notRun(
-          reason.fixture(
-            "signed-storage-redirect-control",
+          reason.input(
+            INPUT.capability("signed-url-blob-delivery"),
             "The target served the blob directly (200), so the redirect-only obligations of Section 8 do not apply; RS-1/get-blob-bytes covers the direct response."
           )
         );

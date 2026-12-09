@@ -21,7 +21,7 @@ import { isCursorExpired, isNonDecision } from "../harness/http.ts";
 import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import {
   clientInstanceQuery,
   dataOf,
@@ -416,7 +416,20 @@ async function agesOut(
 const cacheAgesOut = defineCase(
   "rs-cached-introspection-ages-out",
   ["8.L1957b", "8.L2018a", "RS-3c", "S10-token-security-4"],
-  async (family) => {
+  async (family, context) => {
+    // A deployment that keeps no positive introspection result has no cached answer to age (the D1a cases in
+    // lifecycle-cache.ts read the same declaration). This is a capability answer, so it needs no RS-to-AS capture.
+    const claim = context?.lifecycleDeployment?.capabilities?.["introspection-cache"];
+    if (claim?.supported === false && claim.source.trim()) {
+      const absent = {
+        outcome: "not-run",
+        reason: reason.input(
+          INPUT.capability("introspection-cache"),
+          `The adapter declares introspection-cache absent (${claim.source.trim()}).`
+        ),
+      } as const;
+      return { byRecord: { "8.L1957b": absent, "8.L2018a": absent, "RS-3c": absent, "S10-token-security-4": absent } };
+    }
     facetOf(family);
     const sixty = new Observation("Cached introspection after 60 seconds");
     const expiry = new Observation("Cached introspection after exp");
@@ -869,7 +882,20 @@ async function ownerHandleDecision(family: ResourcesFamily, path: string): Promi
 }
 
 export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
-  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "8.L2014c"], async (family) => {
+  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "8.L2014c"], async (family, context) => {
+    const colocated = topologyEvidence(context, "co-located");
+    if (
+      !(family.introspection || family.openSeparatedResources) &&
+      family.resourceTopology !== "separated" &&
+      colocated
+    ) {
+      return {
+        byRecord: {
+          "8.3-17a": observedConditionAbsent("8.3-17a", colocated),
+          "8.L2014c": { outcome: "not-run", reason: reason.fixture("capture", CAPTURE) } as const,
+        },
+      };
+    }
     const { instances, streams } = family.fixture.cast;
     const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
     const seen = new Observation("Client read under an introspection answer with an omitted binding", true);
