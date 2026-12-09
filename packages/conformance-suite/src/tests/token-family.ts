@@ -3139,8 +3139,20 @@ async function observeLaterEnding(family: CapturingTokenFamily, as: OAuth, first
     "7-1731-3": unresolved("Later revocation and disposition", absent),
     "7-1748-6": unresolved("Disposition write's returned answer", absent),
   });
-  if (!(end && advance)) {
-    return missing("Owner revocation and a controlled clock for the later ending attempts");
+  // A missing control is a stable property of the target: not-run naming the control, never a rerun.
+  const withoutControl = (op: string, need: string) => {
+    const notRun = (source: string) => stoppedOutcome(stop.control(op, `${need} for ${source}`));
+    return {
+      "7-1731-0": notRun("the first ending time after later attempts"),
+      "7-1731-3": notRun("the later revocation and disposition attempts"),
+      "7-1748-6": notRun("the entry returned for the disposition write"),
+    };
+  };
+  if (!end) {
+    return withoutControl("tokens.controls.endGrant", "Synthetic owner revocation control");
+  }
+  if (!advance) {
+    return withoutControl("tokens.controls.advanceTo", "Controlled clock for the later ending attempts");
   }
   try {
     await arrange("Owner revocation control", () => end(first.id, "keep"));

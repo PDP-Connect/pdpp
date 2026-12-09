@@ -38,6 +38,25 @@ test("lifecycle answer shape and request order are decided without a controlled 
     assert.equal(legacyOutcomeName(clean["7-1731-0"]), "not-verified");
     assert.equal(legacyOutcomeName(clean["7-1731-3"]), "not-verified");
     assert.equal(legacyOutcomeName(clean["7-1748-6"]), "not-verified");
+    // These three records stop on a missing control, a stable property of the target: not-run naming the control,
+    // never an inconclusive "rerun". Without any controls the owner revocation is the first one needed.
+    const targetCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === LIFECYCLE);
+    assert.ok(targetCase);
+    const laterRecords = async (tokens: TokenLifecycleFamily) => {
+      const rows = await runFamilyAssertions(targetCase, { families: { tokens } });
+      return ["7-1731-0", "7-1731-3", "7-1748-6"].map((id) => rows.find((row) => row.caseId.endsWith(`@${id}`)));
+    };
+    for (const row of await laterRecords(noControls)) {
+      assert.equal(row?.outcome, "not-run", String(row?.caseId));
+      assert.equal(row?.reason?.code, "control:tokens.controls.endGrant", String(row?.caseId));
+    }
+    // The Vana shape: the owner ending member exists, the clock does not. The clock is then the named control.
+    const { controls: owned } = fixture.tokenLifecycle;
+    assert.ok(owned?.endGrant);
+    for (const row of await laterRecords({ ...fixture.tokenLifecycle, controls: { endGrant: owned.endGrant } })) {
+      assert.equal(row?.outcome, "not-run", String(row?.caseId));
+      assert.equal(row?.reason?.code, "control:tokens.controls.advanceTo", String(row?.caseId));
+    }
 
     const { controls } = fixture.tokenLifecycle;
     assert.ok(controls);
