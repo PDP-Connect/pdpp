@@ -60,7 +60,7 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     requirementId: "RS-14",
     appliesWhen: (adapter) => adapter.capabilities.ownerTokens,
     assertion:
-      "An owner read that names an unrecognized view URI is refused as a plain unknown view id is, even when the URI contains the id of a view the RS publishes (the published id itself is served when the RS publishes one).",
+      "An owner read that names an unrecognized view URI is refused, even when the URI contains the id of a view the RS publishes, while the published id itself is served.",
     async run({ adapter, streams, path }) {
       const owner = await adapter.ownerToken();
       const [stream] = streams;
@@ -77,22 +77,16 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const publishedIds = ((metadata.json as Published | null)?.views ?? []).flatMap(({ id }) =>
         typeof id === "string" && id ? [id] : []
       );
-      // Core 5 makes views optional: with none published there is no served control, and opacity is judged by
-      // comparing the refusal of a view URI with the refusal of a plain unknown view id.
-      const publishedId = publishedIds[0];
-      if (metadata.status !== 200) {
-        return notRun(reason.input("capability:views", "The owner stream metadata was not readable."));
+      const published = { id: publishedIds[0] };
+      if (metadata.status !== 200 || typeof published.id !== "string") {
+        return notRun(reason.input("capability:views", "The owner stream metadata publishes no view to test against."));
       }
-      const published = { id: publishedId ?? "view" };
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
-      const control =
-        publishedId === undefined
-          ? undefined
-          : await requestCore(adapter.baseUrl, recordsPath, {
-              token: owner,
-              query: { ...query, view: publishedId },
-            });
-      if (control && !servesList(control)) {
+      const control = await requestCore(adapter.baseUrl, recordsPath, {
+        token: owner,
+        query: { ...query, view: published.id },
+      });
+      if (!servesList(control)) {
         return missingPublishedViewRead(
           control.status,
           `The RS publishes view '${published.id}' but did not serve an owner read that names it as a list (${control.status}), so there is no control for the opaque URI.`
@@ -103,7 +97,7 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         token: owner,
         query: { ...query, view: opaque },
       });
-      const evidence = control ? [control.evidence, response.evidence] : [response.evidence];
+      const evidence = [control.evidence, response.evidence];
       if (response.status >= 200 && response.status < 300) {
         const verdict = fail(
           `An owner read naming the unrecognized view URI '${opaque}' was served (${response.status}). Core Section 5: implementations MUST treat unrecognized view URIs as opaque identifiers. The URI merely contains the published id '${published.id}', so the RS either resolved a parsed identifier or ignored an unknown view.`,
@@ -141,10 +135,6 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           `The unrecognized view URI '${opaque}' was refused ${refusal.status} ${refusal.code}, but a plain unknown view id '${plain}' was refused ${plainRefusal.status} ${plainRefusal.code}. Core Section 5: implementations MUST treat unrecognized view URIs as opaque identifiers; answering them differently shows the URI was parsed rather than treated as an unknown name.`,
           evidence
         );
-        return { ...verdict, byRecord: { "5.8-4-rs": verdict } };
-      }
-      if (!control) {
-        const verdict = pass(evidence);
         return { ...verdict, byRecord: { "5.8-4-rs": verdict } };
       }
       const after = await requestCore(adapter.baseUrl, recordsPath, {

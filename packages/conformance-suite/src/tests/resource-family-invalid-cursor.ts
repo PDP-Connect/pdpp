@@ -138,11 +138,6 @@ export const INVALID_CURSOR_CASE = defineCase("invalid-cursor-refusals", ["8.16-
     }))
   );
   for (const { what, context, issued, reply } of restarts) {
-    // Owner-token exact filters are optional (Core 2221, 2228): a target whose owner read cannot filter has no filter
-    // restart to bind a cursor to, so that leg is left out; the other trials still judge the refusals.
-    if (what === "an owner filter" && !decodedListReply(reply)) {
-      continue;
-    }
     established(
       decodedListReply(reply),
       reason.fixture("successful-restart-changed", `A successful restart without the cursor under ${what}.`)

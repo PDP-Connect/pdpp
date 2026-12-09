@@ -119,3 +119,11 @@ describe("RS-14 asks whether the URI was treated as opaque, not only whether it 
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });
+
+describe("a target that publishes no view", () => {
+  it("is not passed on two matching generic refusals", async () => {
+    const result = await runAgainst([], () => unknownView("invalid_view"));
+    assert.notEqual(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  });
+});
