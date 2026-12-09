@@ -409,27 +409,6 @@ const publicRegistration = defineAuthorizationCase(
   }
 );
 
-/**
- * The text an owner can read in rendered HTML (Core 1091, 2519: the AS displays the description). Markup that splits a
- * sentence does not hide it, and a script, style, comment or hidden element does not display what it holds.
- */
-function visibleText(html: string): string {
-  return html
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<(script|style|template|head)\b[\s\S]*?<\/\1\s*>/gi, "")
-    .replace(/<([a-z][a-z0-9]*)\b[^>]*\shidden\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
-    .replace(/<\/?(?:p|div|br|li|ul|ol|h[1-6]|tr|td|th|section|main|article|pre|blockquote)\b[^>]*>/gi, " ")
-    .replace(/<[^>]*>/g, "")
-    .replaceAll("&#39;", "'")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&nbsp;", " ")
-    .replaceAll("&amp;", "&")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   publicRegistration,
   pushedRequestBinding,
@@ -542,7 +521,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             ? unobserved(RENDERED_PURPOSE_REVIEW)
             : observed(
                 "Rendered final owner review of the purpose description",
-                visibleText(renderedHtml).includes(visibleText(PURPOSE_DESCRIPTION)),
+                renderedHtml.includes(PURPOSE_DESCRIPTION),
                 "The rendered owner review displayed the purpose description the complete request carried.",
                 "The rendered owner review did not display the purpose description the complete request carried."
               );

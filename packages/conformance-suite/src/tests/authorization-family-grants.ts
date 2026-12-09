@@ -1931,10 +1931,26 @@ export const AUTHORIZATION_GRANT_CASES = [
           (terms) =>
             terms.streams[0]?.instance_ids.length === 1 && isDeepStrictEqual(terms.streams, control.grant.streams)
         );
+    // Core 1411: client claims shown on the final review are bound too. Shown claims that were not captured are
+    // unobserved, not absent: when the bound copy carries claims they cannot be compared, so the record is not run.
+    const boundClaims = (other: typeof artifact, missing: string): Part => {
+      if (!output) {
+        return shownGap;
+      }
+      if (!other) {
+        return lacks(missing);
+      }
+      if (output.clientClaims === undefined) {
+        return other.clientClaims?.length ? lacks("The client claims the final owner review shows") : held(true);
+      }
+      return held(isDeepStrictEqual(output.clientClaims, other.clientClaims ?? []));
+    };
     const exactlyBound = [
       fromShown((terms) => terms.clientId === family.client.id),
       fromArtifact((terms) => sameBoundTerms(terms, artifact)),
       fromRetained((terms) => sameBoundTerms(terms, retained)),
+      boundClaims(artifact, "The approval artifact's client claims"),
+      boundClaims(retained, "The retained consent evidence's client claims"),
     ];
     const bound = (success: string, failure: string, ...more: Part[]) =>
       decide(source, success, failure, ...exactlyBound, ...more);

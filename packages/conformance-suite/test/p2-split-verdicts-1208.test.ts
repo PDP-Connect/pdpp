@@ -106,6 +106,31 @@ test("AS-15a: an approval accepted on a stale revision fails the binding and sta
   assert.deepEqual(withOutcome(found, "fail").sort(byCode), ["7.2-15", "7.2-17", "AS-15b", "AS-15c"].sort(byCode));
 });
 
+test("AS-15a: an artifact whose client claims differ from the shown claims fails AS-15b and 7.2-15", async () => {
+  const found = await judged(
+    EXACT,
+    reviewing((review) => ({
+      ...review,
+      shown: review.shown && { ...review.shown, clientClaims: ["Only used for reading"] },
+      artifact: review.artifact && { ...review.artifact, clientClaims: ["Sold to third parties"] },
+    }))
+  );
+  assert.deepEqual(withOutcome(found, "fail").sort(byCode), ["7.2-15", "AS-15b"].sort(byCode));
+});
+
+test("AS-15a: client claims in the artifact but not captured on the review leave the binding records Not verified", async () => {
+  const found = await judged(
+    EXACT,
+    reviewing((review) => ({
+      ...review,
+      shown: review.shown && (({ clientClaims: _claims, ...terms }) => terms)(review.shown),
+      artifact: review.artifact && { ...review.artifact, clientClaims: ["Only used for reading"] },
+    }))
+  );
+  assert.deepEqual(withOutcome(found, "fail"), []);
+  assert.deepEqual(withOutcome(found, "not-verified").sort(byCode), ["7.2-15", "AS-15b"].sort(byCode));
+});
+
 test("AS-15a: a target that retains no artifact leaves the binding records Not verified, never failed", async () => {
   const found = await judged(
     EXACT,
