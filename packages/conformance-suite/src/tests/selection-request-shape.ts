@@ -5,18 +5,14 @@ import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type {
   OwnerSelection,
   OwnerSelectionResult,
   SelectionDecision,
   SelectionFixture,
 } from "../harness/selection-fixture.ts";
-import {
-  DECLARATION_ACCEPTANCE_INPUT,
-  SELECTION_FIXTURE as FIXTURE,
-  privacyEquivalenceGap,
-} from "../harness/selection-fixture.ts";
+import { DECLARATION_ACCEPTANCE_INPUT, SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { CaseScope } from "../report/result.ts";
 import { INPUT, isUndecidedOutcome, ownerOf, reason } from "../report/verdict.ts";
 import type { PublicRefusalAnswer } from "./public-refusal-answer.ts";
@@ -207,6 +203,16 @@ async function observeVariation(fixture: SelectionFixture, { withChange }: Shape
   if (denied(attempt.outcome, "invalid_authorization_details")) {
     return { kind: "refused-in-public" };
   }
+  // A terminal OAuth error on the request itself, before any owner sign-in, is a public answer: it is not routed into review.
+  if (
+    status >= 400 &&
+    status < 500 &&
+    errorCode !== undefined &&
+    isErrorCode(errorCode) &&
+    !isTemporaryError(errorCode)
+  ) {
+    return { kind: "answered", status, code: errorCode };
+  }
   if (attempt.choose || redirected) {
     const opened = await openSelection(attempt, withChange);
     if (!opened) {
@@ -240,10 +246,44 @@ function selectionOf(change: readonly unknown[]): OwnerSelection {
   };
 }
 
-/** The only entry point a selection fixture shows: the one its own requests are sent through. */
-const FIXTURE_ENTRY = "the selection fixture's own request path";
+/** Members an ordinary owner decline can carry (RFC 6749 4.1.2.1, RFC 9207). Anything else is not shown to equal one. */
+const DECLINE_MEMBERS = new Set(["error", "error_description", "error_uri", "state", "iss"]);
 
-/** Owner authentication or an ordinary refusal is never privacy-equivalence evidence by itself. */
+/** Words that name the declaration or the variant's declaration-dependent member: a client must never be told them (Core 1222, 1228). */
+const DECLARATION_WORDS = [
+  FIXTURE.outside,
+  "never_declared",
+  "consent_time_field",
+  FIXTURE.timeField,
+  FIXTURE.instantField,
+  "declaration",
+  "date-time",
+  "time_range",
+];
+
+/** The members of the refusal's body, when it carries a JSON object (a string body is parsed). */
+function refusalMembers(body: unknown): Record<string, unknown> | undefined {
+  let parsed = body;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      return;
+    }
+  }
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : undefined;
+}
+
+/**
+ * The verdict of a declaration-dependent variant that was deferred to authenticated owner review, when acceptance is
+ * per owner. access_denied is the one conforming terminal answer (Core 1222, 1228). It is a Pass only when every part holds:
+ * no refusal reached the client before the owner interaction (the caller checked), the matched valid request reached review
+ * (the caller checked), the answer is access_denied, and nothing the client sees names the declaration or differs from a
+ * decline's members. A grant issued, another terminal code, or a leaking description is a Fail. A description or member
+ * that only an ordinary decline's own wording could settle is Not run: the suite has no ordinary decline to compare it to.
+ */
 function reviewOutcome(decision: SelectionDecision | null, variation: ShapeVariation): CaseVerdict {
   if (!decision) {
     return inconclusive(`The owner's decision on ${variation.label} was not observed.`);
@@ -258,15 +298,12 @@ function reviewOutcome(decision: SelectionDecision | null, variation: ShapeVaria
       `${variation.label} was deferred to owner review, which issued a grant for a selection the source declaration cannot support (Core 1228).`
     );
   }
-  const body =
-    typeof decision.outcome.body === "object" && decision.outcome.body !== null
-      ? (decision.outcome.body as Record<string, unknown>)
-      : {};
+  const members = refusalMembers(decision.outcome.body) ?? {};
   const present = (member: unknown) => typeof member === "string" && member.length > 0;
   if (
-    present(body.code) ||
-    present(body.access_token) ||
-    (Array.isArray(body.authorization_details) && body.authorization_details.length > 0)
+    present(members.code) ||
+    present(members.access_token) ||
+    (Array.isArray(members.authorization_details) && members.authorization_details.length > 0)
   ) {
     return notRun(
       reason.fixture(
@@ -275,31 +312,73 @@ function reviewOutcome(decision: SelectionDecision | null, variation: ShapeVaria
       )
     );
   }
-  return suiteError(privacyEquivalenceGap([FIXTURE_ENTRY]), undefined);
+  const answer = decisionAnswer(decision);
+  if (answer.kind !== "terminal-error") {
+    return inconclusive(`A terminal answer for ${variation.label} after owner review: ${answer.kind}.`);
+  }
+  if (answer.code !== "access_denied") {
+    return fail(
+      `${variation.label} was deferred to owner review, which then answered the client ${answer.code}; an owner-dependent eligibility failure is reported as access_denied (Core 1222, 1228).`
+    );
+  }
+  const text = JSON.stringify(members).toLowerCase();
+  const named = DECLARATION_WORDS.find((word) => text.includes(word.toLowerCase()));
+  if (named) {
+    return fail(
+      `${variation.label} was refused access_denied in owner review, but the client's answer names "${named}" from the source declaration; it must be that of an owner declining (Core 1222, 1228).`
+    );
+  }
+  const unlike = Object.keys(members).filter((name) => !DECLINE_MEMBERS.has(name));
+  if (present(members.error_description) || unlike.length > 0) {
+    return notRun(
+      reason.input(
+        "ordinary-decline-answer",
+        `An ordinary owner decline's answer to compare with: ${variation.label} was refused access_denied in owner review with ${
+          unlike.length > 0 ? `member(s) ${unlike.join(", ")}` : "an error_description"
+        }, and Core 1228 requires the error, error_description, parameters and headers of an owner declining. The suite shows no member naming the declaration, but cannot show it equals a decline's.`
+      )
+    );
+  }
+  return pass();
 }
 
-/** A refusal naming the declaration before review is a Fail only beside the variant's own matched valid request reaching review. */
-async function clientVisibleRefusal(
+/**
+ * The matched valid request, and the capability witness when the variant uses one, must each reach owner review. Without
+ * that, a refusal of the variant could be a refusal of every request, or a public unsupported-capability refusal (Core 1218,
+ * 1222), and not the declaration's. Returns the verdict that stops the variant, or undefined when both reached review.
+ */
+async function matchedControlsReachReview(
   fixture: SelectionFixture,
   variation: ShapeVariation,
   { control: matched, capability }: NonNullable<ShapeVariation["declarationDependent"]>
-): Promise<CaseVerdict> {
+): Promise<CaseVerdict | undefined> {
   const unmatched = await validateControl(fixture, matched);
   if (unmatched) {
     return unmatched;
   }
-  // The refusal could be a public one of a capability the matched request does not use: only a valid request that uses it,
-  // accepted into review, shows the target supports it.
   if (capability && (await validateControl(fixture, capability.witness))) {
     return notRun(
       reason.input(
         INPUT.capability("minimum-time-range"),
-        `Independent evidence that the target publicly supports ${capability.name}, so a client-visible refusal of ${variation.label} can be attributed to the source declaration and not to a public unsupported-capability refusal (Core 1218, 1222): no valid request that uses it was accepted into owner review.`
+        `Independent evidence that the target publicly supports ${capability.name}, so a refusal of ${variation.label} can be attributed to the source declaration and not to a public unsupported-capability refusal (Core 1218, 1222): no valid request that uses it was accepted into owner review.`
       )
     );
   }
-  return fail(
-    `${variation.label} was refused with a client-visible invalid_authorization_details before owner review, though its matched valid request reached review. Its acceptance is private owner state (Core 1222, 2543).`
+  return undefined;
+}
+
+/** A refusal before owner review is a Fail only beside the variant's own matched valid request reaching review. */
+async function clientVisibleRefusal(
+  fixture: SelectionFixture,
+  variation: ShapeVariation,
+  dependent: NonNullable<ShapeVariation["declarationDependent"]>,
+  answer: string
+): Promise<CaseVerdict> {
+  return (
+    (await matchedControlsReachReview(fixture, variation, dependent)) ??
+    fail(
+      `${variation.label} was refused with a client-visible ${answer} before any owner interaction, though its matched valid request reached review. Its acceptance is private owner state, so no answer may depend on it before the owner is authenticated (Core 1216, 1222, 2543).`
+    )
   );
 }
 
@@ -332,11 +411,28 @@ function undecided(
   return inconclusive(`A decision on ${label} from the target: ${said}.`);
 }
 
+/** A deferral to owner review is judged only once its matched valid requests reached review and the answer is the owner's. */
+async function judgeDeferral(
+  observation: Extract<Observation, { readonly kind: "reached-review" | "refused-after-entry" }>,
+  variation: ShapeVariation,
+  fixture: SelectionFixture,
+  dependent: NonNullable<ShapeVariation["declarationDependent"]>
+): Promise<CaseVerdict> {
+  const decision =
+    observation.kind === "reached-review" ? await observation.review.approve().catch(() => null) : observation.decision;
+  const outcome = reviewOutcome(decision, variation);
+  // A Fail or an input the suite lacks stands on the variant alone; a Pass needs the matched controls to have reached review.
+  return outcome.outcome === "pass"
+    ? ((await matchedControlsReachReview(fixture, variation, dependent)) ?? outcome)
+    : outcome;
+}
+
 /**
  * One variant's verdict. Correlated terminal issuance of a public variant contradicts the refusal duty whatever the
  * controls did; another terminal refusal is attributable once valid controls reached review. A declaration-dependent variant is refused in public
- * when acceptance is public. When acceptance is per owner it is deferred to the owner's review, and fails only on an observed
- * violation: a client-visible refusal beside its own matched valid request reaching review, or a grant issued in review.
+ * when acceptance is public (access_denied there is a Fail). When acceptance is per owner it is deferred to the owner's review:
+ * an access_denied that came only after the owner interaction, with its matched valid request reaching review, is a Pass; a
+ * client-visible refusal before that interaction, a grant, another code or a leaking answer is a Fail.
  * Without a statement of whose state acceptance is, it is Not verified.
  */
 function variantVerdict(
@@ -352,14 +448,14 @@ function variantVerdict(
       return notRun(reason.input("declaration-acceptance", DECLARATION_ACCEPTANCE_INPUT));
     }
     if (acceptance.scope === "owner") {
-      if (observation.kind === "reached-review") {
-        return observation.review.approve().then((decision) => reviewOutcome(decision, variation));
+      if (observation.kind === "reached-review" || observation.kind === "refused-after-entry") {
+        return judgeDeferral(observation, variation, fixture, declarationDependent);
       }
-      if (observation.kind === "refused-after-entry") {
-        return reviewOutcome(observation.decision, variation);
+      if (observation.kind === "refused-in-public") {
+        return clientVisibleRefusal(fixture, variation, declarationDependent, "invalid_authorization_details");
       }
-      return observation.kind === "refused-in-public"
-        ? clientVisibleRefusal(fixture, variation, declarationDependent)
+      return observation.kind === "answered" && observation.code !== undefined
+        ? clientVisibleRefusal(fixture, variation, declarationDependent, observation.code)
         : undecided(observation, variation.label);
     }
   }
@@ -616,7 +712,11 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
     [
       variant("a range without bounds", { time_range: {}, minimum: undefined }),
       variant("an impossible calendar date", { time_range: { since: "2026-02-29" }, minimum: undefined }),
-      variant("a date-time bound on a date field", { time_range: { since: INSTANT_RANGE.since }, minimum: undefined }),
+      // Only the retained consent_time_field's format (a date) makes a date-time bound the wrong type; the matched valid
+      // request is the same one-bound range as a date.
+      variant("a date-time bound on a date field", { time_range: { since: INSTANT_RANGE.since }, minimum: undefined }, [
+        detail([{ ...mainStream, time_range: { since: DATE_RANGE.since }, minimum: undefined }]),
+      ]),
       variant("equal bounds", { time_range: { since: DATE_RANGE.since, until: DATE_RANGE.since }, minimum: undefined }),
       variant("reversed bounds", {
         time_range: { since: DATE_RANGE.until, until: DATE_RANGE.since },
@@ -631,6 +731,10 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
     [detail([dateTimeStream])],
     [
       {
+        // Only the retained consent_time_field's format (a date-time) makes a date bound the wrong type.
+        declarationDependent: {
+          control: [detail([{ ...dateTimeStream, time_range: { since: INSTANT_RANGE.since }, minimum: undefined }])],
+        },
         label: "a date bound on a date-time field",
         withChange: [detail([{ ...dateTimeStream, time_range: { since: DATE_RANGE.since }, minimum: undefined }])],
       },

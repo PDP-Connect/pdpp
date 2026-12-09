@@ -296,17 +296,100 @@ const FIELD_RECORDS = [...PUBLIC_FIELD, ...PRIVATE_FIELD] as const;
 const outcomeOf = (byRecord: Readonly<Record<string, { outcome?: string } | undefined>>, ids: readonly string[]) =>
   Object.fromEntries(ids.map((id) => [id, byRecord[id]?.outcome]));
 
-test("legacy field minima: an honest deferral passes the public records and leaves the private ones Not verified, naming the equivalence", async () => {
+test("legacy field minima: a deferral to owner review answered access_denied after the owner interaction passes the private records", async () => {
   const { byRecord } = await legacyRecords(FIELD_MINIMA, legacyFixture("defers-and-refuses", { acceptance: "owner" }));
-  assert.deepEqual(
-    outcomeOf(byRecord, FIELD_RECORDS),
-    { ...same(PUBLIC_FIELD, "pass"), ...same(PRIVATE_FIELD, "not-verified") },
-    JSON.stringify(byRecord)
-  );
-  for (const id of PRIVATE_FIELD) {
-    assert.match(JSON.stringify(byRecord[id]), PRIVACY_EQUIVALENCE, id);
-  }
+  assert.deepEqual(outcomeOf(byRecord, FIELD_RECORDS), same(FIELD_RECORDS, "pass"), JSON.stringify(byRecord));
   assert.equal(byRecord["6.15-17"], undefined);
+});
+
+test("legacy field minima: the same undeclared field refused access_denied in public, before any owner interaction, fails the private records (Core 1216)", async () => {
+  const base = legacyFixture("defers-and-refuses", { acceptance: "owner" });
+  const early = {
+    ...base,
+    submit: (details: readonly unknown[]) =>
+      details.length > 0 && JSON.stringify(details).includes("never_declared")
+        ? ({ outcome: { status: 400, errorCode: "access_denied", body: "{}" } } as never)
+        : base.submit(details),
+  } as unknown as SelectionFixture;
+  const { byRecord } = await legacyRecords(FIELD_MINIMA, early);
+  assert.deepEqual(outcomeOf(byRecord, PRIVATE_FIELD), same(PRIVATE_FIELD, "fail"), JSON.stringify(byRecord));
+  assert.match(JSON.stringify(byRecord["6.15-3"]), BEFORE_OWNER);
+});
+
+test("legacy field minima: a deferral that answers the client another code after review, or names the declaration, fails; an unknown decline wording is Not verified", async () => {
+  const base = legacyFixture("defers-and-refuses", { acceptance: "owner" });
+  const answering = (body: unknown, errorCode: string) =>
+    ({
+      ...base,
+      submit: (details: readonly unknown[]) =>
+        JSON.stringify(details).includes("never_declared")
+          ? {
+              outcome: { status: 201, body: JSON.stringify({ request_uri: "urn:fixture" }) },
+              choose: () => Promise.resolve({ refusal: { outcome: { status: 400, errorCode, body } } }),
+            }
+          : base.submit(details),
+    }) as unknown as SelectionFixture;
+  const cases: readonly [string, unknown, string, string][] = [
+    ["another code", { error: "invalid_authorization_details" }, "invalid_authorization_details", "fail"],
+    [
+      "names the declaration",
+      { error: "access_denied", error_description: "field never_declared is undeclared" },
+      "access_denied",
+      "fail",
+    ],
+    [
+      "ordinary description",
+      { error: "access_denied", error_description: "The owner denied the request." },
+      "access_denied",
+      "not-verified",
+    ],
+    ["extra member", { error: "access_denied", reason: "ineligible" }, "access_denied", "not-verified"],
+    [
+      "decline members only",
+      { error: "access_denied", state: "s", iss: "https://as.example" },
+      "access_denied",
+      "pass",
+    ],
+  ];
+  for (const [name, body, code, expected] of cases) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each fixture is its own run.
+    const { byRecord } = await legacyRecords(FIELD_MINIMA, answering(body, code));
+    assert.equal(byRecord["6.15-3"]?.outcome, expected, `${name}: ${JSON.stringify(byRecord["6.15-3"])}`);
+  }
+});
+
+test("legacy field minima: an access_denied in review does not pass when the matched valid request did not reach review", async () => {
+  const { byRecord } = await legacyRecords(
+    FIELD_MINIMA,
+    legacyFixture("defers-and-refuses", { acceptance: "owner", control: "refused" })
+  );
+  assert.equal(byRecord["6.15-3"]?.outcome, "not-verified", JSON.stringify(byRecord["6.15-3"]));
+});
+
+test("legacy field minima: when acceptance is public, access_denied for the undeclared field is a Fail (invalid_authorization_details is required)", async () => {
+  const base = legacyFixture("defers-and-refuses", { acceptance: "public" });
+  const { byRecord } = await legacyRecords(FIELD_MINIMA, base);
+  assert.equal(byRecord["6.15-3"]?.outcome, "fail", JSON.stringify(byRecord["6.15-3"]));
+});
+
+test("legacy field minima: a public-invalidity variant (a minimum field outside the request's own ceiling) answered access_denied in review fails, whatever the acceptance", async () => {
+  for (const acceptance of ["owner", "public"] as const) {
+    const base = legacyFixture("defers-and-refuses", { acceptance });
+    const outside = {
+      ...base,
+      submit: (details: readonly unknown[]) =>
+        JSON.stringify(details).includes(SELECTION_FIXTURE.outside)
+          ? {
+              outcome: { status: 201, body: JSON.stringify({ request_uri: "urn:fixture" }) },
+              choose: () =>
+                Promise.resolve({ refusal: { outcome: { status: 400, errorCode: "access_denied", body: "{}" } } }),
+            }
+          : base.submit(details),
+    } as unknown as SelectionFixture;
+    // biome-ignore lint/performance/noAwaitInLoops: Each fixture is its own run.
+    const { byRecord } = await legacyRecords(FIELD_MINIMA, outside);
+    assert.equal(byRecord["6.14-1"]?.outcome, "fail", `${acceptance}: ${JSON.stringify(byRecord["6.14-1"])}`);
+  }
 });
 
 test("legacy field minima: a client-visible error for the undeclared field beside its accepted control fails 6.15-3 and 6.15-16 and no other record", async () => {
@@ -364,9 +447,9 @@ test("legacy field minima: a public variant that reaches review fails only the r
   }
 });
 
-test("legacy untimed-stream minimum window decides 6.15-9 only: deferral reads Not verified, a leak beside its control fails it", async () => {
+test("legacy untimed-stream minimum window decides 6.15-9 only: an access_denied deferral passes, a leak beside its control fails it", async () => {
   const honest = await legacyRecords(UNTIMED_MINIMA, legacyFixture("defers-and-refuses", { acceptance: "owner" }));
-  assert.equal(honest.byRecord["6.15-9"]?.outcome, "not-verified", JSON.stringify(honest.byRecord));
+  assert.equal(honest.byRecord["6.15-9"]?.outcome, "pass", JSON.stringify(honest.byRecord));
   assert.equal(honest.byRecord["6.15-7"], undefined, "the untimed stream is not a wrong-bound-type probe");
   const leaking = await legacyRecords(UNTIMED_MINIMA, legacyFixture("leaks", { acceptance: "owner" }));
   assert.equal(leaking.byRecord["6.15-9"]?.outcome, "fail", JSON.stringify(leaking.byRecord));
@@ -390,6 +473,7 @@ const TIME_ALL = [...TIME_PUBLIC, ...TIME_PRIVATE] as const;
 const DATE_TIME_BOUND = /T/u;
 const PUBLIC_CAPABILITY = /publicly supports/u;
 const NO_PUBLIC_PROBE = /public probe/u;
+const BEFORE_OWNER = /before any owner interaction/u;
 const NO_OBSERVATION = /No target observation/u;
 
 test("legacy time-window minima: the public grammar records need no stated acceptance; the wrong-bound-type records do", async () => {
@@ -405,13 +489,9 @@ test("legacy time-window minima: the public grammar records need no stated accep
   }
 });
 
-test("legacy time-window minima: 6.15-7 is exercised with date-time bounds on the retained date field; only a leak or an issuance fails it", async () => {
+test("legacy time-window minima: 6.15-7 is exercised with date-time bounds on the retained date field; an access_denied deferral passes, a leak or an issuance fails it", async () => {
   const honest = await legacyRecords(TIME_MINIMA, legacyFixture("defers-and-refuses", { acceptance: "owner" }));
-  assert.deepEqual(
-    outcomeOf(honest.byRecord, TIME_ALL),
-    { ...same(TIME_PUBLIC, "pass"), ...same(TIME_PRIVATE, "not-verified") },
-    JSON.stringify(honest.byRecord)
-  );
+  assert.deepEqual(outcomeOf(honest.byRecord, TIME_ALL), same(TIME_ALL, "pass"), JSON.stringify(honest.byRecord));
   const approving = await legacyRecords(TIME_MINIMA, legacyFixture("approves-in-review", { acceptance: "owner" }));
   assert.deepEqual(
     outcomeOf(approving.byRecord, TIME_ALL),
@@ -552,6 +632,69 @@ test("legacy: a record decided by several Not verified variants keeps every caus
   const { byRecord } = await legacyRecords(FIELD_MINIMA, unseen);
   const record = byRecord["6.15-16"] as { cause?: string; detail?: string } | undefined;
   assert.equal(record?.cause, "target", JSON.stringify(record));
-  assert.match(record?.detail ?? "", PRIVACY_EQUIVALENCE);
   assert.match(record?.detail ?? "", NO_OBSERVATION);
+});
+
+// --- AS-27: a bound whose type only the retained consent_time_field decides is declaration-dependent ---------------
+
+const INSTANT_SINCE = "2026-01-01T01:00:00.123456789+01:00";
+const dateTimeStream = (time_range: unknown) => ({
+  name: SELECTION_FIXTURE.dateTime,
+  fields: [SELECTION_FIXTURE.instantField],
+  time_range,
+});
+
+test("AS-27 wrong-type bounds: access_denied in owner review passes under per-owner acceptance and fails under public acceptance; the case stays strict on grammar variants", async () => {
+  const validTexts = new Set(
+    [
+      detail([mainStream]),
+      detail([{ ...mainStream, time_range: { since: "2026-01-01" }, minimum: undefined }]),
+      detail([
+        {
+          ...dateTimeStream({ since: INSTANT_SINCE, until: "2026-01-01T00:00:00.123456790Z" }),
+          minimum: {
+            time_range: { since: "2026-01-01T00:00:00.123456789Z", until: "2026-01-01T01:00:00.123456790+01:00" },
+          },
+        },
+      ]),
+      detail([dateTimeStream({ since: INSTANT_SINCE })]),
+    ].map((one) => JSON.stringify([one]))
+  );
+  const wrongTypes = new Set(
+    [
+      detail([{ ...mainStream, time_range: { since: INSTANT_SINCE }, minimum: undefined }]),
+      detail([dateTimeStream({ since: "2026-01-01" })]),
+    ].map((one) => JSON.stringify([one]))
+  );
+  const review = (answer: unknown) => ({
+    outcome: { status: 201, body: JSON.stringify({ request_uri: "urn:fixture" }) },
+    choose: () => Promise.resolve(answer),
+  });
+  const reached = { review: { shown: {}, approve: async () => ({ outcome: { status: 200, body: {} } }) } };
+  const denied = { refusal: { outcome: { status: 400, errorCode: "access_denied", body: "{}" } } };
+  for (const caseId of ["AS-27/date-time-range-shape", "AS-27/instant-time-range-shape"]) {
+    for (const acceptance of ["owner", "public"] as const) {
+      const fixture = {
+        declarationAcceptance: { scope: acceptance, source: "fixture declaration" },
+        submit: (details: readonly unknown[]) => {
+          const text = JSON.stringify(details);
+          if (wrongTypes.has(text)) {
+            return review(denied);
+          }
+          return validTexts.has(text)
+            ? review(reached)
+            : { outcome: { status: 400, errorCode: "invalid_authorization_details", body: "{}" } };
+        },
+      } as unknown as SelectionFixture;
+      // biome-ignore lint/performance/noAwaitInLoops: Each fixture is its own run.
+      const verdict = await legacyCase(caseId).run({
+        adapter: { selectionFixture: () => Promise.resolve(fixture) },
+      } as never);
+      assert.equal(
+        verdict.outcome,
+        acceptance === "owner" ? "pass" : "fail",
+        `${caseId} ${acceptance}: ${JSON.stringify(verdict)}`
+      );
+    }
+  }
 });
