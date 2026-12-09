@@ -363,7 +363,7 @@ test("a target supplying only view, changeView and order gets verdicts for sort 
     assert.equal((await observe("8.L2253b"))?.outcome, "pass");
     const expansion = await observe("8.L2243a");
     assert.equal(expansion?.outcome, "not-run");
-    assert.match(JSON.stringify(expansion?.reason), /owner-query-expansion-fixture/uu);
+    assert.ok(JSON.stringify(expansion?.reason).includes("owner-query-expansion-fixture"));
   } finally {
     await peer.close();
   }
