@@ -156,9 +156,10 @@ export function renderedConsentText(html: string, kind?: string): string {
       const attributes = groups?.attributes ?? "";
       const matchesKind =
         kind !== undefined &&
-        [...attributes.matchAll(HTML_ATTRIBUTE)].some(({ groups: attribute }) =>
-          attribute?.name?.toLowerCase() === "data-kind" &&
-          (attribute.quoted ?? attribute.single ?? attribute.bare) === kind
+        [...attributes.matchAll(HTML_ATTRIBUTE)].some(
+          ({ groups: attribute }) =>
+            attribute?.name?.toLowerCase() === "data-kind" &&
+            (attribute.quoted ?? attribute.single ?? attribute.bare) === kind
         );
       stack.push({ tag, hidden: hidden || hidesLabel(attributes), included: included || matchesKind });
     }
@@ -607,6 +608,71 @@ function sameTemporalBound(actual: unknown, expected: string): boolean {
   return expectedEpoch !== null && ISO_TIMESTAMP.test(actual) && epochOf(actual) === expectedEpoch;
 }
 
+/** The row for the selected stream that states its temporal bounds, wherever the artifact nests its streams. */
+function streamRowWithBounds(artifact: unknown, streamName: string): Readonly<Record<string, unknown>> | undefined {
+  for (const candidate of deepObjects(artifact)) {
+    if (candidate.name !== streamName) {
+      continue;
+    }
+    const constraint = reviewObject(candidate.time_constraint) ?? reviewObject(candidate.timeConstraint) ?? candidate;
+    if (typeof constraint.since === "string" && typeof constraint.until === "string") {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+/** Every object at any depth. */
+function* deepObjects(value: unknown): Generator<Readonly<Record<string, unknown>>> {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      yield* deepObjects(item);
+    }
+    return;
+  }
+  const record = reviewObject(value);
+  if (record) {
+    yield record;
+    for (const item of Object.values(record)) {
+      yield* deepObjects(item);
+    }
+  }
+}
+
+/** Display names the artifact itself binds to a client id: objects carrying that `client_id` with a name. */
+function boundClientNames(artifact: unknown, clientId: string): readonly string[] {
+  const names: string[] = [];
+  for (const candidate of deepObjects(artifact)) {
+    if (candidate.client_id !== clientId) {
+      continue;
+    }
+    for (const key of ["display_name", "client_name", "name"]) {
+      const value = candidate[key];
+      if (typeof value === "string" && value !== "") {
+        names.push(value);
+      }
+    }
+  }
+  return names;
+}
+
+/** Retention and the selected stream's temporal terms as the artifact states them, in a known or unknown envelope. */
+function heldLifecycleTerms(review: Readonly<Record<string, unknown>>, strictFormat: boolean, streamName: string) {
+  const heldRetention = reviewObject(strictFormat ? review.retention : findKey(review, "retention")?.value);
+  const streams = Array.isArray(review.streams) ? review.streams.map(reviewObject) : [];
+  const row = strictFormat
+    ? streams.find((candidate) => candidate?.name === streamName)
+    : streamRowWithBounds(review, streamName);
+  const constraint = reviewObject(row?.time_constraint) ?? reviewObject(row?.timeConstraint) ?? row;
+  return {
+    heldDuration: heldRetention?.max_duration ?? heldRetention?.maxDuration,
+    heldExpiry: heldRetention?.on_expiry ?? heldRetention?.onExpiry,
+    field: constraint?.field ?? constraint?.temporal_field,
+    since: constraint?.since,
+    until: constraint?.until,
+  };
+}
+
 /** Compare retention and temporal bounds as named semantic fields, never as words anywhere in the artifact. */
 function reviewLifecycleTerms(
   artifact: unknown,
@@ -619,31 +685,27 @@ function reviewLifecycleTerms(
   const root = reviewObject(artifact);
   const synthetic = staged.approvalArtifactFormat === "synthetic-approval-review";
   const reference = staged.approvalArtifactFormat === "reference-approval-review-v1";
-  const review = reference ? reviewObject(root?.approval_review) : root;
   const unobserved =
     "A semantically decoded final approval artifact to compare retention and named time bounds; unmatched renderings are not evidence that the terms were omitted.";
+  // Core Section 7.2 requires the artifact to carry retention and the temporal bounds but defines no member
+  // names or envelope. The two formats the suite itself knows keep their strict reading. Any other envelope
+  // is read by shape: a retention object with a duration and a disposition, and the selected stream's row
+  // with a temporal field, since and until. A term that cannot be located is not-run, never fail.
+  const review = reference ? reviewObject(root?.approval_review) : root;
   if (
     !(
       review &&
       (synthetic ||
-        (reference &&
-          review.version === REFERENCE_APPROVAL_REVIEW_VERSION &&
+        !reference ||
+        (review.version === REFERENCE_APPROVAL_REVIEW_VERSION &&
           root?.batch === false &&
           root.request_uri === staged.handle))
     )
   ) {
     return notRun(reason.control("stageApproval.approvalArtifact", unobserved), evidence);
   }
-  const heldRetention = reviewObject(review.retention);
-  const heldDuration = heldRetention?.max_duration ?? heldRetention?.maxDuration;
-  const heldExpiry = heldRetention?.on_expiry ?? heldRetention?.onExpiry;
-  const row = Array.isArray(review.streams)
-    ? review.streams.map(reviewObject).find((candidate) => candidate?.name === streamName)
-    : undefined;
-  const constraint = reviewObject(row?.time_constraint) ?? reviewObject(row?.timeConstraint) ?? row;
-  const field = constraint?.field ?? constraint?.temporal_field;
-  const since = constraint?.since;
-  const until = constraint?.until;
+  const strictFormat = synthetic || reference;
+  const { heldDuration, heldExpiry, field, since, until } = heldLifecycleTerms(review, strictFormat, streamName);
   if (
     !synthetic &&
     (typeof heldDuration !== "string" ||
@@ -964,21 +1026,20 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         return checkReferenceClaimBinding(staged.artifact, handle, requestClientId, evidence);
       }
 
-      if (approvalArtifactFormat !== "synthetic-approval-review") {
-        return notRun(
-          reason.control(
-            "stageApproval.approvalArtifactFormat",
-            "The staged artifact has no independently identified review format for checking claim binding."
-          ),
-          evidence
-        );
-      }
-      const response = staged.artifact as {
-        review_revision?: unknown;
-        client_claims?: { attributed_to?: unknown; commitments?: unknown };
-      };
-      const bound = response.client_claims;
-      if (!(bound && reviewRevision) || response.review_revision !== reviewRevision) {
+      // Core Section 6 defines no envelope for the artifact. The two formats the suite knows keep their strict
+      // reading; any other body is read by shape: a `client_claims` object, the issued review revision
+      // carried somewhere in the body, and the client identity the body itself binds to the client id.
+      const synthetic = approvalArtifactFormat === "synthetic-approval-review";
+      const response = staged.artifact as { review_revision?: unknown };
+      const bound = (
+        synthetic
+          ? (staged.artifact as { client_claims?: unknown }).client_claims
+          : findKey(staged.artifact, "client_claims")?.value
+      ) as { attributed_to?: unknown; commitments?: unknown } | null | undefined;
+      const revisionIssued =
+        reviewRevision !== undefined &&
+        (synthetic ? response.review_revision === reviewRevision : carriesValue(staged.artifact, reviewRevision));
+      if (!(bound && typeof bound === "object" && revisionIssued)) {
         return notRun(
           reason.control(
             "stageApproval.approvalArtifact",
@@ -987,7 +1048,22 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      if (bound.attributed_to !== requestClientId) {
+      // Core renders attribution as "[client name] says:", so it names the client by display name, not by id.
+      // It is right when it is the request's client id or the display name the artifact itself binds to that id.
+      const names = boundClientNames(staged.artifact, requestClientId);
+      if (
+        bound.attributed_to !== requestClientId &&
+        !(typeof bound.attributed_to === "string" && names.includes(bound.attributed_to))
+      ) {
+        if (!synthetic && names.length === 0) {
+          return notRun(
+            reason.control(
+              "stageApproval.approvalArtifact",
+              "The artifact binds no display name for the requesting client, so the claims' attribution cannot be compared with it."
+            ),
+            evidence
+          );
+        }
         return fail("The approval artifact does not attribute the commitments to the requesting client.", evidence);
       }
       return isDeepStrictEqual(bound.commitments, [...COMMITMENTS])
