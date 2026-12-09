@@ -788,7 +788,20 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         "authorization_details",
         "pdpp_instance_bindings",
       ];
-      if (body && (body.active === true || contextFields.some((field) => Object.hasOwn(body, field)))) {
+      // A member that is present but null or empty (a placeholder in an error body) discloses no grant context.
+      const discloses = (value: unknown) =>
+        value !== null &&
+        value !== undefined &&
+        value !== "" &&
+        !(Array.isArray(value) && value.length === 0) &&
+        !(typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0);
+      if (
+        body &&
+        (body.active === true ||
+          contextFields.some(
+            (field) => Object.hasOwn(body, field) && discloses((body as Record<string, unknown>)[field])
+          ))
+      ) {
         return fail("Introspection returned grant or RS-only context without resource-server authentication.", [
           response.evidence,
         ]);

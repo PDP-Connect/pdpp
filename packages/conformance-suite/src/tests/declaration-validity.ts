@@ -280,6 +280,12 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
       if (!stream) {
         return suiteError("The baseline declaration carries no stream.");
       }
+      // With no seeded field the remote reference has nowhere to attach, so the negative would equal the control.
+      if (seeded.fields.length === 0) {
+        return notRun(
+          reason.fixture("seeded-streams", "A seeded stream with at least one field to carry the remote reference.")
+        );
+      }
 
       const control = await acceptedControl(adapter, base);
       if ("verdict" in control) {

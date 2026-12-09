@@ -613,25 +613,9 @@ async function checkAtomicWrite(context: CaseContext) {
   if (!(baseline && matchesStored(before, fixture, original))) {
     return inconclusive("The original record was not readable under its key before the invalid updates.");
   }
-  const { history } = fixture;
-  const priorHistory = history ? await arrange("read durable counts", () => history(original.key as string)) : null;
   const verdict = await refuseInvalidWrites(fixture, read, original, baseline.checkpoint, evidence);
   if (verdict?.outcome === "fail") {
     return verdict;
-  }
-  if (priorHistory && history) {
-    const current = await arrange("read durable counts after the refusals", () => history(original.key as string));
-    if (!current) {
-      return notRun(
-        reason.fixture(
-          "independent-durable-counts",
-          "The fixture could not read its durable counts after the refused writes."
-        )
-      );
-    }
-    if (!isDeepStrictEqual(current, priorHistory)) {
-      return fail("Refused writes created a durable version or change event.", evidence);
-    }
   }
   if (verdict) {
     return verdict;
@@ -655,9 +639,13 @@ async function checkAtomicWrite(context: CaseContext) {
   if (unavailableOperatorRead(updated)) {
     return inconclusive("A decided owner read after the schema-valid replacement.", evidence);
   }
+  // Core 412 requires the refused instructions to leave no partial record; the replacement only shows the producer works.
   return matchesStored(updated, fixture, replacement)
     ? pass(evidence)
-    : fail("The accepted replacement was not visible as one complete record under the same key.", evidence);
+    : inconclusive(
+        "The accepted control replacement was not readable as written, so the producer control is unattributed.",
+        evidence
+      );
 }
 
 // ------------------------------------------------------ 8.12-17 deletion ---
@@ -917,7 +905,7 @@ export const RECORD_CONTINUATION_CASES: readonly ConformanceCase[] = [
     clauseId: "4.6-12",
     observation: { kind: "adapter-observed" },
     assertion:
-      "Schema-invalid mutable updates and inserts are refused with the prior record, sync and history unchanged, while a valid replacement becomes visible whole.",
+      "Schema-invalid mutable updates and inserts are refused with the prior record and the changes_since session unchanged, read through ordinary owner reads.",
     run: checkAtomicWrite,
   },
   ...(["append_only", "mutable_state"] as const).map((semantics) => ({

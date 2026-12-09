@@ -589,8 +589,8 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
   requestShape(
     { clauseId: "6.11-5" },
     "resources-require-single-instance",
-    "A resource selection is valid with omitted instance selection, but not with more than one explicit instance.",
-    [detail([withResource])],
+    "Two explicit instance handles reach review without resources, and the same two handles with resources are refused (Core 2524). Core does not require an omitted instance selection to be accepted, so none is used.",
+    [detail([{ ...plain, instance_ids: ["fixture-1", "fixture-2"] }])],
     [
       {
         label: "resources with two explicit instance handles",

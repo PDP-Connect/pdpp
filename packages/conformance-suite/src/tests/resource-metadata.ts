@@ -364,24 +364,24 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       const body = object(metadata.json);
       const evidence = [metadata.evidence];
       const advertised = body?.pdpp_core_query_base;
-      const base =
-        typeof advertised === "string" && advertised.startsWith("/") && URL.parse(advertised, adapter.baseUrl);
+      // Core 2044/2047 name a "base path" and do not fix its origin, so a base on another origin is read where it points.
+      const base = typeof advertised === "string" && advertised.length > 0 && URL.parse(advertised, adapter.baseUrl);
       if (isNonDecision(metadata.status)) {
         return inconclusive(`HTTP ${metadata.status} did not decide this resource-server check.`, [metadata.evidence]);
       }
-      if (
-        metadata.status !== 200 ||
-        !base ||
-        base.origin !== new URL(adapter.baseUrl).origin ||
-        base.search ||
-        base.hash
-      ) {
-        return fail("Metadata did not publish a usable Core query base path at the resource origin.", evidence);
+      if (metadata.status !== 200 || !base || (base.protocol !== "http:" && base.protocol !== "https:")) {
+        return fail("Metadata did not publish a usable Core query base path.", evidence);
+      }
+      if (base.search || base.hash) {
+        return inconclusive(
+          "A query base without a search or fragment: Core does not say how to extend one that has them.",
+          evidence
+        );
       }
       if (body?.pdpp_provider_connect_version !== CORE_VERSION) {
         return fail("The protected resource metadata default contract must be the JSON string 0.1.", evidence);
       }
-      const endpoint = `${base.pathname.replace(TRAILING_SLASH, "")}/streams`;
+      const endpoint = `${base.origin}${base.pathname.replace(TRAILING_SLASH, "")}/streams`;
       const token = grant.accessToken;
       const implicit = await request(adapter.baseUrl, endpoint, { token });
       const explicit = await request(adapter.baseUrl, endpoint, { token, headers: { [VERSION_HEADER]: CORE_VERSION } });
