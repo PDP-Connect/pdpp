@@ -851,14 +851,15 @@ async function judgeForeignRecords(
  * so an exact filter on it must return a proper, non-empty subset.
  */
 function pickDiscriminatingFilter(
-  records: NonNullable<ListBody["data"]>
+  records: NonNullable<ListBody["data"]>,
+  declaredFields: readonly string[]
 ): { readonly field: string; readonly value: string } | undefined {
   const first = records[0]?.data;
   if (!first || records.length < 2) {
     return undefined;
   }
   for (const [field, value] of Object.entries(first)) {
-    if (typeof value !== "string") {
+    if (typeof value !== "string" || !declaredFields.includes(field)) {
       continue;
     }
     const matches = records.filter((r) => r.data?.[field] === value).length;
@@ -899,12 +900,12 @@ async function checkOwnerFilterNarrows({ adapter, streams, path }: CaseContext):
       )
     );
   }
-  const choice = pickDiscriminatingFilter(records);
+  const choice = pickDiscriminatingFilter(records, stream.fields);
   if (!choice) {
     return notRun(
       reason.fixture(
         "owner-filter-contrast",
-        "No string field separates the stream's records, so a filter cannot be shown to narrow."
+        "No declared string field separates the stream's records, so a filter cannot be shown to narrow."
       )
     );
   }
@@ -915,10 +916,16 @@ async function checkOwnerFilterNarrows({ adapter, streams, path }: CaseContext):
     query: { ...ownerQuery, [filterKey]: choice.value },
   });
   if (filtered.status === 400) {
+    const code = errorBody(filtered)?.code;
+    // Core 2888: owner filters are optional in v0.1. Name them absent only for a field the stream declares and
+    // a filter-rejection code; any other 400 is reported as observed, and neither is a pass.
+    const rejected = code === "invalid_request" || code === "unknown_field";
     return notRun(
       reason.input(
         INPUT.capability("owner-filters"),
-        `The target rejects an owner exact filter on declared field "${choice.field}" (400). Owner filters are optional in v0.1 (Core 2888), so the narrowing property does not apply.`
+        rejected
+          ? `The target rejects an owner exact filter on declared field "${choice.field}" (400 ${code}). Owner filters are optional in v0.1 (Core 2888), so the narrowing property does not apply.`
+          : `The owner exact filter on declared field "${choice.field}" returned 400${typeof code === "string" ? ` (${code})` : ""}; that does not show owner filters are absent, so the narrowing property was not decided.`
       )
     );
   }

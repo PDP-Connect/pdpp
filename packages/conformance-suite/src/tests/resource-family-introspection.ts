@@ -21,7 +21,8 @@ import { isCursorExpired, isNonDecision } from "../harness/http.ts";
 import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { INPUT, reason } from "../report/verdict.ts";
+import { reason } from "../report/verdict.ts";
+import { capabilityAbsent } from "./lifecycle-case.ts";
 import {
   clientInstanceQuery,
   dataOf,
@@ -419,15 +420,10 @@ const cacheAgesOut = defineCase(
   async (family, context) => {
     // A deployment that keeps no positive introspection result has no cached answer to age (the D1a cases in
     // lifecycle-cache.ts read the same declaration). This is a capability answer, so it needs no RS-to-AS capture.
-    const claim = context?.lifecycleDeployment?.capabilities?.["introspection-cache"];
-    if (claim?.supported === false && claim.source.trim()) {
-      const absent = {
-        outcome: "not-run",
-        reason: reason.input(
-          INPUT.capability("introspection-cache"),
-          `The adapter declares introspection-cache absent (${claim.source.trim()}).`
-        ),
-      } as const;
+    const declared =
+      context?.lifecycleDeployment && capabilityAbsent(context.lifecycleDeployment, "introspection-cache");
+    if (declared && declared.outcome === "not-run") {
+      const absent = { outcome: "not-run", reason: declared.reason } as AssertionOutcome;
       return { byRecord: { "8.L1957b": absent, "8.L2018a": absent, "RS-3c": absent, "S10-token-security-4": absent } };
     }
     facetOf(family);

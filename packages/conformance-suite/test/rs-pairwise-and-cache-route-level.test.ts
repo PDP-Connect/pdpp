@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
+import type { LifecycleDeployment } from "../src/harness/lifecycle-deployment.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startRouteLevelResourceStandIn } from "../src/harness/standins/resources-route-controls.ts";
 import type { AssertionResult } from "../src/report/result.ts";
@@ -12,6 +13,8 @@ import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const ORDER = "RS-33a/list-order-follows-the-frozen-sort-field";
 const FRESHNESS = "8.10-1/freshness-lists-each-authorized-instance-once";
+const LEAKED_TOKEN = /abcdef0123456789/u;
+const NAMES_CAPABILITY = /introspection-cache/u;
 const CACHE = "8.L1957b/rs-cached-introspection-ages-out";
 
 async function actualResults(family: ResourcesFamily, key: string) {
@@ -128,4 +131,26 @@ test("a requested advance without advancing the observed local clock does not ea
   const result = await actualResults(target.family, CACHE);
   assert.equal(legacyOutcomeName(outcome(result, "8.L1957b")), "not-verified");
   assert.deepEqual(target.seen(), { requests: 4, advances: [61, 6], revocations: 2 });
+});
+
+test("a declared-absent introspection cache is not-run with the source redacted, and a non-string source is ignored", async (t) => {
+  const target = await startRouteLevelResourceStandIn();
+  t.after(target.close);
+  const entry = RESOURCE_CASES.find(({ caseId }) => caseId === CACHE);
+  assert.ok(entry);
+  const run = (source: unknown) =>
+    runFamilyAssertions(entry, {
+      families: { resources: target.family },
+      lifecycleDeployment: {
+        capabilities: { "introspection-cache": { supported: false, source } },
+      } as unknown as LifecycleDeployment,
+    });
+  const secret = "Bearer abcdef0123456789abcdef0123456789";
+  const declared = await run(`docs say no cache ${secret}`);
+  assert.equal(outcome(declared, "8.L1957b"), "not-run");
+  assert.doesNotMatch(JSON.stringify(declared), LEAKED_TOKEN);
+  assert.match(JSON.stringify(declared), NAMES_CAPABILITY);
+  // A source that is not a string is no declaration: the case runs normally instead of throwing.
+  const malformed = await run({ nested: true });
+  assert.notEqual(outcome(malformed, "8.L1957b"), "not-run");
 });
