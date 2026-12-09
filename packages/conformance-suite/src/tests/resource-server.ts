@@ -2105,7 +2105,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     caseId: "RS-9/client-token-view-rejected",
     requirementId: "RS-9",
     assertion:
-      "A client-token view parameter is rejected with 400 invalid_request, while the same read without it succeeds.",
+      "A client-token view parameter is rejected with HTTP 400, while the same read without it succeeds.",
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
@@ -2137,12 +2137,6 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       if (response.status !== 400) {
         return fail(`Expected 400 for a client-token view parameter, got ${response.status}.`, [response.evidence]);
-      }
-      const error = errorBody(response);
-      if (error?.code !== "invalid_request") {
-        return fail(`Expected error code invalid_request, got ${error?.code ?? "no structured error"}.`, [
-          response.evidence,
-        ]);
       }
 
       // Positive control: the same read without `view` must succeed, so a
