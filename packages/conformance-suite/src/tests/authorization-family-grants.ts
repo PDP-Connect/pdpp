@@ -1479,6 +1479,53 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
   ),
 
+  defineAuthorizationCase(["6.13-1"], "retained-selection-expansion-at-review", async (family) => {
+    const preset = await retainedPresetName(family);
+    const view = await retainedViewName(family, SEEDS.dates.stream, [SEEDS.dates.cursor]);
+    const variants = [
+      {
+        label: "preset",
+        detail: selection({ streams: undefined, selection_preset: preset }),
+        name: FIXTURE.stream,
+        fields: [FIXTURE.floor, FIXTURE.minimum],
+      },
+      {
+        label: "view",
+        detail: selection({ streams: [{ name: SEEDS.dates.stream, view }] }),
+        name: SEEDS.dates.stream,
+        fields: [FIXTURE.floor, SEEDS.dates.cursor],
+      },
+      {
+        label: "wildcard",
+        detail: selection({ streams: [{ name: SEEDS.instants.stream, fields: ["*"] }] }),
+        name: SEEDS.instants.stream,
+        fields: [FIXTURE.floor, SEEDS.instants.cursor, SEEDS.instants.consent],
+      },
+    ] as const;
+
+    const mismatches: string[] = [];
+    for (const { label, detail, name, fields } of variants) {
+      const sent = await declaredSelectionRequest(family, detail);
+      if (!sent) throw stop.fixture("retained-selection-declaration", "The retained declaration for the submitted selection.");
+      const client = await oauth(family, family.client, sent);
+      // Preserve a declared-selection refusal with its captured exchange for the suite runner.
+      const review = await reviewFrom(family, await client.direct([detail]));
+      if (!review.shown) {
+        throw stop.fixture("authenticated-owner-review-terms", "The expanded streams and fields shown in authenticated owner review.");
+      }
+      const [row] = review.shown.streams;
+      if (review.shown.streams.length !== 1 || !row || row.name !== name || "view" in row || !sameFields(row.fields, fields)) {
+        mismatches.push(label);
+      }
+    }
+    return observed(
+      "Authenticated owner review of independently confirmed declaration selections",
+      mismatches.length === 0,
+      "The declared preset, declared view and field wildcard were explicit streams and fields before any owner choice.",
+      `The owner review did not show the retained expansion of: ${mismatches.join(", ")}.`
+    );
+  }),
+
   defineAuthorizationCase(["AS-4"], "expanded-wildcard-and-preset", async (family) => {
     const presetName = await retainedPresetName(family);
     const wildcard = await issue(family, selection({ streams: [{ name: "*", fields: ["*"] }] }));

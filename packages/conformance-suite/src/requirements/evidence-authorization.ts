@@ -379,6 +379,15 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
       "Assess whether the independent method could have detected a systematic difference at the stated limit on each measured path. Few samples or an undetected difference alone do not pass a path.",
   },
   {
+    id: "retained-selection-expansion-at-review",
+    clauseIds: ["6.13-1"],
+    method: "executable-coverage",
+    setup: "Resolve one preset and one view from the retained declaration. Submit each separately, and submit a field wildcard.",
+    controls: "Read authenticated owner review before applying any owner choices.",
+    observe: "Compare explicit streams and fields with the retained declaration, or keep a refusal attributable to its declared selection.",
+    applicabilityEvidence: "Bind each request to the retained declaration read for the exact source and revision.",
+  },
+  {
     id: "owner-ceiling-and-choices",
     clauseIds: ["6.13-1", "6.13-2", "6.13-3", "6.14-1", "6.14-2", "6.14-8", "6.14-9", "6.16-19", "6.16-20"],
     method: "executable-coverage",

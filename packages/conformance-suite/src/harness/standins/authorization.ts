@@ -20,6 +20,7 @@ import type {
   RepresentativeIdentityEvidence,
 } from "../families/authorization.ts";
 import { AUTHORIZATION_MEMORY_LIMIT } from "../families/authorization.ts";
+import { ProductAnswer } from "../product-answer.ts";
 import type { IdentifierElection, IdentityNames } from "../selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../selection-fixture.ts";
 import { startClientViewResource } from "./authorization-client-view.ts";
@@ -1126,6 +1127,19 @@ export function createAuthorizationStandIn(
         return null;
       }
       const { detail, params } = pending;
+      // Fault one concrete declared wildcard at authenticated review, not a public RAR refusal.
+      if (
+        fault === "6.13-1" && Array.isArray(detail.streams) &&
+        detail.streams.some((stream) => {
+          const row = object(stream);
+          return row?.name === SEEDS.instants.stream && Array.isArray(row.fields) && row.fields.length === 1 && row.fields[0] === "*";
+        })
+      ) {
+        throw new ProductAnswer("authorization.review", {
+          status: 400,
+          request: { method: "GET", url: interaction.href },
+        });
+      }
       const declaration = fault === "AS-16a" ? currentDeclaration : pending.declaration;
       const clientId = params.get("client_id") ?? "";
       const sessions = choice.representativeSessions;

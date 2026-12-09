@@ -4817,9 +4817,13 @@ const SECTION_6: readonly ClauseEntry[] = [
           "The order in which the AS expands presets and applies owner choices is internal; the AS must state its operation order.",
       },
     },
-    caseIds: ["AS-4/wildcard-fields-expanded-before-issuance", "AS-4/wildcard-stream-name-expanded-before-issuance"],
+    caseIds: [
+      "AS-4/wildcard-fields-expanded-before-issuance",
+      "AS-4/wildcard-stream-name-expanded-before-issuance",
+      "6.13-1/authorization-family-retained-selection-expansion-at-review",
+    ],
     gapNote:
-      "The cases observe explicit field and stream wildcard expansion in review. Preset expansion, instance and resource resolution and the timing of owner choices are unobserved.",
+      "Review observes preset, view and wildcard expansion before taking a choice in the exercised paths. The internal order and instance and resource resolution remain unobserved.",
   },
   {
     clauseId: "6.13-2",
