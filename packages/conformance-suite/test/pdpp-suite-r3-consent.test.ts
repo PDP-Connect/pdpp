@@ -25,7 +25,6 @@ const CLOSED: Readonly<Record<string, Closed>> = {
   "6.R1023-1": { caseId: "AS-50a/authorization-family-hosted-identity-and-policy", fault: "AS-50a" },
   "6.R1032-1": { caseId: TRUST_CASE, fault: "6.R1032-1" },
   "6.R1034-1": { caseId: TRUST_CASE, fault: "6.R1034-2" },
-  "5.R879-1": { caseId: "5.R879-1/authorization-family-consent-time-meaning-rendered", fault: "5.R879-1" },
   "S11-data-minimization-2": {
     caseId: "S11-data-minimization-2/authorization-family-requested-streams-and-fields-displayed",
     fault: "S11-data-minimization-2",
@@ -94,6 +93,20 @@ test("each closed record fails with its seeded fault on, and the case names the 
     const results = await runFamilyAssertions(caseNamed(caseId), { families: { authorization: stand } });
     assert.equal(resultFor(results, caseId, record).outcome, "fail", `${record} under ${fault}`);
   }
+});
+
+// Core 879 asks for the declared meaning, not its exact words: the declared text passes, and a review without it is left
+// for a human reading of the captured page instead of failing a product that conveys the meaning in other words.
+test("5.R879-1 passes on the declared meaning and leaves a review without it Not verified, never failed", async () => {
+  const caseId = "5.R879-1/authorization-family-consent-time-meaning-rendered";
+  const clean = await runFamilyAssertions(caseNamed(caseId), {
+    families: { authorization: createAuthorizationStandIn() },
+  });
+  assert.equal(resultFor(clean, caseId, "5.R879-1").outcome, "pass");
+  const stand = createAuthorizationStandIn();
+  stand.fault("5.R879-1");
+  const omitted = await runFamilyAssertions(caseNamed(caseId), { families: { authorization: stand } });
+  assert.equal(resultFor(omitted, caseId, "5.R879-1").outcome, "not-run");
 });
 
 test("the domain-control atoms are not reported as suite gaps", () => {
