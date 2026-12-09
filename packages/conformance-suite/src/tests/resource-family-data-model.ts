@@ -1,7 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { CaseStop } from "../harness/case-stop.ts";
 import { RESOURCE_SCOPE_PROBE_LIMITS as LIMIT } from "../harness/families/resources.ts";
+import { ProductAnswer } from "../harness/product-answer.ts";
 import {
   dataOf,
   decodedListReply,
@@ -55,16 +57,22 @@ const fanIn = defineCase("fan-in-requires-explicit-handles", ["7-1398-7"], async
     records: { shared },
   } = family.fixture.cast;
   const seen = new Observation("The same record key under two grant scopes", true);
-  const grants = await Promise.all(
-    [[first], [first, second]].map(async (requested) => ({
-      requested,
-      grant: await grantOf(family, [{ name: primary, fields: ["id", "title"], instanceIds: requested }]),
-    }))
-  );
-  for (const { requested, grant } of grants) {
+  // The one-handle leg is decided before the explicit two-handle grant is requested. Core 1398 does not oblige a
+  // server to issue a grant that lists two instances of one stream, so a refusal of that grant leaves its leg
+  // undecided (the refusal passes through as the Not run reason), while a failure of the one-handle leg still fails.
+  for (const requested of [[first], [first, second]]) {
+    let grant: Awaited<ReturnType<typeof grantOf>>;
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: The narrow grant is observed before the broad one is requested.
+      grant = await grantOf(family, [{ name: primary, fields: ["id", "title"], instanceIds: requested }]);
+    } catch (error) {
+      if (seen.failed && (error instanceof CaseStop || error instanceof ProductAnswer)) {
+        return seen.outcome();
+      }
+      throw error;
+    }
     const { token } = grant;
     const handles = requested.map((instance) => servedHandle(grant, instance));
-    // biome-ignore lint/performance/noAwaitInLoops: Preserve the narrow and broad grant observations in order.
     const reply = await seen.get(family, `/streams/${encodeURIComponent(primary)}/records`, {
       token,
       query: { limit: LIMIT.fanIn },

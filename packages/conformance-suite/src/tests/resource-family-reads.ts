@@ -1056,40 +1056,22 @@ const grantAndRequestedProjection = defineCase(
   async (family) => {
     const { instances, streams, records } = family.fixture.cast;
     const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
-    const broadGrant = await grantOf(family, [
-      { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first, instances.second] },
-    ]);
+    // One instance is granted while the other instance's rows sit in storage, so the grant filter is observable
+    // without asking the product to accept a grant that lists two instances of one stream (fan-in).
     const narrowGrant = await grantOf(family, [
       { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
-    const { token: broad } = broadGrant;
     const { token: narrow } = narrowGrant;
-    // Each client's rows name the handles its own grant serves (Core 1429), which a pairwise server gives apart.
-    const firstOf = (grant: ResourceGrant) => servedHandle(grant, instances.first);
-    const secondOf = (grant: ResourceGrant) => servedHandle(grant, instances.second);
+    // The client's rows name the handle its own grant serves (Core 1429), which a pairwise server gives apart.
+    const firstHandle = servedHandle(narrowGrant, instances.first);
     const seen = new Observation("Client stream list with an explicit sparse fieldset", true);
-    const both = await seen.get(family, path, { token: broad, query: { limit: SPARSE_LIST_PROBE_LIMIT } });
     const first = await seen.get(family, path, { token: narrow, query: { limit: SPARSE_LIST_PROBE_LIMIT } });
-    if (
-      object(both.json).has_more !== false ||
-      !decodedListReply(both) ||
-      !dataOf(both).some((row) => row.id === records.secondOnly && row.instance_id === secondOf(broadGrant))
-    ) {
-      return seen.unobservable(
-        reason.fixture(
-          "broad-list-control-showing-fixture",
-          "A broad list control showing a fixture row in the other instance"
-        )
-      );
-    }
     if (
       object(first.json).has_more !== false ||
       !decodedListReply(first) ||
       !dataOf(first).some(
         (row) =>
-          row.id === records.shared &&
-          row.instance_id === firstOf(narrowGrant) &&
-          typeof object(row.data).title === "string"
+          row.id === records.shared && row.instance_id === firstHandle && typeof object(row.data).title === "string"
       )
     ) {
       return seen.unobservable(
@@ -1099,6 +1081,12 @@ const grantAndRequestedProjection = defineCase(
         )
       );
     }
+    seen.expect(
+      dataOf(first).every((row) => row.id !== records.secondOnly && row.instance_id === firstHandle),
+      "The unprojected list served only the granted instance.",
+      "The list served a record from an instance the grant does not name.",
+      [first]
+    );
     const projected = await seen.get(family, path, {
       token: narrow,
       query: { limit: SPARSE_LIST_PROBE_LIMIT, fields: "id" },
@@ -1108,23 +1096,20 @@ const grantAndRequestedProjection = defineCase(
         reason.fixture("complete-sparse-list-narrowed-fixture", "A complete sparse list for the narrowed fixture grant")
       );
     }
-    const expected = dataOf(both)
-      .filter((row) => row.instance_id === firstOf(broadGrant))
-      .map((row) => `${row.instance_id}/${row.id}`);
-    seen.expect(true, "The broad and instance-restricted controls supplied comparable rows.", "", [both, first]);
+    const expected = dataOf(first).map((row) => `${row.instance_id}/${row.id}`);
     seen.expectResponse(
       projected,
       decodedListReply(projected) &&
         sameSet(idsOf(projected), expected) &&
         dataOf(projected).every(
           (row) =>
-            row.instance_id === firstOf(narrowGrant) &&
+            row.instance_id === firstHandle &&
             object(row.data).id === row.id &&
             Object.keys(object(row.data)).every((key) => key === "id")
         ),
       "The same granted instance was served and the sparse request withheld the granted title.",
       "The sparse client list did not apply both the grant's instance restriction and the explicit fieldset.",
-      "A deciding sparse list after the broad and narrowed controls"
+      "A deciding sparse list after the narrowed control"
     );
     return seen.outcome();
   }
