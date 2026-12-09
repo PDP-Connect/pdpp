@@ -6,7 +6,7 @@ import { errorBody, isNonDecision, request, requestCore, VERSION_ASSERTION_RECOR
 import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
 import { rawHeaderFetch } from "../harness/raw-fetch.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, shareObservation } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass, shareObservation } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { matchesFreshnessMembership } from "./freshness-membership.ts";
@@ -125,6 +125,27 @@ async function captureClientFreshness({ adapter, path }: CaseContext, stream: st
   return { samples, complete, evidence };
 }
 
+/**
+ * Core 2175: a resource server MAY attach `freshness`; the duties of 2604 begin "When it attaches `freshness`", so a complete
+ * capture of the listing, metadata and a record page with no `freshness` member is the observed absence of the trigger.
+ */
+function freshnessNotAttached(stream: string, evidence: readonly Evidence[]): CaseVerdict {
+  return notApplicable(
+    "Core 2604: the sampled stream listing, stream metadata and record page attached no freshness.",
+    {
+      condition: { coreLine: 2604, condition: "When it attaches `freshness`" },
+      evidence: [
+        {
+          source: `/streams/${stream}`,
+          observation:
+            "The stream listing, stream metadata and a record page, read under a client grant, carried no freshness member.",
+        },
+      ],
+    },
+    evidence
+  );
+}
+
 export function freshnessDeclarationOutcome(
   metadata: Record<string, unknown> | undefined,
   decisive: boolean
@@ -163,10 +184,7 @@ async function captureClientFreshnessWithMetadata(context: CaseContext) {
       // Freshness is a MAY (Core 2175); the 2195 and 2604 duties begin only once it is attached.
       // An incomplete capture can still change on a rerun, so only a complete one is decided.
       verdict: complete
-        ? notRun(
-            reason.input("capability:freshness", "The stream listing, metadata and record page attached no freshness."),
-            evidence
-          )
+        ? freshnessNotAttached(stream.name, evidence)
         : inconclusive("Requires successful reads of the sampled Core freshness surfaces.", evidence),
     };
   }
@@ -628,12 +646,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       if (!complete) {
         return inconclusive("Requires successful reads of the sampled Core freshness surfaces.", evidence);
       }
-      return samples.length
-        ? pass(evidence)
-        : notRun(
-            reason.input("capability:freshness", "The stream listing, metadata and record page attached no freshness."),
-            evidence
-          );
+      return samples.length ? pass(evidence) : freshnessNotAttached(stream.name, evidence);
     },
   },
 ];
