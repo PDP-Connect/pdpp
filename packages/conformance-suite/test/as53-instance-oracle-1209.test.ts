@@ -16,6 +16,7 @@ import { SELECTION_RESOLUTION_CASES } from "../src/tests/selection-resolution.ts
 const id = "AS-53/required-ineligible-stream-denies-and-optional-is-unapproved";
 const scenario = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId === id);
 assert.ok(scenario);
+const checkedScenario = scenario;
 
 const clientId = "synthetic-client";
 const grantId = "synthetic-grant";
@@ -92,7 +93,7 @@ function run(fallback: SelectionDecision, required = refused) {
       });
     },
   };
-  return scenario.run({ adapter: { selectionFixture: () => Promise.resolve(fixture) } } as CaseContext);
+  return checkedScenario.run({ adapter: { selectionFixture: () => Promise.resolve(fixture) } } as CaseContext);
 }
 
 test("AS-53 accepts a client alias when trusted same-grant evidence maps it to the selected owner instance", async () => {

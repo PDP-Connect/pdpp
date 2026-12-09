@@ -51,7 +51,7 @@ const PATTERN_1 = /accepted invalid request 8 \(of 8\)/u;
 const PATTERN_2 = /retained consent evidence.*\(target\)/u;
 const PATTERN_3 = /rendered final owner review.*\(target\)/u;
 const PATTERN_4 = /time explanation of the final owner review.*\(target\)/u;
-const PATTERN_5 = /phrasing the suite samples.*\(target\)/u;
+const PATTERN_5 = /sampled ISO or unambiguous English wording.*\(target\)/u;
 const PATTERN_6 = /omits a field the unprojected read carries/u;
 const PATTERN_8 = /A valid control the target accepts: the target refused valid control 7 \(of 8\).*\(target\)/u;
 

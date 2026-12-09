@@ -19,7 +19,8 @@ import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 import type { LegacyAssertionResult } from "./legacy-view.ts";
 
 function standIn(fault?: AuthorizationFault) {
-  const stand = createAuthorizationStandIn();
+  // The grant's expiry is the AS's own policy (Core: the AS chooses it), so the records that compare it need one.
+  const stand = createAuthorizationStandIn(undefined, { policyExpiry: true, offersOwnerExpiry: false });
   stand.fault(fault);
   return stand;
 }
@@ -58,7 +59,9 @@ const withOutcome = (found: Record<string, LegacyAssertionResult>, outcome: Lega
 // ---------------------------------------------------------------- AS-15a ---
 
 const EXACT = "AS-15a/authorization-family-exact-review-and-stale-approval";
-const EXACT_RECORDS = ["AS-15a", "AS-15b", "AS-15c", "6.16-11", "6.16-21", "7.2-6", "7.2-8", "7.2-15", "7.2-17"];
+// 6.16-21 moved to its own case (EXPIRY below), which compares the expiry the owner saw with the one issued.
+const EXACT_RECORDS = ["AS-15a", "AS-15b", "AS-15c", "6.16-11", "7.2-6", "7.2-8", "7.2-15", "7.2-17"];
+const EXPIRY = "6.16-21/authorization-family-review-and-issued-expiry";
 
 /** The review, its approval artifact and the retained copy change together, so only the changed term is wrong. */
 const sameEverywhere =
@@ -77,10 +80,10 @@ test("AS-15a: the honest stand-in passes every record the case cites", async () 
   assert.deepEqual(withOutcome(found, "pass").sort(byCode), [...EXACT_RECORDS].sort(byCode));
 });
 
-test("AS-15a: a review that omits the grant expiry fails 6.16-21 and no other record", async () => {
+test("a review that omits the grant expiry fails 6.16-21", async () => {
   const found = await judged(
-    EXACT,
-    reviewing(sameEverywhere(({ expiresAt: _expiry, ...terms }) => terms as AuthorizationReviewTerms))
+    EXPIRY,
+    reviewing(sameEverywhere((terms) => ({ ...terms, expiresAt: null }) as unknown as AuthorizationReviewTerms))
   );
   assert.deepEqual(withOutcome(found, "fail"), ["6.16-21"]);
 });

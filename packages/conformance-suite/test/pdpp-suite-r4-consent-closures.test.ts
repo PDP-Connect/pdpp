@@ -18,7 +18,12 @@ const caseNamed = (prefix: string) => {
 };
 
 function standIn(fault?: AuthorizationFault, supportsProcessingPermission = false): AuthorizationFamily {
-  const family = createAuthorizationStandIn(undefined, { supportsProcessingPermission });
+  const family = createAuthorizationStandIn(undefined, {
+    supportsProcessingPermission,
+    // The grant's expiry is the AS's own policy, so the expiry records have one to compare.
+    policyExpiry: true,
+    offersOwnerExpiry: false,
+  });
   family.fault(fault);
   return family;
 }

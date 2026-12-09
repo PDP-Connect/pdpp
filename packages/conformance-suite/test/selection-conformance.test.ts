@@ -463,6 +463,19 @@ function fixture(defect?: string): SelectionFixture {
               result = { ...result, ...(defect === "omit-issued-expiry" ? {} : { expires_at: authority.expiresAt }) };
               return {
                 outcome: oauthSuccess(result),
+                // The enforcing resource server's own record of which owner instance this grant's client handle
+                // names, so the check does not equate two namespaces by string.
+                instanceBindings: [
+                  {
+                    authority: "rs-enforcement" as const,
+                    clientHandle: INSTANCE,
+                    clientId: CLIENT,
+                    grantId: String(result.grant_id),
+                    ownerInstanceId: INSTANCE,
+                    sourceId: FIXTURE.source,
+                    stream: FIXTURE.stream,
+                  },
+                ],
                 retained: {
                   ...terms,
                   expiresAt: defect === "change-retained-expiry" ? "2028-02-01T00:00:00Z" : authority.expiresAt,

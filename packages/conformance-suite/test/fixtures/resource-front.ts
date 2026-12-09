@@ -69,7 +69,31 @@ export async function behind(
   const peer = await startResources();
   const front = await startEditProxy(peer.queryBase, typeof edit === "function" ? edit(peer) : edit);
   try {
-    await judge({ ...peer, queryBase: `${front.origin}/v1`, resource: front.origin }, peer);
+    // A reread the case opens (for example a replay after an expired cursor) goes through the same edit, as a real
+    // product would answer every connection the same way.
+    const reopen = peer.openRecordReads;
+    const family: ResourcesFamily = {
+      ...peer,
+      queryBase: `${front.origin}/v1`,
+      resource: front.origin,
+      ...(reopen && {
+        openRecordReads: async () => {
+          const fresh = await reopen();
+          const again = await startEditProxy(
+            fresh.family.queryBase,
+            typeof edit === "function" ? edit(fresh.family) : edit
+          );
+          return {
+            family: { ...fresh.family, queryBase: `${again.origin}/v1`, resource: again.origin },
+            close: async () => {
+              await again.close();
+              await fresh.close();
+            },
+          };
+        },
+      }),
+    };
+    await judge(family, peer);
   } finally {
     await front.close();
     await peer.close();
