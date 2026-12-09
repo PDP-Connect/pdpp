@@ -1,0 +1,91 @@
+[
+ {
+  "test": "family:AS-5a/authorization-family-one-selection-form",
+  "source": [
+   "src/tests/target-inputs.ts:158"
+  ],
+  "coreLines": [
+   2518
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-5a",
+   "AS-5b",
+   "AS-5c"
+  ],
+  "vana": {
+   "outcome": "error",
+   "reason": "error: Observation of AS-5a: The binding-neutral Source validation verdict for a request with both selection forms and for one with neither (Core 2518); the OAuth mapping alone does not identify the Source verdict. The suite's target adapter defines no member for this yet.; inconclusive: The target'"
+  }
+ },
+ {
+  "test": "family:6.R1032-1/authorization-family-trust-signal-and-logo-rendering",
+  "source": [
+   "src/tests/target-inputs.ts:45"
+  ],
+  "coreLines": [
+   1032,
+   1033,
+   1034
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "6.R1032-1",
+   "6.R1033-1-m",
+   "6.R1033-2",
+   "6.R1034-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Vana's Personal Server cannot set a client's registered name or trust status. Its client registry is read at boot and holds no name or trust field, and its owner review never reads a registry name or trust status. A binding name needs the client's metadata document, fetched over public HTTP"
+  }
+ },
+ {
+  "test": "family:P4-3/token-family-receipt-time-view",
+  "source": [
+   "src/tests/token-family.ts:3827"
+  ],
+  "coreLines": [
+   2670,
+   2781
+  ],
+  "levels": [
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "P4-3",
+   "P4-4",
+   "S10-revocation-15"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: An owner receipt view showing the receipt time recorded for an erasure instruction and the deletion date it implies; not-run: An owner receipt view showing the receipt time recorded for an erasure instruction and the deletion date it implies; not-run: An owner receipt view showing the recei"
+  }
+ },
+ {
+  "test": "family:AS-9/token-family-one-grant-token-binding",
+  "source": [
+   "src/tests/token-family.ts:678"
+  ],
+  "coreLines": [
+   2522
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-9"
+  ],
+  "section9Item": "For Core `data-access` details, issues access tokens bound to specific grants. Access tokens include the PDPP introspection extension fields. Binds each Core client token to exactly one grant. Without a companion credential binding, rejects more than one Core data-access detail with `invalid_authori",
+  "vana": {
+   "outcome": "inconclusive",
+   "reason": "inconclusive: Each observed token was bound to its own grant: An independently observed binding inventory declaring no companion binding, so a multi-detail refusal is owed"
+  }
+ }
+]

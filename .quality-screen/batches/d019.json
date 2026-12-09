@@ -1,0 +1,163 @@
+[
+ {
+  "test": "family:6.17-1/unique-stream-names-per-published-preset",
+  "source": [
+   "src/tests/v1-10-migrate-sourceartifacts.ts:36"
+  ],
+  "coreLines": [
+   1318
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "6.17-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "legacy:AS-13/unrecognized-view-uri-treated-as-opaque",
+  "source": [
+   "src/tests/views.ts:327",
+   "src/requirements/matrix.ts:2363"
+  ],
+  "coreLines": [
+   920
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.8-4",
+   "AS-13"
+  ],
+  "section9Item": "Resolves view names to field lists at issuance time; stores resolved `fields` and `required_fields` in the `StreamGrant`. Freezes `cursor_field` as `sort_field` when its format is `date` or `date-time` and the grant includes it; otherwise omits `sort_field`. Client-token record reads reject query-ti",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:selectionCapabilitiesArePublic\", \"text\": \"The adapter has not established public view capabilities independent of owner eligibility.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-25/client-freshness-granularity-is-advertised",
+  "source": [
+   "src/requirements/matrix.ts:10820"
+  ],
+  "coreLines": [
+   2040
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.5-4",
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:capability:freshness\", \"text\": \"PICS answered No for freshness; this conditional record was not run. A worksheet answer does not prove inapplicability.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-25/freshness-capability-is-discoverable",
+  "source": [
+   "src/requirements/matrix.ts:10820",
+   "src/requirements/matrix.ts:13691"
+  ],
+  "coreLines": [
+   2040
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "12.4-2",
+   "8.5-4",
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:capability:freshness\", \"text\": \"PICS answered No for freshness; this conditional record was not run. A worksheet answer does not prove inapplicability.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-25/client-freshness-omits-failure-time",
+  "source": [
+   "src/requirements/matrix.ts:11048"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.10-3",
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:freshness\", \"text\": \"The stream listing, metadata and record page attached no freshness.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-25/client-freshness-aligns-with-declared-granularity",
+  "source": [
+   "src/requirements/matrix.ts:11068"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.10-4",
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:freshness\", \"text\": \"The stream listing, metadata and record page attached no freshness.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-25/client-freshness-granularity-is-at-least-an-hour",
+  "source": [
+   "src/requirements/matrix.ts:11083"
+  ],
+  "coreLines": [
+   2195
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.10-5",
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:capability:freshness\", \"text\": \"PICS answered No for freshness; this conditional record was not run. A worksheet answer does not prove inapplicability.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-25/client-freshness-uses-closed-intervals",
+  "source": [
+   "src/requirements/matrix.ts:11100"
+  ],
+  "coreLines": [
+   2195
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "8.10-6",
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:capability:freshness\", \"text\": \"PICS answered No for freshness; this conditional record was not run. A worksheet answer does not prove inapplicability.\"}"
+  }
+ }
+]

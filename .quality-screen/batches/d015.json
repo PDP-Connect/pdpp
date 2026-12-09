@@ -1,0 +1,238 @@
+[
+ {
+  "test": "family:AS-48a/authorization-family-retrieval-policy-audit",
+  "source": [
+   "src/tests/target-inputs.ts:111",
+   "src/tests/case-judgements.ts:224",
+   "src/tests/case-judgements.ts:420"
+  ],
+  "coreLines": [
+   942,
+   944,
+   2564
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "5.R942-1",
+   "5.R942-2",
+   "5.R942-3a",
+   "5.R942-3b",
+   "5.R944-1",
+   "5.R944-2",
+   "AS-48a",
+   "AS-48b",
+   "AS-48c",
+   "AS-48d"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Exact retained declaration read-back (the server retains a snapshot but publishes no route that returns the accepted document); not-run: Exact retained declaration read-back (the server retains a snapshot but publishes no route that returns the accepted document); not-run: Exact retained de"
+  }
+ },
+ {
+  "test": "family:8.L1995a/token-family-introspection-response-members",
+  "source": [
+   "src/tests/target-inputs.ts:142",
+   "src/tests/case-judgements.ts:368",
+   "src/tests/case-judgements.ts:448"
+  ],
+  "coreLines": [
+   1995,
+   1996,
+   1998,
+   1999,
+   2001,
+   2002,
+   2006,
+   2014,
+   2028,
+   2534,
+   2730
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.3-18",
+   "8.L1995a",
+   "8.L1996a",
+   "8.L1998a",
+   "8.L1999a",
+   "8.L2001a",
+   "8.L2002a",
+   "8.L2002b",
+   "8.L2006a",
+   "8.L2028a",
+   "AS-18a",
+   "AS-18b",
+   "S10-token-security-3"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; not-run: Authenticated resource-server introspection captures from the target adapter's separatedIntrospectionFixture member: the suite introspects as a client, which must not receive instance bindings.; pass: ; pass: ; not-run: Authenticated resource-"
+  }
+ },
+ {
+  "test": "family:AS-21a/authorization-family-invalid-persisted-state-fails-closed",
+  "source": [
+   "src/tests/target-inputs.ts:161",
+   "src/tests/case-judgements.ts:220"
+  ],
+  "coreLines": [
+   1477,
+   2537
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7-1477-0",
+   "7-1477-1",
+   "7-1477-2",
+   "AS-21a",
+   "AS-21b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Isolated persisted authorization state loader; not-run: Isolated persisted authorization state loader; not-run: Isolated persisted authorization state loader; not-run: Isolated persisted authorization state loader; not-run: Isolated persisted authorization state loader"
+  }
+ },
+ {
+  "test": "family:RS-9a/filter-rejected-before-declaration",
+  "source": [
+   "src/tests/target-inputs.ts:165",
+   "src/tests/case-judgements.ts:339"
+  ],
+  "coreLines": [
+   2587
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-9a",
+   "RS-9a-lookup-order"
+  ],
+  "vana": {
+   "outcome": "error",
+   "reason": "pass: ; error: Observation of RS-9a-lookup-order: A trace of the resource server's lookups of the current declaration or serving metadata, ordered against the refusal: the status and body are the same whether the refusal came before them or after. The suite's target adapter defines no member for thi"
+  }
+ },
+ {
+  "test": "family:RS-15a/client-stream-metadata-is-a-grant-projection",
+  "source": [
+   "src/tests/target-inputs.ts:167",
+   "src/tests/case-judgements.ts:343",
+   "src/tests/case-judgements.ts:433"
+  ],
+  "coreLines": [
+   2110,
+   2594
+  ],
+  "levels": [
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2110a",
+   "8.L2110b",
+   "8.L2110c",
+   "8.L2110d",
+   "8.L2110f",
+   "RS-15a",
+   "RS-15b",
+   "RS-15c"
+  ],
+  "vana": {
+   "outcome": "error",
+   "reason": "pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; error: Observation of RS-15b: A control that changes the source declaration between grant issuance and the read, and reports the declaration version before and after. The suite's target adapter defines no member for this yet.; error: Observation of RS-"
+  }
+ },
+ {
+  "test": "legacy:AS-21/upgrade-requires-fresh-consent-for-unlinked-family",
+  "source": [
+   "src/tests/target-inputs.ts:20",
+   "src/requirements/matrix.ts:13233"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "10.2-9",
+   "AS-21"
+  ],
+  "section9Item": "Rejects unsupported persisted authorization state before introspection or request handling. Does not reconstruct missing facts from current configuration and requires fresh consent when no migration applies.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:writer-reader-upgrade-controls\", \"text\": \"No controlled writer-to-reader upgrade with ordinary refresh, read and introspection.\"}"
+  }
+ },
+ {
+  "test": "family:AS-2a/authorization-family-public-capabilities",
+  "source": [
+   "src/tests/target-inputs.ts:29",
+   "src/tests/target-inputs.ts:155",
+   "src/tests/case-judgements.ts:167"
+  ],
+  "coreLines": [
+   2515
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-2a",
+   "AS-2b",
+   "AS-2c",
+   "AS-2d"
+  ],
+  "vana": {
+   "outcome": "error",
+   "reason": "error: A public probe: every request this case sends for the record is invalid only through the source declaration, whose acceptance is private owner state (Core 1214, 2515). What those requests show about private eligibility is judged by the records about owner-dependent eligibility, not by public "
+  }
+ },
+ {
+  "test": "family:AS-34a/authorization-family-localized-display-binding",
+  "source": [
+   "src/tests/target-inputs.ts:39",
+   "src/tests/case-judgements.ts:180",
+   "src/tests/case-judgements.ts:414"
+  ],
+  "coreLines": [
+   1077,
+   1079,
+   1080,
+   1081,
+   1083,
+   1411,
+   2550
+  ],
+  "levels": [
+   "must",
+   "normative-statement",
+   "should"
+  ],
+  "clauses": [
+   "6.5-5",
+   "6.R1077-1",
+   "6.R1079-1",
+   "6.R1080-1",
+   "6.R1081-1",
+   "7.2-12",
+   "AS-34a",
+   "AS-34b",
+   "AS-34c",
+   "AS-34d"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: An owner language preference at the AS (none exists: the language priority list is the request's ui_locales alone, Core 1079); not-run: An owner language preference at the AS (none exists: the language priority list is the request's ui_locales alone, Core 1079); not-run: An owner language p"
+  }
+ }
+]

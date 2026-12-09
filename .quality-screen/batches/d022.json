@@ -1,0 +1,183 @@
+[
+ {
+  "test": "legacy:RS-25/freshness-page-membership-matches-frozen-grant",
+  "source": [
+   "src/tests/case-judgements.ts:129",
+   "src/requirements/matrix.ts:11123"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.10-7",
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:capability:freshness\", \"text\": \"PICS answered No for freshness; this conditional record was not run. A worksheet answer does not prove inapplicability.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-22/separated-date-time-window-uses-introspected-constraint",
+  "source": [
+   "src/tests/case-judgements.ts:61",
+   "src/requirements/matrix.ts:6838",
+   "src/requirements/matrix.ts:6862"
+  ],
+  "coreLines": [
+   1508,
+   1510
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "7.10-1",
+   "7.10-2",
+   "RS-22"
+  ],
+  "section9Item": "Compares time values and bounds by the grant's frozen `time_constraint.type`, never a current declaration, as calendar dates or exact instants, without a host, viewer, or owner time zone. Validates values itself under RFC 3339, including its leap-second rule. Excludes a record whose value is absent,",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:local-equivalent-capture\", \"text\": \"A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-22/separated-date-window-uses-introspected-constraint",
+  "source": [
+   "src/tests/case-judgements.ts:62",
+   "src/requirements/matrix.ts:6837",
+   "src/requirements/matrix.ts:6861"
+  ],
+  "coreLines": [
+   1508,
+   1510
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "7.10-1",
+   "7.10-2",
+   "RS-22"
+  ],
+  "section9Item": "Compares time values and bounds by the grant's frozen `time_constraint.type`, never a current declaration, as calendar dates or exact instants, without a host, viewer, or owner time zone. Validates values itself under RFC 3339, including its leap-second rule. Excludes a record whose value is absent,",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:local-equivalent-capture\", \"text\": \"A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-46/P3-narrowing-erases-old-grant-and-binds-new-fields",
+  "source": [
+   "src/tests/case-judgements.ts:89",
+   "src/requirements/other-party.ts:338"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "AS-46"
+  ],
+  "section9Item": "On security revocation, shows the owner the ending and its reason and offers the disposition. Before decommission, offers a disposition for every grant whose held data may remain, shows the stage of each disposition, and warns about each `delete` that no client has received. In a narrowing flow, sta",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:narrowingFixture\", \"text\": \"No normal owner narrowing flow or independently selected field fixture.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-3/client-claims-stay-outside-the-resolved-grant",
+  "source": [
+   "src/tests/consent-artifact.ts:1036",
+   "src/requirements/matrix.ts:6109"
+  ],
+  "coreLines": [
+   1411
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.2-16",
+   "AS-3"
+  ],
+  "section9Item": "For Core `data-access` details, issues grants that conform to the grant schema defined in Section 7 (normative field tables). The AS generates `grant_id` and `issued_at`; it resolves other grant fields from authenticated identities, the selection request, the accepted source declaration, eligible in",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:issueGrant.rawGrant\", \"text\": \"The target's approval surface returned no grant artifact, so whether client claims reached the resolved grant is unobserved. The suite will not treat an unreadable grant as evidence of their absence.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-15/final-approval-artifact-carries-resolved-terms",
+  "source": [
+   "src/tests/consent-artifact.ts:869",
+   "src/requirements/matrix.ts:5938"
+  ],
+  "coreLines": [
+   1411
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.2-7",
+   "AS-15"
+  ],
+  "section9Item": "For Core `data-access` details, resolves omitted instance IDs before the final approval surface. Binds exact resolved instances and all final decision fields to an immutable review revision or digest. Rejects stale approval if eligibility or the reviewed revision changes before approval.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:stageApproval.approvalArtifact\", \"text\": \"A semantically decoded final approval artifact to compare retention and named time bounds; unmatched renderings are not evidence that the terms were omitted.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-15/rendered-client-claims-bound-with-attribution",
+  "source": [
+   "src/tests/consent-artifact.ts:968",
+   "src/requirements/matrix.ts:2788",
+   "src/requirements/matrix.ts:5993"
+  ],
+  "coreLines": [
+   1411
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "6.3-2",
+   "7.2-10",
+   "AS-15"
+  ],
+  "section9Item": "For Core `data-access` details, resolves omitted instance IDs before the final approval surface. Binds exact resolved instances and all final decision fields to an immutable review revision or digest. Rejects stale approval if eligibility or the reviewed revision changes before approval.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:stageApproval.requestClientId\", \"text\": \"The initiating client ID is unavailable independently of the review response.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-7/changes-since-accepted-on-multi-instance-grant",
+  "source": [
+   "src/tests/multi-instance.ts:869",
+   "src/requirements/matrix.ts:479",
+   "src/requirements/matrix.ts:716"
+  ],
+  "coreLines": [
+   323,
+   2292
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "4.4-0",
+   "4.4-14",
+   "8.12-19",
+   "RS-7"
+  ],
+  "section9Item": "Supports incremental sync via `changes_since` on every stream, starting from `beginning`, with tombstone entries and HTTP 410 with error code `cursor_expired` on cursor expiry. Returns every record not visible at h0 and visible at h1, and omits a record visible at both horizons whose projection did ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:owner-review-acceptance-evidence\", \"text\": \"The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal.\"}"
+  }
+ }
+]

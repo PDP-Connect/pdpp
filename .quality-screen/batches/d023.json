@@ -1,0 +1,180 @@
+[
+ {
+  "test": "legacy:RS-29/processing-credential-read",
+  "source": [
+   "src/tests/processing-trials.ts:374",
+   "src/harness/standins/owner-lifecycle-faults.ts:58",
+   "src/harness/standins/processing-lifecycle.ts:180"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "RS-29"
+  ],
+  "section9Item": "Never treats `processing_permissions` or a processing credential as read authority. Its operator does not use owner data it holds in the RS role for AI training, except under a training grant issued to it as a client.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:processing-profiles\", \"text\": \"No sourced profile inventory to compare with independently registered permissions.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-21/owner-page-cursor-binds-exact-filter",
+  "source": [
+   "src/tests/record-context.ts:1047",
+   "src/requirements/matrix.ts:11428",
+   "src/requirements/matrix.ts:11621"
+  ],
+  "coreLines": [
+   2413
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.12-12",
+   "8.12-23",
+   "8.16-8",
+   "RS-21"
+  ],
+  "section9Item": "Binds each page cursor and `changes_since` token to its grant, or owner subject and scope, and to its query context, and rejects a mismatch as `invalid_cursor`. Orders a `changes_since` session by `instance_id` and then canonical key string, does not serve a record deleted after the session's first ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"product-answered:owner-exact-filter-opening\", \"text\": \"The target refuses this optional owner exact filter.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-21/owner-sync-checkpoint-binds-exact-filter",
+  "source": [
+   "src/tests/record-context.ts:1055",
+   "src/requirements/matrix.ts:11486",
+   "src/requirements/matrix.ts:12327"
+  ],
+  "coreLines": [
+   2413
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.12-15",
+   "8.16-8",
+   "RS-21"
+  ],
+  "section9Item": "Binds each page cursor and `changes_since` token to its grant, or owner subject and scope, and to its query context, and rejects a mismatch as `invalid_cursor`. Orders a `changes_since` session by `instance_id` and then canonical key string, does not serve a record deleted after the session's first ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"product-answered:owner-exact-filter-opening\", \"text\": \"The target refuses this optional owner exact filter.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-7/owner-sync-eligibility-follows-session-fields-and-view",
+  "source": [
+   "src/tests/record-context.ts:1063",
+   "src/requirements/matrix.ts:11463"
+  ],
+  "coreLines": [
+   2251
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.12-14",
+   "RS-7"
+  ],
+  "section9Item": "Supports incremental sync via `changes_since` on every stream, starting from `beginning`, with tombstone entries and HTTP 410 with error code `cursor_expired` on cursor expiry. Returns every record not visible at h0 and visible at h1, and omits a record visible at both horizons whose projection did ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:disposable-context-inputs\", \"text\": \"Owner changes_since eligibility walk observed the owner fields selection label. Requires a fixture for: an owner view (no strict published view with a writable field inside it and another outside it).\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-28/served-evidence-stays-inside-record-envelope",
+  "source": [
+   "src/tests/record-wire.ts:333",
+   "src/tests/case-judgements.ts:63",
+   "src/requirements/matrix.ts:1030"
+  ],
+  "coreLines": [
+   423,
+   427,
+   447,
+   455,
+   459
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "4.7-11",
+   "4.7-2",
+   "4.7-24",
+   "4.7-28",
+   "4.7-29",
+   "4.7-4",
+   "RS-28"
+  ],
+  "section9Item": "Delivers an `evidence` item only when it implements the item's type, the proof is valid over the served values and authenticates the attester, the item's record binding verifies for the caller, and the item does not widen the disclosure. Decides per record whether to deliver an item only when that d",
+  "vana": {
+   "outcome": "error",
+   "reason": "{\"code\": \"input:capability:evidence-profiles\", \"text\": \"The sampled populated list and detail reads carried no evidence items. Seed a verifiable item using a supported evidence profile.\"}"
+  }
+ },
+ {
+  "test": "family:RS-11b/both-contracts-bind-continuations-and-enforce-grant-and-profile",
+  "source": [
+   "src/tests/resource-contract-change.ts:197"
+  ],
+  "coreLines": [
+   2590
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-11b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A disposable operator control enabling another HTTP contract on the same resource"
+  }
+ },
+ {
+  "test": "family:S12-extensions-2/registered-capability-is-advertised-and-independently-observed",
+  "source": [
+   "src/tests/resource-extension-contracts.ts:215"
+  ],
+  "coreLines": [
+   2896
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "S12-extensions-2"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Vana action: the Personal Server implements no extension profile, so it cannot be provisioned with the registered evidence-discovery profile."
+  }
+ },
+ {
+  "test": "family:8.L2060c/profile-keeps-exact-tombstone-and-evidence-shapes",
+  "source": [
+   "src/tests/resource-extension-contracts.ts:306"
+  ],
+  "coreLines": [
+   2060
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2060c"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Vana action: the Personal Server implements no extension profile, so it cannot be provisioned with the registered evidence-discovery profile."
+  }
+ }
+]

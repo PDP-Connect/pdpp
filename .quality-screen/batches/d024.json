@@ -1,0 +1,166 @@
+[
+ {
+  "test": "family:8.L2060d/profile-preserves-frozen-projection-and-required-refusals",
+  "source": [
+   "src/tests/resource-extension-contracts.ts:447"
+  ],
+  "coreLines": [
+   2060
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2060d"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Vana action: the Personal Server implements no extension profile, so it cannot be provisioned with the registered evidence-discovery profile."
+  }
+ },
+ {
+  "test": "family:8.L2245a/owner-current-cursor-sort",
+  "source": [
+   "src/tests/resource-family-owner-query.ts:882"
+  ],
+  "coreLines": [
+   2245
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2245a"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Disposable fixture with independently arranged owner query controls"
+  }
+ },
+ {
+  "test": "family:8.L2253b/owner-sync-view-binding",
+  "source": [
+   "src/tests/resource-family-owner-query.ts:884"
+  ],
+  "coreLines": [
+   2253
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2253b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Disposable fixture with independently arranged owner query controls"
+  }
+ },
+ {
+  "test": "legacy:RS-1/blob-redirect-response-valid",
+  "source": [
+   "src/tests/resource-server.ts:1262",
+   "src/requirements/matrix.ts:12108"
+  ],
+  "coreLines": [
+   2579
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.15-6",
+   "RS-1"
+  ],
+  "section9Item": "Implements the query endpoints defined in Section 8: list streams, get stream metadata, list records, get a single record, get a blob, delete a record (owner-authenticated).",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:signed-storage-redirect-control\", \"text\": \"The target served the blob directly (200), so the redirect-only obligations of Section 8 do not apply; RS-1/get-blob-bytes covers the direct response.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-5/owner-filter-narrows-and-never-widens",
+  "source": [
+   "src/tests/resource-server.ts:1402",
+   "src/requirements/matrix.ts:9967"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.1-2",
+   "RS-5"
+  ],
+  "section9Item": "For owner tokens, computes the effective filter as the permitted owner request filter alone (there is no grant filter). For client tokens in v0.1, rejects request-time predicate filters and enforces the frozen grant constraints.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"product-answered:resource-records.owner-filter\", \"text\": \"The target rejects an owner exact filter on declared field \\\"id\\\" (400). Owner filters are optional in v0.1, so the narrowing property does not apply.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-2/declared-field-accepted",
+  "source": [
+   "src/tests/selection-validation.ts:535",
+   "src/requirements/matrix.ts:4171"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "AS-2"
+  ],
+  "section9Item": "Validates public request structure and owner-independent capabilities, rejecting public invalidity with `invalid_authorization_details`. Resolves selections against one retained SourceDeclaration snapshot. Treats an otherwise valid selection that is infeasible under privately accepted capabilities a",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:selectionCapabilitiesArePublic\", \"text\": \"The adapter has not established public source capabilities independent of owner eligibility.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-2/time-range-without-consent-time-field-refused",
+  "source": [
+   "src/tests/selection-validation.ts:844",
+   "src/requirements/matrix.ts:1854",
+   "src/requirements/matrix.ts:3949"
+  ],
+  "coreLines": [
+   792,
+   1200
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.3-7",
+   "6.11-14",
+   "AS-2"
+  ],
+  "section9Item": "Validates public request structure and owner-independent capabilities, rejecting public invalidity with `invalid_authorization_details`. Resolves selections against one retained SourceDeclaration snapshot. Treats an otherwise valid selection that is infeasible under privately accepted capabilities a",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:selectionCapabilitiesArePublic\", \"text\": \"The adapter has not established public source capabilities independent of owner eligibility.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
+  "source": [
+   "src/tests/selection-validation.ts:935",
+   "src/requirements/matrix.ts:1855",
+   "src/requirements/matrix.ts:3950"
+  ],
+  "coreLines": [
+   792,
+   1200
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.3-7",
+   "6.11-14",
+   "AS-2"
+  ],
+  "section9Item": "Validates public request structure and owner-independent capabilities, rejecting public invalidity with `invalid_authorization_details`. Resolves selections against one retained SourceDeclaration snapshot. Treats an otherwise valid selection that is infeasible under privately accepted capabilities a",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:selectionCapabilitiesArePublic\", \"text\": \"The adapter has not established public source capabilities independent of owner eligibility.\"}"
+  }
+ }
+]

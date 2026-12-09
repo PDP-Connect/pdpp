@@ -1,0 +1,165 @@
+[
+ {
+  "test": "family:RS-3a/separated-reads-use-the-authenticated-answer-once",
+  "source": [
+   "src/tests/resource-family-separated.ts:249"
+  ],
+  "coreLines": [
+   2581,
+   2730
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-3a",
+   "RS-3b",
+   "S10-token-security-1",
+   "S10-token-security-2"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-applicable: ; not-applicable: ; not-applicable: ; not-run: Target exposes no correlated local-equivalent lookup and resource reply."
+  }
+ },
+ {
+  "test": "family:8.L1958a/separated-introspection-selects-token-kind",
+  "source": [
+   "src/tests/resource-family-separated.ts:444"
+  ],
+  "coreLines": [
+   1958,
+   2582
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L1958a",
+   "RS-4"
+  ],
+  "section9Item": "Distinguishes owner tokens from client tokens via `pdpp_token_kind`, and authorizes Core operations only for those two kinds, each under its own rules.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export.; not-run: Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, whe"
+  }
+ },
+ {
+  "test": "family:8.L2028b/separated-owner-and-client-use-bearer-format",
+  "source": [
+   "src/tests/resource-family-separated.ts:470"
+  ],
+  "coreLines": [
+   2028
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2028b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  }
+ },
+ {
+  "test": "family:7-1469-1/separated-grant-declaration-and-http-versions-are-independent",
+  "source": [
+   "src/tests/resource-family-separated.ts:502"
+  ],
+  "coreLines": [
+   1469
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "7-1469-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  }
+ },
+ {
+  "test": "family:RS-24a/separated-resources-route-and-enforce-instance-bindings",
+  "source": [
+   "src/tests/resource-family-separated.ts:761"
+  ],
+  "coreLines": [
+   2603
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-24a",
+   "RS-24b",
+   "RS-24c"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-applicable: ; not-run: Target exposes no local-equivalent capture for missing or unstored client bindings.; not-run: Target exposes no local-equivalent capture for omitted owner bindings."
+  }
+ },
+ {
+  "test": "family:8.L2018c/separated-jwt-read-honors-introspection-revocation",
+  "source": [
+   "src/tests/resource-family-separated.ts:894"
+  ],
+  "coreLines": [
+   2018
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.L2018c"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  }
+ },
+ {
+  "test": "family:S10-token-security-5/separated-delayed-answers-expire-before-use",
+  "source": [
+   "src/tests/resource-family-separated.ts:964"
+  ],
+  "coreLines": [
+   2732
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "S10-token-security-5"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  }
+ },
+ {
+  "test": "family:8.L2419a/unsupported-persisted-state-resource-refusal",
+  "source": [
+   "src/tests/resource-family-storage-decisions.ts:108"
+  ],
+  "coreLines": [
+   2419
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2419a"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Target exposes no openFailureProbe legacy-authorization control with independently installed unsupported persisted authorization state and its read trace."
+  }
+ }
+]

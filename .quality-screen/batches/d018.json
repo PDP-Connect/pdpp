@@ -1,0 +1,168 @@
+[
+ {
+  "test": "family:D4-2/token-family-durability-statement-matches-exercise",
+  "source": [
+   "src/tests/token-family.ts:3877"
+  ],
+  "coreLines": [
+   1814,
+   1828,
+   2689
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.23-2",
+   "7.23-30",
+   "7.23-31",
+   "7.23-32",
+   "D4-2"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The AS's published durability statement, to compare with the failure domains and rollback path a history-loss fixture exercises; not-run: The AS's published durability statement, to compare with the failure domains and rollback path a history-loss fixture exercises; not-run: The AS's publis"
+  }
+ },
+ {
+  "test": "family:AS-44b/token-family-events-recorded-before-disclosure",
+  "source": [
+   "src/tests/token-family.ts:3886"
+  ],
+  "coreLines": [
+   2560
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-44b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A durable event store observed before each response that discloses or relies on a lifecycle event, and the grant and instruction identifiers issued across restarts"
+  }
+ },
+ {
+  "test": "family:AS-44h/token-family-per-grant-results",
+  "source": [
+   "src/tests/token-family.ts:3892"
+  ],
+  "coreLines": [
+   2560
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-44h"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: An owner action that ends several grants at once, with the result recorded for each grant"
+  }
+ },
+ {
+  "test": "family:7-1718-0/token-digests-at-rest",
+  "source": [
+   "src/tests/token-family.ts:3896"
+  ],
+  "coreLines": [
+   1718
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7-1718-0"
+  ],
+  "vana": {
+   "outcome": "inconclusive",
+   "reason": "inconclusive: Lifecycle credential storage: An independent snapshot of how issued lifecycle credentials were stored"
+  }
+ },
+ {
+  "test": "family:7.23-36b/token-history-compaction",
+  "source": [
+   "src/tests/token-family.ts:3900"
+  ],
+  "coreLines": [
+   1829
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.23-36b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A control that compacts the AS's resolved history to terminal records, then a restore, replay or later issuance attempt against the compacted history"
+  }
+ },
+ {
+  "test": "family:7-1822-0/token-family-processing-stop-time",
+  "source": [
+   "src/tests/token-family.ts:3906"
+  ],
+  "coreLines": [
+   1822
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "7-1822-0"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A processing stop time the owner was shown, and processing authority the AS returned before or after that time"
+  }
+ },
+ {
+  "test": "family:AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed",
+  "source": [
+   "src/tests/token-family.ts:3958",
+   "src/tests/case-judgements.ts:367"
+  ],
+  "coreLines": [
+   1829,
+   2560
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.23-34",
+   "7.23-35",
+   "AS-44i"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Registered confidential client for a tokenless query; not-run: Registered confidential client for a tokenless query; not-run: Registered confidential client for a tokenless query"
+  }
+ },
+ {
+  "test": "legacy:4.2-4/unrecognized-semantics-gets-neither-known-write-behavior",
+  "source": [
+   "src/tests/unrecognized-semantics.ts:109",
+   "src/requirements/matrix.ts:308"
+  ],
+  "coreLines": [
+   278
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "4.2-4"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:seed\", \"text\": \"Requires unrecognizedSemanticsFixture: a disposable stream whose stored semantics value the resource server cannot recognize.\"}"
+  }
+ }
+]

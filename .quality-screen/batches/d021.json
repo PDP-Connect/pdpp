@@ -1,0 +1,203 @@
+[
+ {
+  "test": "legacy:AS-43/processing-owner-stop-time",
+  "source": [
+   "src/requirements/matrix.ts:7899"
+  ],
+  "coreLines": [
+   1650
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.18-20",
+   "AS-43"
+  ],
+  "section9Item": "Shows the owner the stop-use and deletion statements that Erasure requires, and the time by which covered processing stops. Never shows a receipt-based deletion deadline calculated from acceptance or first return. Until a receipt is reported, shows the latest recorded stage and no deletion date.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:processing-profiles\", \"text\": \"No sourced profile inventory to compare with independently registered permissions.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-3/D1a-late-positive-introspection-cannot-authorize-signed-blob",
+  "source": [
+   "src/requirements/matrix.ts:9222",
+   "src/requirements/matrix.ts:13128"
+  ],
+  "coreLines": [
+   1819
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "10.2-3",
+   "7.23-8",
+   "RS-3"
+  ],
+  "section9Item": "In a separated deployment, resolves access tokens through authenticated RFC 7662 introspection, enforces only from that response, and makes no second AS lookup while handling the request. A co-located deployment may use a local equivalent. Caches positive results for no more than 60 seconds and neve",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:signed-blobs\", \"text\": \"The adapter declares signed-blobs absent (conformance/vana-personal-server.target.json: PICS item signed-blob-redirect answered false (explicit)).\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-3/D1a-late-introspection-past-token-expiry-signed-blob",
+  "source": [
+   "src/requirements/matrix.ts:9224",
+   "src/requirements/matrix.ts:13130"
+  ],
+  "coreLines": [
+   1819
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "10.2-3",
+   "7.23-8",
+   "RS-3"
+  ],
+  "section9Item": "In a separated deployment, resolves access tokens through authenticated RFC 7662 introspection, enforces only from that response, and makes no second AS lookup while handling the request. A co-located deployment may use a local equivalent. Caches positive results for no more than 60 seconds and neve",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:signed-blobs\", \"text\": \"The adapter declares signed-blobs absent (conformance/vana-personal-server.target.json: PICS item signed-blob-redirect answered false (explicit)).\"}"
+  }
+ },
+ {
+  "test": "family:6.1-7/authorization-family-observable-requester-presentation",
+  "source": [
+   "src/tests/authorization-family-review.ts:1517"
+  ],
+  "coreLines": [
+   1031,
+   1032,
+   1034,
+   1035
+  ],
+  "levels": [
+   "should"
+  ],
+  "clauses": [
+   "6.1-12",
+   "6.1-7",
+   "6.L1032-1",
+   "6.L1034-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: An isolated requester metadata and trust control; not-run: An isolated requester metadata and trust control; not-run: An isolated requester metadata and trust control; not-run: An isolated requester metadata and trust control"
+  }
+ },
+ {
+  "test": "family:AS-33/authorization-family-detail-metadata",
+  "source": [
+   "src/tests/authorization-family.ts:938"
+  ],
+  "coreLines": [
+   1075,
+   1166,
+   1692,
+   1804,
+   2022,
+   2549,
+   2704
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement",
+   "should"
+  ],
+  "clauses": [
+   "6.5-2",
+   "6.9-7",
+   "6.9-7-mn",
+   "7-1692-0",
+   "7.22-1",
+   "8.4-1",
+   "AS-33",
+   "O7-1",
+   "O7-2"
+  ],
+  "section9Item": "Advertises `https://pdpp.dev/data-access` and `https://pdpp.dev/grant-lifecycle` in `authorization_details_types_supported` and rejects unknown detail types, and a detail that carries a member it does not define.",
+  "vana": {
+   "outcome": "inconclusive",
+   "reason": "inconclusive: The target's final answer to a recovery request naming a grant this client holds, with the owner approving it (a correlated authorization code): authorization request: no observed owner review or terminal authorization refusal after the redirect: The product answered HTTP 400 to the au"
+  }
+ },
+ {
+  "test": "legacy:AS-52/noninteractive-captures-require-owner-interaction",
+  "source": [
+   "src/tests/authorization-review-privacy.ts:390",
+   "src/requirements/matrix.ts:4124",
+   "src/requirements/matrix.ts:4561"
+  ],
+  "coreLines": [
+   1216,
+   1232,
+   1234,
+   1236
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "6.12-1",
+   "6.12-22",
+   "6.12-26",
+   "6.12-27",
+   "6.12-28",
+   "6.12-29",
+   "AS-52"
+  ],
+  "section9Item": "Applies Authorization privacy boundary to every supported authorization entry point. Performs owner-independent syntax and binding checks without querying private owner availability. Defers owner-dependent resolution to authenticated review.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:identities\", \"text\": \"Requires ordinary OIDC prompt=none captures with and without an authenticated fixture owner.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-11/continuation-is-bound-to-the-selected-contract",
+  "source": [
+   "src/tests/case-judgements.ts:103",
+   "src/requirements/matrix.ts:12689"
+  ],
+  "coreLines": [
+   2492
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.17-18",
+   "RS-11"
+  ],
+  "section9Item": "Implements API versioning: supports the exact `0.1` contract, selects it for an absent header, rejects malformed or unsupported values without fallback, reports the selected contract in responses, and publishes the matching default in protected resource metadata. Binds cursors and synchronization to",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:versioned-continuation-captures\", \"text\": \"Requires ordinary pagination captures at two independently supported HTTP contracts.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-25/freshness-snapshot-survives-collection-between-sync-pages",
+  "source": [
+   "src/tests/case-judgements.ts:125",
+   "src/requirements/matrix.ts:11156"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.10-9",
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:capability:freshness\", \"text\": \"PICS answered No for freshness; this conditional record was not run. A worksheet answer does not prove inapplicability.\"}"
+  }
+ }
+]

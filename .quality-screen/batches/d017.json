@@ -1,0 +1,188 @@
+[
+ {
+  "test": "family:D3-2/token-family-recovery-token-approved-grants-only",
+  "source": [
+   "src/tests/token-family.ts:3049"
+  ],
+  "coreLines": [
+   2688
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "D3-2",
+   "D3-3"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal.; not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this re"
+  }
+ },
+ {
+  "test": "family:7-1720-0/token-family-lifecycle-answer-shape-and-first-ending",
+  "source": [
+   "src/tests/token-family.ts:3219"
+  ],
+  "coreLines": [
+   1720,
+   1731,
+   1748
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "7-1720-0",
+   "7-1720-1",
+   "7-1731-0",
+   "7-1731-3",
+   "7-1748-6"
+  ],
+  "vana": {
+   "outcome": "inconclusive",
+   "reason": "inconclusive: Lifecycle answer response headers and JSON: A successful lifecycle answer and its headers; inconclusive: Lifecycle answer body for two requested grants: A successful lifecycle answer for two grants; inconclusive: First ending time: Owner revocation and a controlled clock for the later "
+  }
+ },
+ {
+  "test": "family:7-1808-0/token-family-exact-recovery-response",
+  "source": [
+   "src/tests/token-family.ts:3282"
+  ],
+  "coreLines": [
+   1808
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "7-1808-0"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  }
+ },
+ {
+  "test": "family:7-1746-3/token-family-repeated-delete-keeps-erasure-clocks",
+  "source": [
+   "src/tests/token-family.ts:3290"
+  ],
+  "coreLines": [
+   1746
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "7-1746-3"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A confidential client for an ended grant's write"
+  }
+ },
+ {
+  "test": "family:S10-revocation-19/token-family-retry-authorizes-no-new-disposition",
+  "source": [
+   "src/tests/token-family.ts:3836"
+  ],
+  "coreLines": [
+   2783
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "S10-revocation-19"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A matching retry, by the client that recorded a revocation, that carries a new scope, disposition or report with the revoked credential"
+  }
+ },
+ {
+  "test": "family:AS-44a/token-family-restored-history-fails-closed",
+  "source": [
+   "src/tests/token-family.ts:3844"
+  ],
+  "coreLines": [
+   2560,
+   2689
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-44a",
+   "AS-44d",
+   "AS-44e",
+   "D4-1",
+   "D4-10",
+   "D4-3",
+   "D4-6",
+   "D4-7",
+   "D4-8",
+   "D4-9"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A restore fixture: the terminal-event history restored from a backup or with a lost suffix, through a declared restore path, followed by lifecycle queries, introspection and refresh; not-run: A restore fixture: the terminal-event history restored from a backup or with a lost suffix, through"
+  }
+ },
+ {
+  "test": "family:AS-44g/token-family-history-unavailable-owner-requests",
+  "source": [
+   "src/tests/token-family.ts:3855"
+  ],
+  "coreLines": [
+   1826,
+   2560,
+   2689
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.23-22b",
+   "7.23-23b",
+   "AS-44g",
+   "D4-4"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A fixture that takes the terminal-event history out of service, sends an owner revocation, disposition or erasure request, then re-establishes the history; not-run: A fixture that takes the terminal-event history out of service, sends an owner revocation, disposition or erasure request, the"
+  }
+ },
+ {
+  "test": "family:D1-1/token-family-restore-across-issuance-paths",
+  "source": [
+   "src/tests/token-family.ts:3866"
+  ],
+  "coreLines": [
+   2685,
+   2686
+  ],
+  "levels": [
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "D1-1",
+   "D1-2",
+   "D1-4",
+   "D1a-1",
+   "D1a-2",
+   "D1a-3",
+   "D1a-4",
+   "D1a-6",
+   "D1a-8"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A restore fixture: a backup in which an acknowledged revocation's grant and tokens are live, restored, then refresh, code and device exchanges, minted-token re-delivery, a package fan-out call, a lifecycle write and introspection; not-run: A restore fixture: a backup in which an acknowledge"
+  }
+ }
+]

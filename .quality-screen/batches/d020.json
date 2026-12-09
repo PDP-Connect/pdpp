@@ -1,0 +1,190 @@
+[
+ {
+  "test": "legacy:RS-11/reusable-versioned-representations-vary-by-contract",
+  "source": [
+   "src/requirements/matrix.ts:12888"
+  ],
+  "coreLines": [
+   2494
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.17-20",
+   "RS-11"
+  ],
+  "section9Item": "Implements API versioning: supports the exact `0.1` contract, selects it for an absent header, rejects malformed or unsupported values without fallback, reports the selected contract in responses, and publishes the matching default in protected resource metadata. Binds cursors and synchronization to",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:version-selected-cache-captures\", \"text\": \"Requires two deployed contract variants of the same cacheable read.\"}"
+  }
+ },
+ {
+  "test": "legacy:3.0-1/live-passthrough-stays-within-upstream-grant",
+  "source": [
+   "src/requirements/matrix.ts:217"
+  ],
+  "coreLines": [
+   231
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "3.0-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:capability:live-passthrough\", \"text\": \"PICS answered No for live-passthrough; this conditional record was not run. A worksheet answer does not prove inapplicability.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-36/training-grant-input-scope",
+  "source": [
+   "src/requirements/matrix.ts:3463"
+  ],
+  "coreLines": [
+   1164
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "6.9-2",
+   "AS-36"
+  ],
+  "section9Item": "For a detail that carries a processing permission, requires a distinct affirmative owner selection, never preselects it, and never makes another detail depend on it. Renders each permission as a labeled term distinct from the purpose. Requires a non-empty `purpose_description` on an AI training deta",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:processing-profiles\", \"text\": \"No sourced profile inventory to compare with independently registered permissions.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-53/declining-required-stream-refuses-detail",
+  "source": [
+   "src/requirements/matrix.ts:3696",
+   "src/requirements/matrix.ts:4391",
+   "src/requirements/matrix.ts:4961"
+  ],
+  "coreLines": [
+   1226,
+   1250,
+   1252,
+   1301
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "6.11-1",
+   "6.12-14",
+   "6.14-5",
+   "6.14-7",
+   "6.16-19",
+   "AS-53"
+  ],
+  "section9Item": "Keeps optional ineligible streams unapproved. Refuses required ineligible streams and unmet required authorization minima with `access_denied`. Preserves `invalid_authorization_details` for malformed or unsupported details and any error defined for a specific authorization-details type.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:owner-decision.page\", \"text\": \"An owner decision the page carried to the app (the page stopped on its own error (invalid_request) with no way back to the app: Request could not be completed Start the request again from the app.)\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-45/owner-narrowing-does-not-accept-new-recipient-terms",
+  "source": [
+   "src/requirements/matrix.ts:5367",
+   "src/requirements/matrix.ts:5424",
+   "src/requirements/matrix.ts:5443"
+  ],
+  "coreLines": [
+   1274,
+   1276,
+   2561
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.16-1",
+   "6.16-4",
+   "6.16-5",
+   "AS-45"
+  ],
+  "section9Item": "Shows in final owner review what happens to held data after the grant ends, as Recipient commitments and approval defines.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:owner-decision.page\", \"text\": \"An owner decision the page carried to the app (the page stopped on its own error (invalid_request) with no way back to the app: Request could not be completed Start the request again from the app.)\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-45/retained-versioned-recipient-terms",
+  "source": [
+   "src/requirements/matrix.ts:5405"
+  ],
+  "coreLines": [
+   1274,
+   2561
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.16-3",
+   "AS-45"
+  ],
+  "section9Item": "Shows in final owner review what happens to held data after the grant ends, as Recipient commitments and approval defines.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:clients\", \"text\": \"Requires independently read versioned recipient terms.\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-45/unrepresented-owner-condition-is-not-a-core-term",
+  "source": [
+   "src/requirements/matrix.ts:5462"
+  ],
+  "coreLines": [
+   1278,
+   2561
+  ],
+  "levels": [
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.16-6",
+   "AS-45"
+  ],
+  "section9Item": "Shows in final owner review what happens to held data after the grant ends, as Recipient commitments and approval defines.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:owner-decision.page\", \"text\": \"An owner decision the page carried to the app (the page stopped on its own error (invalid_request) with no way back to the app: Request could not be completed Start the request again from the app.)\"}"
+  }
+ },
+ {
+  "test": "legacy:AS-30/unresolved-choices-cannot-issue-a-wider-field-grant",
+  "source": [
+   "src/requirements/matrix.ts:5710"
+  ],
+  "coreLines": [
+   1301
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "6.16-20",
+   "AS-30"
+  ],
+  "section9Item": "Resolves each request as Request resolution defines before final approval. Treats requested instances, resources, time bounds, and the field ceiling as upper limits, never narrows below schema-required fields, and adds nothing to compensate for a refused selection. Checks required streams and each r",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:owner-decision.page\", \"text\": \"An owner decision the page carried to the app (the page stopped on its own error (invalid_request) with no way back to the app: Request could not be completed Start the request again from the app.)\"}"
+  }
+ }
+]

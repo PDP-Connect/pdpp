@@ -1,0 +1,154 @@
+[
+ {
+  "test": "family:8.L2432a/instrumented-internal-read-fault",
+  "source": [
+   "src/tests/resource-family-storage-decisions.ts:137"
+  ],
+  "coreLines": [
+   2432
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2432a"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Target exposes no openFailureProbe internal-fault control with a disposable storage fault and a correlated record-store trace."
+  }
+ },
+ {
+  "test": "family:8.L2430a/expired-checkpoint-error-envelope",
+  "source": [
+   "src/tests/resource-family-storage-decisions.ts:164"
+  ],
+  "coreLines": [
+   2430
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2430a"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Target exposes no openFailureProbe expired-checkpoint control with an independently retired checkpoint and a correlated expiry trace."
+  }
+ },
+ {
+  "test": "family:8.L2427a/unsafe-projection-error-envelope",
+  "source": [
+   "src/tests/resource-family-storage-decisions.ts:227"
+  ],
+  "coreLines": [
+   2427
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2427a"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Target exposes no openFailureProbe unsafe-projection control with an independently declared inseparable projection and a correlated disclosure decision."
+  }
+ },
+ {
+  "test": "family:7.10-3/invalid-stored-time-operator-diagnostic",
+  "source": [
+   "src/tests/resource-family-storage-decisions.ts:272"
+  ],
+  "coreLines": [
+   1512
+  ],
+  "levels": [
+   "should"
+  ],
+  "clauses": [
+   "7.10-3"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Target exposes no openFailureProbe invalid-stored-time control with a present invalid stored date-time and the operator diagnostic sink."
+  }
+ },
+ {
+  "test": "family:8.L2420b/mixed-fields-refusal-before-lookups",
+  "source": [
+   "src/tests/resource-family-storage-decisions.ts:365"
+  ],
+  "coreLines": [
+   2420
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2420b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Target exposes no openFailureProbe field-lookup control with a correlated record-store and source-schema lookup trace."
+  }
+ },
+ {
+  "test": "family:RS-32b/identical-outside-field-before-lookups",
+  "source": [
+   "src/tests/resource-family-storage-decisions.ts:373"
+  ],
+  "coreLines": [
+   2611
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-32b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Target exposes no openFailureProbe field-lookup control with a reversible current-schema change and correlated traces for the same protected request."
+  }
+ },
+ {
+  "test": "family:RS-7a/complete-sync-walk-and-expiry-on-every-stream",
+  "source": [
+   "src/tests/resource-family-sync-retention.ts:181"
+  ],
+  "coreLines": [
+   2585
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-7a"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The target supplies no independent stream inventory and horizon-retention controls."
+  }
+ },
+ {
+  "test": "family:RS-20b/unexpired-sync-horizons-and-controlled-history-loss",
+  "source": [
+   "src/tests/resource-family-sync-retention.ts:285"
+  ],
+  "coreLines": [
+   2599
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-20b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The target supplies no independent stream inventory and horizon-retention controls."
+  }
+ }
+]

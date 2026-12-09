@@ -1,0 +1,156 @@
+[
+ {
+  "test": "family:8.L2259c/owner-current-expansion-scope",
+  "source": [
+   "src/tests/resource-family-owner-query.ts:886"
+  ],
+  "coreLines": [
+   2259
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2259c"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Disposable fixture with independently arranged owner query controls"
+  }
+ },
+ {
+  "test": "family:8.L2247a/page-cursor-binds-full-first-page-context",
+  "source": [
+   "src/tests/resource-family-page-context.ts:85"
+  ],
+  "coreLines": [
+   2247
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2247a"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The target supplies no owner view and expansion context fixture."
+  }
+ },
+ {
+  "test": "family:RS-23f/missing-instance-selector-refusals",
+  "source": [
+   "src/tests/resource-family-read-gaps.ts:24"
+  ],
+  "coreLines": [
+   2602
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-23f"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  }
+ },
+ {
+  "test": "family:RS-7c/sync-uses-client-grant-and-owner-projections",
+  "source": [
+   "src/tests/resource-family-read-gaps.ts:240"
+  ],
+  "coreLines": [
+   2585
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-7c"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The target supplies no resolved title view for owner sync."
+  }
+ },
+ {
+  "test": "family:5.3-5/declared-consent-time-field",
+  "source": [
+   "src/tests/resource-family-reads.ts:88",
+   "src/requirements/matrix.ts:1814",
+   "src/source/declaration-evidence.ts:11"
+  ],
+  "coreLines": [
+   790
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.3-5"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "family:RS-23b/client-and-owner-reference-visibility-at-sync-horizons",
+  "source": [
+   "src/tests/resource-family-references.ts:48"
+  ],
+  "coreLines": [
+   2602
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-23b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The target supplies no comparable local and foreign-source reference witnesses."
+  }
+ },
+ {
+  "test": "family:7-1387-5/read-follows-issued-fields-after-preset-change",
+  "source": [
+   "src/tests/resource-family-separated.ts:1074"
+  ],
+  "coreLines": [
+   1387
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "7-1387-5"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  }
+ },
+ {
+  "test": "family:7-1391-5/unknown-extension-does-not-change-core-read",
+  "source": [
+   "src/tests/resource-family-separated.ts:1134"
+  ],
+  "coreLines": [
+   1391
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "7-1391-5"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  }
+ }
+]

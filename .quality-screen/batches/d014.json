@@ -1,0 +1,160 @@
+[
+ {
+  "test": "legacy:RS-11/unsupported-grant-schema-version-rejected",
+  "source": [
+   "src/tests/resource-server.ts:2716",
+   "src/requirements/matrix.ts:6646",
+   "src/requirements/matrix.ts:6677"
+  ],
+  "coreLines": [
+   1473
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.7-2",
+   "7.7-3",
+   "RS-11"
+  ],
+  "section9Item": "Implements API versioning: supports the exact `0.1` contract, selects it for an absent header, rejects malformed or unsupported values without fallback, reports the selected contract in responses, and publishes the matching default in protected resource metadata. Binds cursors and synchronization to",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"input:capability:separated-topology\", \"text\": \"The target declined to mint a grant at schema version '9000.1.0'. Refusing to ISSUE such a grant is not the obligation clause 7.4-2 states, which is on the RS refusing to ENFORCE one, so this is recorded as missing evidence rather than as comp"
+  }
+ },
+ {
+  "test": "legacy:RS-12/foreign-subject-cannot-read",
+  "source": [
+   "src/tests/resource-server.ts:2804",
+   "src/requirements/matrix.ts:10734"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.4-4",
+   "RS-12"
+  ],
+  "section9Item": "Scopes owner token access to a single subject's data store; derives `subject_id` from introspection response. Never discloses the introspection `subject_id` to a client.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:foreignSubjectOwnerToken\", \"text\": \"The adapter returned no foreign-subject owner token.\"}"
+  }
+ },
+ {
+  "test": "legacy:RS-1/get-blob-bytes",
+  "source": [
+   "src/tests/resource-server.ts:426",
+   "src/tests/resource-server.ts:1104",
+   "src/tests/resource-server.ts:1305"
+  ],
+  "coreLines": [
+   2579
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.15-5",
+   "RS-1"
+  ],
+  "section9Item": "Implements the query endpoints defined in Section 8: list streams, get stream metadata, list records, get a single record, get a blob, delete a record (owner-authenticated).",
+  "vana": {
+   "outcome": "not-run",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:AS-53/optional-unmet-minimum-omits-whole-stream",
+  "source": [
+   "src/tests/selection-resolution.ts:1399"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "AS-53"
+  ],
+  "section9Item": "Keeps optional ineligible streams unapproved. Refuses required ineligible streams and unmet required authorization minima with `access_denied`. Preserves `invalid_authorization_details` for malformed or unsupported details and any error defined for a specific authorization-details type.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:owner-decision.page\", \"text\": \"An owner decision the page carried to the app (the page stopped on its own error (invalid_request) with no way back to the app: Request could not be completed Start the request again from the app.)\"}"
+  }
+ },
+ {
+  "test": "family:5.6-4/captured-period-content-matches-the-declaration-flag",
+  "source": [
+   "src/tests/source-observed-snapshots.ts:103",
+   "src/requirements/matrix.ts:2117"
+  ],
+  "coreLines": [
+   877
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.6-4"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "family:S12-predicate-based-grant-scoping-4-m/derived-streams-preexist-both-requests",
+  "source": [
+   "src/tests/source-observed-snapshots.ts:163"
+  ],
+  "coreLines": [
+   2890
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "S12-predicate-based-grant-scoping-4-m"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "family:5.R936-1/provider-native-source-id-is-the-accepted-resource",
+  "source": [
+   "src/tests/source-provider-native.ts:18"
+  ],
+  "coreLines": [
+   936
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.R936-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)"
+  }
+ },
+ {
+  "test": "family:4.8-1/uses-reserved-source-timestamp-names",
+  "source": [
+   "src/tests/source-reserved-names.ts:53"
+  ],
+  "coreLines": [
+   513
+  ],
+  "levels": [
+   "should"
+  ],
+  "clauses": [
+   "4.8-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The source platform's independently observed field-name list (platformFieldNames) for Core 4.8-1"
+  }
+ }
+]

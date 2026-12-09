@@ -1,0 +1,160 @@
+[
+ {
+  "test": "family:RS-20d/owner-tombstones-say-why",
+  "source": [
+   "src/tests/resource-family-sync.ts:486"
+  ],
+  "coreLines": [
+   2599
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-20c",
+   "RS-20d"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A current owner query declaring a range over created_at; pass: "
+  }
+ },
+ {
+  "test": "legacy:RS-25/client-freshness-matches-frozen-instance-membership",
+  "source": [
+   "src/tests/resource-metadata.ts:601",
+   "src/requirements/matrix.ts:11121"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.10-7",
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"fixture:frozen-issuer-instance-handles\", \"text\": \"Requires instance handles from the issued grant for the sampled stream.\"}"
+  }
+ },
+ {
+  "test": "family:8.L2038b/each-protected-source-has-its-own-resource-metadata",
+  "source": [
+   "src/tests/resource-protected-sources.ts:134"
+  ],
+  "coreLines": [
+   2038
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2038b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: An operator inventory of multiple independently reachable protected sources in one deployment"
+  }
+ },
+ {
+  "test": "family:RS-17/does-not-normalize-unknown-source-kinds-or-stream-semantics",
+  "source": [
+   "src/tests/resource-provenance.ts:264"
+  ],
+  "coreLines": [
+   2596
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-17"
+  ],
+  "section9Item": "Does not interpret an unrecognized stream semantic as `append_only` or `mutable_state`, or an unrecognized grant `source.kind` as a known provenance class.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: An independently configured known-provenance RS decision and both known stream semantics controls"
+  }
+ },
+ {
+  "test": "family:8.2-1/a-data-grant-alone-does-not-authorize-a-provider-action",
+  "source": [
+   "src/tests/resource-provider-actions.ts:119"
+  ],
+  "coreLines": [
+   1975
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "8.2-1"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A disposable provider-action exchange with independently issued action permission and data grant"
+  }
+ },
+ {
+  "test": "family:RS-27a/action-denial-leaves-an-independent-read-grant-in-force",
+  "source": [
+   "src/tests/resource-provider-actions.ts:175"
+  ],
+  "coreLines": [
+   2606
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-27a"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A disposable provider-action exchange with independently issued action permission and data grant"
+  }
+ },
+ {
+  "test": "family:RS-27b/provider-action-results-stay-within-the-separate-data-grant",
+  "source": [
+   "src/tests/resource-provider-actions.ts:252"
+  ],
+  "coreLines": [
+   2606
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "RS-27b"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: A disposable provider-action exchange with independently issued action permission and data grant"
+  }
+ },
+ {
+  "test": "legacy:RS-4/unrecognized-token-kind-is-unauthorized",
+  "source": [
+   "src/tests/resource-server.ts:1855",
+   "src/requirements/matrix.ts:10607"
+  ],
+  "coreLines": [
+   2016,
+   2582
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.3-19",
+   "RS-4"
+  ],
+  "section9Item": "Distinguishes owner tokens from client tokens via `pdpp_token_kind`, and authorizes Core operations only for those two kinds, each under its own rules.",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:tokenWithIntrospectedKind\", \"text\": \"The adapter has no tokenWithIntrospectedKind hook, so no token can be made to introspect as an unrecognized kind. The suite will not forge a token instead: Section 8 makes token format opaque to the RS, so a fabricated string is a token of NO ki"
+  }
+ }
+]
