@@ -270,10 +270,7 @@ export function runsUnderPlan(
  * The published subject hashes its identity and states its scope limits in plain text.
  */
 export async function assessFamilies(
-  adapter: Pick<
-    TargetAdapter,
-    "answersInProcess" | "beginFamilyCase" | "declarations" | "families" | "limits" | "targetId" | "targetVersion"
-  >,
+  adapter: FamilyAssessmentTarget,
   roles: ConformanceReport["target"]["roles"],
   options: {
     /** This run's legacy case results, deciding the client records the matrix links to them. */
@@ -281,6 +278,33 @@ export async function assessFamilies(
     readonly capabilityAnswers?: GuidedCapabilityAnswers | undefined;
   } = {}
 ): Promise<AssessmentReport> {
+  return (await assessFamiliesObserved(adapter, roles, options)).assessment;
+}
+
+type FamilyAssessmentTarget = Pick<
+  TargetAdapter,
+  "answersInProcess" | "beginFamilyCase" | "declarations" | "families" | "limits" | "targetId" | "targetVersion"
+>;
+
+/** One family case's results, one per record it cites: the unit a rerun replaces. */
+export interface FamilyCaseResults {
+  readonly caseId: string;
+  readonly results: readonly AssertionResult[];
+}
+
+/**
+ * `assessFamilies` that also returns what each family case observed, so the results can be kept and later reassessed.
+ * With `rerun`, a case outside `caseIds` is not started: its earlier results stand in, unchanged.
+ */
+export async function assessFamiliesObserved(
+  adapter: FamilyAssessmentTarget,
+  roles: ConformanceReport["target"]["roles"],
+  options: {
+    readonly legacyResults?: readonly CaseResult[];
+    readonly capabilityAnswers?: GuidedCapabilityAnswers | undefined;
+    readonly rerun?: { readonly caseIds: ReadonlySet<string>; readonly previous: readonly FamilyCaseResults[] };
+  } = {}
+): Promise<{ readonly assessment: AssessmentReport; readonly family: readonly FamilyCaseResults[] }> {
   // A supplied declaration puts the source-declaration records in scope, assessed against it.
   const artifacts = adapter.families?.sourceArtifacts ? (["source-declaration"] as const) : [];
   const plan = buildAssessmentPlan({
@@ -295,17 +319,27 @@ export async function assessFamilies(
     })
   );
   const planned = new Set(plan.cases.filter(({ caseId }) => !deselected.has(caseId)).map(({ caseId }) => caseId));
+  const earlier = new Map(options.rerun?.previous.map((unit) => [unit.caseId, unit.results]));
   // One case at a time: a target holds one set of retained state (grants, declarations) the cases share.
-  const groups: (readonly AssertionResult[])[] = [];
+  const family: FamilyCaseResults[] = [];
   for (const testCase of registeredFamilyCaseList()) {
-    if (runsUnderPlan(testCase, planned)) {
-      // biome-ignore lint/performance/noAwaitInLoops: cases must not interleave against one target
-      await adapter.beginFamilyCase?.(testCase.family);
-      groups.push(await runFamilyAssertions(testCase, adapter));
+    if (!runsUnderPlan(testCase, planned)) {
+      continue;
     }
+    if (options.rerun && !options.rerun.caseIds.has(testCase.caseId)) {
+      const kept = earlier.get(testCase.caseId);
+      if (!kept) {
+        throw new Error(`The earlier run has no result for ${testCase.caseId}.`);
+      }
+      family.push({ caseId: testCase.caseId, results: kept });
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: cases must not interleave against one target
+    await adapter.beginFamilyCase?.(testCase.family);
+    family.push({ caseId: testCase.caseId, results: await runFamilyAssertions(testCase, adapter) });
   }
   const results: AssertionResult[] = [
-    ...groups.flat().filter(({ caseId }) => planned.has(caseId)),
+    ...family.flatMap((unit) => unit.results).filter(({ caseId }) => planned.has(caseId)),
     ...legacyAssertionResults(plan, options.legacyResults ?? [], {
       answersInProcess: adapter.answersInProcess === true,
     }).filter(({ caseId }) => !deselected.has(caseId)),
@@ -313,9 +347,9 @@ export async function assessFamilies(
   ];
   const limits = [
     ...(adapter.limits ?? []),
-    ...Object.values(adapter.families ?? {}).flatMap((family) => family?.limits ?? []),
+    ...Object.values(adapter.families ?? {}).flatMap((member) => member?.limits ?? []),
   ];
-  return assessPlan({
+  const assessment = assessPlan({
     suite: { ...SUITE, ...readSuiteRevision() },
     subject: shareableAssessmentSubject({
       id: adapter.targetId,
@@ -325,6 +359,7 @@ export async function assessFamilies(
     plan,
     results,
   });
+  return { assessment, family };
 }
 
 /**
@@ -342,12 +377,50 @@ export async function runSuite(
   return (await runAssessedSuite(adapter, cases, options, false)).report;
 }
 
+/** A rerun: run only `caseIds` and carry every other case's earlier result forward unchanged. */
+export interface RerunSelection {
+  /**
+   * The cases to run, by kind. A legacy case and a family case can share an id (a client case exists in both), and
+   * they are different runs with different results.
+   */
+  readonly caseIds: { readonly family: ReadonlySet<string>; readonly legacy: ReadonlySet<string> };
+  /** The earlier run's results, in its order. */
+  readonly previous: { readonly legacy: readonly CaseResult[]; readonly family: readonly FamilyCaseResults[] };
+  /** When the earliest run in the chain started. */
+  readonly startedAt: string;
+}
+
 export interface SuiteOptions {
   readonly capabilityAnswers?: GuidedCapabilityAnswers;
   readonly createClientTarget?: ClientTargetFactory;
+  readonly rerun?: RerunSelection;
   readonly reviewEvidence?: ReviewEvidenceInput;
   readonly selectedCaseId?: string;
   readonly verifyTarget?: (target: ConformanceReport["target"]) => void;
+}
+
+/**
+ * What a run observed before any assessment: every case's result, the inputs the assessment is computed from.
+ * `ran` names the cases this invocation executed; any other result was carried from an earlier run.
+ */
+export interface SuiteObservations {
+  readonly family: readonly FamilyCaseResults[];
+  readonly finishedAt: string;
+  readonly legacy: readonly CaseResult[];
+  readonly ran: { readonly family: ReadonlySet<string>; readonly legacy: ReadonlySet<string> };
+  readonly startedAt: string;
+  readonly timestampsFixed: boolean;
+}
+
+/** The earlier results with each re-run case's new result in its place; a case never seen before is refused. */
+function carryForward(previous: readonly CaseResult[], ran: readonly CaseResult[]): readonly CaseResult[] {
+  const replacements = new Map(ran.map((result) => [result.caseId, result]));
+  const known = new Set(previous.map(({ caseId }) => caseId));
+  const unknown = ran.find(({ caseId }) => !known.has(caseId));
+  if (unknown) {
+    throw new Error(`The earlier run has no result for ${unknown.caseId}.`);
+  }
+  return previous.map((result) => replacements.get(result.caseId) ?? result);
 }
 
 const worksheetHold = (item: GuidedItem) =>
@@ -418,6 +491,77 @@ async function runWithWorksheets(
   return { capabilityConsistency, results: [...ran, ...holds] };
 }
 
+interface RunParts {
+  readonly adapter: TargetAdapter;
+  readonly capabilityConsistency: ConformanceReport["capabilityConsistency"] | undefined;
+  readonly fixedTime: string | undefined;
+  readonly options: SuiteOptions;
+  /** The cases this invocation ran. */
+  readonly results: readonly CaseResult[];
+  readonly roles: ConformanceReport["target"]["roles"];
+  readonly startedAt: string;
+  readonly target: ConformanceReport["target"];
+  readonly withAssessment: boolean;
+}
+
+/** The report, assessment and observations of a run, with a rerun's earlier results carried in unchanged. */
+async function assembleRun({
+  adapter,
+  capabilityConsistency,
+  fixedTime,
+  options,
+  results,
+  roles,
+  startedAt,
+  target,
+  withAssessment,
+}: RunParts) {
+  const { rerun } = options;
+  const legacy = rerun ? carryForward(rerun.previous.legacy, results) : results;
+  const finishedAt = fixedTime ?? new Date().toISOString();
+  const report = buildReport({
+    suite: { ...SUITE, ...readSuiteRevision() },
+    specVersion: DEFAULT_SPEC_VERSION,
+    target,
+    ...(options.reviewEvidence ? { reviewEvidence: options.reviewEvidence } : {}),
+    ...(adapter.processingSupport ? { processingSupport: adapter.processingSupport } : {}),
+    registeredCases: ALL_CASES,
+    run: {
+      startedAt: rerun?.startedAt ?? startedAt,
+      ...(options.selectedCaseId ? { selectedCaseId: options.selectedCaseId } : {}),
+      finishedAt,
+      timestampsFixed: fixedTime !== undefined,
+    },
+    cases: legacy,
+  });
+  const observed = withAssessment
+    ? await assessFamiliesObserved(adapter, roles, {
+        legacyResults: legacy,
+        capabilityAnswers: options.capabilityAnswers,
+        ...(rerun && { rerun: { caseIds: rerun.caseIds.family, previous: rerun.previous.family } }),
+      })
+    : undefined;
+  const assessment = observed?.assessment;
+  const assessedReport = withAssessedRecords(report, assessment);
+  const family = observed?.family ?? [];
+  const ranFamily = family.filter(({ caseId }) => !rerun || rerun.caseIds.family.has(caseId));
+  return {
+    report: capabilityConsistency ? { ...assessedReport, capabilityConsistency } : assessedReport,
+    ...(assessment && { assessment }),
+    observations: {
+      legacy,
+      family,
+      finishedAt,
+      ran: {
+        legacy: new Set(results.map(({ caseId }) => caseId)),
+        family: new Set(ranFamily.map(({ caseId }) => caseId)),
+      },
+      startedAt,
+      timestampsFixed: fixedTime !== undefined,
+    },
+  } satisfies { report: ConformanceReport; observations: SuiteObservations; assessment?: AssessmentReport };
+}
+
 /**
  * One run, one setup and one teardown, two reports: the legacy case report and the
  * four-outcome assessment of the same target. The assessment comes only when asked for.
@@ -427,9 +571,16 @@ export async function runAssessedSuite(
   cases: readonly ConformanceCase[],
   options: SuiteOptions,
   withAssessment: boolean
-): Promise<{ readonly assessment?: AssessmentReport; readonly report: ConformanceReport }> {
+): Promise<{
+  readonly assessment?: AssessmentReport;
+  readonly observations: SuiteObservations;
+  readonly report: ConformanceReport;
+}> {
   const roles = [...validateTargetRoles(adapter.roles)];
-  const scopedCases = cases.filter((testCase) => roles.includes(assertCaseScope(testCase)));
+  const { rerun } = options;
+  const scopedCases = cases.filter(
+    (testCase) => roles.includes(assertCaseScope(testCase)) && (!rerun || rerun.caseIds.legacy.has(testCase.caseId))
+  );
   const sourceDateEpoch = process.env.SOURCE_DATE_EPOCH;
   const fixedTime = sourceDateEpoch ? new Date(Number(sourceDateEpoch) * 1000).toISOString() : undefined;
   const startedAt = fixedTime ?? new Date().toISOString();
@@ -460,29 +611,17 @@ export async function runAssessedSuite(
       options.capabilityAnswers,
       client ? { ...context, client } : context
     );
-    const report = buildReport({
-      suite: { ...SUITE, ...readSuiteRevision() },
-      specVersion: DEFAULT_SPEC_VERSION,
+    return await assembleRun({
+      adapter,
+      capabilityConsistency,
+      fixedTime,
+      options,
+      results,
+      roles,
+      startedAt,
       target,
-      ...(options.reviewEvidence ? { reviewEvidence: options.reviewEvidence } : {}),
-      ...(adapter.processingSupport ? { processingSupport: adapter.processingSupport } : {}),
-      registeredCases: ALL_CASES,
-      run: {
-        startedAt,
-        ...(options.selectedCaseId ? { selectedCaseId: options.selectedCaseId } : {}),
-        finishedAt: fixedTime ?? new Date().toISOString(),
-        timestampsFixed: fixedTime !== undefined,
-      },
-      cases: results,
+      withAssessment,
     });
-    const assessment = withAssessment
-      ? await assessFamilies(adapter, roles, { legacyResults: results, capabilityAnswers: options.capabilityAnswers })
-      : undefined;
-    const assessedReport = withAssessedRecords(report, assessment);
-    return {
-      report: capabilityConsistency ? { ...assessedReport, capabilityConsistency } : assessedReport,
-      ...(assessment && { assessment }),
-    };
   } catch (error) {
     failed = true;
     throw error;

@@ -24,6 +24,8 @@ import {
   TESTING_STANDARD,
   TESTING_STANDARD_URL,
 } from "./tested-example.ts";
+import type { WorklistItem } from "./worklist.ts";
+import { worklistForReport } from "./worklist.ts";
 
 const OUTCOME_MARKER: Record<RollUp, string> = {
   pass: "PASS",
@@ -513,13 +515,123 @@ function renderCapabilityConsistency(report: ReportView): string {
   ].join("\n");
 }
 
-export function renderMarkdown(report: ReportView): string {
+const WORKLIST_ACTION: Readonly<Record<WorklistItem["action"], string>> = {
+  "fix-fail": "Fix failed requirement",
+  capability: "Check capability answer",
+  "supply-control": "Provide the setup control",
+  "supply-input": "Provide the input",
+  "supply-fixture": "Set up the fixture",
+  "judge-screen": "Review the screen",
+  "statement-list": "Provide the statement material",
+  rerun: "Run these checks again",
+  "product-answer": "Resolve the product's answer",
+  "fix-adapter": "Fix the adapter",
+  "fix-suite": "Report a suite problem",
+  "resolve-blocker": "Resolve the blocking requirement",
+  "inspect-record": "Check what this record still needs",
+  warning: "Review this warning",
+};
+
+/** For a failed record, the cases whose private request and answer a pack keeps. Absent outside an evidence pack. */
+export interface MarkdownOptions {
+  readonly privateExchanges?: ReadonlyMap<string, readonly string[]>;
+}
+
+function worklistRecordLine(row: WorklistItem["records"][number]): string {
+  const id = markdownText(row.id);
+  const label = row.requirement ? `[${id}](${row.requirement.href})` : id;
+  const text = row.requirement ? ` ${markdownText(row.requirement.text)}` : "";
+  const codes = row.reasonCodes.length ? ` (${row.reasonCodes.map(markdownText).join(", ")})` : "";
+  return `  - ${label}: ${OUTCOME_MARKER[row.verdict]}${codes}.${text}`;
+}
+
+/** What a Fail item says about the cases behind it. */
+function failureLines(item: WorklistItem, options: MarkdownOptions): string[] {
+  const lines: string[] = [];
+  if (!item.observed?.length) {
+    lines.push("  - No request or response metadata is available in the public report for this finding.");
+  }
+  for (const { caseId, httpStatuses } of item.observed ?? []) {
+    const observed = httpStatuses.length
+      ? `observed HTTP status ${httpStatuses.join(", ")}`
+      : "no published HTTP status";
+    lines.push(`  - Case ${markdownText(caseId)}: ${observed}. Request and response content is not included.`);
+  }
+  for (const row of item.records) {
+    for (const key of options.privateExchanges?.get(row.id) ?? []) {
+      lines.push(`  - Private request and answer: private/exchanges.json, key \`${key}\`. Keep it with you.`);
+    }
+  }
+  return lines;
+}
+
+function worklistItem(item: WorklistItem, options: MarkdownOptions = {}): string {
+  const qualifier = item.action === "rerun" ? "" : `: ${markdownText(item.key)}`;
+  const lines = [`- **${WORKLIST_ACTION[item.action]}${qualifier}.**`];
+  if (item.capability) {
+    lines.push(
+      `  - Worksheet check: ${OUTCOME_MARKER[item.capability.outcome]}${item.capability.reasonCode ? ` (${markdownText(item.capability.reasonCode)})` : ""}.`
+    );
+  }
+  lines.push(...item.records.map(worklistRecordLine));
+  if (item.action === "fix-fail") {
+    lines.push(...failureLines(item, options));
+  }
+  return lines.join("\n");
+}
+
+function renderWorklist(report: ReportView, options: MarkdownOptions): string {
+  const list = worklistForReport(report);
+  if (!list) {
+    return "";
+  }
+  return [
+    "## Worklist",
+    "",
+    "Start with the fixes at the top. The full record ledger keeps all results and reasons; a record can still need more work after its first blocker is cleared.",
+    "",
+    ...(list.actions.length
+      ? list.actions.map((item) => worklistItem(item, options))
+      : ["No blocking actions in the assessed records."]),
+    ...(list.warnings.length
+      ? ["", "### Warnings (non-blocking)", "", ...list.warnings.map((item) => worklistItem(item, options))]
+      : []),
+  ].join("\n");
+}
+
+function renderRecordLedger(report: ReportView): string {
+  if (!report.records) {
+    return "";
+  }
+  const lines = [
+    "### Full record ledger",
+    "",
+    "| Core record | Verdict or state | Reason or basis | Evidence mode |",
+    "| --- | --- | --- | --- |",
+  ];
+  for (const row of report.records) {
+    const id = markdownText(row.id);
+    if (row.state === "selected") {
+      const reasons = row.reasons.map(({ code }) => markdownText(code)).join(", ") || "—";
+      lines.push(`| ${id} | ${OUTCOME_MARKER[row.verdict]} | ${reasons} | ${markdownText(row.evidenceMode)} |`);
+    } else if (row.state === "not-applicable") {
+      lines.push(`| ${id} | NOT APPLICABLE | ${markdownText(row.basis.code)} | — |`);
+    } else {
+      lines.push(`| ${id} | UNCOVERED | ${markdownText(row.why)} | — |`);
+    }
+  }
+  return lines.join("\n");
+}
+
+export function renderMarkdown(report: ReportView, options: MarkdownOptions = {}): string {
   const sections = [
+    renderWorklist(report, options),
     renderHeader(report),
     renderDisclaimer(),
     renderLegend(),
     renderCoverageTable(report.coverage),
     renderRecords(report),
+    renderRecordLedger(report),
     renderFailures(report),
     renderCapabilityConsistency(report),
     renderWarnings(report.requirements),

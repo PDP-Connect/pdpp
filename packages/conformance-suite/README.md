@@ -65,7 +65,25 @@ Keep `--private-diagnostics` output separate from the shareable reports.
 
 The check reads the scoped signs named in Core: the revocation endpoint (2541/2779), review language metadata (49/1075), freshness (2040/2175), and an observed view's frozen fields (914/916/918). RFC 8414 defines the refresh-token grant and client-authentication metadata; RFC 9126 defines the PAR endpoint metadata. These are signs of support, not proof that a feature works. An adapter with no captured observation cannot settle that answer.
 
-To retry one case, add `--case <case-id>`. The runner still sets up and tears down the target normally. It writes a new report with `run.selectedCaseId` and keeps the full plan visible so every other case remains unobserved. The terminal prints the selected case verdict. A successful case rerun exits 2 because the run is incomplete. Exit 1 can also mean a setup failure. Check whether the runner wrote a report before treating it as an observed case failure. Attach review evidence to a full run.
+### Fix loop
+
+1. Run the whole suite with `--evidence-pack out/run-1`.
+2. Open `out/run-1/public/report.md`. The worklist is first. Fix the top item. For a failed check, `out/run-1/private/exchanges.json` holds the request the suite sent and the answer it got.
+3. Rerun only what is still open: `--rerun-failed out/run-1 --evidence-pack out/run-2`. Use the same `--target`, `--pics` and `--pixit`.
+4. Repeat from step 2 with `out/run-2` until the exit code is 0.
+
+A rerun runs the cases that ended Fail, Inconclusive or Error, and the Not run cases that waited on a failure. Every other case keeps its result and its time. The suite assesses the merged results again with its normal rules, so the claim rests on the latest result of every case, all from one product version, one suite release and one recorded configuration. It refuses to run, and names what differs, if the suite release, Core text, product name or version, roles, capability answers, target configuration, `pics.yaml` or `pixit.yaml` changed. Start a new full run when one does. A rerun starts the target fresh, so a case that an earlier case left undecided in the full run can decide on its own. A pack made with `--review-evidence` cannot be rerun. Each pack names its parent by hash, and the suite refuses a pack whose files no longer match its manifest.
+
+`public/` holds the report views a product team may publish; they hold no request or response content. `private/` holds the request and answer behind each failure and the results a rerun reads. Credentials are removed from both. Share only `public/`, and keep `private/` with the team, as the OIDF "publish for certification" archive stays private to its submitter until the submitter chooses to publish.
+
+```
+out/run-1/
+  manifest.json      identity, configuration hash, parent pack hash, sha256 of every file
+  public/            report.md, report.json, assessment.json, requirements.json
+  private/           results.json, assessment.json, exchanges.json
+```
+
+To run one case, add `--case <case-id>`. It writes a report with `run.selectedCaseId` and keeps the full plan visible, so every other case remains unobserved. A successful single-case run exits 2 because the run is incomplete. Exit 1 can also mean a setup failure; check whether the runner wrote a report. Attach review evidence to a full run.
 
 The [resource server exercise](examples/projection-server.mjs) has one synthetic record and a grant limited to its ID. Start it with `node packages/conformance-suite/examples/projection-server.mjs`, then run this case from another terminal at the checkout root:
 

@@ -1423,25 +1423,9 @@ export class SelfTestAdapter implements TargetAdapter {
     if (!token) {
       return null;
     }
-    for (const stream of this.fixtures) {
-      const [record] = stream.records;
-      if (!record || stream.primaryKey.length !== 1 || stream.primaryKey[0] !== "id") {
-        continue;
-      }
-      // This synthetic deployment provisions only the connections represented
-      // by the configured fixture. There are no additional empty connections.
-      const instances = new Set(stream.records.map((entry) => String(entry._instance ?? SEEDED_INSTANCE)));
-      if (instances.size === 1) {
-        return {
-          stream: stream.name,
-          id: record.id,
-          instanceId: String(record._instance ?? SEEDED_INSTANCE),
-          token,
-          expectedData: Object.fromEntries(Object.entries(record).filter(([field]) => stream.fields.includes(field))),
-        };
-      }
-    }
-    return null;
+    // Other legacy cases may already have changed the seeded inventory during this run.
+    // Use a new local witness, not the original data for a shared mutable row.
+    return { ...this.server.provisionSingleInstanceOwnerRead(), token };
   }
 
   async foreignSubjectOwnerToken(): Promise<string | null> {
