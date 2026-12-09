@@ -101,8 +101,8 @@ async function throughReview(target: AuthorizationFamily, control: Sent): Promis
 }
 
 async function evaluate(target: AuthorizationFamily, valid: Sent, probe: Sent) {
-  const [family, control] = await throughReview(target, valid);
-  const { decisions } = await decideSentRefusals(family, [control], [[probe]]);
+  const [reviewing, control] = await throughReview(target, valid);
+  const { decisions } = await decideSentRefusals(reviewing, [control], [[probe]]);
   return {
     semantic: refusalOutcome(decisions, [0], SOURCE),
     binding: refusalOutcome(decisions, [0], SOURCE, true),
