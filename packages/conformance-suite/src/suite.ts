@@ -5,6 +5,7 @@
 
 import type { GuidedCapabilityAnswers, GuidedItem } from "./cli/guided-start-catalog.ts";
 import { guidedDeselection } from "./cli/guided-start-catalog.ts";
+import type { RequirementRecord } from "./requirements/catalog.ts";
 import type { TargetAdapter } from "./harness/adapter.ts";
 import type { FamilyAdapters } from "./harness/family.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
@@ -296,7 +297,8 @@ function restrictToGroup(plan: AssessmentPlan, group: GroupSelection): Assessmen
       }
       case "declared": {
         const underlying = narrow(entry.underlying);
-        return underlying && (underlying.kind === "cases" || underlying.kind === "statement-slot" || underlying.kind === "gap")
+        return underlying &&
+          (underlying.kind === "cases" || underlying.kind === "statement-slot" || underlying.kind === "gap")
           ? { ...entry, underlying }
           : undefined;
       }
@@ -374,7 +376,7 @@ export async function assessFamiliesObserved(
   const plan = makePlan(adapter.declarations);
   const deselected = new Map(
     plan.cases.flatMap(({ caseId, requirement }) => {
-      const item = options.capabilityAnswers && guidedDeselection(requirement, options.capabilityAnswers);
+      const item = options.capabilityAnswers && worksheetDeselection(requirement, options.capabilityAnswers);
       // A multi-instance No is a declaration fallback, not authority to hide an applicable case outcome.
       return item && item !== "multi-instance" ? [[caseId, item] as const] : [];
     })
@@ -505,6 +507,22 @@ function carryForward(previous: readonly CaseResult[], ran: readonly CaseResult[
   return previous.map((result) => replacements.get(result.caseId) ?? result);
 }
 
+/**
+ * Capabilities an ordinary product request can show absent. A worksheet No does not hold their cases: each case makes
+ * the request and reports Not applicable with the Core condition and the observed answer, or judges the feature.
+ */
+const OBSERVABLE_ABSENCE: ReadonlySet<GuidedItem> = new Set<GuidedItem>([
+  "freshness",
+  "signed-blob-redirect",
+  "separated-topology",
+]);
+
+/** The worksheet capability that holds this record back, when only the worksheet could show it absent. */
+export function worksheetDeselection(record: RequirementRecord, answers: GuidedCapabilityAnswers): GuidedItem | undefined {
+  const item = guidedDeselection(record, answers);
+  return item && !OBSERVABLE_ABSENCE.has(item) ? item : undefined;
+}
+
 const worksheetHold = (item: GuidedItem) =>
   reason.control(
     INPUT.capability(item),
@@ -526,8 +544,11 @@ function legacyWorksheetHolds(
     cases.flatMap((entry) => {
       const direct = records.get(entry.requirementId ?? entry.clauseId);
       // A record of a role the product does not claim is not selected, so it cannot keep a case in the plan.
-      const scoped = [...(linked.get(entry.caseId) ?? []), ...(direct && (roles as readonly string[]).includes(direct.role) ? [direct] : [])];
-      const items = scoped.map((record) => guidedDeselection(record, answers));
+      const scoped = [
+        ...(linked.get(entry.caseId) ?? []),
+        ...(direct && (roles as readonly string[]).includes(direct.role) ? [direct] : []),
+      ];
+      const items = scoped.map((record) => worksheetDeselection(record, answers));
       const [first] = items;
       return first && items.every((item) => item && item !== "multi-instance") ? [[entry.caseId, first] as const] : [];
     })

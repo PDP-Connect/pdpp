@@ -158,3 +158,14 @@ test("the records the Core read found unconditional or inverted stay selected fo
     assert.equal(record(id).trigger.kind, "unconditional", id);
   }
 });
+
+test("a worksheet No holds a record back only when no ordinary request can show the capability absent", async () => {
+  const { worksheetDeselection } = await import("../src/suite.ts");
+  // An unobserved RS-18c is held for live-passthrough-like items only; freshness, signed redirects and topology run and observe.
+  const answers = { freshness: false, "signed-blob-redirect": false, "separated-topology": false } as const;
+  for (const id of ["RS-25a", "RS-18c", "RS-18d"]) {
+    assert.equal(worksheetDeselection(record(id), answers), undefined, id);
+  }
+  const held = CORE_RECORDS.filter((entry) => worksheetDeselection(entry, { "live-passthrough": false }));
+  assert.ok(held.length > 0, "a No for a capability no request can show absent still holds its records");
+});

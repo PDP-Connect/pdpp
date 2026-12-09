@@ -8,7 +8,7 @@ import type { SignedBlobDeadline, SignedBlobExpiryFixture, TargetAdapter } from 
 import { isNonDecision, requestBytes, requestCoreBytes } from "../harness/http.ts";
 import { judgeSignedLinkExpiry } from "../harness/resource-review-receipts.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 
@@ -228,7 +228,23 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
     const { location: _location, ...safeHeaders } = response.evidence.response.headers;
     const evidence = [{ ...response.evidence, response: { ...response.evidence.response, headers: safeHeaders } }];
     if (response.status === 200) {
-      return notRun(reason.fixture("loopback-signed-blob-delivery", "The fixture blob used direct delivery."));
+      // Core 2597 gives a redirect's signed URL an expiry; a 200 with the bytes is direct delivery, so there is no redirect to bound.
+      return notApplicable(
+        "Core 2597: the authorized blob read answered HTTP 200 with the bytes and no redirect, so there is no signed URL to expire.",
+        {
+          condition: {
+            coreLine: 2597,
+            condition: "a redirect's signed URL",
+          },
+          evidence: [
+            {
+              source: `/blobs/${fixture.blobId}`,
+              observation: "An authorized blob GET answered 200 with the blob bytes and no Location header.",
+            },
+          ],
+        },
+        evidence
+      );
     }
     if (response.status !== 302 && isNonDecision(response.status)) {
       return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
