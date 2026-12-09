@@ -581,10 +581,15 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly authorizationServerInventory?: readonly string[] | "not-enumerable";
   /**
    * Put the store back to the seeded fixture before a case runs. A target whose store outlives one case supplies
-   * it so each case starts from the fixture; the runner calls it before the case and never inside it, so a case's
-   * own writes stay in place for its grants and reads.
+   * it so each case starts from the fixture. A case that explicitly abandons an expired attempt can use this
+   * boundary before a new attempt, never between the grants, writes and reads of a single attempt.
    */
   readonly beforeCase?: () => Promise<void>;
+  /**
+   * Independently observed advertised continuation lifetime for this sync fixture, in milliseconds.
+   * Omit when it is not advertised or independently configured. A 410 alone is not a lifetime observation.
+   */
+  readonly resumedSyncCursorLifetimeMs?: number;
   /** Read completed, redacted local-validation observations. It never makes a request or uses a credential. */
   readonly capturedLocalTokenValidation?: () => Promise<CapturedLocalTokenValidation | null>;
   /** What the store holds, as the adapter declares it. */

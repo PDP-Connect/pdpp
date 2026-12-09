@@ -7,6 +7,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import {
   dataOf,
@@ -196,7 +197,12 @@ function ownObservation(observations: Readonly<Record<string, Observation>>, id:
 const continuationGap = (continuation: PdppResponse): string =>
   isCursorExpired(continuation) ? expiredGap("a continuation page of the session") : "a decoded continuation page";
 
-async function judgeHorizon(family: ResourcesFamily) {
+type ReadAttempt = {
+  expiredContinuation: boolean;
+  shortestContinuationMs: number;
+};
+
+async function judgeHorizonAttempt(family: ResourcesFamily, read: ReadAttempt) {
   const { records, instances, streams } = family.fixture.cast;
   const path = `/streams/${streams.primary}/records`;
   const secondStored = (family.fixture.storedInstances ?? [instances.second]).includes(instances.second);
@@ -247,8 +253,18 @@ async function judgeHorizon(family: ResourcesFamily) {
       message
     );
   }
-  const get = (changes_since: string, limit: string, pageCursor?: string) =>
-    witness.get(family, path, { token, query: { changes_since, cursor: pageCursor, limit, order: "desc" } });
+  const get: ReadSync = async (changes_since, limit, pageCursor) => {
+    const started = performance.now();
+    const reply = await witness.get(family, path, {
+      token,
+      query: { changes_since, cursor: pageCursor, limit, order: "desc" },
+    });
+    if (pageCursor !== undefined) {
+      read.shortestContinuationMs = Math.min(read.shortestContinuationMs, performance.now() - started);
+      read.expiredContinuation ||= isCursorExpired(reply);
+    }
+    return reply;
+  };
   const patch = (id: string, title: string) =>
     write({ kind: "patch", stream: streams.primary, instanceId: instances.first, id, data: { title } });
   const remove = (id: string) => write({ kind: "remove", stream: streams.primary, instanceId: instances.first, id });
@@ -285,6 +301,8 @@ async function judgeHorizon(family: ResourcesFamily) {
   if (cursor === undefined) {
     return result("the first paginated resumed exchange with the expected leading record");
   }
+  // These mutations are the control for Core 2255 and must happen after page one, before any continuation.
+  // Once they are complete, fetch continuation pages back to back, with no further setup or waits.
   await upsert(records.added, NEW_ROW);
   await patch(ordinary, POST_PAGE);
   await remove(deleted);
@@ -363,7 +381,11 @@ async function judgeHorizon(family: ResourcesFamily) {
   }
   const next = await readFollowingSession(get, h1);
   if (!next) {
-    return result("a decoded terminal page of the next session");
+    return result(
+      read.expiredContinuation
+        ? expiredGap("a continuation page of the next session")
+        : "a decoded terminal page of the next session"
+    );
   }
   judgeFollowingSession(
     next,
@@ -379,6 +401,76 @@ async function judgeHorizon(family: ResourcesFamily) {
     expect
   );
   return result();
+}
+
+async function observeHorizon(family: ResourcesFamily) {
+  const read: ReadAttempt = { expiredContinuation: false, shortestContinuationMs: Number.POSITIVE_INFINITY };
+  const result = await judgeHorizonAttempt(family, read);
+  return { read, result, lifetimeMs: family.resumedSyncCursorLifetimeMs };
+}
+
+type HorizonAttempt = Awaited<ReturnType<typeof observeHorizon>>;
+
+async function replayHorizon(family: ResourcesFamily): Promise<HorizonAttempt | undefined> {
+  if (family.beforeCase) {
+    await family.beforeCase();
+    return observeHorizon(family);
+  }
+  if (family.openRecordReads) {
+    const reopened = await family.openRecordReads();
+    try {
+      return await observeHorizon(reopened.family);
+    } finally {
+      await reopened.close();
+    }
+  }
+  // The first attempt mutated the fixture. Starting a second session now would not test the original horizon.
+  return undefined;
+}
+
+function withShortWindow(first: HorizonAttempt, second: HorizonAttempt) {
+  const window = first.lifetimeMs;
+  const roundTrip = Math.floor(Math.min(first.read.shortestContinuationMs, second.read.shortestContinuationMs));
+  if (
+    window === undefined ||
+    !Number.isFinite(window) ||
+    window <= 0 ||
+    window !== second.lifetimeMs ||
+    !Number.isFinite(roundTrip) ||
+    roundTrip <= window
+  ) {
+    return second.result;
+  }
+  const text = `The independently observed sync cursor lifetime (${window} ms) is shorter than the shortest measured continuation round trip (${roundTrip} ms).`;
+  const need = reason.input("sync-cursor-lifetime", text);
+  return {
+    byRecord: Object.fromEntries(
+      Object.entries(second.result.byRecord).map(([id, outcome]): [string, AssertionOutcome] => [
+        id,
+        outcome.outcome === "inconclusive"
+          ? {
+              outcome: "not-run",
+              reason: need,
+              evidence: [...(outcome.evidence ?? []), { source: "Sync cursor lifetime", observation: text }],
+            }
+          : outcome,
+      ])
+    ),
+  };
+}
+
+async function judgeHorizon(family: ResourcesFamily) {
+  const first = await observeHorizon(family);
+  if (!first.read.expiredContinuation || Object.values(first.result.byRecord).some(({ outcome }) => outcome === "fail")) {
+    return first.result;
+  }
+  // Core 321, 2249, 2599 and 2624 allow expiry and require a fresh beginning. Rebuild the staged
+  // horizon from the same initial fixture; do not reuse an expired cursor or mix replies across sessions.
+  const second = await replayHorizon(family);
+  if (!second) {
+    return first.result;
+  }
+  return second.read.expiredContinuation ? withShortWindow(first, second) : second.result;
 }
 
 export const horizonCase: FamilyCase<"resources"> = {
