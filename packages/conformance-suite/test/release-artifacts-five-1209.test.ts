@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type ReleaseCoverage, renderReleaseArtifacts, writeReleaseArtifacts } from "../scripts/release-artifacts.ts";
+import { buildStatementList } from "../src/requirements/statements.ts";
+import { SUITE } from "../src/suite.ts";
 import { PENDING_ERRATA } from "../src/requirements/pending-errata.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 
@@ -107,4 +109,18 @@ test("the challenge asks for each required fact in both formats and starts blank
     assert.equal(field.value, null, id);
   }
   assert.match(files["CHALLENGE.md"], /Remove credentials and personal data/u);
+});
+
+test("the statements bundle presents the one generated statement list, digest included", () => {
+  const statements = JSON.parse(renderReleaseArtifacts()["statements.json"]) as {
+    listDigest: string;
+    records: Array<{ id: string; coreLine: number; coreText: string; statement: string }>;
+  };
+  const list = buildStatementList(SUITE.version);
+  assert.equal(statements.listDigest, list.listDigest);
+  assert.deepEqual(
+    statements.records.map(({ id, coreLine, coreText, statement }) => ({ recordId: id, coreLine, coreText, statement })),
+    list.statements
+  );
+  assert.ok(renderReleaseArtifacts()["statements.md"].includes(list.listDigest));
 });

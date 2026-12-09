@@ -14,6 +14,7 @@
 import type { CoreCondition, RequirementRecord, SPEC_SOURCE } from "../requirements/catalog.ts";
 import type { ImplementationStatement } from "../requirements/declared-outcomes.ts";
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
+import type { StatementAnswer, StatementAnswerStatus } from "../requirements/statements.ts";
 import type { RefusedStatement, SlotAttestation } from "./attestation.ts";
 import type {
   AccountModel,
@@ -30,6 +31,7 @@ import type { EvidenceMode, Reason, Verdict } from "./verdict.ts";
 interface RecordResultBase {
   readonly caseIds: readonly string[];
   readonly record: RequirementRecord;
+  readonly declaredAnswer?: StatementAnswer;
 }
 
 /** A violation of this record's duty, observed by `caseId`. It may come from another record's case (a blocked-by fold). */
@@ -122,7 +124,7 @@ export interface AssessmentReport {
  * What `report.json` and `requirements.json` say about one record: its verdict or state and why, as `assessment.json`
  * says it, without the evidence. The evidence stays in the assessment, where the publication step screens it.
  */
-export type RecordSummary =
+export type RecordSummary = { readonly statementStatus?: StatementAnswerStatus } & (
   | (Pick<SelectedRecord, "caseIds" | "evidenceMode" | "reasons" | "state" | "verdict"> & {
       readonly id: string;
       /** Present for a pass that covers the service's part only: what was assessed, and whose the remainder is. */
@@ -134,10 +136,12 @@ export type RecordSummary =
         | { readonly code: `capability:${string}`; readonly item: string; readonly shownBy: CapabilityBasis["shownBy"] }
         | { readonly code: `role:${string}`; readonly role: string };
     })
-  | (Pick<UncoveredRecord, "caseIds" | "state" | "text" | "why"> & { readonly id: string });
+  | (Pick<UncoveredRecord, "caseIds" | "state" | "text" | "why"> & { readonly id: string })
+);
 
 export function summarizeRecord(row: RecordResult): RecordSummary {
   const { caseIds } = row;
+  const statement = row.declaredAnswer ? { statementStatus: row.declaredAnswer.status } : {};
   const { id } = row.record;
   switch (row.state) {
     case "selected":
@@ -148,6 +152,7 @@ export function summarizeRecord(row: RecordResult): RecordSummary {
         verdict: row.verdict,
         reasons: row.reasons,
         evidenceMode: row.evidenceMode,
+        ...statement,
         ...(row.scope && { scope: { assessedPart: row.scope.assessedPart, remainder: row.scope.remainder.code } }),
       };
     case "not-applicable":
@@ -155,6 +160,7 @@ export function summarizeRecord(row: RecordResult): RecordSummary {
         id,
         caseIds,
         state: "not-applicable",
+        ...statement,
         basis: row.basis.code.startsWith("role:")
           ? { code: row.basis.code as `role:${string}`, role: (row.basis as RoleBasis).role }
           : {

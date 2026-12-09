@@ -54,15 +54,16 @@ import {
 import type { RecordedRerunIdentity } from "./report/rerun-plan.ts";
 import { mergeRerunCaseReceipts, rerunIdentityMismatches, selectCasesForRerun } from "./report/rerun-plan.ts";
 import type { AssessmentReport, ConformanceReport } from "./report/result.ts";
-import { assertCaseScope, exitCodeFor, validateTargetRoles, withAssessedRecords } from "./report/result.ts";
+import { assertCaseScope, exitCodeFor, validateTargetRoles, withAssessedRecords, withStatementAnswers } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { ReviewEvidenceError } from "./report/review-evidence.ts";
 import { assertRerunTarget, SuitePublicationIdentityError, shareableReport } from "./report/shareable.ts";
 import { parseApplicabilityDeclarations } from "./requirements/applicability.ts";
 import { CAPABILITY_CONSISTENCY } from "./requirements/capability-consistency.ts";
 import { isCoreRole, SPEC_SOURCE } from "./requirements/catalog.ts";
+import { assertStatementSubject, buildStatementList, readStatementAnswers, StatementAnswersError } from "./requirements/statements.ts";
 import type { RerunSelection, SuiteObservations } from "./suite.ts";
-import { ALL_CASES, runAssessedSuite } from "./suite.ts";
+import { ALL_CASES, runAssessedSuite, SUITE } from "./suite.ts";
 import { SUITE_SHA256 } from "./suite-identity.ts";
 import type { HttpTargetConfig } from "./targets/http-target.ts";
 import { httpTargetFromConfig } from "./targets/http-target.ts";
@@ -115,10 +116,12 @@ Options:
   --assessment-public
                      Hide private target source citations in assessment JSON, Markdown and stdout.
                      Verdicts are unchanged; the default still includes the citations.
+  statement-list [--output <path>]
+                     Write the release's statement list; defaults to standard output.
+  --statements <file>
+                     Read unsigned product answers. An Attested answer is never Pass.
   --statements <file> --trust-root <file> --subject <pins.json> [--revocations <file>] [--now <iso>]
-                     Screen signed statements for the duties only the accountable party can
-                     establish. Each statement shows as accepted or refused, with its reason.
-                     A statement never changes an outcome or the exit code.
+                     Screen signed statements separately without changing an outcome or the exit code.
   --requirements-json <path>
                      Write one machine-readable result per spec clause (MUST and SHOULD).
   admissions --report <file> --intake <file>
@@ -395,12 +398,17 @@ function screeningFor(values: ReturnType<typeof parseCli>["values"]) {
 }
 
 function assessmentInputs(values: RunValues, oneCase: boolean) {
-  const screen = screeningFor(values);
+  // Trust options keep selecting the separate signed-statement workflow.
+  const signed = [values["trust-root"], values.subject, values.revocations, values.now].some((path) => path !== undefined);
+  const screen = signed ? screeningFor(values) : undefined;
+  const answers = !signed && values.statements !== undefined
+    ? readStatementAnswers(readJsonFile(values.statements, "The statement answers"), SUITE.version)
+    : undefined;
   const assessmentPaths = [values["assessment-json"], values["assessment-markdown"]];
-  if (oneCase && (screen || assessmentPaths.some((path) => path !== undefined))) {
+  if (oneCase && (screen || answers || assessmentPaths.some((path) => path !== undefined))) {
     throw new CliError("A one-case run has no assessment. Run the whole suite to assess and attest.");
   }
-  return { screen, assessmentPaths };
+  return { screen, answers, assessmentPaths };
 }
 
 function selectCase(caseId: string | undefined, reviewEvidencePath: string | undefined) {
@@ -487,7 +495,21 @@ function parseCli() {
   });
 }
 
+function writeStatementList(args: readonly string[]): number {
+  const { values } = parseArgs({ args: [...args], options: { output: { type: "string" } } });
+  const json = `${JSON.stringify(buildStatementList(SUITE.version), null, 2)}\n`;
+  if (values.output) {
+    writePrivateReport(values.output, json);
+  } else {
+    process.stdout.write(json);
+  }
+  return 0;
+}
+
 async function main(): Promise<number> {
+  if (process.argv[2] === "statement-list") {
+    return writeStatementList(process.argv.slice(3));
+  }
   if (process.argv[2] === "init") {
     return await runGuidedStart(process.argv.slice(3));
   }
@@ -682,7 +704,7 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
   const original =
     originalPath === undefined ? undefined : readJsonFile(originalPath, "Original shareable Core report");
 
-  const { screen, assessmentPaths } = assessmentInputs(values, selectedCaseId !== undefined);
+  const { screen, answers, assessmentPaths } = assessmentInputs(values, selectedCaseId !== undefined);
   const paths = [
     values.json,
     values.markdown,
@@ -703,6 +725,9 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
   const targetPath = values.target;
   const adapter = await loadPreparedTarget(targetPath, (candidate) => {
     verifyWorksheetTarget(worksheets, candidate);
+    if (answers) {
+      assertStatementSubject(answers, candidate.targetId, candidate.declarations?.subjectRevision ?? candidate.targetVersion);
+    }
     if (selectedCase && !candidate.roles.includes(assertCaseScope(selectedCase))) {
       throw new CliError("The selected case does not match a role in this target configuration.");
     }
@@ -730,7 +755,8 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
     },
     selectedCaseId === undefined
   ).catch((error: unknown) => executionFailure(error, values["private-diagnostics"]));
-  const assessment = observed && screen ? screen(observed) : observed;
+  const answered = observed && answers ? withStatementAnswers(observed, answers) : observed;
+  const assessment = answered && screen ? screen(answered) : answered;
   if (reviewEvidence) {
     const artifacts = diagnostics.reviewEvidence.flatMap(({ evidenceFiles }) =>
       evidenceFiles.map(({ path }) => resolve(reviewEvidence.directory, path))
@@ -747,7 +773,7 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
       identity,
       observations,
       ...(parent && { parent }),
-      unscreenedAssessment: observed,
+      unscreenedAssessment: answered,
     }
   );
 }
@@ -942,6 +968,7 @@ main().then(
       error instanceof WorksheetError ||
       error instanceof ReviewEvidenceError ||
       error instanceof ReportPathError ||
+      error instanceof StatementAnswersError ||
       error instanceof SuitePublicationIdentityError
         ? error.message
         : "Conformance run failed. Check the command options, locked Core snapshot, and output paths.";

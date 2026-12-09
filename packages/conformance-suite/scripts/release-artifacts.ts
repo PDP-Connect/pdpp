@@ -14,6 +14,7 @@ import type { RequirementRecord, Role } from "../src/requirements/catalog.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { PENDING_ERRATA, pendingErratumFor } from "../src/requirements/pending-errata.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { buildStatementList } from "../src/requirements/statements.ts";
 import { ALL_CASES, SUITE } from "../src/suite.ts";
 import { SUITE_SHA256 } from "../src/suite-identity.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
@@ -245,27 +246,35 @@ function pendingWarnings() {
   }));
 }
 
+/** The one statement list the suite generates (requirements/statements.ts); this bundle only presents it. */
 function statementList() {
-  return CORE_RECORDS.filter(({ evidenceMethod }) => evidenceMethod === "signed-statement").map(
-    ({ id, role, coreLine, text, evidenceMethod }) => ({
-      id,
-      role,
+  const list = buildStatementList(SUITE.version);
+  const roles = new Map(CORE_RECORDS.map(({ id, role }) => [id, role] as const));
+  return {
+    listDigest: list.listDigest,
+    records: list.statements.map(({ recordId, coreLine, coreText, statement }) => ({
+      id: recordId,
+      role: roles.get(recordId) ?? "",
       coreLine,
-      coreText: text,
-      evidenceMethod,
+      coreText,
+      statement,
       status: null,
       evidenceLink: null,
-    })
-  );
+    })),
+  };
 }
 
-function statementsMarkdown(records: ReturnType<typeof statementList>): string {
+function statementsMarkdown({ listDigest, records }: ReturnType<typeof statementList>): string {
   return document([
     "# Statement list",
     "",
     VERSION,
     "",
+    `List digest: \`${listDigest}\``,
+    "",
     "These duties are settled by a signed statement, not by an exchange the suite can observe. Fill in the status and, where applicable, an evidence link for the reviewed release. A filled row is not a Pass.",
+    "",
+    "The suite generates this list with `pdpp-conformance statement-list`; an answer file for `--statements` must carry the digest above.",
     "",
     "| Core record | Role | Core line | Core text | Status | Evidence link |",
     "| --- | --- | ---: | --- | --- | --- |",
@@ -406,7 +415,7 @@ export function renderReleaseArtifacts() {
     "coverage.md": coverageMarkdown(coverage.profiles, coverage.warnings),
     "coverage.json": json(coverage),
     "statements.md": statementsMarkdown(statements),
-    "statements.json": json({ schemaVersion: 1, records: statements }),
+    "statements.json": json({ schemaVersion: 1, listDigest: statements.listDigest, records: statements.records }),
     "capability-items.md": capabilitiesMarkdown(capabilities, unguided),
     "capability-items.json": json({ schemaVersion: 1, items: capabilities, unguided }),
     "controls.md": controlsMarkdown(controls),

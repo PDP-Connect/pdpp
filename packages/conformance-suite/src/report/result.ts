@@ -37,6 +37,7 @@ import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import { CLIENT_RECORD_COMPONENTS } from "../requirements/other-party.ts";
 import { pendingErratumFor } from "../requirements/pending-errata.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
+import { isStatementRecommendation, statementInapplicability, type StatementAnswer, type StatementAnswers } from "../requirements/statements.ts";
 import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import type { capabilityConsistencyReport } from "../tests/capability-consistency.ts";
@@ -810,6 +811,64 @@ function assessmentExitCode(
   const identified = subject.id.trim() && subject.version.trim();
   const complete = selected.length > 0 && selected.every(({ verdict }) => !blocksClaim(verdict));
   return identified && complete && !statementMismatch ? 0 : 2;
+}
+
+/** Keep observations (including observed failures that another record's case discovered) above product declarations. */
+function hasStatementSlot(row: RecordResult, observedCases: ReadonlySet<string>): row is SelectedRecord {
+  return (
+    row.state === "selected" &&
+    row.record.evidenceMethod === "signed-statement" &&
+    row.evidenceMode === "attested" &&
+    row.verdict === "not-run" &&
+    !row.accountModel &&
+    !row.scope &&
+    !row.violations?.length &&
+    !row.caseIds.some((id) => observedCases.has(id)) &&
+    row.reasons.some(({ code }) => code === `input:${INPUT.statementList}`)
+  );
+}
+
+function declaredStatementRecord(row: SelectedRecord, answer: StatementAnswer): RecordResult {
+  if (answer.status === "not-applicable") {
+    const { condition, evidence } = statementInapplicability(row.record, answer);
+    return { ...capabilityRecord(row.record, row.caseIds, condition, evidence, "declaration"), declaredAnswer: answer };
+  }
+  if (answer.status === "meets") {
+    // Attested is a product declaration, not a Pass and not an observed verdict.
+    return { ...row, declaredAnswer: answer };
+  }
+  const text = "The product declares that this revision does not meet the Core duty.";
+  const recommendation = isStatementRecommendation(row.record);
+  return {
+    ...row,
+    declaredAnswer: answer,
+    reasons: [recommendation ? reason.shouldDeparture(text) : reason.violation(text)],
+    verdict: recommendation ? "warning" : "fail",
+  };
+}
+
+/** Merge a validated answer file after the observed record and aggregate folds. No answer creates a Pass. */
+export function withStatementAnswers(report: AssessmentReport, file: StatementAnswers): AssessmentReport {
+  const byRecord = new Map(file.answers.map((answer) => [answer.recordId, answer]));
+  const observedCases = new Set(
+    [...report.required, ...report.should, ...report.may].flatMap((entry) =>
+      entry.outcome === "pass" || entry.outcome === "fail" || entry.outcome === "not-applicable" ||
+      ("evidence" in entry && entry.evidence?.length) || "violation" in entry ? [entry.caseId] : []
+    )
+  );
+  const records = report.records.map((row) => {
+    const answer = byRecord.get(row.record.id);
+    return answer && hasStatementSlot(row, observedCases) ? declaredStatementRecord(row, answer) : row;
+  });
+  return {
+    ...report,
+    records,
+    counts: countRecords(records),
+    // Unsigned answers can report a failure, but cannot elevate an incomplete run into a successful assessment.
+    exitCode: report.exitCode === 2 && records.some((row) => row.state === "selected" && row.verdict === "fail")
+      ? 1
+      : report.exitCode,
+  };
 }
 
 function nonblankText(value: unknown): value is string {

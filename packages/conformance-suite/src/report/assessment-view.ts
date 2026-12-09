@@ -193,7 +193,10 @@ function verifiedRecord(row: RecordResult, remaining: Map<string, AssessedAssert
 /** Check the record/assertion join before accepting a successful imported report. */
 function hasCompleteCoverage(report: AssessmentReport): boolean {
   const selected = report.records.filter((row) => row.state === "selected");
-  if (!(report.subject.id.trim() && report.subject.version.trim() && selected.length)) {
+  if (
+    !(report.subject.id.trim() && report.subject.version.trim() && selected.length) ||
+    report.records.some(({ declaredAnswer }) => declaredAnswer !== undefined)
+  ) {
     return false;
   }
   const all = [...report.required, ...report.should, ...report.may];
@@ -402,7 +405,9 @@ function gapView(row: Selected | Uncovered, attestation?: string) {
     uncovered: undefined,
     statementSlot:
       statement && row.evidenceMode === "attested"
-        ? { label: attestation ?? "Needs the implementer's signed statement" }
+        ? { label: row.declaredAnswer?.status === "meets"
+          ? "Attested (product answer, not signed or reviewed)"
+          : (attestation ?? "Needs the implementer's signed statement") }
         : undefined,
     blockedBy: row.reasons.flatMap(({ code }) =>
       kindOf(code) === "blocked-by" ? [assessmentText(keyOf(code) ?? "")] : []
@@ -480,12 +485,13 @@ export function assessmentView(report: AssessmentReport) {
       role: assessmentText(role),
       counts: {
         ...tally(records),
-        // Only a statement that passed the screen closes a slot. An unscreened report counts none.
-        attested: new Set(
-          (report.slots ?? [])
+        // Screened signatures and explicit unsigned product answers share the count, never the Pass count.
+        attested: new Set([
+          ...(report.slots ?? [])
             .filter(({ requirementId }) => ids.has(requirementId))
-            .map(({ requirementId }) => requirementId)
-        ).size,
+            .map(({ requirementId }) => requirementId),
+          ...records.filter(({ declaredAnswer }) => declaredAnswer?.status === "meets").map(({ record }) => record.id),
+        ]).size,
       },
       assertions: ownRows(report.required.filter(({ requirement }) => requirement.role === role)).map(finding),
       gaps: gapsOf(records),
@@ -578,6 +584,18 @@ export function assessmentView(report: AssessmentReport) {
             },
           ]
         : []
+    ),
+    productStatementAnswers: report.records.flatMap(({ record, declaredAnswer }) => declaredAnswer
+      ? [{
+          recordId: assessmentText(record.id),
+          answer: declaredAnswer.status === "meets"
+            ? "Attested (product answer, not signed or reviewed)"
+            : declaredAnswer.status === "not-applicable"
+              ? "Declared Not applicable"
+              : isShould(record.level) ? "Declared Warning" : "Declared Fail",
+          reason: declaredAnswer.reason === undefined ? undefined : assessmentText(declaredAnswer.reason),
+        }]
+      : []
     ),
     scope: {
       records: report.counts.records,

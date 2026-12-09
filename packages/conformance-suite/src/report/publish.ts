@@ -148,10 +148,14 @@ export function publicAssessmentReport(report: AssessmentReport): AssessmentRepo
   const projectRole = (basis: RoleBasis): RoleBasis =>
     basis.duty ? { ...basis, duty: projectDuty(basis.duty) } : basis;
   const projectRecord = (row: RecordResult): RecordResult => {
+    const declaredAnswer = row.declaredAnswer
+      ? { declaredAnswer: { recordId: row.declaredAnswer.recordId, status: row.declaredAnswer.status } }
+      : {};
     switch (row.state) {
       case "selected":
         return {
           ...row,
+          ...declaredAnswer,
           ...(row.scope && { scope: { ...row.scope, remainder: projectRole(row.scope.remainder) } }),
           ...(row.violations && {
             violations: row.violations.map((violation) => ({
@@ -163,9 +167,15 @@ export function publicAssessmentReport(report: AssessmentReport): AssessmentRepo
       case "not-applicable":
         return {
           ...row,
+          ...declaredAnswer,
           basis:
             "evidence" in row.basis
-              ? { ...row.basis, evidence: mapEvidence(row.basis.evidence, projectEvidence) }
+              ? {
+                  ...row.basis,
+                  evidence: mapEvidence(row.basis.evidence, row.declaredAnswer
+                    ? ({ source }) => ({ source, observation: "Product's stated reason withheld in this public report." })
+                    : projectEvidence),
+                }
               : projectRole(row.basis),
         };
       default:

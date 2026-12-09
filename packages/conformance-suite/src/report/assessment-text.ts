@@ -250,6 +250,15 @@ export function renderAssessmentText(report: AssessmentReport, options: { readon
       "  A permission: a target cannot fail it, and it is never counted as a pass."
     );
   }
+  if (view.productStatementAnswers.length > 0) {
+    lines.push("", "Product statement answers (not signed or independently verified)");
+    for (const answer of view.productStatementAnswers) {
+      lines.push(`${answer.recordId} · ${answer.answer}`);
+      if (answer.reason !== undefined) {
+        lines.push(`  Product's reason: ${answer.reason}`);
+      }
+    }
+  }
   lines.push("", view.screened ? "Signed statements" : "Signed statements (Not screened, not counted)");
   for (const statement of view.signedStatements) {
     lines.push(
