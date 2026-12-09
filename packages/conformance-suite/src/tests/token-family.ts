@@ -706,7 +706,7 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
     return unresolved(source, "Two distinguishable grants and decoded active bindings for both issued tokens");
   }
   // Core item 9 binds each client token to one grant. Without a companion credential binding it also rejects more than one
-  // Core data-access detail. Both tokens above are bound; what remains is the companion evidence and the multi-detail answer.
+  // Core data-access detail. Both tokens above are bound; what remains is the multi-detail answer, judged against any companion evidence.
   const companion = (await family.capturedIntrospectionLifecycle?.())?.companion;
   const boundEvidence = "Each observed token was bound to its own grant";
   if (companion?.kind === "declared" && companion.coveredGrants > 1) {
@@ -718,12 +718,11 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
       ""
     );
   }
-  if (companion?.kind !== "known-absent" || !companion.inventoryObserved) {
-    return unresolved(
-      boundEvidence,
-      "An independently observed binding inventory declaring no companion binding, so a multi-detail refusal is owed"
-    );
-  }
+  // The two details are copies of the one ordinary detail the grants above were issued from, so the request differs from a
+  // valid one only by the second detail. A refusal as invalid_authorization_details is therefore the refusal Core 1333 owes
+  // for more than one detail, and a conforming product gives it with or without a companion binding (a companion that covers
+  // several grants is handled above). Binding alone never passes: the record also owes this refusal.
+  const noCompanion = companion?.kind === "known-absent" && companion.inventoryObserved;
   const answer = await as.firstAnswer([family.ordinaryDetail, family.ordinaryDetail]).catch(() => undefined);
   if (!answer || isNonDecision(answer.status)) {
     return unresolved(
@@ -733,7 +732,7 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
   }
   if (answer.error === "invalid_authorization_details") {
     return observed(
-      "A request with two Core data-access details, with no companion binding",
+      "A request with two Core data-access details",
       true,
       "Both tokens were bound to their own grant, and two data-access details were refused as invalid_authorization_details.",
       ""
@@ -744,6 +743,14 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
     return unresolved(
       "A request with two Core data-access details",
       "An answer that names a refusal; the target accepted the request into its next step"
+    );
+  }
+  if (!noCompanion) {
+    // Another refusal is a failure only when no companion binding could excuse it. Without an observed binding
+    // inventory the answer is neither credited nor failed.
+    return unresolved(
+      "A request with two Core data-access details",
+      "An independently observed binding inventory declaring no companion binding, so a refusal other than invalid_authorization_details can be judged"
     );
   }
   return observed(
