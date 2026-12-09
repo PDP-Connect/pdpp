@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { ResourceSyncHistory, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
+import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
 import {
   dataOf,
   decodedListReply,
@@ -57,14 +58,16 @@ async function walk(family: ResourcesFamily, seen: Observation, context: Context
   return { checkpoint: undefined, rows: replies.flatMap(dataOf), replies, complete: false };
 }
 
-async function history(family: ResourcesFamily) {
+async function history(family: ResourcesFamily, allowUnbounded = false) {
   const open = input(
     family.openSyncHistory,
     "The target supplies no independent stream inventory and horizon-retention controls."
   );
   const fixture = await open();
   input(
-    Number.isFinite(fixture.retentionSeconds) && fixture.retentionSeconds > 4 && Number.isFinite(fixture.now()),
+    ((allowUnbounded && fixture.retentionSeconds === Number.POSITIVE_INFINITY) ||
+      (Number.isFinite(fixture.retentionSeconds) && fixture.retentionSeconds > 4)) &&
+      Number.isFinite(fixture.now()),
     "The target supplies no attributable retention window and clock for the fixture."
   );
   return fixture;
@@ -85,8 +88,91 @@ function inventoryMatches(
   );
 }
 
+function hasKnownTombstone(stream: InventoryStream, walkResult: Awaited<ReturnType<typeof walk>>): boolean {
+  const [gone] = walkResult.rows;
+  return (
+    walkResult.complete &&
+    walkResult.rows.length === 1 &&
+    gone?.object === "record" &&
+    gone.stream === stream.stream &&
+    gone.id === stream.disposable.id &&
+    gone.instance_id === stream.disposable.instanceId &&
+    gone.deleted === true
+  );
+}
+
+type SyncWalk = Awaited<ReturnType<typeof walk>>;
+
+function judgeInventoryWalks(
+  seen: Observation,
+  {
+    stream,
+    beginning,
+    delta,
+    aged,
+    restart,
+  }: {
+    stream: InventoryStream;
+    beginning: SyncWalk;
+    delta: SyncWalk | undefined;
+    aged: SyncWalk | undefined;
+    restart: SyncWalk;
+  },
+  finiteWindow: boolean
+): void {
+  const first = beginning.replies.at(-1);
+  if (first) {
+    seen.expectResponse(
+      first,
+      beginning.complete && inventoryMatches(stream, beginning.rows, true),
+      "Beginning pagination returned exactly the independent live inventory.",
+      "Beginning pagination did not return the complete independent live inventory.",
+      "an opening sync walk on an inventoried stream"
+    );
+  }
+  const last = delta?.replies.at(-1);
+  if (!(delta && last) || cannotDecideFromWire(last.status)) {
+    seen.unresolved("a decided sync walk after the known deletion on every inventoried stream");
+  } else {
+    seen.expectResponse(
+      last,
+      hasKnownTombstone(stream, delta),
+      "The resumed walk returned the known deletion as its only tombstone within retention.",
+      matchesResourceError(last, "cursor_expired")
+        ? "An inventoried stream expired its checkpoint inside the declared retention window."
+        : "An inventoried stream omitted its known tombstone or returned unrelated rows.",
+      "a sync walk after the known deletion"
+    );
+  }
+  if (finiteWindow) {
+    const agedLast = aged?.replies.at(-1);
+    if (!(aged && agedLast) || cannotDecideFromWire(agedLast.status)) {
+      seen.unresolved("a decided reply for the aged checkpoint on every inventoried stream");
+    } else {
+      // Core 321 permits expiry after retention; it does not require it. If retained, the same valid delta still applies.
+      seen.expectResponse(
+        agedLast,
+        matchesResourceError(agedLast, "cursor_expired") || hasKnownTombstone(stream, aged),
+        "The aged checkpoint returned its known tombstone or a valid 410 cursor_expired.",
+        "The aged checkpoint neither returned its known tombstone nor reported 410 cursor_expired.",
+        "a replay of the aged checkpoint"
+      );
+    }
+  }
+  const restarted = restart.replies.at(-1);
+  if (restarted) {
+    seen.expectResponse(
+      restarted,
+      restart.complete && inventoryMatches(stream, restart.rows, false),
+      "Beginning still returned the independent live inventory on restart.",
+      "Restarting from beginning omitted live rows or served tombstones.",
+      "the restarted beginning walk"
+    );
+  }
+}
+
 const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", ["RS-7a"], async (family) => {
-  const fixture = await history(family);
+  const fixture = await history(family, true);
   const token = input(
     family.ownerToken,
     "The target supplies no owner credential covering the independent stream inventory."
@@ -96,7 +182,7 @@ const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", 
     "The target supplies no operator control for creating and removing a fixture record per stream."
   );
   const seen = new Observation(
-    "Beginning, tombstones, expiry, and restart across the independently inventoried streams",
+    "Beginning, tombstones, retention, and restart across the independently inventoried streams",
     true
   );
   const listing = await seen.get(family, "/streams", { token });
@@ -141,74 +227,31 @@ const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", 
     fixture.now() - start < fixture.retentionSeconds,
     "Opening and resumed reads within the independent retention window."
   );
-  await fixture.advance(fixture.retentionSeconds + 1);
-  input(
-    fixture.now() - start > fixture.retentionSeconds,
-    "The target clock past the fixture checkpoint retention window."
-  );
+  const finiteWindow = Number.isFinite(fixture.retentionSeconds);
+  if (finiteWindow) {
+    const beforeAdvance = fixture.now();
+    await fixture.advance(fixture.retentionSeconds + 1);
+    input(
+      fixture.now() - beforeAdvance > fixture.retentionSeconds,
+      "The target clock past the fixture checkpoint retention window."
+    );
+  }
   const final = await settleResourceRequests(
     deltas.map(async (control) => ({
       ...control,
-      expired:
-        control.beginning.checkpoint === undefined
+      aged:
+        !finiteWindow || control.beginning.checkpoint === undefined
           ? undefined
-          : await read(family, seen, control.context, control.beginning.checkpoint),
+          : await walk(family, seen, control.context, control.beginning.checkpoint),
       restart: await walk(family, seen, control.context, "beginning"),
     }))
   );
 
-  for (const { stream, beginning, delta, expired, restart } of final) {
-    const first = beginning.replies.at(-1);
-    if (first) {
-      seen.expectResponse(
-        first,
-        beginning.complete && inventoryMatches(stream, beginning.rows, true),
-        "Beginning pagination returned exactly the independent live inventory.",
-        "Beginning pagination did not return the complete independent live inventory.",
-        "an opening sync walk on an inventoried stream"
-      );
-    }
-    if (delta === undefined || expired === undefined) {
-      seen.unresolved("a terminal checkpoint for deletion and expiry on every inventoried stream");
-      continue;
-    }
-    const last = delta.replies.at(-1);
-    const [gone] = delta.rows;
-    if (last) {
-      seen.expectResponse(
-        last,
-        delta.complete &&
-          delta.rows.length === 1 &&
-          gone?.object === "record" &&
-          gone.stream === stream.stream &&
-          gone.id === stream.disposable.id &&
-          gone.instance_id === stream.disposable.instanceId &&
-          gone.deleted === true,
-        "The resumed walk returned the known deletion as its only tombstone.",
-        "An inventoried stream omitted its known tombstone or returned unrelated rows.",
-        "a sync walk after the known deletion"
-      );
-    }
-    seen.expectResponse(
-      expired,
-      matchesResourceError(expired, "cursor_expired"),
-      "The aged checkpoint was refused with 410 cursor_expired.",
-      "A checkpoint beyond retention was not refused as 410 cursor_expired.",
-      "the aged checkpoint refusal"
-    );
-    const restarted = restart.replies.at(-1);
-    if (restarted) {
-      seen.expectResponse(
-        restarted,
-        restart.complete && inventoryMatches(stream, restart.rows, false),
-        "Beginning still returned the independent live inventory after expiry.",
-        "Restarting from beginning after expiry omitted live rows or served tombstones.",
-        "the restarted beginning walk"
-      );
-    }
+  for (const observations of final) {
+    judgeInventoryWalks(seen, observations, finiteWindow);
   }
   seen.cite(
-    `Compared complete walks with an independent inventory of ${names.length} streams and advanced the retention clock.`
+    `Compared complete walks with an independent inventory of ${names.length} streams${finiteWindow ? " before and after advancing the retention clock" : " with no finite retention window"}.`
   );
   return seen.outcome();
 });

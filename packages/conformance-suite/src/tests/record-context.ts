@@ -24,7 +24,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { SeededStream, TargetAdapter } from "../harness/adapter.ts";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { CoreContractUnavailable, errorBody, isNonDecision, requestCore } from "../harness/http.ts";
+import { CoreContractUnavailable, errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -111,7 +111,7 @@ function terminalToken(response: PdppResponse): string | undefined {
 
 /** A list payload or a protocol error is required to distinguish contradiction from unavailability. */
 function continuationDecision(response: PdppResponse): boolean {
-  if (isNonDecision(response.status) || response.status >= 500) {
+  if (isCursorExpired(response) || isNonDecision(response.status) || response.status >= 500) {
     return false;
   }
   const error = errorBody(response);
@@ -708,7 +708,7 @@ async function checkExactFilterReplay(
     if (status === 429 || status >= 500) {
       return unverified(`The owner exact filter replay was unavailable (HTTP ${status}).`, evidence);
     }
-    if (status === 410 && errorBody(replay)?.code === "cursor_expired") {
+    if (isCursorExpired(replay)) {
       return unverified("The owner exact filter replay reported expiry (HTTP 410 cursor_expired).", evidence);
     }
     if (!continuationDecision(replay)) {
@@ -739,6 +739,16 @@ interface Projection {
   readonly query: Query;
 }
 
+function ownerResumeGap(walk: Walk, reply: PdppResponse, label: string, expected: string): string | undefined {
+  const missing = continuationDecision(reply)
+    ? undefined
+    : `${label}: the resumed owner session had no deciding reply (HTTP ${reply.status})`;
+  if (missing === undefined) {
+    walk.failures.push(`${label}: the resumed owner session did not return ${expected} (HTTP ${reply.status}).`);
+  }
+  return missing;
+}
+
 async function checkOwnerProjection(
   adapter: TargetAdapter,
   broad: Caller,
@@ -766,7 +776,7 @@ async function checkOwnerProjection(
   const unchanged = await read(adapter, caller, { changes_since: checkpoint, limit: "100" }, walk);
   let next = terminalToken(unchanged);
   if (!next) {
-    return `${projection.label}: an unchanged owner session did not resume to a terminal page`;
+    return ownerResumeGap(walk, unchanged, projection.label, "an unchanged terminal page");
   }
   if (rows(unchanged.json)?.some(belongs)) {
     walk.failures.push(`${projection.label}: an owner session with no change redelivered a record.`);
@@ -796,10 +806,12 @@ async function checkOwnerProjection(
     const expected = eligible ? [value] : [];
     const received = changed.map((row) => (row.deleted === true ? undefined : object(row.data)?.[field]));
     if (!(next && isDeepStrictEqual(received, expected))) {
-      walk.failures.push(
-        `${projection.label}: after changing ${field}, the resumed session did not return a terminal page with ${expectation}.`
+      return ownerResumeGap(
+        walk,
+        delta,
+        `${projection.label} after changing ${field}`,
+        `a terminal page with ${expectation}`
       );
-      return undefined;
     }
   }
   walk.observed.push(projection.label);

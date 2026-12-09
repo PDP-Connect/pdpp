@@ -16,9 +16,10 @@
 import type { IssuedGrant, SeededStream, TargetAdapter } from "../harness/adapter.ts";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { CoreContractUnavailable, errorBody, isNonDecision, requestCore } from "../harness/http.ts";
+import { CoreContractUnavailable, errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
+import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
 import type { Evidence } from "../report/result.ts";
 import type { ConsentTimeFormat } from "../source/consent-time.ts";
 import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
@@ -105,9 +106,8 @@ async function drainSyncSession(options: {
   limit?: string;
   evidence: Evidence[];
   checkPage?: (body: ListBody, page: number) => string | undefined;
-}): Promise<{ redelivered: Set<string>; terminalToken: string | undefined } | { fail: string; violatedCheck?: true }> {
+}): Promise<{ terminalToken: string | undefined } | { fail: string; violatedCheck?: true } | { unavailable: string }> {
   const { adapter, recordsPath, token, evidence, limit, checkPage } = options;
-  const redelivered = new Set<string>();
   const followed = new Set<string>();
   let { cursor } = options;
 
@@ -124,6 +124,14 @@ async function drainSyncSession(options: {
       query: { limit, cursor },
     });
     evidence.push(next.evidence);
+    if (isCursorExpired(next)) {
+      return {
+        unavailable: "The continuation reported 410 cursor_expired; the remaining sync pages were not observed.",
+      };
+    }
+    if (cannotDecideFromWire(next.status)) {
+      return { unavailable: `HTTP ${next.status} did not decide the resumed sync.` };
+    }
     if (next.status !== 200) {
       return { fail: `Following next_cursor within a changes_since session returned ${next.status}.` };
     }
@@ -135,14 +143,8 @@ async function drainSyncSession(options: {
     if (violation) {
       return { fail: violation, violatedCheck: true };
     }
-    for (const record of body.data) {
-      const id = object(record)?.id;
-      if (typeof id === "string") {
-        redelivered.add(id);
-      }
-    }
     if (!body.has_more) {
-      return { redelivered, terminalToken: body.next_changes_since };
+      return { terminalToken: body.next_changes_since };
     }
     if (!isPresentToken(body.next_cursor)) {
       return { fail: "A non-terminal synchronization page did not carry next_cursor." };
@@ -175,7 +177,11 @@ async function grantForFirstStream(
 /** Open and drain a beginning session, applying the same check to each observed page. */
 async function walkBeginningSync(
   options: Omit<Parameters<typeof drainSyncSession>[0], "cursor" | "limit">
-): Promise<{ paged: boolean; terminalToken: string | undefined } | { fail: string; violatedCheck?: true }> {
+): Promise<
+  | { paged: boolean; terminalToken: string | undefined }
+  | { fail: string; violatedCheck?: true }
+  | { unavailable: string }
+> {
   const { adapter, recordsPath, token, evidence, checkPage } = options;
   try {
     const response = await requestCore(adapter.baseUrl, recordsPath, {
@@ -198,7 +204,7 @@ async function walkBeginningSync(
       return { fail: "The opening synchronization page did not carry a usable next_cursor." };
     }
     const drained = await drainSyncSession({ ...options, cursor: first.next_cursor, limit: "1" });
-    return "fail" in drained ? drained : { paged: true, terminalToken: drained.terminalToken };
+    return "terminalToken" in drained ? { paged: true, terminalToken: drained.terminalToken } : drained;
   } catch (error) {
     if (error instanceof CoreContractUnavailable) {
       evidence.push(error.evidence);
@@ -256,6 +262,9 @@ async function checkStreamBeginningSync(
   };
   const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
   const walk = await walkBeginningSync({ adapter, recordsPath, token, evidence, checkPage });
+  if ("unavailable" in walk) {
+    return incomplete(walk.unavailable);
+  }
   if ("fail" in walk) {
     return walk.violatedCheck ? fail(walk.fail, evidence) : incomplete(walk.fail);
   }
@@ -1018,15 +1027,16 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: grant.accessToken,
         cursor: nextCursor,
         evidence,
+        checkPage: (page) =>
+          page.data?.some(({ id }) => id === writtenRecordId)
+            ? `Record '${writtenRecordId}' was delivered on page 1 and then delivered AGAIN in a later page of the same changes_since session, after a write that arrived mid-session. Core Section 8 requires every page to stay on the first page's horizon.`
+            : undefined,
       });
+      if ("unavailable" in drained) {
+        return unverified(drained.unavailable, evidence);
+      }
       if ("fail" in drained) {
         return fail(drained.fail, evidence);
-      }
-      if (drained.redelivered.has(writtenRecordId)) {
-        return fail(
-          `Record '${writtenRecordId}' was delivered on page 1 and then delivered AGAIN in a later page of the same changes_since session, after a write that arrived mid-session. Core Section 8: all pages in a session MUST be anchored to the horizon selected on the first page, and new writes "MUST NOT appear in later pages of that same session; they surface in the next session via the terminal-page next_changes_since". A server re-reading the clock per page also returns a terminal horizon past that write, so the next session skips it — the client never receives it and nothing reports the gap.`,
-          evidence
-        );
       }
       const { terminalToken } = drained;
       if (typeof terminalToken !== "string" || terminalToken.length === 0) {
@@ -1043,10 +1053,8 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { changes_since: terminalToken },
       });
       evidence.push(nextSession.evidence);
-      if (isNonDecision(nextSession.status)) {
-        return unverified(`HTTP ${nextSession.status} did not decide this resource-server check.`, [
-          nextSession.evidence,
-        ]);
+      if (isCursorExpired(nextSession) || cannotDecideFromWire(nextSession.status)) {
+        return unverified(`HTTP ${nextSession.status} did not decide the resumed resource-server check.`, evidence);
       }
       if (nextSession.status !== 200) {
         return fail(`Opening the next changes_since session returned ${nextSession.status}.`, evidence);
@@ -1327,6 +1335,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
           return fail("A non-terminal synchronization page did not carry next_cursor.", evidence);
         }
         const drained = await drainSyncSession({ adapter, recordsPath, token, cursor: body.next_cursor, evidence });
+        if ("unavailable" in drained) {
+          return unverified(drained.unavailable, evidence);
+        }
         if ("fail" in drained) {
           return fail(drained.fail, evidence);
         }
@@ -1907,7 +1918,8 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
       const evidence: Evidence[] = [];
-      const accepted: string[] = [];
+      const wrong: string[] = [];
+      const missing: string[] = [];
       for (const limit of ["abc", "-1", "1.5", "1junk"]) {
         // biome-ignore lint/performance/noAwaitInLoops: four probes, kept sequential so evidence stays ordered.
         const response = await requestCore(adapter.baseUrl, recordsPath, {
@@ -1915,17 +1927,21 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
           query: { limit },
         });
         evidence.push(response.evidence);
-        if (response.status !== 400) {
-          accepted.push(`limit=${limit} -> ${response.status}`);
+        if (cannotDecideFromWire(response.status)) {
+          missing.push(`limit=${limit} -> ${response.status}`);
+        } else if (response.status !== 400) {
+          wrong.push(`limit=${limit} -> ${response.status}`);
         }
       }
-      if (accepted.length > 0) {
+      if (wrong.length > 0) {
         return fail(
-          `Core Section 8 requires unsupported query shapes to be rejected with HTTP 400, but: ${accepted.join("; ")}.`,
+          `Core Section 8 requires unsupported query shapes to be rejected with HTTP 400, but: ${wrong.join("; ")}.`,
           evidence
         );
       }
-      return pass(evidence);
+      return missing.length > 0
+        ? unverified(`No deciding malformed-limit response for: ${missing.join("; ")}.`, evidence)
+        : pass(evidence);
     },
   },
 ];

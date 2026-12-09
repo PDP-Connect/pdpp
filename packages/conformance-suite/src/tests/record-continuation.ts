@@ -13,7 +13,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { SparseProjectionFixture } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { isCursorExpired, requestCore } from "../harness/http.ts";
+import { isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type {
   FixtureRecordWrite,
   FixtureSemantics,
@@ -469,7 +469,7 @@ async function checkHiddenChange(context: CaseContext, fixture: SparseProjection
   evidence.push(afterHidden.evidence);
   const hiddenOnly = terminal(afterHidden);
   if (!hiddenOnly) {
-    return fail("The sparse checkpoint did not resume to a terminal page after a hidden-only change.", evidence);
+    return judgeUnavailableContinuation(afterHidden, evidence);
   }
   if (sameRows(afterHidden, record.id, record.instanceId).length > 0) {
     return fail("A change solely to the field outside the grant made the record eligible.", evidence);
@@ -593,13 +593,27 @@ async function checkAtomicWrite(context: CaseContext) {
 
 // ------------------------------------------------------ 8.12-17 deletion ---
 
-/** What following the cursors of one session ended with: every later row, a failure message, or the server's expiry. */
+function continuationUnavailable(response: PdppResponse): string | undefined {
+  if (isCursorExpired(response)) {
+    return "The server reported 410 cursor_expired, which Core allows (lines 321, 2599), so no continuation was observed.";
+  }
+  return isNonDecision(response.status) ? `HTTP ${response.status} did not decide the resumed sync.` : undefined;
+}
+
+function judgeUnavailableContinuation(response: PdppResponse, evidence: readonly Evidence[]) {
+  const missing = continuationUnavailable(response);
+  return missing
+    ? unverified(missing, evidence)
+    : fail("The sparse checkpoint did not resume to a terminal page after a hidden-only change.", evidence);
+}
+
+/** Later rows, a deciding failure, or the reason a continuation was not observed. */
 type Followed =
   | { readonly rows: Record<string, unknown>[] }
   | { readonly failure: string }
-  | { readonly expired: true };
+  | { readonly unavailable: string };
 
-/** Follow page cursors to the terminal page, returning every later row, a failure message, or that the session expired. */
+/** Follow page cursors until a terminal page, a violation, or an unobservable continuation. */
 async function followToTerminal(
   context: CaseContext,
   fixture: RecordOperatorFixture,
@@ -616,8 +630,9 @@ async function followToTerminal(
     evidence.push(response.evidence);
     const data = rows(response.json);
     const envelope = object(response.json);
-    if (isCursorExpired(response)) {
-      return { expired: true };
+    const unavailable = continuationUnavailable(response);
+    if (unavailable) {
+      return { unavailable };
     }
     if (response.status !== 200 || !data) {
       return { failure: "A continuation after a mid-session deletion was refused or malformed." };
@@ -685,11 +700,8 @@ async function checkDeletionAfterPageOne(context: CaseContext, semantics: Fixtur
   evidence.push(gone.evidence);
   // The later pages are judged whatever the direct read said: a record served after its deletion decides the case.
   const followed = await followToTerminal(context, fixture, query, body.next_cursor, writes.length, evidence);
-  if ("expired" in followed) {
-    return unverified(
-      "A continuation page of the session; the server expired it with 410 cursor_expired, which Core allows (lines 321, 2599), so no later page was served.",
-      evidence
-    );
+  if ("unavailable" in followed) {
+    return unverified(followed.unavailable, evidence);
   }
   if ("failure" in followed) {
     return fail(followed.failure, evidence);

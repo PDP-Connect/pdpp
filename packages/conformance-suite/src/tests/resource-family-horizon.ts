@@ -3,6 +3,8 @@
 
 import { SYNC_LATE_INSERT_TITLE } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { isCursorExpired } from "../harness/http.ts";
+import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
 import {
   decodedListReply,
   defineCase,
@@ -27,6 +29,27 @@ const checkpoint = (response: PdppResponse) => {
     ? page.next_changes_since
     : undefined;
 };
+
+function observedResume(reply: PdppResponse): void {
+  input(
+    !(isCursorExpired(reply) || cannotDecideFromWire(reply.status)),
+    `A resumed sync page after HTTP ${reply.status} did not decide the sync horizon`
+  );
+}
+
+function decideHorizonReply(
+  seen: Observation,
+  reply: PdppResponse,
+  matches: () => boolean,
+  success: string,
+  failure: string
+) {
+  seen.expectDecision(
+    resourceDecision(reply, matches, "a decoded sync response", decodedListReply(reply)),
+    success,
+    failure
+  );
+}
 
 export const lateInsert = defineCase(
   "mid-session-insert-waits-for-terminal-checkpoint",
@@ -81,13 +104,9 @@ export const lateInsert = defineCase(
         continued.add(cursor);
         // biome-ignore lint/performance/noAwaitInLoops: Every page's cursor selects the next exchange.
         const page = await read(prior, "1", cursor);
-        const decide = (reply: PdppResponse, matches: () => boolean, success: string, failure: string) =>
-          seen.expectDecision(
-            resourceDecision(reply, matches, "a decoded sync response", decodedListReply(reply)),
-            success,
-            failure
-          );
-        decide(
+        observedResume(page);
+        decideHorizonReply(
+          seen,
           page,
           () => decodedListReply(page) && findRecord(page, records.added, handle) === undefined,
           "A continuation page omitted the post-horizon insert.",
@@ -99,10 +118,12 @@ export const lateInsert = defineCase(
         const terminal = checkpoint(page);
         if (terminal !== undefined) {
           const subsequent = await read(terminal, "100");
+          observedResume(subsequent);
           if (decodedListReply(subsequent) && list(subsequent).has_more === true) {
             return seen.unobservable("A terminal next session with the one inserted fixture record");
           }
-          decide(
+          decideHorizonReply(
+            seen,
             subsequent,
             () => {
               const inserted = findRecord(subsequent, records.added, handle);
