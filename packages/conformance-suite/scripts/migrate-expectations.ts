@@ -218,13 +218,24 @@ function compareCaseReasons(oldCases: readonly RunCase[], newCases: readonly Run
   }
 }
 
-/** The two legacy files read the assessment's record set, not a second one: every record equal, in every file. */
+/**
+ * The two legacy files read the assessment's record set, not a second one: every record equal, in every file. A record
+ * whose body moved between the two runs needs an allowlist entry, keyed `records <id>` (its pinned word moved) or
+ * `assessment <id>` (only its reasons or evidence mode moved), so a record cannot change without a stated row.
+ */
 function compareRecordCohorts(oldRun: RunDir, newRun: RunDir, tally: Tally) {
-  const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
   const volatile = (text: string) => text.replace(/\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?)?\s?(?:ms|s)\b/gu, "<t>");
-  const stripped = (records: readonly unknown[]) => JSON.parse(volatile(JSON.stringify(records)));
-  if (!same(stripped(oldRun.assessment.records), stripped(newRun.assessment.records))) {
-    tally.refused.push("assessment.json records differ between the old run and the new run");
+  const stripped = (record: unknown) => volatile(JSON.stringify(record));
+  const byId = (records: readonly unknown[]) =>
+    new Map(records.map((record) => [(record as { record: { id: string } }).record.id, stripped(record)]));
+  const before = byId(oldRun.assessment.records);
+  const after = byId(newRun.assessment.records);
+  for (const id of new Set([...before.keys(), ...after.keys()])) {
+    const moved = before.get(id) !== after.get(id);
+    const stated = allow.some((entry) => entry.key === `records ${id}` || entry.key === `assessment ${id}`);
+    if (moved && !stated) {
+      tally.refused.push(`assessment.json record ${id} differs between the old run and the new run`);
+    }
   }
   const assessed = newRun.assessment.records;
   const summaries = [newRun.report.records, newRun.requirements.records];
