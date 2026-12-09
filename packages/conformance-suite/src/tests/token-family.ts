@@ -1728,13 +1728,28 @@ async function continuousRenewal(
   );
   // The absence of an expiry observation is not a wrong stated lifetime.
   // When the successor actually claims expires_in, judge Core 2736 on that token.
-  const successorStatedLifetime = "expires_in" in body
-    ? family.capture.attach(expiresInAgreesWithExp(body, status, issuedAt), "case", [
-        "POST token endpoint (refresh)",
-        "Token introspection",
-      ])
-    : undefined;
+  const successorStatedLifetime =
+    "expires_in" in body
+      ? family.capture.attach(expiresInAgreesWithExp(body, status, issuedAt), "case", [
+          "POST token endpoint (refresh)",
+          "Token introspection",
+        ])
+      : undefined;
   return { renewal, successorExpiry, ...(successorStatedLifetime && { successorStatedLifetime }) };
+}
+
+/** Core 2736 on the initial and the renewed token: a contradiction or a gap in either decides the record first. */
+function combinedStatedLifetime(first: AssertionOutcome, successor: AssertionOutcome | undefined): AssertionOutcome {
+  if (first.outcome === "fail") {
+    return first;
+  }
+  if (successor?.outcome === "fail" || successor?.outcome === "not-verified") {
+    return successor;
+  }
+  if (first.outcome === "pass" && successor?.outcome === "pass") {
+    return { ...first, evidence: [first.evidence[0], ...first.evidence.slice(1), ...successor.evidence] };
+  }
+  return first;
 }
 
 const finiteExpiration = defineCase(
@@ -1783,13 +1798,7 @@ const finiteExpiration = defineCase(
       [expiry, renewed].find(({ outcome }) => outcome !== "pass") ??
       renewed;
     const firstStatedLifetime = expiryFields["S10-token-security-7"];
-    const statedLifetime: AssertionOutcome = firstStatedLifetime.outcome === "fail"
-      ? firstStatedLifetime
-      : successorStatedLifetime?.outcome === "fail" || successorStatedLifetime?.outcome === "not-verified"
-        ? successorStatedLifetime
-        : firstStatedLifetime.outcome === "pass" && successorStatedLifetime?.outcome === "pass"
-          ? { ...firstStatedLifetime, evidence: [firstStatedLifetime.evidence[0], ...firstStatedLifetime.evidence.slice(1), ...successorStatedLifetime.evidence] }
-          : firstStatedLifetime;
+    const statedLifetime = combinedStatedLifetime(firstStatedLifetime, successorStatedLifetime);
     return {
       byRecord: {
         "AS-35": expiry,
@@ -1815,7 +1824,9 @@ const finiteExpiration = defineCase(
 
 /** Core 1718 permits only stored digests; no token values enter the assessment. */
 function capturedTokenDigestStorage(storage: CapturedLifecycleDuties["storage"]): AssertionOutcome {
-  return storage && Number.isSafeInteger(storage.inspected) && storage.inspected > 0 &&
+  return storage &&
+    Number.isSafeInteger(storage.inspected) &&
+    storage.inspected > 0 &&
     (storage.representation === "digests-only" || storage.representation === "raw-token-retained")
     ? observed(
         "Authorized inspection of the lifecycle credential store",
@@ -1823,36 +1834,72 @@ function capturedTokenDigestStorage(storage: CapturedLifecycleDuties["storage"])
         "The inspected lifecycle credentials were retained only as digests.",
         "The inspected lifecycle store retained a raw token."
       )
-    : unresolved("Lifecycle credential storage", "An independent snapshot of how issued lifecycle credentials were stored");
+    : unresolved(
+        "Lifecycle credential storage",
+        "An independent snapshot of how issued lifecycle credentials were stored"
+      );
 }
 
 function capturedLifecycleDisablement(disablement: CapturedLifecycleDuties["disablement"]): AssertionOutcome {
   if (disablement?.coveredIssuedCredential && disablement.decision === "accepted-after-disable") {
-    return observed("Lifecycle disablement (Core 1716)", false, "", "A disabled credential still authenticated the lifecycle operation.");
+    return observed(
+      "Lifecycle disablement (Core 1716)",
+      false,
+      "",
+      "A disabled credential still authenticated the lifecycle operation."
+    );
   }
-  if (disablement?.coveredIssuedCredential && !disablement.previouslyPresented && disablement.decision === "refused-because-disabled") {
-    return observed("Lifecycle disablement (Core 1716)", true, "A previously unused issued credential could be disabled and was refused.", "");
+  if (
+    disablement?.coveredIssuedCredential &&
+    !disablement.previouslyPresented &&
+    disablement.decision === "refused-because-disabled"
+  ) {
+    return observed(
+      "Lifecycle disablement (Core 1716)",
+      true,
+      "A previously unused issued credential could be disabled and was refused.",
+      ""
+    );
   }
-  return unresolved("Lifecycle disablement", "A decided observation for an issued credential not previously used for lifecycle");
+  return unresolved(
+    "Lifecycle disablement",
+    "A decided observation for an issued credential not previously used for lifecycle"
+  );
 }
 
 function capturedLifecycleRetry(retry: CapturedLifecycleDuties["retry"]): AssertionOutcome {
-  if (!retry?.coveredFullRetryIntervals || !Number.isSafeInteger(retry.independentClientGrantPairs) || retry.independentClientGrantPairs < 1) {
+  if (
+    !(retry?.coveredFullRetryIntervals && Number.isSafeInteger(retry.independentClientGrantPairs)) ||
+    retry.independentClientGrantPairs < 1
+  ) {
     return unresolved("Lifecycle query admission", "A complete retry interval for a qualifying grant and client");
   }
   if (retry.admission === "excluded-by-policy") {
-    return observed("Lifecycle query admission (Core 1739)", false, "", "The policy excluded a qualifying client-grant pair throughout a retry interval.");
+    return observed(
+      "Lifecycle query admission (Core 1739)",
+      false,
+      "",
+      "The policy excluded a qualifying client-grant pair throughout a retry interval."
+    );
   }
   if (retry.admission === "each-admitted" && retry.independentClientGrantPairs > 1) {
-    return observed("Lifecycle query admission (Core 1739)", true, "Each separately observed client-grant pair admitted a query inside its interval.", "");
+    return observed(
+      "Lifecycle query admission (Core 1739)",
+      true,
+      "Each separately observed client-grant pair admitted a query inside its interval.",
+      ""
+    );
   }
-  return unresolved("Lifecycle query admission", "Independent, decided query admission for more than one client-grant pair");
+  return unresolved(
+    "Lifecycle query admission",
+    "Independent, decided query admission for more than one client-grant pair"
+  );
 }
 
 function capturedLifecycleClause(label: string, result: boolean | undefined): AssertionOutcome {
-  return typeof result !== "boolean"
-    ? unresolved(label, "A separately captured deciding observation")
-    : observed(label, result, "The captured result met this duty.", "The captured result contradicted this duty.");
+  return typeof result === "boolean"
+    ? observed(label, result, "The captured result met this duty.", "The captured result contradicted this duty.")
+    : unresolved(label, "A separately captured deciding observation");
 }
 
 /** Only complete observations decide the aggregate Core 2555 duty; narrower records remain independent. */
@@ -1876,15 +1923,29 @@ export function retiredPublicLifecycleOutcomes(
         aggregateContradiction ??
         (captured
           ? lifecycleArms([
-              query, queryState, writeRecord,
+              query,
+              queryState,
+              writeRecord,
               capturedTokenDigestStorage(captured.storage),
               capturedLifecycleDisablement(captured.disablement),
               capturedLifecycleRetry(captured.retry),
               capturedLifecycleClause("Lifecycle operation is provided and advertised", captured.advertisedAndProvided),
-              capturedLifecycleClause("Covering access and refresh token queries in every specified state", captured.coveringQueryStates),
-              capturedLifecycleClause("Current public and confidential write authentication", captured.currentWriteAuthentication),
-              capturedLifecycleClause("Indistinguishable invalid-grant answers", captured.indistinguishableInvalidGrant),
-              capturedLifecycleClause("The delete report records only the first receipt", captured.firstReceiptReportedOnly),
+              capturedLifecycleClause(
+                "Covering access and refresh token queries in every specified state",
+                captured.coveringQueryStates
+              ),
+              capturedLifecycleClause(
+                "Current public and confidential write authentication",
+                captured.currentWriteAuthentication
+              ),
+              capturedLifecycleClause(
+                "Indistinguishable invalid-grant answers",
+                captured.indistinguishableInvalidGrant
+              ),
+              capturedLifecycleClause(
+                "The delete report records only the first receipt",
+                captured.firstReceiptReportedOnly
+              ),
             ])
           : unresolved(
               "Retired-token query, disposition write and authenticated held-data query",

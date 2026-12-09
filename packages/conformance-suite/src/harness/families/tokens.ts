@@ -254,26 +254,26 @@ export interface CapturedTokenIntrospectionLifecycle {
 
 /** Shape-only, separately captured observations from an authorized lifecycle adapter. No credentials or raw responses. */
 export interface CapturedLifecycleDuties {
-  readonly storage?: { readonly inspected: number; readonly representation: "digests-only" | "raw-token-retained" };
-  readonly disablement?: {
-    readonly coveredIssuedCredential: boolean;
-    readonly previouslyPresented: boolean;
-    readonly decision: "refused-because-disabled" | "accepted-after-disable" | "non-decision";
-  };
-  readonly retry?: {
-    readonly independentClientGrantPairs: number;
-    readonly coveredFullRetryIntervals: boolean;
-    /** A policy exclusion is independently established; one HTTP 429 must remain a non-decision. */
-    readonly admission: "each-admitted" | "excluded-by-policy" | "non-decision";
-  };
   /** Other duties in the same Core 2555 sentence, previously observed by the adapter. */
   readonly advertisedAndProvided?: boolean;
   /** Access and refresh query coverage across active, expired, superseded, and revoked states. */
   readonly coveringQueryStates?: boolean;
   /** Current public and confidential write authentication, beyond the retired write observed here. */
   readonly currentWriteAuthentication?: boolean;
-  readonly indistinguishableInvalidGrant?: boolean;
+  readonly disablement?: {
+    readonly coveredIssuedCredential: boolean;
+    readonly previouslyPresented: boolean;
+    readonly decision: "refused-because-disabled" | "accepted-after-disable" | "non-decision";
+  };
   readonly firstReceiptReportedOnly?: boolean;
+  readonly indistinguishableInvalidGrant?: boolean;
+  readonly retry?: {
+    readonly independentClientGrantPairs: number;
+    readonly coveredFullRetryIntervals: boolean;
+    /** A policy exclusion is independently established; one HTTP 429 must remain a non-decision. */
+    readonly admission: "each-admitted" | "excluded-by-policy" | "non-decision";
+  };
+  readonly storage?: { readonly inspected: number; readonly representation: "digests-only" | "raw-token-retained" };
 }
 
 export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenLifecycleControls> {

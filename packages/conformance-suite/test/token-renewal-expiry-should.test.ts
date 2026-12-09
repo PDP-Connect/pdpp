@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+// biome-ignore-all lint/suspicious/useAwait: the in-process fetch mock implements the asynchronous fetch contract.
 
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
@@ -39,9 +40,10 @@ async function verdicts(t: TestContext, kind: Fixture) {
     },
     introspect: (bearer: string) => {
       assert.ok(bearer === FIRST || bearer === NEXT, "the oracle must observe a token provided by the fixture");
-      const expiration = bearer === NEXT && kind === "unreported-expiry"
-        ? {}
-        : { exp: bearer === NEXT && kind === "expired" ? AT - 1 : AT + 60 };
+      const expiration =
+        bearer === NEXT && kind === "unreported-expiry"
+          ? {}
+          : { exp: bearer === NEXT && kind === "expired" ? AT - 1 : AT + 60 };
       return Promise.resolve({
         status: 200,
         body: { active: true, client_id: "inert-client", grant_id: ID, iat: AT, ...expiration },
@@ -71,7 +73,9 @@ async function verdicts(t: TestContext, kind: Fixture) {
     return Response.json(tokenBody(grantType === "refresh_token", kind));
   });
 
-  const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId === "AS-35/token-family-continuous-token-finite-expiration");
+  const testCase = TOKEN_LIFECYCLE_CASES.find(
+    ({ caseId }) => caseId === "AS-35/token-family-continuous-token-finite-expiration"
+  );
   assert.ok(testCase);
   const outcome = await testCase.run(family);
   assert.ok("byRecord" in outcome);

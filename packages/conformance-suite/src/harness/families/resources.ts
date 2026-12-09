@@ -6,12 +6,12 @@ import type { EvidenceProfileFixture, TargetEvidenceProfileFixture } from "../ev
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { PdppResponse } from "../http.ts";
 import { requestUrlOnWire } from "../http.ts";
-import type { ResourceReviewReceipts } from "../resource-review-receipts.ts";
 import type { CapturedRequest } from "../http-evidence-shape.ts";
 import type { OpenProviderAction } from "../provider-action.ts";
 import type { FixtureRecordWrite } from "../record-operator-fixture.ts";
 import type { ResourceCollectionTimeline } from "../resource-collection.ts";
 import type { ProvenanceClass, ResourceProvenanceProbe } from "../resource-provenance.ts";
+import type { ResourceReviewReceipts } from "../resource-review-receipts.ts";
 
 /** Selects a fixture exchange without changing its Core query parameters. */
 export const RESOURCE_PROBE_HEADER = "x-pdpp-conformance-control";
@@ -579,14 +579,14 @@ export type ResourceProcessingRequest = (
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** Independently configured issuer inventory, or an explicit dynamic issuer policy. */
   readonly authorizationServerInventory?: readonly string[] | "not-enumerable";
-  /** Independent, already captured scoped controls. This cannot initiate a request. */
-  readonly reviewReceipts?: ResourceReviewReceipts;
   /**
    * Put the store back to the seeded fixture before a case runs. A target whose store outlives one case supplies
    * it so each case starts from the fixture; the runner calls it before the case and never inside it, so a case's
    * own writes stay in place for its grants and reads.
    */
   readonly beforeCase?: () => Promise<void>;
+  /** Read completed, redacted local-validation observations. It never makes a request or uses a credential. */
+  readonly capturedLocalTokenValidation?: () => Promise<CapturedLocalTokenValidation | null>;
   /** What the store holds, as the adapter declares it. */
   readonly fixture: {
     readonly blobs: readonly {
@@ -732,8 +732,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly resource: string;
   /** Explicit topology evidence for Core-conditioned rows when the separated probe is unavailable. */
   readonly resourceTopology?: "separated" | "co-located";
-  /** Read completed, redacted local-validation observations. It never makes a request or uses a credential. */
-  readonly capturedLocalTokenValidation?: () => Promise<CapturedLocalTokenValidation | null>;
+  /** Independent, already captured scoped controls. This cannot initiate a request. */
+  readonly reviewReceipts?: ResourceReviewReceipts;
   /**
    * Submit one exact RECORD envelope through the target's producer interface. Return the
    * captured response, including refusals. In particular, do not derive key from data or

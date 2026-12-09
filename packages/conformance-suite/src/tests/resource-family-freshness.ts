@@ -163,9 +163,7 @@ function judge(label: string, from: Observation, responses: readonly PdppRespons
  * The owner's view: freshness names the owner instance handles (8.L2183a). When last_failure_at is
  * used, the conditional table shape under Core 2185 is separate from permission to include it (8.10-10).
  */
-async function ownerFreshness(
-  family: ResourcesFamily
-): Promise<{
+async function ownerFreshness(family: ResourcesFamily): Promise<{
   readonly sameIds: AssertionOutcome;
   readonly failure: AssertionOutcome;
   readonly failureShape?: AssertionOutcome;
@@ -227,9 +225,10 @@ async function ownerFreshness(
   const shape = failure.outcome();
   return {
     sameIds: same.outcome(),
-    failure: shape.outcome === "fail"
-      ? { outcome: "not-verified", missingInput: "A decoded optional owner failure timestamp (Core 2193)" }
-      : shape,
+    failure:
+      shape.outcome === "fail"
+        ? { outcome: "not-verified", missingInput: "A decoded optional owner failure timestamp (Core 2193)" }
+        : shape,
     ...(stated.length > 0 && { failureShape: shape }),
   };
 }
@@ -325,19 +324,23 @@ const instancesCase: FamilyCase<"resources"> = {
         byRecord: {
           // Core 2175 permits attaching the array. A malformed array is judged by the
           // separate conditional instance-entry contract (Core 2179), not by permission to attach.
-          "8.10-1": shape.outcome === "fail"
-            ? { outcome: "not-verified", missingInput: "A decoded optional freshness array (Core 2175)" }
-            : shape,
-          "8.L2179a": worst(shape, each(
-            "Instances freshness names",
-            (entries) => {
-              const actual = new Set(ids(entries));
-              return entries.length === authorizedHandles.length && authorizedHandles.every((id) => actual.has(id));
-            },
-            "Freshness named exactly the instances the grant authorizes, once each",
-            "Freshness omitted, repeated or added an instance outside the authorized inventory",
-            "Authorized handles on the sampled client freshness surfaces."
-          )),
+          "8.10-1":
+            shape.outcome === "fail"
+              ? { outcome: "not-verified", missingInput: "A decoded optional freshness array (Core 2175)" }
+              : shape,
+          "8.L2179a": worst(
+            shape,
+            each(
+              "Instances freshness names",
+              (entries) => {
+                const actual = new Set(ids(entries));
+                return entries.length === authorizedHandles.length && authorizedHandles.every((id) => actual.has(id));
+              },
+              "Freshness named exactly the instances the grant authorizes, once each",
+              "Freshness omitted, repeated or added an instance outside the authorized inventory",
+              "Authorized handles on the sampled client freshness surfaces."
+            )
+          ),
           "8.L2179b": each(
             "Authorized instances freshness leaves out",
             (entries) => authorizedHandles.every((id) => ids(entries).includes(id)),

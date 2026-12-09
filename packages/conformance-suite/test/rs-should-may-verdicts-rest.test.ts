@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
-import { isCursorExpired, type PdppResponse } from "../src/harness/http.ts";
+import type { PdppResponse } from "../src/harness/http.ts";
+import { isCursorExpired } from "../src/harness/http.ts";
 import { ACCESS_CASES } from "../src/tests/resource-family-access.ts";
 import { FRESHNESS_CASES } from "../src/tests/resource-family-freshness.ts";
 import { matchesResourceError, Observation, resourceDecision } from "../src/tests/resource-family-kit.ts";
@@ -75,7 +76,9 @@ async function freshnessRecords(t: TestContext, clientFreshness: unknown, ownerF
     }
     return list(freshness);
   });
-  const testCase = FRESHNESS_CASES.find(({ caseId }) => caseId.endsWith("/freshness-lists-each-authorized-instance-once"));
+  const testCase = FRESHNESS_CASES.find(({ caseId }) =>
+    caseId.endsWith("/freshness-lists-each-authorized-instance-once")
+  );
   assert.ok(testCase);
   const outcomes = await testCase.run(FAMILY);
   assert.ok("byRecord" in outcomes);
@@ -135,11 +138,17 @@ test("A code-only refusal does not require a type, but a wrong code/status and C
   assert.equal(matchesResourceError(response(403, "invalid_request"), "invalid_request"), false);
   assert.equal(matchesResourceError(response(400, "invalid_cursor"), "invalid_request"), false);
   assert.equal(matchesResourceError(response(400, "unsupported_version"), "unsupported_version"), false);
-  assert.equal(matchesResourceError(response(400, "unsupported_version", "invalid_request_error"), "unsupported_version"), true);
+  assert.equal(
+    matchesResourceError(response(400, "unsupported_version", "invalid_request_error"), "unsupported_version"),
+    true
+  );
 });
 
 test("429 and 5xx stay non-decisions; allowed 410 still supplies no resumed records", () => {
-  assert.equal(resourceDecision(response(429, "rate_limit_exceeded"), () => true, "a deciding reply").decision, "non-decision");
+  assert.equal(
+    resourceDecision(response(429, "rate_limit_exceeded"), () => true, "a deciding reply").decision,
+    "non-decision"
+  );
   assert.equal(resourceDecision(response(503, "api_error"), () => true, "a deciding reply").decision, "non-decision");
   assert.equal(isCursorExpired(response(410, "cursor_expired")), true);
 });
