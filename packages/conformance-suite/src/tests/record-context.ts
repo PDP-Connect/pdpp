@@ -205,8 +205,9 @@ async function walkPageCursors(
       continue;
     }
     if (own) {
-      // The cursor carries the session selected on page one.
-      const resumed = await read(adapter, caller, { cursor: own, changes_since: undefined, limit: "1" }, walk);
+      // Core Section 8: a client MUST follow a next_cursor with the same context that produced it, so the
+      // follow-up keeps the variant's own query, including any changes_since it was opened with.
+      const resumed = await read(adapter, caller, { cursor: own, limit: "1" }, walk);
       const resumedRows = rows(resumed.json);
       if (
         resumed.status !== 200 ||
