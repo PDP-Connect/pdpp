@@ -106,6 +106,43 @@ function failedObservations(row: Selected, cases: ReadonlyMap<string, CaseEviden
   });
 }
 
+/** Follow only edges from Not run records. A cycle without a path to a Fail supplies no endpoint. */
+function terminalFailureByRecord(open: ReadonlyMap<string, Selected>): ReadonlyMap<string, string> {
+  const dependents = new Map<string, string[]>();
+  const failures: string[] = [];
+  for (const row of open.values()) {
+    if (row.verdict === "fail") {
+      failures.push(row.id);
+      continue;
+    }
+    if (row.verdict !== "not-run") continue;
+    for (const code of reasonCodes(row)) {
+      const blocker = kindOf(code) === "blocked-by" ? keyOf(code) : undefined;
+      if (blocker === undefined) continue;
+      const waiting = dependents.get(blocker);
+      if (waiting) waiting.push(row.id);
+      else dependents.set(blocker, [row.id]);
+    }
+  }
+
+  // Walk the edges backwards. The first (lexically smallest) reachable Fail owns each record;
+  // any later Fail reaching that record cannot win for its dependents either.
+  const terminal = new Map<string, string>();
+  for (const failure of failures.sort(compare)) {
+    const pending = [failure];
+    while (pending.length !== 0) {
+      const blocker = pending.pop();
+      if (blocker === undefined) continue;
+      for (const id of dependents.get(blocker) ?? []) {
+        if (terminal.has(id)) continue;
+        terminal.set(id, failure);
+        pending.push(id);
+      }
+    }
+  }
+  return terminal;
+}
+
 const sameAction = (action: Action, key: string) => JSON.stringify([action, key]);
 
 /** A deterministic allocation: each selected non-Pass record has one next action; the ledger keeps all its reasons. */
@@ -136,6 +173,7 @@ export function buildWorklist({ records, cases = [], capabilities = [] }: Workli
     item.records.push(publicationRecord(row, reasonCodes(row)));
     items.set(sameAction("fix-fail", row.id), item);
   }
+  const terminalFailures = terminalFailureByRecord(open);
   for (const row of open.values()) {
     if (row.verdict === "fail") continue;
     const codes = reasonCodes(row);
@@ -144,11 +182,8 @@ export function buildWorklist({ records, cases = [], capabilities = [] }: Workli
       group("warning", codes[0] ?? row.id).records.push(projected);
       continue;
     }
-    const blocker = codes.flatMap((code) => {
-      const id = kindOf(code) === "blocked-by" ? keyOf(code) : undefined;
-      return id !== undefined && open.get(id)?.verdict === "fail" ? [id] : [];
-    }).sort(compare)[0];
-    if (row.verdict === "not-run" && blocker !== undefined) {
+    const blocker = terminalFailures.get(row.id);
+    if (blocker !== undefined) {
       group("fix-fail", blocker).records.push(projected);
       continue;
     }
