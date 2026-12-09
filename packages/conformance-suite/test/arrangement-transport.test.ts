@@ -336,7 +336,13 @@ describe("transport errors while arranging a case", () => {
 for (const boundary of ["arrange", "guarded-hook", "applicability"] as const) {
   it(`keeps an observed contradiction across the ${boundary} boundary`, async () => {
     const observed = () => {
-      throw new ObservedConformanceFailure("A decoded fixture response contradicted its requirement.", []);
+      // An observed failure names the response that proved it; one with no captured response is not a product failure.
+      throw new ObservedConformanceFailure("A decoded fixture response contradicted its requirement.", [
+        {
+          request: { method: "GET", url: "https://fixture.invalid/observation", headers: {} },
+          response: { status: 200, headers: {}, body: "synthetic observation" },
+        },
+      ]);
     };
     const adapter = httpTarget();
     Object.assign(adapter, { issueGrant: observed });

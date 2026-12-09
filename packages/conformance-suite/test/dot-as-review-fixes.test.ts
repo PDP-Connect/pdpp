@@ -7,6 +7,7 @@ import { registerHooks, stripTypeScriptTypes } from "node:module";
 import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import type { TokenFamilyCapture, TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
+import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import type { DisclosureFacet, DisclosureStatement } from "../src/harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../src/report/result.ts";
@@ -274,7 +275,10 @@ test("dot AS review fixes: an intermediate page cannot verify a terminal callbac
   ] as const;
   await Promise.all(
     trials.map(async ([callbackObservation, expected]) => {
-      const result = await callbackCase.run({ callbackObservation } as unknown as AuthorizationFamily);
+      const result = await callbackCase.run({
+        callbackObservation,
+        declarations: createAuthorizationStandIn().declarations,
+      } as unknown as AuthorizationFamily);
       assert.ok("byRecord" in result);
       assert.equal(verdict(result.byRecord["AS-52b"]), expected);
     })

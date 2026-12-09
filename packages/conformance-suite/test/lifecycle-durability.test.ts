@@ -74,9 +74,9 @@ for (const scenario of [
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
     assert.ok(proof, "missing targeted defect");
     const normal = await runCase(scenario, makeContext(createTarget(), []));
-    // This fixture cannot establish history after restore and replies 503. That is not a decoded refusal.
-    const historyRecovery = scenario.caseId.endsWith("/D1a-restored-token-cannot-authenticate-lifecycle-write");
-    assert.equal(legacyOutcomeName(normal.outcome), historyRecovery ? "not-verified" : "pass", legacyDetail(normal));
+    // After a restore this fixture cannot establish currency and fails closed with 503 temporarily_unavailable and
+    // Retry-After: the refusal Core requires (Core 1739, 1820, 1823, 1825), so D1a passes like the others.
+    assert.equal(legacyOutcomeName(normal.outcome), "pass", legacyDetail(normal));
     assert.ok(normal.observation?.deployment?.failureDomains.length);
     const defective = await runCase(scenario, makeContext(createTarget(proof[1]), []));
     const localExpiryIsIndependentOfRfcExp =
