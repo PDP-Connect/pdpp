@@ -309,8 +309,20 @@ function verdict(walk: Walk, notConstructed: readonly string[], subject: string)
   if (missing.length === 0 && walk.observed.length > 0) {
     return pass(walk.evidence);
   }
+  const observed = walk.observed.length > 0 ? walk.observed.join("; ") : "no changed context";
+  if (walk.missing.length === 0 && notConstructed.length > 0) {
+    // Every unobserved context lacks only a fixture the kit could supply: the product answered the same way each time, so
+    // this is a named missing input, not a rerun.
+    return notRun(
+      reason.fixture(
+        "disposable-context-inputs",
+        `${subject} walk observed ${observed}. Requires a fixture for: ${notConstructed.join("; ")}.`
+      ),
+      walk.evidence
+    );
+  }
   return inconclusive(
-    `${subject} walk observed ${walk.observed.length > 0 ? walk.observed.join("; ") : "no changed context"}. Not observed: ${missing.join("; ") || "every context"}.`,
+    `${subject} walk observed ${observed}. Not observed: ${missing.join("; ") || "every context"}.`,
     walk.evidence
   );
 }
@@ -322,7 +334,13 @@ async function judged(subject: string, run: (walk: Walk) => Promise<readonly str
     return verdict(walk, await run(walk), subject);
   } catch (error) {
     if (error instanceof ForeignRows) {
-      return verdict(walk, ["a later read was outside the caller's disposable fixture inventory"], subject);
+      return verdict(
+        walk,
+        [
+          "a disposable fixture inventory naming every row a later read returns (a later read was outside the caller's inventory)",
+        ],
+        subject
+      );
     }
     if (isStop(error)) {
       return verdict(walk, [error.message], subject);
@@ -993,7 +1011,8 @@ async function ownerSyncEligibility(context: CaseContext): Promise<CaseVerdict> 
       // biome-ignore lint/performance/noAwaitInLoops: each projection changes and reads the same disposable record.
       const problem = await checkOwnerProjection(adapter, broad, stream, projection, write, walk);
       if (problem) {
-        notConstructed.push(problem);
+        // What the target answered, not a missing kit input.
+        walk.missing.push(problem);
       }
     }
     return notConstructed;

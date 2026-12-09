@@ -19,7 +19,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, arrange as prerequisite } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass, arrange as prerequisite } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { freshnessVerdictMembers } from "./freshness-verdict.ts";
@@ -373,8 +373,18 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       }
       const freshness = (list.json as { freshness?: unknown } | undefined)?.freshness;
       if (freshness === undefined) {
-        return inconclusive(
+        // Core 2604 conditions the freshness duties on "When it attaches `freshness`"; Core 2175 makes attaching a MAY.
+        return notApplicable(
           "The record list attaches no freshness. Core makes freshness optional, so there is no entry to inspect.",
+          {
+            condition: { coreLine: 2604, condition: "When it attaches `freshness`" },
+            evidence: [
+              {
+                source: `GET ${list.evidence.request.url}`,
+                observation: "A 200 client record list for the granted stream carries no `freshness` member.",
+              },
+            ],
+          },
           evidence
         );
       }

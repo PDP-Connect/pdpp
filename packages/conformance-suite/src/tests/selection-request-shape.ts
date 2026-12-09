@@ -119,12 +119,20 @@ export function deniedOutcome(outcome: SelectionOutcome, code: string): boolean 
 type Attempt = Awaited<ReturnType<SelectionFixture["submit"]>>;
 
 /** Observe the transaction's review or refusal; the presence of a callback to open it does not show either. */
+const choosingThrew = new WeakSet<object>();
+
 async function openSelection(attempt: NonNullable<Attempt>, details: readonly unknown[]) {
   try {
     return (await attempt.choose?.(selectionOf(details))) ?? null;
   } catch {
+    choosingThrew.add(attempt);
     return null;
   }
+}
+
+/** The kit's route into owner review is absent or declined every time: a missing control, not an answer that changes. */
+function noOwnerReviewRoute(attempt: NonNullable<Attempt>): boolean {
+  return attempt.choose === undefined;
 }
 
 interface ShapeVariation {
@@ -178,7 +186,7 @@ type Review = Extract<OwnerSelectionResult, { review: unknown }>["review"];
 
 type Observation =
   | { readonly kind: "unobserved" }
-  | { readonly kind: "unobserved-entry"; readonly status: number }
+  | { readonly kind: "unobserved-entry"; readonly status: number; readonly routeAbsent: boolean }
   | { readonly kind: "non-decision"; readonly status: number }
   | { readonly kind: "reached-review"; readonly review: Review }
   | { readonly kind: "refused-after-entry"; readonly decision: SelectionDecision }
@@ -202,7 +210,7 @@ async function observeVariation(fixture: SelectionFixture, { withChange }: Shape
   if (attempt.choose || redirected) {
     const opened = await openSelection(attempt, withChange);
     if (!opened) {
-      return { kind: "unobserved-entry", status };
+      return { kind: "unobserved-entry", status, routeAbsent: noOwnerReviewRoute(attempt) };
     }
     return "review" in opened
       ? { kind: "reached-review", review: opened.review }
@@ -301,6 +309,14 @@ function undecided(
   label: string
 ): CaseVerdict {
   if (observation.kind === "unobserved-entry") {
+    if (observation.routeAbsent) {
+      return notRun(
+        reason.control(
+          "selectionFixture.choose",
+          `A route into authenticated owner review for ${label}: the target accepted the request (HTTP ${observation.status}), and the selection fixture's choose step is absent or returned no review.`
+        )
+      );
+    }
     return inconclusive(
       `Authenticated owner review or a terminal refusal for ${label}: HTTP ${observation.status} did not establish either.`
     );
