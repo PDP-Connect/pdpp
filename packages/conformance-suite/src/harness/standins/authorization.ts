@@ -25,6 +25,7 @@ import type { IdentifierElection, IdentityNames } from "../selection-fixture.ts"
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../selection-fixture.ts";
 import { startClientViewResource } from "./authorization-client-view.ts";
 import { createDeclarationRegistry } from "./authorization-declarations.ts";
+import { issueFixtureExpiry, selectFixtureExpiry } from "./authorization-expiry.ts";
 import { prepareRepresentatives, REPRESENTATIVE_SESSIONS } from "./authorization-representatives.ts";
 import { renderReview } from "./authorization-review.ts";
 
@@ -539,6 +540,10 @@ export interface AuthorizationStandInOptions {
   readonly deploymentPurpose?: "production" | "test" | null;
   /** Offer RFC 9126 pushed requests. Core makes PAR a SHOULD, so `false` models a conformant server that has none. */
   readonly pushedRequests?: boolean;
+  /** Assign an expiry by the synthetic AS policy, even with no owner choice. */
+  readonly policyExpiry?: boolean;
+  /** Model the ordinary owner page without an expiry control; representative sessions are separate. */
+  readonly offersOwnerExpiry?: boolean;
   /**
    * Support one processing permission: advertise it and issue it exactly as requested. Off by default, because
    * the closed-permission case for AS-14a assumes an AS whose advertised inventory is empty.
@@ -1012,6 +1017,9 @@ export function createAuthorizationStandIn(
       ...REPRESENTATIVE_SESSIONS,
       approvalExpiresAt: () => new Date(now + 60 * 60 * 1000).toISOString(),
     },
+    ...(options.offersOwnerExpiry !== false && {
+      ownerExpiryChoice: () => new Date(now + 60 * 60 * 1000).toISOString(),
+    }),
     async observeRepresentativeIdentities(reply) {
       return representativeExchanges.get(reply) ?? null;
     },
@@ -1143,7 +1151,12 @@ export function createAuthorizationStandIn(
       const declaration = fault === "AS-16a" ? currentDeclaration : pending.declaration;
       const clientId = params.get("client_id") ?? "";
       const sessions = choice.representativeSessions;
-      const requestedExpiry = Date.parse(choice.expiresAt ?? "");
+      const expiry = selectFixtureExpiry(now, options, choice.expiresAt, sessions !== undefined);
+      if (!expiry) {
+        return null;
+      }
+      const selectedExpiry = expiry.expiry;
+      const requestedExpiry = Date.parse(selectedExpiry ?? "");
       const policyAllowsRepresentatives =
         object(detail.source)?.id === declaration.id &&
         detail.purpose_code === DECLARED_PURPOSE &&
@@ -1218,7 +1231,17 @@ export function createAuthorizationStandIn(
       const subjectId = elections.get(clientId) === "chosen" ? CHOSEN_IDENTIFIER : pairwiseSubject;
       const identity = clientId === client.id ? registeredIdentity : undefined;
       const rendered =
-        terms && renderReview(params, clientId, terms, detail, choice, fault, identity, declarationLabel);
+        terms &&
+        renderReview(
+          params,
+          clientId,
+          terms,
+          detail,
+          { ...choice, ...(selectedExpiry !== undefined && { expiresAt: selectedExpiry }) },
+          fault,
+          identity,
+          declarationLabel
+        );
       const nullableTime = terms?.streams.some(({ name, time_constraint }) =>
         declaration.streams.some(
           (stream) =>
@@ -1345,6 +1368,7 @@ export function createAuthorizationStandIn(
               }
               return withStreamFault(withMinimumFault(stream, fault, minimumExchange), fault);
             });
+            const grantedExpiry = issueFixtureExpiry(selectedExpiry, fault);
             const grant = {
               ...terms,
               streams,
@@ -1355,8 +1379,8 @@ export function createAuthorizationStandIn(
                 client_id: clientId,
                 ...(artifact.clientDisplay ? { client_display: artifact.clientDisplay } : {}),
               },
-              // Core 7.3-4: the issued result includes the grant expiry when present; the fault leaves it out.
-              ...(artifact.expiresAt && fault !== "7.3-4" ? { expires_at: artifact.expiresAt } : {}),
+              // A review-omission fault affects the visible review, not the selected AS policy expiry.
+              ...(grantedExpiry !== undefined && { expires_at: grantedExpiry }),
               ...(grantors ? { grantors } : {}),
               ...((fault === "AS-36d" || fault === "6.8-24b") && detail.purpose_code === LEGACY_TRAINING_PURPOSE
                 ? { processing_permissions: ["https://pdpp.dev/processing/ai_training"] }

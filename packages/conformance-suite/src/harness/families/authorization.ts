@@ -269,12 +269,14 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
    * Without it a case cannot ask for a permission the AS accepts, so what the AS issues for one is Not verified.
    */
   readonly processingPermission?: string;
+  /** An exact allowed expiry from a control the final owner page actually offers; omit when it offers none. */
+  readonly ownerExpiryChoice?: () => string | undefined;
   /** Classify every registration in the disposable issuer, including the private controls. */
   readonly publicRegistrationInventory?: () => Promise<PublicRegistrationInventory | null>;
   readonly representativeSessions?: {
     readonly authorized: readonly string[];
     readonly unauthorized: string;
-    /** An expiry permitted by this deployment's fixture clock and representative policy. */
+    /** An expiry this representative fixture actually offers, permitted by its clock and policy. */
     readonly approvalExpiresAt?: () => string;
   };
   /** Ordinary OAuth exchanges. The adapter may connect to a deployment or dispatch in process. */
@@ -397,6 +399,7 @@ export const AUTHORIZATION_FAULTS = [
   "7.2-12",
   "6.16-11",
   "6.16-21",
+  "6.16-13",
   "7.2-6",
   "7.2-8",
   "7.2-17",

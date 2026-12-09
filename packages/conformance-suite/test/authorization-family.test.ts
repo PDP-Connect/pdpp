@@ -17,6 +17,7 @@ import {
   chooseCaseResult,
   isNotApplicableOnStandIn,
   NOT_APPLICABLE_UNDER,
+  policyExpiryForCase,
   READS_ANOTHER_SURFACE,
   UNOBSERVABLE_UNDER,
 } from "./authorization-family-expectations.ts";
@@ -75,6 +76,7 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
   // Only the case that issues a permission needs a target that supports one; AS-14a assumes none is advertised.
   const authorization = createAuthorizationStandIn(undefined, {
     supportsProcessingPermission: ["AS-36d", "7.3-4"].includes(testCase.requirements[0]?.id ?? ""),
+    ...(policyExpiryForCase(testCase.caseId) && { policyExpiry: true, offersOwnerExpiry: false }),
   });
   authorization.fault(fault);
   if (testCase.verdict !== "per-record" && !testCase.unjudged) {
@@ -121,6 +123,7 @@ test("every authorization case passes clean and contributes to the scoped report
           families: {
             authorization: createAuthorizationStandIn(undefined, {
               supportsProcessingPermission: ["AS-36d", "7.3-4"].includes(testCase.requirements[0]?.id ?? ""),
+              ...(policyExpiryForCase(testCase.caseId) && { policyExpiry: true, offersOwnerExpiry: false }),
             }),
           },
         })

@@ -11,6 +11,7 @@ import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import {
   ALSO_OBSERVED_BY,
   chooseCaseResult,
+  policyExpiryForCase,
   READS_ANOTHER_SURFACE,
   UNOBSERVABLE_UNDER,
 } from "./authorization-family-expectations.ts";
@@ -35,6 +36,7 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
   const authorization = createAuthorizationStandIn(undefined, {
     pushedRequests: false,
     supportsProcessingPermission: ["AS-36d", "7.3-4"].includes(testCase.requirements[0]?.id ?? ""),
+    ...(policyExpiryForCase(testCase.caseId) && { policyExpiry: true, offersOwnerExpiry: false }),
   });
   authorization.fault(fault);
   if (testCase.verdict !== "per-record" && !testCase.unjudged) {

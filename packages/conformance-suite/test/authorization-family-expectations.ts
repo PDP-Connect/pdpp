@@ -7,6 +7,18 @@
 
 import { PROCESSING_ABSENCE_RECORDS } from "../src/tests/authorization-profile-absence.ts";
 
+const EXPIRY_CASE = "6.16-21/authorization-family-review-and-issued-expiry";
+const ALL_LISTED_TERMS = "7.3-4/authorization-family-issued-result-carries-every-listed-term";
+
+/** Calibrate expiry and its neighboring non-expiry cases on AS policy, with no owner expiry control. */
+const POLICY_EXPIRY_CASES = new Set([
+  EXPIRY_CASE,
+  ALL_LISTED_TERMS,
+  "AS-3a/authorization-family-complete-grant-and-protected-delivery",
+  "AS-15a/authorization-family-exact-review-and-stale-approval",
+]);
+export const policyExpiryForCase = (caseId: string): boolean => POLICY_EXPIRY_CASES.has(caseId);
+
 // Conditional records the stand-in's issued grant shows absent their Core condition: not applicable on that grant.
 // The processing-authority duties need a registered profile; none is registered, so they are Not applicable (Core 2660).
 export const NOT_APPLICABLE_ON_STAND_IN = [
@@ -61,6 +73,8 @@ export const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
   "6.R1202-5": ["AS-27b/authorization-family-typed-time-bounds"],
   // The empty review of this fault gives the empty-floor case no stream row to read, so it stays Not verified.
   "S11-data-minimization-2": ["AS-51c/authorization-family-empty-required-floor-is-explicit"],
+  // Issuance still carries the expiry; without the review's value there is nothing to compare it with.
+  "6.16-21": [ALL_LISTED_TERMS],
 };
 
 // A server that offers no pushed requests has no pushed endpoint whose answers the 6.12-25 case could judge (Core 1232).
@@ -87,8 +101,9 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
   // The AS-3a fault puts the reviewed claims into the grant, which the 7.2-16 case searches for.
   "AS-3a": ["7.2-16/authorization-family-claims-and-bound-display-text-stay-outside-the-grant"],
-  // A grant issued without its expiry is also the incomplete grant the AS-3a case measures.
-  "7.3-4": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  // The dedicated expiry case sees the issued expiry omitted or changed independently of AS-3a's delivery duty.
+  "7.3-4": [EXPIRY_CASE],
+  "6.16-13": [ALL_LISTED_TERMS],
   // The fixture's historical AS-46a switch removes the narrowing disposition disclosure
   // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
   "AS-46a": [
@@ -148,11 +163,7 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
     "AS-30a/authorization-family-field-and-time-minima",
   ],
   "6.16-11": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
-  "6.16-21": [
-    "AS-3a/authorization-family-complete-grant-and-protected-delivery",
-    "7.3-4/authorization-family-issued-result-carries-every-listed-term",
-  ],
-  // The issued result must carry exactly the permissions requested, and the grant expiry the owner chose (Core 7.3-4).
+  // The issued result must carry exactly the permissions requested and the expiry seen in final review (Core 7.3-4).
   "AS-36d": ["7.3-4/authorization-family-issued-result-carries-every-listed-term"],
   "6.8-24a": ["7.3-4/authorization-family-issued-result-carries-every-listed-term"],
   "7.2-8": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],

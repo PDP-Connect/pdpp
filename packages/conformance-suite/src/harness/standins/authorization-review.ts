@@ -397,6 +397,7 @@ function renderReviewHtml(
     ...(logo === undefined ? [] : [`<img src="${escapeHtml(logo)}" alt="">`]),
     `<p data-kind="declaration"${dir}>${label}</p>`,
     `<p data-kind="purpose"${dir}>${literal(shown.purposeDescription ?? shown.purposeCode ?? "")}</p>`,
+    ...(shown.expiresAt ? [`<p data-kind="grant-expiry"${dir}>Grant expires ${literal(shown.expiresAt)}</p>`] : []),
     // Core S11-data-minimization-2: the streams and fields being requested are shown; the fault shows neither.
     ...(fault === "S11-data-minimization-2"
       ? []

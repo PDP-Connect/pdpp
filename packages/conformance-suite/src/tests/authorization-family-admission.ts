@@ -66,7 +66,6 @@ const [books] = declaration.streams;
 const REPRESENTATIVE_LABEL = /on behalf of the data subject.+legal representative/u;
 /** An absolute URI (RFC 3986 section 4.3): a scheme and no fragment-only or relative reference. */
 const isAbsoluteUri = (value: unknown): boolean => typeof value === "string" && URL.canParse(value);
-const expiry = "2026-12-01T23:00:00.000Z";
 
 const NULL_TIME_EXCLUDED =
   /\brecords (?:without|missing|with no) (?:a (?:value|date|timestamp)|(?:a value for )?this (?:date|timestamp))[^.!?]*? (?:are excluded|are (?:not|never) included|will not be included|do not (?:appear|match))\b/iu;
@@ -124,7 +123,13 @@ async function representativeStage(
   representativeSessions: readonly string[],
   client = family.client
 ) {
-  const staged = await stage(family, selection(), { representativeSessions, expiresAt: expiry }, client);
+  const expiresAt = family.representativeSessions?.approvalExpiresAt?.();
+  const staged = await stage(
+    family,
+    selection(),
+    { representativeSessions, ...(expiresAt !== undefined && { expiresAt }) },
+    client
+  );
   return {
     ...staged,
     observation: requiredObservation(

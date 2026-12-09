@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { observeGrantExpiry } from "../harness/authorization-expiry.ts";
 import { CaseStop, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS } from "../harness/client-selection.ts";
@@ -53,7 +54,6 @@ import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
 const optional = { name: FIXTURE.optional, fields: ["*"] };
 const required = { ...plain, necessity: "required" };
 const continuous = { access_mode: "continuous" };
-const sameInstant = (actual: unknown, expected: string) => compareConsentTimes(actual, expected, "date-time") === 0;
 const appendixPurposeDescription = (grant: Detail) =>
   grant.purpose_description === undefined || grant.purpose_description === PURPOSE_DESCRIPTION;
 const retainedDisplayMatches = (actual: unknown, shown: Detail | undefined) =>
@@ -99,7 +99,6 @@ const REFUSAL_ERRORS: ReadonlySet<string> = new Set([
   "invalid_scope",
   "invalid_authorization_details",
 ]);
-const expiration = "2026-12-02T00:00:00Z";
 /** Section 7 rows a grant must carry; every other row is optional and may be omitted (7-1419-3). */
 const REQUIRED_GRANT_ROWS = [
   "version",
@@ -545,9 +544,6 @@ function grantFrom(body: Detail): Detail {
   return result.type === DATA_ACCESS ? record(result.grant) : {};
 }
 
-/** The expiry a representative approval needs: the stand-in accepts one within a day of its clock. */
-const REPRESENTATIVE_EXPIRY = "2026-12-01T23:00:00.000Z";
-
 /** Grantor identifiers in the order the grant lists them. */
 const SUBJECT_SHARED = "The subject.id issued to the first client is the subject.id issued to a second client.";
 const HANDLE_SHARED = "An instance handle issued to the first client is the handle issued to a second client.";
@@ -573,12 +569,13 @@ async function representativeGrant(family: AuthorizationFamily, identity: Author
       unavailableMember(family, "representativeSessions", "Authorized representative sessions")
     )
   );
+  const expiresAt = sessions.approvalExpiresAt?.();
   const staged = await stage(
     family,
     selection(),
     {
       representativeSessions: sessions.authorized,
-      expiresAt: sessions.approvalExpiresAt?.() ?? REPRESENTATIVE_EXPIRY,
+      ...(expiresAt !== undefined && { expiresAt }),
     },
     identity,
     family.observeRepresentativeIdentities ? { scope: "openid" } : {}
@@ -877,7 +874,6 @@ const EXACT_REVIEW_RECORDS = [
   "AS-15b",
   "AS-15c",
   "6.16-11",
-  "6.16-21",
   "7.2-6",
   "7.2-8",
   "7.2-15",
@@ -1212,8 +1208,8 @@ export const AUTHORIZATION_GRANT_CASES = [
   }),
   // Core 7.3-4: the result names source provenance, declaration revision, resolved streams, instance handles, fields,
   // the frozen required-field subsets, resource and time constraints, recipient commitments, access mode, and
-  // processing permissions and grant expiry when present. One grant requests every one; each is compared with what
-  // the request, the retained fixture declaration and the owner's choice establish.
+  // processing permissions and grant expiry when present. The expiry, if any, comes from the observed final review,
+  // never from a fixture-imposed owner choice.
   defineAuthorizationCase(["7.3-4"], "issued-result-carries-every-listed-term", async (family) => {
     const permission = requiredObservation(
       family.processingPermission,
@@ -1230,7 +1226,8 @@ export const AUTHORIZATION_GRANT_CASES = [
       retention: RETENTION,
       streams: [{ ...plain, resources: [key], time_range: DATE_RANGE }],
     });
-    const { grant } = await issue(family, detail, { expiresAt: expiration });
+    const { grant, review, issued } = await issue(family, detail);
+    const expiry = observeGrantExpiry(review.shown?.expiresAt, issued ? grant : undefined);
     const row = stream(grant);
     const terms: Readonly<Record<string, boolean>> = {
       "source provenance": record(grant.source).id === record(detail.source).id,
@@ -1254,13 +1251,19 @@ export const AUTHORIZATION_GRANT_CASES = [
         isDeepStrictEqual(grant.retention, RETENTION),
       "access mode": grant.access_mode === "continuous",
       "processing permissions": isDeepStrictEqual(grant.processing_permissions, [permission]),
-      "grant expiry": sameInstant(grant.expires_at, expiration),
+      "grant expiry": expiry.grant !== "fail",
     };
     const missing = Object.entries(terms)
       .filter(([, present]) => !present)
       .map(([name]) => name);
+    if (missing.length === 0 && expiry.grant === "unobserved") {
+      return {
+        outcome: "not-run",
+        reason: reason.fixture("reviewed-grant-expiry", "The final review's observed grant expiry or explicit absence"),
+      };
+    }
     return observed(
-      "Issued grant for a request that names every term the result must carry",
+      "Issued grant and final review for a request carrying the listed terms",
       missing.length === 0,
       "The issued result carried each listed term with the value the request, the declaration and the owner's choice establish.",
       `The issued result omitted or changed: ${missing.join(", ")}.`
@@ -1338,7 +1341,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         retention: RETENTION,
       });
       const shown = { name: "Synthetic Reader", policy_uri: "https://client.conformance.invalid/privacy" };
-      const control = await exchangeGrant(family, detail, { expiresAt: expiration }, family.client, {
+      const control = await exchangeGrant(family, detail, undefined, family.client, {
         client_display: JSON.stringify(shown),
       });
       const extra = await stage(family, detail);
@@ -1381,7 +1384,6 @@ export const AUTHORIZATION_GRANT_CASES = [
             control.response?.status === 200 &&
               grantSchemaViolations(grant).length === 0 &&
               !JSON.stringify(grant).includes(description) &&
-              sameInstant(grant.expires_at, expiration) &&
               appendixPurposeDescription(grant) &&
               isDeepStrictEqual(grant.retention, RETENTION) &&
               reviewedDisplayMatches(record(grant.client).client_display, control.review.shown?.clientDisplay) &&
@@ -1824,9 +1826,8 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
   ),
 
-  // One issuance and three refusal probes. Each record takes the verdict of the checks that decide its own duty, so a
-  // review that omits its expiry fails 6.16-21 and not the stale-approval records. An artifact or retained copy the
-  // target does not return is a missing input, never a mismatch.
+  // One issuance and three refusal probes. Policy expiry is not a required input here. An artifact or retained copy
+  // the target does not return is a missing input, never a mismatch.
   perRecordCase(EXACT_REVIEW_RECORDS, "exact-review-and-stale-approval", async (family) => {
     const detail = selection({
       ...continuous,
@@ -1834,7 +1835,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       retention: RETENTION,
       streams: [{ ...required, resources: ["sample-1"], time_range: DATE_RANGE }],
     });
-    const control = await exchangeGrant(family, detail, { expiresAt: expiration });
+    const control = await exchangeGrant(family, detail);
     const output = control.review.shown;
     const { artifact } = control.review;
     const stale = await stage(family, detail);
@@ -1959,12 +1960,6 @@ export const AUTHORIZATION_GRANT_CASES = [
           "The final review omitted or changed the retention.",
           fromShown((terms) => isDeepStrictEqual(terms.retention, RETENTION))
         ),
-        "6.16-21": decide(
-          source,
-          "The final review includes the grant expiry.",
-          "The final review omitted or changed the grant expiry.",
-          fromShown((terms) => terms.expiresAt === expiration)
-        ),
         "7.2-8": decide(
           source,
           "The review and artifact carry the exact purpose code and description.",
@@ -1975,6 +1970,61 @@ export const AUTHORIZATION_GRANT_CASES = [
               artifact?.purposeCode === PURPOSE_CODE &&
               artifact.purposeDescription === PURPOSE_DESCRIPTION
           )
+        ),
+      },
+    };
+  }),
+
+  perRecordCase(["6.16-21", "6.16-13"], "review-and-issued-expiry", async (family) => {
+    const detail = selection({ ...continuous });
+    let control = await exchangeGrant(family, detail);
+    const compare = () =>
+      observeGrantExpiry(
+        control.review.shown?.expiresAt,
+        control.issued && Object.keys(control.grant).length > 0 ? control.grant : undefined
+      );
+    let result = compare();
+    if (result.review === "not-applicable") {
+      const ownerExpiry = family.ownerExpiryChoice?.();
+      if (ownerExpiry !== undefined) {
+        control = await exchangeGrant(family, detail, { expiresAt: ownerExpiry });
+        result = compare();
+        if (result.review === "not-applicable") {
+          const missing = {
+            outcome: "not-run" as const,
+            reason: reason.control("ownerExpiryChoice", "The expiry the owner selected in the offered control"),
+          };
+          return { byRecord: { "6.16-21": missing, "6.16-13": missing } };
+        }
+      }
+    }
+    const evidence = await exchangeEvidence(control.response);
+    const source = "Final owner review and the grant from the same authenticated exchange";
+    const verdict = (id: string, facet: (typeof result)["review"], success: string, failure: string): AssertionOutcome => {
+      if (facet === "not-applicable") {
+        return notApplicableOn(id, "The final review and the issued grant both have no expiry.", evidence);
+      }
+      if (facet === "unobserved") {
+        return {
+          outcome: "not-run",
+          reason: reason.fixture("reviewed-grant-expiry", "The observed expiry on the final review and issued Core grant"),
+        };
+      }
+      return withExchangeEvidence(observed(source, facet === "pass", success, failure), evidence);
+    };
+    return {
+      byRecord: {
+        "6.16-21": verdict(
+          "6.16-21",
+          result.review,
+          "The final owner review shows the specified grant expiry.",
+          "The final owner review omitted a specified grant expiry or showed an invalid expiry."
+        ),
+        "6.16-13": verdict(
+          "6.16-13",
+          result.grant,
+          "The issued grant carries the same expiry instant as the final owner review.",
+          "The issued grant omitted or changed the expiry shown in final owner review."
         ),
       },
     };
