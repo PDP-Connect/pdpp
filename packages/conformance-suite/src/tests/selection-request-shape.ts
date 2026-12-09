@@ -26,6 +26,21 @@ export const PURPOSE_CODE = "https://pdpp.dev/purpose/personalization";
 export const PURPOSE_DESCRIPTION = "Organize the selected synthetic records into a reading list.";
 export const RETENTION = { max_duration: "P30D", on_expiry: "delete" } as const;
 
+const DISPLAY_DURATION =
+  /^(?:P(?:(?<days>\d{1,9})D(?:T(?<afterDays>\d{1,9})H)?|T(?<hours>\d{1,9})H)|(?<amount>\d{1,9}(?:\.\d{1,9})?)(?:\s+|[-‑–])(?<unit>days?|hours?))$/iu;
+
+/** Duration equivalence for human display only. This never accepts another form on the protocol wire. */
+export function displayedRetentionHours(wording: string): number | undefined {
+  const groups = DISPLAY_DURATION.exec(wording.trim())?.groups;
+  if (!groups) {
+    return;
+  }
+  const { amount, unit, days, afterDays, hours } = groups;
+  return amount === undefined
+    ? Number(days ?? 0) * 24 + Number(afterDays ?? hours ?? 0)
+    : Number(amount) * (unit?.toLowerCase().startsWith("day") ? 24 : 1);
+}
+
 export const DATE_RANGE = { since: "2026-01-01", until: "2026-02-01" };
 export const MINIMUM_RANGE = { since: "2026-01-10", until: "2026-01-21" };
 export const INSTANT_RANGE = {

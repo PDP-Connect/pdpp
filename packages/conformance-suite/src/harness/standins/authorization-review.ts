@@ -406,7 +406,7 @@ function renderReviewHtml(
       : [
           `<p data-kind="access-mode" lang="${accessModeLanguage.toLowerCase()}"${dir}>${escapeHtml(accessModeText)}</p>`,
         ]),
-    "<p>Envelope identifiers are included in every disclosed record.</p>",
+    '<p data-kind="envelope-disclosure">Envelope identifiers are included in every disclosed record.</p>',
     ...(shown.clientClaims ?? []).map((claim) => `<p data-kind="claim"${dir}>${attribution}${literal(claim)}</p>`),
     // Core 5.R879-1: the consent time field is rendered with its declared meaning; the fault drops the rendered text.
     ...(shown.timeExplanation && fault !== "5.R879-1" ? [`<p>${escapeHtml(shown.timeExplanation)}</p>`] : []),

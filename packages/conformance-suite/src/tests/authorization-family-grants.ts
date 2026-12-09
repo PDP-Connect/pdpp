@@ -40,6 +40,7 @@ import {
   text,
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
+import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
 import { carriesGrantResult } from "./consent-identity-evidence.ts";
 import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
 import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
@@ -110,7 +111,39 @@ const REQUIRED_GRANT_ROWS = [
 /** Section 7 rows a StreamGrant must carry. */
 const REQUIRED_STREAM_ROWS = ["name", "fields", "required_fields", "instance_ids"] as const;
 const ENVELOPE_DISCLOSURE =
-  /(?:envelope identifiers are included in every disclosed record|every disclosed record includes (?:its |the )?envelope identifiers)/iu;
+  /^(?:envelope identifiers are included in every disclosed record|every disclosed record includes (?:its |the )?envelope identifiers)[.!]?$/iu;
+const ENVELOPE_CONTRADICTION =
+  /^(?:(?:it is false that|it is not true that) (?:envelope identifiers are included in every disclosed record|every disclosed record includes (?:its |the )?envelope identifiers)|envelope identifiers (?:are not|are never) included in every disclosed record|(?:not every|no) disclosed record includes (?:its |the )?envelope identifiers|every disclosed record (?:does not include|never includes) (?:its |the )?envelope identifiers|(?:some|all) disclosed records omit (?:their |the )?envelope identifiers)[.!]?$/iu;
+const ENVELOPE_SECTION = /<p data-kind="envelope-disclosure">(?<wording>[\s\S]*?)<\/p>/gu;
+const OWNER_BLOCK_END = /<\/(?:div|h[1-6]|li|p|pre|section|td)>/giu;
+const REVIEW_SENTENCE = /(?<=[.!?])\s+|\n+/u;
+
+function visibleReviewSentences(html: string): readonly string[] {
+  return renderedConsentText(html.replaceAll(OWNER_BLOCK_END, "$&\n"))
+    .split(REVIEW_SENTENCE)
+    .map((statement) => statement.trim().replaceAll(/\s+/gu, " "))
+    .filter(Boolean);
+}
+
+function envelopeReview(html: string): AssertionOutcome {
+  const statements = visibleReviewSentences(html);
+  // External capture need not use stand-in markup. When the section is labelled, unresolved words in it still matter.
+  const sections = [...html.matchAll(ENVELOPE_SECTION)].map(({ groups }) => groups?.wording ?? "");
+  const unresolved = sections
+    .flatMap(visibleReviewSentences)
+    .some(
+      (statement) =>
+        statements.includes(statement) &&
+        !ENVELOPE_DISCLOSURE.test(statement) &&
+        !ENVELOPE_CONTRADICTION.test(statement)
+    );
+  const wording = classifyReviewWording({
+    contradiction: statements.some((statement) => ENVELOPE_CONTRADICTION.test(statement)),
+    affirmative: !unresolved && statements.some((statement) => ENVELOPE_DISCLOSURE.test(statement)),
+    missing: sections.length > 0 && sections.every((section) => !section.trim()),
+  });
+  return reviewWordingOutcome(wording, "the inclusion of envelope identifiers in every disclosed record");
+}
 const OUTSIDE_CONTENT = /(?:outside the selected (?:window|period)|outside (?:these|the selected) bounds)/iu;
 const RECORDS_LEAVING = /(?:see records leave|observe records (?:leave|fall outside)|see when records leave)/iu;
 
@@ -2258,15 +2291,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         );
       }
       const { renderedHtml: html } = control.review;
-      const envelope =
-        html === undefined
-          ? missing("The rendered final owner review")
-          : observed(
-              "Rendered owner review",
-              affirmsDisclosure(html, ENVELOPE_DISCLOSURE),
-              "The review states that every disclosed record includes envelope identifiers.",
-              "The review omits the statement about envelope identifiers."
-            );
+      const envelope = html === undefined ? missing("The rendered final owner review") : envelopeReview(html);
       // Core 1282 puts the purpose and the retention in final owner review; retained evidence is AS-31a's.
       const finalReview = (matches: boolean, success: string, failure: string) =>
         shown === null ? missing(FINAL_REVIEW) : observed("Final owner review", matches, success, failure);
