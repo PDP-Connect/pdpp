@@ -38,8 +38,14 @@ function observedGrant(issued: IssuedGrant): GrantArtifact | undefined {
   return body?.authorization_details?.find(({ grant }) => grant?.grant_id === issued.grantId)?.grant;
 }
 
+/** The grant without what differs between any two grants: its id and the instants of issue and of the policy-set expiry. */
 function enforcementContext(grant: GrantArtifact) {
-  const { grant_id: _id, issued_at: _issued, ...context } = grant as GrantArtifact & { issued_at?: unknown };
+  const {
+    grant_id: _id,
+    issued_at: _issued,
+    expires_at: _expires,
+    ...context
+  } = grant as GrantArtifact & { issued_at?: unknown; expires_at?: unknown };
   return context;
 }
 
