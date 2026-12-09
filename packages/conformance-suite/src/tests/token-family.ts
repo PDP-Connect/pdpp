@@ -1794,7 +1794,7 @@ const finiteExpiration = defineCase(
       ? unresolved("Continuous token refresh-family renewal", "A same-grant successor without a contradictory stated lifetime")
       : renewed;
     const firstStatedLifetime = expiryFields["S10-token-security-7"];
-    const statedLifetime = firstStatedLifetime.outcome === "fail"
+    const statedLifetime: AssertionOutcome = firstStatedLifetime.outcome === "fail"
       ? firstStatedLifetime
       : successorStatedLifetime?.outcome === "fail" || successorStatedLifetime?.outcome === "not-verified"
         ? successorStatedLifetime
