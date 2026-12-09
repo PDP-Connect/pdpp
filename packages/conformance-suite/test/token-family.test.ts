@@ -74,11 +74,14 @@ async function runCaseResult(
 test("an authentication refusal on both revocation requests leaves disposition validation unobserved", async (t) => {
   const peer = await startClientFixture();
   const nativeFetch = globalThis.fetch;
+  let revocationRequests = 0;
   const send: typeof fetch = (input, init) => {
     const request = new Request(input, init);
-    return new URL(request.url).pathname.endsWith("/revoke")
-      ? Promise.resolve(Response.json({ error: "invalid_client" }, { status: 401 }))
-      : nativeFetch(input, init);
+    if (new URL(request.url).pathname.endsWith("/revoke")) {
+      revocationRequests += 1;
+      return Promise.resolve(Response.json({ error: "invalid_client" }, { status: 401 }));
+    }
+    return nativeFetch(input, init);
   };
   t.mock.method(globalThis, "fetch", send);
   try {
@@ -87,10 +90,43 @@ test("an authentication refusal on both revocation requests leaves disposition v
       assert.ok(testCase);
       return runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } });
     };
-    assert.equal((await runBySlug("/token-family-advertised-revocation-endpoint")).outcome, "fail");
+    assert.equal((await runBySlug("/token-family-advertised-revocation-endpoint")).outcome, "pass");
+    assert.equal(revocationRequests, 0);
     const disposition = await runBySlug("/token-family-disposition-parameter-values");
     assert.equal(disposition.outcome, "not-verified");
     assert.equal(disposition.blockedBy, "S10-revocation-10");
+  } finally {
+    await peer.close();
+  }
+});
+
+test("missing revocation discovery fails only with affirmative issuer evidence of support", async (t) => {
+  const peer = await startClientFixture();
+  const nativeFetch = globalThis.fetch;
+  let supportsRevocation = true;
+  const send: typeof fetch = async (input, init) => {
+    const reply = await nativeFetch(input, init);
+    if (new Request(input, init).url !== peer.tokenLifecycle.metadataUrl) {
+      return reply;
+    }
+    const document = object(await reply.json());
+    delete document.revocation_endpoint;
+    if (!supportsRevocation) {
+      delete document.revocation_endpoint_auth_methods_supported;
+      delete document.revocation_endpoint_auth_signing_alg_values_supported;
+    }
+    return Response.json(document, { status: reply.status });
+  };
+  t.mock.method(globalThis, "fetch", send);
+  try {
+    const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) =>
+      caseId.endsWith("/token-family-advertised-revocation-endpoint")
+    );
+    assert.ok(testCase);
+    const run = () => runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } });
+    assert.equal((await run()).outcome, "fail");
+    supportsRevocation = false;
+    assert.equal((await run()).outcome, "not-verified");
   } finally {
     await peer.close();
   }
@@ -143,13 +179,20 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
     const results = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase, fault)))).flat();
     const report = buildAssessmentReport({ subject, plan, results });
     const failures = [...report.required, ...report.should].filter(({ outcome }) => outcome === "fail");
+    // This legacy fault breaks endpoint operation, but it still publishes a revocation endpoint URL.
+    const advertisementStillHolds = (caseId: string) =>
+      fault === "S10-revocation-10" && caseId.startsWith("S10-revocation-10/");
     assert.deepEqual(
       failures.map(({ caseId }) => caseId).sort((a, b) => a.localeCompare(b)),
-      expectedFailingCaseIds(fault, TOKEN_LIFECYCLE_CASES),
+      expectedFailingCaseIds(fault, TOKEN_LIFECYCLE_CASES).filter((caseId) => !advertisementStillHolds(caseId)),
       JSON.stringify(results)
     );
     // A fault that makes the AS refuse a valid query leaves its dependents open, not failed; no other outcome is allowed.
     for (const result of results.map(legacyAssertion)) {
+      if (advertisementStillHolds(result.caseId)) {
+        assert.equal(result.outcome, "pass", JSON.stringify(result));
+        continue;
+      }
       assert.ok(isAllowedFaultOutcome(result, fault), JSON.stringify(result));
     }
     // A Fail on a MAY or plain-statement record is the suite's to re-file under the governing MUST, so only a failed

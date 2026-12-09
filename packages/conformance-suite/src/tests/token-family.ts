@@ -482,7 +482,6 @@ function combines(decisions: readonly Decision[]): Decision {
 // Required reply routes are tied to the duty, not to whichever setup endpoint replied first.
 const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
   "P4-5": ["POST revocation endpoint", "POST lifecycle endpoint"],
-  "S10-revocation-10": ["POST revocation endpoint"],
   "S10-revocation-13": ["POST revocation endpoint"],
   "AS-8": ["Token introspection"],
   "7.18-29": ["Owner erasure confirmation"],
@@ -3804,23 +3803,50 @@ const dispositionValues = defineCase(
   undefined
 );
 
-const revocationAdvertised = defineCase(
-  "S10-revocation-10",
-  "token-family-advertised-revocation-endpoint",
-  async (family) => {
-    const as = await oauth(family);
-    const probe = await as.revoke(`unissued-${randomBytes(12).toString("base64url")}`);
-    const source = "Advertised revocation_endpoint answering an RFC 7009 request";
-    return revocationReply(
-      source,
-      probe.status,
-      "The advertised revocation_endpoint acknowledged an unissued token with HTTP 200.",
-      `The advertised revocation_endpoint answered an RFC 7009 request with HTTP ${probe.status}.`
-    );
+const revocationAdvertised: FamilyCase<"tokens"> = {
+  caseId: "S10-revocation-10/token-family-advertised-revocation-endpoint",
+  family: "tokens",
+  requirements: requirementRecords(["S10-revocation-10"]),
+  async run(family) {
+    const source = "GET AS metadata";
+    const reply = await request(family.metadataUrl, family.metadataUrl, { redirect: "manual" });
+    const document = object(reply.json);
+    if (reply.status !== 200 || !text(document.issuer)) {
+      return unresolved(source, "A decoded RFC 8414 metadata response from the assessed issuer.");
+    }
+    const candidate = text(document.revocation_endpoint);
+    const endpoint = candidate && candidate === candidate.trim() ? URL.parse(candidate) : null;
+    if (
+      endpoint &&
+      (endpoint.protocol === "https:" || endpoint.protocol === "http:") &&
+      !endpoint.username &&
+      !endpoint.password &&
+      !endpoint.hash
+    ) {
+      return observed(source, true, "HTTP 200 metadata advertised a revocation_endpoint URL.", "");
+    }
+    // Endpoint-specific auth metadata is the issuer's own affirmative advertisement, not a fixture capability claim.
+    if (
+      candidate?.trim() ||
+      stringList(document.revocation_endpoint_auth_methods_supported) ||
+      stringList(document.revocation_endpoint_auth_signing_alg_values_supported)
+    ) {
+      return observed(
+        source,
+        false,
+        "",
+        "HTTP 200 metadata indicated client revocation support but did not advertise a valid revocation_endpoint URL."
+      );
+    }
+    return {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "observed-rfc7009-support",
+        "Evidence that the assessed issuer offers client revocation; metadata silence alone proves neither support nor absence."
+      ),
+    };
   },
-  [],
-  undefined
-);
+};
 
 // Duties this stand-in cannot decide: each case names the input that would decide it, and the run reads Not verified
 // with that input for every record the case cites.
