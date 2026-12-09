@@ -10,20 +10,27 @@ import type { FamilyCase } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { defineCase, grantOf, Observation, object, servedHandle } from "./resource-family-kit.ts";
 
+// Letter case does not make a different identifier: a checksummed hex address is the same address as its lowercase form.
+function mentions(haystack: string, internalId: string): boolean {
+  return haystack.toLowerCase().includes(internalId.toLowerCase());
+}
+
 function containsSubject(value: unknown, internalId: string): boolean {
   if (typeof value === "string") {
-    return value.includes(internalId);
+    return mentions(value, internalId);
   }
   if (value === null || typeof value !== "object") {
     return false;
   }
-  return Object.entries(value).some(([key, member]) => key.includes(internalId) || containsSubject(member, internalId));
+  return Object.entries(value).some(
+    ([key, member]) => mentions(key, internalId) || containsSubject(member, internalId)
+  );
 }
 
 export function observeSubjectPrivacy(seen: Observation, label: string, response: PdppResponse, internalId: string) {
   const leaked =
     containsSubject(response.json ?? response.text, internalId) ||
-    [...response.headers].some(([key, value]) => key.includes(internalId) || value.includes(internalId));
+    [...response.headers].some(([key, value]) => mentions(key, internalId) || mentions(value, internalId));
   seen.expectResponse(
     response,
     !leaked,
