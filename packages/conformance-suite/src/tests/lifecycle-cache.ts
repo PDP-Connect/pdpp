@@ -36,11 +36,7 @@ const originalBound = (earlierReadDeadline: boolean) =>
       : "D1a-restored-cache-keeps-original-lifetime",
     "D1a. A pre-revocation positive cache result cannot authorize restored reads past the earlier original limit.",
     "protocol-visible",
-    async (fixture, _query, deployment) => {
-      const absent = capabilityAbsent(deployment, "introspection-cache");
-      if (absent) {
-        return absent;
-      }
+    async (fixture, _query) => {
       const probe = fixture.introspectionProbe;
       if (!(probe?.cached && fixture.captureMain && fixture.restoreMain)) {
         return notRun(
@@ -255,14 +251,10 @@ const sixtySeconds = lifecycleCase(
   "D1a-positive-cache-expires-by-sixty-seconds",
   "D1a. A warm positive introspection result reports at most a 60 second lifetime and cannot authorize a read after it, even once the grant has been revoked.",
   "protocol-visible",
-  async (fixture, _query, deployment) => {
-    const absent = capabilityAbsent(deployment, "introspection-cache");
-    if (absent) {
-      return absent;
-    }
+  async (fixture, _query) => {
     const probe = fixture.introspectionProbe;
-    if (!probe?.cached) {
-      return notRun(reason.control("cached", "No positive cache lifetime probe."));
+    if (!probe) {
+      return notRun(reason.control("introspectionProbe", "No introspection probe on the RS read path."));
     }
     const lateExpiry = T0 + 10 * CACHE_LIMIT;
     const grant = await fixture.issue({ expiresAt: lateExpiry, tokenExpiresAt: lateExpiry });
@@ -270,8 +262,9 @@ const sixtySeconds = lifecycleCase(
     if (!(grant && control && (await probe.read(grant.accessToken, "records")).authorized)) {
       return inconclusive("No successful record read to warm the positive cache.");
     }
-    const cached = await probe.cached(grant.accessToken);
-    if (!cached || cached.requestedAt !== T0) {
+    // A read warms nothing here unless the RS keeps a result; when the probe can report that lifetime, it must be <= 60 s.
+    const cached = probe.cached ? await probe.cached(grant.accessToken) : undefined;
+    if (probe.cached && (!cached || cached.requestedAt !== T0)) {
       return notRun(
         reason.fixture(
           "warmed-cache-with-original-time",
@@ -279,14 +272,14 @@ const sixtySeconds = lifecycleCase(
         )
       );
     }
-    if (cached.lifetimeMs > CACHE_LIMIT) {
+    if (cached && cached.lifetimeMs > CACHE_LIMIT) {
       return fail(`The RS reports a positive introspection cache lifetime of ${cached.lifetimeMs} ms.`);
     }
     await fixture.advanceTo(T0 + 1);
     if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
       return inconclusive("No acknowledged revocation of the warmed grant.");
     }
-    await fixture.advanceTo(cached.requestedAt + CACHE_LIMIT + 1);
+    await fixture.advanceTo(T0 + CACHE_LIMIT + 1);
     const [after, sibling] = [
       await probe.read(grant.accessToken, "records"),
       await probe.read(control.accessToken, "records"),
@@ -308,11 +301,7 @@ const tokenExpiry = lifecycleCase(
   "D1a-positive-cache-never-outlives-token-exp",
   "D1a. A warm positive introspection result cannot authorize a read after the token's exp, although the grant and the 60 second window remain open.",
   "protocol-visible",
-  async (fixture, _query, deployment) => {
-    const absent = capabilityAbsent(deployment, "introspection-cache");
-    if (absent) {
-      return absent;
-    }
+  async (fixture, _query) => {
     const probe = fixture.introspectionProbe;
     if (!probe) {
       return notRun(reason.control("introspectionProbe", "No introspection probe on the RS read path."));
@@ -397,11 +386,7 @@ const clockRollback = deploymentCase(
   "D1a-clock-rollback-keeps-original-cache-lifetime",
   "D1a. An RS wall-clock rollback cannot extend the original cache lifetime of a positive introspection result.",
   "protocol-visible",
-  async (fixture, deployment) => {
-    const absent = capabilityAbsent(deployment, "introspection-cache");
-    if (absent) {
-      return absent;
-    }
+  async (fixture) => {
     const clock = fixture.rsClock;
     const probe = fixture.introspectionProbe;
     if (!(clock && probe?.cached)) {
