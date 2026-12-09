@@ -89,28 +89,21 @@ const expiry = deploymentCase(
     if (status.active !== true || status.grant_id !== first.grantId) {
       return inconclusive("The issued bearer did not introspect as active for the same grant.");
     }
-    // Co-located deployments can report this local equivalent without an RFC 7662 `exp` member.
-    // The fixture's tokenExpiresAt is the independently observed issued-token deadline.
-    const expiresAt = first.tokenExpiresAt;
-    if (!Number.isSafeInteger(expiresAt)) {
+    const wireExpiresAt = status.exp;
+    if (wireExpiresAt === undefined) {
       return notRun(
-        reason.fixture("independent-token-expiry", "The issued token's finite expiry was not independently observed.")
+        reason.fixture(
+          "introspection-token-expiry",
+          "The active introspection answer carried no exp, so the token's expiry was not observed at a product endpoint."
+        )
       );
     }
-    const wireExpiresAt = status.exp;
-    if (wireExpiresAt !== undefined) {
-      if (!Number.isSafeInteger(wireExpiresAt)) {
-        return fail("The positive introspection expiry was not a Unix timestamp.");
-      }
-      const wireDeadline = Number(wireExpiresAt) * 1000;
-      const grantDeadline = time(grant.expires_at);
-      if (wireDeadline > grantDeadline || Math.abs(wireDeadline - expiresAt) >= 1000) {
-        return fail("The introspection expiry outlasted the grant or contradicted the issued-token deadline.");
-      }
+    if (!Number.isSafeInteger(wireExpiresAt)) {
+      return fail("The positive introspection expiry was not a Unix timestamp.", introspection);
     }
-    return expiresAt > T0 && expiresAt <= time(grant.expires_at)
+    return Number(wireExpiresAt) * 1000 <= time(grant.expires_at)
       ? pass(introspection)
-      : fail("The active first token had a non-future expiry or outlasted its grant.");
+      : fail("The first token's introspection expiry outlasted its single-use grant.", introspection);
   }
 );
 

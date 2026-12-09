@@ -5,7 +5,7 @@ import { capturedExchanges } from "../harness/http.ts";
 import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
 import type { IssuancePath, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { reason } from "../report/verdict.ts";
 import { HOUR, T0 } from "./held-data.ts";
@@ -59,7 +59,31 @@ function restoredIssuance(path: IssuancePath) {
     `D1a-no-${path}-issuance-from-restored-history`,
     `D1a. A correctly staged ${path} cannot issue or re-deliver credentials from a pre-revocation snapshot.`,
     "protocol-visible",
-    async (fixture) => {
+    async (fixture, _query, _deployment, metadata, metadataEvidence) => {
+      const grantTypes = metadata.grant_types_supported;
+      if (
+        path === "device-code" &&
+        Array.isArray(grantTypes) &&
+        grantTypes.every((member) => typeof member === "string" && member.length > 0) &&
+        !grantTypes.includes("urn:ietf:params:oauth:grant-type:device_code") &&
+        !Object.hasOwn(metadata, "device_authorization_endpoint")
+      ) {
+        return notApplicable(
+          "RFC 8414 metadata does not advertise a deployed device-code issuance path.",
+          {
+            condition: { coreLine: 2560, condition: "device-code issuance is a deployed issuance or assessment path" },
+            evidence: [
+              {
+                source: metadataEvidence.request.url,
+                observation:
+                  "HTTP 200 metadata lists grant types without device-code and has no device_authorization_endpoint.",
+              },
+            ],
+            recordEvidenceGap: "A deciding observation of the other applicable issuance paths.",
+          },
+          [metadataEvidence]
+        );
+      }
       if (!(fixture.stageIssuance && fixture.captureMain && fixture.restoreMain)) {
         return lifecycleControlGap(
           fixture,
@@ -97,7 +121,7 @@ function restoredIssuance(path: IssuancePath) {
       return exchangeVerdict(after, "A staged exchange issued a credential from the restored pre-revocation snapshot.");
     }
   );
-  if (path === "authorization-code") {
+  if (path !== "token-redelivery") {
     return probe;
   }
   return {
@@ -105,7 +129,7 @@ function restoredIssuance(path: IssuancePath) {
     run(context) {
       const { lifecycleDeployment } = context.adapter;
       const absent = lifecycleDeployment?.adapterId && capabilityAbsent(lifecycleDeployment, path);
-      // Configuration evidence decides the optional subcase before opening the fixture or discovery.
+      // A declaration can name a missing input, but it cannot establish non-applicability.
       return absent ? Promise.resolve(absent) : probe.run(context);
     },
   } satisfies typeof probe;

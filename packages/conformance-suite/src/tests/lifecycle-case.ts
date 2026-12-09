@@ -13,7 +13,7 @@ import type {
   LifecycleGrantFixture,
 } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { inconclusive, notApplicable, notRun, suiteError } from "../harness/runner.ts";
+import { inconclusive, notRun, suiteError } from "../harness/runner.ts";
 import type { CaseObservation, Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, T0 } from "./held-data.ts";
@@ -33,7 +33,8 @@ export type LifecycleScenario = (
   fixture: LifecycleFixture,
   lifecycle: LifecycleClient,
   deployment: LifecycleDeployment,
-  metadata: WireObject
+  metadata: WireObject,
+  metadataEvidence: Evidence
 ) => Promise<CaseVerdict>;
 
 /** The first of `members` the fixture leaves unbound, in the order the case needs them. */
@@ -62,17 +63,7 @@ export function capabilityAbsent(
     return;
   }
   const source = redactCredentials(claim.source.trim());
-  if (name !== "device-code" && name !== "token-redelivery") {
-    return notRun(reason.input(INPUT.capability(name), `The adapter declares ${name} absent (${source}).`));
-  }
-  const label = name === "device-code" ? "device-code issuance" : "token re-delivery";
-  // Core 2560 applies to every deployed path, not to an optional endpoint the deployment does not offer.
-  return notApplicable(`Core line 2560: this deployment declares no ${label} path.`, {
-    condition: { coreLine: 2560, condition: `${label} is a deployed issuance or assessment path` },
-    evidence: [{ source, observation: `The lifecycle deployment declaration identifies ${label} as absent.` }],
-    recordEvidenceGap:
-      "A deciding observation of the remaining applicable issuance paths; the declared absence applies only to this optional probe.",
-  });
+  return notRun(reason.input(INPUT.capability(name), `The adapter declares ${name} absent (${source}).`));
 }
 
 const HTTP_ENDPOINT = /^https?:\/\//iu;
@@ -129,7 +120,7 @@ export function lifecycleCase(
       last = { evidence: response.evidence, logged: fixture.exchanges?.().length ?? 0 };
       return response;
     };
-    const verdict = await run(fixture, lifecycle, deployment, object(metadata.json));
+    const verdict = await run(fixture, lifecycle, deployment, object(metadata.json), metadata.evidence);
     const decided = last?.logged === (fixture.exchanges?.().length ?? 0) ? last.evidence : undefined;
     return verdict.outcome === "pass" && !verdict.evidence?.length && decided
       ? { ...verdict, evidence: [decided] }

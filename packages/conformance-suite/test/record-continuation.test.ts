@@ -376,8 +376,15 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
   return { handle, operator, sparseFixture };
 }
 
-async function runCaseWith(caseId: string, defect: Defect, semantics: FixtureSemantics, separated = false) {
+async function runCaseWith(
+  caseId: string,
+  defect: Defect,
+  semantics: FixtureSemantics,
+  separated = false,
+  history?: RecordOperatorFixture["history"]
+) {
   const sim = simulate(defect, semantics);
+  const operator = history ? { ...sim.operator, history } : sim.operator;
   const inner = new SelfTestAdapter();
   const { streams } = await inner.setup();
   const server = createServer((incoming, response) => {
@@ -402,7 +409,7 @@ async function runCaseWith(caseId: string, defect: Defect, semantics: FixtureSem
       baseUrl: { value: `http://127.0.0.1:${address.port}` },
       capabilities: { value: { ...inner.capabilities, separatedDeployment: separated } },
       recordOperatorFixture: {
-        value: (requested: FixtureSemantics) => Promise.resolve(requested === semantics ? sim.operator : null),
+        value: (requested: FixtureSemantics) => Promise.resolve(requested === semantics ? operator : null),
         configurable: true,
       },
       sparseProjectionFixture: { value: () => Promise.resolve(sim.sparseFixture(rawStreams)), configurable: true },
@@ -504,6 +511,16 @@ describe("record continuation cases", () => {
     }
     const leaking = await runCaseWith(HIDDEN, "hidden-keys-token", "mutable_state");
     assert.equal(legacyOutcomeName(leaking.outcome), "fail", legacyDetail(leaking));
+  });
+
+  it("judges atomic writes without consulting the adapter's durable-count history", async () => {
+    let historyReads = 0;
+    const result = await runCaseWith(ATOMIC, "clean", "mutable_state", false, () => {
+      historyReads += 1;
+      return Promise.resolve({ versions: historyReads, events: historyReads });
+    });
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+    assert.equal(historyReads, 0);
   });
 
   it("refuses schema-invalid writes without a partial record", async () => {

@@ -124,7 +124,7 @@ it("AS-25 treats unavailable metadata as missing evidence", async () => {
   }
 });
 
-it("AS-10 uses an independently observed finite expiry for a co-located status result", async () => {
+it("AS-10 leaves an expiry unverified when the active product response omits exp", async () => {
   const result = await run(
     "first-single-use-token-has-bounded-expiry",
     target(undefined, (fixture) => ({
@@ -135,6 +135,19 @@ it("AS-10 uses an independently observed finite expiry for a co-located status r
         }
         const { exp: _exp, ...localStatus } = status as Record<string, unknown>;
         return localStatus;
+      },
+    }))
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});
+
+it("AS-10 accepts bounded product exp regardless of the kit's deadline", async () => {
+  const result = await run(
+    "first-single-use-token-has-bounded-expiry",
+    target(undefined, (fixture) => ({
+      issue: async (input) => {
+        const issued = await fixture.issue(input);
+        return issued && { ...issued, tokenExpiresAt: 0 };
       },
     }))
   );

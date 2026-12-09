@@ -613,26 +613,7 @@ async function checkAtomicWrite(context: CaseContext) {
   if (!(baseline && matchesStored(before, fixture, original))) {
     return inconclusive("The original record was not readable under its key before the invalid updates.");
   }
-  const { history } = fixture;
-  const priorHistory = history ? await arrange("read durable counts", () => history(original.key as string)) : null;
   const verdict = await refuseInvalidWrites(fixture, read, original, baseline.checkpoint, evidence);
-  if (verdict?.outcome === "fail") {
-    return verdict;
-  }
-  if (priorHistory && history) {
-    const current = await arrange("read durable counts after the refusals", () => history(original.key as string));
-    if (!current) {
-      return notRun(
-        reason.fixture(
-          "independent-durable-counts",
-          "The fixture could not read its durable counts after the refused writes."
-        )
-      );
-    }
-    if (!isDeepStrictEqual(current, priorHistory)) {
-      return fail("Refused writes created a durable version or change event.", evidence);
-    }
-  }
   if (verdict) {
     return verdict;
   }
@@ -917,7 +898,7 @@ export const RECORD_CONTINUATION_CASES: readonly ConformanceCase[] = [
     clauseId: "4.6-12",
     observation: { kind: "adapter-observed" },
     assertion:
-      "Schema-invalid mutable updates and inserts are refused with the prior record, sync and history unchanged, while a valid replacement becomes visible whole.",
+      "Schema-invalid mutable updates and inserts are refused with the prior record and sync unchanged, while a valid replacement becomes visible whole.",
     run: checkAtomicWrite,
   },
   ...(["append_only", "mutable_state"] as const).map((semantics) => ({

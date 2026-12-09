@@ -19,7 +19,6 @@ import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 const EXPIRY_CASE = "8.15-10/positive-client-context-includes-known-expiry";
 const LOCAL_INPUT = /local[- ]equivalent/iu;
 const TOPOLOGY_INPUT = /applicability\.topology/u;
-const LIFECYCLE_INPUT = /remaining applicable issuance paths/iu;
 const EVIDENCE_SOURCE = "Synthetic deployment role manifest";
 const TOPOLOGY = {
   topology: {
@@ -62,21 +61,21 @@ function offlineDeployment(capabilities: LifecycleDeployment["capabilities"], op
   return Object.assign(new SelfTestAdapter(), { lifecycleDeployment: deployment });
 }
 
+// A declaration never establishes non-applicability. Device-code applicability comes only from the
+// product's served metadata, so its declaration no longer short-circuits the case; token re-delivery has
+// no published signal, so its declared absence stays not-run without opening the fixture.
 for (const path of ["device-code", "token-redelivery"] as const) {
-  test(`a sourced absent ${path} case needs no lifecycle fixture and never exempts D1a-1`, async () => {
+  test(`a sourced absent ${path} declaration is never not-applicable and never exempts D1a-1`, async () => {
     let opened = false;
     const target = offlineDeployment({ [path]: { supported: false, source: EVIDENCE_SOURCE } }, () => {
       opened = true;
       return Promise.resolve(null);
     });
     const run = await runCase(issuanceCase(path), makeContext(target, []));
-    assert.equal(legacyOutcomeName(run.outcome), "not-applicable");
-    assert.equal(opened, false);
-    assert.equal(run.applicability?.condition?.coreLine, 2560);
-    assert.ok(run.applicability?.evidence?.some(({ source }) => source.includes(EVIDENCE_SOURCE)));
-    const judgment = resultAtRecord(run, "D1a-1");
-    assert.equal(judgment.outcome, "error");
-    assert.match(lacking(judgment), LIFECYCLE_INPUT);
+    assert.equal(legacyOutcomeName(run.outcome), "not-verified");
+    assert.notEqual(run.outcome, "not-applicable");
+    assert.equal(opened, path === "device-code");
+    assert.equal(resultAtRecord(run, "D1a-1").outcome, "not-run");
   });
 }
 
