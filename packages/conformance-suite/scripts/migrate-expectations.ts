@@ -3,18 +3,23 @@
 
 // Migrate a pinned expected file across a change of the result model (docs/design/result-model.md, section 9).
 //
-//   node --import tsx scripts/migrate-expectations.ts <old-expected> <old-assessment.json> <new-run-dir> [--allow <file>]
+//   node --import tsx scripts/migrate-expectations.ts <old-expected> <old-run-dir> <new-run-dir> [--allow <file>]
 //
-// The new pinned result is computed from the new run directory by `check-expectations.ts --update`. Every key is then
-// compared old to new against the permitted-transition table. The old `records` section does not exist, so the old
-// assessment.json supplies each record's old outcome. The script prints a count per transition and fails on any
-// transition outside the table that the allowlist does not name. Only when every transition is permitted does it
-// write the new expected file over the old one. Deleted after step B2.
+// The new pinned result is computed from the new run directory by `check-expectations.ts --update`. Every key of every
+// section is then compared with the old pinned value by one rule per section. A rule names the only representation
+// changes it permits (a word that is now spelled another way, or one old word that is now several typed ones). Anything
+// else, such as a verdict that moved, is refused. The `records` section and `governanceByRole` must not change at all.
+// The old run directory is read for what the old pinned words cannot say: each case's old cause and blocker, and the
+// old assessment, which must equal the new one record for record. Only when every key passes does the script write the
+// new expected file over the old one. Deleted after step B2.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Reason } from "../src/report/verdict.ts";
+import { keyOf, kindOf, ownerOf } from "../src/report/verdict.ts";
+import { requirementById } from "../src/requirements/catalog.ts";
 
 interface AllowEntry {
   readonly from: string;
@@ -27,157 +32,217 @@ interface AllowEntry {
 type Section = Record<string, string | null>;
 type Expected = Partial<Record<string, Section>>;
 
-interface OldRecord {
+interface RunCase {
+  readonly blockedBy?: string;
+  readonly caseId: string;
+  readonly cause?: string;
   readonly outcome: string;
-  readonly record: { readonly id: string; readonly level: string };
+  readonly reason?: Reason;
 }
 
-interface OldAssessment {
-  readonly outOfScope?: readonly { readonly id: string; readonly role: string }[];
-  readonly records: readonly OldRecord[];
+interface RunDir {
+  readonly assessment: { readonly records: readonly unknown[] };
+  readonly cases: readonly RunCase[];
+  readonly report: { readonly records?: readonly unknown[] };
+  readonly requirements: { readonly records?: readonly unknown[] };
 }
 
-const [oldExpectedPath, oldAssessmentPath, newRunDir, ...rest] = process.argv.slice(2);
+const [oldExpectedPath, oldRunDir, newRunDir, ...rest] = process.argv.slice(2);
 const allowAt = rest.indexOf("--allow");
 const allowPath = allowAt >= 0 ? rest[allowAt + 1] : undefined;
-if (!(oldExpectedPath && oldAssessmentPath && newRunDir) || (allowAt >= 0 && !allowPath)) {
-  throw new Error("usage: migrate-expectations.ts <old-expected> <old-assessment.json> <new-run-dir> [--allow <file>]");
+if (!(oldExpectedPath && oldRunDir && newRunDir) || (allowAt >= 0 && !allowPath)) {
+  throw new Error("usage: migrate-expectations.ts <old-expected> <old-run-dir> <new-run-dir> [--allow <file>]");
 }
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-const oldExpected: Expected = JSON.parse(readFileSync(oldExpectedPath, "utf8"));
-const oldAssessment: OldAssessment = JSON.parse(readFileSync(oldAssessmentPath, "utf8"));
-const allow: readonly AllowEntry[] = allowPath ? JSON.parse(readFileSync(allowPath, "utf8")) : [];
+const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
+const oldExpected: Expected = readJson(oldExpectedPath);
+const allow: readonly AllowEntry[] = allowPath ? readJson(allowPath) : [];
 for (const entry of allow) {
   if (!(entry.key && entry.from && entry.to && entry.row)) {
     throw new Error(`An allowlist entry needs key, from, to and row: ${JSON.stringify(entry)}`);
   }
 }
 
-/** `<verdict>|<code>`, `n/a|<basis>` or `uncovered|<why>` as the verdict word the table talks about. */
-const newWord = (value: string): string => value.split("|")[0] ?? value;
-
-const SHOULD_LEVELS = new Set(["should", "should-not"]);
-const UNDECIDED = new Set(["not-run", "inconclusive", "error", "uncovered"]);
-
-/**
- * Whether `oldValue` may become `newValue`. `level` is the record's level where the key is a record, and `old` the
- * old row's outcome when the old row was other-party or an unclaimed role (a not-verified row may become Not
- * applicable only then).
- */
-function permitted(oldValue: string, newValue: string, level?: string): boolean {
-  const next = newWord(newValue);
-  if (oldValue === newValue || oldValue === next) {
-    return true;
-  }
-  switch (oldValue) {
-    case "pass":
-    case "PASS":
-      return false;
-    case "fail":
-    case "FAIL":
-      return next === "warning" && level !== undefined && SHOULD_LEVELS.has(level);
-    case "advisory":
-      return next === "warning";
-    case "not-verified":
-    case "UNVERIFIED":
-      return UNDECIDED.has(next);
-    case "other-party":
-      return next === "n/a";
-    case "not-tested":
-      return next === "uncovered";
-    case "optional":
-      return next === "uncovered";
-    case "not-applicable":
-    case "NOT APPLICABLE":
-    case "out-of-scope":
-      return next === "n/a" || next === "not-applicable";
-    default:
-      return false;
-  }
+function readRun(dir: string): RunDir {
+  const report = readJson(join(dir, "report.json"));
+  return {
+    report,
+    requirements: readJson(join(dir, "requirements.json")),
+    assessment: readJson(join(dir, "assessment.json")),
+    cases: [...report.requirements.flatMap((row: { cases: RunCase[] }) => row.cases), ...report.clauseCases],
+  };
 }
 
 const ABSENT = "(absent)";
+
+/** The undecided words: a result that decided nothing about the target. Old Not verified is now one of these. */
+const UNDECIDED = ["inconclusive", "not-run", "error", "uncovered"] as const;
+
+/** One representation rule: for each old word, the new words it may be spelled as. */
+type Rule = Readonly<Record<string, readonly string[]>>;
+
+const CASE_OUTCOME: Rule = {
+  pass: ["pass"],
+  fail: ["fail"],
+  advisory: ["warning"],
+  "not-applicable": ["not-applicable"],
+  "not-verified": ["inconclusive", "not-run", "error"],
+};
+/** A numbered item or a clause: Not verified is the typed undecided word, or Uncovered where no case decides it. */
+const ROLLUP: Rule = {
+  pass: ["pass"],
+  fail: ["fail"],
+  advisory: ["warning"],
+  "not-applicable": ["not-applicable"],
+  "not-verified": UNDECIDED,
+};
+/** A SHOULD item cannot Fail: a failed one is a Warning. */
+const SHOULD_LEVEL: Rule = { ...ROLLUP, fail: ["fail", "warning"] };
+/** A clause of a role the target does not claim was `out-of-scope`; it is Not applicable with a role basis. */
+const WITH_SCOPE = (rule: Rule): Rule => ({ ...rule, "out-of-scope": ["not-applicable"] });
+const SCENARIO: Rule = {
+  PASS: ["pass"],
+  FAIL: ["fail"],
+  "NOT APPLICABLE": ["not-applicable"],
+  UNVERIFIED: UNDECIDED,
+};
+const UNCHANGED: Rule = {};
+
+/**
+ * The rule each pinned section follows, by the level of the item the key names. A section with no rule here is refused,
+ * so a new section cannot slip through.
+ */
+function ruleFor(section: string, id: string): Rule | undefined {
+  const shouldClause = (clauseId: string) => Object.hasOwn(oldExpected.should ?? {}, clauseId);
+  switch (section) {
+    case "numbered":
+    case "numberedCaseEvidence":
+      return requirementById(id)?.level === "should" ? SHOULD_LEVEL : ROLLUP;
+    case "cases":
+      return CASE_OUTCOME;
+    case "must":
+      return WITH_SCOPE(ROLLUP);
+    case "should":
+      return WITH_SCOPE(SHOULD_LEVEL);
+    case "byRole":
+      return shouldClause(id.slice(id.indexOf("/") + 1)) ? SHOULD_LEVEL : ROLLUP;
+    case "scenarios":
+      return SCENARIO;
+    case "governanceByRole":
+    case "records":
+      return UNCHANGED;
+    default:
+      return;
+  }
+}
+
+function permitted(rule: Rule, from: string, to: string): boolean {
+  return from === to || (rule[from]?.includes(to) ?? false);
+}
+
+const allowed = (key: string, from: string, to: string) =>
+  allow.some((entry) => entry.key === key && entry.from === from && entry.to === to);
 
 interface Tally {
   readonly refused: string[];
   readonly transitions: Map<string, number>;
 }
 
-const allowed = (key: string, from: string, to: string) =>
-  allow.some((entry) => entry.key === key && entry.from === from && entry.to === to);
-
 const bump = (tally: Tally, label: string) => tally.transitions.set(label, (tally.transitions.get(label) ?? 0) + 1);
 
-/** Whether one section's value may change: the identity gains its version, and an outcome moves only as the table allows. */
-function sectionChangeOk(section: string, id: string, from: string, to: string): boolean {
-  if (section === "identity") {
-    // The suite's own hash moves with every change to it; the assessment version is new in v3.
-    return (
-      (id === "assessmentVersion" && from === ABSENT && to === "3") ||
-      (id === "suiteSha256" && from !== ABSENT && to !== ABSENT)
-    );
-  }
-  return from !== ABSENT && to !== ABSENT && permitted(from, to);
+/** The identity gains no new word: the report version moves from 2 to 3 and the suite's own hash moves with every change. */
+function identityChangeOk(id: string, from: string, to: string): boolean {
+  return (
+    (id === "reportVersion" && from === "2" && to === "3") || (id === "suiteSha256" && from !== ABSENT && to !== ABSENT)
+  );
 }
 
 function compareSections(newExpected: Expected, tally: Tally) {
   const sections = new Set([...Object.keys(oldExpected), ...Object.keys(newExpected)]);
-  sections.delete("records");
   for (const section of sections) {
-    const want = oldExpected[section] ?? {};
-    const got = newExpected[section] ?? {};
-    for (const id of new Set([...Object.keys(want), ...Object.keys(got)])) {
-      const from = want[id] ?? ABSENT;
-      const to = got[id] ?? ABSENT;
-      const key = `${section} ${id}`;
-      if (from === to) {
-        continue;
-      }
-      bump(tally, `${section}: ${from} -> ${to}`);
-      if (!(allowed(key, from, to) || sectionChangeOk(section, id, from, to))) {
-        tally.refused.push(`${key}: ${from} -> ${to}`);
-      }
+    if (section !== "identity" && ruleFor(section, "") === undefined) {
+      tally.refused.push(`section ${section}: no migration rule`);
+      continue;
+    }
+    compareKeys(section, oldExpected[section] ?? {}, newExpected[section] ?? {}, tally);
+  }
+}
+
+/** Every key of one section, old against new, by the rule that section follows. */
+function compareKeys(section: string, want: Section, got: Section, tally: Tally) {
+  for (const id of new Set([...Object.keys(want), ...Object.keys(got)])) {
+    const from = want[id] ?? ABSENT;
+    const to = got[id] ?? ABSENT;
+    if (from === to) {
+      continue;
+    }
+    const key = `${section} ${id}`;
+    bump(tally, `${section}: ${from} -> ${to}`);
+    const ok =
+      section === "identity"
+        ? identityChangeOk(id, from, to)
+        : from !== ABSENT && to !== ABSENT && permitted(ruleFor(section, id) ?? UNCHANGED, from, to);
+    if (!(ok || allowed(key, from, to))) {
+      tally.refused.push(`${key}: ${from} -> ${to}`);
     }
   }
 }
 
-/** The old assessment feeds the check of the new records section, so a record's verdict cannot flip silently. */
-function compareRecords(newRecords: Section, tally: Tally) {
-  const seen = new Set<string>();
-  for (const row of oldAssessment.records) {
-    const { id } = row.record;
-    const to = newRecords[id] ?? ABSENT;
-    seen.add(id);
-    bump(tally, `records: ${row.outcome} -> ${newWord(to)}`);
-    if (to === ABSENT || !(allowed(`records ${id}`, row.outcome, to) || permitted(row.outcome, to, row.record.level))) {
-      tally.refused.push(`records ${id}: ${row.outcome} -> ${to}`);
+/** A case that decided nothing keeps who owns what it lacks: the old cause and blocker are still true of its typed reason. */
+function compareCaseReasons(oldCases: readonly RunCase[], newCases: readonly RunCase[], tally: Tally) {
+  const now = new Map(newCases.map((row) => [row.caseId, row]));
+  for (const before of oldCases) {
+    const after = now.get(before.caseId);
+    if (!after) {
+      tally.refused.push(`case ${before.caseId}: present before, absent now`);
+      continue;
     }
-  }
-  for (const row of oldAssessment.outOfScope ?? []) {
-    const to = newRecords[row.id] ?? ABSENT;
-    seen.add(row.id);
-    bump(tally, `records: out-of-scope -> ${newWord(to)}`);
-    if (to !== `n/a|role:${row.role}` && !allowed(`records ${row.id}`, "out-of-scope", to)) {
-      tally.refused.push(`records ${row.id}: out-of-scope -> ${to}`);
+    if (before.outcome !== "not-verified") {
+      continue;
     }
-  }
-  for (const [id, value] of Object.entries(newRecords)) {
-    if (!seen.has(id)) {
-      tally.refused.push(`records ${id}: ${ABSENT} -> ${value}`);
+    const code = after.reason?.code;
+    if (!code) {
+      tally.refused.push(`case ${before.caseId}: was not-verified, now ${after.outcome} with no typed reason`);
+      continue;
     }
+    // The old report said `suite` only for a reason the suite owns; everything else it called `target`.
+    const owner = ownerOf(code) === "suite" ? "suite" : "target";
+    const blocker = kindOf(code) === "blocked-by" ? keyOf(code) : undefined;
+    if ((before.cause ?? "target") !== owner || before.blockedBy !== blocker) {
+      tally.refused.push(
+        `case ${before.caseId}: was cause ${before.cause ?? "target"} blockedBy ${before.blockedBy ?? "-"}, now ${code}`
+      );
+    }
+    bump(tally, `case reasons: cause ${owner}${blocker ? " blocked-by" : ""} -> ${code.split(":")[0]}`);
   }
 }
 
-function migrate(newExpected: Expected) {
+/** The two legacy files read the assessment's record set, not a second one: every record equal, in every file. */
+function compareRecordCohorts(oldRun: RunDir, newRun: RunDir, tally: Tally) {
+  const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+  const volatile = (text: string) => text.replace(/\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?)?\s?(?:ms|s)\b/gu, "<t>");
+  const stripped = (records: readonly unknown[]) => JSON.parse(volatile(JSON.stringify(records)));
+  if (!same(stripped(oldRun.assessment.records), stripped(newRun.assessment.records))) {
+    tally.refused.push("assessment.json records differ between the old run and the new run");
+  }
+  const assessed = newRun.assessment.records;
+  const summaries = [newRun.report.records, newRun.requirements.records];
+  if (summaries.some((summary) => summary === undefined || summary.length !== assessed.length)) {
+    tally.refused.push("report.json and requirements.json must carry one summary for every assessed record");
+  }
+}
+
+function migrate(newExpected: Expected, oldRun: RunDir, newRun: RunDir) {
   const tally: Tally = { refused: [], transitions: new Map() };
   compareSections(newExpected, tally);
-  compareRecords(newExpected.records ?? {}, tally);
+  compareCaseReasons(oldRun.cases, newRun.cases, tally);
+  compareRecordCohorts(oldRun, newRun, tally);
   for (const [label, count] of [...tally.transitions].sort(([a], [b]) => a.localeCompare(b, "en"))) {
     console.log(`${String(count).padStart(5)}  ${label}`);
   }
   if (tally.refused.length) {
-    console.error(`${tally.refused.length} transitions are outside the permitted table and not on the allowlist:`);
+    console.error(`${tally.refused.length} transitions are outside the permitted rules and not on the allowlist:`);
     for (const line of tally.refused.slice(0, 50)) {
       console.error(`  ${line}`);
     }
@@ -199,8 +264,8 @@ try {
   if (run.status !== 0) {
     throw new Error(`check-expectations --update failed:\n${run.stderr}`);
   }
-  const newExpected: Expected = JSON.parse(readFileSync(newPath, "utf8"));
-  migrate(newExpected);
+  const newExpected: Expected = readJson(newPath);
+  migrate(newExpected, readRun(oldRunDir), readRun(newRunDir));
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }
