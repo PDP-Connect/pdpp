@@ -388,10 +388,8 @@ test("RS-10 accepts an HTTP 400 for an unknown parameter or unsupported view wit
   try {
     const results = await runLegacyFamilyAssertions(byId("RS-10"), { families: { resources: front.family } });
     assert.equal(results.find(({ caseId }) => caseId.includes("@8.L2230b"))?.outcome, "pass");
-    assert.equal(
-      legacyOutcomeName(results.find(({ caseId }) => caseId.includes("@8.L2222a"))?.outcome),
-      "not-verified"
-    );
+    // The stand-in publishes a view, and the client read that names it is refused with the same 400.
+    assert.equal(results.find(({ caseId }) => caseId.includes("@8.L2222a"))?.outcome, "pass");
   } finally {
     await front.close();
     await peer.close();
@@ -1119,7 +1117,7 @@ test("RS-2b accepts a projected field frozen by the issued grant's required floo
         ),
     };
     const results = await runLegacyFamilyAssertions(byId("RS-2b"), { families: { resources } });
-    assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-2b"))?.outcome, "pass");
+    assert.equal(results.find(({ caseId }) => caseId === "RS-2b/each-disclosure-under-one-grant")?.outcome, "pass");
   });
 });
 

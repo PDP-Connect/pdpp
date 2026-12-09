@@ -32,7 +32,6 @@ const JUDGED: Readonly<Record<string, string>> = {
 const NAMED: Readonly<Record<string, string>> = {
   "8.L2259a": "RS-10/unknown-parameters-and-shapes-rejected",
   "8.L2334c": "RS-10/unknown-parameters-and-shapes-rejected",
-  "8.L2222a": "RS-10/unknown-parameters-and-shapes-rejected",
   "RS-9a-lookup-order": "RS-9a/filter-rejected-before-declaration",
   "RS-15b": "RS-15a/client-stream-metadata-is-a-grant-projection",
   "RS-15c": "RS-15a/client-stream-metadata-is-a-grant-projection",

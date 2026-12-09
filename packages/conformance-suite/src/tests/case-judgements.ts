@@ -305,10 +305,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "CL-30/O5-independent-reuse-is-not-processor-use": ALL,
   // Resource cases.
   "RS-6/structured-errors": ALL,
-  "RS-2b/each-disclosure-under-one-grant": {
-    "RS-2a":
-      "the paired reads exercise only the grants' instance and field isolation, without other frozen constraints",
-  },
   // Core 2498 is about the whole contract served under 0.1, which the alias probes do not read: they show only that
   // other identifiers do not select 0.1 (8.L2482e). The resource-server records judge that contract piece by piece.
   "RS-11a/version-selection-and-rejection": {
@@ -333,8 +329,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "the probe shows a client-token expansion request is refused with 400 invalid_request; that refusal comes before declaration lookup is not visible on the wire, since a server that checks the declaration first returns the same reply",
     "8.L2334c":
       "the probe shows client-token expansion is refused; the owner-token half (owner reads support expand[]) needs an owner read, which this case does not make, and the refusal-before-lookup order is not visible on the wire",
-    "8.L2222a":
-      "the probe names the view 'basic', which the target may not publish; a 400 for an unknown view does not show that a valid view is refused on a client read, and the names the target publishes need an owner read this case does not make. An accepted view still fails this record",
   },
   "RS-9a/filter-rejected-before-declaration": {
     "RS-9a-lookup-order":
@@ -424,7 +418,7 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "AS-25/token-family-retired-refresh-disposition-after-interruption",
   // One instance exchange decides the handle rules, the instance selector and the not-covered refusal as separate observations.
   "RS-23a/instance-handles-on-records-and-reads",
-  // One request-shape exchange: unknown parameters decide the parameter rules; the view probe fails 8.L2222a when a view is accepted.
+  // One request-shape exchange: unknown parameters decide the parameter rules; a view the owner metadata publishes decides 8.L2222a.
   "RS-10/unknown-parameters-and-shapes-rejected",
   // The error table sweep: each refusal is its own probe, and each cited error record is decided by the probes it names.
   "RS-6/structured-errors",
