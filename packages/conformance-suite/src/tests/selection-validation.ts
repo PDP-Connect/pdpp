@@ -848,6 +848,10 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request asking for time_range on a stream that declares no consent_time_field is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
+      const privateChecks = privateSelectionChecks(adapter);
+      if (privateChecks) {
+        return privateChecks;
+      }
       if (!adapter.selectionCapabilitiesArePublic) {
         return notRun(
           reason.control(
@@ -939,6 +943,10 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "Accepts ordinary selection on a cursor-only stream and refuses time_range on it as invalid_authorization_details.",
     async run({ adapter, streams }) {
+      const privateChecks = privateSelectionChecks(adapter);
+      if (privateChecks) {
+        return privateChecks;
+      }
       if (!adapter.selectionCapabilitiesArePublic) {
         return notRun(
           reason.control(
