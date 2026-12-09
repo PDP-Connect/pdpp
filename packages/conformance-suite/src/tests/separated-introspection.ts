@@ -45,7 +45,7 @@ function separatedGate(adapter: Parameters<typeof topologyDecision>[1], cite?: C
         return notRun(
           reason.fixture(
             "local-equivalent-capture",
-            "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+            "Skipped: the adapter has no capture of the co-located local-equivalent lookup (the RS resolving the token in process) that decides this duty. That lookup is not served over any HTTP endpoint; the verified co-located topology only rules out the separated introspection exchange, so no separated exchange or injected context is available."
           )
         );
       }
