@@ -1,0 +1,237 @@
+[
+ {
+  "test": "legacy:AS-14/malformed-permissions-no-fallback",
+  "source": [
+   "src/requirements/matrix.ts:3107",
+   "src/requirements/matrix.ts:3132"
+  ],
+  "coreLines": [
+   1126
+  ],
+  "levels": [
+   "must",
+   "must-not"
+  ],
+  "clauses": [
+   "6.8-1",
+   "6.8-2",
+   "AS-14"
+  ],
+  "section9Item": "Rejects a detail whose `processing_permissions` is malformed or contains a duplicate, unknown, or unsupported value, with `invalid_authorization_details`, and never ignores, substitutes, or narrows such a value or issues an ordinary grant in its place. Advertises in `pdpp_processing_permissions_supp",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:AS-15/approval-requires-the-issued-revision",
+  "source": [
+   "src/tests/authorization-server.ts:596",
+   "src/requirements/matrix.ts:6087",
+   "src/requirements/matrix.ts:6129"
+  ],
+  "coreLines": [
+   1411
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.2-15",
+   "7.2-17",
+   "AS-15"
+  ],
+  "section9Item": "For Core `data-access` details, resolves omitted instance IDs before the final approval surface. Binds exact resolved instances and all final decision fields to an immutable review revision or digest. Rejects stale approval if eligibility or the reviewed revision changes before approval.",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "family:AS-14a/authorization-family-closed-processing-permissions",
+  "source": [
+   "src/tests/authorization-family.ts:619"
+  ],
+  "coreLines": [
+   1126,
+   1154,
+   1289,
+   1296,
+   1650,
+   2527,
+   2552,
+   2553
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.8-1",
+   "6.8-2",
+   "6.8-22-mn",
+   "6.R1289-1",
+   "6.R1296-1",
+   "7-1650-0",
+   "AS-14a",
+   "AS-14b",
+   "AS-14c",
+   "AS-36a",
+   "AS-36b",
+   "AS-36c",
+   "AS-36e",
+   "AS-36f",
+   "AS-36g",
+   "AS-37a",
+   "AS-37e"
+  ],
+  "vana": {
+   "outcome": "pass",
+   "reason": "pass: ; pass: ; pass: ; pass: ; pass: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: ; not-applicable: "
+  }
+ },
+ {
+  "test": "legacy:RS-25/record-list-freshness-entries-carry-no-staleness-verdict",
+  "source": [
+   "src/tests/multi-instance.ts:345",
+   "src/requirements/matrix.ts:11203"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "RS-25"
+  ],
+  "section9Item": "When it attaches `freshness`, lists exactly one entry for each instance that the query context authorizes for the stream, whatever the page contains. Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null ",
+  "vana": {
+   "outcome": "not-applicable",
+   "reason": "The record list attaches no freshness. Core makes freshness optional, so there is no entry to inspect."
+  }
+ },
+ {
+  "test": "legacy:AS-42/C9-retained-until-accepts-only-three-forms",
+  "source": [
+   "src/requirements/matrix.ts:8845"
+  ],
+  "coreLines": [
+   1748
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.21-25",
+   "AS-42"
+  ],
+  "section9Item": "Records each erasure instruction durably before acknowledging it and preserves its terminal effect. An immediate instruction revokes an active grant. An advance instruction takes effect at grant end and does not itself end the grant earlier. Records acceptance, first return, reported receipt, and re",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:RS-11/padded-version-keeps-identifier",
+  "source": [
+   "src/requirements/matrix.ts:12413"
+  ],
+  "coreLines": [
+   2442
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.17-4",
+   "RS-11"
+  ],
+  "section9Item": "Implements API versioning: supports the exact `0.1` contract, selects it for an absent header, rejects malformed or unsupported values without fallback, reports the selected contract in responses, and publishes the matching default in protected resource metadata. Binds cursors and synchronization to",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:5.3-9/undeclared-root-required-field-refused",
+  "source": [
+   "src/requirements/matrix.ts:1892"
+  ],
+  "coreLines": [
+   800
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.3-9"
+  ],
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:AS-42/P1-keep-permits-held-data",
+  "source": [
+   "src/requirements/matrix.ts:12957"
+  ],
+  "coreLines": [
+   2666
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-42",
+   "P1-4"
+  ],
+  "section9Item": "Records each erasure instruction durably before acknowledging it and preserves its terminal effect. An immediate instruction revokes an active grant. An advance instruction takes effect at grant end and does not itself end the grant earlier. Records acceptance, first return, reported receipt, and re",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:RS-23/client-single-instance-read-allows-omitted-selector",
+  "source": [
+   "src/tests/multi-instance.ts:415",
+   "src/requirements/matrix.ts:11880",
+   "src/requirements/matrix.ts:11896"
+  ],
+  "coreLines": [
+   2336
+  ],
+  "levels": [
+   "may"
+  ],
+  "clauses": [
+   "8.13-4",
+   "8.13-5",
+   "RS-23"
+  ],
+  "section9Item": "Puts `instance_id` on every record and tombstone it serves: the grant's handle for a client token, and the owner's handle for an owner token. Serves each `resource_ref` in the resolved or redacted form according to the token-kind, source, and sync-horizon rules in Section 4. In the next session, ret",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "family:AS-49/authorization-family-inert-declaration-review-text",
+  "source": [
+   "src/tests/authorization-family-admission.ts:935"
+  ],
+  "coreLines": [
+   2565
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-49"
+  ],
+  "section9Item": "Renders all declaration display values and client-authored values, including `client_display`, resolved client metadata, `purpose_description`, and `client_claims`, safely for their output context under Section 5.",
+  "vana": {
+   "outcome": "pass",
+   "reason": "pass: "
+  }
+ }
+]

@@ -1,0 +1,262 @@
+[
+ {
+  "test": "legacy:RS-7/deletion-surfaces-as-a-tombstone",
+  "source": [
+   "src/tests/query-surface.ts:516",
+   "src/tests/query-surface.ts:1873",
+   "src/requirements/matrix.ts:477"
+  ],
+  "coreLines": [
+   313,
+   2345
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "4.4-0",
+   "4.4-4",
+   "8.14-1",
+   "8.14-2",
+   "8.14-3",
+   "RS-7"
+  ],
+  "section9Item": "Supports incremental sync via `changes_since` on every stream, starting from `beginning`, with tombstone entries and HTTP 410 with error code `cursor_expired` on cursor expiry. Returns every record not visible at h0 and visible at h1, and omits a record visible at both horizons whose projection did ",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:AS-12/view-within-declared-schema",
+  "source": [
+   "src/tests/views.ts:70",
+   "src/requirements/matrix.ts:2319"
+  ],
+  "coreLines": [
+   916,
+   2525
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "5.8-2",
+   "AS-12"
+  ],
+  "section9Item": "MUST NOT define a view including fields absent from the retained SourceDeclaration schema.",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:AS-39/D2-expired-token-and-indistinguishable-grant-errors",
+  "source": [
+   "src/tests/case-judgements.ts:147",
+   "src/tests/case-judgements.ts:148",
+   "src/tests/case-judgements.ts:149"
+  ],
+  "coreLines": [
+   1688,
+   1713,
+   1735,
+   2555
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.21-1",
+   "7.21-2",
+   "7.21-20",
+   "7.21-6",
+   "AS-39"
+  ],
+  "section9Item": "Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endpoint`, as Grant lifecycle operation defines. For queries, accepts any token it issued to the client that covers the grant, whether active, expired, superseded, or revoked. Requires current client authentication for write",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:RS-31/mixed-fieldset-refuses-the-whole-read",
+  "source": [
+   "src/tests/field-refusal.ts:185",
+   "src/requirements/matrix.ts:1249",
+   "src/requirements/matrix.ts:1270"
+  ],
+  "coreLines": [
+   449
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "4.7-15",
+   "4.7-16",
+   "4.7-17",
+   "8.12-4",
+   "RS-31"
+  ],
+  "section9Item": "For a client request whose explicit `fields` contains both granted and ungranted names, returns 403 `field_not_granted` and no records. The error names only the ungranted names.",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "family:P1a-1/package-delete-includes-ended-child",
+  "source": [
+   "src/tests/owner-lifecycle-package.ts:31"
+  ],
+  "coreLines": [
+   2667
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "P1a-1"
+  ],
+  "vana": {
+   "outcome": "not-applicable",
+   "reason": "not-applicable: "
+  }
+ },
+ {
+  "test": "legacy:AS-10/first-single-use-token-has-bounded-expiry",
+  "source": [
+   "src/requirements/matrix.ts:6693"
+  ],
+  "coreLines": [
+   1483,
+   2523
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "7.8-1",
+   "AS-10"
+  ],
+  "section9Item": "For `single_use` grants, consumes the grant atomically with first client-token issuance. Gives that access token a finite expiration set by local policy and, when the grant has `expires_at`, no later than `expires_at`; that expiry ends the grant's one read window. Lets a later token in the same refr",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:4.6-6/invalid-producer-key-cannot-enter-storage",
+  "source": [
+   "src/tests/record-operator.ts:720",
+   "src/requirements/matrix.ts:872",
+   "src/requirements/matrix.ts:936"
+  ],
+  "coreLines": [
+   402
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "4.6-6",
+   "4.6-9"
+  ],
+  "vana": {
+   "outcome": "fail",
+   "reason": "A non-string, empty, or mismatched key was accepted or changed the stored record set.",
+   "recorded": {
+    "detail": "A non-string, empty, or mismatched key was accepted or changed the stored record set.",
+    "exchanges": [
+     "GET http://127.0.0.1:8440/v1/streams/%3Credacted%3E/records/%3Credacted%3E?instance_id=%3Credacted%3E -> 200 {\"object\":\"<string>\",\"id\":\"<string>\",\"data\":{\"id\":\"<string>\",\"<fields>\":[\"<string>\",\"<string>\",{\"<fields>\":[\"<string>\",\"<number>\"]}]},\"<fields>\":[\"<string>\",\"<string>\",\"<string>\"]}",
+     "GET http://127.0.0.1:8440/v1/streams/%3Credacted%3E/records/%3Credacted%3E?instance_id=%3Credacted%3E -> 200 {\"object\":\"<string>\",\"id\":\"<string>\",\"data\":{\"id\":\"<string>\",\"<fields>\":[\"<string>\",\"<string>\",{\"<fields>\":[\"<string>\",\"<number>\"]}]},\"<fields>\":[\"<string>\",\"<string>\",\"<string>\"]}",
+     "GET http://127.0.0.1:8440/v1/streams/%3Credacted%3E/records?changes_since=%3Credacted%3E&limit=%3Credacted%3E&order=%3Credacted%3E -> 200 {\"object\":\"<string>\",\"has_more\":false,\"next_changes_since\":\"<string>\",\"data\":[{\"object\":\"<string>\",\"id\":\"<string>\",\"data\":{\"id\":\"<string>\",\"<fields>\":[\"<string>\",\"<string>\",{\"<fields>\":[\"<string>\",\"<number>\"]}]},\"<fields>\":[\"<string>\",\"<string>\",\"<string>\"]},{\"object\":\"<string>\",\"id\":\"<string>\",\"dat"
+    ]
+   }
+  }
+ },
+ {
+  "test": "legacy:RS-11/unsupported-version-rejected",
+  "source": [
+   "src/tests/resource-server.ts:2616",
+   "src/tests/case-judgements.ts:56",
+   "src/requirements/matrix.ts:12473"
+  ],
+  "coreLines": [
+   2484,
+   2486
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "8.17-11",
+   "8.17-13",
+   "8.17-7",
+   "RS-11"
+  ],
+  "section9Item": "Implements API versioning: supports the exact `0.1` contract, selects it for an absent header, rejects malformed or unsupported values without fallback, reports the selected contract in responses, and publishes the matching default in protected resource metadata. Binds cursors and synchronization to",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:AS-13/view-evolution-does-not-widen-an-issued-grant",
+  "source": [
+   "src/tests/views.ts:161",
+   "src/requirements/matrix.ts:2337",
+   "src/requirements/matrix.ts:2525"
+  ],
+  "coreLines": [
+   946
+  ],
+  "levels": [
+   "must-not"
+  ],
+  "clauses": [
+   "5.10-9",
+   "5.8-3",
+   "AS-13"
+  ],
+  "section9Item": "Resolves view names to field lists at issuance time; stores resolved `fields` and `required_fields` in the `StreamGrant`. Freezes `cursor_field` as `sort_field` when its format is `date` or `date-time` and the grant includes it; otherwise omits `sort_field`. Client-token record reads reject query-ti",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:AS-16/consent-time-field-not-declared-in-schema-refused",
+  "source": [
+   "src/tests/declaration-validity.ts:193",
+   "src/requirements/matrix.ts:2104"
+  ],
+  "coreLines": [
+   875
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "5.6-3",
+   "AS-16"
+  ],
+  "section9Item": "Retains one exact SourceDeclaration snapshot through request validation, consent display, narrowing, issuance, and consent evidence. A later current declaration never substitutes for it.",
+  "vana": {
+   "outcome": "fail",
+   "reason": "A consent_time_field must have the date or date-time format in its stream schema.",
+   "recorded": {
+    "detail": "A consent_time_field must have the date or date-time format in its stream schema.",
+    "exchanges": [
+     "POST http://127.0.0.1:8440/%3Credacted%3E/%3Credacted%3E -> 200 {\"streams\":[\"<string>\"],\"<fields>\":[\"<string>\",\"<string>\",\"<string>\",\"<string>\"]}",
+     "POST http://127.0.0.1:8440/%3Credacted%3E/%3Credacted%3E -> 400 {\"error\":\"<string>\",\"error_description\":\"<string>\"}",
+     "POST http://127.0.0.1:8440/%3Credacted%3E/%3Credacted%3E -> 200 {\"streams\":[\"<string>\"],\"<fields>\":[\"<string>\",\"<string>\",\"<string>\",\"<string>\"]}"
+    ]
+   }
+  }
+ }
+]

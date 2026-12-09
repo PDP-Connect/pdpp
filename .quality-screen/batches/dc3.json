@@ -1,0 +1,235 @@
+[
+ {
+  "test": "legacy:AS-3/issued-grant-artifact-matches-section-7-schema",
+  "source": [
+   "src/tests/authorization-server.ts:994",
+   "src/requirements/matrix.ts:5793",
+   "src/requirements/matrix.ts:5816"
+  ],
+  "coreLines": [
+   1405
+  ],
+  "levels": [
+   "must"
+  ],
+  "clauses": [
+   "7.1-1",
+   "7.2-1",
+   "7.2-2",
+   "AS-3"
+  ],
+  "section9Item": "For Core `data-access` details, issues grants that conform to the grant schema defined in Section 7 (normative field tables). The AS generates `grant_id` and `issued_at`; it resolves other grant fields from authenticated identities, the selection request, the accepted source declaration, eligible in",
+  "vana": {
+   "outcome": "not-run",
+   "reason": "{\"code\": \"control:issueGrant.rawGrant\", \"text\": \"The target's approval response carried no grant artifact, so Section 7's full field tables are unobserved. The suite will not synthesize a grant body from its own request to stand in for one.\"}"
+  }
+ },
+ {
+  "test": "family:AS-6a/authorization-family-extension-purpose",
+  "source": [
+   "src/tests/authorization-family.ts:512"
+  ],
+  "coreLines": [
+   1090,
+   1091,
+   2519,
+   3223
+  ],
+  "levels": [
+   "must",
+   "must-not",
+   "normative-statement"
+  ],
+  "clauses": [
+   "6.R1090-4",
+   "6.R1090-5a",
+   "6.R1090-5b",
+   "6.R1090-6",
+   "6.R1091-2",
+   "AS-6a",
+   "AS-6b",
+   "SA-1",
+   "SA-1b"
+  ],
+  "vana": {
+   "outcome": "pass",
+   "reason": "pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; pass: ; pass: "
+  }
+ },
+ {
+  "test": "family:AS-51a/authorization-family-required-fields-in-review-and-results",
+  "source": [
+   "src/tests/authorization-family-grants.ts:2864"
+  ],
+  "coreLines": [
+   2567
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-51a",
+   "AS-51b"
+  ],
+  "vana": {
+   "outcome": "fail",
+   "reason": "fail: ; fail: ",
+   "recorded": {
+    "detail": "",
+    "exchanges": []
+   }
+  }
+ },
+ {
+  "test": "family:7-1398-7/fan-in-requires-explicit-handles",
+  "source": [
+   "src/tests/resource-family-data-model.ts:51"
+  ],
+  "coreLines": [
+   1398
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "7-1398-7"
+  ],
+  "vana": {
+   "outcome": "not-run",
+   "reason": "not-run: The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  }
+ },
+ {
+  "test": "family:8.L2056a/core-only-metadata-omits-capabilities",
+  "source": [
+   "src/tests/resource-extension-contracts.ts:167"
+  ],
+  "coreLines": [
+   2056
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2056a"
+  ],
+  "vana": {
+   "outcome": "pass",
+   "reason": "pass: "
+  }
+ },
+ {
+  "test": "legacy:RS-9/client-token-filter-rejected-whether-or-not-declared",
+  "source": [
+   "src/tests/resource-server.ts:1979",
+   "src/requirements/matrix.ts:9965",
+   "src/requirements/matrix.ts:11254"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.1-2",
+   "8.12-10",
+   "8.12-2",
+   "RS-9"
+  ],
+  "section9Item": "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior.",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "legacy:RS-1/single-record-read",
+  "source": [
+   "src/tests/query-surface.ts:1673",
+   "src/requirements/matrix.ts:9931",
+   "src/requirements/matrix.ts:11877"
+  ],
+  "coreLines": [
+   1951,
+   2579
+  ],
+  "levels": [
+   "must",
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.0-1",
+   "8.13-4",
+   "RS-1"
+  ],
+  "section9Item": "Implements the query endpoints defined in Section 8: list streams, get stream metadata, list records, get a single record, get a blob, delete a record (owner-authenticated).",
+  "vana": {
+   "outcome": "pass",
+   "reason": ""
+  }
+ },
+ {
+  "test": "family:8.L2223e/owner-schema-required-floor",
+  "source": [
+   "src/tests/resource-family-owner-query.ts:872"
+  ],
+  "coreLines": [
+   2223
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "8.L2223e"
+  ],
+  "vana": {
+   "outcome": "fail",
+   "reason": "fail: ",
+   "recorded": {
+    "detail": "",
+    "exchanges": []
+   }
+  }
+ },
+ {
+  "test": "legacy:RS-7/paginated-sync-session-anchored-to-one-horizon",
+  "source": [
+   "src/tests/query-surface.ts:1024",
+   "src/requirements/matrix.ts:11506"
+  ],
+  "coreLines": [],
+  "levels": [],
+  "clauses": [
+   "8.12-16",
+   "RS-7"
+  ],
+  "section9Item": "Supports incremental sync via `changes_since` on every stream, starting from `beginning`, with tombstone entries and HTTP 410 with error code `cursor_expired` on cursor expiry. Returns every record not visible at h0 and visible at h1, and omits a record visible at both horizons whose projection did ",
+  "vana": {
+   "outcome": "fail",
+   "reason": "Following next_cursor within a changes_since session returned 400.",
+   "recorded": {
+    "detail": "Following next_cursor within a changes_since session returned 400.",
+    "exchanges": [
+     "GET http://127.0.0.1:8440/v1/streams/%3Credacted%3E/records?changes_since=%3Credacted%3E&limit=%3Credacted%3E -> 200 {\"object\":\"<string>\",\"has_more\":true,\"next_cursor\":\"<string>\",\"data\":[{\"object\":\"<string>\",\"id\":\"<string>\",\"data\":{\"id\":\"<string>\",\"<fields>\":[\"<string>\",[\"<string>\",\"<string>\"],\"<string>\"]},\"<fields>\":[\"<string>\",\"<string>\"]}]}",
+     "GET http://127.0.0.1:8440/v1/streams/%3Credacted%3E/records?limit=%3Credacted%3E&cursor=%3Credacted%3E -> 400 {\"error\":{\"type\":\"invalid_request_error\",\"code\":\"[redacted]\",\"message\":\"<string>\",\"<fields>\":[\"<string>\"]}}"
+    ]
+   }
+  }
+ },
+ {
+  "test": "family:AS-51d/authorization-family-frozen-floor-survives-declaration-revision",
+  "source": [
+   "src/tests/authorization-family-grants.ts:2992"
+  ],
+  "coreLines": [
+   2567
+  ],
+  "levels": [
+   "normative-statement"
+  ],
+  "clauses": [
+   "AS-51d"
+  ],
+  "vana": {
+   "outcome": "pass",
+   "reason": "pass: "
+  }
+ }
+]

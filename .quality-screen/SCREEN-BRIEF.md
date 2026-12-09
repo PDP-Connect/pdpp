@@ -33,6 +33,25 @@ except your one output file. Time box: 20 minutes for the whole batch. Do not ru
    the kit builds and the test scores).
 4. Does it observe through anything other than normal endpoints (test hooks, moved clocks, white-box reads of
    storage, fault injection)?
+   Rulings in force: a moved or advanced clock (`advance`, `advanceTo`, setting time) is NOT allowed even as setup:
+   answer "yes". Fault injection (`loseHistory`, crash, storage breakage) and white-box reads are "yes" too: such
+   duties belong on a signed-statement list, not in a test. Real waiting for a short lifetime the product or request
+   sets is fine.
+
+## False passes to look for first (the costly miss)
+
+These three patterns let a broken product pass. Calibration tests where earlier screeners missed them:
+- **Truncated scan:** the test concludes "absent" or "not present" from a list, page or scan that may not be complete
+  (for example `has_more:false` accepted without checking the scan contained a known record, or a single page read as
+  the whole set). Example: `legacy:RS-1/single-record-read` credited a 404 for a held id after a truncated scan.
+- **Two absent values compared equal:** a before/after or expected/observed comparison where both sides can be
+  missing, null or undefined and still compare equal, so nothing was observed and the test passes. Example:
+  `family:AS-51d/authorization-family-frozen-floor-survives-declaration-revision` let two absent introspection
+  floors compare equal.
+- **Throttle or outage read as success:** a 429, 503, timeout or other non-decision answer is treated as the
+  required outcome, or a "successful-looking" branch passes on an unchanged earlier answer. Example:
+  `legacy:AS-42/C9-retained-until-accepts-only-three-forms` could pass on an unchanged pre-existing lifecycle answer.
+For each test, say in `finding` whether you checked these three, even when the verdict is clean.
 
 ## Verdicts
 
