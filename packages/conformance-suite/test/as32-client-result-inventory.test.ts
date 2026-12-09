@@ -17,9 +17,11 @@ const UNAPPROVED = ["other-stream", "other-instance"];
 
 class Fixture extends SelfTestAdapter {
   readonly handles: string[];
-  constructor(handles: string[]) {
+  readonly extra: Record<string, unknown>;
+  constructor(handles: string[], extra: Record<string, unknown> = {}) {
     super();
     this.handles = handles;
+    this.extra = extra;
   }
   authorizationPrivacyFixture = (): Promise<AuthorizationPrivacyFixture | null> =>
     Promise.resolve({
@@ -27,6 +29,7 @@ class Fixture extends SelfTestAdapter {
         approved: APPROVED,
         unapproved: UNAPPROVED,
         tokenResponse: {
+          ...this.extra,
           authorization_details: [
             {
               type: "https://pdpp.dev/data-access",
@@ -38,8 +41,8 @@ class Fixture extends SelfTestAdapter {
     });
 }
 
-async function outcome(handles: string[]) {
-  const adapter = new Fixture(handles);
+async function outcome(handles: string[], extra: Record<string, unknown> = {}) {
+  const adapter = new Fixture(handles, extra);
   const { streams } = await adapter.setup();
   try {
     const found = CONSENT_ARTIFACT_CASES.find((candidate) => candidate.caseId === CASE_ID);
@@ -59,6 +62,9 @@ describe("AS-32 client result inventory", () => {
   });
   it("fails a second handle", async () => {
     assert.equal((await outcome(["internal-1", "pairwise-abc"])).outcome, "fail");
+  });
+  it("fails a leaked unapproved item even when the instance handle is unmapped", async () => {
+    assert.equal((await outcome(["pairwise-abc"], { note: "other-stream" })).outcome, "fail");
   });
   it("fails a known unapproved instance", async () => {
     assert.equal((await outcome(["other-instance"])).outcome, "fail");
