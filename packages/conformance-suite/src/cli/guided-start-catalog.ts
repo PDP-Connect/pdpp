@@ -43,7 +43,16 @@ export const GUIDED_CAPABILITIES = {
   "multi-instance": {
     question: "Can one stream cover more than one connected instance?",
     roles: SERVER,
-    citations: [cites(2336, "It is REQUIRED when the query context covers more than one instance of the stream.")],
+    citations: [
+      cites(1398, "Multiple handles authorize fan-in only when explicitly listed."),
+      cites(2336, "It is REQUIRED when the query context covers more than one instance of the stream."),
+    ],
+    conditions: [
+      when(1398, "Multiple handles authorize fan-in only when explicitly listed."),
+      when(2336, "It is REQUIRED when the query context covers more than one instance of the stream."),
+      // This catalog atom records the same condition without the final stop.
+      when(2336, "It is REQUIRED when the query context covers more than one instance of the stream"),
+    ],
   },
   views: {
     question: "Does your authorization server offer named sets of fields to request as views?",
