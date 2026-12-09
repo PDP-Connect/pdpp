@@ -27,16 +27,18 @@
   },
   {
     "test": "family:5.3-7/authorization-family-unsupported-selection-parameter",
-    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-muse-01-1209",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i6t0-01-1209",
     "coreLines": [
-      792
+      792,
+      1200,
+      1228
     ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "The unwitnessed resources probe is left undecided rather than passed, so the judged time_range half is sound partial coverage.",
+    "commit": "b3beef892f5faa0d591ce17db8ff5cb997cbce75",
+    "note": "Sampled only the time_range and resources controls on the exercised bindings.",
     "partial": true,
-    "unchecked": "resources-selection rejection under owner-scoped declaration acceptance",
+    "unchecked": "Other unsupported parameters and unexercised entry bindings.",
     "makerFamily": "claude",
-    "reviewerFamily": "muse",
+    "reviewerFamily": "dot",
     "sourceHash": "9b1611f196cef2f6e0078eeb676b5a3fc71037a0e68ef24aecf8778483e80bf9",
     "sourceHashScope": "case"
   },
@@ -393,23 +395,6 @@
     "reviewerFamily": "muse",
     "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
-    "sourceHashScope": "case"
-  },
-  {
-    "test": "family:AS-11a/authorization-family-canonical-resource-keys",
-    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-muse-01-1209",
-    "coreLines": [
-      402,
-      1403,
-      2524
-    ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "AS-11b and 7-1403-5 stay error/unobserved without two eligible instances, while the other records are judged per-record.",
-    "partial": true,
-    "unchecked": "resources requested with more than one eligible instance handle",
-    "makerFamily": "claude",
-    "reviewerFamily": "muse",
-    "sourceHash": "5be24bf7924822e3a468ed0893517a00d04db1cfab32c56b1b7a7482497cd95b",
     "sourceHashScope": "case"
   },
   {
@@ -881,17 +866,17 @@
   },
   {
     "test": "legacy:4.6-6/invalid-producer-key-cannot-enter-storage",
-    "reviewer": "muse/dot review job pdpp-conf-rejudge-w2-muse-01-1209",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i6t0-02-1209",
     "coreLines": [
       402,
       404
     ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "Producer submission is setup through the normal producer path and empty/numeric/mismatched keys sample Core 402/404 rejection-before-storage.",
+    "commit": "b3beef892f5faa0d591ce17db8ff5cb997cbce75",
+    "note": "The case judges sampled simple invalid keys through a real write and independent owner readback, but the exact triggering disjunct is not distinguishable.",
     "partial": true,
-    "unchecked": "compound-key and other invalid-key forms",
+    "unchecked": "compound keys and other write surfaces",
     "makerFamily": "claude",
-    "reviewerFamily": "muse",
+    "reviewerFamily": "dot",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -1097,6 +1082,22 @@
     "reviewerFamily": "muse",
     "makerFamily": "claude",
     "sourceHash": "01fca77c3400df69898f40845251bfa25802484d0239f9c0ae8abb184cc04cce",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:AS-16/consent-time-field-not-declared-in-schema-refused",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i6t0-03-1209",
+    "coreLines": [
+      790,
+      875
+    ],
+    "commit": "b3beef892f5faa0d591ce17db8ff5cb997cbce75",
+    "note": "The final 200 admitted the variant whose declared consent-time field had no date or date-time format.",
+    "partial": true,
+    "unchecked": "other nonstring or invalid formats and the retained-declaration lifecycle",
+    "makerFamily": "claude",
+    "reviewerFamily": "dot",
+    "sourceHash": "72f4240e058c0cfb8bff6eabf29a391bf6f739de18e32bddb38d590bc4c7108c",
     "sourceHashScope": "case"
   },
   {
