@@ -37,3 +37,7 @@ Each input below is optional on its operation. The inputs listed on one line com
 | seed | `collection` (`success`, `failure` or `confirmation`) and `completedAt` (Core 2184-2195) |
 | peers | kind `declaration-host`: `redirects` and `destinationAddress` (Core 940-944) |
 | app-driver (client) | scenario `downstream-holders`: `downstreamHolders`; `restore-replay`: `restoredBackup`; `clock-rollback`: `clockRollbackSeconds` (Core 1558, 1642, 1662, 2683) |
+
+### Performing a control
+
+`performControl` in [perform.ts](perform.ts) runs one operation for a case. It tries, in order: the binding for the operation, which acts and observes; a legacy invoker that performs the operation through the adapter member the mapping names for it; a documented tester step; and otherwise Not run naming the operation. A missing input is Not run naming the input before any step runs. The result is an observation, a tester step or Not run. It is never Pass, Fail or Error, and the case judges the observation.
