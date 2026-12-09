@@ -205,8 +205,9 @@ async function walkPageCursors(
       continue;
     }
     if (own) {
-      // The cursor carries the session selected on page one.
-      const resumed = await read(adapter, caller, { cursor: own, changes_since: undefined, limit: "1" }, walk);
+      // Core Section 8: a client MUST follow a next_cursor with the same context that produced it, so the
+      // follow-up keeps the variant's own query, including any changes_since it was opened with.
+      const resumed = await read(adapter, caller, { cursor: own, limit: "1" }, walk);
       const resumedRows = rows(resumed.json);
       if (
         resumed.status !== 200 ||
@@ -391,7 +392,7 @@ async function clientContexts(context: CaseContext, family: Family) {
       })
     : null;
   const origin: Caller = {
-    allowed: declaredRows(primary),
+    allowed: declaredClientRows(primary),
     path: recordsPath(context, primary.name),
     query: { fields: firstField, order: "desc" },
     token: original.accessToken,
@@ -417,14 +418,14 @@ async function clientContexts(context: CaseContext, family: Family) {
     both && secondStream
       ? {
           origin: {
-            allowed: declaredRows(primary),
+            allowed: declaredClientRows(primary),
             path: recordsPath(context, primary.name),
             query: { order: "desc" },
             token: both.accessToken,
           } satisfies Caller,
           variants: [
             {
-              allowed: declaredRows(secondStream),
+              allowed: declaredClientRows(secondStream),
               label: "another stream under the same grant",
               path: recordsPath(context, secondStream.name),
             },
@@ -488,6 +489,21 @@ const identity = (row: Row) => `${String(row.id)}\u0000${String(row.instance_id)
 /** A stream whose every record the adapter declared disposable, so no owner read can return anything else. */
 function disposableStream(stream: SeededStream): boolean {
   return stream.recordCount > 0 && stream.disposableOwnerRecords?.length === stream.recordCount;
+}
+
+/**
+ * The rows a CLIENT read may return from a fully disposable stream. Core "Pairwise identifiers": every instance handle
+ * a client receives is pairwise and not reversible, so a client row carries the grant's handle, never the stored
+ * instance id that `disposableOwnerRecords` names, and the suite cannot compare instances. It can compare the stream
+ * and record key, and that is enough only while the key names one declared record: when the declaration holds two
+ * records with the same key, or spans more than one stored instance, a key alone could match another instance's
+ * record, so nothing is accepted and the walk reads as missing its disposable inventory.
+ */
+export function declaredClientRows(stream: SeededStream): (row: Row) => boolean {
+  const records = stream.disposableOwnerRecords ?? [];
+  const keys = new Set(records.map((record) => record.id));
+  const unambiguous = keys.size === records.length && new Set(records.map((record) => record.instanceId)).size <= 1;
+  return (row) => unambiguous && row.stream === stream.name && typeof row.id === "string" && keys.has(row.id);
 }
 
 function declaredRows(stream: SeededStream): (row: Row) => boolean {
