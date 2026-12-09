@@ -66,14 +66,21 @@ test("3: a permission or statement keeps its observation and points to the gover
   }
 });
 
-test("4: redirects are answers; missing, throttled and server failures stay inconclusive", () => {
+test("4: redirects are answers; missing, throttled and transient gateway failures stay inconclusive; other server errors are not run", () => {
   for (const status of [302, 303, 307, 308]) {
     assert.equal(stopOutcomeOf(new ProductAnswer("owner-review.approve", { status })).outcome, "not-run");
   }
-  for (const status of [0, 408, 429, 500, 501, 502, 503, 504, 505, 599]) {
+  // Only transient evidence asks for another attempt.
+  for (const status of [0, 408, 429, 502, 503, 504]) {
     const outcome = stopOutcomeOf(new ProductAnswer("owner-review.approve", { status }));
     assert.equal(outcome.outcome, "inconclusive");
     assert.equal(outcome.reason.code, "rerun");
+    assert.equal(ownerOf(outcome.reason.code), "developer");
+  }
+  // 500, 501, 505 and 599 are not transient, so the case names the input it lacks instead of asking for a rerun.
+  for (const status of [500, 501, 505, 599]) {
+    const outcome = stopOutcomeOf(new ProductAnswer("owner-review.approve", { status }));
+    assert.equal(outcome.outcome, "not-run");
     assert.equal(ownerOf(outcome.reason.code), "developer");
   }
 });

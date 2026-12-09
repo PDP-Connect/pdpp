@@ -130,9 +130,9 @@ test("B3: owner-dependent success proceeds without an asserted acceptance duty",
   assert.deepEqual(attributeAnswer({ ...publicRequest, sent: owner, answer: accepted }), { proceed: true });
 });
 
-test("C1: unavailable, throttled and undeciding transport and redirects remain Inconclusive", async () => {
+test("C1: transient transport remains Inconclusive; a stable non-decision keeps its named input", async () => {
   const { attributeAnswer, decodeAnswer } = await answers();
-  for (const status of [0, 302, 307, 408, 429, 500, 503]) {
+  for (const status of [0, 408, 429, 503]) {
     const answer = decodeAnswer({ status }, emptyContract);
     const out = attributeAnswer({ ...publicRequest, answer });
     assert.ok("outcome" in out);
@@ -140,10 +140,27 @@ test("C1: unavailable, throttled and undeciding transport and redirects remain I
     assert.equal(out.reason.code, "rerun");
     assert.ok("evidence" in out && out.evidence?.length === 2);
   }
+  for (const [status, code] of [
+    [302, "input:decision:authorization-request:public"],
+    [307, "input:decision:authorization-request:public"],
+    [500, "input:decision:authorization-request:public"],
+    [501, "input:capability:authorization-request:public"],
+    [505, "input:supported-http-version"],
+  ] as const) {
+    const answer = decodeAnswer({ status }, emptyContract);
+    const out = attributeAnswer({ ...publicRequest, answer });
+    assert.ok("outcome" in out);
+    assert.equal(out.outcome, "not-run");
+    assert.equal(out.reason.code, code);
+    assert.ok("evidence" in out && out.evidence?.length === 2);
+  }
   const temporary = decodeAnswer({
     status: 302, hasLocation: true, authorization: { kind: "terminal-error", code: "temporarily_unavailable" },
   }, emptyContract);
   assert.equal(temporary.kind, "non-decision");
+  const retried = attributeAnswer({ ...publicRequest, answer: temporary });
+  assert.ok("outcome" in retried);
+  assert.equal(retried.reason.code, "rerun");
 });
 
 test("P1: a proven, directly sent invalid probe that was accepted violates the refusal duty", async () => {
@@ -177,12 +194,21 @@ test("P4: a refused valid control blocks the invalid probe instead of assigning 
   assert.ok("violation" in out && out.violation === controlFailure);
 });
 
-test("P5: a valid control that decided nothing keeps the probe Inconclusive", async () => {
+test("P5: an undecided valid control blocks a probe, with a rerun only on transient evidence", async () => {
   const { attributeAnswer } = await answers();
-  const out = attributeAnswer({ ...probe("non-decision"), answer: earlyRefusal });
-  assert.ok("outcome" in out);
-  assert.equal(out.reason.code, "rerun");
-  assert.equal(out.outcome, "inconclusive");
+  const planned = probe("non-decision");
+  const missing = attributeAnswer({ ...planned, answer: earlyRefusal });
+  assert.ok("outcome" in missing);
+  assert.equal(missing.outcome, "not-run");
+  assert.equal(missing.reason.code, `fixture:valid-control:${refusalRecord}`);
+  const transient = attributeAnswer({
+    ...planned,
+    sent: { ...planned.sent, control: { kind: "non-decision", status: 503 } },
+    answer: earlyRefusal,
+  });
+  assert.ok("outcome" in transient);
+  assert.equal(transient.outcome, "inconclusive");
+  assert.equal(transient.reason.code, "rerun");
 });
 
 test("X1: structural translation mismatch is adapter Error and never quotes request values or target prose", async () => {

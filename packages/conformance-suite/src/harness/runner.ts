@@ -30,7 +30,7 @@ import type {
 } from "../report/result.ts";
 import { assertCaseScope } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
-import { INPUT, isUndecidedOutcome, ownerOf, reason } from "../report/verdict.ts";
+import { INPUT, isUndecidedOutcome, ownerOf, parseReasonCode, reason } from "../report/verdict.ts";
 import type { ApplicabilityDecision, TopologyCondition } from "../requirements/applicability.ts";
 import { topologyDecision } from "../requirements/applicability.ts";
 import type { RequirementRecord } from "../requirements/catalog.ts";
@@ -46,6 +46,7 @@ import type { FamilyAdapters } from "./family.ts";
 import { withEvidenceRoutes } from "./http.ts";
 import { ObservedConformanceFailure } from "./observed-conformance-failure.ts";
 import { ProductAnswer } from "./product-answer.ts";
+import { missingPrerequisite } from "./stop.ts";
 import { withSingleAssertionRecorder } from "./verdict-policy.ts";
 
 /** Independent target evidence available to a family oracle, when supplied by the adapter. */
@@ -120,7 +121,7 @@ function leftUnobserved(
 ): StopOutcome | undefined {
   const need = testCase.recordNeeds?.[recordId];
   if (need !== undefined) {
-    return { outcome: "not-run", reason: need };
+    return missingPrerequisite(need);
   }
   const left = testCase.unjudged?.[recordId];
   return left === undefined ? undefined : stop.suiteError(`Observation of ${recordId}: ${left}`).outcome;
@@ -382,8 +383,8 @@ function recordOutcome(record: RequirementRecord, caseId: string, outcome: Asser
 /**
  * A case that threw did not judge the target. A stop carries its own typed outcome: a named missing input is the
  * target's to supply, a wrong HTTP version blocks the case until the version duty is settled, an exchange that broke
- * off is a rerun, and an adapter member that threw is the adapter's. Any other exception is a harness error, the
- * suite's to fix. None of them is a pass or a fail.
+ * off in a transient condition is a rerun, and an adapter member that threw is the adapter's. Any other exception
+ * is a harness error, the suite's to fix. None of them is a pass or a fail.
  */
 function unjudged(caseId: string, error: unknown, recordId?: string): AssertionResult {
   if (error instanceof ProductAnswer) {
@@ -541,8 +542,7 @@ export const inconclusive = (text: string, evidence?: readonly Evidence[]): Case
 
 /** The case needs a control, an input or a fixture the run lacks. `need` says which and how to supply it. */
 export const notRun = (need: Reason<NeedCode>, evidence?: readonly Evidence[]): CaseVerdict => ({
-  outcome: "not-run",
-  reason: need,
+  ...missingPrerequisite(need),
   ...(evidence && { evidence }),
 });
 
@@ -637,8 +637,8 @@ const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
 /**
  * Run one ARRANGEMENT step -- a call whose only purpose is to set the scene for
  * the oracle (approving a staged request to read its grant, minting a token,
- * reading a prerequisite introspection). A throw that is not a stop means
- * the precondition did not exist, so it becomes an adapter error and the case is Error, except when the throw already preserves a decoded contradiction.
+ * reading a prerequisite introspection). An explicitly unsupported control is Not run. An unclassified exception
+ * is an adapter error unless the throw already preserves a decoded contradiction.
  *
  * Use this for methods on objects an arrangement hook RETURNS (the hook proxy
  * below cannot see those) and for prerequisite oracle-adjacent reads. Never wrap
@@ -651,15 +651,34 @@ export async function arrange<T>(label: string, step: () => Promise<T>): Promise
     if (isStop(error) || error instanceof ObservedConformanceFailure) {
       throw error;
     }
-    throw stop.adapterError(`${label} failed while arranging the case.`, error);
+    throw unsupportedControl(label, error) ?? stop.adapterError(`${label} failed while arranging the case.`, error);
   }
 }
 
-/** Wrap an adapter so a throw from an arrangement hook that is not a stop becomes an adapter error. */
+// These arrangement hooks are non-optional on TargetAdapter. Optional hooks keep their observable absence for
+// cases that check them or use alternatives; their callers already have a named need at that boundary.
+const REQUIRED_ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set(["issueGrant", "ownerToken", "revokeGrant"]);
+
+function unsupportedControl(member: string, error: unknown): CaseStop | undefined {
+  if (
+    error instanceof DOMException &&
+    error.name === "NotSupportedError" &&
+    parseReasonCode(`control:${member}`) !== undefined
+  ) {
+    return stop.control(member, `The adapter does not support the ${member} control.`, error);
+  }
+  return undefined;
+}
+
+/** Wrap a target adapter's setup controls without treating arbitrary exceptions as missing controls. */
 export function guardArrangement(adapter: TargetAdapter): TargetAdapter {
   return new Proxy(adapter, {
     get(target, property) {
       const value = Reflect.get(target, property, target) as unknown;
+      if ((value === undefined || value === null) && REQUIRED_ARRANGEMENT_HOOKS.has(property)) {
+        const member = String(property);
+        throw stop.control(member, `The adapter does not supply the ${member} control.`);
+      }
       if (!(ARRANGEMENT_HOOKS.has(property) && typeof value === "function")) {
         return value;
       }
@@ -675,7 +694,7 @@ function adapterThrew(member: string, error: unknown): unknown {
     return error;
   }
   const said = error instanceof Error ? error.message : String(error);
-  return stop.adapterError(`${member} threw: ${redactCredentials(said)}`, error);
+  return unsupportedControl(member, error) ?? stop.adapterError(`${member} threw: ${redactCredentials(said)}`, error);
 }
 
 /**

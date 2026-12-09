@@ -160,7 +160,7 @@ export type StopAssertionOutcome = ObservationProvenance &
         readonly evidence?: readonly AssertionEvidence[];
       }
     | { readonly outcome: "not-run"; readonly reason: Reason<BlockedByCode>; readonly violation: BlockingViolation }
-    | { readonly outcome: "not-run"; readonly reason: Reason<NeedCode> }
+    | { readonly outcome: "not-run"; readonly reason: Reason<NeedCode>; readonly evidence?: readonly AssertionEvidence[] }
     | { readonly outcome: "error"; readonly reason: Reason<ErrorCode> }
   );
 
