@@ -1758,3 +1758,12 @@ test("a credited token assertion needs its decisive response, not prior issuance
   capture.introspection({ active: false });
   assert.equal(capture.attach(verdict, "case", ["Token introspection"]).outcome, "pass");
 });
+
+test("recovery after a disable is not passed when the disabled token is no longer refused as invalid_token", async () => {
+  const testCase = TOKEN_LIFECYCLE_CASES.find(({ requirements }) =>
+    requirements.some(({ id }) => id === "7-1717-0")
+  ) as FamilyCase<"tokens">;
+  const results = (await run(testCase, "D3-1")).map(legacyAssertion);
+  const recovery = results.find(({ caseId }) => caseId.startsWith("7-1717-0/"));
+  assert.equal(recovery?.outcome, "not-verified", JSON.stringify(results));
+});

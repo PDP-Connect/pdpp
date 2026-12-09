@@ -177,3 +177,18 @@ it("a declared-field refusal fails when explicit field support is independently 
   );
   assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
+
+for (const caseId of [
+  "AS-2/time-range-without-consent-time-field-refused",
+  "AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
+  "AS-2/declared-field-accepted",
+]) {
+  it(`a private-checks declaration does not make ${caseId} not applicable`, async () => {
+    const adapter: TargetAdapter = new SelfTestAdapter();
+    Object.assign(adapter, { selectionCapabilitiesArePrivate: { source: "free-form worksheet text" } });
+    adapter.submitSelection = async () => INVALID;
+    const result = await run(caseId, [plain, capable, incapable], adapter);
+    assert.notEqual(legacyOutcomeName(result.outcome), "not-applicable", legacyDetail(result));
+    assert.notEqual(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  });
+}

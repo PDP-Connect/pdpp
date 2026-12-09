@@ -156,21 +156,23 @@ const jsonAndPathKeys = {
       grantOf(family, [selection]),
       grantOf(family, [{ ...selection, resources: [escaped] }]),
     ]);
+    // Each grant is read under the handle its own client is served (Core 1429); the two grants are not shown to share one.
     const served = servedHandle(both, instance);
+    const servedExact = servedHandle(exact, instance);
     const json = new Observation("Canonical record keys in JSON grant scopes and response IDs", true);
     const httpPath = new Observation("HTTP path keys against two distinct stored literal spellings", true);
     const broad = await json.get(family, path, { token: both.token, headers: HEADERS, query: { limit: LIST_LIMIT } });
     const narrow = await json.get(family, path, { token: exact.token, headers: HEADERS, query: { limit: LIST_LIMIT } });
-    const read = (id: string, token: string) =>
+    const read = (id: string, token: string, handle: string) =>
       httpPath.get(family, `${path}/${encodeURIComponent(id)}`, {
         token,
         headers: HEADERS,
-        query: { instance_id: served },
+        query: { instance_id: handle },
       });
     const [plain, encodedTwice, denied] = await Promise.all([
-      read(literal, both.token),
-      read(escaped, both.token),
-      read(literal, exact.token),
+      read(literal, both.token, served),
+      read(escaped, both.token, served),
+      read(literal, exact.token, servedExact),
     ]);
     established(
       isDeepStrictEqual(issuedStream(exact, stream)?.resources, [escaped]),
@@ -188,7 +190,7 @@ const jsonAndPathKeys = {
     listDecision(
       json,
       narrow,
-      dataOf(narrow).length === 1 && dataOf(narrow).some((row) => matchesRow(row, escaped, stream, served)),
+      dataOf(narrow).length === 1 && dataOf(narrow).some((row) => matchesRow(row, escaped, stream, servedExact)),
       "The JSON resources restriction did not match the exact stored percent-containing key."
     );
     for (const [reply, id] of [
