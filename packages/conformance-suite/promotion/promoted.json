@@ -37,8 +37,8 @@
     "note": "Sampled only the time_range and resources controls on the exercised bindings.",
     "partial": true,
     "unchecked": "Other unsupported parameters and unexercised entry bindings.",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "9b1611f196cef2f6e0078eeb676b5a3fc71037a0e68ef24aecf8778483e80bf9",
     "sourceHashScope": "case"
   },
@@ -470,21 +470,6 @@
     "sourceHashScope": "case"
   },
   {
-    "test": "family:D1a-7/shared-pre-revocation-answer-expires-before-read-or-signed-blob",
-    "reviewer": "muse/dot review job pdpp-conf-rejudge-w2-muse-01-1209",
-    "coreLines": [
-      2686
-    ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "NA on observed co-location and otherwise only the >60s held-answer read/blob variant of 2686 is checked via normal protected requests (control-header setup counts).",
-    "partial": true,
-    "unchecked": "other D1a restore/issuance paths",
-    "reviewerFamily": "muse",
-    "makerFamily": "claude",
-    "sourceHash": "6401157912c2093b513d4ee3a5f241c65a4e086ceeb19b63c387b27ab96a76c5",
-    "sourceHashScope": "case"
-  },
-  {
     "test": "family:P4-5/token-family-public-superseded-revocation-records-no-disposition",
     "reviewer": "muse/dot review job pdpp-conf-promo-t2-12-1209",
     "coreLines": [
@@ -875,8 +860,8 @@
     "note": "The case judges sampled simple invalid keys through a real write and independent owner readback, but the exact triggering disjunct is not distinguishable.",
     "partial": true,
     "unchecked": "compound keys and other write surfaces",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -1095,8 +1080,8 @@
     "note": "The final 200 admitted the variant whose declared consent-time field had no date or date-time format.",
     "partial": true,
     "unchecked": "other nonstring or invalid formats and the retained-declaration lifecycle",
-    "makerFamily": "claude",
     "reviewerFamily": "dot",
+    "makerFamily": "claude",
     "sourceHash": "72f4240e058c0cfb8bff6eabf29a391bf6f739de18e32bddb38d590bc4c7108c",
     "sourceHashScope": "case"
   },
@@ -1277,34 +1262,6 @@
     "sourceHashScope": "case"
   },
   {
-    "test": "legacy:AS-25/P4-family-delete-without-owner-receipt-date",
-    "reviewer": "muse/dot review job pdpp-conf-promo-t1-02-1209",
-    "coreLines": [
-      1654,
-      1746
-    ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "With no reported receipt it requires neither receipt nor deletion date, matching Core 1654, while the lifecycle answer shows the conveyed erasure. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-lifecycle.ts:56",
-    "reviewerFamily": "muse",
-    "makerFamily": "claude",
-    "sourceHash": "1f03036c1f18b2b1fceda5eb40b15d959a7b88cd8220221a8aed3e8daa709877",
-    "sourceHashScope": "case"
-  },
-  {
-    "test": "legacy:AS-25/P4-superseded-refresh-public-authentication",
-    "reviewer": "muse/dot review job pdpp-conf-promo-t1-01-1209",
-    "coreLines": [
-      2541,
-      2781
-    ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "Superseded public revocation must end the grant revoked/permitted without recording delete; a revokeToken stand-in returning 200 is the sole observation of the revocation status. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:411",
-    "reviewerFamily": "muse",
-    "makerFamily": "claude",
-    "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
-    "sourceHashScope": "case"
-  },
-  {
     "test": "legacy:AS-25/advertises-supported-revocation-endpoint",
     "reviewer": "muse/dot review job pdpp-conf-promo-t2-12-1209",
     "coreLines": [
@@ -1316,20 +1273,6 @@
     "reviewerFamily": "muse",
     "makerFamily": "claude",
     "sourceHash": "2411a125490693b54972117a787f2037cceeaa005baa37bdb8345df9daac70ee",
-    "sourceHashScope": "case"
-  },
-  {
-    "test": "legacy:AS-25/revocation-validates-disposition",
-    "reviewer": "muse/dot review job pdpp-conf-promo-t1-03-1209",
-    "coreLines": [
-      2541,
-      2781
-    ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "No record; Core 2781 requires accepting keep/delete and rejecting other dispositions with invalid_request, checked via revocation and lifecycle state. | kit check pdpp-conf-kitcheck-t1-2-1209: conformance/src/vana-ps-lifecycle.ts:513",
-    "reviewerFamily": "muse",
-    "makerFamily": "claude",
-    "sourceHash": "068da4388ca84e198960ab57b1987f2b714ab4bd91ad09da435a68d57e6360a0",
     "sourceHashScope": "case"
   },
   {
@@ -1491,21 +1434,6 @@
     "sourceHashScope": "case"
   },
   {
-    "test": "legacy:AS-35/continuous-access-token-has-a-finite-expiration",
-    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-muse-02-1209",
-    "coreLines": [
-      1484
-    ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "Missing finite expiration on the sampled tokens yields a warning, matching the Core SHOULD at line 1484. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:355",
-    "partial": true,
-    "unchecked": "tokens beyond the first and refreshed successor",
-    "reviewerFamily": "muse",
-    "makerFamily": "claude",
-    "sourceHash": "e3c0f1351cf3aabc005fb5666dec0b544ed7cb835afc4f276d56fbe09c053e0d",
-    "sourceHashScope": "case"
-  },
-  {
     "test": "legacy:AS-35/continuous-grant-token-is-issued-from-a-refresh-family",
     "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-muse-02-1209",
     "coreLines": [
@@ -1565,34 +1493,6 @@
     "sourceHashScope": "case"
   },
   {
-    "test": "legacy:AS-41/P1-owner-withdrawal-requires-each-disposition",
-    "reviewer": "muse/dot review job pdpp-conf-promo-t1-01-1209",
-    "coreLines": [
-      1566,
-      1576
-    ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "Continuous and consumed grants are listed with unselected keep/delete and a missing disposition is rejected without effect, but ownerReview alone supplies the normalized listing and choices. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:500",
-    "reviewerFamily": "muse",
-    "makerFamily": "claude",
-    "sourceHash": "b3b47effe2c60824a75e8d6a7030718c12db1bba88c8cff125a2dc99bef4afe4",
-    "sourceHashScope": "case"
-  },
-  {
-    "test": "legacy:AS-41/P1-withdrawal-records-each-owner-disposition",
-    "reviewer": "muse/dot review job pdpp-conf-promo-t2-04-1209",
-    "coreLines": [
-      1566,
-      2666
-    ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "Withdrawal of continuous+consumed grants records keep/delete separately in lifecycle answers.",
-    "reviewerFamily": "muse",
-    "makerFamily": "claude",
-    "sourceHash": "330dffa3902f11cae1b5b218d31cc97a128e4f7eb5c2daa1ece30574b6f9dd4d",
-    "sourceHashScope": "case"
-  },
-  {
     "test": "legacy:AS-42/P1-keep-permits-held-data",
     "reviewer": "muse/dot review job pdpp-conf-promo-t2-04-1209",
     "coreLines": [
@@ -1603,36 +1503,6 @@
     "reviewerFamily": "muse",
     "makerFamily": "claude",
     "sourceHash": "d08842595b0bbf39e5df0cfd46300558dcda6c80eca2461b5716f6035451c410",
-    "sourceHashScope": "case"
-  },
-  {
-    "test": "legacy:AS-42/P1-keep-then-owner-erasure",
-    "reviewer": "muse/dot review job pdpp-conf-promo-t2-04-1209",
-    "coreLines": [
-      1578,
-      2666
-    ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "Later owner erasure after keep flips answer to erase preserving original ending.",
-    "reviewerFamily": "muse",
-    "makerFamily": "claude",
-    "sourceHash": "7baf1dccb0f84238bb361749d14a0305ef1dfd22447ca21df4d41823918ec07b",
-    "sourceHashScope": "case"
-  },
-  {
-    "test": "legacy:AS-43/D5-deletion-date-only-after-authenticated-receipt",
-    "reviewer": "muse/dot review job pdpp-conf-promo-t1-01-1209",
-    "coreLines": [
-      1558,
-      1654,
-      1748,
-      2690
-    ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "Revoked-token reports are refused and owner stage/date appear only after recovery-authenticated receipt, but ownerReview alone supplies the normalized stage, receipt and deletion date. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:270",
-    "reviewerFamily": "muse",
-    "makerFamily": "claude",
-    "sourceHash": "954fff0bdbe0b7039391857582195e9bae8a26b1fbc20ea8ad9040bea169f235",
     "sourceHashScope": "case"
   },
   {
@@ -1647,23 +1517,6 @@
     "reviewerFamily": "muse",
     "makerFamily": "claude",
     "sourceHash": "a3c15d7a65b448fbea6e628e81aa0e0ec8577ed88ab01856e4d642646c21dfc0",
-    "sourceHashScope": "case"
-  },
-  {
-    "test": "legacy:AS-47/D3-recovery-only-queries-and-writes-covered-grants",
-    "reviewer": "muse/dot review job pdpp-conf-promo-t1-01-1209",
-    "coreLines": [
-      1716,
-      1717,
-      1746,
-      1808,
-      2688
-    ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "Disabled, mixed, covered and uncovered recovery behaviour is checked on normal surfaces; an introspect stand-in returning active:false could mask that sub-check. | kit check pdpp-conf-kitcheck-t1-1-1209: conformance/src/vana-ps-lifecycle.ts:439",
-    "reviewerFamily": "muse",
-    "makerFamily": "claude",
-    "sourceHash": "3867b6bc3cd6c743ccdc1f2688cca4170ca82b77ff3fa6c3132d6ff357fe0b69",
     "sourceHashScope": "case"
   },
   {
