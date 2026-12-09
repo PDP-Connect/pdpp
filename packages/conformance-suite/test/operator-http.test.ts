@@ -411,6 +411,23 @@ it("retained-grant read decides on enforcement, not on transient answers or memb
   );
   assert.equal(await run(widened), "fail");
   assert.equal(await run(observed({ ...LIST, data: [] }, "0.1")), "fail");
+  // An ambiguous local id served twice is not credited twice, and a row of another instance is not the expected row.
+  const twice = observed({ ...LIST, data: [ROWS[0], ROWS[0]] }, "0.1");
+  const initial = fixture();
+  assert.ok(initial.retainedGrant);
+  const two = { ...initial, retainedGrant: { ...initial.retainedGrant, rows: [ROWS[0], ROWS[0]], read: twice } };
+  assert.equal(legacyOutcomeName((await runCase(testCase, makeContext(adapterWith(two), []))).outcome), "fail");
+  const other = observed({ ...LIST, data: [{ ...ROWS[0], instance_id: "instance-b" }] }, "0.1");
+  assert.equal(await run(other), "fail");
+  // An expectation without granted data cannot waive the body-level check.
+  const thin = {
+    ...initial,
+    retainedGrant: { ...initial.retainedGrant, rows: [{ id: "row", instance_id: "instance-a" }] },
+  };
+  assert.equal(
+    legacyOutcomeName((await runCase(testCase, makeContext(adapterWith(thin), []))).outcome),
+    "not-verified"
+  );
 });
 
 it("contract and freshness records follow only their own captured legs", async () => {

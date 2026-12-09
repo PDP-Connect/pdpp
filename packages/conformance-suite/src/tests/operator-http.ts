@@ -1595,21 +1595,49 @@ export const OPERATOR_HTTP_CASES = [
           evidence
         );
       }
-      // Core 2486 lets a client ignore members it does not know, so each expected row is matched by id on the members
-      // the fixture states, with `data` compared exactly: an extra or missing granted field still fails.
+      // Core 2486 lets a client ignore members it does not know. Each expected row must name its identity (`id`,
+      // `instance_id`) and its granted `data`, so the body-level check cannot be waived by a thin expectation.
+      const expectedRows = retainedGrant.rows.map(object);
+      if (
+        !expectedRows.every(
+          (want) => want && typeof want.id === "string" && typeof want.instance_id === "string" && object(want.data)
+        )
+      ) {
+        return notRun(
+          reason.fixture(
+            "retained-grant-and-declaration-captures",
+            "Each independently seeded row needs its id, instance_id and complete granted data."
+          )
+        );
+      }
+      // One-to-one: a served row is consumed by the expected row it matches on its whole stated identity, and a
+      // duplicate or ambiguous identity is never credited. `data` is compared exactly.
       const served = recordEnvelope(read)?.data;
-      const matches =
-        Array.isArray(served) &&
-        served.length === retainedGrant.rows.length &&
-        retainedGrant.rows.every((expected) => {
-          const want = object(expected);
-          const got = served.map(object).find((row) => row?.id === want?.id);
-          return (
-            want !== undefined &&
-            got !== undefined &&
-            Object.entries(want).every(([key, value]) => isDeepStrictEqual(got[key], value))
-          );
-        });
+      const pool = Array.isArray(served) ? served.map(object) : [];
+      let matches = Array.isArray(served) && pool.length === expectedRows.length;
+      for (const want of expectedRows) {
+        if (!(matches && want)) {
+          matches = false;
+          break;
+        }
+        const candidates = pool.filter(
+          (row) =>
+            row !== undefined &&
+            row.id === want.id &&
+            row.instance_id === want.instance_id &&
+            (want.stream === undefined || row.stream === want.stream)
+        );
+        const [only] = candidates;
+        if (
+          candidates.length !== 1 ||
+          !only ||
+          !Object.entries(want).every(([key, value]) => isDeepStrictEqual(only[key], value))
+        ) {
+          matches = false;
+          break;
+        }
+        pool.splice(pool.indexOf(only), 1);
+      }
       return original.version === REQUIRED_GRANT_VERSION && confirmed(read) && matches
         ? pass(evidence)
         : fail(

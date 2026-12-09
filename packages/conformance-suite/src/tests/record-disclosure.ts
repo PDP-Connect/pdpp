@@ -8,13 +8,34 @@ import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts"
 import { reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 
-/** True when a body carries the withheld-unit amount as a record row or as a lone `data` object. */
-function disclosesAmount(body: unknown): boolean {
-  const data = object(body)?.data;
-  const carried = rows(body) ?? [object(data)];
-  return carried.some(
-    (row) => row !== undefined && (row.amount !== undefined || object(row.data)?.amount !== undefined)
-  );
+/**
+ * Whether a refusal body discloses the withheld-unit amount. Only a recognized shape decides: no `data`, a null
+ * `data`, a lone `data` object carrying the amount, or record rows whose `data` is an object. Any other shape is
+ * unknown, because not finding the amount in it does not show it was not disclosed.
+ */
+function amountDisclosure(body: unknown): "disclosed" | "absent" | "unknown" {
+  const top = object(body);
+  if (!top) {
+    return "unknown";
+  }
+  if (top.amount !== undefined) {
+    return "disclosed";
+  }
+  const { data } = top;
+  if (data === undefined || data === null) {
+    return "absent";
+  }
+  const lone = object(data);
+  if (lone) {
+    return lone.amount === undefined ? "unknown" : "disclosed";
+  }
+  const carried = rows(top);
+  if (!carried?.every((row) => object(row.data))) {
+    return "unknown";
+  }
+  return carried.some((row) => row.amount !== undefined || object(row.data)?.amount !== undefined)
+    ? "disclosed"
+    : "absent";
 }
 
 export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
@@ -142,12 +163,19 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
         );
         return { ...undecided, byRecord: { "RS-26b": undecided } };
       }
-      // Core 288 and 2605 require the 403 `disclosure_unavailable` refusal and no disclosure of the amount; a refusal
-      // may carry any members Core lets a client ignore, so only a disclosed record row counts against it.
+      // Core 288 and 2605 require the 403 `disclosure_unavailable` refusal and no disclosed amount; a refusal may carry
+      // any members Core lets a client ignore, so only a recognized body shape is credited or failed.
+      const refused = refusal.status === 403 && errorBody(refusal)?.code === "disclosure_unavailable";
+      const disclosure = amountDisclosure(refusal.json);
+      if (refused && disclosure === "unknown") {
+        const undecided = inconclusive(
+          "The refusal body has no recognized shape, so it does not show the amount was withheld.",
+          evidence
+        );
+        return { ...undecided, byRecord: { "RS-26b": undecided } };
+      }
       const verdict =
-        refusal.status === 403 &&
-        errorBody(refusal)?.code === "disclosure_unavailable" &&
-        !disclosesAmount(refusal.json)
+        refused && disclosure === "absent"
           ? pass(evidence)
           : fail(
               "The narrowed grant did not refuse the whole read before stripping or exposing the withheld unit.",

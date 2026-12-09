@@ -3216,6 +3216,16 @@ describe("ordinary disposable Section 4 operator cases", () => {
         (reply: Reply) => reply(403, { error: { code: "disclosure_unavailable" }, data: null, note: "x" }),
       ],
       [
+        "refusal with an opaque data member",
+        "not-verified",
+        (reply: Reply) => reply(403, { error: { code: "disclosure_unavailable" }, data: "opaque" }),
+      ],
+      [
+        "refusal with an unrecognized data object",
+        "not-verified",
+        (reply: Reply) => reply(403, { error: { code: "disclosure_unavailable" }, data: { note: 1 } }),
+      ],
+      [
         "refusal that still carries the amount",
         "fail",
         (reply: Reply) => reply(403, { error: { code: "disclosure_unavailable" }, data: { amount: 12 } }),
