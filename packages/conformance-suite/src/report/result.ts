@@ -627,9 +627,8 @@ function contradictAggregates(
 }
 
 /**
- * Section 5.2, without the fold (B2): a `blocked-by:<T>` reason is checked and redirected. T failed: keep. T undecided:
- * take T's reasons, so the dependent shows what must happen first. T not selected, not in the catalogue or in a cycle:
- * the suite's fault. T passed: keep, because the fold that turns a violation seen elsewhere into T's Fail ships in B2.
+ * Section 5.2: after folding evidence, T failed: keep. T undecided: follow its reasons. A missing, cyclic,
+ * unselected or passing T cannot supply the blocking Fail and is a suite error.
  */
 function resolveBlockedBy(
   rows: readonly RecordResult[],
@@ -649,8 +648,9 @@ function resolveBlockedBy(
     if (row.state !== "selected") {
       return [reason.suiteError(`Blocks on ${target}, which this run does not select`)];
     }
-    if (!(blocksClaim(row.verdict) && row.verdict !== "fail")) {
-      return [blocked];
+    if (row.verdict === "fail") return [blocked];
+    if (!blocksClaim(row.verdict)) {
+      return [reason.suiteError(`Blocks on ${target}, but no violation made that record fail`)];
     }
     return row.reasons.flatMap((inner) =>
       kindOf(inner.code) === "blocked-by"
@@ -679,6 +679,37 @@ function resolveBlockedBy(
   });
 }
 
+/** Fold a witnessed violation into its governing record, without making other rows fail for it. */
+function foldBlockedViolations(
+  rows: readonly RecordResult[],
+  assessed: ReadonlyMap<string, AssessedAssertion>
+): readonly RecordResult[] {
+  const byRecord = new Map<string, RecordViolation[]>();
+  for (const row of assessed.values()) {
+    if (row.outcome !== "not-run" || !("violation" in row) || !row.violation) continue;
+    const { recordId, detail, evidence } = row.violation;
+    if (row.reason.code !== `blocked-by:${recordId}`) continue;
+    const violations = byRecord.get(recordId) ?? [];
+    violations.push({ caseId: row.caseId, detail, evidence });
+    byRecord.set(recordId, violations);
+  }
+  return rows.map((row) => {
+    if (row.state !== "selected") return row;
+    const observed = byRecord.get(row.record.id);
+    if (!observed?.length) return row;
+    const previous = row.violations ?? [];
+    const reasons = sortedReasons([...row.reasons, ...observed.map(({ detail }) => reason.violation(detail))]);
+    const folded = foldLevel(row.record, "fail", reasons);
+    const { testedOn: _testedOn, scope: _scope, ...rest } = row;
+    return {
+      ...rest,
+      ...folded,
+      violations: [...previous, ...observed],
+      evidenceMode: evidenceModeOf(folded.reasons, row.evidenceMode),
+    };
+  });
+}
+
 /** Join planned records to the assessed cases. A record takes the worst verdict of its cases. */
 export function assessRecords(
   entries: readonly PlannedRecord[],
@@ -687,7 +718,7 @@ export function assessRecords(
   unselected: readonly RecordResult[] = []
 ): readonly RecordResult[] {
   const ctx = { assessed, signedStatements };
-  const rows = entries.map((entry) => assessEntry(entry, ctx));
+  const rows = foldBlockedViolations(entries.map((entry) => assessEntry(entry, ctx)), assessed);
   return resolveBlockedBy(contradictAggregates(checkRecordComponents(rows, entries), entries), unselected);
 }
 

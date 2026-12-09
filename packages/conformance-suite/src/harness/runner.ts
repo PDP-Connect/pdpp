@@ -38,6 +38,7 @@ import { declarationFor } from "../requirements/declared-outcomes.ts";
 import type { SeededStream, TargetAdapter } from "./adapter.ts";
 import { redactCredentials } from "./adapter.ts";
 import type { StopOutcome } from "./case-stop.ts";
+import { attributeProductAnswer } from "./answer-attribution.ts";
 import { CaseStop, isStop, stop, stopEvidence, stopOutcomeOf } from "./case-stop.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
 import { CORE_QUERY_BASE, CORE_QUERY_ROUTES, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
@@ -209,7 +210,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
         ],
       };
     }
-    return unjudged(caseId, error);
+    return unjudged(caseId, error, testCase.requirements.length === 1 ? testCase.requirements[0]?.id : undefined);
   }
 }
 
@@ -246,8 +247,7 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
         ],
       };
     } else {
-      const unjudgedCase = unjudged(testCase.caseId, error);
-      return testCase.requirements.map((record) => ({ ...unjudgedCase, caseId: assertionId(testCase, record) }));
+      return testCase.requirements.map((record) => unjudged(assertionId(testCase, record), error, record.id));
     }
   }
   return testCase.requirements.map((record): AssertionResult => {
@@ -354,12 +354,29 @@ function recordOutcome(record: RequirementRecord, caseId: string, outcome: Asser
  * off is a rerun, and an adapter member that threw is the adapter's. Any other exception is a harness error, the
  * suite's to fix. None of them is a pass or a fail.
  */
-function unjudged(caseId: string, error: unknown): AssertionResult {
+function unjudged(caseId: string, error: unknown, recordId?: string): AssertionResult {
+  if (error instanceof ProductAnswer) {
+    const attributable = attributedProductOutcome(error, recordId);
+    if (attributable?.outcome === "fail") return { caseId, ...attributable };
+    if (attributable) return { caseId, ...redactedStop(attributable) };
+  }
   const stopped = stopOutcomeOf(error);
   if (stopped) {
     return { caseId, ...redactedStop(stopped) };
   }
   return suiteGap(caseId, `Completed observation for ${caseId}: the harness could not decode or complete this probe.`);
+}
+
+function attributedProductOutcome(
+  error: ProductAnswer, recordId?: string
+): StopOutcome | Extract<AssertionOutcome, { outcome: "fail" }> | undefined {
+  const attribution = attributeProductAnswer(error);
+  if (!attribution || "proceed" in attribution) return undefined;
+  if ("fail" in attribution) {
+    if (attribution.fail.recordId !== recordId) return attribution.dependent;
+    return { outcome: "fail", detail: attribution.fail.detail, evidence: attribution.fail.evidence };
+  }
+  return attribution;
 }
 
 /** A stop's text can quote what a target said; keep credentials out of the result. */
@@ -712,7 +729,7 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
       context.adapter.authorizationServerUrl
     );
   } catch (error) {
-    verdict = verdictOfThrown(error);
+    verdict = verdictOfThrown(error, conformanceCase.requirementId ?? conformanceCase.clauseId);
   }
 
   const durationMs = Date.now() - startedAt;
@@ -734,9 +751,16 @@ function resultByRecord(byRecord: NonNullable<CaseVerdict["byRecord"]>): NonNull
  * nothing about the target, so it is neither a failure nor a pass but an Error, and the suite's to fix. An explicit
  * `fail()` the case returns is the only way a case blames the target.
  */
-function verdictOfThrown(error: unknown): CaseVerdict {
+function verdictOfThrown(error: unknown, recordId?: string): CaseVerdict {
   if (error instanceof ObservedConformanceFailure) {
     return { outcome: "fail", detail: error.message, evidence: error.evidence };
+  }
+  if (error instanceof ProductAnswer) {
+    const attributable = attributedProductOutcome(error, recordId);
+    if (attributable?.outcome === "fail") {
+      return { outcome: "fail", detail: redactCredentials(attributable.detail), evidence: stopEvidence(error) };
+    }
+    if (attributable) return stopVerdict(redactedStop(attributable), stopEvidence(error));
   }
   if (error instanceof CaseStop || error instanceof ProductAnswer) {
     return verdictOfStop(error);

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, randomBytes } from "node:crypto";
-import { established, stop, stopOutcomeOf } from "../harness/case-stop.ts";
+import { attributeProductAnswer } from "../harness/answer-attribution.ts";
+import { CaseStop, established, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, object } from "../harness/client-selection.ts";
 import type {
@@ -11,7 +12,7 @@ import type {
   AuthorizationOwnerChoice,
   AuthorizationReview,
 } from "../harness/families/authorization.ts";
-import { isProductAnswerNonDecision, ProductAnswer } from "../harness/product-answer.ts";
+import { type AnswerAttributionReceipt, isProductAnswerNonDecision, ProductAnswer } from "../harness/product-answer.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { DeclarationAcceptance } from "../harness/selection-fixture.ts";
 import {
@@ -22,6 +23,7 @@ import {
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import type { NeedCode, Owner, Reason } from "../report/verdict.ts";
 import { INPUT, isUndecidedOutcome, ownerOf, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
+import { type AcceptanceDuty, dutyFor } from "../requirements/acceptance-duties.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import type { PublicAnswerForm, PublicRefusalAnswer, PublicRefusalDecision } from "./public-refusal-answer.ts";
 import {
@@ -437,10 +439,26 @@ export function text(value: unknown): string | undefined {
   return typeof value === "string" && value.length ? value : undefined;
 }
 
-export async function reviewFrom(family: AuthorizationFamily, response: Response, choice?: AuthorizationOwnerChoice) {
-  const review = requiredObservation(family.review, reason.control("review", "Authenticated owner review control"));
+export async function reviewFrom(
+  family: Pick<AuthorizationFamily, "client" | "review">,
+  response: Response,
+  choice?: AuthorizationOwnerChoice,
+  sent?: AnswerAttributionReceipt
+) {
   const location = response.headers.get("location");
   if (!location) {
+    if (sent) {
+      const answer = new ProductAnswer("authorization.submit", {
+        status: response.status,
+        attribution: { ...sent, interaction: "before", hasLocation: false },
+      });
+      const attribution = attributeProductAnswer(answer);
+      if (attribution && "outcome" in attribution) {
+        throw new CaseStop(attribution, { exchange: answer.exchange });
+      }
+      // Let the runner give a failure to its own record and the blocker to its dependents.
+      throw answer;
+    }
     if (response.status >= 400 || isProductAnswerNonDecision(response.status)) {
       throw new ProductAnswer("request", { status: response.status });
     }
@@ -448,6 +466,7 @@ export async function reviewFrom(family: AuthorizationFamily, response: Response
       `Owner interaction location (the authorization request answered HTTP ${response.status} without one)`
     );
   }
+  const review = requiredObservation(family.review, reason.control("review", "Authenticated owner review control"));
   const result = requiredObservation(
     await review(location, choice),
     reason.fixture("authenticated-owner-review", "Authenticated owner review observation")
@@ -503,6 +522,8 @@ export async function publicRefusal(response: Response): Promise<boolean> {
 /** What each valid control and each invalid request decided, across every entry point it was sent to. */
 export interface RefusalDecisions {
   readonly controlsAccepted: readonly boolean[];
+  /** A directly observed, bound public refusal of a valid control, not a failure to obtain an answer. */
+  readonly controlsRefusedPublic?: readonly boolean[];
   /**
    * A valid control a direct entry answered with something that is no authorization response (RFC 6749 §3.1, §4.1.2): an
    * HTTP 204, or a 302 with no Location. Only the record whose duty is to accept the controls fails on it.
@@ -902,6 +923,14 @@ export async function decideSentRefusals(
         ? "the valid control was declined after owner interaction and did not issue"
         : undefined;
     }),
+    controlsRefusedPublic: witnesses.map(({ answer, evidence }) =>
+      family.playedEntry === undefined &&
+      !evidence.followedEntry &&
+      evidence.hop === "refused" &&
+      answer.kind === "terminal-error" &&
+      answer.form === undefined &&
+      (answer.code === "invalid_request" || answer.code === "invalid_authorization_details")
+    ),
     controlsMalformed: witnesses.map(({ sent, evidence }) => malformedEntry(sent, evidence)),
     ...summarizePublicAnswers(publicAnswers),
     publicAnswers,
@@ -1080,7 +1109,8 @@ function refusalDetails(
 function refusalControlBarrier(
   decisions: RefusalDecisions,
   source: string,
-  acceptance: boolean
+  acceptance: boolean,
+  controlDuty?: AcceptanceDuty
 ): AssertionOutcome | undefined {
   const malformedControls = decisions.controlsMalformed?.filter((detail) => detail !== undefined) ?? [];
   if (acceptance && malformedControls.length > 0) {
@@ -1095,6 +1125,14 @@ function refusalControlBarrier(
     ok || decisions.controlsUnanswered?.[index] ? [] : [index]
   );
   if (refusedControls.length > 0) {
+    const witnessed = refusedControls.filter((index) => decisions.controlsRefusedPublic?.[index] === true);
+    if (!acceptance && controlDuty?.mustAccept && witnessed.length > 0) {
+      const detail = `The AS refused bound, valid public control ${numbered(witnessed)}.`;
+      return stop.blockedBy(
+        { recordId: controlDuty.mustAccept.recordId, detail, evidence: [{ source, observation: detail }] },
+        "This refusal case needs the valid public control to succeed."
+      ).outcome;
+    }
     return acceptance
       ? observed(
           source,
@@ -1166,7 +1204,8 @@ export function refusalOutcome(
   decisions: RefusalDecisions,
   indexes: readonly number[],
   source: string,
-  acceptance = false
+  acceptance = false,
+  controlDuty?: AcceptanceDuty
 ): AssertionOutcome {
   const { publicAnswers } = decisions;
   const probes = publicAnswers ? summarizePublicAnswers(publicAnswers) : decisions;
@@ -1204,7 +1243,7 @@ export function refusalOutcome(
   if (acceptance && unknownForms.length > 0) {
     return { outcome: "inconclusive" as const, reason: reason.rerun(unknownForms.join("; ")) };
   }
-  const controls = refusalControlBarrier(decisions, source, acceptance);
+  const controls = refusalControlBarrier(decisions, source, acceptance, controlDuty);
   if (controls) {
     return controls;
   }
@@ -1817,14 +1856,15 @@ export function judgeRefusals(
   const own = indexes.filter((index) => !dependent.has(index));
   const declared = indexes.filter((index) => dependent.has(index));
   const parts: AssertionOutcome[] = [];
+  const controlDuty = dutyFor("authorization-request", "public");
   if (own.length > 0 || declared.length === 0) {
-    parts.push(refusalOutcome(decisions, own, source, acceptanceDuty));
+    parts.push(refusalOutcome(decisions, own, source, acceptanceDuty, controlDuty));
   }
   if (declared.length > 0) {
     if (acceptance === undefined) {
       parts.push({ outcome: "not-run" as const, reason: reason.input("declaration-acceptance", ACCEPTANCE_INPUT) });
     } else if (acceptance.scope === "public") {
-      parts.push(withAcceptanceScope(refusalOutcome(decisions, declared, source, acceptanceDuty), acceptance));
+      parts.push(withAcceptanceScope(refusalOutcome(decisions, declared, source, acceptanceDuty, controlDuty), acceptance));
     } else if (publicOnly) {
       parts.push({ outcome: "error" as const, reason: reason.suiteError(NO_PUBLIC_PROBE) });
     } else {

@@ -6,6 +6,7 @@
 // suite knows whether Core required the product to accept the request (NORMS v3 Rule 5).
 
 import type { Evidence } from "../report/result.ts";
+import type { SentRequest, Translation } from "./answer-attribution.ts";
 import { parseReasonCode } from "../report/verdict.ts";
 import { capturedExchangeEvidence } from "./http.ts";
 import { captureBodyShape } from "./http-evidence-shape.ts";
@@ -33,7 +34,19 @@ function registeredCode(body: unknown): string | undefined {
 }
 
 /** What the product answered: the member that asked, the status, the registered code, the exchange. */
+/** Suite-owned provenance; carries no response body or credential values. */
+export interface AnswerAttributionReceipt {
+  readonly request: Extract<SentRequest, { kind: "valid" | "owner-dependent" }>;
+  readonly translation: Extract<Translation, { kind: "direct" | "verified" | "unreported" }>;
+  readonly interaction?: "before" | "after";
+  readonly hasLocation?: boolean;
+  readonly refusalForm?: "required" | "wrong" | "unverified";
+  /** A separately decoded protocol error code, not response text. */
+  readonly errorCode?: string;
+}
+
 export interface ProductAnswerDetail extends ErrorOptions {
+  readonly attribution?: AnswerAttributionReceipt;
   /** The decoded JSON body, when the answer had one. Only its shape and a registered error code are kept. */
   readonly body?: unknown;
   readonly headers?: Headers;
@@ -55,10 +68,11 @@ export class ProductAnswer extends Error {
   readonly exchange: Evidence;
   /** Decoded parameters the product received, for a request an adapter translated. */
   readonly sent?: SentParameters;
+  readonly attribution?: AnswerAttributionReceipt;
 
   constructor(member: string, detail: ProductAnswerDetail = {}) {
     const status = detail.status ?? 0;
-    const errorCode = registeredCode(detail.body);
+    const errorCode = registeredCode(detail.body) ?? registeredCode({ error: detail.attribution?.errorCode });
     const label = validProductMember(member) ? member : "An unrecognized adapter member";
     super(
       `${label} answered ${status === 0 ? "with no response" : `HTTP ${status}`}${errorCode ? ` ${errorCode}` : ""}`,
@@ -74,6 +88,7 @@ export class ProductAnswer extends Error {
       this.sent = detail.sent;
     }
     this.exchange = exchangeOf(detail, status);
+    if (detail.attribution) this.attribution = detail.attribution;
   }
 }
 

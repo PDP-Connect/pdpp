@@ -314,3 +314,35 @@ export function attributeAnswer(input: AttributionInput): Attribution {
   }
   return stop.suiteError(`No acceptance duty recorded for ${requestClass}/${stage} and this answer stage.`).outcome;
 }
+
+/** A registry member and suite-owned evidence are both needed: a status alone cannot prove a duty. */
+export function attributeProductAnswer(answer: ProductAnswer): Attribution | undefined {
+  const member = adapterMember(answer.member);
+  const attribution = answer.attribution;
+  if (!member || !attribution) return undefined;
+  const decoded = decodeAnswer(
+    {
+      ...observedProductAnswer(answer),
+      ...(attribution.interaction === undefined ? {} : { interaction: attribution.interaction }),
+      ...(attribution.hasLocation === undefined ? {} : { hasLocation: attribution.hasLocation }),
+    },
+    {
+      ...(member.kind === "product" && member.requestClass === "authorization-request"
+        ? { authorizationResponseRequired: true as const }
+        : {}),
+      accepts: () => false,
+      refusal: ({ reportedErrorCode }) => reportedErrorCode === undefined
+        ? undefined
+        : { code: reportedErrorCode, ...(attribution.refusalForm && { form: attribution.refusalForm }) },
+    }
+  );
+  return member.kind === "control"
+    ? attributeAnswer({ control: answer.member, answer: decoded })
+    : attributeAnswer({
+        requestClass: member.requestClass,
+        stage: member.stage,
+        sent: attribution.request,
+        translation: attribution.translation,
+        answer: decoded,
+      });
+}

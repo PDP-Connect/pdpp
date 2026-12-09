@@ -40,7 +40,7 @@ import type {
 import { buildAssessmentReport, observationProvenance } from "./result.ts";
 import { isUndecidedRollUp } from "./roll-up.ts";
 import { recordedExample, sampledPass } from "./tested-example.ts";
-import type { Reason } from "./verdict.ts";
+import type { BlockedByCode, NeedCode, Reason } from "./verdict.ts";
 import { INPUT, keyOf, kindOf, ownerOf, reason } from "./verdict.ts";
 
 /** One in-scope record and what will decide it. */
@@ -581,38 +581,36 @@ export function legacyAssertionResults(
   });
 }
 
-/**
- * A legacy case that decided nothing, typed by who owns the missing observation. The record states the owner and the
- * blocker, not the case's own control, input or fixture: the case's code reaches the clause and numbered views.
- */
+/** Carry the case's own typed stop and its actual blocking evidence into the record. */
 function undecidedOutcome(
   caseId: string,
   provenance: ReturnType<typeof observationProvenance>,
   legacyCaseId: string,
   result: CaseVerdictForRecord
 ): AssertionResult {
-  const stopped: Reason | undefined = result.reason;
-  const text = stopped?.text ?? `A completed observation from ${legacyCaseId}`;
   const base = { caseId, ...provenance };
-  const blockedBy = stopped && kindOf(stopped.code) === "blocked-by" ? keyOf(stopped.code) : undefined;
-  if (blockedBy) {
-    // An old CaseResult carries the blocker's record id and the case's own text, not the exchange. The text is the
-    // case's statement of what it observed, so it stands as the evidence of the violation until the runner hands the
-    // structured one over.
-    return {
-      ...base,
-      outcome: "not-run",
-      reason: reason.blockedBy(blockedBy, text),
-      violation: {
-        recordId: blockedBy,
-        detail: text,
-        evidence: [{ source: legacyCaseId, observation: text }],
-      },
-    };
+  const stopped = result.reason;
+  if (!stopped) {
+    return { ...base, outcome: "not-run", reason: reason.fixture("completed-observation", `A completed observation from ${legacyCaseId}`) };
   }
-  return stopped && ownerOf(stopped.code) === "suite"
-    ? { ...base, outcome: "error", reason: reason.suiteError(text) }
-    : { ...base, outcome: "not-run", reason: reason.fixture("completed-observation", text) };
+  if (result.outcome === "inconclusive" && stopped?.code === "rerun") {
+    return { ...base, outcome: "inconclusive", reason: { code: stopped.code, text: stopped.text } };
+  }
+  if (result.outcome === "error" && (stopped?.code === "adapter-error" || stopped?.code === "suite-error")) {
+    return { ...base, outcome: "error", reason: { code: stopped.code, text: stopped.text } };
+  }
+  if (result.outcome === "not-run" && stopped) {
+    const kind = kindOf(stopped.code);
+    if (kind === "blocked-by" && result.violation?.recordId === keyOf(stopped.code) && result.violation) {
+      return {
+        ...base, outcome: "not-run", reason: stopped as Reason<BlockedByCode>, violation: result.violation,
+      };
+    }
+    if (kind === "control" || kind === "input" || kind === "fixture" || kind === "product-answered") {
+      return { ...base, outcome: "not-run", reason: stopped as Reason<NeedCode> };
+    }
+  }
+  return { ...base, outcome: "error", reason: reason.suiteError(`A typed stop with its required evidence from ${legacyCaseId}`) };
 }
 
 /**

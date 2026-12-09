@@ -55,6 +55,8 @@ const PRODUCTS: ReadonlyMap<string, ProductMember> = new Map<string, ProductMemb
   ["issueMultiInstanceGrant", { kind: "product", requestClass: "grant-issuance", stage: "after-approval" }],
   ["issueRefreshableGrant", { kind: "product", requestClass: "grant-issuance", stage: "after-approval" }],
   ["authorization.review", { kind: "product", requestClass: "owner-review", stage: "authenticated" }],
+  // An already-bound owner decision, distinct from merely opening the review control.
+  ["authorization.request-review", { kind: "product", requestClass: "authorization-request", stage: "authenticated" }],
   ["authorization.approve", { kind: "product", requestClass: "owner-approval", stage: "after-approval" }],
   ["authorization.submit", { kind: "product", requestClass: "authorization-request", stage: "public" }],
   ["authorization.exchange", { kind: "product", requestClass: "token-exchange", stage: "after-approval" }],
