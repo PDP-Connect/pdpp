@@ -1,0 +1,191 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isDeepStrictEqual } from "node:util";
+import type { PdppResponse } from "../harness/http.ts";
+import {
+  dataOf,
+  decodedListReply,
+  decodedRecordReply,
+  defineCase,
+  grantOf,
+  input,
+  matchesResourceError,
+  Observation,
+  object,
+  settleResourceRequests,
+} from "./resource-family-kit.ts";
+
+type Read = (query: Record<string, string>) => Promise<PdppResponse>;
+
+function reference(reply: PdppResponse, parent?: { id: string; instanceId: string }) {
+  const record = parent
+    ? dataOf(reply).find(({ id, instance_id }) => id === parent.id && instance_id === parent.instanceId)
+    : object(reply.json);
+  return object(object(record?.data).folder);
+}
+
+async function readRemaining(read: Read, first: string) {
+  const pages: PdppResponse[] = [];
+  const cursors = new Set<string>();
+  let cursor = first;
+  while (!cursors.has(cursor) && pages.length < 100) {
+    cursors.add(cursor);
+    // biome-ignore lint/performance/noAwaitInLoops: cursor follows each observed page.
+    const page = await read({ changes_since: "beginning", cursor, limit: "1" });
+    pages.push(page);
+    const { has_more: more, next_changes_since: checkpoint, next_cursor: next } = object(page.json);
+    if (!decodedListReply(page) || typeof next !== "string") {
+      return { pages, complete: decodedListReply(page) && more === false && typeof checkpoint === "string" };
+    }
+    cursor = next;
+  }
+  return { pages, complete: false };
+}
+
+export const REFERENCE_SCOPE_CASE = defineCase(
+  "client-and-owner-reference-visibility-at-sync-horizons",
+  ["RS-23b"],
+  async (family) => {
+    const fixture = input(
+      family.fixture.ownerQuery?.crossSourceReference,
+      "The target supplies no comparable local and foreign-source reference witnesses."
+    );
+    const write = input(
+      family.controls?.write,
+      "The target supplies no operator control to write a reference and remove its local target."
+    );
+    const { streams, instances, records } = family.fixture.cast;
+    const local = { id: records.shared, instanceId: instances.first };
+    const foreign = { id: records.blobbed, instanceId: instances.first };
+    const { localTarget } = fixture;
+    const edge = { source_id: fixture.source, stream: fixture.stream, record_id: fixture.id };
+    input(
+      fixture.source !== family.fixture.sourceId,
+      "An independently identified different source for the second target."
+    );
+    const localResolved = {
+      source_id: family.fixture.sourceId,
+      stream: localTarget.stream,
+      record_id: localTarget.id,
+      instance_id: local.instanceId,
+    };
+    const localRedacted = { source_id: family.fixture.sourceId, stream: localTarget.stream, redacted: true };
+    const foreignRedacted = { source_id: edge.source_id, stream: edge.stream, redacted: true };
+    const parentSelection = { name: streams.primary, instanceIds: [instances.first], fields: ["id", "folder"] };
+    const allowed = await grantOf(family, [
+      parentSelection,
+      { name: localTarget.stream, instanceIds: [instances.first], fields: ["id"] },
+    ]);
+    const narrow = await grantOf(family, [parentSelection]);
+    const seen = new Observation("Same-source and cross-source references before and after target deletion", true);
+    const detail = (token: string, stream: string, id: string, instanceId: string) =>
+      seen.get(family, `/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`, {
+        token,
+        query: { instance_id: instanceId },
+      });
+    const storeForeign = { kind: "patch", stream: streams.primary, ...foreign, data: { folder: edge } } as const;
+    await write(storeForeign);
+    const foreignTarget = await detail(fixture.ownerToken, fixture.stream, fixture.id, fixture.instanceId);
+    const narrowParent = await detail(narrow.token, streams.primary, local.id, local.instanceId);
+    const narrowTarget = await detail(narrow.token, localTarget.stream, localTarget.id, local.instanceId);
+    input(
+      decodedRecordReply(foreignTarget, fixture.id) &&
+        object(foreignTarget.json).instance_id === fixture.instanceId &&
+        decodedRecordReply(narrowParent, local.id) &&
+        matchesResourceError(narrowTarget, "grant_stream_not_allowed"),
+      "Controls showing the foreign target can be read directly and only the narrower client grant lacks the local target."
+    );
+
+    const arms = await settleResourceRequests(
+      [allowed.token, fixture.ownerToken].map(async (token) => {
+        const read = (query: Record<string, string>) =>
+          seen.get(family, `/streams/${encodeURIComponent(streams.primary)}/records`, { token, query });
+        const direct = await settleResourceRequests([
+          detail(token, streams.primary, local.id, local.instanceId),
+          detail(token, streams.primary, foreign.id, foreign.instanceId),
+          detail(token, localTarget.stream, localTarget.id, local.instanceId),
+        ]);
+        input(
+          direct.every((reply, index) =>
+            decodedRecordReply(reply, [local.id, foreign.id, localTarget.id][index] ?? "")
+          ) && object(direct[2].json).instance_id === local.instanceId,
+          "Ordinary detail lower-level controls showing both parents and the local target are readable."
+        );
+        const before = await read({ changes_since: "beginning", limit: "100" });
+        const checkpoint = object(before.json).next_changes_since;
+        input(
+          decodedListReply(before) && object(before.json).has_more === false && typeof checkpoint === "string",
+          "A complete pre-deletion sync horizon for each authenticated reader."
+        );
+        const opening = await read({ changes_since: "beginning", limit: "1" });
+        const cursor = object(opening.json).next_cursor;
+        input(
+          decodedListReply(opening) &&
+            object(opening.json).has_more === true &&
+            typeof cursor === "string" &&
+            !dataOf(opening).some(({ id, instance_id }) => id === local.id && instance_id === local.instanceId),
+          "A first page captured before deletion with the referring record on a later page."
+        );
+        return { read, direct, before, checkpoint: checkpoint as string, cursor: cursor as string };
+      })
+    );
+    await write({ kind: "remove", stream: localTarget.stream, id: localTarget.id, instanceId: local.instanceId });
+    const after = await settleResourceRequests(
+      arms.map(async (arm) => ({
+        ...arm,
+        pages: await readRemaining(arm.read, arm.cursor),
+        resumed: await arm.read({ changes_since: arm.checkpoint, limit: "100" }),
+      }))
+    );
+
+    const check = (
+      reply: PdppResponse,
+      actual: Record<string, unknown>,
+      expected: Record<string, unknown>,
+      label: string
+    ) =>
+      seen.expectResponse(
+        reply,
+        isDeepStrictEqual(actual, expected),
+        `The ${label} reference had exactly its required form.`,
+        `The ${label} reference did not have its required form.`,
+        `the ${label} reference exchange`
+      );
+    check(narrowParent, reference(narrowParent), localRedacted, "target outside the client grant");
+    for (const { direct, before, pages, resumed } of after) {
+      check(direct[0], reference(direct[0]), localResolved, "direct same-source");
+      check(direct[1], reference(direct[1]), foreignRedacted, "direct foreign-source");
+      check(before, reference(before, local), localResolved, "pre-deletion horizon");
+      check(before, reference(before, foreign), foreignRedacted, "foreign-source sync");
+      const later = pages.pages.find((reply) =>
+        dataOf(reply).some(({ id, instance_id }) => id === local.id && instance_id === local.instanceId)
+      );
+      if (later) {
+        check(later, reference(later, local), localRedacted, "later page after the mid-session target deletion");
+      } else {
+        const last = pages.pages.at(-1);
+        if (last) {
+          seen.expectResponse(
+            last,
+            false,
+            "",
+            "The continuation omitted the still-visible referring record.",
+            "a complete continuation after target deletion"
+          );
+        }
+      }
+      if (!pages.complete) {
+        seen.unresolved("the complete remainder of the opened sync");
+      }
+      check(resumed, reference(resumed, local), localRedacted, "next horizon after the deletion");
+    }
+    seen.expect(
+      true,
+      "The direct reads independently established target visibility for the reference comparisons.",
+      "",
+      [foreignTarget, narrowTarget, ...arms.map(({ direct }) => direct[2])]
+    );
+    return seen.outcome();
+  }
+);

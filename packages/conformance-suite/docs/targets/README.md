@@ -1,0 +1,63 @@
+# Targets: what the suite owns and what an implementation owns
+
+The suite owns the cases, the stand-in peers, the target interface, the shape of an implementation conformance
+statement (ICS) and the report. An implementation owns its adapter, its launcher, its ICS and its results, and keeps
+them in its own repository. It runs a pinned revision of this suite against itself.
+
+This follows how other conformance programmes split the work:
+
+- MCP conformance publishes the suite as a package and a GitHub Action. Each SDK keeps a small adapter and runs it
+  in its own CI.
+- Kubernetes conformance runs the release's own tests against a vendor's cluster. The vendor keeps its product data.
+- Web Platform Tests share one test corpus. Each browser keeps its expectations in its own repository.
+- ISO/IEC 9646: the implementer writes and owns its ICS.
+
+## The interface
+
+A target is an ES module that the CLI loads by path:
+
+```sh
+pdpp-conformance --target /path/to/your/target.ts --assessment-json report.json --assessment-markdown report.md
+```
+
+The module imports the suite only through the package entry point, `@pdpp/conformance-suite` (`src/index.ts`). Its
+default export is a factory that returns a `TargetAdapter`. A client target also returns a `heldData` family whose
+`openClient` drives the product. Its declarations (`TargetDeclarations`) carry its ICS: the facts it states about
+itself, each with a source citation, the records it declares not applicable with the condition and the evidence,
+and, for a hosted client service, which part of each Core client duty is the service's and which is the app's
+(`hostedClientService`, `hostedClientDuties`, built with `appDuty` and `sharedDuty`). The suite judges the
+service's part through the cases the allocation names. It reports the app's part as another party's duty.
+
+Anything not exported from the entry point is internal. It can move or change without notice.
+
+## Running a pinned revision without a package registry
+
+The suite is not published to npm. An implementation pins a commit of this repository and uses it as follows:
+
+1. Fetch that commit, for example `git fetch --depth 1 <repo> <commit>`. Then run
+   `pnpm install --frozen-lockfile --filter @pdpp/conformance-suite...` in the checkout.
+2. In the implementation's own directory, link `node_modules/@pdpp/conformance-suite` to the checkout's
+   `packages/conformance-suite`. Git must ignore that link. Node follows the link to the real path, so the target
+   and the CLI share one copy of every suite module.
+3. Run the CLI from the checkout with `--target` set to the implementation's module. Record the suite commit with
+   the report.
+
+For a container, build the image from `git archive <commit>` of this repository plus the implementation's own
+Dockerfile.
+
+## Where each target lives
+
+PDPP has no reference implementation. The suite tests itself on its own stand-ins, and every product keeps its
+target in its own repository.
+
+| Target                                                                  | Lives in                     | Notes                                                                                                                                                              |
+| ----------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Self-test (`--target self-test`, formerly `reference`)                  | here                         | The suite's own loopback AS and RS and fault-free family stand-ins. CI pins its results in `targets/self-test.expected.json`. It makes no claim about any product. |
+| HTTP targets described by a JSON config (`http-target.example.json`)    | here                         | These are generic, with no product code.                                                                                                                           |
+| Hosted client service fixture (`test/fixtures/hosted-client-target.ts`) | here                         | It has made-up sources. The suite's own tests of the hosted-client path use it.                                                                                    |
+| Wire OAuth fixture (`test/fixtures/wire-oauth-target.ts`)               | here                         | A neutral adapter the suite's own tests use to judge what a loopback AS answers on the wire.                                                                       |
+| Any other product target                                                | the product's own repository | Its owner runs it against a pinned suite commit.                                                                                                                   |
+
+Data Connect's target is in `PDP-Connect/data-connect`
+(`conformance/`). The Vana Personal Server's, with Vana Account as its owner consent screen, is in
+`vana-com/personal-server-ts` (`conformance/`).

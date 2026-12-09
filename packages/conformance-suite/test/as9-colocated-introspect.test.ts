@@ -25,14 +25,13 @@
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
-
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { PdppResponse } from "../src/harness/http.ts";
 import { request } from "../src/harness/http.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { DEFAULT_FIXTURES, ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { DEFAULT_FIXTURES, SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 
 const AS9_CASE = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-9/introspection-carries-pdpp-extensions");
@@ -57,12 +56,13 @@ type Deviate =
   | "wrong-token-kind"
   | "wrong-grant-id"
   | "missing-subject"
-  | "missing-client";
+  | "missing-client"
+  | "missing-details";
 
 class StubIntrospectServer {
   private server?: Server;
   private port = 0;
-  private readonly tokens = new Map<string, { kind: "client"; grantId: string } | { kind: "owner" }>();
+  private readonly tokens = new Map<string, { kind: "client"; grantId: string; grant: unknown } | { kind: "owner" }>();
   private readonly deviate: Deviate | undefined;
 
   constructor(deviate?: Deviate) {
@@ -74,9 +74,9 @@ class StubIntrospectServer {
     return `http://127.0.0.1:${this.port}`;
   }
 
-  issueClientToken(grantId: string): string {
+  issueClientToken(grantId: string, grant?: unknown): string {
     const token = `client-${grantId}`;
-    this.tokens.set(token, { kind: "client", grantId });
+    this.tokens.set(token, { kind: "client", grantId, grant });
     return token;
   }
 
@@ -89,19 +89,15 @@ class StubIntrospectServer {
         this.handle(req.url ?? "/", req.headers.authorization, body, res);
       });
     });
+    const { port } = await listenLoopback(server);
     this.server = server;
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    this.port = (server.address() as AddressInfo).port;
+    this.port = port;
   }
 
   async stop(): Promise<void> {
-    await new Promise<void>((resolve) => {
-      if (!this.server) {
-        resolve();
-        return;
-      }
-      this.server.close(() => resolve());
-    });
+    if (this.server) {
+      await closeLoopback(this.server);
+    }
   }
 
   private handle(
@@ -147,6 +143,9 @@ class StubIntrospectServer {
       active: true,
       pdpp_token_kind: this.deviate === "wrong-token-kind" ? "owner" : "client",
       grant_id: this.deviate === "wrong-grant-id" ? `${resolved.grantId}-wrong` : resolved.grantId,
+      ...(this.deviate === "missing-details"
+        ? {}
+        : { authorization_details: [{ type: "https://pdpp.dev/data-access", grant: resolved.grant }] }),
       ...(this.deviate === "missing-client" ? {} : { client_id: "stub-client" }),
       ...(this.deviate === "missing-subject" ? {} : { subject_id: "stub-subject" }),
     });
@@ -154,17 +153,17 @@ class StubIntrospectServer {
 }
 
 /**
- * Wraps `ReferenceTargetAdapter` (co-located, no RFC 8414 metadata) with a
+ * Wraps `SelfTestAdapter` (co-located, no RFC 8414 metadata) with a
  * `coLocatedIntrospect` hook backed by a `StubIntrospectServer`, so the AS-9
  * case exercises the fallback path this change adds rather than any of the
- * reference target's own HTTP surface.
+ * self-test target's own HTTP surface.
  */
 class StubbedAdapter implements TargetAdapter {
-  private readonly inner: ReferenceTargetAdapter;
+  private readonly inner: SelfTestAdapter;
   readonly stub: StubIntrospectServer;
 
   constructor(deviate?: Deviate) {
-    this.inner = new ReferenceTargetAdapter(DEFAULT_FIXTURES);
+    this.inner = new SelfTestAdapter(DEFAULT_FIXTURES);
     this.stub = new StubIntrospectServer(deviate);
   }
 
@@ -201,9 +200,12 @@ class StubbedAdapter implements TargetAdapter {
       return null;
     }
     // Bind a stub-recognized token to the same grant id, independent of the
-    // reference target's own token: the case must observe the STUB's
-    // introspection answer, not the reference server's.
-    const stubToken = this.stub.issueClientToken(issued.grantId);
+    // self-test target's own token: the case must observe the STUB's
+    // introspection answer, not the self-test server's.
+    const stubToken = this.stub.issueClientToken(
+      issued.grantId,
+      (issued.tokenResponseBody as { authorization_details: { grant: unknown }[] }).authorization_details[0]?.grant
+    );
     return { ...issued, accessToken: stubToken };
   };
   revokeGrant: TargetAdapter["revokeGrant"] = (grantId) => this.inner.revokeGrant(grantId);
@@ -236,16 +238,16 @@ describe("AS-9 co-located introspection fallback (coLocatedIntrospect)", () => {
   });
 
   it("still reports skip (missing evidence) when the adapter supplies no coLocatedIntrospect hook", async () => {
-    // The reference adapter now IMPLEMENTS coLocatedIntrospect, so the hook is
+    // The self-test adapter now IMPLEMENTS coLocatedIntrospect, so the hook is
     // removed here to model a target that has none. Deleting it keeps this
     // guard about the fallback's behaviour, which is what it protects: "no
     // hook" must remain skip (missing evidence), never pass or unsupported.
-    const adapter = new ReferenceTargetAdapter(DEFAULT_FIXTURES);
+    const adapter = new SelfTestAdapter(DEFAULT_FIXTURES);
     (adapter as { coLocatedIntrospect?: unknown }).coLocatedIntrospect = undefined;
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(AS9_CASE, makeContext(adapter, streams));
-      assert.equal(result.outcome, "skip");
+      assert.equal(result.outcome, "not-verified");
     } finally {
       await adapter.teardown();
     }
@@ -329,3 +331,15 @@ for (const defect of ["missing-subject", "missing-client"] as const) {
     }
   });
 }
+
+it("AS-9 rejects an active reply with identifiers but no grant context", async () => {
+  const adapter = new StubbedAdapter("missing-details");
+  const { streams } = await adapter.setup();
+  try {
+    const result = await runCase(AS9_CASE, makeContext(adapter, streams));
+    assert.equal(result.outcome, "fail");
+    assert.ok(result.detail?.includes("authorization_details"));
+  } finally {
+    await adapter.teardown();
+  }
+});

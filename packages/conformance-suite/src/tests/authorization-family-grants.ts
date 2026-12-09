@@ -1,0 +1,2481 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isDeepStrictEqual } from "node:util";
+import type { Detail } from "../harness/client-selection.ts";
+import { DATA_ACCESS } from "../harness/client-selection.ts";
+import type {
+  AuthorizationFamily,
+  AuthorizationFault,
+  AuthorizationOwnerChoice,
+} from "../harness/families/authorization.ts";
+import { unavailableMember } from "../harness/family.ts";
+import { grantSchemaViolations } from "../harness/grant-schema.ts";
+import { isNonDecision } from "../harness/http.ts";
+import { captureBodyShape } from "../harness/http-evidence-shape.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
+import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
+import type { AssertionOutcome } from "../report/result.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
+import {
+  affirmsDisclosure,
+  callback,
+  decideRefusals,
+  defineAuthorizationCase,
+  exchangeEvidence,
+  input,
+  oauth,
+  observed,
+  plain,
+  publicRefusal,
+  record,
+  refusalOutcome,
+  reviewFrom,
+  selection,
+  text,
+  withExchangeEvidence,
+} from "./authorization-family-support.ts";
+import { carriesGrantResult } from "./consent-identity-evidence.ts";
+import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
+import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
+
+const optional = { name: FIXTURE.optional, fields: ["*"] };
+const required = { ...plain, necessity: "required" };
+const continuous = { access_mode: "continuous" };
+
+/** Rendered consent text with its HTML entities decoded, so a declared meaning the surface escapes still matches. */
+const decodeEntities = (html: string) =>
+  html
+    .replaceAll("&#39;", "'")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+
+/** Members that carry a grant or its credentials; none may reach a redemption without the client's proof. */
+const PRIVATE_CALLBACK_FIELDS = [
+  "authorization_details",
+  "access_token",
+  "refresh_token",
+  "grant",
+  "grant_id",
+  "subject_id",
+  "instance_ids",
+  "pdpp_instance_bindings",
+  "owner_diagnostic",
+];
+const KNOWN_OAUTH_CALLBACK_PARAMETERS = new Set(["code", "state", "iss", "session_state"]);
+/** The authorization error codes that report a decision. server_error and temporarily_unavailable (RFC 6749
+ * Section 4.1.2.1) report that none was made, so a retry could still issue. */
+const REFUSAL_ERRORS: ReadonlySet<string> = new Set([
+  "access_denied",
+  "invalid_request",
+  "invalid_scope",
+  "invalid_authorization_details",
+]);
+const expiration = "2026-12-02T00:00:00Z";
+/** Section 7 rows a grant must carry; every other row is optional and may be omitted (7-1419-3). */
+const REQUIRED_GRANT_ROWS = [
+  "version",
+  "grant_id",
+  "issued_at",
+  "subject",
+  "client",
+  "source",
+  "source_declaration",
+  "purpose_code",
+  "access_mode",
+  "streams",
+] as const;
+/** Section 7 rows a StreamGrant must carry. */
+const REQUIRED_STREAM_ROWS = ["name", "fields", "required_fields", "instance_ids"] as const;
+const ENVELOPE_DISCLOSURE =
+  /(?:envelope identifiers are included in every disclosed record|every disclosed record includes (?:its |the )?envelope identifiers)/iu;
+const OUTSIDE_CONTENT = /(?:outside the selected (?:window|period)|outside (?:these|the selected) bounds)/iu;
+const RECORDS_LEAVING = /(?:see records leave|observe records (?:leave|fall outside)|see when records leave)/iu;
+
+/**
+ * AS-28a over one review's time explanation. Core requires the meaning of each bound, not particular words, so the
+ * suite decides only the English phrasings it samples: a sampled phrasing that states each bound's meaning passes, a
+ * sampled phrasing that states the opposite meaning fails, and any other wording needs a reader.
+ */
+function reviewedBounds(wording: string, source: string): AssertionOutcome {
+  const { since, until } = DATE_RANGE;
+  if (!wording.includes(SEEDS.period.meaning)) {
+    return observed(source, false, "", "The review's time explanation omits the declared meaning of the time field.");
+  }
+  const opposite = [`${since} (exclusive)`, `${until} (inclusive)`, `on or before ${until}`, `at or before ${until}`];
+  if (opposite.some((phrase) => wording.includes(phrase))) {
+    return observed(
+      source,
+      false,
+      "",
+      "The review's time explanation gives a bound the opposite inclusive or exclusive meaning."
+    );
+  }
+  const inclusive = wording.includes(`${since} (inclusive)`) || wording.includes(`at or after ${since}`);
+  const exclusive = wording.includes(`${until} (exclusive)`) || wording.includes(`and before ${until}`);
+  if (inclusive && exclusive) {
+    return observed(
+      source,
+      true,
+      "The review states the declared meaning, the inclusive lower bound and the exclusive upper bound, in a sampled English phrasing.",
+      ""
+    );
+  }
+  return {
+    outcome: "not-verified",
+    missingInput: `A reading of the review's time explanation: it states neither bound's meaning in a phrasing the suite samples ('${since} (inclusive)' or 'at or after ${since}'; '${until} (exclusive)' or 'and before ${until}'), so whether it renders the exact bounds with their inclusive and exclusive meaning is not decided`,
+    cause: "suite",
+  };
+}
+
+/**
+ * AS-29e over the client-facing token body. Core 1997: the RS-side subject_id MAY differ from the pairwise
+ * subject.id. Only a distinct value is an internal identifier, so only a distinct value in the body reveals one.
+ */
+function internalIdentifierHidden(
+  body: Readonly<Record<string, unknown>>,
+  subjectId: unknown,
+  internalId: string | undefined
+): AssertionOutcome {
+  const source = "The token body and the RS observation";
+  if ("pdpp_instance_bindings" in body) {
+    return observed(source, false, "", "The client-facing token body carries pdpp_instance_bindings.");
+  }
+  if (internalId === undefined) {
+    return {
+      outcome: "not-verified",
+      missingInput:
+        "The subject_id the RS receives through introspection, to compare with the client-facing token body",
+      cause: "target",
+    };
+  }
+  if (internalId === subjectId) {
+    return observed(
+      source,
+      true,
+      "The client-facing token body carries no pdpp_instance_bindings; the RS-side subject_id equals the pairwise subject.id, so there is no separate internal identifier to withhold.",
+      ""
+    );
+  }
+  return observed(
+    source,
+    !JSON.stringify(body).includes(internalId),
+    "The client-facing token body carries neither the internal subject identifier nor pdpp_instance_bindings.",
+    "The client-facing token body carries the internal subject identifier the RS receives, which differs from the pairwise subject.id."
+  );
+}
+
+/** AS-51b: the frozen floor on every surface; a surface the run could not read is named, never a mismatch. */
+function floorOnEverySurface(grantsFrozen: boolean, wrongEvidence: boolean, absentEvidence: readonly string[]) {
+  const source = "Reviewed, retained, client-visible and RS-visible required fields";
+  if (!grantsFrozen || wrongEvidence) {
+    return observed(
+      source,
+      false,
+      "",
+      "A review, consent or enforcement result omitted or modified the frozen schema-required floor."
+    );
+  }
+  if (absentEvidence.length > 0) {
+    return {
+      outcome: "not-verified" as const,
+      missingInput: `The required fields on the ${absentEvidence.join(" and ")} of the approved request`,
+      cause: "target" as const,
+    };
+  }
+  return observed(
+    source,
+    true,
+    "Every surface carries the same schema-required floor, independent of the requested minimum.",
+    ""
+  );
+}
+
+/** A case that states each cited record's own outcome, so a failure is filed under the record it breaks. */
+function callbackError(query: URLSearchParams | undefined): string {
+  return query?.get("error") ?? "";
+}
+
+function callbackBoundVerdict(
+  verdict: AssertionOutcome,
+  front: URLSearchParams | undefined,
+  registeredRedirect: string
+): AssertionOutcome {
+  if (verdict.outcome !== "pass" || !front) {
+    return verdict;
+  }
+  const registered = new URL(registeredRedirect).searchParams;
+  return [...front.keys()].some((name) => !(KNOWN_OAUTH_CALLBACK_PARAMETERS.has(name) || registered.has(name)))
+    ? { outcome: "not-verified", missingInput: "Binding evidence for extra authorization callback parameters" }
+    : verdict;
+}
+
+/** One fact a per-record case reads: it holds, fails, or cannot be read for want of an input. */
+type Part = { readonly ok: boolean } | { readonly missing: string };
+const held = (ok: boolean): Part => ({ ok });
+const lacks = (missing: string): Part => ({ missing });
+
+/**
+ * The record's verdict from the facts that decide it: a fact that fails fails it; otherwise a fact the run lacks leaves
+ * it Not verified naming that input (the target's, since the adapter member that supplies it exists); else it passes.
+ */
+function decide(source: string, success: string, failure: string, ...parts: readonly Part[]): AssertionOutcome {
+  if (parts.some((part) => "ok" in part && !part.ok)) {
+    return observed(source, false, "", failure);
+  }
+  const gap = parts.find((part): part is { readonly missing: string } => "missing" in part);
+  return gap
+    ? { outcome: "not-verified", missingInput: gap.missing, cause: "target" }
+    : observed(source, true, success, failure);
+}
+
+/**
+ * An approval the AS must refuse with access_denied: a code issued, or any other OAuth error where `anyErrorFails`
+ * is set, fails; a status that decides nothing leaves the input missing; otherwise it holds only for access_denied.
+ */
+function refusalPart(
+  attempted: {
+    readonly code?: string | null | undefined;
+    readonly query?: URLSearchParams | undefined;
+    readonly response: Response;
+  },
+  missing: string,
+  anyErrorFails = false
+): Part {
+  const denied = attempted.query?.get("error") === "access_denied";
+  if (attempted.code || (anyErrorFails && attempted.query?.has("error") && !denied)) {
+    return held(false);
+  }
+  return isNonDecision(attempted.response.status) && !denied
+    ? lacks(`${missing} (HTTP ${attempted.response.status})`)
+    : held(denied);
+}
+
+function perRecordCase(
+  ids: readonly [AuthorizationFault, ...string[]],
+  slug: string,
+  run: Parameters<typeof defineAuthorizationCase>[2]
+) {
+  return { ...defineAuthorizationCase(ids, slug, run), verdict: "per-record" as const };
+}
+
+/** Whether `value` is an object whose members are exactly `keys`, no more and no fewer. */
+function exactKeys(value: unknown, keys: readonly string[]): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === keys.length &&
+    keys.every((key) => Object.hasOwn(value, key))
+  );
+}
+
+const NAMED_PATH = /[.[\]]/u;
+/** Section 7 StreamGrant checks, each applied to every stream of an issued grant. */
+const hasConcreteName = (row: Detail) => {
+  const name = text(row.name);
+  return name !== undefined && !name.includes("*");
+};
+const hasUniqueHandles = (row: Detail) => {
+  const handles = row.instance_ids;
+  return (
+    Array.isArray(handles) &&
+    handles.length > 0 &&
+    handles.every((handle) => text(handle) !== undefined) &&
+    new Set(handles).size === handles.length
+  );
+};
+const hasTopLevelFields = (row: Detail) =>
+  fieldsList(row).every((field) => typeof field === "string" && !NAMED_PATH.test(field));
+const hasNoWildcardField = (row: Detail) => !fieldsList(row).includes("*");
+/** Every stream of the grant passes, and there is at least one stream to pass. */
+const everyStream = (streams: readonly Detail[], check: (row: Detail) => boolean) =>
+  streams.length > 0 && streams.every(check);
+function fieldsList(row: Detail): unknown[] {
+  return Array.isArray(row.fields) ? row.fields : [];
+}
+
+function stream(grant: Detail): Detail {
+  return record(Array.isArray(grant.streams) ? grant.streams[0] : undefined);
+}
+
+/** The request names one field; the declaration's required floor is added by resolution. The request
+ * narrows no record or time range, so a resolved stream carries neither. Instance IDs and the source
+ * kind are opaque here (AS-22 reads the kind against the declaration independently). */
+function resolvesRequestedSelection(grant: Detail): boolean {
+  const row = stream(grant);
+  const fields = Array.isArray(row.fields) ? row.fields : [];
+  const expected = new Set([FIXTURE.floor, FIXTURE.minimum]);
+  return (
+    isDeepStrictEqual(new Set(fields), expected) &&
+    fields.length === expected.size &&
+    isDeepStrictEqual(row.required_fields, [FIXTURE.floor]) &&
+    row.resources === undefined &&
+    row.time_constraint === undefined &&
+    record(grant.source_declaration).version === FIXTURE.revision
+  );
+}
+
+/** The later grant is the same client's and subject's, and its fields are a strict subset of the earlier grant's. */
+function isNarrower(earlier: Detail, later: Detail): boolean {
+  const before = stream(earlier).fields;
+  const after = stream(later).fields;
+  return (
+    Array.isArray(before) &&
+    Array.isArray(after) &&
+    after.length < before.length &&
+    after.every((field) => before.includes(field)) &&
+    record(later.client).client_id === record(earlier.client).client_id &&
+    isDeepStrictEqual(later.subject, earlier.subject)
+  );
+}
+
+/** The fields the fixture declares for each stream a wildcard expands to (selection-fixture.ts). */
+const DECLARED_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  [FIXTURE.stream]: [FIXTURE.floor, FIXTURE.minimum, FIXTURE.removable, FIXTURE.outside, FIXTURE.timeField],
+  [FIXTURE.dateTime]: [FIXTURE.floor, FIXTURE.instantField],
+  [SEEDS.dates.stream]: [FIXTURE.floor, SEEDS.dates.cursor, SEEDS.dates.consent],
+  [SEEDS.instants.stream]: [FIXTURE.floor, SEEDS.instants.cursor, SEEDS.instants.consent],
+  [SEEDS.compound.stream]: SEEDS.compound.key,
+  [SEEDS.period.stream]: [FIXTURE.floor, SEEDS.period.field],
+};
+
+function sameFields(actual: unknown, expected: readonly string[]): boolean {
+  return (
+    Array.isArray(actual) && actual.length === expected.length && isDeepStrictEqual(new Set(actual), new Set(expected))
+  );
+}
+
+function canonicalStreamRows(rows: readonly (object & { readonly name?: unknown })[] | undefined) {
+  return rows
+    ?.map((row) => ({
+      ...row,
+      ...Object.fromEntries(
+        ["fields", "required_fields", "instance_ids", "resources"].flatMap((key) => {
+          const values = record(row)[key];
+          return Array.isArray(values)
+            ? [[key, [...values].sort((left, right) => String(left).localeCompare(String(right)))]]
+            : [];
+        })
+      ),
+    }))
+    .sort((left, right) => String(left.name).localeCompare(String(right.name)));
+}
+
+/** A wildcard expands to the stream's declared fields and nothing else. The fixture documents only that the
+ * optional stream requires the floor field, so it is held to the floor plus fields the fixture names. */
+function declaresExactly(name: string, fields: readonly unknown[]): boolean {
+  const declared = DECLARED_FIELDS[name];
+  if (declared) {
+    return sameFields(fields, declared);
+  }
+  const named: readonly unknown[] = [
+    FIXTURE.floor,
+    FIXTURE.minimum,
+    FIXTURE.removable,
+    FIXTURE.outside,
+    FIXTURE.timeField,
+  ];
+  return name === FIXTURE.optional && fields.includes(FIXTURE.floor) && fields.every((field) => named.includes(field));
+}
+
+function grantFrom(body: Detail): Detail {
+  const details = body.authorization_details;
+  const result = Array.isArray(details) && details.length === 1 ? record(details[0]) : {};
+  return result.type === DATA_ACCESS ? record(result.grant) : {};
+}
+
+/** The expiry a representative approval needs: the stand-in accepts one within a day of its clock. */
+const REPRESENTATIVE_EXPIRY = "2026-12-01T23:00:00.000Z";
+
+/** Grantor identifiers in the order the grant lists them. */
+const SUBJECT_SHARED = "The subject.id issued to the first client is the subject.id issued to a second client.";
+const HANDLE_SHARED = "An instance handle issued to the first client is the handle issued to a second client.";
+
+/** The instance handles one stream of a grant names. */
+const handlesOf = (grant: Detail): string[] => {
+  const handles = stream(grant).instance_ids;
+  return Array.isArray(handles) ? handles.filter((handle): handle is string => typeof handle === "string") : [];
+};
+
+const grantorIds = (grant: Detail): string[] =>
+  Array.isArray(grant.grantors) ? grant.grantors.map((entry) => text(record(entry).id) ?? "") : [];
+
+/**
+ * A grant that every authorized representative approved, for `identity`. Each session approves the same final review
+ * revision before the client redeems the code, as the representative admission case does.
+ */
+async function representativeGrant(family: AuthorizationFamily, identity: AuthorizationFamily["client"]) {
+  const sessions = input(
+    family.representativeSessions,
+    unavailableMember(family, "representativeSessions", "Authorized representative sessions")
+  );
+  const staged = await stage(
+    family,
+    selection(),
+    { representativeSessions: sessions.authorized, expiresAt: REPRESENTATIVE_EXPIRY },
+    identity
+  );
+  const representative = input(staged.review.representative, "Representative review and approval events");
+  await Promise.all(sessions.authorized.map((session) => representative.approve(session, staged.review.revision)));
+  const { code } = await staged.finish();
+  const response = code ? await staged.client.redeem(code) : undefined;
+  const body = record(await response?.json());
+  const issued = response?.status === 200 && !!text(body.access_token);
+  return { issued, grant: issued ? grantFrom(body) : {} };
+}
+
+type RepresentativeGrant = Awaited<ReturnType<typeof representativeGrant>>;
+
+/** Core 1429: the second client's subject.id, instance handles and grantor ids differ from the first client's. */
+function distinctAcrossClients(
+  first: Detail,
+  separate: Detail,
+  [representative, , otherRepresentative]: readonly RepresentativeGrant[]
+): AssertionOutcome {
+  const firstHandles = handlesOf(first);
+  const separateHandles = handlesOf(separate);
+  const subjects = [record(first.subject).id, record(separate.subject).id];
+  if (!subjects.every((id) => text(id)) || firstHandles.length === 0 || separateHandles.length === 0) {
+    return {
+      outcome: "not-verified",
+      missingInput: "A subject.id and instance handles in both clients' grants, to compare across clients",
+    };
+  }
+  const grantors =
+    representative?.issued && otherRepresentative?.issued
+      ? grantorIds(representative.grant).filter((id) => grantorIds(otherRepresentative.grant).includes(id))
+      : [];
+  return observed(
+    "Grants issued to two clients",
+    subjects[0] !== subjects[1] &&
+      !firstHandles.some((handle) => separateHandles.includes(handle)) &&
+      grantors.length === 0,
+    "The subject.id and the instance handles issued to the second client differ from the first client's.",
+    "Two clients were given the same identifier for one subject, grantor or instance."
+  );
+}
+
+/**
+ * The representative records of the pairwise exchange, from the subject-approved grant and the representative grants
+ * `[first client, first client again, second client]`. A record is observed only when the grants it reads were issued.
+ */
+function representativeOutcomes(ordinary: Detail, [first, again, other]: readonly RepresentativeGrant[]) {
+  const outcomes: Record<string, AssertionOutcome> = {};
+  if (first?.issued && again?.issued && other?.issued) {
+    const firstIds = grantorIds(first.grant);
+    outcomes["7-1390-10"] = observed(
+      "Two client-facing representative grants",
+      firstIds.length > 0 &&
+        isDeepStrictEqual(firstIds, grantorIds(again.grant)) &&
+        firstIds.every((id) => !grantorIds(other.grant).includes(id)),
+      "Each grantors[].id is the same in one client's two representative grants and differs for a second client.",
+      "A grantors[].id changed for one client or matched a second client's."
+    );
+  }
+  if (first?.issued) {
+    outcomes["7-1390-4"] = observed(
+      "Ordinary and representative grants",
+      ordinary.grantors === undefined && grantorIds(first.grant).length > 0,
+      "The subject-approved grant carries no grantors, and the representative-approved grant lists them.",
+      "A grant lists grantors where the subject approved, or omits them where representatives approved."
+    );
+  }
+  return outcomes;
+}
+
+export async function stage(
+  family: AuthorizationFamily,
+  detail: Detail,
+  choice?: AuthorizationOwnerChoice,
+  identity = family.client,
+  parameters: Readonly<Record<string, string>> = {}
+) {
+  const client = await oauth(family, identity);
+  const response = await client.direct([detail], parameters);
+  const review = await reviewFrom(family, response, choice);
+  const finish = async (revision = review.revision) => {
+    const result = await review.finish("approve", revision);
+    const query = callback(result, identity);
+    const code = query?.get("code");
+    return { query, code, response: result };
+  };
+  return { client, review, finish };
+}
+
+/**
+ * Approve a request and redeem its code. `grant` is what the token response issued: a response that is
+ * not a 200 with an access token (an error that happens to carry grant-shaped JSON, RFC 6749 Section 5.2)
+ * issued nothing, so its grant is empty and `issued` is false.
+ */
+export async function attempt(
+  family: AuthorizationFamily,
+  detail: Detail,
+  choice?: AuthorizationOwnerChoice,
+  identity = family.client,
+  parameters: Readonly<Record<string, string>> = {}
+) {
+  const prior = await stage(family, detail, choice, identity, parameters);
+  const { query, code } = await prior.finish();
+  const response = code ? await prior.client.redeem(code) : undefined;
+  const body = record(await response?.json());
+  const issued = response?.status === 200 && !!text(body.access_token);
+  return { ...prior, query, response, body, issued, grant: issued ? grantFrom(body) : {} };
+}
+
+/** `attempt`, where a redeemed code that handed out no usable credentials leaves the case Not verified. */
+async function exchangeGrant(
+  family: AuthorizationFamily,
+  detail: Detail,
+  choice?: AuthorizationOwnerChoice,
+  identity = family.client,
+  parameters: Readonly<Record<string, string>> = {}
+) {
+  const result = await attempt(family, detail, choice, identity, parameters);
+  if (result.response && !result.issued) {
+    if (isNonDecision(result.response.status)) {
+      throw new MissingFamilyInput(
+        `A protocol decision for the issued grant exchange (HTTP ${result.response.status})`,
+        { owner: "target" }
+      );
+    }
+    if (result.response.status === 400 && result.body.error === "invalid_grant") {
+      return result;
+    }
+    throw new MissingFamilyInput("Successful token exchange for the issued grant", { owner: "target" });
+  }
+  return result;
+}
+
+/** A token without a Core grant decides the delivery check, but gives no grant to inspect for another duty. */
+function requireGrantForDetails({
+  issued,
+  grant,
+}: Pick<Awaited<ReturnType<typeof attempt>>, "issued" | "grant">): void {
+  input(
+    !issued || Object.keys(grant).length > 0,
+    "The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details."
+  );
+}
+
+export async function issue(...args: Parameters<typeof exchangeGrant>) {
+  const result = await exchangeGrant(...args);
+  requireGrantForDetails(result);
+  return result;
+}
+
+/** The minimum fixture: a request whose required stream carries a minimum, and the approval at that minimum. */
+async function minimaFixture(family: AuthorizationFamily) {
+  const constraint = {
+    ...required,
+    fields: [FIXTURE.minimum, FIXTURE.removable],
+    time_range: DATE_RANGE,
+    minimum: { fields: [FIXTURE.minimum], time_range: MINIMUM_RANGE },
+  };
+  const detail = selection({ streams: [constraint, optional] });
+  const chosen = { fields: [FIXTURE.floor, FIXTURE.minimum], timeRange: MINIMUM_RANGE };
+  const approved = await issue(family, detail, {
+    streams: { [FIXTURE.stream]: chosen, [FIXTURE.optional]: null },
+  });
+  return { detail, chosen, approved };
+}
+
+// One exchange issues the reviewed grant, then refuses stale approval: the review, its artifact, and the decision are judged together.
+const EXACT_REVIEW_RECORDS = [
+  "AS-15a",
+  "AS-15b",
+  "AS-15c",
+  "6.16-11",
+  "6.16-21",
+  "7.2-6",
+  "7.2-8",
+  "7.2-15",
+  "7.2-17",
+] as const;
+
+const AI_TRAINING = "https://pdpp.dev/processing/ai_training";
+/** A purpose code outside Appendix A: its grant must carry purpose_description (Section 6, purpose_code). */
+const OUTSIDE_APPENDIX_A = "https://example.invalid/purpose/conformance-outside-appendix-a";
+const ISSUED_GRANT = "Issued grant from the authenticated token exchange";
+/** Grant members that state what a stream authorizes; an extension that carries one could widen the Core rows. */
+const AUTHORITY_KEYS: readonly string[] = [
+  "streams",
+  "fields",
+  "required_fields",
+  "resources",
+  "instance_ids",
+  "time_constraint",
+  "processing_permissions",
+  "access_mode",
+];
+
+const isAbsoluteUri = (value: unknown) => typeof value === "string" && URL.canParse(value);
+
+/** Whether an extension value, at any depth, names an authority member of the Core grant. */
+function carriesAuthorityKey(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.some(carriesAuthorityKey);
+  }
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  return Object.entries(value).some(([key, member]) => AUTHORITY_KEYS.includes(key) || carriesAuthorityKey(member));
+}
+
+/**
+ * A conditional Section 7 record whose Core condition the issued grant does not meet: not applicable, with the
+ * exchange as evidence. Only a condition the exchange shows absent qualifies; an undecided exchange is not verified.
+ */
+function notApplicableOn(
+  id: string,
+  observation: string,
+  evidence: Awaited<ReturnType<typeof exchangeEvidence>>
+): AssertionOutcome {
+  const { trigger } = requirementRecord(id);
+  if (trigger.kind !== "core-condition") {
+    throw new Error(`${id} carries no Core condition to be not applicable under.`);
+  }
+  if (evidence.length === 0 || !evidence.every(({ decisive }) => decisive)) {
+    return {
+      outcome: "not-verified",
+      missingInput: "Decoded authorization exchange bound to this record",
+      cause: "suite",
+    };
+  }
+  return {
+    outcome: "not-applicable",
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence: [
+      { source: ISSUED_GRANT, observation },
+      ...evidence.map(({ source, observation: seen }) => ({ source, observation: seen })),
+    ],
+  };
+}
+
+/** The processing permissions an issued grant lists: absent (none approved), or a non-empty list of unique absolute URIs. */
+function isApprovedPermissionSet(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && value.length > 0 && value.every(isAbsoluteUri) && new Set(value).size === value.length)
+  );
+}
+
+/**
+ * 7-1383-5: the one exchange whose purpose code is outside Appendix A. Such a code is reviewed with a description, and
+ * the grant it issues must carry that description. No other exchange sends a code outside Appendix A.
+ */
+async function outsidePurposeRecord(family: AuthorizationFamily): Promise<AssertionOutcome> {
+  const outside = await issue(
+    family,
+    selection({ purpose_code: OUTSIDE_APPENDIX_A, purpose_description: PURPOSE_DESCRIPTION })
+  );
+  if (!outside.issued) {
+    return {
+      outcome: "not-verified",
+      missingInput: "An issued grant for a purpose code outside Appendix A",
+      cause: "target",
+    };
+  }
+  return withExchangeEvidence(
+    observed(
+      "Issued grant for a purpose code outside Appendix A",
+      outside.grant.purpose_code === OUTSIDE_APPENDIX_A && outside.grant.purpose_description === PURPOSE_DESCRIPTION,
+      "The issued grant carries the purpose_description for its purpose code outside Appendix A.",
+      "The issued grant for a purpose code outside Appendix A omits its purpose_description or changes its code."
+    ),
+    await exchangeEvidence(outside.response)
+  );
+}
+
+/**
+ * 7-1389-5 and 7-1391-6: conditional rows the issued grant decides. Each is judged when the grant shows its Core
+ * condition present, and is not applicable when the grant shows it absent.
+ */
+function conditionalGrantRows(
+  grant: Detail,
+  shapeRow: (matches: boolean, success: string, failure: string) => AssertionOutcome,
+  evidence: Awaited<ReturnType<typeof exchangeEvidence>>
+): Record<string, AssertionOutcome> {
+  const aiTraining = Array.isArray(grant.processing_permissions) && grant.processing_permissions.includes(AI_TRAINING);
+  return {
+    "7-1389-5": aiTraining
+      ? shapeRow(
+          grant.expires_at !== undefined,
+          "The grant carrying the AI training permission states its expires_at.",
+          "The grant carries the AI training permission without an expires_at."
+        )
+      : notApplicableOn("7-1389-5", "The issued grant does not carry the AI training permission.", evidence),
+    "7-1391-6":
+      grant.extensions === undefined
+        ? notApplicableOn("7-1391-6", "The issued grant carries no extensions member.", evidence)
+        : shapeRow(
+            !carriesAuthorityKey(grant.extensions) && resolvesRequestedSelection(grant),
+            "The extensions name no stream, field, resource, time bound, access mode or processing permission, so they widen nothing the Core rows authorize.",
+            "An extension names an authority member of the grant, which could widen what the Core rows authorize."
+          ),
+  };
+}
+
+/** Section 7 rows the same issued grant decides, each judged with the exchange as evidence by `shapeRow`. */
+function sectionSevenRows(
+  grant: Detail,
+  detail: Detail,
+  shown: Detail,
+  streams: readonly Detail[],
+  shapeRow: (matches: boolean, success: string, failure: string) => AssertionOutcome
+): Record<string, AssertionOutcome> {
+  return {
+    "7-1378-4": shapeRow(
+      exactKeys(grant.subject, ["id"]) && text(record(grant.subject).id) !== undefined,
+      "The issued subject is exactly { id }.",
+      "The issued subject has a member other than id, or no id."
+    ),
+    "7-1379-4": shapeRow(
+      exactKeys(grant.client, ["client_id"]) || exactKeys(grant.client, ["client_id", "client_display"]),
+      "The issued client is { client_id } or { client_id, client_display }.",
+      "The issued client has a member beyond client_id and client_display."
+    ),
+    "7-1379-5": shapeRow(
+      isDeepStrictEqual(record(grant.client).client_display, shown),
+      "The retained client_display is the requester metadata shown in consent.",
+      "The retained client_display differs from the requester metadata shown in consent."
+    ),
+    "7-1379-7": shapeRow(
+      record(record(grant.client).client_display).policy_uri === shown.policy_uri,
+      "The displayed policy_uri is retained as the exact URI shown.",
+      "The retained policy_uri is not the exact URI shown in consent."
+    ),
+    "7-1380-4": shapeRow(
+      exactKeys(grant.source, ["kind", "id"]) &&
+        text(record(grant.source).kind) !== undefined &&
+        isDeepStrictEqual(record(grant.source).id, record(detail.source).id),
+      "The issued source is exactly { kind, id } and names the requested source.",
+      "The issued source has a member beyond kind and id, or names another source."
+    ),
+    "7-1385-5": shapeRow(
+      grant.processing_permissions === undefined,
+      "No processing permission was approved, and the grant omits processing_permissions.",
+      "The grant carries processing_permissions although no permission was approved."
+    ),
+    "7-1386-5": shapeRow(
+      everyStream(streams, hasNoWildcardField),
+      "Every issued stream lists concrete fields, with no wildcard.",
+      "An issued stream carries a wildcard field."
+    ),
+    "7-1390-4": shapeRow(
+      grant.grantors === undefined,
+      "The grant omits grantors, as the subject approved it.",
+      "The grant names grantors although the subject approved it."
+    ),
+    "7-1391-7": shapeRow(
+      !JSON.stringify(grant.extensions ?? {}).includes("https://pdpp.dev/processing/"),
+      "No extension carries a processing permission.",
+      "An extension carries a processing permission."
+    ),
+    "7-1397-5": shapeRow(
+      everyStream(streams, hasConcreteName),
+      "Every issued stream has a concrete name.",
+      "An issued stream name is a wildcard or empty."
+    ),
+    "7-1398-4": shapeRow(
+      everyStream(streams, hasUniqueHandles),
+      "Every issued stream lists unique, non-empty instance handles.",
+      "An issued stream repeats an instance handle or lists an empty one."
+    ),
+    "7-1399-6": shapeRow(
+      everyStream(streams, hasTopLevelFields),
+      "Every issued field is a top-level field name.",
+      "An issued field names a nested path."
+    ),
+  };
+}
+
+export function earlierChoiceLabelBound(
+  label: unknown,
+  earlierRetained: readonly unknown[],
+  shown: unknown,
+  artifact: unknown,
+  retainedFinal: unknown
+): boolean {
+  if (label === undefined || label === null) {
+    return false;
+  }
+  return (
+    earlierRetained.some((saved) => isDeepStrictEqual(saved, label)) ||
+    [shown, artifact, retainedFinal].every((entry) => isDeepStrictEqual(entry, label))
+  );
+}
+
+type NarrowingOption = "keep" | "delete";
+
+async function assessNarrowingDisclosure(
+  family: AuthorizationFamily,
+  grantId: string,
+  view: Readonly<Record<NarrowingOption, string>>,
+  options: readonly NarrowingOption[]
+): Promise<AssertionOutcome> {
+  const reviews = await Promise.all(
+    options.map(async (option) => {
+      const rendered = view[option];
+      const complete =
+        rendered.trim().length > 0 ? await family.reviewNarrowingDisclosure?.(grantId, option, rendered) : false;
+      return { option, complete };
+    })
+  );
+  const failed = reviews.find(({ complete }) => complete === false);
+  const source = "Independent review of owner disclosure before confirmation";
+  if (failed) {
+    return observed(source, false, "", `The owner review omitted or contradicted the ${failed.option} consequence.`);
+  }
+  const unreviewed = reviews.find(({ complete }) => complete !== true);
+  if (unreviewed) {
+    return {
+      outcome: "not-verified",
+      missingInput: `Independent review of the full owner-visible ${unreviewed.option} disclosure before confirmation`,
+    };
+  }
+  return observed(source, true, "The owner review stated the required consequences.", "");
+}
+
+export const AUTHORIZATION_GRANT_CASES = [
+  // Core 7.2-16: client_claims and the declaration display text the review bound stay outside the resolved grant. The
+  // exact strings come from the final review and its artifact, and the issued grant and the resource server's own
+  // observation of it are searched for them at any depth.
+  defineAuthorizationCase(["7.2-16"], "claims-and-bound-display-text-stay-outside-the-grant", async (family) => {
+    const introspect = input(family.introspect, "Authenticated RS grant observation");
+    const claim = "A distinctive client-authored commitment.";
+    const issued = await issue(family, selection({ client_claims: { commitments: [claim] } }));
+    const token = input(text(issued.body.access_token), "Access token for the issued grant");
+    const label = issued.review.artifact?.declarationLabel?.text;
+    const boundText = input(label, "A declaration display value bound in the approval artifact of this review");
+    const surfaces = [JSON.stringify(issued.grant), JSON.stringify(record(await introspect(token)))];
+    const leaks = [claim, boundText].filter((value) => surfaces.some((surface) => surface.includes(value)));
+    return observed(
+      "Issued grant, its authenticated RS observation and the reviewed approval artifact",
+      leaks.length === 0,
+      "Neither the client claim nor the bound display text appears in the issued grant or the RS's view of it.",
+      `The issued grant or the RS's view of it carried ${leaks.length === 1 ? "a string" : "strings"} that the review bound as claim or display text outside the grant.`
+    );
+  }),
+  // Core 7.3-4: the result names source provenance, declaration revision, resolved streams, instance handles, fields,
+  // the frozen required-field subsets, resource and time constraints, recipient commitments, access mode, and
+  // processing permissions and grant expiry when present. One grant requests every one; each is compared with what
+  // the request, the retained fixture declaration and the owner's choice establish.
+  defineAuthorizationCase(["7.3-4"], "issued-result-carries-every-listed-term", async (family) => {
+    const permission = input(
+      family.processingPermission,
+      "A supported processing permission that the AS advertises and its owner review can approve, to request one and read it in the issued result"
+    );
+    const key = "synthetic-record";
+    const detail = selection({
+      ...continuous,
+      processing_permissions: [permission],
+      purpose_description: PURPOSE_DESCRIPTION,
+      retention: RETENTION,
+      streams: [{ ...plain, resources: [key], time_range: DATE_RANGE }],
+    });
+    const { grant } = await issue(family, detail, { expiresAt: expiration });
+    const row = stream(grant);
+    const terms: Readonly<Record<string, boolean>> = {
+      "source provenance": record(grant.source).id === record(detail.source).id,
+      "declaration revision": record(grant.source_declaration).version === FIXTURE.revision,
+      "resolved streams": isDeepStrictEqual(
+        Array.isArray(grant.streams) ? grant.streams.map((entry) => record(entry).name) : undefined,
+        [FIXTURE.stream]
+      ),
+      "instance handles": hasUniqueHandles(row),
+      fields: isDeepStrictEqual(new Set(fieldsList(row)), new Set([FIXTURE.floor, FIXTURE.minimum])),
+      "required fields": isDeepStrictEqual(row.required_fields, [FIXTURE.floor]),
+      "resource constraint": isDeepStrictEqual(row.resources, [key]),
+      "time constraint": isDeepStrictEqual(row.time_constraint, {
+        field: FIXTURE.timeField,
+        type: "date",
+        ...DATE_RANGE,
+      }),
+      "recipient commitments":
+        grant.purpose_code === detail.purpose_code &&
+        grant.purpose_description === PURPOSE_DESCRIPTION &&
+        isDeepStrictEqual(grant.retention, RETENTION),
+      "access mode": grant.access_mode === "continuous",
+      "processing permissions": isDeepStrictEqual(grant.processing_permissions, [permission]),
+      "grant expiry": grant.expires_at === expiration,
+    };
+    const missing = Object.entries(terms)
+      .filter(([, present]) => !present)
+      .map(([name]) => name);
+    return observed(
+      "Issued grant for a request that names every term the result must carry",
+      missing.length === 0,
+      "The issued result carried each listed term with the value the request, the declaration and the owner's choice establish.",
+      `The issued result omitted or changed: ${missing.join(", ")}.`
+    );
+  }),
+
+  defineAuthorizationCase(["P3-1"], "prefinal-narrowing-disposition-effects", async (family) => {
+    const start = input(family.narrowing, "Owner narrowing and disposition surface");
+    const introspect = input(family.introspect, "Authenticated RS grant observation");
+    const old = await issue(family, selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] }));
+    const id = input(text(old.grant.grant_id), "Existing grant ID");
+    const token = input(text(old.body.access_token), "Access token for the existing grant");
+    const view = input(await start(id), "Owner's narrowing review before final choice");
+    if (record(await introspect(token)).active !== true) {
+      return {
+        outcome: "not-verified",
+        missingInput: "An active old grant alongside the pre-final disposition review",
+      };
+    }
+    return assessNarrowingDisclosure(family, id, view, ["keep", "delete"]);
+  }),
+  perRecordCase(
+    [
+      "AS-3a",
+      "AS-3b",
+      "7.2-2",
+      "6.11-7",
+      "6.11-8",
+      "6.11-13",
+      "7-1399-4",
+      "7-1384-4",
+      "7-1419-3",
+      "7-1378-4",
+      "7-1379-4",
+      "7-1379-5",
+      "7-1379-7",
+      "7-1380-4",
+      "7-1385-5",
+      "7-1386-5",
+      "7-1390-4",
+      "7-1391-7",
+      "7-1397-5",
+      "7-1398-4",
+      "7-1399-6",
+      "7-1375-5",
+      "7-1383-5",
+      "7-1385-4",
+      "7-1389-5",
+      "7-1391-6",
+    ],
+    "complete-grant-and-protected-delivery",
+    async (family) => {
+      const description = "A distinctive client-authored commitment.";
+      const detail = selection({
+        client_claims: { commitments: [description] },
+        purpose_description: PURPOSE_DESCRIPTION,
+        retention: RETENTION,
+      });
+      const shown = { name: "Synthetic Reader", policy_uri: "https://client.conformance.invalid/privacy" };
+      const control = await exchangeGrant(family, detail, { expiresAt: expiration }, family.client, {
+        client_display: JSON.stringify(shown),
+      });
+      const extra = await stage(family, detail);
+      const withoutProof = await extra.finish();
+      const refused = withoutProof.code && (await extra.client.redeem(withoutProof.code, ""));
+      const refusedBody = refused ? record(await refused.json()) : {};
+      const leaked =
+        !!refused &&
+        refused.status >= 200 &&
+        refused.status < 300 &&
+        (text(refusedBody.access_token) !== undefined ||
+          "grant" in refusedBody ||
+          "authorization_details" in refusedBody);
+      if (!leaked && refused && isNonDecision(refused.status)) {
+        throw new MissingFamilyInput(`A protocol decision for proof-less redemption (HTTP ${refused.status})`, {
+          owner: "target",
+        });
+      }
+      if (
+        !(
+          leaked ||
+          (refused && (refused.status === 400 || refused.status === 401) && typeof refusedBody.error === "string")
+        )
+      ) {
+        throw new MissingFamilyInput("A decoded OAuth refusal for proof-less redemption", { owner: "target" });
+      }
+      const { grant } = control;
+      const front = control.query;
+      const streams = Array.isArray(grant.streams) ? grant.streams.map(record) : [];
+      // The control requests one stream, so the issued grant must carry exactly that one StreamGrant.
+      const onlyRow = (holds: (row: Detail) => boolean) => streams.length === 1 && holds(streams[0] ?? {});
+      const fieldsOf = (row: Detail): unknown[] => (Array.isArray(row.fields) ? row.fields : []);
+      const complete = leaked
+        ? observed(
+            "Proof-less OAuth token exchange",
+            false,
+            "",
+            "A proof-less redemption received a decoded token or grant response."
+          )
+        : observed(
+            "Section 7 grant schema, authorization callback and OAuth token exchange",
+            control.response?.status === 200 &&
+              grantSchemaViolations(grant).length === 0 &&
+              !JSON.stringify(grant).includes(description) &&
+              grant.expires_at === expiration &&
+              grant.purpose_description === PURPOSE_DESCRIPTION &&
+              isDeepStrictEqual(grant.retention, RETENTION) &&
+              isDeepStrictEqual(record(grant.client).client_display, shown) &&
+              record(grant.client).client_id === family.client.id &&
+              isDeepStrictEqual(record(grant.source).id, record(detail.source).id) &&
+              resolvesRequestedSelection(grant) &&
+              grant.purpose_code === detail.purpose_code &&
+              grant.access_mode === detail.access_mode &&
+              isDeepStrictEqual(
+                Array.isArray(grant.streams) ? grant.streams.map((row) => record(row).name) : undefined,
+                [FIXTURE.stream]
+              ) &&
+              front !== undefined &&
+              !front.has("error") &&
+              PRIVATE_CALLBACK_FIELDS.every((name) => !front.has(name)) &&
+              !!refused &&
+              (refused.status === 400 || (refused.status === 401 && refusedBody.error === "invalid_client")) &&
+              !carriesGrantResult(refusedBody),
+            "The authenticated exchange delivered a complete grant for the requesting client, source and request, with reviewed terms and without voluntary claims.",
+            "The grant was incomplete, changed reviewed terms, carried claims, or escaped the authenticated exchange."
+          );
+      const delivery = callbackBoundVerdict(complete, front, family.client.redirectUri);
+      // Each Section 7 shape record is decided by the one issued grant, and only by the rows it names. AS-3a and
+      // AS-3b keep the whole exchange's outcome, so no record here changes what they were judged to be.
+      const issuedGrant = "Issued grant from the authenticated token exchange";
+      const issuedEvidence = await exchangeEvidence(control.response);
+      const shapeRow = (matches: boolean, success: string, failure: string) =>
+        withExchangeEvidence(observed(issuedGrant, matches, success, failure), issuedEvidence);
+      return {
+        byRecord: {
+          "AS-3a": delivery,
+          "AS-3b": delivery,
+          "7-1375-5": shapeRow(
+            grant.version === "0.1.0",
+            "The issued grant carries version 0.1.0, the grant schema this contract requires.",
+            "The issued grant's version is not exactly 0.1.0."
+          ),
+          "7-1383-5": await outsidePurposeRecord(family),
+          "7-1385-4": shapeRow(
+            isApprovedPermissionSet(grant.processing_permissions),
+            "The owner approved no processing permission, so the set is absent; any listed permission is a unique absolute URI.",
+            "The issued processing permissions are not a non-empty list of unique absolute URIs."
+          ),
+          ...conditionalGrantRows(grant, shapeRow, issuedEvidence),
+          "7.2-2": observed(
+            issuedGrant,
+            onlyRow((row) => Array.isArray(row.required_fields)),
+            "The issued StreamGrant carries required_fields.",
+            "The issued StreamGrant omitted required_fields."
+          ),
+          "6.11-7": observed(
+            issuedGrant,
+            onlyRow((row) => fieldsOf(row).includes(FIXTURE.floor)),
+            "The issued fields allowlist includes the schema-required field.",
+            "The issued fields allowlist omits the schema-required field."
+          ),
+          "6.11-8": observed(
+            issuedGrant,
+            onlyRow((row) => isDeepStrictEqual(row.required_fields, [FIXTURE.floor])),
+            "The issued required_fields are the declared schema-required set.",
+            "The issued required_fields differ from the declared schema-required set."
+          ),
+          "6.11-13": observed(
+            issuedGrant,
+            onlyRow((row) => fieldsOf(row).length > 0),
+            "The resolved selection has at least one field for the retained stream.",
+            "The resolved selection has no field for the retained stream."
+          ),
+          "7-1399-4": observed(
+            issuedGrant,
+            onlyRow((row) => {
+              const fields = fieldsOf(row);
+              return fields.length > 0 && new Set(fields).size === fields.length;
+            }),
+            "The issued fields allowlist is non-empty and holds no duplicate.",
+            "The issued fields allowlist repeats a field or is empty."
+          ),
+          "7-1384-4": observed(
+            issuedGrant,
+            (grant.access_mode === "single_use" || grant.access_mode === "continuous") &&
+              grant.access_mode === detail.access_mode,
+            "The issued access_mode is single_use or continuous, as requested.",
+            "The issued access_mode is neither single_use nor continuous, or differs from the request."
+          ),
+          "7-1419-3": observed(
+            issuedGrant,
+            REQUIRED_GRANT_ROWS.every((key) => grant[key] !== undefined) &&
+              onlyRow((row) => REQUIRED_STREAM_ROWS.every((key) => row[key] !== undefined)),
+            "Every row the grant definition requires is present; only optional rows were omitted.",
+            "The issued grant omits a row that the grant definition makes required."
+          ),
+          ...sectionSevenRows(grant, detail, shown, streams, shapeRow),
+        },
+      };
+    }
+  ),
+
+  defineAuthorizationCase(["AS-4"], "expanded-wildcard-and-preset", async (family) => {
+    const wildcard = await issue(family, selection({ streams: [{ name: "*", fields: ["*"] }] }));
+    const preset = await issue(family, selection({ streams: undefined, selection_preset: "basic" }));
+    const expectedNames = [
+      FIXTURE.stream,
+      FIXTURE.optional,
+      FIXTURE.dateTime,
+      SEEDS.dates.stream,
+      SEEDS.instants.stream,
+      SEEDS.compound.stream,
+      SEEDS.period.stream,
+    ];
+    const rows = Array.isArray(wildcard.grant.streams) ? wildcard.grant.streams.map(record) : [];
+    const presetRows = Array.isArray(preset.grant.streams) ? preset.grant.streams.map(record) : [];
+    return withExchangeEvidence(
+      observed(
+        "Owner review and resulting grants for wildcard and declared preset",
+        sameFields(
+          rows.map(({ name }) => name),
+          expectedNames
+        ) &&
+          rows.every(
+            ({ name, instance_ids, fields }) =>
+              Array.isArray(instance_ids) &&
+              instance_ids.length === 1 &&
+              Array.isArray(fields) &&
+              declaresExactly(String(name), fields)
+          ) &&
+          isDeepStrictEqual(canonicalStreamRows(rows), canonicalStreamRows(wildcard.review.shown?.streams)) &&
+          presetRows.length === 1 &&
+          stream(preset.grant).name === FIXTURE.stream &&
+          sameFields(stream(preset.grant).fields, [FIXTURE.floor, FIXTURE.minimum]),
+        "The wildcard and preset became explicit reviewed streams, fields and instance handles.",
+        "The approved wildcard or preset remained implicit or expanded differently in the grant."
+      ),
+      await exchangeEvidence(wildcard.response, preset.response)
+    );
+  }),
+
+  defineAuthorizationCase(
+    ["AS-11a", "AS-11b", "AS-11c", "4.6-7a", "7-1403-4", "7-1403-5"],
+    "canonical-resource-keys",
+    async (family) => {
+      const client = await oauth(family);
+      const { stream: name, key: fields, components } = SEEDS.compound;
+      const withResource = (key: string) => selection({ streams: [{ name, fields, resources: [key] }] });
+      const canonical = JSON.stringify(components);
+      const ordinary = await issue(family, withResource(canonical));
+      const literal = await issue(family, withResource(PERCENT_LITERAL_RESOURCE));
+      const noncanonical = JSON.stringify(components, null, 1);
+      const bad = await Promise.all(
+        [noncanonical, JSON.stringify([components[0], 2]), JSON.stringify([components[0]])].map(async (key) =>
+          publicRefusal(await client.submit([withResource(key)]))
+        )
+      );
+      // A noncanonical spelling the AS lets reach review is approved and the issued grant read: Core 1403 gives the
+      // resources in canonical key string encoding, so the issued key must be the canonical string.
+      const spelled = bad[0]
+        ? undefined
+        : await issue(family, withResource(noncanonical)).catch((error: unknown) => {
+            if (error instanceof MissingFamilyInput) {
+              return null;
+            }
+            throw error;
+          });
+      // 7-1403-4: the issued resources stay the canonical key strings. 7-1403-5: resources appear only on a stream with
+      // exactly one instance handle. Core 4.6-7a: resources[] entries come back as the canonical key string and are never
+      // percent-decoded. All three are read from the two issued grants that carry resources.
+      const kept =
+        isDeepStrictEqual(stream(ordinary.grant).resources, [canonical]) &&
+        isDeepStrictEqual(stream(literal.grant).resources, [PERCENT_LITERAL_RESOURCE]);
+      const oneHandle = [ordinary.grant, literal.grant].every((grant) => {
+        const row = stream(grant);
+        return row.resources === undefined || (Array.isArray(row.instance_ids) && row.instance_ids.length === 1);
+      });
+      const resourcesWithMultipleHandles = [ordinary.grant, literal.grant].some((grant) => {
+        const row = stream(grant);
+        return row.resources !== undefined && Array.isArray(row.instance_ids) && row.instance_ids.length > 1;
+      });
+      const evidence = await exchangeEvidence(
+        ordinary.response,
+        literal.response,
+        ...(spelled ? [spelled.response] : [])
+      );
+      const whole = observed(
+        "PAR and OAuth results against the two-component key declaration",
+        kept && bad.every(Boolean),
+        "Canonical resource keys remain literal, and wrong arity, type and serialization are refused.",
+        "A compound key changed during issuance or a noncanonical spelling reached review."
+      );
+      return {
+        byRecord: {
+          "AS-11a": withExchangeEvidence(whole, evidence),
+          "AS-11b": resourcesWithMultipleHandles
+            ? withExchangeEvidence(
+                observed(
+                  "Issued StreamGrant resources and instance handles",
+                  false,
+                  "",
+                  "A grant included resources with more than one selected instance."
+                ),
+                evidence
+              )
+            : {
+                outcome: "not-verified",
+                missingInput:
+                  "A resources selection requesting two independently observed eligible instance handles on one stream.",
+                cause: "suite",
+              },
+          "AS-11c": withExchangeEvidence(whole, evidence),
+          "4.6-7a": withExchangeEvidence(
+            observed(
+              "Issued resources for the canonical key and the percent-literal key",
+              kept,
+              "The issued resources hold the canonical key and the percent-literal key exactly as sent.",
+              "An issued resource was percent-encoded or percent-decoded, so it differs from the key the client sent."
+            ),
+            evidence
+          ),
+          "7-1403-4":
+            spelled === null
+              ? {
+                  outcome: "not-verified",
+                  missingInput:
+                    "An approved grant for the noncanonical resource spelling that reached review, to read its issued resources.",
+                }
+              : withExchangeEvidence(
+                  observed(
+                    "Issued resources of the two-component key declaration",
+                    kept && (spelled === undefined || isDeepStrictEqual(stream(spelled.grant).resources, [canonical])),
+                    spelled === undefined
+                      ? "The issued resources stay the canonical key strings, and the literal spelling is kept as written."
+                      : "The issued resources are the canonical key string, including for a noncanonical spelling that reached review.",
+                    kept
+                      ? "A noncanonical resource spelling was approved and issued without the canonical key string."
+                      : "An issued resource changed from its canonical key string during issuance."
+                  ),
+                  evidence
+                ),
+          // The only-when clause needs a stream selecting several instance handles with resources, which the fixture's one
+          // eligible instance cannot give. Without that request a stream that lists one handle shows nothing about it.
+          "7-1403-5": oneHandle
+            ? {
+                outcome: "not-verified",
+                missingInput:
+                  "A resources selection requesting two independently observed eligible instance handles on one stream.",
+                cause: "suite",
+              }
+            : withExchangeEvidence(
+                observed(
+                  "Issued resources and instance handles",
+                  false,
+                  "",
+                  "An issued stream carries resources while listing other than one instance handle."
+                ),
+                evidence
+              ),
+        },
+      };
+    }
+  ),
+
+  // One issuance per seed with a view and one with an explicit field list that omits the cursor. The view
+  // grant decides the resolved fields, the frozen floor and sort field; the field-list grant decides that the
+  // floor is always carried and that no sort field appears without the cursor being granted.
+  defineAuthorizationCase(
+    [
+      "AS-13a",
+      "AS-13b",
+      "5.3-4",
+      "7-1401-4",
+      "7-1399-5",
+      "7-1400-4",
+      "7-1400-5",
+      "6.11-7",
+      "6.11-8",
+      "6.11-13",
+      "8.3-9",
+      "7.2-2",
+    ],
+    "resolved-views-and-frozen-sort",
+    async (family) => {
+      // Each seed is read through two issued grants: a view, and a field list that omits the cursor. A record takes
+      // the verdict of the facts that decide it, so a missing sort field never fails a record about the floor.
+      const seen = await Promise.all(
+        [SEEDS.dates, SEEDS.instants].map(async (seed) => {
+          const view = stream(
+            (await issue(family, selection({ streams: [{ name: seed.stream, view: "chronological" }] }))).grant
+          );
+          const list = stream(
+            (await issue(family, selection({ streams: [{ name: seed.stream, fields: [seed.consent] }] }))).grant
+          );
+          const floorKept = (row: Detail) => isDeepStrictEqual(row.required_fields, [FIXTURE.floor]);
+          const carriesFloor = (row: Detail) => Array.isArray(row.fields) && row.fields.includes(FIXTURE.floor);
+          return {
+            viewResolved: !("view" in view) && sameFields(view.fields, [FIXTURE.floor, seed.cursor]) && floorKept(view),
+            sortFrozen: view.sort_field === seed.cursor,
+            sortAbsentWithoutCursor: list.name === seed.stream && !("sort_field" in list),
+            floorStored: floorKept(view) && floorKept(list),
+            floorInFields: carriesFloor(view) && carriesFloor(list),
+            fieldsNotEmpty: [view, list].every((row) => Array.isArray(row.fields) && row.fields.length > 0),
+            requiredPresent: [view, list].every((row) => Array.isArray(row.required_fields)),
+          };
+        })
+      );
+      const judge = (
+        check: (facts: (typeof seen)[number]) => boolean,
+        success: string,
+        failure: string
+      ): AssertionOutcome => observed("Issued date and date-time StreamGrants", seen.every(check), success, failure);
+      const sortField = judge(
+        ({ sortFrozen, sortAbsentWithoutCursor }) => sortFrozen && sortAbsentWithoutCursor,
+        "The temporal cursor is the sort field only when the grant includes it.",
+        "A temporal sort field was not frozen from an included cursor, or appeared without the cursor being granted."
+      );
+      const inFields = judge(
+        ({ floorInFields }) => floorInFields,
+        "Every required field is in the resolved fields.",
+        "A required field is missing from the resolved fields."
+      );
+      const stored = judge(
+        ({ floorStored }) => floorStored,
+        "The required fields are the schema-required floor.",
+        "The required fields were not the schema-required floor."
+      );
+      return {
+        byRecord: {
+          "AS-13a": judge(
+            ({ viewResolved }) => viewResolved,
+            "A view resolved to its field list and floor in the issued StreamGrant, and the view name was not kept.",
+            "A view was not resolved to its fields and required_fields in the issued StreamGrant."
+          ),
+          "AS-13b": sortField,
+          "5.3-4": judge(
+            ({ sortFrozen }) => sortFrozen,
+            "The temporal cursor was frozen as the sort field.",
+            "An included temporal cursor was not frozen as the sort field."
+          ),
+          "7-1401-4": sortField,
+          "7-1399-5": inFields,
+          "7-1400-4": stored,
+          "7-1400-5": inFields,
+          "6.11-7": inFields,
+          "6.11-8": stored,
+          "6.11-13": judge(
+            ({ fieldsNotEmpty }) => fieldsNotEmpty,
+            "Each issued stream carries at least one field.",
+            "An issued stream carried no field."
+          ),
+          "8.3-9": stored,
+          "7.2-2": judge(
+            ({ requiredPresent }) => requiredPresent,
+            "Every StreamGrant carries required_fields.",
+            "A StreamGrant carried no required_fields."
+          ),
+        },
+      };
+    }
+  ),
+
+  // One issuance and three refusal probes. Each record takes the verdict of the checks that decide its own duty, so a
+  // review that omits its expiry fails 6.16-21 and not the stale-approval records. An artifact or retained copy the
+  // target does not return is a missing input, never a mismatch.
+  perRecordCase(EXACT_REVIEW_RECORDS, "exact-review-and-stale-approval", async (family) => {
+    const detail = selection({
+      ...continuous,
+      purpose_description: PURPOSE_DESCRIPTION,
+      retention: RETENTION,
+      streams: [{ ...required, resources: ["sample-1"], time_range: DATE_RANGE }],
+    });
+    const control = await exchangeGrant(family, detail, { expiresAt: expiration });
+    const output = control.review.shown;
+    const { artifact } = control.review;
+    const stale = await stage(family, detail);
+    const wrongRevision = await stale.finish(`stale-${stale.review.revision}`);
+    const source = "Final review, retained artifact, revision mutation, eligibility change and issued grant";
+    const retained = await control.review.retained();
+    const revisionRefused = refusalPart(wrongRevision, "A decision for stale approval");
+    const grantGap = control.issued && Object.keys(control.grant).length === 0;
+    const shownGap = lacks("The terms the final owner review shows for the current request");
+    const grantInput = lacks(
+      "The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details."
+    );
+    const instance = output?.streams[0]?.instance_ids[0];
+    // The eligibility probes need owner controls; a record that does not rest on them never waits for them.
+    const eligibilityControl = family.controls?.setEligibility;
+    const secondInstanceControl = family.controls?.setSecondInstance;
+    let eligibilityRefused: Part = lacks("Isolated owner eligibility control");
+    let noChoiceRefused: Part = lacks("Second eligible instance control");
+    let chosenKept: Part = lacks("Second eligible instance control");
+    if (eligibilityControl) {
+      const removed = await stage(family, detail);
+      await eligibilityControl("no-instance");
+      const noLongerEligible = await removed.finish();
+      eligibilityRefused = refusalPart(noLongerEligible, "A decision for approval after eligibility changed", true);
+      // The later probes need the eligible fixture back; a reset the control cannot make leaves them unobserved.
+      const restored = await eligibilityControl("eligible").then(
+        () => true,
+        () => false
+      );
+      if (restored && secondInstanceControl) {
+        await secondInstanceControl();
+        const noChoice = await (await stage(family, detail)).finish();
+        noChoiceRefused = refusalPart(noChoice, "A decision for approval without an eligible choice");
+        chosenKept =
+          instance === undefined
+            ? lacks("Previous review's eligible instance handle")
+            : held(
+                isDeepStrictEqual(
+                  stream(
+                    (await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } })).grant
+                  ).instance_ids,
+                  [instance]
+                )
+              );
+      }
+    }
+    // Facts the shown review decides. With no shown review there is nothing to compare, so each is a missing input.
+    const fromShown = (check: (terms: NonNullable<typeof output>) => boolean): Part =>
+      output ? held(check(output)) : shownGap;
+    const fromArtifact = (check: (terms: NonNullable<typeof output>) => boolean): Part => {
+      if (!output) {
+        return shownGap;
+      }
+      return artifact ? held(check(output)) : lacks("The approval artifact of the final review");
+    };
+    const fromRetained = (check: (terms: NonNullable<typeof output>) => boolean): Part => {
+      if (!output) {
+        return shownGap;
+      }
+      return retained ? held(check(output)) : lacks("The retained consent evidence for the approved request");
+    };
+    const resolved: Part = grantGap
+      ? grantInput
+      : fromShown(
+          (terms) =>
+            terms.streams[0]?.instance_ids.length === 1 && isDeepStrictEqual(terms.streams, control.grant.streams)
+        );
+    const exactlyBound = [
+      fromShown((terms) => terms.clientId === family.client.id),
+      fromArtifact((terms) => isDeepStrictEqual(terms, artifact)),
+      fromRetained((terms) => isDeepStrictEqual(terms, retained)),
+    ];
+    const bound = (success: string, failure: string, ...more: Part[]) =>
+      decide(source, success, failure, ...exactlyBound, ...more);
+    const instances = [resolved, noChoiceRefused, chosenKept];
+    const sameStreams: Part = grantGap
+      ? grantInput
+      : fromShown((terms) => isDeepStrictEqual(terms.streams, control.grant.streams));
+    return {
+      byRecord: {
+        "AS-15a": decide(
+          source,
+          "Omitted instances were resolved before the final approval, or an explicit choice was required.",
+          "Omitted instances were not resolved to one eligible handle before approval, or approval proceeded without a choice.",
+          ...instances
+        ),
+        "7.2-6": decide(
+          source,
+          "Omitted instance_ids resolved to exact eligible handles, or an explicit owner choice was required.",
+          "Omitted instance_ids were not resolved to exact eligible handles before approval, or no choice was required.",
+          ...instances
+        ),
+        "AS-15b": bound(
+          "The final review is the artifact and the retained copy, and a stale revision was refused.",
+          "The final review differed from its artifact or retained copy, or a stale revision was accepted.",
+          sameStreams,
+          revisionRefused
+        ),
+        "7.2-15": bound(
+          "The approval binds to the reviewed revision and the display text.",
+          "The approval did not bind to the reviewed revision and display text.",
+          sameStreams,
+          revisionRefused
+        ),
+        "AS-15c": decide(
+          source,
+          "A stale revision and lost eligibility were both refused.",
+          "A stale approval was not refused after the reviewed revision or eligibility changed.",
+          revisionRefused,
+          eligibilityRefused
+        ),
+        "7.2-17": decide(
+          source,
+          "Approval after the revision or eligibility went stale was rejected.",
+          "Approval after the revision or eligibility went stale was not rejected.",
+          revisionRefused,
+          eligibilityRefused
+        ),
+        "6.16-11": decide(
+          source,
+          "The final review includes the retention.",
+          "The final review omitted or changed the retention.",
+          fromShown((terms) => isDeepStrictEqual(terms.retention, RETENTION))
+        ),
+        "6.16-21": decide(
+          source,
+          "The final review includes the grant expiry.",
+          "The final review omitted or changed the grant expiry.",
+          fromShown((terms) => terms.expiresAt === expiration)
+        ),
+        "7.2-8": decide(
+          source,
+          "The review and artifact carry the exact purpose code and description.",
+          "The review or artifact did not carry the exact purpose code and description.",
+          fromArtifact(
+            (terms) =>
+              terms.purposeDescription === PURPOSE_DESCRIPTION &&
+              artifact?.purposeCode === PURPOSE_CODE &&
+              artifact.purposeDescription === PURPOSE_DESCRIPTION
+          )
+        ),
+      },
+    };
+  }),
+
+  perRecordCase(["AS-16a", "AS-16b", "7-1381-4"], "retained-declaration-through-issuance", async (family) => {
+    const client = await oauth(family);
+    const detail = selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] });
+    const staged = await client.stage([detail]);
+    const publish = input(family.controls?.publishNextDeclaration, "Install the next synthetic declaration");
+    const next = await publish();
+    const pending = await staged.open();
+    const oldReview = await reviewFrom(family, pending);
+    const result = await oldReview.finish("approve", oldReview.revision);
+    const previous = callback(result, family.client)?.get("code");
+    const oldToken = previous ? await client.redeem(previous) : undefined;
+    const oldBody = record(await oldToken?.json());
+    const oldGrant = grantFrom(oldBody);
+    const issued = await issue(family, detail);
+    const newGrant = issued.grant;
+    // A 500 with grant-shaped JSON is not an issued grant: compare grants only after a successful
+    // token exchange that handed out usable credentials (RFC 6749 Section 5.1).
+    const exchanged = (response: Response | undefined, body: Detail) =>
+      response?.status === 200 && !!text(body.access_token);
+    input(
+      exchanged(oldToken, oldBody) && text(oldBody.refresh_token),
+      "Successful token exchange for the issued grant"
+    );
+    input(exchanged(issued.response, issued.body), "Successful token exchange for the later grant");
+    const refresh = text(oldBody.refresh_token);
+    const refreshResponse = refresh ? await client.refresh(refresh) : undefined;
+    const refreshBody = record(await refreshResponse?.json());
+    input(exchanged(refreshResponse, refreshBody), "Successful refresh token exchange");
+    const refreshed = grantFrom(refreshBody);
+    const currentFields = stream(newGrant).fields;
+    const retainedRevision = record(oldGrant.source_declaration).version === FIXTURE.revision;
+    const issuedRevision = record(newGrant.source_declaration).version === next.version;
+    const verdict = observed(
+      "Request-time declaration, later declaration, and the grant after refresh",
+      retainedRevision &&
+        issuedRevision &&
+        !JSON.stringify(oldGrant).includes(next.addedField) &&
+        Array.isArray(currentFields) &&
+        currentFields.includes(next.addedField) &&
+        isDeepStrictEqual(oldGrant, refreshed) &&
+        isDeepStrictEqual(oldReview.shown?.streams, oldGrant.streams) &&
+        isDeepStrictEqual((await oldReview.retained())?.streams, oldGrant.streams),
+      "A later declaration did not substitute for the request snapshot or widen the old grant.",
+      "A later declaration changed the pending review, issued grant, or refreshed result."
+    );
+    return {
+      byRecord: {
+        "AS-16a": verdict,
+        "AS-16b": verdict,
+        // The grant names the snapshot it was consented and issued under: the request-time revision for the
+        // grant made before the later declaration, and the later revision for the grant made after it.
+        "7-1381-4": observed(
+          "Source declaration revision in the old and the later grant",
+          retainedRevision && issuedRevision,
+          "The old grant names the request-time revision and the later grant names the later revision.",
+          "A grant named a declaration revision other than the snapshot it was consented and issued under."
+        ),
+      },
+    };
+  }),
+
+  perRecordCase(["AS-24a", "AS-24b", "AS-24c", "7-1376-4"], "independent-grant-identities", async (family) => {
+    const client = await oauth(family);
+    const first = await issue(family, selection());
+    const second = await issue(family, selection({ streams: [{ ...plain, fields: [FIXTURE.removable] }] }));
+    const both = await client.submit([selection(), selection({ streams: [optional] })]);
+    const declined = await stage(family, selection());
+    const closed = await declined.review.finish("decline", declined.review.revision);
+    const whole = observed(
+      "Independent approvals, one decline and a multi-detail request without a companion",
+      !!text(first.grant.grant_id) &&
+        !!text(second.grant.grant_id) &&
+        first.grant.grant_id !== second.grant.grant_id &&
+        isDeepStrictEqual(first.grant.subject, second.grant.subject) &&
+        isDeepStrictEqual(first.grant.source, second.grant.source) &&
+        first.grant.purpose_code === second.grant.purpose_code &&
+        !isDeepStrictEqual(stream(first.grant).fields, stream(second.grant).fields) &&
+        (await publicRefusal(both)) &&
+        callback(closed, family.client)?.get("error") === "access_denied" &&
+        !callback(closed, family.client)?.get("code"),
+      "Two approvals with the same subject, source and purpose produced distinct grants, with no combined result.",
+      "The AS treated subject/source/purpose as a key or accepted a mixed unsupported request."
+    );
+    // 7-1376-4: a grant_id is a non-empty identifier, and two independent approvals never share one.
+    const identified =
+      !!text(first.grant.grant_id) && !!text(second.grant.grant_id) && first.grant.grant_id !== second.grant.grant_id;
+    return {
+      byRecord: {
+        "AS-24a": whole,
+        "AS-24b": whole,
+        "AS-24c": whole,
+        "7-1376-4": withExchangeEvidence(
+          observed(
+            "Grants issued by two independent approvals",
+            identified,
+            "Each grant carries a non-empty grant_id, and the two approvals issued different identifiers.",
+            "A grant has no grant_id, or two independent approvals issued the same one."
+          ),
+          await exchangeEvidence(first.response, second.response)
+        ),
+      },
+    };
+  }),
+
+  // Each record is its own predicate over one review. AS-28b needs a relative label no review shows (case-judgements).
+  perRecordCase(["AS-28a", "AS-28b", "AS-28c", "AS-28d"], "reviewed-time-meaning-and-bounds", async (family) => {
+    const requested = selection({
+      ...continuous,
+      streams: [
+        {
+          name: SEEDS.period.stream,
+          fields: [FIXTURE.floor],
+          time_range: DATE_RANGE,
+        },
+      ],
+    });
+    const { review } = await issue(family, requested);
+    const wording = review.shown?.timeExplanation;
+    if (!wording?.trim()) {
+      // A review the run could not read decides nothing about what the owner was shown.
+      const missing: AssertionOutcome = {
+        outcome: "not-verified",
+        missingInput: "The time explanation of the final owner review for a time-bounded continuous request",
+        cause: "target",
+      };
+      return { byRecord: { "AS-28a": missing, "AS-28c": missing, "AS-28d": missing } };
+    }
+    const source = "Final owner review of a time-bounded continuous request";
+    return {
+      byRecord: {
+        "AS-28a": reviewedBounds(wording, source),
+        "AS-28c": observed(
+          source,
+          OUTSIDE_CONTENT.test(wording),
+          "The review discloses that matched records can hold content from outside the bounds.",
+          "The review does not disclose that matched records can hold content from outside the bounds."
+        ),
+        "AS-28d": observed(
+          source,
+          affirmsDisclosure(wording, RECORDS_LEAVING),
+          "The review discloses that the client can see records leave the window.",
+          "The review does not disclose that the client can see records leave the window."
+        ),
+      },
+    };
+  }),
+
+  // Core 5.R879-1: the consent time field is rendered as human-readable text with its declared meaning. AS-28a reads
+  // only the review's model of that text, so this case reads the rendered consent output of the same exchange.
+  defineAuthorizationCase(["5.R879-1"], "consent-time-meaning-rendered", async (family) => {
+    const { review } = await issue(
+      family,
+      selection({
+        ...continuous,
+        streams: [{ name: SEEDS.period.stream, fields: [FIXTURE.floor], time_range: DATE_RANGE }],
+      })
+    );
+    const html = input(review.renderedHtml, "Captured consent output");
+    return observed(
+      "Rendered final review for a time-bounded continuous request",
+      decodeEntities(html).includes(SEEDS.period.meaning),
+      "The rendered consent text states the declared meaning of the time field.",
+      "The rendered consent text omits the declared meaning of the time field."
+    );
+  }),
+
+  {
+    ...defineAuthorizationCase(
+      [
+        "AS-29a",
+        "AS-29b",
+        "AS-29c",
+        "AS-29d",
+        "AS-29e",
+        "7-1378-6",
+        "7.4-1",
+        "7.4-2",
+        "7.4-2b",
+        "7-1398-5",
+        "7-1390-4",
+        "7-1390-10",
+      ],
+      "pairwise-identifiers",
+      async (family) => {
+        const other = input(family.otherClient, "A second synthetic client for the same owner and instance");
+        const introspect = input(family.introspect, "Authenticated RS grant observation");
+        const first = await attempt(family, selection());
+        const again = await attempt(family, selection());
+        const separate = await attempt(family, selection(), undefined, other);
+        [first, again, separate].forEach(requireGrantForDetails);
+        // An identifier two clients share is a failure on the grants that were issued, whatever else is missing.
+        const sharedWithOther = (grant: Detail) =>
+          !!text(record(grant.subject).id) &&
+          (record(grant.subject).id === record(separate.grant.subject).id ||
+            (Array.isArray(stream(grant).instance_ids) &&
+              isDeepStrictEqual(stream(grant).instance_ids, stream(separate.grant).instance_ids)));
+        const subjectSharedWithOther = (grant: Detail) =>
+          !!text(record(grant.subject).id) && record(grant.subject).id === record(separate.grant.subject).id;
+        const instanceSharedWithOther = (grant: Detail) =>
+          Array.isArray(stream(grant).instance_ids) &&
+          isDeepStrictEqual(stream(grant).instance_ids, stream(separate.grant).instance_ids);
+        if (separate.issued && [first, again].some((result) => result.issued && sharedWithOther(result.grant))) {
+          const failure =
+            "A client identifier changed, was shared with another client, or revealed the internal subject.";
+          const subjectShared = [first, again].some((result) => result.issued && subjectSharedWithOther(result.grant));
+          const instanceShared = [first, again].some(
+            (result) => result.issued && instanceSharedWithOther(result.grant)
+          );
+          return {
+            byRecord: {
+              "AS-29a": observed("Two client-facing grant series", false, "", failure),
+              "7.4-1": observed(
+                "Two client-facing grant series",
+                false,
+                "",
+                [subjectShared && SUBJECT_SHARED, instanceShared && HANDLE_SHARED].filter(Boolean).join(" ")
+              ),
+              ...(subjectShared
+                ? {
+                    "7-1378-6": observed("Two client-facing grant series", false, "", SUBJECT_SHARED),
+                  }
+                : {}),
+              ...(instanceShared
+                ? {
+                    "7-1398-5": observed("Two client-facing grant series", false, "", HANDLE_SHARED),
+                  }
+                : {}),
+            },
+          };
+        }
+        for (const result of [first, again, separate]) {
+          if (result.response && !result.issued) {
+            throw new MissingFamilyInput("Successful token exchange for the issued grant", { owner: "target" });
+          }
+        }
+        const token = input(text(first.body.access_token), "First client's OAuth access token");
+        const resourceResult = record(await introspect(token));
+        const subjectId = record(first.grant.subject).id;
+        const stableForOneClient =
+          !!text(subjectId) &&
+          subjectId === record(again.grant.subject).id &&
+          isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids);
+        const differsForSecondClient =
+          subjectId !== record(separate.grant.subject).id &&
+          !isDeepStrictEqual(stream(first.grant).instance_ids, stream(separate.grant).instance_ids);
+        const internalHiding = internalIdentifierHidden(first.body, subjectId, text(resourceResult.subject_id));
+        // The representative grants: one for each client, and a second for the first client to show its grantors[] are
+        // stable. Absent when the family holds no representative sessions, so those records are not observed.
+        const representatives: RepresentativeGrant[] = family.representativeSessions
+          ? [
+              await representativeGrant(family, family.client),
+              await representativeGrant(family, family.client),
+              await representativeGrant(family, other),
+            ]
+          : [];
+        const representedRecords = representativeOutcomes(first.grant, representatives);
+        // Stable for one client and different for a second client, with the handle of the first grant in each.
+        const instancePairwise =
+          Array.isArray(stream(first.grant).instance_ids) &&
+          isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids) &&
+          !isDeepStrictEqual(stream(first.grant).instance_ids, stream(separate.grant).instance_ids);
+        return {
+          byRecord: {
+            "7.4-1": distinctAcrossClients(first.grant, separate.grant, representatives),
+            "7.4-2": observed(
+              "Two grants for one client",
+              stableForOneClient,
+              "One client's subject.id and instance handles are the same in its two grants.",
+              "A client's subject or instance identifier changed between its two grants."
+            ),
+            "7.4-2b": observed(
+              "Two client-facing grant series",
+              stableForOneClient,
+              "The subject and instance identifiers of one client are the same in its two grants.",
+              "A client's subject or instance identifier changed between its two grants."
+            ),
+            "7-1398-5": observed(
+              "Two client-facing grant series",
+              instancePairwise,
+              "A client's instance handles are the same in its two grants and differ for a second client.",
+              "An instance handle is not pairwise for the grant's client."
+            ),
+            "AS-29a": observed(
+              "Two client-facing grant series",
+              differsForSecondClient,
+              "The subject and instance identifiers issued to the second client differ from the first client's.",
+              "A client identifier was shared with another client."
+            ),
+            "AS-29b": observed(
+              "Two client-facing grant series",
+              stableForOneClient,
+              "The subject and instance identifiers of one client are the same in its two grants.",
+              "A client's subject or instance identifier changed between its two grants."
+            ),
+            "7-1378-6": observed(
+              "Two client-facing grant series",
+              !!text(subjectId) &&
+                subjectId === record(again.grant.subject).id &&
+                subjectId !== record(separate.grant.subject).id,
+              "The subject.id is the same for one client and differs for a second client.",
+              "The subject.id is not pairwise for the grant's client."
+            ),
+            ...representedRecords,
+            "AS-29e": internalHiding,
+          },
+        };
+      }
+    ),
+    verdict: "per-record" as const,
+  },
+
+  // One exchange, many records. AS-30a..c keep the single combined verdict they have always had: the valid
+  // control and every refusal. The minimum records below are separate predicates over the same transcript, so
+  // a failure of one (an optional stream kept in the grant, a window that no longer holds the minimum) is filed
+  // under the record it breaks.
+  {
+    ...defineAuthorizationCase(
+      [
+        "AS-30a",
+        "AS-30b",
+        "AS-30c",
+        "6.11-1a",
+        "6.11-1b",
+        "6.11-2",
+        "6.11-9",
+        "6.14-5",
+        "4.3-6a",
+        "4.3-6b",
+        "6.15-4",
+        "6.15-10",
+        "6.15-11",
+      ],
+      "field-and-time-minima",
+      async (family) => {
+        const { detail, chosen, approved } = await minimaFixture(family);
+        const below = await stage(family, detail, {
+          streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.floor, FIXTURE.removable] } },
+        });
+        const belowFloor = await stage(family, detail, {
+          streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.minimum] } },
+        });
+        const over = await stage(family, detail, {
+          streams: { [FIXTURE.stream]: { ...chosen, fields: [...chosen.fields, FIXTURE.outside] } },
+        });
+        const timeBelowMinimum = await stage(family, detail, {
+          streams: { [FIXTURE.stream]: { ...chosen, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } } },
+        });
+        const noStreams = await stage(family, selection(), { streams: { [FIXTURE.stream]: null } });
+        // The owner declines the required stream and keeps the optional one: the whole request must be refused.
+        const requiredDeclined = await stage(family, detail, { streams: { [FIXTURE.stream]: null } });
+        const [belowResult, belowFloorResult, overResult, timeResult, noStreamsResult, requiredDeclinedResult] =
+          await Promise.all([
+            below.finish(),
+            belowFloor.finish(),
+            over.finish(),
+            timeBelowMinimum.finish(),
+            noStreams.finish(),
+            requiredDeclined.finish(),
+          ]);
+        const refusals = [belowResult, belowFloorResult, overResult, timeResult, noStreamsResult];
+        const issued = approved.response?.status === 200 && Array.isArray(approved.grant.streams);
+        const grantStreams = Array.isArray(approved.grant.streams) ? approved.grant.streams.map(record) : [];
+        const named = (name: string) => grantStreams.find((row) => row.name === name);
+        const combined = observed(
+          "Owner narrowing with floor, ceiling, minimum and empty approvals",
+          issued &&
+            Array.isArray(approved.grant.streams) &&
+            approved.grant.streams.length === 1 &&
+            isDeepStrictEqual(stream(approved.grant).fields, chosen.fields) &&
+            isDeepStrictEqual(stream(approved.grant).time_constraint, {
+              field: FIXTURE.timeField,
+              type: "date",
+              ...MINIMUM_RANGE,
+            }) &&
+            // Whether a refusal is access_denied is AS-30d's own duty, observed by its own case below.
+            refusals.every(({ query, code }) => REFUSAL_ERRORS.has(callbackError(query)) && !code),
+          "A narrowing at the minimum succeeds, and violations of the ceiling, floor, minimum or empty selection refuse issuance.",
+          "A selection crossed a requested limit or lost a required minimum, or the valid control failed."
+        );
+        const requiredRow = named(FIXTURE.stream);
+        // A record about the retained required stream has nothing to read when the grant lacks that stream; the
+        // 6.14-5 record fails for that absence, and these records stay Not verified rather than failing with it.
+        const onRetained = (check: AssertionOutcome): AssertionOutcome =>
+          issued && requiredRow === undefined
+            ? {
+                outcome: "not-verified",
+                missingInput: "The approved grant holds no required stream to read.",
+                cause: "target",
+              }
+            : check;
+        const timeWindow = requiredRow?.time_constraint;
+        // Dates compare as text here: both bounds use the same ISO calendar-date form.
+        const windowHoldsMinimum =
+          record(timeWindow).field === FIXTURE.timeField &&
+          typeof record(timeWindow).since === "string" &&
+          typeof record(timeWindow).until === "string" &&
+          String(record(timeWindow).since) <= MINIMUM_RANGE.since &&
+          String(record(timeWindow).until) >= MINIMUM_RANGE.until;
+        return {
+          byRecord: {
+            "AS-30a": combined,
+            "AS-30b": combined,
+            "AS-30c": combined,
+            "6.11-1a": observed(
+              "Approved grant after the owner declined the optional stream",
+              issued && named(FIXTURE.optional) === undefined,
+              "The optional stream the owner declined is absent from the issued grant.",
+              "The issued grant carries an optional stream the owner declined, or no valid grant was issued."
+            ),
+            "6.11-1b": observed(
+              "Approved grant after the owner declined the optional stream",
+              issued && named(FIXTURE.optional) === undefined,
+              "The optional stream the owner declined is absent from the issued grant.",
+              "The issued grant carries an optional stream the owner declined, or no valid grant was issued."
+            ),
+            "6.11-2": observed(
+              "Owner declined the only stream the request offered",
+              noStreamsResult.query?.get("error") === "access_denied" && !noStreamsResult.code,
+              "Leaving no stream was refused as access_denied with no authorization code.",
+              "A selection that left no stream was not refused as access_denied without a code."
+            ),
+            // Core 4.3-6: an envelope the owner finds unacceptable is the owner declining the stream it belongs to. The
+            // optional stream the owner declined must be omitted; the required one must refuse issuance. Other
+            // envelope-review bindings (4.3-5's disclosure at review) stay with the legacy envelope case.
+            "4.3-6a": observed(
+              "Approved grant after the owner declined the optional stream",
+              issued && named(FIXTURE.optional) === undefined,
+              "The optional stream the owner declined is absent from the issued grant.",
+              "The issued grant carries an optional stream the owner declined, or no valid grant was issued."
+            ),
+            // Core 4.3-6b states only that issuance is refused: the error code is 6.11-2's and AS-30d's duty, not this one's.
+            "4.3-6b": observed(
+              "Owner declined the required stream while the optional stream stayed selected",
+              REFUSAL_ERRORS.has(requiredDeclinedResult.query?.get("error") ?? "") && !requiredDeclinedResult.code,
+              "Declining the required stream refused issuance with an error and no authorization code.",
+              "Declining the required stream still issued an authorization code."
+            ),
+            "6.11-9": onRetained(
+              observed(
+                "Approved grant's required_fields for the required stream",
+                issued && isDeepStrictEqual(requiredRow?.required_fields, [FIXTURE.floor]),
+                "required_fields is the schema floor, not a value derived from the minimum.",
+                "The issued required_fields differ from the schema floor, or no valid grant was issued."
+              )
+            ),
+            "6.14-5": observed(
+              "Approved grant after the owner kept the required stream",
+              issued && requiredRow !== undefined,
+              "The required stream the owner kept is retained in the issued grant.",
+              "The issued grant does not retain the required stream the owner kept."
+            ),
+            "6.15-4": onRetained(
+              observed(
+                "Approved grant's field selection for the required stream",
+                issued && Array.isArray(requiredRow?.fields) && requiredRow.fields.includes(FIXTURE.minimum),
+                "The issued stream includes every minimum.fields member.",
+                "The issued stream omits a member of minimum.fields."
+              )
+            ),
+            "6.15-10": onRetained(
+              observed(
+                "Approved grant's time window for the required stream",
+                issued && windowHoldsMinimum,
+                "The issued time window contains the whole minimum window.",
+                "The issued time window does not contain the whole minimum window."
+              )
+            ),
+            "6.15-11": observed(
+              "Owner-approved selections below the required stream's minimum",
+              [belowResult, timeResult].every(({ query, code }) => REFUSAL_ERRORS.has(callbackError(query)) && !code),
+              "Selections below the field and time minimum were refused with no authorization code.",
+              "A selection below the required stream's minimum was issued an authorization code."
+            ),
+          },
+        };
+      }
+    ),
+    verdict: "per-record" as const,
+  },
+
+  // AS-30d is the unmet-minimum refusal's error code, judged only from the below-minimum selections.
+  // The ceiling, the floor and the empty approval belong to the records above; a control that cannot
+  // be issued leaves this record Not verified. Core 6.15-12 states the same refusal for the OAuth binding,
+  // and the same two refusals observe it.
+  defineAuthorizationCase(["AS-30d", "6.15-12"], "unmet-minimum-is-access-denied", async (family) => {
+    const { detail, chosen, approved } = await minimaFixture(family);
+    input(
+      approved.response?.status === 200 && Array.isArray(approved.grant.streams),
+      "A valid selection at the minimum that issues a grant"
+    );
+    const below = await stage(family, detail, {
+      streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.floor, FIXTURE.removable] } },
+    });
+    const timeBelowMinimum = await stage(family, detail, {
+      streams: { [FIXTURE.stream]: { ...chosen, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } } },
+    });
+    const denials = await Promise.all([below, timeBelowMinimum].map((candidate) => candidate.finish()));
+    return observed(
+      "Owner selections below a required stream's minimum",
+      denials.every(({ query, code }) => query?.get("error") === "access_denied" && !code),
+      "Selections below the field and time minimum were refused as access_denied.",
+      "A selection below the required minimum was not reported as access_denied."
+    );
+  }),
+
+  perRecordCase(
+    ["AS-31a", "AS-31b", "AS-31c", "7.24-3", "6.16-9", "6.16-10", "6.16-11", "6.16-12"],
+    "request-commitments-and-retention-shape",
+    async (family) => {
+      const client = await oauth(family);
+      const detail = selection({ retention: RETENTION, purpose_description: PURPOSE_DESCRIPTION });
+      const control = await issue(family, detail);
+      const invalid = await client.submit([selection({ retention: { ...RETENTION, max_duration: "P1M" } })]);
+      const { shown } = control.review;
+      const retained = await control.review.retained();
+      const requested = "Owner review, retained terms and issued grant for the current request";
+      const purposeOf = (terms: typeof shown) =>
+        terms?.purposeCode === detail.purpose_code && terms?.purposeDescription === PURPOSE_DESCRIPTION;
+      const retentionOf = (terms: typeof shown) => isDeepStrictEqual(terms?.retention, RETENTION);
+      const grantTerms =
+        control.grant.purpose_code === detail.purpose_code &&
+        control.grant.purpose_description === PURPOSE_DESCRIPTION &&
+        isDeepStrictEqual(control.grant.retention, RETENTION);
+      // An input the run lacks is Not verified naming it, never a mismatch: only terms that were observed can differ.
+      const missing = (missingInput: string): AssertionOutcome => ({
+        outcome: "not-verified",
+        missingInput,
+        cause: "target",
+      });
+      const FINAL_REVIEW = "The terms the final owner review shows for the current request";
+      const changed =
+        !grantTerms ||
+        (shown !== null && !(purposeOf(shown) && retentionOf(shown))) ||
+        (retained !== null && !(purposeOf(retained) && retentionOf(retained)));
+      let termsPreserved: AssertionOutcome;
+      if (changed) {
+        termsPreserved = observed(
+          requested,
+          false,
+          "",
+          "Purpose or retention changed between the current request, owner review, grant or retained evidence."
+        );
+      } else if (retained === null) {
+        termsPreserved = missing("The retained consent evidence for the approved request");
+      } else if (shown === null) {
+        termsPreserved = missing(FINAL_REVIEW);
+      } else {
+        termsPreserved = observed(
+          requested,
+          true,
+          "The current request's purpose and retention survive review, issuance and consent evidence.",
+          ""
+        );
+      }
+      const grammar = observed(
+        "Malformed retention request",
+        await publicRefusal(invalid),
+        "The non-PnD limit was refused.",
+        "The request with a non-PnD limit was not refused as invalid_authorization_details."
+      );
+      const { renderedHtml: html } = control.review;
+      const envelope =
+        html === undefined
+          ? missing("The rendered final owner review")
+          : observed(
+              "Rendered owner review",
+              affirmsDisclosure(html, ENVELOPE_DISCLOSURE),
+              "The review states that every disclosed record includes envelope identifiers.",
+              "The review omits the statement about envelope identifiers."
+            );
+      // Core 1282 puts the purpose and the retention in final owner review; retained evidence is AS-31a's.
+      const finalReview = (matches: boolean, success: string, failure: string) =>
+        shown === null ? missing(FINAL_REVIEW) : observed("Final owner review", matches, success, failure);
+      return {
+        byRecord: {
+          "AS-31a": termsPreserved,
+          "AS-31b": grammar,
+          "AS-31c": envelope,
+          "7.24-3": grammar,
+          // The resolved purpose is shown at final review, and the same purpose is in the grant.
+          "6.16-9": finalReview(
+            purposeOf(shown),
+            "The final review shows the requested purpose.",
+            "The final review shows a purpose other than the requested one."
+          ),
+          "6.16-10": observed(
+            requested,
+            control.grant.purpose_code === detail.purpose_code &&
+              control.grant.purpose_description === PURPOSE_DESCRIPTION,
+            "The issued grant carries the requested purpose code and description.",
+            "The issued grant carries a purpose other than the requested one."
+          ),
+          // Retention is specified in this request, so the review must show it.
+          "6.16-11": finalReview(
+            retentionOf(shown),
+            "The final review shows the requested retention.",
+            "The final review omits or changes the requested retention."
+          ),
+          "6.16-12": observed(
+            requested,
+            isDeepStrictEqual(control.grant.retention, RETENTION),
+            "The issued grant carries the requested retention.",
+            "The issued grant omits or changes the requested retention."
+          ),
+        },
+      };
+    }
+  ),
+
+  defineAuthorizationCase(["7.24-3", "7.24-2"], "retention-duration-is-whole-days", async (family) => {
+    const client = await oauth(family);
+    // The month form is the one the commitments case above refuses. These are the other forms Core names, and the edges of a positive whole number of days.
+    const invalid: readonly unknown[] = ["P1Y", "P1W", "PT24H", "P1DT1H", "P0D", "P-1D", "P1.5D", "1D", 7];
+    const control = await client.submit([selection({ retention: { ...RETENTION, max_duration: "P7D" } })]);
+    const replies = await Promise.all(
+      invalid.map((max_duration) => client.submit([selection({ retention: { ...RETENTION, max_duration } })]))
+    );
+    // The P7D control is the valid form: a server that refuses it too shows no refusal that the invalid form caused.
+    const decisions = await decideRefusals(
+      [control],
+      replies.map((reply) => [reply])
+    );
+    return withExchangeEvidence(
+      refusalOutcome(
+        decisions,
+        invalid.map((_, index) => index),
+        "OAuth authorization requests for a P7D control and durations in other forms"
+      ),
+      await exchangeEvidence(control, ...replies)
+    );
+  }),
+
+  defineAuthorizationCase(["7.15-10"], "owner-ending-disposition-choice", async (family) => {
+    const open = input(family.narrowing, "Interactive owner ending review");
+    const old = await issue(family, selection(continuous));
+    const grantId = input(text(old.grant.grant_id), "Issued grant for the owner review");
+    const review = input(await open(grantId), "Owner review before ending the grant");
+    return observed(
+      "Owner review before confirmation",
+      review.keep.trim().length > 0 && review.delete.trim().length > 0 && review.preselected === null,
+      "The owner review offered keep and delete with neither preselected.",
+      "The owner review omitted a disposition or preselected one."
+    );
+  }),
+
+  defineAuthorizationCase(["7.12-1"], "owner-revokes-before-narrower-grant", async (family) => {
+    const open = input(family.narrowing, "Owner withdrawal to narrow a grant");
+    const inspect = input(family.introspect, "Grant activity observation");
+    const old = await issue(family, selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] }));
+    const id = input(text(old.grant.grant_id), "Original grant");
+    const token = input(text(old.body.access_token), "Original issued access");
+    const review = input(await open(id), "Owner withdrawal decision");
+    const before = record(await inspect(token)).active;
+    await review.finish("keep");
+    const after = record(await inspect(token)).active;
+    if (before === true && after === true) {
+      return observed(
+        "Owner withdrawal and original grant activity",
+        false,
+        "",
+        "The old grant was still active after the owner confirmed withdrawal."
+      );
+    }
+    const outcome = await attempt(family, selection(continuous));
+    const distinct = outcome.issued && outcome.grant.grant_id !== id;
+    const narrower = outcome.issued && isNarrower(old.grant, outcome.grant);
+    const evidence = [
+      {
+        source: "Owner ending action and original grant observation",
+        observation: captureBodyShape({ before, after, distinct, narrower }, true),
+      },
+    ] as const;
+    if (before === true && outcome.issued && !(distinct && narrower)) {
+      return {
+        outcome: "fail",
+        detail: "The owner did not revoke the old grant before issuing a distinct narrower one.",
+        evidence,
+      };
+    }
+    if (before !== true || after !== false || !distinct || !narrower) {
+      return {
+        outcome: "not-verified",
+        missingInput: "An active original grant, its owner ending, and issuance of a distinct narrower grant.",
+      };
+    }
+    return withExchangeEvidence({ outcome: "pass", evidence }, await exchangeEvidence(old.response, outcome.response));
+  }),
+
+  ...(
+    [
+      ["7.12-2", "narrowing-explains-delete", "delete"],
+      ["7.12-3", "narrowing-explains-keep", "keep"],
+    ] as const
+  ).map(([id, suffix, option]) =>
+    defineAuthorizationCase([id], suffix, async (family) => {
+      const open = input(family.narrowing, "Owner-facing narrowing review");
+      const old = await issue(family, selection(continuous));
+      const grantId = input(text(old.grant.grant_id), "Original grant for the owner choice");
+      const review = input(await open(grantId), "Owner review before final confirmation");
+      return assessNarrowingDisclosure(family, grantId, review, [option]);
+    })
+  ),
+
+  defineAuthorizationCase(
+    ["AS-46a", "AS-46b", "AS-46c", "AS-46d"],
+    "narrowing-by-revoke-and-reissue",
+    async (family) => {
+      const start = input(family.narrowing, "Owner narrowing and disposition surface");
+      const introspect = input(family.introspect, "Authenticated RS grant observation");
+      const old = await issue(family, selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] }));
+      const oldId = input(text(old.grant.grant_id), "Old grant ID");
+      const oldToken = input(text(old.body.access_token), "Old grant's access token");
+      const interfaceReview = input(await start(oldId), "Old grant narrowing review");
+      const activeBefore = record(await introspect(oldToken)).active;
+      await interfaceReview.finish("keep");
+      const reissued = await issue(family, selection(continuous));
+      const narrowed =
+        activeBefore === true &&
+        record(await introspect(oldToken)).active === false &&
+        reissued.response?.status === 200 &&
+        reissued.grant.grant_id !== oldId &&
+        isNarrower(old.grant, reissued.grant) &&
+        interfaceReview.preselected === null;
+      if (!narrowed) {
+        return observed(
+          "Owner disposition, old grant enforcement and distinct reissued grant",
+          false,
+          "",
+          "The owner review preselected a disposition or did not revoke the old grant before issuing a narrower one."
+        );
+      }
+      const disclosure = await assessNarrowingDisclosure(family, oldId, interfaceReview, ["keep", "delete"]);
+      return withExchangeEvidence(disclosure, await exchangeEvidence(old.response, reissued.response));
+    }
+  ),
+
+  // AS-51a is the floor frozen into the issued grant. AS-51b is the same floor on every surface that carries it: the
+  // reviewed decision evidence, the client-visible grant and the grant returned through introspection.
+  perRecordCase(["AS-51a", "AS-51b"], "required-fields-in-review-and-results", async (family) => {
+    const introspect = input(family.introspect, "Authenticated RS grant observation");
+    const issued = await issue(
+      family,
+      selection({
+        streams: [
+          {
+            ...required,
+            fields: [FIXTURE.minimum],
+            minimum: { fields: [FIXTURE.minimum] },
+          },
+        ],
+      })
+    );
+    const token = input(text(issued.body.access_token), "Grant access token");
+    const rs = grantFrom(record(await introspect(token)));
+    const frozen = (grant: Detail) =>
+      isDeepStrictEqual(stream(grant).required_fields, [FIXTURE.floor]) &&
+      Array.isArray(stream(grant).fields) &&
+      (stream(grant).fields as unknown[]).includes(FIXTURE.minimum);
+    const evidence = [
+      ["final owner review", issued.review.shown],
+      ["review artifact", issued.review.artifact],
+      ["retained consent evidence", await issued.review.retained()],
+    ] as const;
+    const carriesFloor = (surface: (typeof evidence)[number][1]) =>
+      isDeepStrictEqual(surface?.streams[0]?.required_fields, [FIXTURE.floor]);
+    const grantsFrozen = [issued.grant, rs].every(frozen);
+    const wrongEvidence = evidence.some(([, surface]) => surface !== null && !carriesFloor(surface));
+    const absentEvidence = evidence.flatMap(([name, surface]) => (surface === null ? [name] : []));
+    return {
+      byRecord: {
+        "AS-51a": observed(
+          "Client-visible and RS-visible issued grant",
+          grantsFrozen,
+          "The issued grant carries the schema-required floor, independent of the requested minimum.",
+          "The issued grant omitted or modified the frozen schema-required floor."
+        ),
+        "AS-51b": floorOnEverySurface(grantsFrozen, wrongEvidence, absentEvidence),
+      },
+    };
+  }),
+
+  {
+    ...defineAuthorizationCase(["AS-51c", "7-1400-6"], "empty-required-floor-is-explicit", async (family) => {
+      const declare = input(
+        family.controls?.declareEmptyRequiredFloor,
+        "Source declaration control for a stream whose schema requires no field"
+      );
+      const introspect = input(family.introspect, "Authenticated RS grant observation");
+      const { stream: name, field } = await declare();
+      const issued = await issue(family, selection({ streams: [{ name, fields: [field] }] }));
+      const token = input(text(issued.body.access_token), "Access token for the empty-floor grant");
+      const rs = grantFrom(record(await introspect(token)));
+      const rowOf = (surface: { readonly streams: readonly object[] } | null | undefined) =>
+        surface?.streams.find((row) => record(row).name === name);
+      const explicitlyEmpty = (row: unknown) => {
+        const floor = record(row).required_fields;
+        return Array.isArray(floor) && floor.length === 0;
+      };
+      const grantRow = (grant: Detail) =>
+        Array.isArray(grant.streams) ? grant.streams.find((row) => record(row).name === name) : undefined;
+      const issuedRow = grantRow(issued.grant);
+      const surfaces = [
+        rowOf(issued.review.shown),
+        rowOf(issued.review.artifact),
+        rowOf(await issued.review.retained()),
+        issuedRow,
+        grantRow(rs),
+      ];
+      // A row that states a wrong floor fails the record whatever else is missing; only a clean set is gated.
+      const present = surfaces.filter((row) => row !== undefined);
+      const matches = present.every(explicitlyEmpty);
+      const all = observed(
+        "Reviewed, retained, client-visible and RS-visible required fields of a stream that requires none",
+        matches,
+        "Every surface carries required_fields as an explicit empty array.",
+        "A review, grant or introspection result left out required_fields or gave a different set for a stream that requires no field."
+      );
+      const grantFloor =
+        issuedRow === undefined
+          ? {
+              outcome: "not-verified" as const,
+              missingInput: "The issued grant row for the stream whose floor is empty.",
+            }
+          : observed(
+              "Issued empty-floor grant",
+              explicitlyEmpty(issuedRow),
+              "The issued grant represents the empty floor as [].",
+              "The issued grant does not represent the empty floor as []."
+            );
+      return {
+        byRecord: {
+          "AS-51c":
+            matches && present.length !== surfaces.length
+              ? {
+                  outcome: "not-verified",
+                  missingInput: "Review, grant and introspection rows for the empty-floor stream",
+                }
+              : all,
+          "7-1400-6": grantFloor,
+        },
+      };
+    }),
+    verdict: "per-record" as const,
+  },
+
+  defineAuthorizationCase(["AS-51d"], "frozen-floor-survives-declaration-revision", async (family) => {
+    const publish = input(family.controls?.publishNextDeclaration, "Install the next synthetic declaration");
+    const introspect = input(family.introspect, "Authenticated RS grant observation");
+    const detail = selection({ ...continuous, streams: [{ ...plain, fields: [FIXTURE.minimum] }] });
+    const issued = await issue(family, detail);
+    const token = input(text(issued.body.access_token), "Grant access token");
+    const refresh = input(text(issued.body.refresh_token), "Refresh token of a continuous grant");
+    const floorOf = (grant: Detail) => stream(grant).required_fields;
+    const before = floorOf(issued.grant);
+    const introspectedBefore = floorOf(grantFrom(record(await introspect(token))));
+    const next = await publish();
+    const introspected = floorOf(grantFrom(record(await introspect(token))));
+    if (!(isDeepStrictEqual(before, [FIXTURE.floor]) && isDeepStrictEqual(introspected, introspectedBefore))) {
+      // The introspection already shows the floor moved; a later failed refresh cannot make that unobserved.
+      return observed(
+        "One grant's required fields before and after a declaration revision, by introspection",
+        false,
+        "",
+        "A later declaration revision changed the required fields frozen into an existing grant."
+      );
+    }
+    const refreshed = await issued.client.refresh(refresh);
+    input(refreshed.status === 200, "Successful refresh token exchange");
+    const afterRefresh = floorOf(grantFrom(record(await refreshed.json())));
+    // The revision is in force: a grant issued after it freezes the new floor.
+    const later = floorOf((await issue(family, detail)).grant);
+    return observed(
+      "One grant's required fields before and after a declaration revision, by introspection and refresh",
+      isDeepStrictEqual(afterRefresh, before) && Array.isArray(later) && later.includes(next.addedField),
+      "The grant's frozen floor stayed unchanged while a new grant froze the revised floor.",
+      "A later declaration revision changed the required fields frozen into an existing grant."
+    );
+  }),
+
+  // One transcript, one predicate per record: optional omission (AS-53a), the required-stream refusal (AS-53b) and
+  // the public refusal of malformed minimum syntax (AS-53c, AS-30e) against a control accepted before the change.
+  perRecordCase(["AS-53a", "AS-53b", "AS-53c", "AS-30e"], "omission-and-required-ineligibility", async (family) => {
+    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
+    const client = await oauth(family);
+    const detail = selection({ streams: [required, optional] });
+    const controlResponse = await client.submit([detail]);
+    await setEligibility("optional-ineligible");
+    const retained = await issue(family, detail);
+    const cannot = await stage(family, selection({ streams: [required, { ...optional, necessity: "required" }] }));
+    const refused = await cannot.finish();
+    const bad = [
+      {},
+      { fields: [] },
+      { fields: [FIXTURE.minimum, FIXTURE.minimum] },
+      { records: 1 },
+      { fields: [FIXTURE.outside] },
+      { time_range: { since: MINIMUM_RANGE.since } },
+    ];
+    const probes = await Promise.all(
+      bad.map(async (minimum) => [await client.submit([selection({ streams: [{ ...required, minimum }] })])])
+    );
+    const malformed = refusalOutcome(
+      await decideRefusals([controlResponse], probes),
+      bad.map((_, index) => index),
+      "Requests with malformed minimum syntax, after an accepted control"
+    );
+    return {
+      byRecord: {
+        "AS-53a": observed(
+          "Grant issued while the optional stream is ineligible",
+          retained.response?.status === 200 &&
+            Array.isArray(retained.grant.streams) &&
+            retained.grant.streams.length === 1 &&
+            stream(retained.grant).name === FIXTURE.stream,
+          "The ineligible optional stream was left out of the issued grant and the required stream kept.",
+          "The ineligible optional stream was not left out, or the grant lost the required stream."
+        ),
+        "AS-53b": observed(
+          "Owner decision on a request whose ineligible stream is required",
+          refused.query?.get("error") === "access_denied" && !refused.code,
+          "Required ineligibility was refused as access_denied.",
+          "A request whose required stream is ineligible was not refused as access_denied."
+        ),
+        "AS-53c": malformed,
+        "AS-30e": malformed,
+      },
+    };
+  }),
+
+  defineAuthorizationCase(["7.2-13"], "earlier-consent-text-retained", async (family) => {
+    const issued = await issue(family, selection(), {
+      streams: { [FIXTURE.stream]: { fields: [FIXTURE.floor, FIXTURE.minimum] } },
+    });
+    input(issued.issued, "A successful exchange for the earlier approval");
+    const earlier = input(issued.review.earlierSteps, "Earlier consent display observation");
+    const retained = input(await issued.review.retained(), "Retained consent evidence for the earlier approval");
+    const selected = earlier.filter(({ affectedChoice }) => affectedChoice);
+    input(selected.length > 0, "An earlier step whose declaration wording affected the owner's choice");
+    return observed(
+      "Earlier choice step, final review and retained approval",
+      selected.every(({ label }) =>
+        earlierChoiceLabelBound(
+          label,
+          retained.earlierDeclarationLabels,
+          issued.review.shown?.declarationLabel,
+          issued.review.artifact?.declarationLabel,
+          retained.declarationLabel
+        )
+      ),
+      "Earlier declaration wording that affected the owner's choice remains bound to the approval.",
+      "An earlier choice used declaration wording absent from both binding and consent evidence."
+    );
+  }),
+];
