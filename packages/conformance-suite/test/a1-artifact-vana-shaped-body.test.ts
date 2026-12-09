@@ -148,6 +148,48 @@ describe("AS-15 final approval artifact in a product's own envelope", () => {
   });
 });
 
+describe("AS-15 review record binding", () => {
+  it("is not run for the lifecycle terms when the target supplies no client id", async () => {
+    const result = await run(TERMS_CASE, same, false);
+    assert.equal(result.outcome, "not-run", result.detail ?? "");
+  });
+  it("is not run when a duplicate row for the selected stream contradicts the first", async () => {
+    const result = await run(TERMS_CASE, (body) => {
+      const data = body.data as { streams: Record<string, unknown>[] };
+      const [row] = data.streams;
+      const other = {
+        ...row,
+        time_constraint: { field: "x", since: "2001-01-01T00:00:00Z", until: "2002-01-01T00:00:00Z" },
+      };
+      return { ...body, data: { ...data, streams: [row as Record<string, unknown>, other] } };
+    });
+    assert.equal(result.outcome, "not-run", result.detail ?? "");
+  });
+  it("fails when the review revision at review_digest differs from the issued one", async () => {
+    const result = await run(CLAIMS_CASE, (body) => ({ ...body, review_digest: "stale-revision" }));
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+  it("is not run when a differing revision sits in a record bound to another client", async () => {
+    const result = await run(CLAIMS_CASE, (body) => ({
+      ...body,
+      requester: { ...(body.requester as object), client_id: "some-other-client" },
+      review_digest: "stale-revision",
+    }));
+    assert.equal(result.outcome, "not-run", result.detail ?? "");
+  });
+  it("is not run when attribution equals the request client id but the requester record is another client's", async () => {
+    const result = await run(CLAIMS_CASE, (body) => {
+      const requester = body.requester as { client_id: string };
+      return {
+        ...body,
+        requester: { ...requester, client_id: "some-other-client" },
+        client_claims: { ...(body.client_claims as object), attributed_to: requester.client_id },
+      };
+    });
+    assert.equal(result.outcome, "not-run", result.detail ?? "");
+  });
+});
+
 describe("AS-15 client claims attribution in a product's own envelope", () => {
   it("passes when the claims are attributed to the display name the artifact binds to the client id", async () => {
     const result = await run(CLAIMS_CASE, same);

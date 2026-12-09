@@ -637,10 +637,12 @@ function heldLifecycleTerms(
   const streams = (
     product ? (product.data.streams as unknown[]) : Array.isArray(review.streams) ? review.streams : []
   ).map(reviewObject);
-  const row = streams.find((candidate) => candidate?.name === streamName);
+  const rows = streams.filter((candidate) => candidate?.name === streamName);
+  const row = rows[0];
   const constraint =
     reviewObject(row?.time_constraint) ?? (product ? undefined : (reviewObject(row?.timeConstraint) ?? row));
   return {
+    ambiguousRows: rows.length > 1,
     heldDuration: heldRetention?.max_duration ?? heldRetention?.maxDuration,
     heldExpiry: heldRetention?.on_expiry ?? heldRetention?.onExpiry,
     field: constraint?.field ?? constraint?.temporal_field,
@@ -681,8 +683,7 @@ function reviewLifecycleTerms(
     !(
       review &&
       (synthetic ||
-        (!reference &&
-          (staged.requestClientId === undefined || product?.requester.client_id === staged.requestClientId)) ||
+        (!reference && product?.requester.client_id === staged.requestClientId) ||
         (reference &&
           review.version === REFERENCE_APPROVAL_REVIEW_VERSION &&
           root?.batch === false &&
@@ -691,7 +692,16 @@ function reviewLifecycleTerms(
   ) {
     return notRun(reason.control("stageApproval.approvalArtifact", unobserved), evidence);
   }
-  const { heldDuration, heldExpiry, field, since, until } = heldLifecycleTerms(review, product, streamName);
+  const { ambiguousRows, heldDuration, heldExpiry, field, since, until } = heldLifecycleTerms(
+    review,
+    product,
+    streamName
+  );
+  // Two rows for one stream may contradict each other; the artifact then does not say which one is the
+  // selection's, so nothing is judged.
+  if (product && ambiguousRows) {
+    return notRun(reason.control("stageApproval.approvalArtifact", unobserved), evidence);
+  }
   if (
     !synthetic &&
     (typeof heldDuration !== "string" ||
@@ -1023,10 +1033,36 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         | { attributed_to?: unknown; commitments?: unknown }
         | null
         | undefined;
-      const revisionIssued =
-        reviewRevision !== undefined &&
-        (synthetic ? response.review_revision === reviewRevision : product?.root.review_digest === reviewRevision);
-      if (!(bound && typeof bound === "object" && revisionIssued)) {
+      // Bind the artifact's own requester to the independently supplied client id before reading anything
+      // that names a client; a record for another client is not evidence about this request.
+      if (product && product.requester.client_id !== requestClientId) {
+        return notRun(
+          reason.control(
+            "stageApproval.approvalArtifact",
+            "The artifact's requester record is not bound to the requesting client's id."
+          ),
+          evidence
+        );
+      }
+      const heldRevision = synthetic ? response.review_revision : product?.root.review_digest;
+      if (!(bound && typeof bound === "object" && reviewRevision !== undefined && heldRevision !== undefined)) {
+        return notRun(
+          reason.control(
+            "stageApproval.approvalArtifact",
+            "The staged response does not expose claims together with its issued review revision."
+          ),
+          evidence
+        );
+      }
+      // A revision the record carries at its fixed path that differs from the issued one is a proven
+      // binding failure of the independently authenticated review, not missing evidence.
+      if (product && typeof heldRevision === "string" && heldRevision !== "" && heldRevision !== reviewRevision) {
+        return fail(
+          "The approval artifact's review revision differs from the revision issued for this review.",
+          evidence
+        );
+      }
+      if (heldRevision !== reviewRevision) {
         return notRun(
           reason.control(
             "stageApproval.approvalArtifact",
