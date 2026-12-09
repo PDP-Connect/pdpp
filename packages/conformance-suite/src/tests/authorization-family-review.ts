@@ -45,6 +45,7 @@ import {
   reviewWordingOutcome,
 } from "./consent-artifact.ts";
 import { retainedViewName } from "./retained-selection-names.ts";
+import { observeConsentUiLocale } from "./consent-ui-locale.ts";
 import { DATE_RANGE, displayedRetentionHours, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
 
 const instantDetail = selection({
@@ -802,21 +803,20 @@ export const AUTHORIZATION_REVIEW_CASES = [
     ...defineAuthorizationCase(["6.R1057-1", "6.5-4"], "server-access-mode-prose-and-language", async (family) => {
       const client = await oauth(family);
       const advertised = (await discovery(family)).ui_locales_supported;
-      const supportsFixtureLanguages =
-        Array.isArray(advertised) &&
-        ["es", "fr"].every((language) =>
-          advertised.some((tag) => typeof tag === "string" && tag.toLowerCase() === language)
-        );
       const vectors = [
-        { accessMode: "single_use" as const, language: "es-MX", locales: "fr-CA es", expected: "es" },
-        { accessMode: "continuous" as const, language: undefined, locales: "eo fr-CA es", expected: "fr" },
+        { accessMode: "single_use" as const, requested: ["fr"] },
+        { accessMode: "continuous" as const, requested: ["eo", "es-MX", "fr"] },
       ];
-      const captured = await Promise.all(
-        vectors.map(async ({ accessMode, language, locales }) => {
-          const reply = await client.direct([selection({ access_mode: accessMode })], { ui_locales: locales });
-          return (await reviewFrom(family, reply, language ? { language } : {})).displayedAccessMode;
+      const reviews = await Promise.all(
+        vectors.map(async ({ accessMode, requested }) => {
+          const staged = await client.stage(
+            [selection({ access_mode: accessMode })],
+            { ui_locales: requested.join(" ") }
+          );
+          return reviewFrom(family, await staged.open());
         })
       );
+      const captured = reviews.map(({ displayedAccessMode }) => displayedAccessMode);
       const modeMismatch = captured.some((row, index) => row && row.mode !== vectors[index]?.accessMode);
       const modeVerdict =
         modeMismatch || captured.every(Boolean)
@@ -833,24 +833,23 @@ export const AUTHORIZATION_REVIEW_CASES = [
                 "A semantic capture of AS-authored access-mode prose"
               ),
             };
-      const languageMismatch =
-        supportsFixtureLanguages &&
-        captured.some(
-          (row, index) => typeof row?.language === "string" && row.language.toLowerCase() !== vectors[index]?.expected
-        );
+      const languages = reviews.map((page, index) =>
+        observeConsentUiLocale(page, vectors[index]?.requested ?? [], advertised)
+      );
+      const languageMismatch = languages.includes("different");
       const languageVerdict =
-        supportsFixtureLanguages && (languageMismatch || captured.every((row) => typeof row?.language === "string"))
+        languageMismatch || (languages.includes("matched") && !languages.includes("unobserved"))
           ? observed(
               "Final owner review",
               !languageMismatch,
-              "The sampled AS-authored prose followed owner then request language priority.",
-              "AS-authored prose selected a different advertised language than the priority list."
+              "AS-authored consent prose followed the client's requested language when supported.",
+              "AS-authored consent prose used a different language from the supported request preference."
             )
           : {
               outcome: "not-run" as const,
               reason: reason.fixture(
-                "paired-language-controls",
-                "Observed AS prose in both owner-preference and request-priority language controls"
+                "consent-ui-locale",
+                "A captured consent language and visible AS-authored prose for a supported request preference"
               ),
             };
       return { byRecord: { "6.R1057-1": modeVerdict, "6.5-4": languageVerdict } };
