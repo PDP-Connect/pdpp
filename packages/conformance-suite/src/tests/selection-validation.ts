@@ -536,14 +536,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     requirementId: "AS-2",
     assertion: "A selection request naming a declared top-level field is accepted.",
     async run({ adapter, streams }) {
-      if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public source capabilities independent of owner eligibility."
-          )
-        );
-      }
+      // An accepted request needs no public-capability claim; only attributing a refusal does (checked below).
       const [seeded] = streams;
       if (!seeded) {
         return notRun(reason.fixture("seeded-streams", "No seeded stream, so there is no declared field to select."));
@@ -571,6 +564,15 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isRefused(outcome)) {
+        if (!adapter.selectionCapabilitiesArePublic) {
+          return notRun(
+            reason.control(
+              "selectionCapabilitiesArePublic",
+              "The adapter has not established public source capabilities independent of owner eligibility, so a refusal cannot be attributed to the field."
+            ),
+            evidence
+          );
+        }
         return seeded.expectedExplicitFieldSelection === true
           ? fail(
               "The AS refused a valid selection on a stream independently known to support explicit fields.",
