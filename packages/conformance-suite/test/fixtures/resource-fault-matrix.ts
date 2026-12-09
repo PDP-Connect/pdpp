@@ -193,6 +193,8 @@ export const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[
   "8.L2179a": ["RS-15a"],
   "8.L2179c": ["RS-15a"],
   "8.L2185a": ["RS-15a"],
+  // A data-only caller that can run the provider action also breaks the data grant's separation (RS-27b).
+  "8.2-1": ["RS-27b"],
   // The protected resource metadata probes check declared granularity.
   "8.10-5": ["RS-16a"],
   "8.L2048a": ["RS-16a"],
@@ -211,6 +213,8 @@ function casesDecidingFault(fault: ResourceFault): readonly string[] {
 // A fault can also remove a prerequisite for a different oracle. Each disappearance has to name that input.
 const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonly [string, string])[]>>> = {
   "RS-6": RS6_MISSING,
+  // Without the action denial RS-27a has no refusal to compare its read with.
+  "8.2-1": [["RS-27a/action-denial-leaves-an-independent-read-grant-in-force", "a decoded provider action denial"]],
   // An RS that ignores a fresh inactive answer fails 8.1-4; the cache duty has no observation of its own there.
   "8.1-4": [
     [

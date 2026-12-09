@@ -29,7 +29,8 @@ function stamp(
   fault: ResourceFault | undefined
 ) {
   const { journal } = caller;
-  if (!caller.actionAllowed) {
+  // The 8.2-1 fault lets a data-only caller run the provider action.
+  if (!caller.actionAllowed && fault !== "8.2-1") {
     caller.readBlocked = fault === "RS-27a";
     return jsonReply(403, DENIED);
   }
