@@ -9,6 +9,7 @@
     ".": "./src/index.ts",
     "./adapter": "./src/harness/adapter.ts",
     "./client-adapter": "./src/harness/client-adapter.ts",
+    "./controls/v1": "./src/controls/index.ts",
     "./report": "./src/report/result.ts",
     "./requirements-report": "./src/report/requirements.ts"
   },
