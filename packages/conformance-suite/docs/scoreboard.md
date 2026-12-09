@@ -24,8 +24,8 @@ The folder must hold `assessment.json`, `evidence/manifest.json` and `evidence/p
 
 ## The three numbers
 
-- **N1, promoted tests**: finished tests that the promotion record lists, out of all tests. The record is `promotion/promoted.json` by default. It is a list of `{test, reviewer, coreLines, commit, note}`. Put the full test id in `test`, as the scoreboard prints it.
-- **N2, covered requirements**: selected requirements that name at least one test, or whose evidence method is `signed-statement` and a signed statement names them, out of all selected requirements. Uncovered requirements print on their own line and are not in the ratio. A requirement counts as covered when it names a test id, even if the run does not contain that test.
+- **N1, promoted tests**: finished tests that the promotion record lists, out of all tests. The record is `promotion/promoted.json` by default. It is a list of `{test, reviewer, coreLines, commit, note}`, plus `partial` and `unchecked` on a partial entry. Put the full test id in `test`, as the scoreboard prints it.
+- **N2, requirements checked**: two counts out of all selected requirements, never added together. **Fully checked**: at least one mapped test is finished, listed in the promotion record and not partial, or a signed statement names the requirement (evidence method `signed-statement`). **Partly checked**: every mapped, finished, promoted test is partial. A promotion entry is partial when it has `"partial": true` and an `"unchecked"` phrase saying what the test leaves unchecked. Uncovered requirements print on their own line and are not in the ratio. The report lists each partial test with its core lines and unchecked phrase (`uncheckedParts` in `--json`).
 - **N3, reviewed failures**: fail or warning tests whose entry in the `--expected` file has a non-empty `second-review`, out of all fail and warning tests. Without `--expected`, N3 is 0.
 
 If the manifest's `commandMode` is not `full-suite`, or the run has other than one run, the scoreboard prints `PARTIAL RUN: no scoreboard numbers` in place of the three numbers. The other sections still print.

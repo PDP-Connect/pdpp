@@ -63,9 +63,18 @@ type StyleRow = { style: string; counts: Record<string, number>; total: number }
 
 type Numbers = {
   N1: { finishedAndPromoted: number; of: number };
-  N2: { covered: number; of: number; uncovered: number };
+  N2: { fullyChecked: number; partlyChecked: number; of: number; uncovered: number };
   N3: { secondReviewed: number; of: number; expectedFile: string | null };
 };
+
+type Promotion = {
+  test: string;
+  partial: boolean;
+  unchecked: string;
+  coreLines: unknown;
+};
+
+type UncheckedPart = { test: string; coreLines: unknown; unchecked: string };
 
 type Report = {
   source: string;
@@ -74,6 +83,7 @@ type Report = {
   tests: number;
   partialReasons: string[];
   numbers: Numbers | null;
+  uncheckedParts: UncheckedPart[];
   outcomeColumns: string[];
   styles: StyleRow[];
   open: OpenGroup[];
@@ -202,12 +212,46 @@ function readExpectedFile(path: string): ExpectedEntry[] {
   return entries as ExpectedEntry[];
 }
 
-function readPromotions(path: string): string[] {
+function readPromotions(path: string): Promotion[] {
   const entries = readJson<unknown>(path);
   if (!Array.isArray(entries) || !entries.every((e) => hasStringField(e, "test"))) {
     throw new CliError(`${path} must be a JSON array of {"test", ...} objects`);
   }
-  return entries.map((e) => (e as { test: string }).test);
+  return entries.map((e) => {
+    const entry = e as { test: string; partial?: unknown; unchecked?: unknown; coreLines?: unknown };
+    const partial = entry.partial === true;
+    if (partial && !isNonEmpty(entry.unchecked)) {
+      throw new CliError(`${path}: partial test ${entry.test} needs an "unchecked" phrase`);
+    }
+    return {
+      test: entry.test,
+      partial,
+      unchecked: typeof entry.unchecked === "string" ? entry.unchecked : "",
+      coreLines: entry.coreLines ?? [],
+    };
+  });
+}
+
+// A requirement is fully checked when some mapped, finished, promoted test is not
+// partial (or a signed statement names it). It is partly checked when it has mapped,
+// finished, promoted tests and every one of them is partial. The two never merge.
+function checkLevel(
+  r: RequirementRecord,
+  signedIds: Set<string>,
+  finishedIds: Set<string>,
+  promotions: Map<string, Promotion>,
+): "full" | "partial" | "none" {
+  if (r.record.evidenceMethod === "signed-statement" && signedIds.has(r.record.id)) {
+    return "full";
+  }
+  const hits = (r.caseIds ?? [])
+    .map(caseIdOf)
+    .filter((id) => finishedIds.has(id) && promotions.has(id))
+    .map((id) => promotions.get(id) as Promotion);
+  if (hits.some((p) => !p.partial)) {
+    return "full";
+  }
+  return hits.length > 0 ? "partial" : "none";
 }
 
 // Receipt ids read "legacy:<caseId>" or "family:<caseId>".
@@ -260,13 +304,6 @@ function namedRequirementIds(statements: unknown[]): Set<string> {
     }
   }
   return ids;
-}
-
-function hasEvidence(r: RequirementRecord, signedIds: Set<string>): boolean {
-  if ((r.caseIds ?? []).length > 0) {
-    return true;
-  }
-  return r.record.evidenceMethod === "signed-statement" && signedIds.has(r.record.id);
 }
 
 function isNonEmpty(value: unknown): boolean {
@@ -434,12 +471,24 @@ function renderText(r: Report): string[] {
       `N1  finished and listed in the promotion record: ${N1.finishedAndPromoted} of ${N1.of}`,
     );
     lines.push(
-      `N2  selected requirements with a test or signed statement: ${N2.covered} of ${N2.of}`,
+      `N2  selected requirements fully checked: ${N2.fullyChecked} of ${N2.of}`,
     );
+    lines.push(`    selected requirements partly checked: ${N2.partlyChecked} of ${N2.of}`);
     lines.push(`    uncovered requirements (outside the ratio): ${N2.uncovered}`);
     const note = N3.expectedFile === null ? " (no --expected file)" : "";
     lines.push(
       `N3  fail or warning tests with a second review: ${N3.secondReviewed} of ${N3.of}${note}`,
+    );
+  }
+
+  if (r.uncheckedParts.length > 0) {
+    lines.push("");
+    lines.push("Unchecked parts of partial promoted tests");
+    lines.push(
+      ...renderTable(
+        ["test", "core lines", "unchecked"],
+        r.uncheckedParts.map((u) => [u.test, JSON.stringify(u.coreLines), u.unchecked]),
+      ),
     );
   }
 
@@ -513,7 +562,9 @@ function run(argv: string[]): number {
   const assessment = readJson<AssessmentFile>(join(dir, "assessment.json"));
   const manifest = readJson<ManifestFile>(join(dir, "evidence", "manifest.json"));
   const results = readJson<ResultsFile>(join(dir, "evidence", "private", "results.json"));
-  const promoted = new Set(readPromotions(opts.promotions));
+  const promotionList = readPromotions(opts.promotions);
+  const promoted = new Set(promotionList.map((p) => p.test));
+  const promotionByBareId = new Map(promotionList.map((p) => [bareTestId(p.test), p]));
   const expected =
     opts.expected === undefined ? undefined : readExpectedFile(opts.expected);
 
@@ -539,7 +590,15 @@ function run(argv: string[]): number {
   const selected = requirements.filter((r) => r.state === "selected");
   const uncovered = requirements.filter((r) => r.state === "uncovered").length;
   const signedIds = namedRequirementIds(assessment.signedStatements ?? []);
-  const covered = selected.filter((r) => hasEvidence(r, signedIds)).length;
+  const finishedIds = new Set(
+    tests.filter((t) => FINISHED.has(t.outcome)).map((t) => bareTestId(t.id)),
+  );
+  const levels = selected.map((r) => checkLevel(r, signedIds, finishedIds, promotionByBareId));
+  const fullyChecked = levels.filter((l) => l === "full").length;
+  const partlyChecked = levels.filter((l) => l === "partial").length;
+  const uncheckedParts: UncheckedPart[] = promotionList
+    .filter((p) => p.partial && finishedIds.has(bareTestId(p.test)))
+    .map((p) => ({ test: p.test, coreLines: p.coreLines, unchecked: p.unchecked }));
   const mapped = new Set(selected.flatMap((r) => (r.caseIds ?? []).map(caseIdOf)));
   const selectedWithoutTest = selected
     .filter((r) => (r.caseIds ?? []).length === 0)
@@ -564,7 +623,7 @@ function run(argv: string[]): number {
             ).length,
             of: tests.length,
           },
-          N2: { covered, of: selected.length, uncovered },
+          N2: { fullyChecked, partlyChecked, of: selected.length, uncovered },
           N3: {
             secondReviewed:
               expected === undefined
@@ -597,6 +656,7 @@ function run(argv: string[]): number {
     tests: tests.length,
     partialReasons,
     numbers,
+    uncheckedParts,
     outcomeColumns: columns,
     styles,
     open: groups,
