@@ -36,8 +36,6 @@ const UNTIMED_PROBE = (details: string) => details.includes('"fixture_optional"'
 /** Every request that asks for a time_range on a stream that has the field. */
 const TIMED_CONTROL = (details: string) => details.includes("time_range") && !details.includes('"fixture_optional"');
 
-const CALLBACK_STATE = "synthetic-authorization-state";
-
 // --- Fix 1: a public capability refusal is not a declaration-dependent one ----------------------------------------
 
 test("5.3-7: a refusal of the resources probe beside its accepted control is Not verified, since no evidence shows resources selection is publicly supported", async () => {
@@ -125,29 +123,30 @@ function withCodeRedirect(base: AuthorizationFamily, code: string): Authorizatio
 
 /** The target, except that a request matching `issued` is answered with a code on the client's callback, before any review. */
 function issuingBeforeReview(base: AuthorizationFamily, issued: (details: string) => boolean, code: string) {
-  const callback = () => {
+  let pushedState = "";
+  const callback = (state: string) => {
     const url = new URL(base.client.redirectUri);
-    url.search = new URLSearchParams({ code, state: CALLBACK_STATE }).toString();
+    url.search = new URLSearchParams({ code, state }).toString();
     return new Response(null, { status: 302, headers: { Location: url.href } });
   };
   return {
     ...base,
     request: async (request: Request) => {
       const url = new URL(request.url);
-      if (
-        request.method === "POST" &&
-        url.pathname === "/par" &&
-        issued(String((await request.clone().formData()).get("authorization_details") ?? ""))
-      ) {
-        return Response.json({ request_uri: "urn:issued", expires_in: 60 }, { status: 201 });
+      if (request.method === "POST" && url.pathname === "/par") {
+        const fields = await request.clone().formData();
+        if (issued(String(fields.get("authorization_details") ?? ""))) {
+          pushedState = String(fields.get("state") ?? "");
+          return Response.json({ request_uri: "urn:issued", expires_in: 60 }, { status: 201 });
+        }
       }
       if (request.method === "GET" && url.pathname === "/authorize") {
         const direct = url.searchParams.get("authorization_details") ?? "";
-        if (
-          url.searchParams.get("request_uri") === "urn:issued" ||
-          (!url.searchParams.has("request_uri") && issued(direct))
-        ) {
-          return callback();
+        if (url.searchParams.get("request_uri") === "urn:issued") {
+          return callback(pushedState);
+        }
+        if (!url.searchParams.has("request_uri") && issued(direct)) {
+          return callback(url.searchParams.get("state") ?? "");
         }
       }
       return base.request(request);

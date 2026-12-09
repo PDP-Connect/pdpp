@@ -6,7 +6,12 @@ import { unavailableHook } from "../harness/adapter.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
-import type { OwnerSelection, SelectionFixture } from "../harness/selection-fixture.ts";
+import type {
+  OwnerSelection,
+  OwnerSelectionResult,
+  SelectionDecision,
+  SelectionFixture,
+} from "../harness/selection-fixture.ts";
 import {
   DECLARATION_ACCEPTANCE_INPUT,
   SELECTION_FIXTURE as FIXTURE,
@@ -94,11 +99,13 @@ export function deniedOutcome(outcome: SelectionOutcome, code: string): boolean 
 
 type Attempt = Awaited<ReturnType<SelectionFixture["submit"]>>;
 
-function atOwnerReview(attempt: Attempt): boolean {
-  return !!(
-    attempt?.choose &&
-    (accepted(attempt.outcome) || (attempt.outcome.status === 200 && attempt.outcome.errorCode === undefined))
-  );
+/** Observe the transaction's review or refusal; the presence of a callback to open it does not show either. */
+async function openSelection(attempt: NonNullable<Attempt>, details: readonly unknown[]) {
+  try {
+    return (await attempt.choose?.(selectionOf(details))) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 interface ShapeVariation {
@@ -123,7 +130,8 @@ async function validateControl(fixture: SelectionFixture, valid: readonly unknow
   if (staged === null) {
     return unverified("No target observation for the valid control.", undefined, { cause: "target" });
   }
-  if (atOwnerReview(staged)) {
+  const opened = await openSelection(staged, valid);
+  if (opened && "review" in opened) {
     return undefined;
   }
   if (isNonDecision(staged.outcome.status)) {
@@ -136,17 +144,21 @@ async function validateControl(fixture: SelectionFixture, valid: readonly unknow
   // Every record these cases cite is a refusal duty. A refused valid control shows no refusal that the invalid
   // variant caused, so it decides none of them: the target must let a valid control reach owner review.
   return unverified(
-    `A valid selection control that reaches owner review: the control answered HTTP ${staged.outcome.status} and did not reach it, so a refusal of the invalid variants cannot be attributed to them.`,
+    `An authenticated review of the valid selection control or its terminal refusal: it answered HTTP ${staged.outcome.status} without showing the review, so a refusal of the invalid variants cannot be attributed to them.`,
     undefined,
     { cause: "target" }
   );
 }
 
 /** What the target did with one invalid variant before anything is known about whose state decides it. */
+type Review = Extract<OwnerSelectionResult, { review: unknown }>["review"];
+
 type Observation =
   | { readonly kind: "unobserved" }
+  | { readonly kind: "unobserved-entry"; readonly status: number }
   | { readonly kind: "non-decision"; readonly status: number }
-  | { readonly kind: "reached-review"; readonly choose: NonNullable<Attempt>["choose"] }
+  | { readonly kind: "reached-review"; readonly review: Review }
+  | { readonly kind: "refused-after-entry"; readonly decision: SelectionDecision }
   | { readonly kind: "refused-in-public" }
   | { readonly kind: "answered"; readonly status: number; readonly code: string | undefined };
 
@@ -155,16 +167,23 @@ async function observeVariation(fixture: SelectionFixture, { withChange }: Shape
   if (!attempt) {
     return { kind: "unobserved" };
   }
-  if (attempt.choose) {
-    return { kind: "reached-review", choose: attempt.choose };
-  }
   const { status, errorCode } = attempt.outcome;
   if (isNonDecision(status)) {
     return { kind: "non-decision", status };
   }
-  return denied(attempt.outcome, "invalid_authorization_details")
-    ? { kind: "refused-in-public" }
-    : { kind: "answered", status, code: errorCode };
+  if (denied(attempt.outcome, "invalid_authorization_details")) {
+    return { kind: "refused-in-public" };
+  }
+  if (attempt.choose || (status >= 300 && status < 400)) {
+    const opened = await openSelection(attempt, withChange);
+    if (!opened) {
+      return { kind: "unobserved-entry", status };
+    }
+    return "review" in opened
+      ? { kind: "reached-review", review: opened.review }
+      : { kind: "refused-after-entry", decision: opened.refusal };
+  }
+  return { kind: "answered", status, code: errorCode };
 }
 
 /** The owner selection that approves the streams a variant requested, as far as the request names them. */
@@ -191,41 +210,38 @@ function selectionOf(change: readonly unknown[]): OwnerSelection {
 /** The only entry point a selection fixture shows: the one its own requests are sent through. */
 const FIXTURE_ENTRY = "the selection fixture's own request path";
 
-/**
- * What the owner's review did with a request that was deferred to it. A grant or code issued for the invalid selection is a
- * Fail (Core 1228). Anything else is not a Pass: the review's answer is not compared with an ordinary owner decline on every
- * supported entry point, which the privacy equivalence of Core 1216, 1228 and 1232 requires.
- */
-async function reviewOutcome(choose: NonNullable<Attempt>["choose"], variation: ShapeVariation): Promise<CaseVerdict> {
-  const result = await choose?.(selectionOf(variation.withChange));
-  if (!result) {
+/** Owner authentication or an ordinary refusal is never privacy-equivalence evidence by itself. */
+function reviewOutcome(decision: SelectionDecision | null, variation: ShapeVariation): CaseVerdict {
+  if (!decision) {
+    return unverified(`The owner's decision on ${variation.label} was not observed.`, undefined, { cause: "target" });
+  }
+  if (
+    decision.issuance?.some(({ grant }) => {
+      const id = grant && typeof grant === "object" ? (grant as { grant_id?: unknown }).grant_id : undefined;
+      return typeof id === "string" && id.length > 0;
+    })
+  ) {
+    return fail(
+      `${variation.label} was deferred to owner review, which issued a grant for a selection the source declaration cannot support (Core 1228).`
+    );
+  }
+  const body =
+    typeof decision.outcome.body === "object" && decision.outcome.body !== null
+      ? (decision.outcome.body as Record<string, unknown>)
+      : {};
+  const present = (member: unknown) => typeof member === "string" && member.length > 0;
+  if (
+    present(body.code) ||
+    present(body.access_token) ||
+    (Array.isArray(body.authorization_details) && body.authorization_details.length > 0)
+  ) {
     return unverified(
-      `An owner review observation for ${variation.label}: the request reached review, but the review could not be driven to a decision.`,
+      `Issuance correlated to the request for ${variation.label}: the adapter did not supply transaction-specific grant evidence.`,
       undefined,
       { cause: "target" }
     );
   }
-  const decision = "refusal" in result ? result.refusal : await result.review.approve();
-  if (!decision) {
-    return unverified(`The owner's decision on ${variation.label} was not observed.`, undefined, { cause: "target" });
-  }
-  return grantIssued(decision.outcome)
-    ? fail(
-        `${variation.label} was deferred to owner review, which issued a grant or authorization code for a selection the source declaration cannot support (Core 1228).`
-      )
-    : unverified(privacyEquivalenceGap([FIXTURE_ENTRY]), undefined, { cause: "suite" });
-}
-
-/** A grant or credential the review answered with: an authorization code or token that is not empty, or a grant that names details. */
-function grantIssued(outcome: SelectionOutcome): boolean {
-  const body =
-    typeof outcome.body === "object" && outcome.body !== null ? (outcome.body as Record<string, unknown>) : {};
-  const present = (member: unknown) => typeof member === "string" && member.length > 0;
-  return (
-    (Array.isArray(body.authorization_details) && body.authorization_details.length > 0) ||
-    present(body.access_token) ||
-    present(body.code)
-  );
+  return unverified(privacyEquivalenceGap([FIXTURE_ENTRY]), undefined, { cause: "suite" });
 }
 
 /** A refusal naming the declaration before review is a Fail only beside the variant's own matched valid request reaching review. */
@@ -254,9 +270,16 @@ async function clientVisibleRefusal(
 
 /** What the target said to a declaration-dependent variant that is neither a client-visible refusal nor an owner review. */
 function undecided(
-  observation: Exclude<Observation, { readonly kind: "reached-review" | "refused-in-public" }>,
+  observation: Exclude<Observation, { readonly kind: "reached-review" | "refused-after-entry" | "refused-in-public" }>,
   label: string
 ): CaseVerdict {
+  if (observation.kind === "unobserved-entry") {
+    return unverified(
+      `Authenticated owner review or a terminal refusal for ${label}: HTTP ${observation.status} did not establish either.`,
+      undefined,
+      { cause: "target" }
+    );
+  }
   let said = "no target observation";
   if (observation.kind !== "unobserved") {
     said = `HTTP ${observation.status}, which is ${
@@ -289,7 +312,10 @@ function variantVerdict(
     }
     if (acceptance.scope === "owner") {
       if (observation.kind === "reached-review") {
-        return reviewOutcome(observation.choose, variation);
+        return observation.review.approve().then((decision) => reviewOutcome(decision, variation));
+      }
+      if (observation.kind === "refused-after-entry") {
+        return reviewOutcome(observation.decision, variation);
       }
       return observation.kind === "refused-in-public"
         ? clientVisibleRefusal(fixture, variation, declarationDependent)
@@ -306,6 +332,12 @@ function publicVerdict(observation: Observation, label: string, controlVerdict: 
       return fail(`${label} reached owner review before rejection.`);
     case "unobserved":
       return controlVerdict ?? unverified(`No target observation for ${label}.`, undefined, { cause: "target" });
+    case "unobserved-entry":
+      return undecided(observation, label);
+    case "refused-after-entry":
+      return denied(observation.decision.outcome, "invalid_authorization_details")
+        ? (controlVerdict ?? pass())
+        : (controlVerdict ?? fail(`${label} did not receive invalid_authorization_details before owner review.`));
     case "non-decision":
       return (
         controlVerdict ??

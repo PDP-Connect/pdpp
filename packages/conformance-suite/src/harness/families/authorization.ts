@@ -107,6 +107,24 @@ export interface PublicRegistrationInventory {
   readonly privateValues: readonly string[];
 }
 
+export interface AuthorizationPrivacyStatusInventory {
+  /** Every client-visible transaction-status surface in scope. An empty array explicitly records there are none. */
+  readonly channels: readonly {
+    /** A stable, public label. Never include a transaction identifier, credential or observed value in this name. */
+    readonly name: string;
+    /** The target when it can supply the capture input; otherwise the suite must add an observer. */
+    readonly missingObservationOwner: "target" | "suite";
+  }[];
+  /** How the complete inventory was established independently of the samples. Not a URL or a transaction identifier. */
+  readonly source: string;
+}
+
+export type AuthorizationPrivacyStatusRead = {
+  readonly entryPoint: "direct" | "pushed";
+  readonly pending: Response;
+  readonly receipt: Response | undefined;
+} & ({ readonly phase: "before-review" } | { readonly phase: "after-review"; readonly decision: Response });
+
 export interface AuthorizationFamily extends ConformanceFamily<"authorization", AuthorizationControls> {
   /** Entry point for binding-neutral selection probes. Explicit endpoint probes use the advertised routes. */
   readonly authorizationEntry?: "direct";
@@ -154,6 +172,22 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly finish: (disposition: "keep" | "delete") => Promise<void>;
   } | null>;
   /**
+   * Observe the named channel for this exact client transaction and phase. Return an ordered JSON-compatible capture
+   * including all client-visible output in that phase; retain the semantics of any terminal response or observed
+   * absence. Match only independently established, owner-independent transaction correlation. Return null when no
+   * comparable capture is available. An empty array is not evidence that the channel was observed.
+   */
+  readonly observePrivacyStatus?: (
+    channel: string,
+    read: AuthorizationPrivacyStatusRead
+  ) => Promise<readonly unknown[] | null>;
+  /**
+   * Follow an authorization entry through the adapter's isolated owner session. Return that transaction's
+   * authenticated review, its terminal refusal response, or null if neither could be observed.
+   * This hook does not submit a decision.
+   */
+  readonly observeReviewEntry?: (location: string) => Promise<AuthorizationReview | Response | null>;
+  /**
    * Open the paired RS that trusts this issuer and serves the same selection fixture. The case reads
    * owner stream metadata and uses this AS's actual OAuth credential on the companion's normal route.
    */
@@ -176,6 +210,7 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly missing: string;
   };
   readonly privacyReport?: () => Promise<readonly AuthorizationPrivacyFinding[]>;
+  readonly privacyStatusChannels?: AuthorizationPrivacyStatusInventory;
   /**
    * A processing permission this AS advertises as supported and whose request its owner review can approve.
    * Without it a case cannot ask for a permission the AS accepts, so what the AS issues for one is Not verified.

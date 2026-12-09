@@ -175,7 +175,7 @@ const legacyCase = (caseId: string) => {
   return found;
 };
 
-test("a legacy minimum case is Not verified when its valid control does not reach owner review", async () => {
+test("a legacy minimum case is Not verified when its valid control does not reach owner review, and fails only on an observed review", async () => {
   const refusedVariants = legacyFixture(() => ({
     outcome: { status: 400, errorCode: "invalid_authorization_details", body: "{}" },
   }));
@@ -184,9 +184,18 @@ test("a legacy minimum case is Not verified when its valid control does not reac
   } as never);
   assert.equal(verdict.outcome, "not-verified", JSON.stringify(verdict));
   assert.equal("cause" in verdict && verdict.cause, "target");
-  const reviewedVariants = legacyFixture(() => ({
+  // A request the target accepted is not a review: the fixture must show the transaction's review (Core 1218).
+  const enteredVariants = legacyFixture(() => ({
     outcome: { status: 201, body: JSON.stringify({ request_uri: "urn:fixture" }) },
     choose: () => Promise.resolve(null),
+  }));
+  const entered = await legacyCase(MINIMA).run({
+    adapter: { selectionFixture: () => Promise.resolve(enteredVariants) },
+  } as never);
+  assert.equal(entered.outcome, "not-verified", JSON.stringify(entered));
+  const reviewedVariants = legacyFixture(() => ({
+    outcome: { status: 201, body: JSON.stringify({ request_uri: "urn:fixture" }) },
+    choose: () => Promise.resolve({ review: { approve: () => Promise.resolve(null) } } as never),
   }));
   const failed = await legacyCase(MINIMA).run({
     adapter: { selectionFixture: () => Promise.resolve(reviewedVariants) },

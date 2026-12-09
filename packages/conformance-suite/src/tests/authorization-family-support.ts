@@ -8,6 +8,7 @@ import type {
   AuthorizationFamily,
   AuthorizationFault,
   AuthorizationOwnerChoice,
+  AuthorizationReview,
 } from "../harness/families/authorization.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
@@ -437,15 +438,25 @@ export async function publicRefusal(response: Response): Promise<boolean> {
 /** What each valid control and each invalid request decided, across every entry point it was sent to. */
 export interface RefusalDecisions {
   readonly controlsAccepted: readonly boolean[];
+  readonly controlsUnanswered?: readonly (string | undefined)[];
   /** An invalid request any entry point accepted. */
   readonly probesAccepted: readonly boolean[];
   /** An invalid request every entry point refused as public invalidity. */
   readonly probesRefused: readonly boolean[];
-  /**
-   * An invalid request some entry point answered with no decision (429, 408, 5xx or no status) while every answer that
-   * was a decision refused it as public invalidity.
-   */
-  readonly probesUnanswered: readonly boolean[];
+  /** A missing decision when every observed answer otherwise refused the request as public invalidity. */
+  readonly probesUnanswered: readonly (boolean | string | undefined)[];
+}
+
+function unobservedEntry(evidence: Early, entry: EntryPoint) {
+  return evidence.hop === "unanswered" ? `${entry.name}: ${evidence.said}` : undefined;
+}
+
+/** A valid PAR receipt is itself evidence for PAR validation; the direct path must show what follows a redirect. */
+async function publicDecision(family: AuthorizationFamily, sent: Sent): Promise<Early> {
+  if (sent.entry.viaPar && (await hopOf(sent.response, family.client, sent.state)) === "accepted") {
+    return { hop: "review", responses: [sent.response], said: "accepted pushed authorization request" };
+  }
+  return earlyOf(family, sent);
 }
 
 export async function decideRefusals(
@@ -472,6 +483,44 @@ export async function decideRefusals(
   };
 }
 
+export async function decideSentRefusals(
+  family: AuthorizationFamily,
+  controls: readonly Sent[],
+  probes: readonly (readonly Sent[])[]
+) {
+  const controlDecisions = await Promise.all(controls.map((sent) => publicDecision(family, sent)));
+  const probeDecisions = await Promise.all(
+    probes.map((row) => Promise.all(row.map((sent) => publicDecision(family, sent))))
+  );
+  const wasAccepted = ({ hop }: Early) => hop === "review" || hop === "issued";
+  const refused = ({ hop }: Early) => hop === "refused";
+  const decisions: RefusalDecisions = {
+    controlsAccepted: controlDecisions.map(wasAccepted),
+    controlsUnanswered: controlDecisions.map((decision, index) => {
+      const sent = controls[index];
+      return sent && unobservedEntry(decision, sent.entry);
+    }),
+    probesAccepted: probeDecisions.map((row) => row.some(wasAccepted)),
+    probesRefused: probeDecisions.map((row) => row.length > 0 && row.every(refused)),
+    probesUnanswered: probeDecisions.map((row, index) =>
+      row.some(({ hop }) => hop !== "unanswered" && hop !== "refused")
+        ? undefined
+        : row
+            .flatMap((decision, column) => {
+              const sent = probes[index]?.[column];
+              const gap = sent && unobservedEntry(decision, sent.entry);
+              return gap ? [gap] : [];
+            })
+            .join("; ") || undefined
+    ),
+  };
+  return {
+    decisions,
+    controlResponses: controlDecisions.flatMap(({ responses }) => responses),
+    probeResponses: probeDecisions.map((row) => row.flatMap(({ responses }) => responses)),
+  };
+}
+
 const numbered = (indexes: readonly number[]) => indexes.map((index) => index + 1).join(", ");
 
 /**
@@ -495,7 +544,9 @@ export function refusalOutcome(
       `The AS accepted invalid request ${numbered(acceptedProbes)} (of ${decisions.probesAccepted.length}) instead of refusing it.`
     );
   }
-  const refusedControls = decisions.controlsAccepted.flatMap((ok, index) => (ok ? [] : [index]));
+  const refusedControls = decisions.controlsAccepted.flatMap((ok, index) =>
+    ok || decisions.controlsUnanswered?.[index] ? [] : [index]
+  );
   if (refusedControls.length > 0) {
     return acceptance
       ? observed(
@@ -510,14 +561,29 @@ export function refusalOutcome(
           cause: "target",
         };
   }
+  const unobservedControls = decisions.controlsUnanswered?.filter(Boolean);
+  if (unobservedControls?.length) {
+    return {
+      outcome: "not-verified",
+      missingInput: `The target's decision on the valid control, including authenticated owner review or a terminal refusal: ${unobservedControls.join("; ")}`,
+      cause: "target",
+    };
+  }
   const misclassified = indexes.filter(
     (index) => !(decisions.probesRefused[index] || decisions.probesUnanswered[index])
   );
-  const unanswered = indexes.filter((index) => decisions.probesUnanswered[index]);
-  if (misclassified.length === 0 && unanswered.length > 0) {
+  const undecided = indexes.filter((index) => decisions.probesUnanswered[index]);
+  if (misclassified.length === 0 && undecided.length > 0) {
+    const details = undecided.flatMap((index) => {
+      const detail = decisions.probesUnanswered[index];
+      return typeof detail === "string" ? [detail] : [];
+    });
     return {
       outcome: "not-verified",
-      missingInput: `A decision from the AS on invalid request ${numbered(unanswered)} (of ${decisions.probesUnanswered.length}): it answered with a rate limit, a timeout, a server error or no status, which neither accepts nor refuses the request`,
+      missingInput:
+        details.length > 0
+          ? `The target's decision on invalid request ${numbered(undecided)} (of ${decisions.probesUnanswered.length}), including authenticated owner review or a terminal refusal: ${details.join("; ")}`
+          : `A decision from the AS on invalid request ${numbered(undecided)} (of ${decisions.probesUnanswered.length}): it answered with a rate limit, a timeout, a server error or no status, which neither accepts nor refuses the request`,
       cause: "target",
     };
   }
@@ -560,14 +626,16 @@ export interface Sent {
   readonly open: () => Promise<Response>;
   /** In the shape every entry point answers with: 201 and a handle when accepted, 400 and an error when refused. */
   readonly response: Response;
+  readonly state: string;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export async function sendOn(client: Oauth, entry: EntryPoint, details: readonly unknown[]): Promise<Sent> {
+  const state = randomBytes(16).toString("base64url");
   let staged: Awaited<ReturnType<Oauth["stage"]>>;
   try {
-    staged = await client.stage(details, {}, entry.viaPar);
+    staged = await client.stage(details, { state }, entry.viaPar);
   } catch (error) {
     // A request that got no answer says nothing about the declaration; it is the target's to answer, never a verdict.
     throw error instanceof MissingFamilyInput
@@ -581,6 +649,7 @@ export async function sendOn(client: Oauth, entry: EntryPoint, details: readonly
   return {
     entry,
     response: staged.response,
+    state,
     open: () => {
       opened ??= staged.open();
       return opened;
@@ -588,15 +657,12 @@ export async function sendOn(client: Oauth, entry: EntryPoint, details: readonly
   };
 }
 
-/** What a client was told by one answer, before the owner is authenticated. */
-type Resolved = "issued" | "other" | "refused" | "review" | "unanswered";
-type Hop = Resolved | "accepted";
+/** What an actual response shows; a redirect can lead to sign-in, consent or a refusal. */
+type Hop = "accepted" | "ambiguous-code" | "issued" | "other" | "redirect" | "refused" | "unanswered";
 
-/** A throttle, timeout, gateway failure or lost connection says nothing about the request. */
-const transient = (status: number) => status === 0 || status === 408 || status === 429 || status >= 500;
-
-async function hopOf(response: Response, client: AuthorizationFamily["client"]): Promise<Hop> {
-  if (transient(response.status)) {
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one ordered classification of a single answer: transient, callback, code bound to this attempt, redirect, or body.
+async function hopOf(response: Response, client: AuthorizationFamily["client"], state: string): Promise<Hop> {
+  if (nonDecision(response)) {
     return "unanswered";
   }
   const location = response.headers.get("location");
@@ -607,13 +673,17 @@ async function hopOf(response: Response, client: AuthorizationFamily["client"]):
       return "other";
     }
     if (url.origin !== callbackUrl.origin || url.pathname !== callbackUrl.pathname) {
-      return "review";
+      return "redirect";
     }
-    // An authorization code is issued only when the callback carries one: an empty `code` is no code (RFC 6749 4.1.2).
-    if (url.searchParams.get("code")) {
-      return "issued";
+    const params = url.searchParams;
+    const correlated = params.getAll("state").length === 1 && params.get("state") === state;
+    if (params.get("code")) {
+      return correlated && params.getAll("code").length === 1 && !params.has("error") ? "issued" : "ambiguous-code";
     }
-    return url.searchParams.get("error") === "invalid_authorization_details" ? "refused" : "other";
+    if (params.has("error") && !correlated) {
+      return "unanswered";
+    }
+    return params.get("error") === "invalid_authorization_details" ? "refused" : "other";
   }
   if (await accepted(response.clone()).catch(() => false)) {
     return "accepted";
@@ -621,33 +691,88 @@ async function hopOf(response: Response, client: AuthorizationFamily["client"]):
   return (await publicRefusal(response.clone()).catch(() => false)) ? "refused" : "other";
 }
 
-/** Every answer the client got before the owner was authenticated, read as one: where the request ended. */
+/** The outcome of opening a request, and the evidence actually observed for this transaction. */
 interface Early {
-  readonly hop: Resolved;
+  /** These observations occurred after opening the owner's sign-in/entry, not at the public exchange. */
+  readonly followedEntry?: true;
+  readonly hop: "issued" | "other" | "refused" | "review" | "unanswered";
   readonly responses: readonly Response[];
-  /** What the last answer was, or why there was none. */
+  readonly review?: AuthorizationReview;
   readonly said: string;
 }
 
-async function earlyOf(client: AuthorizationFamily["client"], sent: Sent): Promise<Early> {
+function unanswered(responses: readonly Response[], said: string): Early {
+  return { hop: "unanswered", responses, said };
+}
+
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one redirect is followed to exactly one of review, terminal refusal or no observation, in order.
+async function resolvedHop(family: AuthorizationFamily, sent: Sent, responses: readonly Response[]): Promise<Early> {
+  const response = responses.at(-1);
+  if (!response) {
+    return unanswered(responses, "no authorization response");
+  }
+  const hop = await hopOf(response, family.client, sent.state);
+  switch (hop) {
+    case "redirect": {
+      const location = response.headers.get("location");
+      try {
+        const next = location
+          ? await (family.observeReviewEntry ? family.observeReviewEntry(location) : family.review?.(location))
+          : undefined;
+        if (next instanceof Response) {
+          const terminal = observeExchange(next, "authorization", undefined, family.client);
+          const result = await hopOf(terminal, family.client, sent.state);
+          const all = [...responses, terminal];
+          if (result === "redirect" || result === "accepted" || result === "unanswered") {
+            return unanswered(all, "no observed owner review or terminal authorization refusal after the redirect");
+          }
+          if (result === "ambiguous-code") {
+            return unanswered(all, "a callback code without correlation to this request");
+          }
+          return { hop: result, responses: all, followedEntry: true, said: `HTTP ${terminal.status} after sign-in` };
+        }
+        if (next?.revision && typeof next.finish === "function") {
+          return { hop: "review", responses, review: next, said: "authenticated owner review" };
+        }
+      } catch (error) {
+        const reason = error instanceof MissingFamilyInput ? error.message : "the review adapter could not follow it";
+        return unanswered(
+          responses,
+          `no observed owner review or terminal authorization refusal after the redirect: ${reason}`
+        );
+      }
+      return unanswered(responses, "no observed owner review or terminal authorization refusal after the redirect");
+    }
+    case "ambiguous-code":
+      return unanswered(responses, "a callback code without correlation to this request");
+    case "accepted":
+      return { hop: "other", responses, said: `HTTP ${response.status} without observed owner review` };
+    default:
+      return { hop, responses, said: `HTTP ${response.status}` };
+  }
+}
+
+const openings = new WeakMap<Sent, Promise<Early>>();
+
+function earlyOf(family: AuthorizationFamily, sent: Sent): Promise<Early> {
+  const existing = openings.get(sent);
+  if (existing) {
+    return existing;
+  }
+  const observation = openSent(family, sent);
+  openings.set(sent, observation);
+  return observation;
+}
+
+async function openSent(family: AuthorizationFamily, sent: Sent): Promise<Early> {
   const first = sent.entry.viaPar ? sent.response : await sent.open();
-  const hop = await hopOf(first, client);
-  const answered = (response: Response, read: Hop, before: readonly Response[] = []): Early => ({
-    hop: read === "accepted" ? "other" : read,
-    responses: [...before, response],
-    said: `HTTP ${response.status}`,
-  });
-  if (!(sent.entry.viaPar && hop === "accepted")) {
-    return answered(first, hop);
+  if (!(sent.entry.viaPar && (await hopOf(first, family.client, sent.state)) === "accepted")) {
+    return resolvedHop(family, sent, [first]);
   }
   try {
-    const second = await sent.open();
-    return answered(second, await hopOf(second, client), [first]);
+    return await resolvedHop(family, sent, [first, await sent.open()]);
   } catch (error) {
-    if (error instanceof MissingFamilyInput) {
-      throw error;
-    }
-    return { hop: "unanswered", responses: [first], said: `no answer (${errorText(error)})` };
+    return unanswered([first], `no answer (${errorText(error)})`);
   }
 }
 
@@ -684,7 +809,7 @@ export interface PublicCapability {
 
 /** The pair's verdict once its matched valid request was accepted into review: whether the capability the probe uses is publicly supported. */
 async function capabilityUnsettled(
-  client: AuthorizationFamily["client"],
+  family: AuthorizationFamily,
   { name: entry }: EntryPoint,
   label: string,
   capability: PublicCapability
@@ -694,7 +819,7 @@ async function capabilityUnsettled(
   const responses: Response[] = [];
   for (const witness of witnesses) {
     // biome-ignore lint/performance/noAwaitInLoops: Each witness is its own request on the same entry point.
-    const seen = await earlyOf(client, witness);
+    const seen = await earlyOf(family, witness);
     responses.push(...seen.responses);
     if (seen.hop === "review") {
       return undefined;
@@ -715,7 +840,7 @@ async function capabilityUnsettled(
 
 /** Core 1222: a refusal naming the declaration, before review, beside the same request the declaration lets through. */
 async function judgeRefused(
-  client: AuthorizationFamily["client"],
+  family: AuthorizationFamily,
   probe: Sent,
   control: Sent | undefined,
   mine: Early,
@@ -729,10 +854,10 @@ async function judgeRefused(
       missingInput: `A matched valid request for ${label} on the ${name}: none was sent`,
     });
   }
-  const theirs = await earlyOf(client, control);
+  const theirs = await earlyOf(family, control);
   const responses = [...mine.responses, ...theirs.responses];
   if (theirs.hop === "review") {
-    const unsettled = capability ? await capabilityUnsettled(client, probe.entry, label, capability) : undefined;
+    const unsettled = capability ? await capabilityUnsettled(family, probe.entry, label, capability) : undefined;
     if (unsettled) {
       return pair(probe, [...responses, ...unsettled.responses], unsettled.state);
     }
@@ -757,20 +882,28 @@ async function judgeApproved(
 ): Promise<PairResult> {
   const { name } = probe.entry;
   try {
-    const reviewed = await reviewFrom(family, mine.responses.at(-1) as Response);
-    const finished = await reviewed.finish("approve", reviewed.revision);
+    const reviewed = input(mine.review, "Authenticated owner review of this authorization request");
+    const finished = observeExchange(
+      await reviewed.finish("approve", reviewed.revision),
+      "owner decision",
+      undefined,
+      family.client
+    );
     const responses = [...mine.responses, finished];
-    const hop = await hopOf(finished, family.client);
+    const hop = await hopOf(finished, family.client, probe.state);
     if (hop === "issued") {
       return pair(probe, responses, {
         kind: "fail",
         detail: `Owner review of ${label} on the ${name} issued an authorization code for a selection the source declaration cannot support (Core 1228).`,
       });
     }
-    return hop === "unanswered"
+    return hop === "unanswered" || hop === "ambiguous-code" || hop === "redirect"
       ? pair(probe, responses, {
           kind: "undecided",
-          missingInput: `The owner's decision on ${label} from the ${name}: it answered HTTP ${finished.status}, which is not a decision`,
+          missingInput:
+            hop === "ambiguous-code"
+              ? `A callback correlated to ${label} on the ${name}: the returned code does not answer this request`
+              : `The owner's decision on ${label} from the ${name}: HTTP ${finished.status} did not establish it`,
         })
       : pair(probe, responses, { kind: "deferred" });
   } catch (error) {
@@ -792,7 +925,7 @@ async function judgePair(
   capability: PublicCapability | undefined
 ): Promise<PairResult> {
   const { name } = probe.entry;
-  const mine = await earlyOf(family.client, probe);
+  const mine = await earlyOf(family, probe);
   switch (mine.hop) {
     case "issued":
       return pair(probe, mine.responses, {
@@ -800,7 +933,9 @@ async function judgePair(
         detail: `${label} was answered on the ${name} with an authorization code before any owner review, for a selection the source declaration cannot support (Core 1228).`,
       });
     case "refused":
-      return judgeRefused(family.client, probe, control, mine, label, capability);
+      return mine.followedEntry
+        ? pair(probe, mine.responses, { kind: "deferred" })
+        : judgeRefused(family, probe, control, mine, label, capability);
     case "review":
       return judgeApproved(family, probe, mine, label);
     default:
@@ -1021,8 +1156,7 @@ export function shapeCase(
       Promise.all(entryPoints.map((entry) => sendOn(client, entry, value)));
     const sentControls = await Promise.all(controls.map(sendEach));
     const sentInvalid = await Promise.all(invalid.map(sendEach));
-    const controlResponses = sentControls.flat().map(({ response }) => response);
-    const invalidResponses = sentInvalid.map((row) => row.map(({ response }) => response));
+
     // A declaration-dependent request is observed through its review before the decisions read the responses' bodies.
     const acceptance = declarationDependent.length > 0 ? family.declarationAcceptance : undefined;
     const dependent = new Map<number, DeferralObservation | undefined>();
@@ -1052,7 +1186,14 @@ export function shapeCase(
       );
     }
     const deferred = (indexes: readonly number[]) => indexes.flatMap((index) => dependent.get(index)?.responses ?? []);
-    const decisions = await decideRefusals(controlResponses, invalidResponses);
+    const publicProbes = sentInvalid.map((row, index) =>
+      acceptance?.scope === "owner" && dependent.has(index) ? [] : row
+    );
+    const {
+      decisions,
+      controlResponses,
+      probeResponses: invalidResponses,
+    } = await decideSentRefusals(family, sentControls.flat(), publicProbes);
     if (!bindings) {
       return withExchangeEvidence(
         judgeRefusals(

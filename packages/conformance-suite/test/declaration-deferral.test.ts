@@ -171,7 +171,9 @@ test("a per-owner target with no owner review observation is Not verified, never
   const results = await recordsOf(TYPED, withoutReview as AuthorizationFamily);
   assert.deepEqual(outcomes(results, DEPENDENT), same(DEPENDENT, "not-verified"), reason(results["6.11-14"]));
   assert.match(reason(results["6.11-14"]), REVIEW);
-  assert.equal(results["6.11-16"]?.outcome, "pass", reason(results["6.11-16"]));
+  // With no way to observe review, a redirect does not show the valid control was accepted, so even a public
+  // refusal cannot be attributed to what makes the probe invalid.
+  assert.equal(results["6.11-16"]?.outcome, "not-verified", reason(results["6.11-16"]));
 });
 
 test("when acceptance is public the 400 expectation holds: a deferred probe fails", async () => {
@@ -228,6 +230,8 @@ function legacyFixture(
     readonly sent?: (readonly unknown[])[];
     /** The body the owner's approval answers with. */
     readonly approvalBody?: unknown;
+    /** Transaction-specific issuance observed independently from the approval response body. */
+    readonly observedIssuance?: boolean;
   } = {}
 ): SelectionFixture {
   const review = (decide: () => Promise<unknown>) => ({
@@ -235,14 +239,17 @@ function legacyFixture(
     choose: decide,
   });
   const refusal = { refusal: { outcome: { status: 400, errorCode: "access_denied", body: "{}" } } };
+  const observedIssuance = options.observedIssuance ?? options.approvalBody === undefined;
   const approval = {
     review: {
       shown: {},
       approve: async () => ({
         outcome: { status: 200, body: options.approvalBody ?? { authorization_details: [{}] } },
+        ...(observedIssuance && { issuance: [{ phase: "approved", grant: { grant_id: "fixture-grant" } }] }),
       }),
     },
   };
+  const observedReview = () => Promise.resolve(approval);
   const publicRefusal = { outcome: { status: 400, errorCode: "invalid_authorization_details", body: "{}" } };
   return {
     ...(options.acceptance && { declarationAcceptance: { scope: options.acceptance, source: "fixture declaration" } }),
@@ -252,18 +259,18 @@ function legacyFixture(
         if (options.control === "unobserved") {
           return null;
         }
-        return options.control === "refused" ? publicRefusal : review(async () => null);
+        return options.control === "refused" ? publicRefusal : review(observedReview);
       }
       if (dependentVariant(details)) {
         if (dependent === "leaks") {
           return publicRefusal;
         }
         if (dependent === "reaches-review") {
-          return review(async () => null);
+          return review(observedReview);
         }
         return review(async () => (dependent === "defers-and-refuses" ? refusal : approval));
       }
-      return options.publicVariant === "reaches-review" ? review(async () => null) : publicRefusal;
+      return options.publicVariant === "reaches-review" ? review(observedReview) : publicRefusal;
     },
   } as unknown as SelectionFixture;
 }
@@ -502,20 +509,21 @@ test("legacy untimed-stream minimum window: a refusal is Not verified when no va
   assert.match(JSON.stringify(byRecord["6.15-9"]), PUBLIC_CAPABILITY);
 });
 
-test("legacy: a review that answers with an empty code, or an empty grant, issued nothing and is Not verified; a real code still fails", async () => {
-  for (const [approvalBody, expected] of [
-    [{ code: "" }, "not-verified"],
-    [{ code: 7 }, "not-verified"],
-    [{ authorization_details: [] }, "not-verified"],
-    [{ access_token: "" }, "not-verified"],
-    [{ code: "issued-code" }, "fail"],
-    [{ access_token: "issued-token" }, "fail"],
-    [{ authorization_details: [{ type: "https://pdpp.dev/data-access" }] }, "fail"],
+test("legacy: response members cannot prove issuance; independent evidence for this transaction still fails", async () => {
+  for (const [approvalBody, observedIssuance, expected] of [
+    [{ code: "" }, false, "not-verified"],
+    [{ code: 7 }, false, "not-verified"],
+    [{ authorization_details: [] }, false, "not-verified"],
+    [{ access_token: "" }, false, "not-verified"],
+    [{ code: "issued-code" }, false, "not-verified"],
+    [{ access_token: "issued-token" }, false, "not-verified"],
+    [{ authorization_details: [{ type: "https://pdpp.dev/data-access" }] }, false, "not-verified"],
+    [{ code: "issued-code" }, true, "fail"],
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: Each fixture is its own run.
     const { byRecord } = await legacyRecords(
       FIELD_MINIMA,
-      legacyFixture("approves-in-review", { acceptance: "owner", approvalBody })
+      legacyFixture("approves-in-review", { acceptance: "owner", approvalBody, observedIssuance })
     );
     assert.deepEqual(
       outcomeOf(byRecord, PRIVATE_FIELD),

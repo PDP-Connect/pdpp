@@ -112,7 +112,10 @@ export function refusing(base: AuthorizationFamily, refused: (details: string) =
         refused(url.searchParams.get("authorization_details") ?? "")
       ) {
         const callback = new URL(base.client.redirectUri);
-        callback.search = new URLSearchParams({ error: REFUSAL, state: "synthetic-authorization-state" }).toString();
+        callback.search = new URLSearchParams({
+          error: REFUSAL,
+          state: url.searchParams.get("state") ?? "",
+        }).toString();
         return new Response(null, { status: 302, headers: { Location: callback.href } });
       }
       return base.request(request);

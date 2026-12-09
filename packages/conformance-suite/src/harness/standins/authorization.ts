@@ -977,6 +977,7 @@ export function createAuthorizationStandIn(
     get entryPoints() {
       return supportedEntryPoints();
     },
+    privacyStatusChannels: { source: "In-process authorization stand-in route inventory", channels: [] },
     async privacyReport() {
       return supportedEntryPoints().map((entryPoint) => {
         const variants = [...(interactionVariants.get(entryPoint) ?? [])];

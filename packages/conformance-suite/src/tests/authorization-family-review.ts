@@ -6,6 +6,8 @@ import { isDeepStrictEqual } from "node:util";
 import type { Detail } from "../harness/client-selection.ts";
 import type {
   AuthorizationFamily,
+  AuthorizationPrivacyStatusInventory,
+  AuthorizationPrivacyStatusRead,
   AuthorizationReviewTerms,
   OwnerEligibility,
 } from "../harness/families/authorization.ts";
@@ -79,6 +81,44 @@ async function capture(family: AuthorizationFamily, response: Response, normaliz
   return { headers, body, size, status: response.status, unprovenCorrelation };
 }
 
+type StatusSamples = ReadonlyMap<string, readonly unknown[]>;
+
+async function observeStatus(
+  family: AuthorizationFamily,
+  inventory: AuthorizationPrivacyStatusInventory | undefined,
+  read: AuthorizationPrivacyStatusRead
+): Promise<StatusSamples> {
+  const observe = family.observePrivacyStatus;
+  if (!(inventory && observe)) {
+    return new Map();
+  }
+  const captures = await Promise.all(
+    inventory.channels.map(async ({ name }) => {
+      try {
+        const pending = read.pending.clone();
+        const receipt = read.receipt?.clone();
+        const sample = await observe(
+          name,
+          read.phase === "after-review"
+            ? { ...read, pending, receipt, decision: read.decision.clone() }
+            : { ...read, pending, receipt }
+        );
+        if (!(sample && Array.isArray(sample) && sample.length > 0)) {
+          return null;
+        }
+        // Keep a snapshot even if the adapter reuses its capture buffer for a later transaction.
+        const snapshot = structuredClone<readonly unknown[]>(sample);
+        JSON.stringify(snapshot);
+        return [name, snapshot] as const;
+      } catch {
+        // Missing a channel must not erase observations of the remaining channels.
+        return null;
+      }
+    })
+  );
+  return new Map(captures.filter((entry) => entry !== null));
+}
+
 /** What a comparison reports when the client's own exchange ended before any owner review began. */
 const unreviewed = (stagedMs: number, ended: Awaited<ReturnType<typeof capture>>) => ({
   stagedMs,
@@ -91,6 +131,8 @@ const unreviewed = (stagedMs: number, ended: Awaited<ReturnType<typeof capture>>
   terminal: undefined,
   denied: false,
   ownerExplanation: undefined,
+  statusBefore: undefined,
+  statusAfter: undefined,
 });
 
 async function comparison(
@@ -99,7 +141,8 @@ async function comparison(
   entry: "direct" | "pushed",
   detail: Detail = matchDetail,
   /** A client-visible difference before review is the verdict; without a review to open there is nothing more to compare. */
-  stopBeforeReview = false
+  stopBeforeReview = false,
+  statusInventory?: AuthorizationPrivacyStatusInventory
 ) {
   const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
   const client = await oauth(family);
@@ -118,6 +161,9 @@ async function comparison(
     // The client was answered with an authorization response before the owner was ever asked.
     return unreviewed(stagedMs, prior);
   }
+  const statusBefore = statusInventory
+    ? await observeStatus(family, statusInventory, { entryPoint: entry, pending, receipt, phase: "before-review" })
+    : undefined;
   const reviewed = await reviewFrom(family, pending);
   const start = performance.now();
   const finished = await reviewed.finish(eligibility === "eligible" ? "decline" : "approve", reviewed.revision);
@@ -130,6 +176,16 @@ async function comparison(
     terminal: await capture(family, finished),
     denied: terminalCallback?.get("error") === "access_denied" && !terminalCallback.has("code"),
     ownerExplanation: reviewed.eligibilityExplanation,
+    statusBefore,
+    statusAfter: statusInventory
+      ? await observeStatus(family, statusInventory, {
+          entryPoint: entry,
+          pending,
+          receipt,
+          phase: "after-review",
+          decision: finished,
+        })
+      : undefined,
   };
 }
 
@@ -141,6 +197,93 @@ function privacyVerdict(verdict: AssertionOutcome, unproven: boolean): Assertion
   return verdict.outcome === "pass" && unproven
     ? { outcome: "not-verified", missingInput: PRIVACY_CORRELATION_INPUT, cause: "suite" }
     : verdict;
+}
+
+type MatchedStatusTrials = readonly [
+  decline: Awaited<ReturnType<typeof comparison>>,
+  variant: Awaited<ReturnType<typeof comparison>>,
+];
+
+function statusContainsDiagnostic(samples: readonly unknown[] | undefined, explanation: string | undefined): boolean {
+  return (
+    samples !== undefined &&
+    explanation !== undefined &&
+    explanation.length > 0 &&
+    JSON.stringify(samples).includes(JSON.stringify(explanation).slice(1, -1))
+  );
+}
+
+function checkStatusChannel(
+  name: string,
+  trials: readonly MatchedStatusTrials[]
+): "different" | "missing" | "equivalent" {
+  let missing = false;
+  for (const [decline, variant] of trials) {
+    for (const phase of ["statusBefore", "statusAfter"] as const) {
+      const control = decline[phase]?.get(name);
+      const observedVariant = variant[phase]?.get(name);
+      if (
+        statusContainsDiagnostic(control, variant.ownerExplanation) ||
+        statusContainsDiagnostic(observedVariant, variant.ownerExplanation) ||
+        (control !== undefined && observedVariant !== undefined && !isDeepStrictEqual(control, observedVariant))
+      ) {
+        return "different";
+      }
+      missing ||= control === undefined || observedVariant === undefined;
+    }
+  }
+  return missing ? "missing" : "equivalent";
+}
+
+function statusChannelVerdict(
+  inventory: AuthorizationPrivacyStatusInventory | undefined,
+  trials: readonly MatchedStatusTrials[]
+): AssertionOutcome {
+  const names = inventory?.channels.map(({ name }) => name) ?? [];
+  if (!inventory?.source.trim() || names.some((name) => !name.trim()) || new Set(names).size !== names.length) {
+    return {
+      outcome: "not-verified",
+      missingInput: "Independent inventory of client-visible transaction-status channels in the assessed scope",
+      cause: "target",
+    };
+  }
+  const missing: (typeof inventory.channels)[number][] = [];
+  for (const channel of inventory.channels) {
+    const result = checkStatusChannel(channel.name, trials);
+    if (result === "different") {
+      const failure = `Transaction-status channel "${channel.name}" differed or released an unapproved diagnostic.`;
+      return observed("Client transaction-status observation", false, "", failure);
+    }
+    if (result === "missing") {
+      missing.push(channel);
+    }
+  }
+  if (missing.length) {
+    return {
+      outcome: "not-verified",
+      missingInput: `Comparable transaction-status observations before and after review for ${missing
+        .map(({ name, missingObservationOwner }) => `"${name}" (${missingObservationOwner})`)
+        .join(", ")}`,
+      cause: missing.some(({ missingObservationOwner }) => missingObservationOwner === "target") ? "target" : "suite",
+    };
+  }
+  const list = names.map((name) => `"${name}"`).join(", ");
+  const observation = list
+    ? `Matched observations on all inventoried channels: ${list}.`
+    : "The independent inventory lists no additional channels.";
+  return observed("Client transaction-status observation and independent channel inventory", true, observation, "");
+}
+
+function withStatusChannelVerdict(exchanges: AssertionOutcome, status: AssertionOutcome): AssertionOutcome {
+  if (exchanges.outcome === "fail") {
+    return exchanges;
+  }
+  if (status.outcome !== "pass") {
+    return status;
+  }
+  return exchanges.outcome === "pass"
+    ? { ...exchanges, evidence: [...exchanges.evidence, ...status.evidence] }
+    : exchanges;
 }
 
 const NEGATED_PREVENTION = /\b(?:does|do|did|can|will) not technically prevent\b|\bcannot technically prevent\b/giu;
@@ -905,38 +1048,52 @@ export const AUTHORIZATION_REVIEW_CASES = [
     verdict: "per-record" as const,
   },
 
-  defineAuthorizationCase(["AS-57a", "AS-57b"], "matched-private-selection-variants", async (family) => {
-    let matches = true;
-    let unproven = false;
-    const entryPoints = (await oauth(family)).pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
-    for (const entryPoint of entryPoints) {
-      // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.
-      const decline = await comparison(family, "eligible", entryPoint);
-      for (const variant of variants) {
-        // biome-ignore lint/performance/noAwaitInLoops: Record each private variant on the same owner fixture.
-        const privateTrial = await comparison(family, variant, entryPoint);
-        unproven ||= [decline, privateTrial].some(reliedOnAdapterCorrelation);
-        matches &&=
-          decline.denied &&
-          privateTrial.denied &&
-          !(
-            privateTrial.ownerExplanation &&
-            JSON.stringify(privateTrial.terminal).includes(privateTrial.ownerExplanation)
-          ) &&
-          isDeepStrictEqual(decline.pre, privateTrial.pre) &&
-          isDeepStrictEqual(decline.terminal, privateTrial.terminal);
+  {
+    ...defineAuthorizationCase(["AS-57a", "AS-57b"], "matched-private-selection-variants", async (family) => {
+      let matches = true;
+      let unproven = false;
+      const trials: MatchedStatusTrials[] = [];
+      const inventory = family.privacyStatusChannels;
+      const entryPoints = (await oauth(family)).pushedRequests
+        ? (["direct", "pushed"] as const)
+        : (["direct"] as const);
+      for (const entryPoint of entryPoints) {
+        // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.
+        const decline = await comparison(family, "eligible", entryPoint, matchDetail, false, inventory);
+        for (const variant of variants) {
+          // biome-ignore lint/performance/noAwaitInLoops: Record each private variant on the same owner fixture.
+          const privateTrial = await comparison(family, variant, entryPoint, matchDetail, false, inventory);
+          trials.push([decline, privateTrial]);
+          unproven ||= [decline, privateTrial].some(reliedOnAdapterCorrelation);
+          matches &&=
+            decline.denied &&
+            privateTrial.denied &&
+            !(
+              privateTrial.ownerExplanation &&
+              JSON.stringify(privateTrial.terminal).includes(privateTrial.ownerExplanation)
+            ) &&
+            isDeepStrictEqual(decline.pre, privateTrial.pre) &&
+            isDeepStrictEqual(decline.terminal, privateTrial.terminal);
+        }
       }
-    }
-    return privacyVerdict(
-      observed(
-        "Matched direct and pushed owner interactions",
-        matches,
-        "Private declaration acceptance, time capability and view availability all matched owner refusal.",
-        "A private declaration, time or view variant changed the client-visible transcript."
-      ),
-      unproven
-    );
-  }),
+      const exchanges = privacyVerdict(
+        observed(
+          "Matched direct and pushed owner interactions",
+          matches,
+          "Private declaration acceptance, time capability and view availability all matched owner refusal.",
+          "A private declaration, time or view variant changed the client-visible transcript."
+        ),
+        unproven
+      );
+      return {
+        byRecord: {
+          "AS-57a": exchanges,
+          "AS-57b": withStatusChannelVerdict(exchanges, statusChannelVerdict(inventory, trials)),
+        },
+      };
+    }),
+    verdict: "per-record" as const,
+  },
 
   // The trust status and the logo are separate observations of two owner reviews, so each record gets its own outcome.
   // The two domain-control atoms stay unjudged: this stand-in never shows domain control, only registry membership.
