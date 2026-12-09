@@ -13,6 +13,8 @@
 //
 // Cases that require destructive setup run only on adapter-declared disposable records.
 
+import { isDeepStrictEqual } from "node:util";
+
 import type { IssuedGrant, SeededStream, TargetAdapter } from "../harness/adapter.ts";
 import { isStop, stopEvidence, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -48,6 +50,85 @@ const MAX_SYNC_HOPS = 50;
 
 function asList(json: unknown): ListBody | undefined {
   return typeof json === "object" && json !== null ? (json as ListBody) : undefined;
+}
+
+/** Scans the stream's list pages for one instance's record with an id, within MAX_SYNC_HOPS pages: present, absent (scan completed) or unproven. */
+async function idAbsentFromInstance(
+  baseUrl: string,
+  recordsPath: string,
+  token: string,
+  instanceId: string,
+  id: string
+): Promise<"present" | "absent" | "unproven"> {
+  let cursor: string | undefined;
+  for (let hop = 0; hop < MAX_SYNC_HOPS; hop += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each page's cursor comes from the previous page.
+    const page = await requestCore(baseUrl, recordsPath, {
+      token,
+      query: { limit: "100", ...(cursor ? { cursor } : {}) },
+    });
+    const body = asList(page.json);
+    if (page.status !== 200 || !Array.isArray(body?.data)) {
+      return "unproven";
+    }
+    if (body.data.some((row) => row.id === id && row.instance_id === instanceId)) {
+      return "present";
+    }
+    if (body.has_more === false) {
+      return "absent";
+    }
+    if (body.has_more !== true || typeof body.next_cursor !== "string") {
+      return "unproven";
+    }
+    cursor = body.next_cursor;
+  }
+  return "unproven";
+}
+
+type ListedRecord = NonNullable<ListBody["data"]>[number];
+
+/**
+ * Looks through a stream's list pages for the record whose id is the canonical serialization of the seeded
+ * key components, or whose primary-key data equals them: the first record is not assumed to be the seeded one.
+ * "unproven" when a page cannot be read or the page budget runs out before the list ends.
+ */
+async function findCompoundRecord(
+  baseUrl: string,
+  recordsPath: string,
+  token: string,
+  first: PdppResponse,
+  primaryKey: readonly string[],
+  key: readonly string[]
+): Promise<{ kind: "done"; record?: ListedRecord } | { kind: "unproven" }> {
+  const expected = JSON.stringify(key);
+  let page = first;
+  for (let hop = 0; hop < MAX_SYNC_HOPS; hop += 1) {
+    const body = asList(page.json);
+    if (page.status !== 200 || !Array.isArray(body?.data)) {
+      return { kind: "unproven" };
+    }
+    const match = body.data.find(
+      (row) =>
+        row.id === expected ||
+        (row.data &&
+          isDeepStrictEqual(
+            primaryKey.map((f) => row.data?.[f]),
+            [...key]
+          ))
+    );
+    if (match) {
+      return { kind: "done", record: match };
+    }
+    if (body.has_more === false) {
+      return { kind: "done" };
+    }
+    if (body.has_more !== true || typeof body.next_cursor !== "string") {
+      return { kind: "unproven" };
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: each page's cursor comes from the previous page.
+    page = await requestCore(baseUrl, recordsPath, { token, query: { cursor: body.next_cursor } });
+  }
+  return { kind: "unproven" };
 }
 
 /** The `id` of every record a list body carries. */
@@ -1190,6 +1271,16 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
           )
         );
       }
+      // Core 402/404: components are used exactly as stored, with no normalization. A key derived only from
+      // the served record cannot show that, since normalizing both the data and the id would agree.
+      if (!stream.expectedCompoundKey) {
+        return notRun(
+          reason.fixture(
+            "expectedCompoundKey",
+            `The adapter supplied no independently seeded key components for '${stream.name}', so a served key cannot be compared with the stored originals.`
+          )
+        );
+      }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
         return notRun(reason.control("issueGrant", `The target issued no grant over '${stream.name}'.`));
@@ -1206,19 +1297,34 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (!Array.isArray(asList(response.json)?.data)) {
         return fail(`Reading '${stream.name}' ${MALFORMED_PAGE}`, [response.evidence]);
       }
-      const records = asList(response.json)?.data ?? [];
-      const [record] = records;
-      if (!record?.data) {
-        return inconclusive(`The read of '${stream.name}' returned no record carrying data to derive a key from.`);
+      const expected = JSON.stringify(stream.expectedCompoundKey);
+      const found = await findCompoundRecord(
+        adapter.baseUrl,
+        path(`/streams/${encodeURIComponent(stream.name)}/records`),
+        grant.accessToken,
+        response,
+        stream.primaryKey,
+        stream.expectedCompoundKey
+      );
+      if (found.kind === "unproven") {
+        return inconclusive(
+          `The listed pages of '${stream.name}' could not be scanned to completion for the seeded compound key.`,
+          [response.evidence]
+        );
       }
-
+      const { record } = found;
+      if (!record?.data) {
+        return fail(
+          "No listed record carried the seeded compound key as its id, so the stored key components were not served as stored.",
+          [response.evidence]
+        );
+      }
       const components = stream.primaryKey.map((field) => record.data?.[field]);
       if (!components.every((value) => typeof value === "string" && value.length > 0)) {
         return fail("The served compound record lacked a nonempty string in a declared primary-key field.", [
           response.evidence,
         ]);
       }
-      const expected = JSON.stringify(stream.expectedCompoundKey ?? components);
       if (JSON.stringify(components) !== expected || record.id !== expected) {
         return fail(
           "The compound record id or key data differed from the canonical serialization of the original key components.",
@@ -1720,13 +1826,14 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
 
       const item = single.json as
-        | { id?: unknown; instance_id?: unknown; object?: unknown; stream?: unknown }
+        | { id?: unknown; instance_id?: unknown; object?: unknown; stream?: unknown; data?: unknown }
         | undefined;
       if (
         item?.object !== "record" ||
         item.id !== record.id ||
         item.instance_id !== record.instance_id ||
-        item.stream !== got.stream.name
+        item.stream !== got.stream.name ||
+        !isDeepStrictEqual(item.data, record.data)
       ) {
         return fail("The single-record response did not carry the requested record and instance identity.", [
           list.evidence,
@@ -1743,6 +1850,35 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       });
       if (isNonDecision(missing.status)) {
         return inconclusive(`HTTP ${missing.status} did not decide this resource-server check.`, [missing.evidence]);
+      }
+      // The probe id is a guess. Only a scan of the instance shows it is really unknown, and only a 200 can
+      // hide a held id behind a wrong answer; any other non-404 status is wrong whether or not the id is held.
+      if (missing.status !== 404 && missing.status !== 200) {
+        return fail(
+          `An unknown record id returned ${missing.status}; Section 8's error table maps a missing record to 404 not_found.`,
+          [single.evidence, missing.evidence]
+        );
+      }
+      const absent = await idAbsentFromInstance(
+        adapter.baseUrl,
+        base,
+        got.grant.accessToken,
+        record.instance_id,
+        missingId
+      );
+      if (absent === "present") {
+        return notRun(
+          reason.fixture(
+            "disposable-owner-records",
+            "The probe id for the unknown-record check exists in the seeded stream."
+          )
+        );
+      }
+      if (absent === "unproven") {
+        return inconclusive(
+          `The probe id returned ${missing.status}, and the stream could not be scanned to show it absent.`,
+          [single.evidence, missing.evidence]
+        );
       }
       if (missing.status !== 404 || errorBody(missing)?.code !== "not_found") {
         return fail(
@@ -1771,6 +1907,16 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
           reason.fixture(
             "seeded-streams",
             "No seeded stream declares a consent_time_field with a known temporal format."
+          )
+        );
+      }
+      // Core 1508: a record without a valid frozen-field value fails the filter, but nothing requires the
+      // result to disclose that field. The bound can only be read off records when the grant discloses it.
+      if (!stream.fields.includes(field)) {
+        return notRun(
+          reason.fixture(
+            "seeded-streams",
+            `The seeded ${stream.name} field list omits ${field}, so a bounded result cannot be checked against the frozen bound.`
           )
         );
       }

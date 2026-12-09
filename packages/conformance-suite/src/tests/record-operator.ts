@@ -687,12 +687,11 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
       const delta = await read.sync(initial.checkpoint);
       evidence.push(detail.evidence, delta.evidence);
       const records = terminal(delta)?.records;
-      const changed = records?.[0];
+      // Core 284 requires an omitted optional member to stay absent; it does not fix how many other records
+      // the delta carries, so the record is looked up by key rather than taken as the only one.
+      const changed = records?.find((record) => record.id === update.key && record.instance_id === fixture.instanceId);
       return matchesStored(detail, fixture, update) &&
-        records?.length === 1 &&
         changed !== undefined &&
-        changed.id === update.key &&
-        changed.instance_id === fixture.instanceId &&
         isDeepStrictEqual(changed.data, update.data)
         ? pass(evidence)
         : fail(
