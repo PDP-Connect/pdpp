@@ -2993,8 +2993,10 @@ const recoveryOpenAfterDisable = defineCase(
     );
     const as = await oauth(family);
     const granted = await issue(family, as);
-    await end(granted.id, "keep");
+    // Disable while the grant is live: a target resolves the token's grant and client by introspecting it, and an ended
+    // grant introspects as inactive.
     await disable(granted.token);
+    await end(granted.id, "keep");
     const recoveryReply = await as.exchange([{ type: RECOVERY, grant_ids: [granted.id] }]);
     const recovered = text(object(recoveryReply.json).access_token);
     if (recoveryReply.status >= 500 || recoveryReply.status === 429) {

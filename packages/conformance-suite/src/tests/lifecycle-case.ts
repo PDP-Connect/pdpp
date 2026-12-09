@@ -62,18 +62,51 @@ export function capabilityAbsent(
     return;
   }
   const source = redactCredentials(claim.source.trim());
-  if (name !== "device-code" && name !== "token-redelivery") {
+  const optional = OPTIONAL_CAPABILITY[name as keyof typeof OPTIONAL_CAPABILITY];
+  if (!optional) {
     return notRun(reason.input(INPUT.capability(name), `The adapter declares ${name} absent (${source}).`));
   }
-  const label = name === "device-code" ? "device-code issuance" : "token re-delivery";
-  // Core 2560 applies to every deployed path, not to an optional endpoint the deployment does not offer.
-  return notApplicable(`Core line 2560: this deployment declares no ${label} path.`, {
-    condition: { coreLine: 2560, condition: `${label} is a deployed issuance or assessment path` },
-    evidence: [{ source, observation: `The lifecycle deployment declaration identifies ${label} as absent.` }],
-    recordEvidenceGap:
-      "A deciding observation of the remaining applicable issuance paths; the declared absence applies only to this optional probe.",
+  return notApplicable(`Core line ${optional.coreLine}: this deployment declares no ${optional.label}.`, {
+    condition: { coreLine: optional.coreLine, condition: optional.condition },
+    evidence: [{ source, observation: `The lifecycle deployment declaration identifies ${optional.label} as absent.` }],
+    recordEvidenceGap: optional.gap,
   });
 }
+
+/** Capabilities Core leaves optional: a declared absence makes the dependent probe not applicable. */
+const OPTIONAL_CAPABILITY = {
+  "device-code": {
+    coreLine: 2560,
+    label: "device-code issuance",
+    condition: "device-code issuance is a deployed issuance or assessment path",
+    // Core 2560 applies to every deployed path, not to an optional endpoint the deployment does not offer.
+    gap: "A deciding observation of the remaining applicable issuance paths; the declared absence applies only to this optional probe.",
+  },
+  "token-redelivery": {
+    coreLine: 2560,
+    label: "token re-delivery",
+    condition: "token re-delivery is a deployed issuance or assessment path",
+    gap: "A deciding observation of the remaining applicable issuance paths; the declared absence applies only to this optional probe.",
+  },
+  "introspection-cache": {
+    coreLine: 1819,
+    label: "resource-server introspection cache (Core: an RS MAY authorize from a cached result)",
+    condition: "the resource server authorizes reads from a cached introspection result",
+    gap: "A deciding observation of the uncached introspection path, covered by the other lifecycle cases.",
+  },
+  "security-revocation": {
+    coreLine: 2777,
+    label: "security-reason grant ending (Core: the AS MAY end a grant for a security reason)",
+    condition: "the authorization server ends a grant for a security reason",
+    gap: "None: the ending path is optional and the declared absence removes the duty.",
+  },
+  narrowing: {
+    coreLine: 1250,
+    label: "owner narrowing of retained streams (Core: the AS MAY let the owner narrow)",
+    condition: "the authorization server lets the owner narrow a retained stream",
+    gap: "None: owner narrowing is optional and the declared absence removes the duty.",
+  },
+} as const;
 
 const HTTP_ENDPOINT = /^https?:\/\//iu;
 function hasUrlControl(value: string): boolean {

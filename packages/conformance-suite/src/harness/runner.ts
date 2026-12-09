@@ -239,7 +239,8 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
  */
 export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability">
+  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability"> &
+    Partial<Pick<TargetAdapter, "capabilities" | "separatedIntrospectionFixture">>
 ): Promise<readonly AssertionResult[]> {
   const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
   if (!family) {
@@ -284,6 +285,10 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   }
   return testCase.requirements.map((record): AssertionResult => {
     const caseId = assertionId(testCase, record);
+    const excused = separatedDutyExcused(record, caseId, adapter);
+    if (excused) {
+      return excused;
+    }
     if (isPerRecord(outcome)) {
       return perRecordAssertion(
         record,
@@ -329,6 +334,40 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
     }
     return recordOutcome(record, caseId, outcome);
   });
+}
+
+/**
+ * A record whose own trigger is Core's separated-deployment condition is Not applicable on a co-located target with
+ * topology evidence, whatever input the case would otherwise wait for (the separated exchange does not exist).
+ */
+function separatedDutyExcused(
+  record: RequirementRecord,
+  caseId: string,
+  adapter: Pick<TargetAdapter, "applicability"> &
+    Partial<Pick<TargetAdapter, "capabilities" | "separatedIntrospectionFixture">>
+): AssertionResult | undefined {
+  const { trigger } = record;
+  if (trigger.kind === "unconditional" || trigger.coreLine !== 2534 || trigger.condition !== "For a separated AS and RS") {
+    return;
+  }
+  const target = {
+    ...(adapter.applicability ? { applicability: adapter.applicability } : {}),
+    capabilities: { separatedDeployment: adapter.capabilities?.separatedDeployment === true },
+    ...(adapter.separatedIntrospectionFixture ? { separatedIntrospectionFixture: adapter.separatedIntrospectionFixture } : {}),
+  };
+  const decision = topologyDecision("separated-deployment", target, {
+    coreLine: trigger.coreLine,
+    condition: trigger.condition,
+  });
+  if (decision.outcome !== "not-applicable") {
+    return;
+  }
+  return {
+    caseId,
+    outcome: "not-applicable",
+    condition: decision.condition,
+    evidence: decision.evidence,
+  };
 }
 
 /**

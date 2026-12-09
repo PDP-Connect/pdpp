@@ -134,7 +134,11 @@ async function drainSyncSession(options: {
       return { unavailable: `HTTP ${next.status} did not decide the resumed sync.` };
     }
     if (next.status !== 200) {
-      return { fail: `Following next_cursor within a changes_since session returned ${next.status}.` };
+      // Core Section 8: follow `next_cursor` alone. A decided refusal of that request is the product's answer.
+      return {
+        fail: `Following next_cursor within a changes_since session returned ${next.status}.`,
+        violatedCheck: true,
+      };
     }
     const body = asList(next.json);
     if (!isSyncList(body)) {

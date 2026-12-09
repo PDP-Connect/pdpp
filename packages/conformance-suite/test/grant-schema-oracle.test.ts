@@ -508,14 +508,32 @@ describe("AS-3 consumes the returned artifact", () => {
     ["valid", "pass"],
     ["missing-version", "fail"],
     ["absent", "not-verified"],
+    ["token-response-only", "pass"],
+    ["token-response-lossy", "fail"],
   ] as const) {
     it(`${variant} artifact produces ${expected}`, async () => {
       const adapter = new SelfTestAdapter();
       const issueGrant = adapter.issueGrant.bind(adapter);
       adapter.issueGrant = async (request) => {
         const issued = await issueGrant(request);
-        if (!issued || variant === "absent") {
+        if (!issued) {
           return issued;
+        }
+        // No approval artifact and no token-response body: nothing to read. With the body, the token response's own
+        // authorization_details grant is judged (Core 1415), and the stand-in's summary is not the complete grant.
+        if (variant === "absent") {
+          const { tokenResponseBody: _body, ...rest } = issued;
+          return rest;
+        }
+        if (variant === "token-response-only") {
+          return issued;
+        }
+        if (variant === "token-response-lossy") {
+          const body = structuredClone(issued.tokenResponseBody) as {
+            authorization_details: { grant: Record<string, unknown> }[];
+          };
+          body.authorization_details[0].grant.issued_at = undefined;
+          return { ...issued, tokenResponseBody: body };
         }
         const rawGrant = conformingGrant();
         if (variant === "missing-version") {

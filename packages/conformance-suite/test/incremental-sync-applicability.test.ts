@@ -154,7 +154,7 @@ for (const [scenario, pageCount, outcome, observedPages] of [
   ["walk exceeds the continuation budget", 52, "not-verified", 51],
   ["no non-terminal page", 1, "not-verified", 1],
   ["terminal page omits the checkpoint", 3, "not-verified", 3],
-  ["continuation is refused", 3, "not-verified", 2],
+  ["continuation is refused", 3, "fail", 2],
 ] as const) {
   it(`RS-8 ordinary sync reports ${scenario}`, async (t) => {
     const stream: SeededStream = {
@@ -290,7 +290,10 @@ for (const [scenario, pageCount, outcome, observedPages] of [
       }
     }
     if (outcome === "fail") {
-      assert.ok(legacyDetail(result).includes("page 2"), legacyDetail(result));
+      assert.ok(
+        legacyDetail(result).includes(scenario === "continuation is refused" ? "returned 400" : "page 2"),
+        legacyDetail(result)
+      );
       const last = result.evidence?.at(-1);
       assert.ok(last);
       assert.equal(new URL(requestUrlOnWire(last) ?? "").searchParams.get("cursor"), "page-2");

@@ -1003,18 +1003,26 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return notRun(reason.control("issueGrant", "The target issued no grant, so there is no artifact to validate."));
       }
-      if (grant.rawGrant === undefined) {
+      // Core 1415: the AS MUST return the complete immutable grant in authorization_details, so the
+      // token response is the product's own issued artifact when its approval surface returns none.
+      const tokenGrant =
+        grant.rawGrant === undefined
+          ? dataAccessGrant((grant.tokenResponseBody as { authorization_details?: unknown } | null)?.authorization_details)
+          : undefined;
+      const artifact = grant.rawGrant ?? tokenGrant;
+      if (artifact === undefined) {
         return notRun(
           reason.control(
             "issueGrant.rawGrant",
-            "The target's approval response carried no grant artifact, so Section 7's full field tables are unobserved. The suite will not synthesize a grant body from its own request to stand in for one."
+            "The target returned no grant artifact in its approval response or in an authorization_details element of its token response, so Section 7's full field tables are unobserved. The suite will not synthesize a grant body from its own request to stand in for one."
           )
         );
       }
-      const violations = grantSchemaViolations(grant.rawGrant);
+      const violations = grantSchemaViolations(artifact);
       if (violations.length > 0) {
+        const source = tokenGrant === undefined ? "issued grant artifact" : "grant in the token response's authorization_details";
         return fail(
-          `The issued grant artifact violates Section 7's field tables: ${violations
+          `The ${source} violates Section 7's field tables: ${violations
             .map((v) => `${v.path || "<root>"}: ${v.message}`)
             .join(" ")}`
         );

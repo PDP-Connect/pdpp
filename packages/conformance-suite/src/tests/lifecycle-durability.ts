@@ -17,6 +17,7 @@ import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
 import {
+  capabilityAbsent,
   entry,
   iso,
   lifecycleCase,
@@ -655,7 +656,11 @@ const securityRevocation = lifecycleCase(
   "P7-security-revocation-offers-later-disposition",
   "P7. Security revocation presents the reason and choice, while the grant remains permitted until the owner chooses delete.",
   "adapter-observed",
-  async (fixture, query) => {
+  async (fixture, query, deployment) => {
+    const absent = capabilityAbsent(deployment, "security-revocation");
+    if (absent) {
+      return absent;
+    }
     if (!(fixture.securityRevoke && fixture.ownerReview)) {
       return lifecycleControlGap(
         fixture,
@@ -1208,7 +1213,11 @@ const narrowing = lifecycleCase(
   "P3-narrowing-erases-old-grant-and-binds-new-fields",
   "P3. An approved narrowed grant is distinct and no broader than requested, and the previous grant answers erase.",
   "protocol-visible",
-  async (fixture, query) => {
+  async (fixture, query, deployment) => {
+    const absent = capabilityAbsent(deployment, "narrowing");
+    if (absent) {
+      return absent;
+    }
     if (!(fixture.narrowingFixture && fixture.ownerNarrow)) {
       return lifecycleControlGap(
         fixture,
