@@ -627,8 +627,20 @@ async function checkRangeAdvertisement({ adapter, path }: CaseContext): Promise<
   });
   const evidence = [full.evidence, ranged.evidence];
   if (ranged.status !== 206) {
+    const advertisesBytes = (full.headers.get("accept-ranges") ?? "")
+      .toLowerCase()
+      .split(",")
+      .some((value) => value.trim() === "bytes");
+    if (ranged.status === 200 && !advertisesBytes) {
+      // Core 8.L2370: Accept-Ranges is owed "if range requests are supported". A direct 200 to a
+      // Range request, with no Accept-Ranges: bytes, is the same answer on every run: the target
+      // does not claim range support, so the conditional duty is met without being triggered.
+      const verdict = pass(evidence);
+      return { ...verdict, byRecord: { "8.L2370a": verdict } };
+    }
     return inconclusive(
-      `The target answered a Range request with ${ranged.status}, so it does not demonstrate range support and the Accept-Ranges obligation does not arise.`
+      `The target answered a Range request with ${ranged.status}${advertisesBytes ? " while advertising Accept-Ranges: bytes" : ""}, so it does not demonstrate range support and the Accept-Ranges obligation does not arise.`,
+      evidence
     );
   }
   if (!Buffer.from(ranged.body).equals(Buffer.from(fixture.rawBytes.subarray(0, length)))) {

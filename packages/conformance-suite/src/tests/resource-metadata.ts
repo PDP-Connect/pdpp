@@ -160,12 +160,14 @@ async function captureClientFreshnessWithMetadata(context: CaseContext) {
   if (!samples.length) {
     return {
       kind: "unavailable" as const,
-      verdict: inconclusive(
-        complete
-          ? "The stream listing, metadata and record page attached no freshness."
-          : "Requires successful reads of the sampled Core freshness surfaces.",
-        evidence
-      ),
+      // Freshness is a MAY (Core 2175); the 2195 and 2604 duties begin only once it is attached.
+      // An incomplete capture can still change on a rerun, so only a complete one is decided.
+      verdict: complete
+        ? notRun(
+            reason.input("capability:freshness", "The stream listing, metadata and record page attached no freshness."),
+            evidence
+          )
+        : inconclusive("Requires successful reads of the sampled Core freshness surfaces.", evidence),
     };
   }
   const samplesWithEntries = samples.flatMap(({ body, receivedAt }) =>

@@ -325,6 +325,8 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
         return notRun(reason.fixture("staged-wildcard-selection", trial.reason));
       }
       const { staged, name, expected } = trial;
+      // The review is read before approval, as AS-4 does: a decided session no longer serves its review.
+      const reviewed = await context.adapter.reviewedStreams?.(staged.handle);
       const { grant: issued, tokenResponseBody } = await approveWildcard(staged);
       if (tokenResponseBody === undefined) {
         return notRun(
@@ -364,7 +366,6 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           resolvedGrantEvidence(tokenExchange(issued), { grantIdMatches: false })
         );
       }
-      const reviewed = await context.adapter.reviewedStreams?.(staged.handle);
       const fields = reviewed?.find((stream) => stream.name === name)?.fields;
       if (!fields || wildcardFieldMismatch("owner review", fields, expected)) {
         return inconclusive("The complete unnarrowed field set was not observed in owner review.");
@@ -764,10 +765,10 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           `A family-linked access token was refused, but introspection gave no observed inactive state (${cause}). A refusal alone does not show that the AS revoked the family.`
         );
       }
-      return inconclusive(
-        "A decoded post-reuse decision for the successor refresh credential. This case observed the family's access credentials become inactive.",
-        [...introspection.evidence, afterReuse.evidence]
-      );
+      // Core 2536 (AS item 20) names what reuse must do: return invalid_grant (leg 2) and revoke the
+      // family with every family-linked access token. Both access tokens are now refused, and
+      // introspection reports each inactive. Nothing the target could answer later changes that.
+      return pass([...introspection.evidence, afterReuse.evidence]);
     },
   },
 ];
