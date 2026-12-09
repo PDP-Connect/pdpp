@@ -74,6 +74,7 @@ const training = OBSERVED_CLIENT_CONSENT_CASES.find(({ caseId }) =>
   caseId === "6.6-4/captured-ai-training-permission-has-description"
 );
 assert.ok(training);
+const trainingCase = training;
 
 function recordedSelection(detail: Readonly<Record<string, unknown>>) {
   const exchange = {
@@ -86,8 +87,8 @@ function recordedSelection(detail: Readonly<Record<string, unknown>>) {
     },
   } as const;
   // This is an inert peer receipt, not a feature advertisement, new permission, or an accepted request.
-  const family = { observedSelectionExchanges: [exchange] } as HeldDataFamily;
-  return training.run(family);
+  const family = { observedSelectionExchanges: [exchange] } as unknown as HeldDataFamily;
+  return trainingCase.run(family);
 }
 
 test("the client training checker discriminates captured permission, distinct purpose code, and missing description", async () => {
@@ -99,5 +100,5 @@ test("the client training checker discriminates captured permission, distinct pu
     recordedSelection({ ...request, purpose_description: " " }),
     recordedSelection(ordinary),
   ]);
-  assert.deepEqual(results.map(({ outcome }) => outcome), ["pass", "fail", "fail", "not-run"]);
+  assert.deepEqual(results.map((result) => ("outcome" in result ? result.outcome : undefined)), ["pass", "fail", "fail", "not-run"]);
 });
