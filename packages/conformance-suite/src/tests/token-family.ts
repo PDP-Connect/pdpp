@@ -757,6 +757,36 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
 const WHOLE_SECOND_MS = 1000;
 
 /**
+ * Waits for `instant` and, on a real clock (a short-lived client, no clock the case controls), shows from the service's
+ * own answer that its time reached it: a response's Date header, which names whole seconds, at or after the instant.
+ * The wait runs one second past the instant so the truncated Date cannot read earlier than the time that passed.
+ * A target whose control sets the service's clock (the owner-choice path) is not checked this way: its Date is real time.
+ * A wait that did not reach the instant reads Not run; no judgement is made on an expiry that has not arrived.
+ */
+async function waitOutExpiry(
+  family: CapturingTokenFamily,
+  realClock: boolean,
+  advance: (unixMillis: number) => Promise<void>,
+  instant: number,
+  token: string
+): Promise<void> {
+  if (!realClock) {
+    await advance(instant);
+    return;
+  }
+  await advance(instant + WHOLE_SECOND_MS);
+  const probe = await family.read(token).catch(() => undefined);
+  const served = Date.parse(probe?.headers.get("Date") ?? "");
+  established(
+    Number.isFinite(served) && served >= instant,
+    reason.fixture(
+      "service-clock-past-expiry",
+      "A response Date showing the service's clock past the grant's stated expiry"
+    )
+  );
+}
+
+/**
  * The family a grant-expiry case acts on. A target with an owner expiry control is asked for a chosen expiry on its
  * ordinary family. A target whose expiry comes from operator policy supplies `shortLived`, a client configured with a
  * short grant lifetime; the case then asks for no expiry and judges against the expiry the product states for the
@@ -897,7 +927,7 @@ async function singleUseWindowDecision(
       "The first single-use token lacked a finite future expiry within its grant's expiry."
     );
   }
-  await advance(afterReportedExpiry(deadline));
+  await waitOutExpiry(family, !requestExpiry, advance, afterReportedExpiry(deadline), granted.token);
   const after = tokenObservation(await family.introspect(granted.token));
   if (after.active === true) {
     return observed(
@@ -2508,15 +2538,18 @@ const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token"
     reason.control("tokens.controls.advanceTo", "Controlled clock for the grant expiry")
   );
   let choice: TokenOwnerChoice | undefined;
+  let requestedAt = Number.NaN;
   if (requestExpiry) {
     needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
     const requested = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
+    requestedAt = requested.getTime();
     choice = { expiresAt: requested.toISOString().replace(FRACTION, "Z") };
   }
   const as = await oauth(family);
   const granted = await issue(family, as, false, choice);
-  // The expiry the product states for the issued grant: the requested one when the owner chose it, else its own.
-  const expiresAtMs = epoch(granted.grant.expires_at);
+  // The owner's chosen expiry when the owner could choose one, as before. For a short-lived client the grant's own
+  // stated expiry decides, and a grant that states none is Not run: nothing says when it should end.
+  const expiresAtMs = requestExpiry ? requestedAt : epoch(granted.grant.expires_at);
   established(Number.isFinite(expiresAtMs), reason.fixture("issued-grant-expiry", "Issued grant expiry"));
   const refresh = needed(
     granted.refresh,
@@ -2526,7 +2559,7 @@ const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token"
     tokenObservation(await family.introspect(granted.token)).active === true,
     reason.fixture("initially-active-token-status", "Initially active token status")
   );
-  await advance(expiresAtMs + 1000);
+  await waitOutExpiry(family, !requestExpiry, advance, expiresAtMs + 1000, granted.token);
   const token = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
   const refreshed = await as.refresh(refresh).catch(() => undefined);
   const lifecycleResponse = await as.lifecycle(granted.id, refresh).catch(() => undefined);

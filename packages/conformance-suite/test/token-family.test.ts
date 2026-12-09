@@ -1758,3 +1758,72 @@ test("a credited token assertion needs its decisive response, not prior issuance
   capture.introspection({ active: false });
   assert.equal(capture.attach(verdict, "case", ["Token introspection"]).outcome, "pass");
 });
+
+// Grant expiry on a service whose expiry comes from the operator (a short-lived client), and the owner-choice path.
+const WHOLE_SECOND_SUFFIX = /\.\d+Z$/u;
+const CLOCK_PAST_REASON = /service-clock-past-expiry|clock past/u;
+const EXPIRY_CASE = "AS-44c/token-family-expiry-yields-no-token";
+
+type PeerFamily = Awaited<ReturnType<typeof startClientFixture>>["tokenLifecycle"];
+
+/** A short-lived client whose approval states `expiresAt`, whose wait does nothing, and whose responses are dated `served`. */
+function shortLivedFamily(peer: PeerFamily, stated: string | undefined, served: Date) {
+  const { approve, read, controls } = peer;
+  return {
+    ...peer,
+    approve: (url: string) =>
+      approve?.(url, stated === undefined ? undefined : { expiresAt: stated }) ?? Promise.resolve(null),
+    controls: { ...controls, advanceTo: async () => undefined },
+    read: async (token: string) => {
+      const response = await read(token);
+      const headers = new Headers(response.headers);
+      headers.set("Date", served.toUTCString());
+      return new Response(await response.text(), { status: response.status, headers });
+    },
+  };
+}
+
+for (const caseId of [EXPIRY_CASE, SINGLE_USE_CASE]) {
+  test(`${caseId} reads Not verified when a short-lived client's wait did not reach the stated expiry`, async () => {
+    const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === caseId);
+    assert.ok(testCase);
+    const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
+    try {
+      const stated = new Date(now + 3_600_000).toISOString().replace(WHOLE_SECOND_SUFFIX, "Z");
+      // The service's own Date is long before the stated expiry: the wait returned early.
+      const shortLived = shortLivedFamily(peer.tokenLifecycle, stated, new Date(now));
+      const result = await runCaseResult(testCase, { families: { tokens: { ...peer.tokenLifecycle, shortLived } } });
+      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+      assert.match(JSON.stringify(result), CLOCK_PAST_REASON);
+    } finally {
+      await peer.close();
+    }
+  });
+}
+
+test("a short-lived client whose grant states no expiry reads Not verified, not a verdict", async () => {
+  const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === EXPIRY_CASE);
+  assert.ok(testCase);
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
+  try {
+    const shortLived = shortLivedFamily(peer.tokenLifecycle, undefined, new Date(now + 86_400_000));
+    const result = await runCaseResult(testCase, { families: { tokens: { ...peer.tokenLifecycle, shortLived } } });
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  } finally {
+    await peer.close();
+  }
+});
+
+test("on the owner-choice path an approval that ignores the chosen expiry fails; the product's own later expiry cannot pass it", async () => {
+  const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === EXPIRY_CASE);
+  assert.ok(testCase);
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
+  try {
+    const { approve } = peer.tokenLifecycle;
+    const ignoring = { ...peer.tokenLifecycle, approve: (url: string) => approve?.(url) ?? Promise.resolve(null) };
+    const result = await runCaseResult(testCase, { families: { tokens: ignoring } });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+  } finally {
+    await peer.close();
+  }
+});
