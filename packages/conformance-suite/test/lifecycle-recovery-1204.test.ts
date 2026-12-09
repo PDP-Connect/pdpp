@@ -204,6 +204,25 @@ it("a changed retained set fails even when the review shows no structured operat
   assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
+const withStatement = (statement: string) =>
+  stagedAs((staged) => {
+    const { review } = staged;
+    return review ? { ...staged, review: { grants: review.grants, statement } } : staged;
+  });
+
+it("a prose-only recovery statement is left for human review, not passed", async () => {
+  const result = await outcome(
+    BINDING,
+    targetWith(withStatement("Approving lets this app run lifecycle queries, erasure reports and erasure requests."))
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});
+
+it("an empty recovery statement fails", async () => {
+  const result = await outcome(BINDING, targetWith(withStatement("  ")));
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+});
+
 it("a changed approved set fails even when no retained record was observed", async () => {
   const result = await outcome(
     BINDING,

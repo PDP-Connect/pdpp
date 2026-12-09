@@ -174,7 +174,11 @@ const reviewBinding = lifecycleCase(
     ) {
       return fail("Owner review did not present the client, source, purpose and issue date for every requested grant.");
     }
-    const { operations } = staged.review;
+    const { operations, statement } = staged.review;
+    // Core AS-47 requires the review to state the three operations in words. An empty statement states none.
+    if (statement !== undefined && statement.trim() === "") {
+      return fail("Owner review carried an empty statement of what recovery permits.");
+    }
     // A statement that is wrong fails; a missing statement limits credit but cannot hide a contradiction.
     if (operations && !isDeepStrictEqual(sorted(operations), ["erase", "query", "report"])) {
       return fail("Owner review did not distinguish lifecycle-only operations from read and processing authority.");
@@ -190,10 +194,13 @@ const reviewBinding = lifecycleCase(
       return fail("The approved revision or retained consent changed the recovery client or granted set.");
     }
     if (!operations) {
+      // Free wording is not judged by a pattern here: the statement is kept in the evidence for human review.
       return notRun(
         reason.control(
           "lifecycleDeployment.open.recoveryProbe",
-          "This adapter does not capture structured recovery operation statements on the review surface."
+          statement === undefined
+            ? "This adapter does not capture structured recovery operation statements on the review surface."
+            : "The review stated what recovery permits in prose only; whether it names lifecycle queries, erasure reports and client-conveyed erasure requests needs human review."
         )
       );
     }
