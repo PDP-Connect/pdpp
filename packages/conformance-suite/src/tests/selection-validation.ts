@@ -7,43 +7,14 @@
 import type { SeededStream, SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { SelectionDecision, SelectionFixture } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import { reason } from "../report/verdict.ts";
-import { requirementRecord } from "../requirements/records/index.ts";
 import { detail as requestDetail } from "./selection-request-shape.ts";
 
 const NO_HOOK =
   "The adapter has no submitSelection hook, so selection-time validation cannot be observed. Closing this needs an adapter that can submit a selection request without approving it.";
-
-/**
- * Core 1218 lets an AS skip public validation and decide these checks in owner review. When the target says it does, the
- * duty of 6.12-3 to preserve the binding's errors for the failures it validates publicly does not arise: Not applicable on
- * the target's own sourced answer. Only a case whose every record is 6.12-3 may use it: a duty to reject still binds
- * the review.
- */
-function privateSelectionChecks(adapter: TargetAdapter): CaseVerdict | undefined {
-  const declared = adapter.selectionCapabilitiesArePrivate;
-  const source = declared?.source.trim();
-  if (adapter.selectionCapabilitiesArePublic || !source) {
-    return;
-  }
-  const { trigger } = requirementRecord("6.12-3");
-  if (trigger.kind !== "core-condition") {
-    throw new Error("6.12-3 has no Core condition.");
-  }
-  return notApplicable(`Core line ${trigger.coreLine}: the target validates these checks only in owner review.`, {
-    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
-    evidence: [
-      {
-        source,
-        observation:
-          "The target declares that it keeps owner-independent selection checks private and refuses them in authenticated review.",
-      },
-    ],
-  });
-}
 
 /** Core Section 6 maps selection validation failures to this RFC 9396 code. */
 const SELECTION_ERROR = "invalid_authorization_details";
@@ -118,9 +89,11 @@ type ReviewObservation =
  */
 async function observeReview(
   fixture: SelectionFixture,
-  streams: readonly { readonly name: string; readonly fields: readonly string[]; readonly time_range?: unknown }[]
+  streams: readonly { readonly name: string; readonly fields: readonly string[]; readonly time_range?: unknown }[],
+  /** The whole authorization detail, when the request under test is not just a stream list (a preset). */
+  detail: unknown = requestDetail(streams)
 ): Promise<ReviewObservation> {
-  const attempt = await fixture.submit([requestDetail(streams)]);
+  const attempt = await fixture.submit([detail]);
   if (!attempt) {
     return { kind: "unreached" };
   }
@@ -285,6 +258,69 @@ async function declaredFieldInReview(adapter: TargetAdapter): Promise<CaseVerdic
 }
 
 /**
+ * The declaration-dependent AS-2 refusals (undeclared stream, field or preset) in a target that does not establish
+ * public source capabilities. The reject duty binds the AS wherever it validates (Core 1218, 1222): the ordinary
+ * selection and the request under test go through the selection fixture into owner review, and the product's own answer
+ * decides. A refusal at entry is public and must be invalid_authorization_details; a refusal in review before any grant
+ * may be access_denied as well, because only the declaration makes these invalid (Core 1220, 1222). A grant is a failure.
+ * No label the target publishes about where it validates decides anything here.
+ */
+async function undeclaredInReview(
+  adapter: TargetAdapter,
+  request: unknown,
+  what: string,
+  consequence: string
+): Promise<CaseVerdict> {
+  const fixture = await adapter.selectionFixture?.();
+  if (!fixture) {
+    return notRun(reason.control("selectionFixture", NO_HOOK));
+  }
+  const control = await observeReview(fixture, [{ name: FIXTURE.stream, fields: [FIXTURE.floor] }]);
+  const unmet = reviewControlVerdict(control, `The ordinary selection on '${FIXTURE.stream}'`);
+  if (unmet) {
+    return unmet;
+  }
+  const rows = (request as { streams?: unknown }).streams;
+  const streams = Array.isArray(rows) ? (rows as { name: string; fields: string[] }[]) : [];
+  const observation = await observeReview(fixture, streams, request);
+  const refusal = (code: string | undefined, where: "at entry" | "in review", status: number): CaseVerdict => {
+    const allowed = where === "at entry" ? [SELECTION_ERROR] : [SELECTION_ERROR, "access_denied"];
+    if (code !== undefined && allowed.includes(code)) {
+      return pass();
+    }
+    return code === undefined
+      ? inconclusive(`The refusal ${where} (HTTP ${status}) carried no error code.`)
+      : fail(
+          `The request naming ${what} was refused ${where} (HTTP ${status}) but classified as "${code}" rather than ${allowed.join(" or ")}.`
+        );
+  };
+  switch (observation.kind) {
+    case "refused":
+      return refusal(observation.code, observation.at === "entry" ? "at entry" : "in review", observation.status);
+    case "non-decision":
+      return inconclusive(`The request returned HTTP ${observation.status}, which is not a decision.`);
+    case "unreached":
+      return notRun(
+        reason.control("selectionFixture.choose", `${REVIEW_ROUTE} The request under test did not reach owner review.`)
+      );
+    case "review": {
+      const decision = await observation.review.approve().catch(() => null);
+      if (!decision) {
+        return inconclusive("The owner's approval of the request under test was not observed.");
+      }
+      if (issuedGrant(decision)) {
+        return fail(
+          `A request naming ${what} reached owner review and its approval issued a grant. Section 9 AS item 2 requires validation against the retained declaration. ${consequence}`
+        );
+      }
+      return refusal(decision.outcome.errorCode, "in review", decision.outcome.status);
+    }
+    default:
+      return inconclusive("The request under test produced no observation.");
+  }
+}
+
+/**
  * A selection request the server must accept, for use as a positive control.
  *
  * Every negative case pairs with this: without it, a server that refuses all
@@ -333,16 +369,12 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request naming a stream absent from the retained declaration is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
-      const privateChecks = privateSelectionChecks(adapter);
-      if (privateChecks) {
-        return privateChecks;
-      }
       if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public source capabilities independent of owner eligibility."
-          )
+        return undeclaredInReview(
+          adapter,
+          requestDetail([{ name: "pdpp_conformance_undeclared_stream", fields: [FIXTURE.floor] }]),
+          "a stream the declaration does not define",
+          "The owner-review grant would cover data the declaration never described."
         );
       }
       const [seeded] = streams;
@@ -394,16 +426,12 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request naming a field absent from the declared stream schema is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
-      const privateChecks = privateSelectionChecks(adapter);
-      if (privateChecks) {
-        return privateChecks;
-      }
       if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public source capabilities independent of owner eligibility."
-          )
+        return undeclaredInReview(
+          adapter,
+          requestDetail([{ name: FIXTURE.stream, fields: [FIXTURE.floor, "pdpp_conformance_undeclared_field"] }]),
+          "a field the declared stream does not define",
+          "The grant would carry a field the declaration does not define."
         );
       }
       const [seeded] = streams;
@@ -453,16 +481,12 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request naming a preset the retained declaration does not define is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
-      const privateChecks = privateSelectionChecks(adapter);
-      if (privateChecks) {
-        return privateChecks;
-      }
       if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public source capabilities independent of owner eligibility."
-          )
+        return undeclaredInReview(
+          adapter,
+          { ...requestDetail([]), streams: undefined, selection_preset: "pdpp_conformance_unrecognized_preset" },
+          "a preset the declaration does not define",
+          "The grant would carry a scope the declaration never specified."
         );
       }
       const [seeded] = streams;
@@ -776,16 +800,12 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request naming a top-level field absent from the declared schema is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
-      const privateChecks = privateSelectionChecks(adapter);
-      if (privateChecks) {
-        return privateChecks;
-      }
       if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public source capabilities independent of owner eligibility."
-          )
+        return undeclaredInReview(
+          adapter,
+          requestDetail([{ name: FIXTURE.stream, fields: [FIXTURE.floor, "pdpp_conformance_nonexistent_field"] }]),
+          "a field the declared schema does not define",
+          "The grant would carry a field the declaration does not define."
         );
       }
       const [seeded] = streams;
