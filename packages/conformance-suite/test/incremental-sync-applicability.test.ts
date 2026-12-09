@@ -141,6 +141,9 @@ it("an empty fixture inventory is missing evidence, not append-only inapplicabil
 
 // Core §4.4 requires the resume field to be absent until the terminal page.
 // The existing first-page defect cannot detect a walk that misses page two.
+// The continuation requests repeat changes_since=beginning with the cursor
+// (Core §8: a page cursor is bound to the first page's context), and a refused
+// continuation under that full context is the product's answer: fail.
 // This loopback server serves the same pages in both runs, with one field
 // added on page two in the defective run. A null value still exposes the field.
 for (const [scenario, pageCount, outcome, observedPages] of [
@@ -154,7 +157,7 @@ for (const [scenario, pageCount, outcome, observedPages] of [
   ["walk exceeds the continuation budget", 52, "not-verified", 51],
   ["no non-terminal page", 1, "not-verified", 1],
   ["terminal page omits the checkpoint", 3, "not-verified", 3],
-  ["continuation is refused", 3, "not-verified", 2],
+  ["continuation is refused", 3, "fail", 2],
 ] as const) {
   it(`RS-8 ordinary sync reports ${scenario}`, async (t) => {
     const stream: SeededStream = {
@@ -169,7 +172,8 @@ for (const [scenario, pageCount, outcome, observedPages] of [
       const cursor = url.searchParams.get("cursor");
       const page = cursor === null ? 1 : Number(cursor.slice("page-".length));
       url.searchParams.sort();
-      const expectedQuery = page === 1 ? "changes_since=beginning&limit=1" : `cursor=page-${page}&limit=1`;
+      const expectedQuery =
+        page === 1 ? "changes_since=beginning&limit=1" : `changes_since=beginning&cursor=page-${page}&limit=1`;
       response.setHeader("PDPP-Version", "0.1");
       response.setHeader("Content-Type", "application/json");
       if (
@@ -290,7 +294,10 @@ for (const [scenario, pageCount, outcome, observedPages] of [
       }
     }
     if (outcome === "fail") {
-      assert.ok(legacyDetail(result).includes("page 2"), legacyDetail(result));
+      assert.ok(
+        legacyDetail(result).includes(scenario === "continuation is refused" ? "returned 400" : "page 2"),
+        legacyDetail(result)
+      );
       const last = result.evidence?.at(-1);
       assert.ok(last);
       assert.equal(new URL(requestUrlOnWire(last) ?? "").searchParams.get("cursor"), "page-2");
