@@ -357,7 +357,9 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
   // bookkeeping rather than target behaviour. The review body is the target's
   // output, so a literal `"*"` appearing there is the target's doing.
   //
-  // A staged wildcard must resolve into concrete declared streams.
+  // A staged wildcard must resolve into concrete declared streams: every stream the retained declaration declares, once
+  // each (Core "Request resolution"). The declaration can hold streams the run did not seed, so the comparison is with the
+  // adapter's `declaredStreams`; without it only a review that names nothing beyond the seeded streams is judged.
   // An arrangement that cannot reach review leaves the expansion unobserved.
   {
     caseId: "AS-4/wildcard-stream-name-expanded-before-issuance",
@@ -385,24 +387,47 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           "The adapter cannot read the reviewed grant for a staged request, so wildcard expansion is not observable."
         );
       }
-      const literal = reviewed.filter((entry) => !streams.some((stream) => stream.name === entry.name));
-      if (literal.length > 0) {
+      const evidence = () => resolvedGrantEvidence(adapter.reviewExchange?.(staged.handle), reviewed);
+      const reviewedNames = reviewed.map((entry) => entry.name);
+      // A wildcard still named in review was not expanded, whatever the declaration holds.
+      if (reviewedNames.includes("*")) {
         return fail(
-          `The reviewed grant still names ${literal.map((s) => `"${s.name}"`).join(", ")}. Section 9 AS item 4 requires wildcards to expand to names in the retained declaration before issuance.`,
-          resolvedGrantEvidence(adapter.reviewExchange?.(staged.handle), reviewed)
+          'The reviewed grant still names "*". Section 9 AS item 4 requires wildcards to expand to names in the retained declaration before issuance.',
+          evidence()
         );
       }
-      if (
-        reviewed.length === 0 ||
-        new Set(reviewed.map((entry) => entry.name)).size !== streams.length ||
-        streams.some((stream) => !reviewed.some((entry) => entry.name === stream.name))
-      ) {
+      const repeated = reviewedNames.filter((name, index) => reviewedNames.indexOf(name) !== index);
+      if (repeated.length > 0) {
         return fail(
-          "The target staged a wildcard stream request and reviewed a grant that did not contain every declared stream exactly once.",
-          resolvedGrantEvidence(adapter.reviewExchange?.(staged.handle), reviewed)
+          `The reviewed grant names ${[...new Set(repeated)].map((name) => `"${name}"`).join(", ")} more than once, so it did not contain every declared stream exactly once.`,
+          evidence()
         );
       }
-      return pass(resolvedGrantEvidence(adapter.reviewExchange?.(staged.handle), reviewed));
+      // Core "Request resolution": the wildcard expands against the retained declaration, which can declare streams the run did not seed.
+      const declared = (await adapter.declaredStreams?.()) ?? undefined;
+      const expected = declared ?? streams.map((stream) => stream.name);
+      const beyond = reviewedNames.filter((name) => !expected.includes(name));
+      if (declared === undefined && beyond.length > 0) {
+        return unverified(
+          `The reviewed grant names ${beyond.map((name) => `"${name}"`).join(", ")}, which the seeded streams do not include. The adapter has no declaredStreams hook, so the retained declaration it is expanded against is unknown.`,
+          evidence(),
+          { cause: "target" }
+        );
+      }
+      if (beyond.length > 0) {
+        return fail(
+          `The reviewed grant names ${beyond.map((name) => `"${name}"`).join(", ")}, which the retained declaration does not declare. Section 9 AS item 4 requires wildcards to expand to names in the retained declaration before issuance.`,
+          evidence()
+        );
+      }
+      const left = expected.filter((name) => !reviewedNames.includes(name));
+      if (reviewed.length === 0 || left.length > 0) {
+        return fail(
+          `The target staged a wildcard stream request and reviewed a grant that did not contain every declared stream exactly once${left.length > 0 ? `; it omits ${left.map((name) => `"${name}"`).join(", ")}` : ""}.`,
+          evidence()
+        );
+      }
+      return pass(evidence());
     },
   },
 

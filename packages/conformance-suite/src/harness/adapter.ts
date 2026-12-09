@@ -1248,6 +1248,16 @@ export interface TargetAdapter {
    * observed Pass, Fail or Not applicable always stands.
    */
   readonly declarations?: TargetDeclarations;
+  /**
+   * The names of every stream the retained declaration of the source under test declares (Core "Request resolution":
+   * the AS expands wildcards against the retained declaration). It is the adapter's own record of what it declared, never
+   * read back from the review or the grant it is compared with, and it is complete: a source can declare streams that
+   * the run did not seed, so the seeded streams are a subset of it.
+   *
+   * Optional: without it a wildcard expansion that names a stream beyond the seeded ones cannot be compared with the
+   * declaration, and the case reports Not verified naming this hook.
+   */
+  declaredStreams?: () => Promise<readonly string[] | null>;
 
   /**
    * The views this deployment's AS defines, per stream, as the ADAPTER's own

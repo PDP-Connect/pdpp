@@ -56,6 +56,118 @@ import { LEAP_SECOND_RANGE } from "./selection-resolution.ts";
 const RENDERED_PURPOSE_REVIEW =
   "The rendered final owner review (the page the owner sees) for the request with a purpose outside Appendix A";
 
+/** A grant the target issued to the client, or what the target did not supply to issue one. */
+async function issuedGrantOf(
+  family: Parameters<typeof issue>[0]
+): Promise<{ readonly id: string } | { readonly missing: MissingFamilyInput }> {
+  try {
+    const id = text((await issue(family, selection())).grant.grant_id);
+    return id === undefined
+      ? { missing: new MissingFamilyInput("An issued grant with a grant_id", { owner: "target" }) }
+      : { id };
+  } catch (error) {
+    if (error instanceof MissingFamilyInput) {
+      return { missing: error };
+    }
+    throw error;
+  }
+}
+
+/**
+ * The verdict a refusal record gets when the valid control it is measured against was refused. The refusal of each invalid
+ * request then cannot be attributed to what makes it invalid, so the record is not decided. Whether refusing the control is
+ * itself a violation is a separate duty (Core 1093 and 1116 state what an empty set means, and no record carries a duty to accept it).
+ */
+function refusedControl(control: Response): AssertionOutcome {
+  return {
+    outcome: "not-verified",
+    missingInput: `A valid control the target accepts: the target refused the ordinary request with processing_permissions [] (HTTP ${control.status}), so a refusal of the invalid requests cannot be attributed to what makes them invalid`,
+    cause: "target",
+  };
+}
+
+type Oauth = Awaited<ReturnType<typeof oauth>>;
+
+/**
+ * Core 6.9: the reserved AI-training identifier is unsupported, so the AS neither advertises it nor accepts a request that
+ * carries it. Advertising it, or accepting a request that carries it, decides the record whatever the control did; a refused
+ * control with no such contradiction leaves the refusal of the identifier unattributed.
+ */
+async function reservedIdentifierVerdict(client: Oauth, reserved: unknown): Promise<AssertionOutcome> {
+  const control = await client.submit([selection({ processing_permissions: [] })]);
+  const reply = await client.submit([selection({ processing_permissions: [processing] })]);
+  const advertised = Array.isArray(reserved) && reserved.includes(processing);
+  const controlAccepted = await accepted(control);
+  const observation = observed(
+    "RFC 8414 metadata and pushed requests",
+    !advertised && controlAccepted && (await publicRefusal(reply)),
+    "The advertisement omits the reserved AI-training identifier, and a request carrying it is refused beside an accepted control.",
+    "The AS advertised the reserved AI-training identifier, or accepted a request carrying it."
+  );
+  if (advertised) {
+    return observation;
+  }
+  if (!(controlAccepted || (await accepted(reply)))) {
+    return refusedControl(control);
+  }
+  return withExchangeEvidence(observation, await exchangeEvidence(control, reply));
+}
+
+/**
+ * AS-33 and 7.22-1. Core 1804: every AS advertises the lifecycle type. Core 1806: it takes a recovery request for a grant it
+ * issued to the client and refuses one that names a grant it never issued, so the acceptance leg names an issued grant.
+ * Without one that leg is Not verified, and the advertisement still decides alone.
+ */
+async function recoveryVerdicts(
+  family: Parameters<typeof issue>[0],
+  client: Oauth,
+  types: unknown
+): Promise<Record<"7.22-1" | "AS-33", AssertionOutcome>> {
+  const advertisesDataAccess = Array.isArray(types) && types.includes(DATA_ACCESS);
+  const advertisesRecovery = Array.isArray(types) && types.includes(LIFECYCLE_RECOVERY);
+  const issuedGrant = advertisesRecovery ? await issuedGrantOf(family) : undefined;
+  const grantId = issuedGrant && "id" in issuedGrant ? issuedGrant.id : undefined;
+  const recovery =
+    grantId === undefined ? undefined : await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: [grantId] }]);
+  const unknown = await client.submit([{ type: "https://client.conformance.invalid/unregistered" }]);
+  const extra = await client.submit([
+    { type: LIFECYCLE_RECOVERY, grant_ids: [grantId ?? "synthetic-grant"], misplaced: true },
+  ]);
+  const source = "RFC 8414 metadata and authorization requests";
+  const recoveryAccepted = recovery !== undefined && (await accepted(recovery));
+  const detail = observed(
+    source,
+    advertisesDataAccess &&
+      advertisesRecovery &&
+      recoveryAccepted &&
+      (await publicRefusal(unknown)) &&
+      (await publicRefusal(extra)),
+    "Advertises both Core types, accepts a recovery request for a grant it issued, and rejects unknown types.",
+    "The advertised Core types or the corresponding request validation did not match."
+  );
+  const support = observed(
+    source,
+    advertisesRecovery && recoveryAccepted,
+    "The metadata advertises the grant-lifecycle type, and a recovery request of that type for an issued grant is accepted.",
+    "The grant-lifecycle type was not advertised, or a recovery request of that type for an issued grant was refused."
+  );
+  if (issuedGrant && "missing" in issuedGrant) {
+    const unobserved: AssertionOutcome = {
+      outcome: "not-verified",
+      missingInput: `A grant the target issued to the client, to name in a lifecycle recovery request: ${issuedGrant.missing.message}`,
+      cause: issuedGrant.missing.owner,
+    };
+    return { "AS-33": advertisesDataAccess ? unobserved : detail, "7.22-1": unobserved };
+  }
+  return {
+    "AS-33":
+      advertisesDataAccess && advertisesRecovery
+        ? withExchangeEvidence(detail, await exchangeEvidence(recovery, unknown, extra))
+        : detail,
+    "7.22-1": advertisesRecovery ? withExchangeEvidence(support, await exchangeEvidence(recovery)) : support,
+  };
+}
+
 const ordinary = [selection()];
 const preset = [selection({ streams: undefined, selection_preset: "basic" })];
 const timed = (time_range: unknown, stream: Detail = plain) => [selection({ streams: [{ ...stream, time_range }] })];
@@ -407,26 +519,34 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           };
         }
         const evidence = await exchangeEvidence(controlResponse, ...refused);
-        const aggregate = failed
-          ? observed(
-              "Unsupported processing-permission probes",
-              false,
-              "",
-              "The AS accepted or misclassified a malformed, duplicate, reserved, or unregistered processing permission."
-            )
-          : observed(
-              "RFC 8414 metadata and pushed requests",
-              control && rejected.every(Boolean),
-              "The ordinary control passes, and the sampled unsupported and malformed requests are refused.",
-              "The AS refused ordinary access or accepted a sampled unsupported or malformed permission."
-            );
+        // An accepted invalid probe contradicts the duty whatever the control did. Otherwise a refused control means no
+        // probe refusal can be attributed to what makes it invalid, so the records are not decided (refusalOutcome).
+        const decidedByProbes = acceptedUnsupported || control;
+        let aggregate = refusedControl(controlResponse);
+        if (decidedByProbes && failed) {
+          aggregate = observed(
+            "Unsupported processing-permission probes",
+            false,
+            "",
+            "The AS accepted or misclassified a malformed, duplicate, reserved, or unregistered processing permission."
+          );
+        } else if (decidedByProbes) {
+          aggregate = observed(
+            "RFC 8414 metadata and pushed requests",
+            rejected.every(Boolean),
+            "The ordinary control passes, and the sampled unsupported and malformed requests are refused.",
+            "The AS accepted a sampled unsupported or malformed permission."
+          );
+        }
         const everyProbeDecided = refused.every(({ status }) => status >= 400 && status < 500);
-        const malformedRejected = observed(
-          "Malformed, duplicate, unknown and unsupported processing-permission probes",
-          control && everyProbeDecided && !acceptedUnsupported,
-          "The ordinary control was accepted, and each malformed, duplicate, unknown or unsupported permission detail was rejected.",
-          "The AS accepted a malformed, duplicate, unknown or unsupported processing permission, or answered a probe without a rejection."
-        );
+        const malformedRejected = decidedByProbes
+          ? observed(
+              "Malformed, duplicate, unknown and unsupported processing-permission probes",
+              everyProbeDecided && !acceptedUnsupported,
+              "The ordinary control was accepted, and each malformed, duplicate, unknown or unsupported permission detail was rejected.",
+              "The AS accepted a malformed, duplicate, unknown or unsupported processing permission, or answered a probe without a rejection."
+            )
+          : refusedControl(controlResponse);
         const noSubstitution = observed(
           "Unsupported processing-permission probes, as accepted pushed requests",
           !acceptedUnsupported,
@@ -665,23 +785,9 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const types = metadata.authorization_details_types_supported;
         const reserved = metadata.pdpp_processing_permissions_supported;
         const client = await oauth(family);
-        const recovery = await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"] }]);
-        const unknown = await client.submit([{ type: "https://client.conformance.invalid/unregistered" }]);
-        const extra = await client.submit([
-          { type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"], misplaced: true },
-        ]);
-        // Core 6.9: a reserved identifier is unsupported, so a permission-free control is accepted and a request carrying it is refused.
-        const control = await client.submit([selection({ processing_permissions: [] })]);
-        const reservedReply = await client.submit([selection({ processing_permissions: [processing] })]);
         const advertisesDataAccess = Array.isArray(types) && types.includes(DATA_ACCESS);
-        const advertisesRecovery = Array.isArray(types) && types.includes(LIFECYCLE_RECOVERY);
-        const reservedAdvertised = Array.isArray(reserved) && reserved.includes(processing);
-        const reservedObservation = observed(
-          "RFC 8414 metadata and pushed requests",
-          !reservedAdvertised && (await accepted(control)) && (await publicRefusal(reservedReply)),
-          "The advertisement omits the reserved AI-training identifier, and a request carrying it is refused beside an accepted control.",
-          "The AS advertised the reserved AI-training identifier, or accepted a request carrying it."
-        );
+        const reservedVerdict = await reservedIdentifierVerdict(client, reserved);
+        const recoveryRecords = await recoveryVerdicts(family, client, types);
         // Core 7.22: every AS MUST advertise the lifecycle operation as pdpp_grant_lifecycle_endpoint, a URL.
         const lifecycleAdvertised =
           typeof metadata.pdpp_grant_lifecycle_endpoint === "string" &&
@@ -742,45 +848,19 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           ),
           await exchangeEvidence(releaseResponse)
         );
-        const reservedVerdict = reservedAdvertised
-          ? reservedObservation
-          : withExchangeEvidence(reservedObservation, await exchangeEvidence(control, reservedReply));
-        const recoveryAccepted = await accepted(recovery);
-        const detailObservation = observed(
-          "RFC 8414 metadata and authorization requests",
-          advertisesDataAccess &&
-            advertisesRecovery &&
-            recoveryAccepted &&
-            (await publicRefusal(unknown)) &&
-            (await publicRefusal(extra)),
-          "Advertises both Core types, accepts recovery request syntax, and rejects unknown types.",
-          "The advertised Core types or the corresponding request validation did not match."
-        );
-        const recoveryObservation = observed(
-          "RFC 8414 metadata and authorization requests",
-          advertisesRecovery && recoveryAccepted,
-          "The metadata advertises the grant-lifecycle type, and a recovery request of that type is accepted.",
-          "The grant-lifecycle type was not advertised, or a recovery request of that type was refused."
-        );
         return {
           byRecord: {
             "7-1692-0": lifecycleObservation,
             "6.5-2": uiLocalesObservation,
             "O7-2": advertisedObservation,
             "O7-1": releaseObservation,
-            "AS-33":
-              advertisesDataAccess && advertisesRecovery
-                ? withExchangeEvidence(detailObservation, await exchangeEvidence(recovery, unknown, extra))
-                : detailObservation,
+            ...recoveryRecords,
             "8.4-1": observed(
               "RFC 8414 metadata",
               advertisesDataAccess,
               "The metadata advertises the data-access type in authorization_details_types_supported.",
               "The metadata does not advertise the data-access type in authorization_details_types_supported."
             ),
-            "7.22-1": advertisesRecovery
-              ? withExchangeEvidence(recoveryObservation, await exchangeEvidence(recovery))
-              : recoveryObservation,
             "6.9-7": reservedVerdict,
             "6.9-7-mn": reservedVerdict,
           },

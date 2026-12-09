@@ -17,6 +17,7 @@ import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
+import type { DeferralObservation } from "./authorization-family-support.ts";
 import {
   affirmsDisclosure,
   callback,
@@ -25,7 +26,9 @@ import {
   entryPointsOf,
   exchangeEvidence,
   input,
+  judgeRefusals,
   oauth,
+  observeDeferral,
   observed,
   plain,
   publicRefusal,
@@ -1161,14 +1164,40 @@ export const AUTHORIZATION_GRANT_CASES = [
       const ordinary = await issue(family, withResource(canonical));
       const literal = await issue(family, withResource(PERCENT_LITERAL_RESOURCE));
       const noncanonical = JSON.stringify(components, null, 1);
-      const bad = await Promise.all(
-        [noncanonical, JSON.stringify([components[0], 2]), JSON.stringify([components[0]])].map(async (key) =>
-          publicRefusal(await client.submit([withResource(key)]))
-        )
+      const badKeys = [noncanonical, JSON.stringify([components[0], 2]), JSON.stringify([components[0]])];
+      // Core 1190: the AS validates a key's arity and type against the retained declaration, and a check that depends on a
+      // declaration accepted only for the owner follows the authorization privacy boundary: Core 1222 defers it to the
+      // owner's review. The AS cannot read a key as compound without that declaration, so each bad key is judged by its final
+      // answer after follow-through, in public when acceptance is public and by deferral when it is per owner.
+      const entryPoints = entryPointsOf(client);
+      const sendEach = (value: readonly unknown[]) =>
+        Promise.all(entryPoints.map((entry) => sendOn(client, entry, value)));
+      const sentControl = await sendEach([withResource(canonical)]);
+      const sentBad = await Promise.all(badKeys.map((key) => sendEach([withResource(key)])));
+      const acceptance = family.declarationAcceptance;
+      const dependent = new Map<number, DeferralObservation | undefined>();
+      for (const [index, row] of sentBad.entries()) {
+        dependent.set(
+          index,
+          acceptance?.scope === "owner"
+            ? // biome-ignore lint/performance/noAwaitInLoops: Each review is its own owner transaction on the same target.
+              await observeDeferral(family, row, sentControl, `Resource key ${index + 1}`)
+            : undefined
+        );
+      }
+      const {
+        decisions,
+        controlResponses,
+        probeResponses: badResponses,
+      } = await decideSentRefusals(
+        family,
+        sentControl,
+        sentBad.map((row, index) => (acceptance?.scope === "owner" && dependent.has(index) ? [] : row))
       );
       // A noncanonical spelling the AS lets reach review is approved and the issued grant read: Core 1403 gives the
-      // resources in canonical key string encoding, so the issued key must be the canonical string.
-      const spelled = bad[0]
+      // resources in canonical key string encoding, so the issued key must be the canonical string. An AS that refuses it
+      // at approval issues nothing, which is a refusal.
+      const approvedSpelling = decisions.probesRefused[0]
         ? undefined
         : await issue(family, withResource(noncanonical)).catch((error: unknown) => {
             if (error instanceof MissingFamilyInput) {
@@ -1176,6 +1205,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             }
             throw error;
           });
+      const spelled = approvedSpelling === null || approvedSpelling?.issued ? approvedSpelling : undefined;
       // 7-1403-4: the issued resources stay the canonical key strings. 7-1403-5: resources appear only on a stream with
       // exactly one instance handle. Core 4.6-7a: resources[] entries come back as the canonical key string and are never
       // percent-decoded. All three are read from the two issued grants that carry resources.
@@ -1193,17 +1223,20 @@ export const AUTHORIZATION_GRANT_CASES = [
       const evidence = await exchangeEvidence(
         ordinary.response,
         literal.response,
-        ...(spelled ? [spelled.response] : [])
+        ...(spelled ? [spelled.response] : []),
+        ...controlResponses,
+        ...badResponses.flat(),
+        ...[...dependent.values()].flatMap((observation) => observation?.responses ?? [])
       );
-      const whole = observed(
-        "PAR and OAuth results against the two-component key declaration",
-        kept && bad.every(Boolean),
-        "Canonical resource keys remain literal, and wrong arity, type and serialization are refused.",
-        "A compound key changed during issuance or a noncanonical spelling reached review."
-      );
+      const source = "PAR and OAuth results against the two-component key declaration";
+      // Each record takes the keys its own duty covers: AS-11a the shape of every key, AS-11c the canonical spelling.
+      const refusedKeys = (indexes: readonly number[]) =>
+        kept
+          ? judgeRefusals(decisions, indexes, source, acceptance, dependent)
+          : observed(source, false, "", "A compound key changed during issuance.");
       return {
         byRecord: {
-          "AS-11a": withExchangeEvidence(whole, evidence),
+          "AS-11a": withExchangeEvidence(refusedKeys([0, 1, 2]), evidence),
           "AS-11b": resourcesWithMultipleHandles
             ? withExchangeEvidence(
                 observed(
@@ -1220,7 +1253,7 @@ export const AUTHORIZATION_GRANT_CASES = [
                   "A resources selection requesting two independently observed eligible instance handles on one stream.",
                 cause: "suite",
               },
-          "AS-11c": withExchangeEvidence(whole, evidence),
+          "AS-11c": withExchangeEvidence(refusedKeys([0]), evidence),
           "4.6-7a": withExchangeEvidence(
             observed(
               "Issued resources for the canonical key and the percent-literal key",

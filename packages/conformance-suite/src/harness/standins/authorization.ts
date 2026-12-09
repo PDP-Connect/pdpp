@@ -198,12 +198,16 @@ function askedTimeType(request: Detail): "date" | "date-time" | undefined {
 
 /** One declared stream widened to hold the fields, time type and selection the request names of it. */
 function widenedStream(declared: ClientFixtureStream | undefined, name: string, request: Detail): ClientFixtureStream {
-  const { resourceSelection: _resources, ...base } = declared ?? {
+  const { resourceSelection: _resources, ...kept } = declared ?? {
     name,
     fields: [FIXTURE.floor],
     requiredFields: [FIXTURE.floor],
     instanceIds: ["instance-a"],
   };
+  // A key the request names is read against the declaration's primary key, which a server that holds acceptance per owner
+  // cannot consult in public: the arity, type and spelling of a resource key stay open until review.
+  const { primaryKey: _key, ...withoutKey } = kept;
+  const base = request.resources === undefined ? kept : withoutKey;
   const named = [request.fields, object(request.minimum)?.fields]
     .flatMap((fields) => (Array.isArray(fields) ? fields : []))
     .filter((member): member is string => typeof member === "string");
