@@ -70,6 +70,7 @@ function scopedRead(path: string): ResourceRead["kind"] | undefined {
   if (STREAM_META.test(path)) {
     return "stream-metadata";
   }
+  return undefined;
 }
 
 function grantShowsMultipleInstances(body: unknown): boolean {

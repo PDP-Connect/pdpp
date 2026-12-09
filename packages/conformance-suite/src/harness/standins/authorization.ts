@@ -1145,6 +1145,7 @@ export function createAuthorizationStandIn(
       ) {
         throw new ProductAnswer("authorization.review", {
           status: 400,
+          body: { error: "invalid_authorization_details" },
           request: { method: "GET", url: interaction.href },
         });
       }

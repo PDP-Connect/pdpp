@@ -155,6 +155,7 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
     "AS-16a/authorization-family-retained-declaration-through-issuance",
     "AS-30a/authorization-family-field-and-time-minima",
     "AS-51a/authorization-family-required-fields-in-review-and-results",
+    "6.13-1/authorization-family-retained-selection-expansion-at-review",
   ],
   // A review that shows the wrong term also fails the resolution record AS-30a, which judges the valid narrowing's final review.
   "7.2-6": [

@@ -96,7 +96,12 @@ export function isRetainedDeclaration(declaration: unknown, sourceId: string, re
  * every preset and view it names is one the declaration holds. A request naming anything the declaration lacks proves
  * nothing about resolution, so it is not marked.
  */
-export function namesOnlyDeclaredSelections(declaration: unknown, request: unknown): boolean {
+export function namesOnlyDeclaredSelections(
+  declaration: unknown,
+  request: unknown,
+  /** Count the `fields: ["*"]` marker on a named stream as a wildcard (Core 1188, 1204). Off for an ordinary request. */
+  fieldWildcardCounts = false
+): boolean {
   const detail = object(request);
   if (!detail) {
     return false;
@@ -114,6 +119,10 @@ export function namesOnlyDeclaredSelections(declaration: unknown, request: unkno
       typeof stream.view === "string" &&
       viewOn(declaration, stream.name).some((view) => view?.id === stream.view)
   );
-  const wildcards = streams.filter((stream) => stream?.name === "*").length;
+  const wildcards = streams.filter(
+    (stream) =>
+      stream?.name === "*" ||
+      (fieldWildcardCounts && Array.isArray(stream?.fields) && stream.fields.length === 1 && stream.fields[0] === "*")
+  ).length;
   return viewsDeclared && (preset !== undefined || views.length > 0 || wildcards > 0);
 }

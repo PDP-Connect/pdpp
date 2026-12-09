@@ -63,11 +63,12 @@ export async function retainedPresetName(family: DeclarationReader): Promise<str
  */
 export async function declaredSelectionRequest(
   family: DeclarationReader,
-  request: unknown
+  request: unknown,
+  fieldWildcardCounts = false
 ): Promise<Extract<SentRequest, { kind: "valid" }> | undefined> {
   const declaration = await family.declarations?.read(FIXTURE.source, FIXTURE.revision).catch(() => undefined);
   return isRetainedDeclaration(declaration, FIXTURE.source, FIXTURE.revision) &&
-    namesOnlyDeclaredSelections(declaration, request)
+    namesOnlyDeclaredSelections(declaration, request, fieldWildcardCounts)
     ? { kind: "valid", reviewResolution: "declared-selection" }
     : undefined;
 }

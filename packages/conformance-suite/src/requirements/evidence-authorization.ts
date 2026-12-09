@@ -389,7 +389,7 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "owner-ceiling-and-choices",
-    clauseIds: ["6.13-1", "6.13-2", "6.13-3", "6.14-1", "6.14-2", "6.14-8", "6.14-9", "6.16-19", "6.16-20"],
+    clauseIds: ["6.13-2", "6.13-3", "6.14-1", "6.14-2", "6.14-8", "6.14-9", "6.16-19", "6.16-20"],
     method: "executable-coverage",
     setup:
       "Prepare a declaration with a wildcard, preset and view, plus AS limits on streams, fields, instances, resources and time. Narrow on final review and request approval while one constraint remains unresolved.",

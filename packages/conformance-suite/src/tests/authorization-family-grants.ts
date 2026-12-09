@@ -1507,7 +1507,7 @@ export const AUTHORIZATION_GRANT_CASES = [
 
     const mismatches: string[] = [];
     for (const { label, detail, name, fields } of variants) {
-      const sent = await declaredSelectionRequest(family, detail);
+      const sent = await declaredSelectionRequest(family, detail, true);
       if (!sent) throw stop.fixture("retained-selection-declaration", "The retained declaration for the submitted selection.");
       const client = await oauth(family, family.client, sent);
       // Preserve a declared-selection refusal with its captured exchange for the suite runner.
