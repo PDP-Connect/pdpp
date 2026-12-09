@@ -12,6 +12,7 @@ import type {
   OwnerSelectionResult,
   SelectionDecision,
   SelectionFixture,
+  SelectionInstanceBinding,
   SelectionReviewTerms,
   StreamChoices,
 } from "../harness/selection-fixture.ts";
@@ -234,13 +235,17 @@ function checkCapturedTerms(
     : undefined;
 }
 
-function exactRow(value: unknown, fixture: SelectionFixture): boolean {
+function exactRow(
+  value: unknown,
+  fixture: SelectionFixture,
+  matchesInstanceIds = (ids: unknown) => exactStrings(ids, [fixture.instanceId])
+): boolean {
   const row = singleStream(value);
   return (
     row?.name === FIXTURE.stream &&
     exactStrings(row.fields, [FIXTURE.floor, FIXTURE.minimum]) &&
     exactStrings(row.required_fields, [FIXTURE.floor]) &&
-    exactStrings(row.instance_ids, [fixture.instanceId]) &&
+    matchesInstanceIds(row.instance_ids) &&
     row.resources === undefined &&
     isDeepStrictEqual(row.time_constraint, {
       field: FIXTURE.timeField,
@@ -250,10 +255,14 @@ function exactRow(value: unknown, fixture: SelectionFixture): boolean {
   );
 }
 
-function narrowedGrant(grant: ReturnType<typeof grantFrom>, fixture: SelectionFixture): boolean {
+function narrowedGrant(
+  grant: ReturnType<typeof grantFrom>,
+  fixture: SelectionFixture,
+  matchesInstanceIds = (value: unknown) => exactStrings(value, [fixture.instanceId])
+): boolean {
   return (
     !!grant &&
-    exactRow(grant.streams, fixture) &&
+    exactRow(grant.streams, fixture, matchesInstanceIds) &&
     issuedFromFixtureDeclaration(grant) &&
     grant.purpose_code === PURPOSE_CODE &&
     (grant.purpose_description === undefined || grant.purpose_description === PURPOSE_DESCRIPTION) &&
@@ -261,6 +270,68 @@ function narrowedGrant(grant: ReturnType<typeof grantFrom>, fixture: SelectionFi
     grant.access_mode === "continuous" &&
     object(grant.client)?.client_id === fixture.clientId
   );
+}
+
+function soleInstanceHandle(value: unknown): string | undefined {
+  if (!Array.isArray(value) || value.length !== 1 || typeof value[0] !== "string" || !value[0].trim()) {
+    return;
+  }
+  return value[0];
+}
+
+function observedOwnerInstance(
+  grant: ReturnType<typeof grantFrom>,
+  clientId: string,
+  bindings: readonly SelectionInstanceBinding[] = []
+): string | undefined {
+  const handle = soleInstanceHandle(singleStream(grant?.streams)?.instance_ids);
+  const grantId = grant?.grant_id;
+  if (!handle || typeof grantId !== "string" || !grantId.trim() || !Array.isArray(bindings)) {
+    return;
+  }
+  const matched = new Set<string>(
+    bindings
+      .filter(
+        (row) =>
+          row !== null &&
+          typeof row === "object" &&
+          (row.authority === "rs-enforcement" || row.authority === "target-binding") &&
+          row.grantId === grantId &&
+          row.clientId === clientId &&
+          row.sourceId === FIXTURE.source &&
+          row.stream === FIXTURE.stream &&
+          row.clientHandle === handle &&
+          typeof row.ownerInstanceId === "string" &&
+          row.ownerInstanceId.trim().length > 0
+      )
+      .map(({ ownerInstanceId }) => ownerInstanceId)
+  );
+  // A competing mapping is inadmissible evidence, not a proven violation.
+  return matched.size === 1 ? matched.values().next().value : undefined;
+}
+
+/** Judge the optional fallback from the captured client result plus an independent same-grant mapping. */
+function optionalIneligibleGrantVerdict(
+  fixture: SelectionFixture,
+  decision: SelectionDecision,
+  requiredRefusal: SelectionOutcome
+): CaseVerdict {
+  const grant = grantFrom(decision);
+  if (!narrowedGrant(grant, fixture, (value) => soleInstanceHandle(value) !== undefined)) {
+    return fail("The optional result granted an ineligible stream or changed the approved disclosure.");
+  }
+  const observed = observedOwnerInstance(grant, fixture.clientId, decision.instanceBindings);
+  if (observed === undefined) {
+    return notRun(
+      reason.input(
+        "selectionFixture.instanceBindings",
+        "An independent target or RS mapping from this grant's client handle to the selected owner instance."
+      )
+    );
+  }
+  return observed === fixture.instanceId
+    ? pass(decisive(requiredRefusal, decision.outcome))
+    : fail("The optional fallback grant authorizes a different instance than the fixture owner's selected instance.");
 }
 
 async function narrowingControl(fixture: SelectionFixture) {
@@ -1805,9 +1876,7 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      return narrowedGrant(grantFrom(optionalResult.decision), fixture)
-        ? pass(decisive(after.decision.outcome, optionalResult.decision.outcome))
-        : fail("The optional result granted an ineligible stream or changed the approved disclosure.");
+      return optionalIneligibleGrantVerdict(fixture, optionalResult.decision, after.decision.outcome);
     }
   ),
   selectionCase(

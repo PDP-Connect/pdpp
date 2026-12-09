@@ -296,7 +296,26 @@ export interface StreamChoices {
   readonly language: string;
 }
 
+/**
+ * Independent enforcement evidence for this synthetic transaction. An adapter
+ * may transcribe the exact binding that the RS enforces or that the target
+ * states for the same captured grant, client, source, and stream. Do not copy
+ * a client-asserted mapping or infer it by position or equal string values
+ * across the owner and client namespaces. Do not publish these identifiers.
+ */
+export interface SelectionInstanceBinding {
+  readonly authority: "rs-enforcement" | "target-binding";
+  readonly clientHandle: string;
+  readonly clientId: string;
+  readonly grantId: string;
+  readonly ownerInstanceId: string;
+  readonly sourceId: string;
+  readonly stream: string;
+}
+
 export interface SelectionDecision {
+  /** The target's independent owner-to-client instance mapping, if already observed. */
+  readonly instanceBindings?: readonly SelectionInstanceBinding[];
   /** All grant issuance events for this transaction, including superseded/transient grants. */
   readonly issuance?: readonly { readonly phase: "choices-unresolved" | "approved"; readonly grant: unknown }[];
   /** Actual OAuth client result or refusal, observed after the owner interaction. */
