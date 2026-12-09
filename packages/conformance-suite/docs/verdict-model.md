@@ -10,7 +10,7 @@
    report names the cases and recorded observations under **Tested on**.
    A distinct unchecked part or a required maker statement still needs its own
    evidence.
-3. **Not verified** when transport or evidence did not decide the predicate.
+3. **Not run, Inconclusive or Error** when transport or evidence did not decide the predicate.
    Name the missing witness; distinguish target evidence from a harness error.
 4. **Not applicable** requires evidence that the named locked Core condition
    does not apply. An adapter flag, missing route or unsupported guess is not
@@ -34,8 +34,8 @@ recorder binds the **first observed decoded failure** to exactly one assertion
 and returns it if a later missing input prevents completion. Do not reuse the
 single-assertion recorder for multi-duty cases; those cases must name each
 affected duty. Unwrapped `ObservedConformanceFailure` remains a failure
-across prerequisite and applicability checks, while `IncompleteExchange`
-keeps the missing observation and wire evidence.
+across prerequisite and applicability checks, while a typed stop
+(`stop.incomplete`) keeps the missing observation and wire evidence.
 
 The runner and report are still being migrated. This contract is not proof that
 every case uses the decoder or every report-layer orphaned outcome is resolved.

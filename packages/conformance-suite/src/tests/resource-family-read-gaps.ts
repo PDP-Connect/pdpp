@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-import { needed } from "../harness/case-stop.ts";
+import { established, needed } from "../harness/case-stop.ts";
 import { reason } from "../report/verdict.ts";
 import {
   dataOf,
@@ -11,7 +11,6 @@ import {
   defineCase,
   expectBlobRefusal,
   grantOf,
-  input,
   matchesResourceError,
   Observation,
   object,
@@ -24,24 +23,33 @@ const recordPath = (stream: string, id: string) =>
 
 const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], async (family) => {
   const { instances, records, streams } = family.fixture.cast;
-  const owner = input(
+  const owner = needed(
     family.ownerToken,
-    "The target supplies no owner credential for detail and delete selector checks."
+    reason.control(
+      "resources.ownerToken",
+      "The target supplies no owner credential for detail and delete selector checks."
+    )
   );
-  const stream = input(
+  const stream = needed(
     family.fixture.streams.find(({ name }) => name === streams.primary),
-    "The target supplies no primary record fixture."
+    reason.fixture("primary-record-fixture", "The target supplies no primary record fixture.")
   );
   const handles = [instances.first, instances.second];
-  input(
+  established(
     handles.every((handle) => family.fixture.ownerAuthorizedInstances?.[stream.name]?.includes(handle)),
-    "The target supplies no independently arranged owner scope covering both fixture instances."
+    reason.fixture(
+      "independently-arranged-owner-scope-covering",
+      "The target supplies no independently arranged owner scope covering both fixture instances."
+    )
   );
-  const blob = input(
+  const blob = needed(
     family.fixture.blobs.find(
       ({ instanceId, recordId }) => instanceId === instances.first && recordId === records.blobbed
     ),
-    "The target supplies no blob with a known readable referencing record."
+    reason.fixture(
+      "blob-known-readable-referencing-record",
+      "The target supplies no blob with a known readable referencing record."
+    )
   );
   const grant = await grantOf(family, [
     { name: stream.name, instanceIds: handles, fields: [...new Set([...stream.requiredFields, "id", "blob_ref"])] },
@@ -63,7 +71,7 @@ const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], as
       ...(selected && { query: clientQuery }),
     });
   const blobControl = await fetchBlob(true);
-  input(
+  established(
     (
       [
         [clientDetail, clientQuery.instance_id],
@@ -72,12 +80,15 @@ const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], as
     ).every(
       ([reply, handle]) => decodedRecordReply(reply, records.deletable) && object(reply.json).instance_id === handle
     ),
-    "The target supplies no readable disposable record under both multi-instance scopes."
+    reason.fixture(
+      "readable-disposable-record-both-multi",
+      "The target supplies no readable disposable record under both multi-instance scopes."
+    )
   );
-  input(
+  established(
     blobControl.status === 302 ||
       (blobControl.status === 200 && blob.bytes !== undefined && Buffer.from(blobControl.body).equals(blob.bytes)),
-    "The target supplies no authorized fetch for the named blob."
+    reason.fixture("authorized-fetch-named-blob", "The target supplies no authorized fetch for the named blob.")
   );
 
   const clientMissing = await seen.get(family, path, { token });
@@ -110,9 +121,12 @@ const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], as
     return seen.outcome();
   }
   const deleteControl = await seen.get(family, path, { token: owner, query, method: "DELETE" });
-  input(
+  established(
     deleteControl.status === 204,
-    "The target supplies no successful owner delete of the same disposable record with its instance selector."
+    reason.fixture(
+      "successful-owner-delete-disposable-record",
+      "The target supplies no successful owner delete of the same disposable record with its instance selector."
+    )
   );
   seen.cite("The explicitly selected owner delete returned HTTP 204.");
   return seen.outcome();
@@ -120,31 +134,46 @@ const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], as
 
 const floorSync = defineCase("sparse-floor-preserves-sync-eligibility-and-tombstones", ["RS-30d"], async (family) => {
   const { instances, records, streams } = family.fixture.cast;
-  const write = input(
+  const write = needed(
     family.controls?.write,
-    "The target supplies no control for editing and removing fixture records."
+    reason.control(
+      "resources.controls.write",
+      "The target supplies no control for editing and removing fixture records."
+    )
   );
-  const primary = input(
+  const primary = needed(
     family.fixture.streams.find(({ name }) => name === streams.primary),
-    "The target supplies no primary stream with a frozen field floor."
+    reason.fixture(
+      "primary-stream-frozen-field-floor",
+      "The target supplies no primary stream with a frozen field floor."
+    )
   );
-  input(
+  established(
     isDeepStrictEqual(primary.requiredFields, ["id"]),
-    "The target supplies no fixture whose frozen floor consists of id."
+    reason.fixture(
+      "fixture-whose-frozen-floor-consists",
+      "The target supplies no fixture whose frozen floor consists of id."
+    )
   );
   const grantFields = ["id", "title", "created_at"];
   const grant = await grantOf(family, [{ name: primary.name, instanceIds: [instances.first], fields: grantFields }]);
   const { token, issuedGrant } = grant;
   const handle = servedHandle(grant, instances.first);
-  const frozen = input(
+  const frozen = needed(
     (Array.isArray(object(issuedGrant).streams) ? (object(issuedGrant).streams as unknown[]) : [])
       .map(object)
       .find(({ name }) => name === primary.name),
-    "The target supplies no issued grant showing the frozen field floor."
+    reason.fixture(
+      "issued-grant-showing-frozen-field",
+      "The target supplies no issued grant showing the frozen field floor."
+    )
   );
-  input(
+  established(
     isDeepStrictEqual(frozen.required_fields, primary.requiredFields) && isDeepStrictEqual(frozen.fields, grantFields),
-    "The issued grant does not establish the fixture's required fields and allowed projection."
+    reason.fixture(
+      "issued-grant-does-not-establish",
+      "The issued grant does not establish the fixture's required fields and allowed projection."
+    )
   );
   const seen = new Observation("Sync with an explicit sparse request and a frozen required field", true);
   const path = `/streams/${encodeURIComponent(primary.name)}/records`;
@@ -154,13 +183,16 @@ const floorSync = defineCase("sparse-floor-preserves-sync-eligibility-and-tombst
   const startingRecord = object(
     opening.find(({ id, instance_id }) => id === records.shared && instance_id === handle)?.data
   );
-  input(
+  established(
     Object.keys(startingRecord).length === 2 &&
       startingRecord.id === records.shared &&
       typeof startingRecord.created_at === "string",
-    "A starting sparse row including the required id alongside the explicitly requested creation time."
+    reason.fixture(
+      "starting-sparse-row-including-required",
+      "A starting sparse row including the required id alongside the explicitly requested creation time."
+    )
   );
-  const checkpoint = input(
+  const checkpoint = established(
     decodedListReply(first) &&
       object(first.json).has_more === false &&
       [records.shared, records.blobbed, records.deletable].every((id) =>
@@ -170,7 +202,10 @@ const floorSync = defineCase("sparse-floor-preserves-sync-eligibility-and-tombst
       ) &&
       typeof object(first.json).next_changes_since === "string" &&
       (object(first.json).next_changes_since as string),
-    "The target supplies no terminal sparse sync page containing the three floor-bounded witnesses."
+    reason.fixture(
+      "terminal-sparse-sync-page-containing",
+      "The target supplies no terminal sparse sync page containing the three floor-bounded witnesses."
+    )
   );
   const scope = { stream: primary.name, instanceId: instances.first };
   await write({ ...scope, kind: "patch", id: records.shared, data: { title: "Changed authorized title" } });
@@ -216,22 +251,25 @@ const projection = defineCase("sync-uses-client-grant-and-owner-projections", ["
     family.fixture.ownerQuery?.view,
     reason.fixture("owner-query-view", "The target supplies no resolved title view for owner sync.")
   );
-  const primary = input(
+  const primary = needed(
     family.fixture.streams.find(({ name }) => name === streams.primary),
-    "The target supplies no primary fixture stream."
+    reason.fixture("primary-fixture-stream", "The target supplies no primary fixture stream.")
   );
   const grant = await grantOf(family, [
     { name: primary.name, instanceIds: [instances.first], fields: ["id", "title"] },
   ]);
   const { token, issuedGrant } = grant;
   const frozenStreams = object(issuedGrant).streams;
-  input(
+  established(
     Array.isArray(frozenStreams) &&
       frozenStreams.some(
         (stream: unknown) =>
           object(stream).name === primary.name && isDeepStrictEqual(object(stream).fields, ["id", "title"])
       ),
-    "The target supplies no issued grant that independently freezes id and title."
+    reason.fixture(
+      "issued-grant-independently-freezes-id",
+      "The target supplies no issued grant that independently freezes id and title."
+    )
   );
   const seen = new Observation("Client and owner sync of the same projected field changes", true);
   const path = `/streams/${encodeURIComponent(primary.name)}/records`;
@@ -262,7 +300,7 @@ const projection = defineCase("sync-uses-client-grant-and-owner-projections", ["
       query: { ...context.query, limit: "100", changes_since: "beginning" },
     });
     const { next_changes_since: checkpoint, has_more: more } = object(reply.json);
-    input(
+    established(
       decodedListReply(reply) &&
         more === false &&
         [records.shared, records.blobbed].every((id) =>
@@ -273,11 +311,17 @@ const projection = defineCase("sync-uses-client-grant-and-owner-projections", ["
               Object.keys(object(row.data)).every((field) => field === "id" || field === context.field)
           )
         ),
-      `A complete opening sync with the two seeded witnesses under ${context.label}.`
+      reason.fixture(
+        "complete-opening-sync-two-seeded",
+        `A complete opening sync with the two seeded witnesses under ${context.label}.`
+      )
     );
     return {
       ...context,
-      checkpoint: input(typeof checkpoint === "string" && checkpoint, "A terminal sync checkpoint."),
+      checkpoint: established(
+        typeof checkpoint === "string" && checkpoint,
+        reason.fixture("terminal-sync-checkpoint", "A terminal sync checkpoint.")
+      ),
     };
   };
   const contexts = await settleResourceRequests(requests.map(open));

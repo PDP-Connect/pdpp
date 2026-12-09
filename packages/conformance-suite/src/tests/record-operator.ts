@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { isStop, stopEvidence } from "../harness/case-stop.ts";
 import { frozenWindowMatches, hasFrozenSingleInstance } from "../harness/grant-readback.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { CoreContractUnavailable, errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
+import { errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type {
   FixtureRecordWrite,
   FixtureSemantics,
@@ -437,8 +438,8 @@ async function checkVisibility(context: CaseContext, semantics: FixtureSemantics
   try {
     response = await read.sync(baseline.checkpoint);
   } catch (error) {
-    if (error instanceof CoreContractUnavailable) {
-      return visibilityResult(inconclusive(error.message, [error.evidence]), { deleteKeys });
+    if (isStop(error)) {
+      return visibilityResult(inconclusive(error.message, stopEvidence(error)), { deleteKeys });
     }
     throw error;
   }

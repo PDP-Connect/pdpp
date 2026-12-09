@@ -1,17 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
+import { reason } from "../report/verdict.ts";
 import { protectedResourceMetadataUrl } from "./resource-family-access.ts";
-import {
-  decodedRecordReply,
-  defineCase,
-  grantOf,
-  input,
-  instanceQuery,
-  Observation,
-  object,
-} from "./resource-family-kit.ts";
+import { decodedRecordReply, defineCase, grantOf, instanceQuery, Observation, object } from "./resource-family-kit.ts";
 
 async function sample(source: ResourcesFamily, see: Observation) {
   const { streams, instances, records, titles } = source.fixture.cast;
@@ -88,9 +82,12 @@ export const PROTECTED_SOURCES_CASE = defineCase(
   "each-protected-source-has-its-own-resource-metadata",
   ["8.L2038b"],
   async (target) => {
-    const open = input(
+    const open = needed(
       target.openProtectedSources,
-      "An operator inventory of multiple independently reachable protected sources in one deployment"
+      reason.control(
+        "openProtectedSources",
+        "An operator inventory of multiple independently reachable protected sources in one deployment"
+      )
     );
     const { sources, close } = await open();
     try {
@@ -100,14 +97,20 @@ export const PROTECTED_SOURCES_CASE = defineCase(
         new Set(sources.map(({ fixture }) => fixture.sourceId)).size !== sources.length
       ) {
         return new Observation("Protected source metadata").unobservable(
-          "Distinct protected resource and source identifiers in one deployment"
+          reason.fixture(
+            "distinct-protected-resource-source-identifiers",
+            "Distinct protected resource and source identifiers in one deployment"
+          )
         );
       }
       const seen = new Observation("Separate identifier-bound metadata from independently authorized sources", true);
       const results = await Promise.all(sources.map((source) => sample(source, seen)));
       if (!results.every(({ certain }) => certain)) {
         return seen.unobservable(
-          "A matching issued grant and successful independently seeded record read for each protected resource"
+          reason.fixture(
+            "matching-issued-grant-successful-independently",
+            "A matching issued grant and successful independently seeded record read for each protected resource"
+          )
         );
       }
       for (const { metadata, detail, source } of results) {

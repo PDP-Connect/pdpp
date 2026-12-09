@@ -23,17 +23,17 @@ Copy the adapter beside the example to preserve its relative imports.
 cp packages/conformance-suite/examples/accessor.mjs packages/conformance-suite/examples/my-client-adapter.mjs
 ```
 
-Set `targetId` to the app and `targetVersion` to its deployed revision. Keep `roles: ["client"]`. Remove the example's provenance-policy declaration unless your app has that policy. For an unsupported action, use the example's `unavailable` function, which throws `PreconditionFailed`.
+Set `targetId` to the app and `targetVersion` to its deployed revision. Keep `roles: ["client"]`. Remove the example's provenance-policy declaration unless your app has that policy. For an unsupported action, use the example's `unavailable` function, which throws `stop.control`.
 
 Keep `startClientFixture`, the per-case directory and teardown. In `setup()`, register your public client ID and exact HTTP loopback redirect URI with `startClientFixture(undefined, { clientId, redirectUri })`. Use the same values in the app. Point the app at `fixture.url` for discovery, then deliver the callback through the app's usual handler. The peer supports authorization code with S256, including form-encoded pushed authorization requests. Start the app through this flow for cases that observe approval or redemption.
 
-Replace the example's `invoke` function with a small binding. In this example, `PDPP_APP_ACTION_DRIVER` names an executable you supply. Its positional arguments are the peer URL, per-case state directory, action name and JSON payload. Connect the actions to the same authorization and read entry points the deployed app uses.
+Replace the example's `invoke` function with a small binding. Import `stop` from the suite (`../src/harness/case-stop.ts` beside the example) to say what the app lacks. In this example, `PDPP_APP_ACTION_DRIVER` names an executable you supply. Its positional arguments are the peer URL, per-case state directory, action name and JSON payload. Connect the actions to the same authorization and read entry points the deployed app uses.
 
 ```js
 const invoke = async (action, input) => {
   const driver = process.env.PDPP_APP_ACTION_DRIVER;
   if (!driver || (action === "authorize" && process.env.PDPP_DISABLE_AUTHORIZATION === "1")) {
-    throw new PreconditionFailed("The disposable client authorization binding is unavailable.");
+    throw stop.control("client.authorize", "The disposable client authorization binding is unavailable.");
   }
   const { stdout } = await run(driver, [fixture.url, directory, action, JSON.stringify(input)]);
   return JSON.parse(stdout);

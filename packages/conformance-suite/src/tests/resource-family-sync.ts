@@ -3,7 +3,7 @@
 //
 // Sub-area 3: incremental sync, tombstones, session order and continuation tokens.
 
-import { needed } from "../harness/case-stop.ts";
+import { established, needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired, isNonDecision } from "../harness/http.ts";
@@ -26,7 +26,6 @@ import {
   expiredGap,
   grantOf,
   idsOf,
-  input,
   joinOutcomes,
   matchesResourceError,
   Observation,
@@ -200,15 +199,21 @@ async function observeCheckpoint(family: ResourcesFamily, path: string, token: s
   const seen = new Observation("Using the terminal checkpoint in the next changes_since session", true);
   if (checkpoint === undefined) {
     return {
-      outcome: "not-verified",
-      missingInput: "a terminal checkpoint to start the next changes_since session",
+      outcome: "not-run",
+      reason: reason.fixture(
+        "terminal-checkpoint-start-next-changes",
+        "a terminal checkpoint to start the next changes_since session"
+      ),
     } as const;
   }
   const reply = await seen.get(family, path, { token, query: { changes_since: checkpoint, limit: "2" } });
   if (isCursorExpired(reply)) {
     return {
-      outcome: "not-verified",
-      missingInput: expiredGap("a session from the terminal checkpoint"),
+      outcome: "not-run",
+      reason: reason.fixture(
+        "expiredgap-session-terminal-checkpoint",
+        expiredGap("a session from the terminal checkpoint")
+      ),
     } as const;
   }
   seen.expectResponse(
@@ -383,39 +388,48 @@ const tombstones = {
 function ownerLeftQuery(family: ResourcesFamily, owner: string): Promise<AssertionOutcome> {
   const { instances, records, streams } = family.fixture.cast;
   const seen = new Observation("Owner tombstone after a record leaves its original query", true);
-  const write = input(
+  const write = needed(
     family.controls?.write,
-    "A control that can change a stored field under an unchanged owner query"
+    reason.control(
+      "resources.controls.write",
+      "A control that can change a stored field under an unchanged owner query"
+    )
   );
   const path = `/streams/${streams.primary}/records`;
   return observeLeg(seen, async () => {
     const metadata = await seen.get(family, `/streams/${streams.primary}`, { token: owner });
     const range = object(object(object(metadata.json).query).range_filters).created_at;
-    input(
+    established(
       metadata.status === 200 && rows(range).includes("gte"),
-      "A current owner query declaring a range over created_at"
+      reason.fixture("current-owner-query-declaring-range", "A current owner query declaring a range over created_at")
     );
     const baseline = await seen.get(family, path, { token: owner, query: { limit: "100" } });
     const record = dataOf(baseline).find((row) => row.id === records.blobbed);
     const original = object(record?.data).created_at;
-    const ownerHandle = input(
+    const ownerHandle = established(
       isSessionList(baseline) && typeof record?.instance_id === "string" && record.instance_id,
-      "The owner instance handle of a stored record for the range probe"
+      reason.fixture(
+        "owner-instance-handle-stored-record",
+        "The owner instance handle of a stored record for the range probe"
+      )
     );
-    input(
+    established(
       isConsentTimeValue(original, "date-time") && Number.isFinite(Date.parse(original)),
-      "The record's observed original range value"
+      reason.fixture("record-s-observed-original-range", "The record's observed original range value")
     );
     const at = String(original);
     const query = { "filter[created_at][gte]": at, limit: "100" };
     const start = await seen.get(family, path, { token: owner, query: { ...query, changes_since: "beginning" } });
     const checkpoint = next(start);
-    input(
+    established(
       isSessionList(start) &&
         dataOf(start).some(({ id, instance_id }) => id === records.blobbed && instance_id === ownerHandle) &&
         typeof checkpoint === "string" &&
         checkpoint.length > 0,
-      "A terminal owner checkpoint with the known record inside its original range"
+      reason.fixture(
+        "terminal-owner-checkpoint-known-record",
+        "A terminal owner checkpoint with the known record inside its original range"
+      )
     );
     const patch = (createdAt: string) =>
       write({
@@ -432,9 +446,12 @@ function ownerLeftQuery(family: ResourcesFamily, owner: string): Promise<Asserti
         token: owner,
         query: { instance_id: ownerHandle },
       });
-      input(
+      established(
         detail.status === 200 && object(object(detail.json).data).created_at === earlier,
-        "An independent unfiltered read showing the record still exists outside the original range"
+        reason.fixture(
+          "independent-unfiltered-read-showing-record",
+          "An independent unfiltered read showing the record still exists outside the original range"
+        )
       );
       const nextSession = await seen.get(family, path, {
         token: owner,
@@ -553,7 +570,7 @@ const ownerTombstones: FamilyCase<"resources"> = {
           owned.sampledOutcome("RS-20d", "Owner tombstone after deletion of a record visible at the previous horizon"),
           await ownerLeftQuery(family, owner),
         ])
-      : { outcome: "not-verified", missingInput: "Owner token for the store" };
+      : { outcome: "not-run", reason: reason.fixture("owner-token-store", "Owner token for the store") };
     return { byRecord: { "RS-20d": ownerOutcome, "RS-20c": clients.outcome() } };
   }),
   verdict: "per-record",

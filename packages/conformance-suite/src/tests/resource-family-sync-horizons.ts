@@ -1,19 +1,19 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { needed, stop } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import {
   dataOf,
   decodedListReply,
   defineCase,
   expiredGap,
   grantOf,
-  input,
   Observation,
   object,
   resourceDecision,
@@ -187,7 +187,7 @@ function judgeFollowingSession(
 function ownObservation(observations: Readonly<Record<string, Observation>>, id: string): Observation {
   const observation = observations[id];
   if (observation === undefined) {
-    throw new MissingFamilyInput(`The case's own sync-horizon observation for ${id}`, { owner: "suite" });
+    throw stop.suiteError(`The case's own sync-horizon observation for ${id}`);
   }
   return observation;
 }
@@ -201,7 +201,10 @@ async function judgeHorizon(family: ResourcesFamily) {
   const path = `/streams/${streams.primary}/records`;
   const secondStored = (family.fixture.storedInstances ?? [instances.second]).includes(instances.second);
   const instanceIds = secondStored ? [instances.first, instances.second] : [instances.first];
-  const write = input(family.controls?.write, "Write control for the synthetic sync fixture");
+  const write = needed(
+    family.controls?.write,
+    reason.control("resources.controls.write", "Write control for the synthetic sync fixture")
+  );
   const grant = await grantOf(family, [{ name: streams.primary, fields: ["id", "title"], instanceIds }]);
   const { token } = grant;
   // Writes name the owner's instances; the client's rows carry the handles its grant is served (Core 2183).

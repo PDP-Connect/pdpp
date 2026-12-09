@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { needed } from "../harness/case-stop.ts";
+import { established, needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { reason } from "../report/verdict.ts";
@@ -11,7 +11,6 @@ import {
   defineCase,
   grantOf,
   idsOf,
-  input,
   matchesResourceError,
   Observation,
   object,
@@ -37,13 +36,16 @@ function read(family: ResourcesFamily, seen: Observation, context: Context, limi
 async function matrix(family: ResourcesFamily, seen: Observation, original: Context, changes: readonly Variation[]) {
   const first = await read(family, seen, original, "1");
   const value = object(first.json).next_cursor;
-  const cursor = input(
+  const cursor = established(
     decodedListReply(first) &&
       object(first.json).has_more === true &&
       dataOf(first).length === 1 &&
       typeof value === "string" &&
       value,
-    "A first page with a continuation in the original query context."
+    reason.fixture(
+      "first-page-continuation-original-query",
+      "A first page with a continuation in the original query context."
+    )
   );
   // Start every changed context without a cursor before trying the old cursor there.
   const trials = await settleResourceRequests(
@@ -55,9 +57,9 @@ async function matrix(family: ResourcesFamily, seen: Observation, original: Cont
     }))
   );
   for (const { dimension, restart, confirm } of trials) {
-    input(
+    established(
       decodedListReply(restart) && (!confirm || confirm(restart)),
-      `A successful restart with changed ${dimension}.`
+      reason.fixture("successful-restart-changed", `A successful restart with changed ${dimension}.`)
     );
   }
   const mismatches = await settleResourceRequests(
@@ -68,9 +70,12 @@ async function matrix(family: ResourcesFamily, seen: Observation, original: Cont
   );
   // A cursor spent or expired before the trials cannot establish why those trials refused it.
   const control = await read(family, seen, original, "1", cursor);
-  input(
+  established(
     decodedListReply(control) && dataOf(control).length === 1 && idsOf(control)[0] !== idsOf(first)[0],
-    "An identical-context continuation reaching the next distinct record."
+    reason.fixture(
+      "identical-context-continuation-reaching-next",
+      "An identical-context continuation reaching the next distinct record."
+    )
   );
 
   return mismatches;
@@ -87,26 +92,32 @@ export const PAGE_CONTEXT_CASE = defineCase(
         "The target supplies no owner credential for a page-cursor context matrix."
       )
     );
-    const ownerQuery = input(
+    const ownerQuery = needed(
       family.fixture.ownerQuery,
-      "The target supplies no owner view and expansion context fixture."
+      reason.fixture("owner-query", "The target supplies no owner view and expansion context fixture.")
     );
-    const authority = input(
+    const authority = needed(
       ownerQuery.pageCursor,
-      "The target supplies no owner credentials varying just subject or effective scope, and no equivalent view."
+      reason.fixture(
+        "owner-credentials-varying-just-subject",
+        "The target supplies no owner credentials varying just subject or effective scope, and no equivalent view."
+      )
     );
-    const write = input(
+    const write = needed(
       family.controls?.write,
-      "The target supplies no way to arrange two eligible expansion parents."
+      reason.control(
+        "resources.controls.write",
+        "The target supplies no way to arrange two eligible expansion parents."
+      )
     );
     const { cast, streams } = family.fixture;
-    const primary = input(
+    const primary = needed(
       streams.find(({ name }) => name === cast.streams.primary),
-      "A primary cursor fixture stream."
+      reason.fixture("primary-cursor-fixture-stream", "A primary cursor fixture stream.")
     );
-    const related = input(
+    const related = needed(
       streams.find(({ name }) => name === cast.streams.related),
-      "A second granted cursor fixture stream."
+      reason.fixture("second-granted-cursor-fixture-stream", "A second granted cursor fixture stream.")
     );
     const select = [primary, related].map((stream) => ({
       name: stream.name,
@@ -115,7 +126,10 @@ export const PAGE_CONTEXT_CASE = defineCase(
     }));
     const firstGrant = await grantOf(family, select);
     const otherGrant = await grantOf(family, select);
-    input(firstGrant.grantId !== otherGrant.grantId, "Two separately issued grants for the same selection.");
+    established(
+      firstGrant.grantId !== otherGrant.grantId,
+      reason.fixture("two-separately-issued-grants-selection", "Two separately issued grants for the same selection.")
+    );
     const seen = new Observation("One changed first-page context dimension at a time", true);
     const { expansion } = ownerQuery;
     await write({
@@ -138,12 +152,15 @@ export const PAGE_CONTEXT_CASE = defineCase(
     const sync = { ...ownerContext, query: { changes_since: "beginning" } };
     const complete = await read(family, seen, sync, "100");
     const checkpoint = object(complete.json).next_changes_since;
-    const prior = input(
+    const prior = established(
       decodedListReply(complete) &&
         object(complete.json).has_more === false &&
         typeof checkpoint === "string" &&
         checkpoint,
-      "A real checkpoint for a distinct changes_since context."
+      reason.fixture(
+        "real-checkpoint-distinct-changes-since",
+        "A real checkpoint for a distinct changes_since context."
+      )
     );
     const results = [
       ...(await matrix(family, seen, client, [

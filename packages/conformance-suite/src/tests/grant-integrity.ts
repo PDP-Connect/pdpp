@@ -22,9 +22,9 @@ import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, evidenceOf, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, inconclusive, isUndecided, notRun, pass } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { dataAccessGrant, introspectByAnyRoute } from "./authorization-server.ts";
 import { pollResourceServerRefusal, REVOCATION_TIMING, servedList } from "./grant-lifecycle.ts";
 import { object } from "./record-wire.ts";
@@ -392,7 +392,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           "issued grant from approval",
           issued.rawGrantExchange
         );
-        if (issuance.outcome === "fail" || isUndecided(issuance)) {
+        if (issuance.outcome === "fail" || isUndecidedOutcome(issuance)) {
           return inconclusive(
             "The independently captured grant did not establish the approved fields.",
             issuance.evidence

@@ -8,7 +8,6 @@ import {
   sourceArtifactEvidence,
 } from "../harness/families/source-artifacts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { legacyUndecided } from "../report/interim-legacy.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { isObject, SOURCE_ARTIFACT_ORACLES } from "./family-oracles.ts";
@@ -76,9 +75,10 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
         const { declaration, text } = captureSourceArtifact(family, needsText);
         if (!isObject(declaration)) {
           return {
-            outcome: "not-verified",
-            ...legacyUndecided(
-              reason.input(INPUT.artifact("source-declaration"), `A captured declaration object to evaluate ${id}`)
+            outcome: "not-run",
+            reason: reason.input(
+              INPUT.artifact("source-declaration"),
+              `A captured declaration object to evaluate ${id}`
             ),
           };
         }
@@ -105,12 +105,10 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
         }
         if (needsText && text.kind !== "matched" && parsed !== "inapplicable") {
           return {
-            outcome: "not-verified",
-            ...legacyUndecided(
-              reason.input(
-                INPUT.artifact("published-declaration-text"),
-                `${declarationTextMissingInput(text)} (Core ${id})`
-              )
+            outcome: "not-run",
+            reason: reason.input(
+              INPUT.artifact("published-declaration-text"),
+              `${declarationTextMissingInput(text)} (Core ${id})`
             ),
           };
         }
@@ -125,22 +123,18 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
             };
           case "malformed-optional":
             return {
-              outcome: "not-verified",
-              ...legacyUndecided(
-                reason.input(
-                  INPUT.artifact("source-declaration"),
-                  `The captured declaration shows an observed malformed optional member (${OPTIONAL_SHAPE[id] ?? id}); this MAY is not a failing requirement.`
-                )
+              outcome: "not-run",
+              reason: reason.input(
+                INPUT.artifact("source-declaration"),
+                `The captured declaration shows an observed malformed optional member (${OPTIONAL_SHAPE[id] ?? id}); this MAY is not a failing requirement.`
               ),
             };
           case "unreadable":
             return {
-              outcome: "not-verified",
-              ...legacyUndecided(
-                reason.input(
-                  INPUT.artifact("source-declaration"),
-                  `A captured declaration with readable members for ${id}`
-                )
+              outcome: "not-run",
+              reason: reason.input(
+                INPUT.artifact("source-declaration"),
+                `A captured declaration with readable members for ${id}`
               ),
             };
           case "inapplicable":
@@ -153,12 +147,10 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
               };
             }
             return {
-              outcome: "not-verified",
-              ...legacyUndecided(
-                reason.fixture(
-                  "declaration-with-governed-members",
-                  `A captured declaration with members that ${id} governs`
-                )
+              outcome: "not-run",
+              reason: reason.fixture(
+                "declaration-with-governed-members",
+                `A captured declaration with members that ${id} governs`
               ),
             };
           default:

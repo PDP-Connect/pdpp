@@ -3,16 +3,18 @@
 //
 // Resource Server family cases. Each case cites the inventory records it observes; the stand-in's fault for that id changes the behavior the case observes.
 
+import { CaseStop, stop } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourceStreamSelection, ResourcesFamily } from "../harness/families/resources.ts";
 import { describeResourceExchange } from "../harness/families/resources.ts";
 import type { PdppResponse, RequestOptions } from "../harness/http.ts";
 import { isNonDecision, request, requestCore, resolveResponseLink } from "../harness/http.ts";
+import { ProductAnswer } from "../harness/product-answer.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import { decodeWireDecision, recordDecodedFailure } from "../harness/verdict-policy.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { recordedExample, sampledPass } from "../report/tested-example.ts";
-import { VERDICT_SEVERITY } from "../report/verdict.ts";
+import type { NeedCode, Reason } from "../report/verdict.ts";
+import { reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 
 export const object = (value: unknown): Readonly<Record<string, unknown>> =>
@@ -27,7 +29,10 @@ export class Observation {
   private readonly deciding = new Map<object, string>();
   private readonly problems: string[] = [];
   private readonly observed: string[] = [];
+  /** Legs the observation could not settle: a response that decided nothing, or a control or fixture the run lacks. */
   private readonly unresolvedLegs: string[] = [];
+  private readonly unmetNeeds: Reason<NeedCode>[] = [];
+  private readonly adapterErrors: Reason<"adapter-error">[] = [];
 
   private readonly source: string;
   private readonly requireCapture: boolean;
@@ -97,12 +102,12 @@ export class Observation {
   expectDecision(
     value:
       | { readonly decision: "decoded"; readonly matches: boolean; readonly reply?: PdppResponse }
-      | { readonly decision: "missing" | "non-decision"; readonly missingInput: string },
+      | { readonly decision: "missing" | "non-decision"; readonly undecided: string },
     success: string,
     failure: string
   ): void {
     if (value.decision !== "decoded") {
-      this.unresolved(value.missingInput);
+      this.unresolved(value.undecided);
       return;
     }
     const reply = value.reply ?? decodedReplies.get(value);
@@ -113,23 +118,30 @@ export class Observation {
   }
 
   /** Judge a response's status; use expectDecision for controls requiring decoded evidence. */
-  expectResponse(
-    response: PdppResponse,
-    matches: boolean,
-    success: string,
-    failure: string,
-    missingInput: string
-  ): void {
+  expectResponse(response: PdppResponse, matches: boolean, success: string, failure: string, undecided: string): void {
     if (isNonDecision(response.status)) {
-      this.unresolved(missingInput);
+      this.unresolved(undecided);
       return;
     }
     this.expect(matches, success, failure, [response]);
   }
 
-  /** Record a needed leg whose response did not decide the protocol question. */
-  unresolved(missingInput: string): void {
-    this.unresolvedLegs.push(missingInput);
+  /** Record a needed leg whose response did not decide the protocol question. The case is Inconclusive: run it again. */
+  unresolved(undecided: string): void {
+    this.unresolvedLegs.push(undecided);
+  }
+
+  /** Record a leg that needs a control, an input or a fixture the run lacks. The case is Not run for it. */
+  lacks(need: Reason<NeedCode>): void {
+    this.unmetNeeds.push(need);
+  }
+
+  /**
+   * Record a leg whose adapter member threw. The adapter's error decides this observation only: a failure another
+   * observation already saw still decides the records it covers.
+   */
+  adapterFailed(error: Reason<"adapter-error">): void {
+    this.adapterErrors.push(error);
   }
 
   /** True once any expectation has failed. */
@@ -138,14 +150,14 @@ export class Observation {
   }
 
   /**
-   * The case cannot go on for want of an input. A failure already observed still decides it; with
-   * none, the case is Not verified for that input. A missing input never hides what was seen.
+   * The case cannot go on for want of a control, an input or a fixture. A failure already observed still decides it;
+   * with none, the case is Not run for that need. A missing input never hides what was seen.
    */
-  unobservable(missingInput: string): AssertionOutcome {
+  unobservable(need: Reason<NeedCode>): AssertionOutcome {
     if (this.failed) {
       return this.outcome();
     }
-    throw new MissingFamilyInput(missingInput, { owner: "target" });
+    throw new CaseStop({ outcome: "not-run", reason: need });
   }
 
   sampledOutcome(caseId: string, assertion: string): AssertionOutcome {
@@ -162,8 +174,8 @@ export class Observation {
 
   outcome(): AssertionOutcome {
     let observation = this.observed.join(" ") || "Observed.";
-    if (this.unresolvedLegs.length > 0) {
-      observation = `Unresolved: ${this.unresolvedLegs.join("; ")}`;
+    if (this.unresolvedLegs.length > 0 || this.unmetNeeds.length > 0) {
+      observation = `Unresolved: ${[...this.unmetNeeds.map(({ text }) => text), ...this.unresolvedLegs].join("; ")}`;
     }
     if (this.problems.length > 0) {
       observation = this.problems.join(" ");
@@ -178,14 +190,36 @@ export class Observation {
     if (this.problems.length > 0) {
       return { outcome: "fail", detail: this.problems.join(" "), evidence };
     }
+    const [adapterError] = this.adapterErrors;
+    if (adapterError) {
+      return { outcome: "error", reason: adapterError };
+    }
+    const [need] = this.unmetNeeds;
+    if (need) {
+      // A needed control, input or fixture outranks a rerun: a rerun alone cannot decide the case.
+      return { outcome: "not-run", reason: need };
+    }
     if (this.unresolvedLegs.length > 0) {
-      return { outcome: "not-verified", missingInput: `A protocol decision for ${this.unresolvedLegs.join("; ")}` };
+      return {
+        outcome: "inconclusive",
+        reason: reason.rerun(
+          `The response decided nothing about ${this.unresolvedLegs.join("; ")}. Run the case again once the server answers it.`
+        ),
+        evidence,
+      };
     }
     if (this.observed.length === 0) {
-      return { outcome: "not-verified", missingInput: `An observed protocol decision for ${this.source}` };
+      return {
+        outcome: "error",
+        reason: reason.suiteError(`The case recorded no protocol decision for ${this.source}.`),
+      };
     }
     if (this.requireCapture && this.deciding.size === 0) {
-      return { outcome: "not-verified", missingInput: `A captured deciding response for ${this.source}` };
+      return {
+        outcome: "inconclusive",
+        reason: reason.rerun(`No deciding response was captured for ${this.source}. Run the case again.`),
+        evidence,
+      };
     }
     return { outcome: "pass", evidence };
   }
@@ -205,23 +239,15 @@ export async function settleResourceRequests<const Runs extends readonly unknown
 }
 
 /**
- * One outcome for a record that several observations decide: a failure in any of them wins, then a
- * record not verified in any of them, else the first pass.
+ * One outcome for a record that several observations decide: a failure in any of them wins, then the worst stop
+ * in any of them, else the first pass. An empty set decides nothing, so it is never a pass.
  */
 export function worst(...outcomes: readonly AssertionOutcome[]): AssertionOutcome {
-  return (
-    outcomes.find(({ outcome }) => outcome === "fail") ??
-    worstTypedStop(outcomes) ??
-    outcomes.find(({ outcome }) => outcome === "not-verified") ??
-    (outcomes[0] as AssertionOutcome)
-  );
-}
-
-export function input<T>(value: T | undefined | null | false, name: string): T {
-  if (value === undefined || value === null || value === false) {
-    throw new MissingFamilyInput(name, { owner: "target" });
+  const [first] = outcomes;
+  if (first === undefined) {
+    return { outcome: "error", reason: reason.suiteError("A record was decided from no observation.") };
   }
-  return value;
+  return outcomes.find(({ outcome }) => outcome === "fail") ?? worstTypedStop(outcomes) ?? first;
 }
 
 export function decodedStreamListReply(reply: Pick<PdppResponse, "status" | "json">): boolean {
@@ -310,7 +336,7 @@ export function matchesResourceErrorTable(response: PdppResponse, expected: stri
 export function resourceDecision(
   reply: Pick<PdppResponse, "status" | "json">,
   matches: () => boolean,
-  missingInput: string,
+  undecided: string,
   decodedSuccess = false
 ) {
   const decoded = decodeWireDecision(
@@ -319,14 +345,14 @@ export function resourceDecision(
       accepted: () => (decodedSuccess ? true : undefined),
       refused: ({ body, status }) => coreResourceErrorCode({ status, json: body }),
     },
-    missingInput
+    undecided
   );
   if (decoded.decision === "accepted" || decoded.decision === "refused") {
     const outcome = { decision: "decoded", matches: matches() } as const;
     decodedReplies.set(outcome, reply);
     return outcome;
   }
-  return { decision: decoded.decision === "non-decision" ? "non-decision" : "missing", missingInput } as const;
+  return { decision: decoded.decision === "non-decision" ? "non-decision" : "missing", undecided } as const;
 }
 export const dataOf = (response: PdppResponse): readonly Record<string, unknown>[] =>
   rows(object(response.json).data).map(object);
@@ -358,7 +384,7 @@ export function observeBlobDelivery(seen: Observation, reply: PdppResponse, know
     return;
   }
   if (reply.status === 200 && known === undefined) {
-    seen.unresolved("The fixture blob bytes to compare with the direct response");
+    seen.lacks(reason.fixture("blob-bytes", "The fixture blob bytes to compare with the direct response"));
     return;
   }
   seen.expectResponse(
@@ -440,17 +466,21 @@ export function clientInstanceQuery(
   return instanceQuery(family, servedHandle(grant, instance));
 }
 
-/** The grant a case needs, or the named missing input. */
+/**
+ * The grant a case needs. The adapter's own stop or product answer passes through unchanged, because only the suite
+ * knows what a refusal means. Any other throw from the adapter's grant control is the adapter's fault.
+ */
 export async function grantOf(family: ResourcesFamily, streams: readonly ResourceStreamSelection[]) {
   try {
     return await family.grant(streams);
   } catch (error) {
-    // The adapter's named reason, when it gives one, is the input the case lacks.
-    const reason = error instanceof MissingFamilyInput ? `: ${error.message}` : "";
-    throw new MissingFamilyInput(`An approved client grant for the case's synthetic selection${reason}`, {
-      cause: error,
-      owner: error instanceof MissingFamilyInput ? error.owner : "target",
-    });
+    if (error instanceof CaseStop || error instanceof ProductAnswer) {
+      throw error;
+    }
+    throw stop.adapterError(
+      "The resources.grant control threw while issuing an approved client grant for the case's synthetic selection.",
+      error
+    );
   }
 }
 
@@ -465,7 +495,7 @@ export function defineCase(
 
 /**
  * One outcome for the observations that together decide one record. A failure in any of them fails the record;
- * a needed input missing from any of them, with no failure, leaves the record Not verified.
+ * a stop in any of them, with no failure, leaves the record at the worst stop. No parts decide nothing.
  */
 export function joinOutcomes(parts: readonly AssertionOutcome[]): AssertionOutcome {
   const failed = parts.filter(
@@ -478,14 +508,13 @@ export function joinOutcomes(parts: readonly AssertionOutcome[]): AssertionOutco
       evidence: nonEmptyEvidence(failed.flatMap(({ evidence }) => evidence)),
     };
   }
-  // A typed stop decides nothing and must never join into a Pass; the worst one keeps its reason.
-  const stop = worstTypedStop(parts);
-  if (stop) {
-    return stop;
+  // A stop decides nothing and must never join into a Pass; the worst one keeps its reason.
+  const stopped = worstTypedStop(parts);
+  if (stopped) {
+    return stopped;
   }
-  const gaps = parts.flatMap((part) => (part.outcome === "not-verified" ? [part.missingInput] : []));
-  if (gaps.length > 0) {
-    return { outcome: "not-verified", missingInput: gaps.join("; ") };
+  if (parts.length === 0) {
+    return { outcome: "error", reason: reason.suiteError("A record was decided from no observation.") };
   }
   return {
     outcome: "pass",
@@ -515,17 +544,29 @@ function nonEmptyEvidence(list: readonly AssertionEvidence[]): [AssertionEvidenc
 }
 
 /**
- * Runs one leg of a record's observations. A needed input the leg lacks is recorded as unresolved in that
- * observation only, so the other records it does not decide are not held back by it.
+ * Runs one leg of a record's observations. A stop the leg throws is recorded in that observation only, so the other
+ * records it does not decide are not held back by it. A rerun stays a rerun; a needed control, input or fixture stays
+ * Not run for it.
  */
 export async function observeLeg(seen: Observation, step: () => Promise<void>): Promise<AssertionOutcome> {
   try {
     await step();
   } catch (error) {
-    if (!(error instanceof MissingFamilyInput)) {
+    const stopped = error instanceof CaseStop ? error.outcome : undefined;
+    if (stopped?.outcome === "error" && stopped.reason.code === "adapter-error" && !("violation" in stopped)) {
+      seen.adapterFailed(stopped.reason as Reason<"adapter-error">);
+      return seen.outcome();
+    }
+    if (!stopped || stopped.outcome === "error") {
       throw error;
     }
-    seen.unresolved(error.message);
+    if (stopped.outcome === "inconclusive") {
+      seen.unresolved(stopped.reason.text);
+    } else if ("violation" in stopped) {
+      throw error;
+    } else {
+      seen.lacks(stopped.reason);
+    }
   }
   return seen.outcome();
 }

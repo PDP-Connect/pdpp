@@ -9,8 +9,8 @@ import type {
   PrivateSelectionVariant,
 } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, isUndecided, notRun, pass, suiteError } from "../harness/runner.ts";
-import { reason } from "../report/verdict.ts";
+import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 
 import {
   normalizeDenial,
@@ -257,7 +257,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
         if (verdict.outcome === "fail") {
           return verdict;
         }
-        if (isUndecided(verdict)) {
+        if (isUndecidedOutcome(verdict)) {
           pending ??= verdict;
         }
       }

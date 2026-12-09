@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { frozenInstanceIds } from "../harness/grant-readback.ts";
-import { errorBody, isNonDecision, request, requestCore, VERSION_ASSERTION_CASE_ID } from "../harness/http.ts";
+import { errorBody, isNonDecision, request, requestCore, VERSION_ASSERTION_RECORD_ID } from "../harness/http.ts";
 import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
 import { rawHeaderFetch } from "../harness/raw-fetch.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -78,18 +78,15 @@ function versionCase(
   };
 }
 
-/**
- * The read that supplies this case's evidence did not confirm Core HTTP 0.1, which the version assertion decides.
- * Until the record-id constants exist (step A7), the blocking record id is that case's id.
- */
+/** The read that supplies this case's evidence did not confirm Core HTTP 0.1, which the version duty decides. */
 const versionBlocked = (response: Awaited<ReturnType<typeof request>>): CaseVerdict => {
   const text = "A successful read under Core HTTP 0.1 before comparing version variants.";
   const selected = response.headers.get(VERSION_HEADER);
   return {
     outcome: "not-run",
-    reason: reason.blockedBy(VERSION_ASSERTION_CASE_ID, text),
+    reason: reason.blockedBy(VERSION_ASSERTION_RECORD_ID, text),
     violation: {
-      recordId: VERSION_ASSERTION_CASE_ID,
+      recordId: VERSION_ASSERTION_RECORD_ID,
       detail: `Core HTTP ${CORE_VERSION} was not confirmed on HTTP ${response.status} (${selected === null ? "missing" : "different or invalid"} ${VERSION_HEADER}).`,
       evidence: [
         {
@@ -131,9 +128,9 @@ async function captureClientFreshness({ adapter, path }: CaseContext, stream: st
 export function freshnessDeclarationOutcome(
   metadata: Record<string, unknown> | undefined,
   decisive: boolean
-): "pass" | "fail" | "not-verified" {
+): "pass" | "fail" | "undecided" {
   if (!decisive) {
-    return "not-verified";
+    return "undecided";
   }
   return metadata && Object.hasOwn(metadata, "pdpp_freshness_granularity_seconds") ? "pass" : "fail";
 }
@@ -547,7 +544,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
     async (capture) => {
       const { metadata, decisive, evidence } = await capture.metadata();
       const outcome = freshnessDeclarationOutcome(metadata, decisive);
-      if (outcome === "not-verified") {
+      if (outcome === "undecided") {
         return inconclusive("Requires a protocol decision from protected resource metadata.", evidence);
       }
       return outcome === "pass"

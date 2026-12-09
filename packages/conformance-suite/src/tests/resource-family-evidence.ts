@@ -36,10 +36,17 @@ export const EVIDENCE_PROFILE_SHAPE_CASE = defineCase(
       row.id !== records.shared ||
       row.stream !== streams.primary
     ) {
-      return seen.unobservable("A decoded detail response for the evidence-serving control");
+      return seen.unobservable(
+        reason.fixture(
+          "decoded-detail-response-evidence-serving",
+          "A decoded detail response for the evidence-serving control"
+        )
+      );
     }
     if (row.evidence === undefined) {
-      return seen.unobservable("A served item from the fixture's declared evidence profile");
+      return seen.unobservable(
+        reason.fixture("served-item-fixture-s-declared", "A served item from the fixture's declared evidence profile")
+      );
     }
     const items: readonly unknown[] = Array.isArray(row.evidence) ? row.evidence : [];
     if (hasEvidenceVerificationMarker(items)) {
@@ -67,7 +74,12 @@ export const EVIDENCE_PROFILE_SHAPE_CASE = defineCase(
       );
     });
     if (!hasControl) {
-      return seen.unobservable("At least one served item of the control's declared evidence type");
+      return seen.unobservable(
+        reason.fixture(
+          "least-served-item-control-s",
+          "At least one served item of the control's declared evidence type"
+        )
+      );
     }
     seen.expect(true, "Each served evidence item followed the closed Core shape.", "", [reply]);
     return seen.sampledOutcome(

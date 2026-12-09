@@ -25,9 +25,9 @@ import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../harness/client-o
 import type { IsolatedRecordReader } from "../harness/client-record-reader.ts";
 import { captureHeaders } from "../harness/http-evidence-shape.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, isUndecided, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { givenSelection, requestAfter, selectionExchanges } from "./client-observation.ts";
 import { details, grant, issuedToRegisteredClient, ROW, released, STREAM } from "./client-records.ts";
 import { firstMissing } from "./first-missing.ts";
@@ -182,7 +182,7 @@ async function observeBrokerGate(client: ClientUnderTest, broker: AuthorizationB
   const failures = verdicts.filter((verdict) => verdict.outcome === "fail");
   const decision = failures.length
     ? fail(failures.map(({ detail }) => detail).join(" "), evidence)
-    : (verdicts.find(isUndecided) ?? pass(evidence));
+    : (verdicts.find(isUndecidedOutcome) ?? pass(evidence));
   return rests(decision, broker);
 }
 

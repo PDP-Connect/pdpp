@@ -8,7 +8,7 @@
 // The fixture answers a read with each status and header the duty names, once with every form of identifier the
 // duty lists. The request log is the observation: what the client sent next, and when.
 
-import { PreconditionFailed } from "../harness/adapter.ts";
+import { isStop } from "../harness/case-stop.ts";
 import type { ClientFixtureResponse, ClientRequest, ClientUnderTest } from "../harness/client-adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
@@ -68,7 +68,7 @@ function recordReadsAfter(client: ClientUnderTest, index: number) {
 
 /** A throw from the client's own parser is the client's failure, not the harness's. */
 const clientThrew = (error: unknown) => {
-  if (error instanceof PreconditionFailed) {
+  if (isStop(error)) {
     throw error;
   }
   return { threw: error instanceof Error ? error.message : String(error) };

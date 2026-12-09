@@ -7,7 +7,7 @@
 // in test/client-conformance.test.ts to prove each oracle can fail.
 
 import { isDeepStrictEqual } from "node:util";
-import { PreconditionFailed } from "../harness/adapter.ts";
+import { isStop } from "../harness/case-stop.ts";
 import type { ClientFixtureResponse, ClientRequest, ClientUnderTest, SyncRecord } from "../harness/client-adapter.ts";
 import { captureClientSessions, registerCapturedClientSession } from "../harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS } from "../harness/client-oauth.ts";
@@ -134,7 +134,7 @@ function sameCopy(actual: readonly SyncRecord[], expected: readonly SyncRecord[]
 
 /** A throw from the client's own parser is the client's failure, not the harness's. */
 const clientThrew = (error: unknown) => {
-  if (error instanceof PreconditionFailed) {
+  if (isStop(error)) {
     throw error;
   }
   return { threw: error instanceof Error ? error.message : String(error) };
@@ -153,7 +153,7 @@ async function paginate(client: ClientUnderTest): Promise<void> {
   try {
     await client.syncOnce(STREAM);
   } catch (error) {
-    if (!(error instanceof PreconditionFailed)) {
+    if (!isStop(error)) {
       return;
     }
     await attempt(client.readPage(STREAM));

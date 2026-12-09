@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-import { needed } from "../harness/case-stop.ts";
+import { established, needed } from "../harness/case-stop.ts";
 import { reason } from "../report/verdict.ts";
 import {
   decodedRecordReply,
   defineCase,
   expectBlobRefusal,
-  input,
   matchesResourceError,
   Observation,
   object,
@@ -26,20 +25,32 @@ export const OWNER_BLOB_SCOPE_CASE = defineCase(
       family.ownerToken,
       reason.control("resources.ownerToken", "The target supplies no authorized owner credential for the blob fixture.")
     );
-    const scope = input(
+    const scope = needed(
       family.fixture.ownerQuery?.blobScope,
-      "The target supplies no independently bound owner blob scope and one-dimension controls."
+      reason.fixture(
+        "owner-query-blob-scope",
+        "The target supplies no independently bound owner blob scope and one-dimension controls."
+      )
     );
-    const write = input(
+    const write = needed(
       family.controls?.write,
-      "The target supplies no operator control to remove the known referencing record."
+      reason.control(
+        "resources.controls.write",
+        "The target supplies no operator control to remove the known referencing record."
+      )
     );
     const { primary } = cast.streams;
-    const blob = input(
+    const blob = needed(
       family.fixture.blobs.find(({ recordId }) => recordId === cast.records.blobbed),
-      "A blob and independently known referencing record."
+      reason.fixture(
+        "blob-independently-known-referencing-record",
+        "A blob and independently known referencing record."
+      )
     );
-    const known = input(blob.bytes, "Independently known bytes for the owner blob.");
+    const known = needed(
+      blob.bytes,
+      reason.fixture("independently-known-bytes-owner-blob", "Independently known bytes for the owner blob.")
+    );
     const seen = new Observation("Owner blob fetch under independently scoped credentials", true);
     const detail = (token: string, stream: string, id: string) =>
       seen.get(family, `/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`, {
@@ -53,25 +64,31 @@ export const OWNER_BLOB_SCOPE_CASE = defineCase(
       });
     const positiveRecord = await detail(owner, primary, blob.recordId);
     const positiveBlob = await fetchBlob(owner);
-    input(
+    established(
       decodedRecordReply(positiveRecord, blob.recordId) &&
         object(positiveRecord.json).instance_id === blob.instanceId &&
         object(object(object(positiveRecord.json).data).blob_ref).blob_id === blob.id &&
         positiveBlob.status === 200 &&
         Buffer.from(positiveBlob.body).equals(known),
-      "An owner-readable seed record referencing the selected blob and an owner fetch returning its known bytes."
+      reason.fixture(
+        "owner-readable-seed-record-referencing",
+        "An owner-readable seed record referencing the selected blob and an owner fetch returning its known bytes."
+      )
     );
-    input(
+    established(
       scope.authorized.operations.includes("record") && scope.authorized.operations.includes("blob"),
-      "A known owner scope authorizing record reads and blob fetches."
+      reason.fixture(
+        "known-owner-scope-authorizing-record",
+        "A known owner scope authorizing record reads and blob fetches."
+      )
     );
     const probes = await settleResourceRequests(
       dimensions.map(async (dimension) => {
-        const restricted = input(
+        const restricted = needed(
           scope.restrictions.find((arm) => arm.dimension === dimension),
-          `An independently arranged ${dimension} restriction.`
+          reason.fixture("independently-arranged-restriction", `An independently arranged ${dimension} restriction.`)
         );
-        input(
+        established(
           restricted.operations.includes("blob") &&
             dimensions.every((axis) => {
               const changed =
@@ -83,20 +100,29 @@ export const OWNER_BLOB_SCOPE_CASE = defineCase(
                   : scope.authorized.identity[axis] !== restricted.identity[axis];
               return changed === (axis === dimension);
             }),
-          `An owner blob credential changing only ${dimension}.`
+          reason.fixture("owner-blob-credential-changing-only", `An owner blob credential changing only ${dimension}.`)
         );
         const original = await detail(restricted.token, primary, blob.recordId);
         if (dimension === "operation") {
-          input(
+          established(
             matchesResourceError(original, "insufficient_scope"),
-            "An owner blob credential independently restricted from reading its referencing record."
+            reason.fixture(
+              "owner-blob-credential-independently-restricted",
+              "An owner blob credential independently restricted from reading its referencing record."
+            )
           );
         } else {
-          const control = input(restricted.control, `A record readable in the alternate ${dimension} scope.`);
+          const control = needed(
+            restricted.control,
+            reason.fixture("record-readable-alternate-scope", `A record readable in the alternate ${dimension} scope.`)
+          );
           const reply = await detail(restricted.token, control.stream, control.id);
-          input(
+          established(
             decodedRecordReply(reply, control.id) && matchesResourceError(original, "not_found"),
-            `A working alternate ${dimension} scope whose record read cannot see the referencing record.`
+            reason.fixture(
+              "working-alternate-scope-whose-record",
+              `A working alternate ${dimension} scope whose record read cannot see the referencing record.`
+            )
           );
         }
         return { dimension, reply: await fetchBlob(restricted.token) };
@@ -104,9 +130,12 @@ export const OWNER_BLOB_SCOPE_CASE = defineCase(
     );
     await write({ kind: "remove", stream: primary, instanceId: blob.instanceId, id: blob.recordId });
     const removed = await detail(owner, primary, blob.recordId);
-    input(
+    established(
       matchesResourceError(removed, "not_found"),
-      "A direct owner read confirming the referencing record was removed."
+      reason.fixture(
+        "direct-owner-read-confirming-referencing",
+        "A direct owner read confirming the referencing record was removed."
+      )
     );
     const unreferenced = await fetchBlob(owner);
     for (const { dimension, reply } of [...probes, { dimension: "removed reference", reply: unreferenced }]) {

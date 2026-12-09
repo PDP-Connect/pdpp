@@ -3,6 +3,7 @@
 
 import { isNonDecision } from "../harness/http.ts";
 import type { AssertionOutcome, Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { defineCase, Observation } from "./resource-family-kit.ts";
 
 function decide(ok: boolean, source: string, observation: string, reply: Evidence): AssertionOutcome {
@@ -23,12 +24,18 @@ export const APPEND_ONLY_CONFLICT_CASE = {
       return {
         byRecord: {
           "4.2-2a": {
-            outcome: "not-verified" as const,
-            missingInput: "Append-only fixture with a captured profile write decision.",
+            outcome: "not-run",
+            reason: reason.fixture(
+              "append-only-fixture-captured-profile",
+              "Append-only fixture with a captured profile write decision."
+            ),
           },
           "4.2-2b": {
-            outcome: "not-verified" as const,
-            missingInput: "Append-only fixture with independent owner before/after captures.",
+            outcome: "not-run",
+            reason: reason.fixture(
+              "append-only-fixture-independent-owner",
+              "Append-only fixture with independent owner before/after captures."
+            ),
           },
         },
       };
@@ -42,8 +49,11 @@ export const APPEND_ONLY_CONFLICT_CASE = {
           write
         )
       : {
-          outcome: "not-verified",
-          missingInput: "A captured profile write response for the differing same-key append-only record.",
+          outcome: "not-run",
+          reason: reason.fixture(
+            "captured-profile-write-response-differing",
+            "A captured profile write response for the differing same-key append-only record."
+          ),
         };
     const owner: AssertionOutcome =
       captured.ownerBefore !== false ||
@@ -54,9 +64,11 @@ export const APPEND_ONLY_CONFLICT_CASE = {
       before.response.status !== 200 ||
       after.response.status !== 200
         ? {
-            outcome: "not-verified",
-            missingInput:
-              "A clean owner baseline and an independent post-write capture attributable to the fixture conflict.",
+            outcome: "not-run",
+            reason: reason.fixture(
+              "clean-owner-baseline-independent-post",
+              "A clean owner baseline and an independent post-write capture attributable to the fixture conflict."
+            ),
           }
         : decide(
             captured.ownerAfter,

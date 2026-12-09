@@ -12,7 +12,6 @@ import {
   defineCase,
   errorOf,
   grantOf,
-  input,
   Observation,
   object,
   resourceDecision,
@@ -69,9 +68,12 @@ const byKey = defineCase("single-read-returns-the-chosen-key", ["8.L2334a"], asy
 
 const encodedKey = defineCase("single-read-decodes-canonical-key-once", ["8.L2334b"], async (family) => {
   const { streams, instances } = family.fixture.cast;
-  const write = input(
+  const write = needed(
     family.controls?.write,
-    "The fixture can store a canonical key containing reserved and non-ASCII characters"
+    reason.control(
+      "resources.controls.write",
+      "The fixture can store a canonical key containing reserved and non-ASCII characters"
+    )
   );
   const grant = await grantOf(family, [
     { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
@@ -196,11 +198,11 @@ const deleteSelector = defineCase("owner-delete-obeys-instance-selector", ["8.L2
 
 function blobWitness(family: ResourcesFamily) {
   const { records, instances, streams } = family.fixture.cast;
-  const blob = input(
+  const blob = needed(
     family.fixture.blobs.find(
       (candidate) => candidate.recordId === records.blobbed && candidate.instanceId === instances.first
     ),
-    "The blob linked only from the chosen fixture record"
+    reason.fixture("blob-linked-only-chosen-fixture", "The blob linked only from the chosen fixture record")
   );
   return {
     blob,
@@ -273,7 +275,10 @@ const blobFilter = defineCase("blob-reference-respects-frozen-record-filter", ["
 
 const blobLength = defineCase("direct-blob-replies-name-known-byte-length", ["8.L2368a"], async (family) => {
   const { blob, selection, path, instances } = blobWitness(family);
-  const bytes = input(blob.bytes, "An independently known fixture blob length");
+  const bytes = needed(
+    blob.bytes,
+    reason.fixture("independently-known-fixture-blob-length", "An independently known fixture blob length")
+  );
   const grant = await grantOf(family, [selection]);
   const { token } = grant;
   const seen = new Observation("Direct blob size headers", true);

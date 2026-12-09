@@ -7,7 +7,7 @@
 // (Core 8, List records). The peer's request log and what the client's application is handed are the observation.
 
 import { isDeepStrictEqual } from "node:util";
-import { PreconditionFailed } from "../harness/adapter.ts";
+import { isStop } from "../harness/case-stop.ts";
 import type { ClientActionResult, ClientRequest, ClientUnderTest } from "../harness/client-adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
@@ -24,7 +24,7 @@ const KNOWN_KINDS = new Set(["connector", "provider_native"]);
 const UNRECOGNIZED_KIND = "https://fixture.invalid/future-provenance";
 
 const clientThrew = (error: unknown) => {
-  if (error instanceof PreconditionFailed) {
+  if (isStop(error)) {
     throw error;
   }
   return { threw: error instanceof Error ? error.message : String(error) };

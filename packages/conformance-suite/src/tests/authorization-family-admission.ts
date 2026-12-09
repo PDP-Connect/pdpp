@@ -491,7 +491,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "The AS used unsupported authorization facts or reconstructed authority without fresh consent."
       );
       if (verdict.outcome === "pass" && (route.decision === "non-decision" || route.decision === "undecodable")) {
-        return { outcome: "inconclusive" as const, reason: reason.rerun(route.missingInput) };
+        return { outcome: "inconclusive" as const, reason: reason.rerun(route.lacks) };
       }
       return verdict;
     }

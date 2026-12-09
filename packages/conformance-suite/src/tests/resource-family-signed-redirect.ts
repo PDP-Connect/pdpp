@@ -1,37 +1,51 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { established, needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily, SignedBlobIntrospectionFacet } from "../harness/families/resources.ts";
 import { isNonDecision, requestBytes } from "../harness/http.ts";
 import { signedStorageExpiry } from "../harness/signed-resource-storage.ts";
-import { defineCase, grantOf, input, Observation, settleResourceRequests } from "./resource-family-kit.ts";
+import { reason } from "../report/verdict.ts";
+import { defineCase, grantOf, Observation, settleResourceRequests } from "./resource-family-kit.ts";
 
 async function open(family: ResourcesFamily) {
-  const facet = await input(
+  const facet = await needed(
     family.openSeparatedResources?.({ signedBlobRedirect: true }),
-    "The target supplies no separated redirect fixture with RS introspection send and receive times."
+    reason.fixture(
+      "separated-redirect-fixture-rs-introspection",
+      "The target supplies no separated redirect fixture with RS introspection send and receive times."
+    )
   );
-  const storage = input(
+  const storage = needed(
     facet.signedBlobStorage,
-    "The target supplies no independent signed storage authority and verification key."
+    reason.control(
+      "resources.signedBlobStorage",
+      "The target supplies no independent signed storage authority and verification key."
+    )
   );
   const url = URL.parse(storage.url);
-  input(
+  established(
     url && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash,
-    "An independently configured HTTP storage URL for the fixture blob."
+    reason.fixture(
+      "independently-configured-http-storage-url",
+      "An independently configured HTTP storage URL for the fixture blob."
+    )
   );
   const { streams, instances, records } = family.fixture.cast;
-  const stream = input(
+  const stream = needed(
     family.fixture.streams.find(({ name }) => name === streams.primary),
-    "The target supplies no blob-bearing stream."
+    reason.fixture("blob-bearing-stream", "The target supplies no blob-bearing stream.")
   );
-  const blob = input(
+  const blob = needed(
     family.fixture.blobs.find(
       ({ recordId, instanceId }) => recordId === records.blobbed && instanceId === instances.first
     ),
-    "The target supplies no known blob and referencing record."
+    reason.fixture("known-blob-referencing-record", "The target supplies no known blob and referencing record.")
   );
-  const bytes = input(blob.bytes, "The target supplies no independently known blob bytes.");
+  const bytes = needed(
+    blob.bytes,
+    reason.fixture("independently-known-blob-bytes", "The target supplies no independently known blob bytes.")
+  );
   const issue = () =>
     grantOf(family, [
       {
@@ -59,7 +73,7 @@ async function exchange(family: ResourcesFamily, fixture: Fixture, seen: Observa
     .slice(callIndex)
     .filter((entry) => entry.inbound === request?.inbound);
   const [call, another] = calls;
-  input(
+  established(
     request &&
       !extra &&
       request.path.endsWith(path) &&
@@ -73,9 +87,15 @@ async function exchange(family: ResourcesFamily, fixture: Fixture, seen: Observa
       call.status === 200 &&
       call.request.method === "POST" &&
       call.requestMedia === "application/x-www-form-urlencoded",
-    "A redirect request correlated to one authenticated positive lookup of its own bearer."
+    reason.fixture(
+      "redirect-request-correlated-authenticated-positive",
+      "A redirect request correlated to one authenticated positive lookup of its own bearer."
+    )
   );
-  input(reply.status === 302, "An HTTP 302 redirect of the authorized fixture blob.");
+  established(
+    reply.status === 302,
+    reason.fixture("http-302-redirect-authorized-fixture", "An HTTP 302 redirect of the authorized fixture blob.")
+  );
   return { reply, call: call as NonNullable<typeof call> };
 }
 
@@ -115,9 +135,12 @@ const signature = defineCase("blob-location-verifies-with-storage-authority", ["
 const delay = defineCase("signed-blob-deadline-starts-at-introspection-send", ["RS-18e"], async (family) => {
   const fixture = await open(family);
   const facet: SignedBlobIntrospectionFacet = fixture.facet;
-  const delayNext = input(
+  const delayNext = needed(
     facet.delayNext,
-    "The target supplies no controlled delay of an authenticated introspection reply."
+    reason.control(
+      "resources.delayNext",
+      "The target supplies no controlled delay of an authenticated introspection reply."
+    )
   );
   const delayed = await fixture.issue();
   const timely = await fixture.issue();
@@ -126,30 +149,42 @@ const delay = defineCase("signed-blob-deadline-starts-at-introspection-send", ["
   const first = await exchange(family, fixture, seen, delayed.token);
   const second = await exchange(family, fixture, seen, timely.token);
   const elapsed = (first.call.receivedAt ?? Number.NaN) - first.call.at;
-  input(
+  established(
     elapsed >= 15 &&
       elapsed < 55 &&
       (first.call.expiresIn === undefined || first.call.expiresIn > 61) &&
       (second.call.receivedAt ?? Number.POSITIVE_INFINITY) - second.call.at < 5,
-    "A captured delay within the original send-time window, with no competing earlier token deadline, plus a timely lookup."
+    reason.fixture(
+      "captured-delay-within-original-send",
+      "A captured delay within the original send-time window, with no competing earlier token deadline, plus a timely lookup."
+    )
   );
   const delayedLocation = first.reply.headers.get("location");
   const timelyLocation = second.reply.headers.get("location");
-  const expiry = input(
+  const expiry = needed(
     signedStorageExpiry(delayedLocation, fixture.storage),
-    "The delayed redirect did not provide an independently verified signed storage URL."
+    reason.fixture(
+      "delayed-redirect-did-not-provide",
+      "The delayed redirect did not provide an independently verified signed storage URL."
+    )
   );
-  const timelyExpiry = input(
+  const timelyExpiry = needed(
     signedStorageExpiry(timelyLocation, fixture.storage),
-    "The timely redirect did not provide an independently verified signed storage URL."
+    reason.fixture(
+      "timely-redirect-did-not-provide",
+      "The timely redirect did not provide an independently verified signed storage URL."
+    )
   );
   const [delayedStorage, timelyStorage] = await settleResourceRequests([
     storageRead(fixture, delayedLocation as string),
     storageRead(fixture, timelyLocation as string),
   ]);
-  input(
+  established(
     delayedStorage.matches && timelyStorage.matches,
-    "Both the delayed and timely authorized redirects must fetch the known blob from independent storage."
+    reason.fixture(
+      "both-delayed-timely-authorized-redirects",
+      "Both the delayed and timely authorized redirects must fetch the known blob from independent storage."
+    )
   );
   seen.expect(
     expiry <= first.call.at + 60,

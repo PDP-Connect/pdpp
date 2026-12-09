@@ -1,15 +1,16 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { established, needed } from "../harness/case-stop.ts";
 import { SYNC_LATE_INSERT_TITLE } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired } from "../harness/http.ts";
+import { reason } from "../report/verdict.ts";
 import {
   decodedListReply,
   defineCase,
   expiredGap,
   grantOf,
-  input,
   Observation,
   object,
   resourceDecision,
@@ -66,9 +67,12 @@ const NEWLY_VISIBLE = "8.L2251a";
 export const lateInsert = {
   ...defineCase("mid-session-insert-waits-for-terminal-checkpoint", [NOT_BEFORE, NEWLY_VISIBLE], async (family) => {
     const { instances, records, streams } = family.fixture.cast;
-    const write = input(
+    const write = needed(
       family.controls?.write,
-      "A control that writes the disposable fixture during a resumed session"
+      reason.control(
+        "resources.controls.write",
+        "A control that writes the disposable fixture during a resumed session"
+      )
     );
     const path = `/streams/${streams.primary}/records`;
     const seen = new Observation("A write between pages of a resumed sync session", true);
@@ -91,12 +95,14 @@ export const lateInsert = {
     const read = (since: string, limit: string, pageCursor?: string) =>
       seen.get(family, path, { token, query: { changes_since: since, limit, cursor: pageCursor } });
     const initial = await read("beginning", "100");
-    const prior = input(
+    const prior = established(
       decodedListReply(initial) && checkpoint(initial),
-      "A decoded terminal checkpoint from the initial sync"
+      reason.fixture("decoded-terminal-checkpoint-initial-sync", "A decoded terminal checkpoint from the initial sync")
     );
     if (findRecord(initial, records.added, handle)) {
-      return seen.unobservable("An initially absent insertion-witness record");
+      return seen.unobservable(
+        reason.fixture("initially-absent-insertion-witness-record", "An initially absent insertion-witness record")
+      );
     }
     const patch = (id: string, title: string) =>
       write({ kind: "patch", stream: streams.primary, instanceId: instances.first, id, data: { title } });
@@ -104,12 +110,15 @@ export const lateInsert = {
     await patch(records.blobbed, "second horizon witness");
     const first = await read(prior, "1");
     const firstPage = list(first);
-    let cursor = input(
+    let cursor = established(
       decodedListReply(first) &&
         firstPage.has_more === true &&
         typeof firstPage.next_cursor === "string" &&
         firstPage.next_cursor,
-      "A decoded non-terminal first page of the resumed synchronization"
+      reason.fixture(
+        "decoded-non-terminal-first-page",
+        "A decoded non-terminal first page of the resumed synchronization"
+      )
     );
     await write({
       kind: "upsert",

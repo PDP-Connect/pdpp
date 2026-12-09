@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-import { needed } from "../harness/case-stop.ts";
+import { established, needed } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
@@ -13,7 +13,6 @@ import {
   defineCase,
   grantOf,
   idsOf,
-  input,
   joinOutcomes,
   Observation,
   object,
@@ -110,12 +109,15 @@ async function samples(read: Read, query: Record<string, string>, kind: "next_cu
     const value = object(reply.json)[kind];
     return {
       reply,
-      value: input(
+      value: established(
         decodedListReply(reply) &&
           object(reply.json).has_more === (kind === "next_cursor") &&
           typeof value === "string" &&
           value,
-        `A complete set of observed ${kind === "next_cursor" ? "page cursors" : "sync checkpoints"}.`
+        reason.fixture(
+          "complete-set-observed",
+          `A complete set of observed ${kind === "next_cursor" ? "page cursors" : "sync checkpoints"}.`
+        )
       ),
     };
   });
@@ -139,21 +141,30 @@ export const CURSOR_PRIVACY_CASE = defineCase(
   "opaque-cursors-dont-signal-hidden-changes",
   ["RS-21c"],
   async (family) => {
-    const open = input(
+    const open = needed(
       family.openSyncHistory,
-      "The target supplies no controlled clock for comparing cursor contexts."
+      reason.control(
+        "resources.openSyncHistory",
+        "The target supplies no controlled clock for comparing cursor contexts."
+      )
     );
-    const write = input(
+    const write = needed(
       family.controls?.write,
-      "The target supplies no operator control for a hidden field and excluded-instance edit."
+      reason.control(
+        "resources.controls.write",
+        "The target supplies no operator control for a hidden field and excluded-instance edit."
+      )
     );
     const fullOwner = needed(
       family.ownerToken,
       reason.control("resources.ownerToken", "The target supplies no owner credential to verify hidden writes.")
     );
-    const narrowOwner = input(
+    const narrowOwner = needed(
       family.fixture.ownerQuery?.pageCursor?.narrowerScope.token,
-      "The target supplies no restricted owner scope for the outside-instance comparison."
+      reason.fixture(
+        "owner-query-page-cursor-narrower-scope-token",
+        "The target supplies no restricted owner scope for the outside-instance comparison."
+      )
     );
     const fixture = await open();
     const { instances, records, streams } = family.fixture.cast;
@@ -182,7 +193,7 @@ export const CURSOR_PRIVACY_CASE = defineCase(
         const handle = owner ? instances.first : servedHandle(grant, instances.first);
         const initial = await get({ changes_since: "beginning", limit: "100" });
         const { next_changes_since: checkpoint } = object(initial.json);
-        input(
+        established(
           decodedListReply(initial) &&
             object(initial.json).has_more === false &&
             dataOf(initial).some(({ id, instance_id }) => id === records.shared && instance_id === handle) &&
@@ -191,7 +202,10 @@ export const CURSOR_PRIVACY_CASE = defineCase(
             ) &&
             typeof checkpoint === "string" &&
             checkpoint.length > 0,
-          "A complete projected sync with a separately excluded instance and a withheld field."
+          reason.fixture(
+            "complete-projected-sync-separately-excluded",
+            "A complete projected sync with a separately excluded instance and a withheld field."
+          )
         );
         return { owner, checkpoint: checkpoint as string };
       })
@@ -207,9 +221,12 @@ export const CURSOR_PRIVACY_CASE = defineCase(
             samples(get, { limit: "1", changes_since: "beginning" }, "next_cursor"),
             samples(get, { limit: "100", changes_since: checkpoint }, "next_changes_since"),
           ]);
-          input(
+          established(
             checkpointSample.every(({ reply }) => dataOf(reply).length === 0),
-            "Empty resumed sessions demonstrating that the sampled writes did not change the visible projection."
+            reason.fixture(
+              "empty-resumed-sessions-demonstrating-sampled",
+              "Empty resumed sessions demonstrating that the sampled writes did not change the visible projection."
+            )
           );
           return { label, seen, page, syncPage, checkpoint: checkpointSample };
         })
@@ -237,11 +254,14 @@ export const CURSOR_PRIVACY_CASE = defineCase(
           query: { instance_id: instanceId },
         }
       );
-      input(
+      established(
         decodedRecordReply(control, id) &&
           object(control.json).instance_id === instanceId &&
           object(object(control.json).data)[field] === value,
-        "An ordinary control read verifying the independently written field."
+        reason.fixture(
+          "ordinary-control-read-verifying-independently",
+          "An ordinary control read verifying the independently written field."
+        )
       );
     };
     await attestWrite(instances.first, records.shared, "body", "Withheld field edited in place");
@@ -250,18 +270,21 @@ export const CURSOR_PRIVACY_CASE = defineCase(
     const outside = await trial("excluded instance edit");
     const before = fixture.now();
     await fixture.advance(1);
-    input(
+    established(
       fixture.now() > before && fixture.retentionSeconds > 2,
-      "A controlled clock step that does not expire the baseline."
+      reason.fixture("controlled-clock-step-does-not", "A controlled clock step that does not expire the baseline.")
     );
     const timed = await trial("elapsed clock time");
 
     const outcomes: AssertionOutcome[] = [];
     const pagePositions = baseline.map((original, index) => ({
       original,
-      later: input(position[index], "A position sample for each credential."),
+      later: needed(
+        position[index],
+        reason.fixture("position-sample-credential", "A position sample for each credential.")
+      ),
     }));
-    input(
+    established(
       pagePositions.every(({ original, later }) =>
         (["page", "syncPage"] as const).every((key) => {
           const originalIds = original[key].slice(0, 1).flatMap(({ reply }) => idsOf(reply));
@@ -274,7 +297,10 @@ export const CURSOR_PRIVACY_CASE = defineCase(
           );
         })
       ),
-      "The same first record with controlled, different continuation positions."
+      reason.fixture(
+        "first-record-controlled-different-continuation",
+        "The same first record with controlled, different continuation positions."
+      )
     );
     for (const { original, later } of pagePositions) {
       for (const key of ["page", "syncPage"] as const) {

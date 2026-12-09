@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-import { needed } from "../harness/case-stop.ts";
+import { established, needed } from "../harness/case-stop.ts";
 import type { ResourceSyncHistory, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
@@ -14,7 +14,6 @@ import {
   decodedStreamListReply,
   defineCase,
   grantOf,
-  input,
   matchesResourceError,
   Observation,
   object,
@@ -61,16 +60,22 @@ async function walk(family: ResourcesFamily, seen: Observation, context: Context
 }
 
 async function history(family: ResourcesFamily, allowUnbounded = false) {
-  const open = input(
+  const open = needed(
     family.openSyncHistory,
-    "The target supplies no independent stream inventory and horizon-retention controls."
+    reason.control(
+      "resources.openSyncHistory",
+      "The target supplies no independent stream inventory and horizon-retention controls."
+    )
   );
   const fixture = await open();
-  input(
+  established(
     ((allowUnbounded && fixture.retentionSeconds === Number.POSITIVE_INFINITY) ||
       (Number.isFinite(fixture.retentionSeconds) && fixture.retentionSeconds > 4)) &&
       Number.isFinite(fixture.now()),
-    "The target supplies no attributable retention window and clock for the fixture."
+    reason.fixture(
+      "attributable-retention-window-clock-fixture",
+      "The target supplies no attributable retention window and clock for the fixture."
+    )
   );
   return fixture;
 }
@@ -175,13 +180,19 @@ function judgeInventoryWalks(
 
 const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", ["RS-7a"], async (family) => {
   const fixture = await history(family, true);
-  const token = input(
+  const token = needed(
     family.ownerToken,
-    "The target supplies no owner credential covering the independent stream inventory."
+    reason.control(
+      "resources.ownerToken",
+      "The target supplies no owner credential covering the independent stream inventory."
+    )
   );
-  const write = input(
+  const write = needed(
     family.controls?.write,
-    "The target supplies no operator control for creating and removing a fixture record per stream."
+    reason.control(
+      "resources.controls.write",
+      "The target supplies no operator control for creating and removing a fixture record per stream."
+    )
   );
   const seen = new Observation(
     "Beginning, tombstones, retention, and restart across the independently inventoried streams",
@@ -189,8 +200,11 @@ const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", 
   );
   const listing = await seen.get(family, "/streams", { token });
   const names = fixture.inventory.map(({ stream }) => stream);
-  input(names.length > 0 && names.length === new Set(names).size, "A nonempty complete stream inventory.");
-  input(
+  established(
+    names.length > 0 && names.length === new Set(names).size,
+    reason.fixture("nonempty-complete-stream-inventory", "A nonempty complete stream inventory.")
+  );
+  established(
     decodedStreamListReply(listing) &&
       isDeepStrictEqual(
         dataOf(listing)
@@ -198,7 +212,10 @@ const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", 
           .sort(compareCodePoints),
         [...names].sort(compareCodePoints)
       ),
-    "An ordinary owner stream listing matching the independently established inventory."
+    reason.fixture(
+      "ordinary-owner-stream-listing-matching",
+      "An ordinary owner stream listing matching the independently established inventory."
+    )
   );
 
   const start = fixture.now();
@@ -225,17 +242,23 @@ const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", 
           : await walk(family, seen, control.context, control.beginning.checkpoint),
     }))
   );
-  input(
+  established(
     fixture.now() - start < fixture.retentionSeconds,
-    "Opening and resumed reads within the independent retention window."
+    reason.fixture(
+      "opening-resumed-reads-within-independent",
+      "Opening and resumed reads within the independent retention window."
+    )
   );
   const finiteWindow = Number.isFinite(fixture.retentionSeconds);
   if (finiteWindow) {
     const beforeAdvance = fixture.now();
     await fixture.advance(fixture.retentionSeconds + 1);
-    input(
+    established(
       fixture.now() - beforeAdvance > fixture.retentionSeconds,
-      "The target clock past the fixture checkpoint retention window."
+      reason.fixture(
+        "target-clock-past-fixture-checkpoint",
+        "The target clock past the fixture checkpoint retention window."
+      )
     );
   }
   const final = await settleResourceRequests(
@@ -267,13 +290,16 @@ const horizonRetention = defineCase(
       family.ownerToken,
       reason.control("resources.ownerToken", "The target supplies no owner credential for horizon-retention checks.")
     );
-    const view = input(
+    const view = needed(
       family.fixture.ownerQuery?.view,
-      "The target supplies no resolved owner view for horizon retention."
+      reason.fixture("owner-query-view", "The target supplies no resolved owner view for horizon retention.")
     );
-    const write = input(
+    const write = needed(
       family.controls?.write,
-      "The target supplies no operator control for a visible field edit between horizons."
+      reason.control(
+        "resources.controls.write",
+        "The target supplies no operator control for a visible field edit between horizons."
+      )
     );
     const { instances, records, streams } = family.fixture.cast;
     const grant = await grantOf(family, [
@@ -311,22 +337,37 @@ const horizonRetention = defineCase(
     const pairs = contexts.map((context, index) => {
       const kept = keep[index];
       const lost = lose[index];
-      const retainedToken = input(kept?.checkpoint, "A complete retained beginning checkpoint for each context.");
-      const lostToken = input(lost?.checkpoint, "A complete later checkpoint for each context.");
+      const retainedToken = needed(
+        kept?.checkpoint,
+        reason.fixture(
+          "complete-retained-beginning-checkpoint-context",
+          "A complete retained beginning checkpoint for each context."
+        )
+      );
+      const lostToken = needed(
+        lost?.checkpoint,
+        reason.fixture("complete-later-checkpoint-context", "A complete later checkpoint for each context.")
+      );
       const before = (rows: readonly Record<string, unknown>[] | undefined) =>
         rows?.find((row) => row.instance_id === handles[index] && row.id === records.shared);
-      input(
+      established(
         retainedToken !== lostToken &&
           typeof object(before(kept?.rows)?.data).title === "string" &&
           object(before(lost?.rows)?.data).title === titleAtLostHorizon,
-        "Independently visible before and after data with two distinct same-context horizons."
+        reason.fixture(
+          "independently-visible-data-two-distinct",
+          "Independently visible before and after data with two distinct same-context horizons."
+        )
       );
       return { context, retainedToken, lostToken };
     });
     await fixture.advance(fixture.retentionSeconds - 2);
-    input(
+    established(
       fixture.now() - start < fixture.retentionSeconds,
-      "Retained horizons remaining inside their independently declared retention window."
+      reason.fixture(
+        "retained-horizons-remaining-inside-their",
+        "Retained horizons remaining inside their independently declared retention window."
+      )
     );
     await settleResourceRequests(pairs.map(({ lostToken }) => fixture.loseHistory(lostToken)));
     const trials = await settleResourceRequests(

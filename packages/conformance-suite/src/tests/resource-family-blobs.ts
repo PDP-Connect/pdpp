@@ -4,19 +4,19 @@
 // Sub-area 4: blobs, owner self-export and subject privacy.
 
 import { isDeepStrictEqual, MIMEType } from "node:util";
+import { established, isStop, needed, stop } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import {
   dataOf,
   defineCase,
   expectBlobRefusal,
   fetchUrlOf,
   grantOf,
-  input,
   instanceQuery,
   joinOutcomes,
   matchesResourceError,
@@ -36,7 +36,7 @@ async function observing(seen: Observation, body: () => Promise<void>): Promise<
   try {
     await body();
   } catch (error) {
-    if (!(error instanceof MissingFamilyInput && seen.failed)) {
+    if (!(isStop(error) && seen.failed)) {
       throw error;
     }
   }
@@ -155,7 +155,10 @@ const blobReadable = defineCase(
   ],
   async (family) => {
     const { instances, records, streams: names } = family.fixture.cast;
-    const write = input(family.controls?.write, "A control that changes the store's records");
+    const write = needed(
+      family.controls?.write,
+      reason.control("resources.controls.write", "A control that changes the store's records")
+    );
     const served = new Observation("Blob fetches under different grants", true);
     const anonymous = new Observation("Blob fetch with no token", true);
     const projected = new Observation("Blob fetch under a projection without the reference", true);
@@ -186,8 +189,11 @@ const blobReadable = defineCase(
         served.expect(false, "", "The delivered fixture record's blob_ref carried no fetch_url.");
       }
       const blocked: AssertionOutcome = {
-        outcome: "not-verified",
-        missingInput: "A decoded referencing record with a fetch_url, to test the refusals against",
+        outcome: "not-run",
+        reason: reason.fixture(
+          "decoded-referencing-record-fetch-url",
+          "A decoded referencing record with a fetch_url, to test the refusals against"
+        ),
       };
       return {
         byRecord: {
@@ -249,9 +255,7 @@ const blobReadable = defineCase(
     observeHead(headSeen, head, known);
     const unheldUrl = (): string => {
       if (typeof blobId !== "string" || !url.includes(encodeURIComponent(blobId))) {
-        throw new MissingFamilyInput("The blob_id in the fetch_url path, to make an unknown one from", {
-          owner: "target",
-        });
+        throw stop.fixture("blob-id-fetch-url-path", "The blob_id in the fetch_url path, to make an unknown one from");
       }
       const missingBlob = new URL(url);
       missingBlob.pathname = missingBlob.pathname.replace(
@@ -455,15 +459,18 @@ async function ownerExportList(
 const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13", "8.L2030b"], async (family) => {
   const { streams: names } = family.fixture.cast;
   const seen = new Observation("Owner self-export", true);
-  const owner = input(family.ownerToken, "Owner token for the store");
-  input(
+  const owner = needed(family.ownerToken, reason.control("resources.ownerToken", "Owner token for the store"));
+  established(
     family.introspection?.ownerSelfExport !== false || undefined,
-    "An owner self-export surface the deployment supports"
+    reason.fixture("owner-self-export-surface-deployment", "An owner self-export surface the deployment supports")
   );
   const known = family.fixture.ownerExportRecords?.[names.primary];
-  const witnesses = input(
+  const witnesses = needed(
     known?.length ? known : undefined,
-    "Independently arranged records authorized for the tested owner bearer"
+    reason.fixture(
+      "independently-arranged-records-authorized-tested",
+      "Independently arranged records authorized for the tested owner bearer"
+    )
   );
   const path = `/streams/${names.primary}/records`;
   const listed = await ownerExportList(seen, family, path, owner, witnesses);
@@ -499,9 +506,12 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
     ]);
     const { token } = grant;
     const handle = servedHandle(grant, instances.first);
-    const internalId = input(
+    const internalId = needed(
       family.fixture.internalSubjectId || undefined,
-      "The independently configured private subject identifier"
+      reason.fixture(
+        "independently-configured-private-subject-identifier",
+        "The independently configured private subject identifier"
+      )
     );
     const clean = (label: string, response: PdppResponse) => observeSubjectPrivacy(seen, label, response, internalId);
     const streams = await seen.get(family, "/streams", { token });
@@ -521,33 +531,33 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
     });
     clean("not-found error", absent);
     if (streams.status !== 200 || !dataOf(streams).some((row) => row.name === names.primary)) {
-      throw new MissingFamilyInput(
-        `A decoded stream listing that names ${names.primary} (the listing returned ${streams.status})`,
-        { owner: "target" }
+      throw stop.fixture(
+        "decoded-stream-listing-names-listing",
+        `A decoded stream listing that names ${names.primary} (the listing returned ${streams.status})`
       );
     }
     if (list.status !== 200 || !dataOf(list).some((row) => row.id === records.shared)) {
-      throw new MissingFamilyInput(
-        `A successful record list of ${names.primary} that holds ${records.shared} (the list returned ${list.status})`,
-        { owner: "target" }
+      throw stop.fixture(
+        "successful-record-list-holds-list",
+        `A successful record list of ${names.primary} that holds ${records.shared} (the list returned ${list.status})`
       );
     }
     if (metadata.status !== 200 || object(metadata.json).name !== names.primary) {
-      throw new MissingFamilyInput(
-        `A decoded stream metadata envelope for ${names.primary} (it returned ${metadata.status})`,
-        { owner: "target" }
+      throw stop.fixture(
+        "decoded-stream-metadata-envelope-returned",
+        `A decoded stream metadata envelope for ${names.primary} (it returned ${metadata.status})`
       );
     }
     if (detail.status !== 200 || object(object(detail.json).data).id !== records.shared) {
-      throw new MissingFamilyInput(
-        `A decoded record envelope for ${records.shared} (the record detail returned ${detail.status})`,
-        { owner: "target" }
+      throw stop.fixture(
+        "decoded-record-envelope-record-detail",
+        `A decoded record envelope for ${records.shared} (the record detail returned ${detail.status})`
       );
     }
     if (absent.status !== 404 || Object.keys(object(object(absent.json).error)).length === 0) {
-      throw new MissingFamilyInput(
-        `A decoded not-found refusal for ${records.absent} (the read returned ${absent.status})`,
-        { owner: "target" }
+      throw stop.fixture(
+        "decoded-not-found-refusal-read",
+        `A decoded not-found refusal for ${records.absent} (the read returned ${absent.status})`
       );
     }
   });

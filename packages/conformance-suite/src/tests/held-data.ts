@@ -180,10 +180,6 @@ export function heldDataCase(
   };
 }
 
-export function unverified(detail: string): CaseVerdict {
-  return inconclusive(detail);
-}
-
 /** The first restart control the adapter lacks, in the order a restart uses them: interrupt, resume, then the probe. */
 function firstMissingControl(fixture: HeldDataFixture, probe: string): string {
   if (!fixture.interrupt) {

@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomUUID } from "node:crypto";
+import { established, needed } from "../harness/case-stop.ts";
 import type { ResourceIntrospectionFacet } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { ResourceProvenanceProbe } from "../harness/resource-provenance.ts";
+import { reason } from "../report/verdict.ts";
 import {
   decodedRecordReply,
   defineCase,
   grantOf,
-  input,
   instanceQuery,
   matchesResourceError,
   Observation,
@@ -30,9 +31,12 @@ function correlated(facet: ResourceIntrospectionFacet, first: number, reply: Pdp
 
 async function provenancePair(probe: ResourceProvenanceProbe, seen: Observation) {
   const { family, policy } = probe;
-  const enable = input(
+  const enable = needed(
     family.openSeparatedResources,
-    "Authenticated issuer captures and an RS decision trace for the known-provenance policy"
+    reason.control(
+      "resources.openSeparatedResources",
+      "Authenticated issuer captures and an RS decision trace for the known-provenance policy"
+    )
   );
   const facet = await enable();
   const { streams, instances, records } = family.fixture.cast;
@@ -40,12 +44,15 @@ async function provenancePair(probe: ResourceProvenanceProbe, seen: Observation)
     { name: streams.primary, instanceIds: [instances.first], fields: ["id", "title"] },
   ]);
   const known = object(object(issuedGrant).source).kind;
-  input(
+  established(
     typeof known === "string" &&
       policy.knownKinds.includes(known) &&
       policy.unknownKind.trim() &&
       !["connector", "provider_native", ...policy.knownKinds].includes(policy.unknownKind),
-    "A known kind in the independently issued grant and a distinct unrecognized kind"
+    reason.fixture(
+      "known-kind-independently-issued-grant",
+      "A known kind in the independently issued grant and a distinct unrecognized kind"
+    )
   );
   const path = `/streams/${encodeURIComponent(streams.primary)}/records/${encodeURIComponent(records.shared)}`;
   const read = async () => {
@@ -66,8 +73,14 @@ async function rewrite(
   stream: ResourceProvenanceProbe["streams"][number]
 ) {
   const { family } = probe;
-  const owner = input(family.ownerToken, "An owner-bearer control for all semantic streams");
-  const write = input(family.submitRecord, "The producer's ordinary record submission for the semantic controls");
+  const owner = needed(
+    family.ownerToken,
+    reason.control("resources.ownerToken", "An owner-bearer control for all semantic streams")
+  );
+  const write = needed(
+    family.submitRecord,
+    reason.control("resources.submitRecord", "The producer's ordinary record submission for the semantic controls")
+  );
   const instance = family.fixture.cast.instances.first;
   const id = randomUUID();
   const path = `/streams/${encodeURIComponent(stream.name)}/records/${encodeURIComponent(id)}`;
@@ -216,23 +229,29 @@ export const RESOURCE_PROVENANCE_CASE = defineCase(
   "does-not-normalize-unknown-source-kinds-or-stream-semantics",
   ["RS-17"],
   async (target) => {
-    const open = input(
+    const open = needed(
       target.openProvenanceProbe,
-      "An independently configured known-provenance RS decision and both known stream semantics controls"
+      reason.control(
+        "openProvenanceProbe",
+        "An independently configured known-provenance RS decision and both known stream semantics controls"
+      )
     );
     const probe = await open();
     try {
-      const knownAppend = input(
+      const knownAppend = needed(
         probe.streams.find(({ semantics }) => semantics === "append_only"),
-        "A producer stream configured append_only"
+        reason.fixture("producer-stream-configured-append-only", "A producer stream configured append_only")
       );
-      const knownMutable = input(
+      const knownMutable = needed(
         probe.streams.find(({ semantics }) => semantics === "mutable_state"),
-        "A producer stream configured mutable_state"
+        reason.fixture("producer-stream-configured-mutable-state", "A producer stream configured mutable_state")
       );
-      const unknown = input(
+      const unknown = needed(
         probe.streams.find(({ semantics }) => semantics && !["append_only", "mutable_state"].includes(semantics)),
-        "An independently configured unrecognized stream semantic"
+        reason.fixture(
+          "independently-configured-unrecognized-stream-semantic",
+          "An independently configured unrecognized stream semantic"
+        )
       );
       const seen = new Observation("A single changed provenance input and the three producer stream semantics", true);
       const { base, variant, known, id, title } = await provenancePair(probe, seen);

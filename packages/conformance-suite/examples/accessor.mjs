@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { PreconditionFailed } from "../src/harness/adapter.ts";
+import { stop } from "../src/harness/case-stop.ts";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 
 const run = promisify(execFile);
@@ -18,7 +18,7 @@ export default function createTarget(binding = process.env.PDPP_EXAMPLE_BINDING 
   let fixture;
   let directory;
   const unavailable = () => {
-    throw new PreconditionFailed("The example reader has no incremental resume or lifecycle operation.");
+    throw stop.control("client.lifecycle", "The example reader has no incremental resume or lifecycle operation.");
   };
   const invoke = async (action, input) => {
     const { stdout } = await run("python3", [driver, fixture.url, directory, action, JSON.stringify(input)], {

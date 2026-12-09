@@ -3,7 +3,8 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { PreconditionFailed } from "../harness/adapter.ts";
+import type { CaseStop } from "../harness/case-stop.ts";
+import { established, isStop, needed, stop } from "../harness/case-stop.ts";
 import type {
   CapturedIntrospectionEnding,
   CapturedLifecycleDuties,
@@ -17,10 +18,11 @@ import { unavailableMember } from "../harness/family.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { arrange, isUndecided, MissingFamilyInput } from "../harness/runner.ts";
+import { arrange } from "../harness/runner.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
 import type { TestedExample } from "../report/tested-example.ts";
 import { SAMPLED_PASS_NOTE } from "../report/tested-example.ts";
+import { isUndecidedOutcome, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
 
@@ -36,13 +38,6 @@ const rows = (value: unknown): readonly unknown[] => (Array.isArray(value) ? val
 const text = (value: unknown) => (typeof value === "string" && value.length ? value : undefined);
 const epoch = (value: unknown) => Date.parse(text(value) ?? "");
 const finitePositive = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0;
-
-function input<T>(value: T | undefined | null | false, name: string): T {
-  if (value === undefined || value === null || value === false) {
-    throw new MissingFamilyInput(name, { owner: "target" });
-  }
-  return value;
-}
 
 function observed(source: string, matches: boolean, success: string, failure: string): AssertionOutcome {
   return matches
@@ -62,7 +57,7 @@ function tokenObservation(value: unknown) {
   };
 }
 
-type Decision = "pass" | "fail" | "not-verified";
+type Decision = "pass" | "fail" | "undecided";
 function lifecycleFieldOutcome(
   observation: ReturnType<typeof lifecycleObservation>,
   field: "held_data" | "read_state",
@@ -76,7 +71,7 @@ function lifecycleFieldOutcome(
   contradictory: string
 ): Decision {
   if (!observation.decoded) {
-    return observation.decodedRefusal ? "fail" : "not-verified";
+    return observation.decodedRefusal ? "fail" : "undecided";
   }
   if (!observation.bound) {
     return "fail";
@@ -88,12 +83,12 @@ function lifecycleFieldOutcome(
   if (value === contradictory) {
     return "fail";
   }
-  return "not-verified";
+  return "undecided";
 }
 
 function lifecycleWriteOutcome(observation: ReturnType<typeof lifecycleObservation>): Decision {
   if (observation.status === 429 || observation.status >= 500 || !observation.decoded) {
-    return "not-verified";
+    return "undecided";
   }
   return observation.bound && observation.answer?.error === "current_authentication_required" ? "pass" : "fail";
 }
@@ -105,11 +100,15 @@ function issuedCredentialOutcome(body: Readonly<Record<string, unknown>>, status
   if (status === 400 && body.error === "invalid_grant") {
     return "pass";
   }
-  return "not-verified";
+  return "undecided";
 }
 
-function unresolved(source: string, missingInput: string): AssertionOutcome {
-  return { outcome: "not-verified", missingInput: `${source}: ${missingInput}` };
+/** A stop built in place, as the outcome a helper returns. */
+const stoppedOutcome = (stopped: CaseStop): AssertionOutcome => stopped.outcome;
+
+/** The answer decided nothing about `source`: it lacked `absent`, so the case runs again once the server supplies it. */
+function unresolved(source: string, absent: string): AssertionOutcome {
+  return { outcome: "inconclusive", reason: reason.rerun(`${source}: ${absent}`) };
 }
 
 function bearerInvalidToken(challenge: string): boolean {
@@ -256,10 +255,11 @@ async function oauth(family: CapturingTokenFamily) {
     "GET AS metadata",
     await request(family.metadataUrl, family.metadataUrl, { redirect: "manual" })
   );
-  input(metadata.status === 200, "RFC 8414 metadata");
+  established(metadata.status === 200, reason.fixture("rfc-8414-metadata", "RFC 8414 metadata"));
   const document = object(metadata.json);
   const { client } = family;
-  const endpoint = (name: string) => input(text(document[name]), `RFC 8414 ${name}`);
+  const endpoint = (name: string) =>
+    needed(text(document[name]), reason.fixture(`rfc-8414-${name}`, `RFC 8414 ${name}`));
   const post = async (
     name: keyof typeof routes,
     fields: FormFields,
@@ -295,8 +295,11 @@ async function oauth(family: CapturingTokenFamily) {
     let query: Record<string, string> = parameters;
     if (family.authorizationEntry !== "direct" && text(document.pushed_authorization_request_endpoint)) {
       const pushed = await post("pushed_authorization_request_endpoint", parameters);
-      input(pushed.status === 201, "Accepted pushed authorization request");
-      const uri = input(text(object(pushed.json).request_uri), "PAR request URI");
+      established(
+        pushed.status === 201,
+        reason.fixture("accepted-pushed-authorization-request", "Accepted pushed authorization request")
+      );
+      const uri = needed(text(object(pushed.json).request_uri), reason.fixture("par-request-uri", "PAR request URI"));
       query = { client_id: client.id, request_uri: uri };
     }
     let location: string | null | undefined;
@@ -307,22 +310,37 @@ async function oauth(family: CapturingTokenFamily) {
       }
       location = await family.approve(owner.href, choice);
     } else {
-      input(!choice, "Owner approval control for an owner-chosen grant");
+      established(
+        !choice,
+        reason.fixture("owner-approval-control-owner-chosen", "Owner approval control for an owner-chosen grant")
+      );
       const approval = capture.response(
         "GET authorization endpoint",
         await request(family.metadataUrl, endpoint("authorization_endpoint"), { query, redirect: "manual" })
       );
-      input(approval.status === 302, "Approved synthetic authorization");
+      established(
+        approval.status === 302,
+        reason.fixture("approved-synthetic-authorization", "Approved synthetic authorization")
+      );
       location = approval.headers.get("location");
     }
-    input(location, "Authorization callback");
-    const callback = input(URL.parse(location as string, client.redirectUri), "Decoded authorization callback URL");
+    needed(location, reason.fixture("authorization-callback", "Authorization callback"));
+    const callback = needed(
+      URL.parse(location as string, client.redirectUri),
+      reason.fixture("decoded-authorization-callback-url", "Decoded authorization callback URL")
+    );
     const redirect = new URL(client.redirectUri);
     const matchesRedirect = callback.origin === redirect.origin && callback.pathname === redirect.pathname;
     const hasExpectedState = callback.searchParams.get("state") === state;
     capture.approval(callback.searchParams.has("code"), matchesRedirect, hasExpectedState);
-    input(matchesRedirect && hasExpectedState, "Authorization response bound to this transaction");
-    const code = input(callback.searchParams.get("code"), "Approved authorization code");
+    established(
+      matchesRedirect && hasExpectedState,
+      reason.fixture("authorization-response-bound-transaction", "Authorization response bound to this transaction")
+    );
+    const code = needed(
+      callback.searchParams.get("code"),
+      reason.fixture("approved-authorization-code", "Approved authorization code")
+    );
     lastRedemption = {
       grant_type: "authorization_code",
       client_id: client.id,
@@ -334,7 +352,15 @@ async function oauth(family: CapturingTokenFamily) {
   }
   return {
     /** Redeem the last authorization code again: a second issuance attempt against the same grant. */
-    redeemAgain: () => post("token_endpoint", input(lastRedemption, "A previous authorization code redemption"), true),
+    redeemAgain: () =>
+      post(
+        "token_endpoint",
+        needed(
+          lastRedemption,
+          reason.fixture("previous-authorization-code-redemption", "A previous authorization code redemption")
+        ),
+        true
+      ),
     authorize,
     async exchange(details: readonly unknown[], choice?: TokenOwnerChoice) {
       return post("token_endpoint", await authorize(details, choice));
@@ -363,15 +389,24 @@ async function issue(family: TokenLifecycleFamily, as: OAuth, singleUse = false,
     [singleUse ? { ...family.ordinaryDetail, access_mode: "single_use" } : family.ordinaryDetail],
     choice
   );
-  input(response.status === 200, singleUse ? "Single-use token exchange" : "Continuous token exchange");
+  established(
+    response.status === 200,
+    reason.fixture(
+      singleUse ? "single-use-token-exchange" : "continuous-token-exchange",
+      singleUse ? "Single-use token exchange" : "Continuous token exchange"
+    )
+  );
   const body = object(response.json);
   const details = rows(body.authorization_details);
   const grant = object(object(details[0]).grant);
   return {
-    token: input(text(body.access_token), "First access token"),
+    token: needed(text(body.access_token), reason.fixture("first-access-token", "First access token")),
     refresh: text(body.refresh_token),
     grant,
-    id: input(text(grant.grant_id) ?? family.legacyGrantIdForSetup?.(body), "Grant ID issued with the access token"),
+    id: needed(
+      text(grant.grant_id) ?? family.legacyGrantIdForSetup?.(body),
+      reason.fixture("grant-id-issued-access-token", "Grant ID issued with the access token")
+    ),
     details,
     body,
     headers: response.headers,
@@ -405,12 +440,12 @@ function lifecycleObservation(response: Awaited<ReturnType<OAuth["lifecycle"]>>,
   };
 }
 
-function combines(decisions: readonly ("pass" | "fail" | "not-verified")[]): AssertionOutcome["outcome"] {
+function combines(decisions: readonly Decision[]): Decision {
   if (decisions.includes("fail")) {
     return "fail";
   }
-  if (decisions.includes("not-verified")) {
-    return "not-verified";
+  if (decisions.includes("undecided")) {
+    return "undecided";
   }
   return "pass";
 }
@@ -518,14 +553,18 @@ function lifecycleArms(outcomes: readonly AssertionOutcome[]): AssertionOutcome 
   if (failed) {
     return failed;
   }
-  // A typed stop decides nothing and must not be passed over for the evidence of the other arms.
-  const stopped = outcomes.find((outcome) => "reason" in outcome);
-  if (stopped) {
-    return stopped;
-  }
-  const gaps = outcomes.flatMap((outcome) => (outcome.outcome === "not-verified" ? [outcome.missingInput] : []));
-  if (gaps.length > 0) {
-    return { outcome: "not-verified", cause: "target", missingInput: gaps.join("; ") };
+  // A stop decides nothing and must not be passed over for the evidence of the other arms. The worst stop leads, and
+  // every arm stopped the same way says what it lacked, so the reader sees each gap and not only the first.
+  const stops = outcomes.filter(isUndecidedOutcome);
+  const [worstStop] = [...stops].sort((a, b) => VERDICT_SEVERITY[b.outcome] - VERDICT_SEVERITY[a.outcome]);
+  if (worstStop) {
+    const alike = stops.filter(({ outcome }) => outcome === worstStop.outcome);
+    return alike.length > 1
+      ? ({
+          ...worstStop,
+          reason: { ...worstStop.reason, text: alike.map((part) => part.reason.text).join("; ") },
+        } as typeof worstStop)
+      : worstStop;
   }
   const evidence = outcomes.flatMap((outcome) => (outcome.outcome === "pass" ? outcome.evidence : []));
   const [first, ...rest] = evidence;
@@ -535,10 +574,16 @@ function lifecycleArms(outcomes: readonly AssertionOutcome[]): AssertionOutcome 
 }
 
 async function observeLiveRevocation(family: CapturingTokenFamily): Promise<AssertionOutcome> {
-  const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
+  const end = needed(
+    family.controls?.endGrant,
+    reason.control("tokens.controls.endGrant", "Synthetic owner revocation control")
+  );
   const as = await oauth(family);
   const granted = await issue(family, as);
-  input(tokenObservation(await family.introspect(granted.token)).active === true, "Initially active token status");
+  established(
+    tokenObservation(await family.introspect(granted.token)).active === true,
+    reason.fixture("initially-active-token-status", "Initially active token status")
+  );
   await end(granted.id, "keep");
   const after = tokenObservation(await family.introspect(granted.token));
   if (after.active === undefined) {
@@ -686,8 +731,11 @@ async function singleUseWindowDecision(
   family: CapturingTokenFamily,
   expiry: { exp?: AssertionOutcome }
 ): Promise<AssertionOutcome> {
-  const advance = input(family.controls?.advanceTo, "Controlled clock for the single-use read window");
-  input(family.approve, "Owner approval control that sets a grant expiry");
+  const advance = needed(
+    family.controls?.advanceTo,
+    reason.control("tokens.controls.advanceTo", "Controlled clock for the single-use read window")
+  );
+  needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
   const expiresAt = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
   const as = await oauth(family);
   const granted = await issue(family, as, true, {
@@ -705,7 +753,10 @@ async function singleUseWindowDecision(
   );
   const opened = epoch(granted.grant.issued_at);
   const grantExpiry = epoch(granted.grant.expires_at);
-  input(Number.isFinite(grantExpiry), "Issued single-use grant expiry");
+  established(
+    Number.isFinite(grantExpiry),
+    reason.fixture("issued-single-use-grant-expiry", "Issued single-use grant expiry")
+  );
   let deadline = Number.NaN;
   if (typeof status.body.exp === "number" && Number.isSafeInteger(status.body.exp)) {
     deadline = status.body.exp * 1000;
@@ -846,9 +897,9 @@ function decided(
   decision: boolean | undefined,
   success: string,
   failure: string,
-  missingInput: string
+  lacks: string
 ): AssertionOutcome {
-  return decision === undefined ? unresolved(source, missingInput) : observed(source, decision, success, failure);
+  return decision === undefined ? unresolved(source, lacks) : observed(source, decision, success, failure);
 }
 
 /** After a superseded token's replay: is the successor refresh token refused, and are the family's access tokens inactive? */
@@ -1208,7 +1259,10 @@ const refreshEligibility = defineCase(
         )
       );
     }
-    const originalRefresh = input(continuous.refresh, "Continuous grant refresh token");
+    const originalRefresh = needed(
+      continuous.refresh,
+      reason.fixture("continuous-grant-refresh-token", "Continuous grant refresh token")
+    );
     const rotated = await as.refresh(originalRefresh).catch(() => undefined);
     if (rotated?.status !== 200 || !text(object(rotated.json).access_token)) {
       return finish(
@@ -1363,11 +1417,16 @@ function lifecycleCheck(
     }
     return blockedBy === undefined
       ? observed(source, false, "", failure)
-      : {
-          outcome: "not-verified",
-          missingInput: `${source}: the AS refused the query with HTTP ${observation.status}, a failure ${blockedBy} decides`,
-          blockedBy,
-        };
+      : stoppedOutcome(
+          stop.blockedBy(
+            {
+              recordId: blockedBy,
+              detail: `The AS refused the query with HTTP ${observation.status}.`,
+              evidence: [{ source, observation: `The AS refused the query with HTTP ${observation.status}.` }],
+            },
+            `${source}: the AS refused the query with HTTP ${observation.status}, a failure ${blockedBy} decides`
+          )
+        );
   }
   return observed(source, observation.bound && holds(observation.answer ?? {}), success, failure);
 }
@@ -1394,43 +1453,67 @@ const hasInstruction = (answer: Readonly<Record<string, unknown>>) =>
   text(object(answer.erasure).instruction_id) !== undefined;
 
 /** Stops the case at a duty only the named input can show; the run reads Not verified with that input. */
-function needsInput(missingInput: string): never {
-  throw new MissingFamilyInput(missingInput, { owner: "suite" });
+function needsInput(lacks: string): never {
+  throw stop.suiteError(lacks);
 }
 
 const confidentialDisposition = defineCase(
   "AS-25",
   "token-family-retired-refresh-disposition-after-interruption",
   async (family) => {
-    input(
+    established(
       family.client.authentication === "confidential",
-      unavailableMember(
-        family,
-        "confidentialClient",
-        "Registered confidential client with token-endpoint authentication"
+      reason.fixture(
+        "confidential-client",
+        unavailableMember(
+          family,
+          "confidentialClient",
+          "Registered confidential client with token-endpoint authentication"
+        )
       )
     );
-    const crash = input(family.controls?.crashAfterNextRevocation, "Revocation interruption before response");
-    const restart = input(family.controls?.restart, "Restart in the fixture's declared failure domain");
-    const advance = input(family.controls?.advanceTo, "Controlled clock for revocation and retry");
+    const crash = needed(
+      family.controls?.crashAfterNextRevocation,
+      reason.control("tokens.controls.crashAfterNextRevocation", "Revocation interruption before response")
+    );
+    const restart = needed(
+      family.controls?.restart,
+      reason.control("tokens.controls.restart", "Restart in the fixture's declared failure domain")
+    );
+    const advance = needed(
+      family.controls?.advanceTo,
+      reason.control("tokens.controls.advanceTo", "Controlled clock for revocation and retry")
+    );
     const as = await oauth(family);
     const first = await issue(family, as);
-    const refresh = input(first.refresh, "First refresh credential");
+    const refresh = needed(first.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
     const rotated = await as.refresh(refresh);
-    input(rotated.status === 200, "Successful refresh rotation");
-    const successor = input(text(object(rotated.json).refresh_token), "Replacement refresh credential");
-    input((await as.revoke(successor)).status === 200, "Acknowledged family ending");
+    established(rotated.status === 200, reason.fixture("successful-refresh-rotation", "Successful refresh rotation"));
+    const successor = needed(
+      text(object(rotated.json).refresh_token),
+      reason.fixture("replacement-refresh-credential", "Replacement refresh credential")
+    );
+    established(
+      (await as.revoke(successor)).status === 200,
+      reason.fixture("acknowledged-family-ending", "Acknowledged family ending")
+    );
     const before = assessment(await as.lifecycle(first.id), first.id);
     const endedAt = epoch(before.ended_at);
-    input(
+    established(
       before.read_state === "revoked" && before.held_data === "permitted" && Number.isFinite(endedAt),
-      "Ended grant with no recorded disposition"
+      reason.fixture("ended-grant-no-recorded-disposition", "Ended grant with no recorded disposition")
     );
 
     await advance(endedAt + 60_000);
     await crash();
     const interruption = await as.revoke(refresh, { pdpp_disposition: "delete" }).catch(() => undefined);
-    input(interruption === undefined, "Interrupted revocation exchange without an acknowledgement");
+    established(
+      interruption === undefined,
+      reason.fixture(
+        "interrupted-revocation-exchange-without-acknowledgement",
+        "Interrupted revocation exchange without an acknowledgement"
+      )
+    );
     family.capture.unacknowledgedRevocation();
     await restart();
     const after = lifecycleObservation(await as.lifecycle(first.id), first.id);
@@ -1507,9 +1590,14 @@ const confidentialDisposition = defineCase(
 const refreshResult = defineCase("AS-32", "token-family-refresh-returns-frozen-grant", async (family) => {
   const as = await oauth(family);
   const first = await issue(family, as);
-  const next = await as.refresh(input(first.refresh, "Current refresh credential"));
+  const next = await as.refresh(
+    needed(first.refresh, reason.fixture("current-refresh-credential", "Current refresh credential"))
+  );
   const body = object(next.json);
-  input(next.status === 200 && text(body.access_token) !== undefined, "Observed refresh access token issuance");
+  established(
+    next.status === 200 && text(body.access_token) !== undefined,
+    reason.fixture("observed-refresh-access-token-issuance", "Observed refresh access token issuance")
+  );
   const introspection = tokenObservation(await family.introspect(text(body.access_token) as string));
   if (
     (introspection.status !== undefined && introspection.status !== 200) ||
@@ -1748,7 +1836,7 @@ function combinedStatedLifetime(first: AssertionOutcome, successor: AssertionOut
   if (first.outcome === "fail") {
     return first;
   }
-  if (successor && (successor.outcome === "fail" || isUndecided(successor))) {
+  if (successor && (successor.outcome === "fail" || isUndecidedOutcome(successor))) {
     return successor;
   }
   if (first.outcome === "pass" && successor?.outcome === "pass") {
@@ -1970,7 +2058,7 @@ function capturedHistoricalDecision(
   affirmative: string,
   contradiction: string
 ): AssertionOutcome {
-  return decision === "not-verified"
+  return decision === "undecided"
     ? unresolved(source, "Decoded grant-bound reply for this observation")
     : capture.attach(observed(source, decision === "pass", affirmative, contradiction), "late-lifecycle");
 }
@@ -1979,17 +2067,22 @@ const historicalQuery = defineCase(
   "AS-39",
   "token-family-retired-public-query-only",
   async (family) => {
-    input(family.client.authentication === "public", "Public client for historical lifecycle query");
-    const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
+    established(
+      family.client.authentication === "public",
+      reason.fixture("public-client-historical-lifecycle-query", "Public client for historical lifecycle query")
+    );
+    const end = needed(
+      family.controls?.endGrant,
+      reason.control("tokens.controls.endGrant", "Synthetic owner revocation control")
+    );
     const as = await oauth(family);
     const first = await issue(family, as);
     await end(first.id, "keep");
     const queryResponse = await as.lifecycle(first.id, first.token).catch(() => undefined);
     const query = queryResponse ? lifecycleObservation(queryResponse, first.id) : undefined;
-    const state =
-      query?.status === 200 ? lifecycleFieldOutcome(query, "read_state", "revoked", "active") : "not-verified";
+    const state = query?.status === 200 ? lifecycleFieldOutcome(query, "read_state", "revoked", "active") : "undecided";
     const acceptedQuery = query?.bound && query.status === 200 && query.answer?.read_state === "active";
-    let acceptance: Decision = "not-verified";
+    let acceptance: Decision = "undecided";
     // Core 1713: a decoded refusal of a retired token the client was issued for this grant breaks the duty to accept it.
     if (
       query?.decodedRefusal ||
@@ -2017,13 +2110,13 @@ const historicalQuery = defineCase(
       .lifecycle(first.id, first.token, { pdpp_disposition: "delete" })
       .catch(() => undefined);
     const write = writeResponse ? lifecycleObservation(writeResponse, first.id) : undefined;
-    const writeDecision = write ? lifecycleWriteOutcome(write) : "not-verified";
+    const writeDecision = write ? lifecycleWriteOutcome(write) : "undecided";
     const acceptedWrite =
       write?.status === 200 &&
       write.bound &&
       write.answer?.error === undefined &&
       (write.answer?.held_data === "erase" || write.answer?.held_data === "permitted");
-    const nonAcceptance: Decision = writeDecision === "pass" ? "pass" : "not-verified";
+    const nonAcceptance: Decision = writeDecision === "pass" ? "pass" : "undecided";
     const writeRecord = capturedHistoricalDecision(
       family.capture,
       acceptedWrite ? "fail" : nonAcceptance,
@@ -2040,13 +2133,14 @@ const historicalQuery = defineCase(
       );
     }
     const heldResponse = await as
-      .lifecycle(first.id, input(first.refresh, "Current refresh credential"))
+      .lifecycle(
+        first.id,
+        needed(first.refresh, reason.fixture("current-refresh-credential", "Current refresh credential"))
+      )
       .catch(() => undefined);
     const held = heldResponse ? lifecycleObservation(heldResponse, first.id) : undefined;
     const heldState =
-      held?.status === 200 && held.bound
-        ? lifecycleFieldOutcome(held, "held_data", "permitted", "erase")
-        : "not-verified";
+      held?.status === 200 && held.bound ? lifecycleFieldOutcome(held, "held_data", "permitted", "erase") : "undecided";
     const heldRecord = capturedHistoricalDecision(
       family.capture,
       heldState,
@@ -2065,17 +2159,20 @@ const orderedAssessment = defineCase(
   "AS-40",
   "token-family-acknowledged-erasure-blocks-positive-assessment",
   async (family) => {
-    input(family.client.authentication === "public", "Public client for a refresh-authenticated query");
+    established(
+      family.client.authentication === "public",
+      reason.fixture("public-client-refresh-authenticated-query", "Public client for a refresh-authenticated query")
+    );
     const as = await oauth(family);
     const first = await issue(family, as);
-    const refresh = input(first.refresh, "Current refresh credential");
-    input(
+    const refresh = needed(first.refresh, reason.fixture("current-refresh-credential", "Current refresh credential"));
+    established(
       assessment(await as.lifecycle(first.id, refresh), first.id).held_data === "permitted",
-      "Initial positive assessment"
+      reason.fixture("initial-positive-assessment", "Initial positive assessment")
     );
-    input(
+    established(
       (await as.revoke(refresh, { pdpp_disposition: "delete" })).status === 200,
-      "Acknowledged erasure via revocation"
+      reason.fixture("acknowledged-erasure-via-revocation", "Acknowledged erasure via revocation")
     );
     const after = lifecycleObservation(await as.lifecycle(first.id, refresh), first.id);
     if (!after.decoded) {
@@ -2132,7 +2229,10 @@ const orderedAssessment = defineCase(
 );
 
 const recovery = defineCase("AS-47", "token-family-recovery-is-lifecycle-only", async (family) => {
-  const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
+  const end = needed(
+    family.controls?.endGrant,
+    reason.control("tokens.controls.endGrant", "Synthetic owner revocation control")
+  );
   const as = await oauth(family);
   const grant = await issue(family, as);
   await end(grant.id, "keep");
@@ -2165,16 +2265,16 @@ const recovery = defineCase("AS-47", "token-family-recovery-is-lifecycle-only", 
       "The RS disclosed records on the lifecycle-only recovery token."
     );
   }
-  const assessmentOutcome = state ? lifecycleFieldOutcome(state, "read_state", "revoked", "active") : "not-verified";
+  const assessmentOutcome = state ? lifecycleFieldOutcome(state, "read_state", "revoked", "active") : "undecided";
   const introspection = tokenObservation(status);
-  let introspectionOutcome: Decision = "not-verified";
+  let introspectionOutcome: Decision = "undecided";
   if (introspection.active === false) {
     introspectionOutcome = "pass";
   }
   if (introspection.active === true) {
     introspectionOutcome = "fail";
   }
-  let readOutcome: Decision = "not-verified";
+  let readOutcome: Decision = "undecided";
   if (read?.status === 200 && Array.isArray(object(readBody).data) && (object(readBody).data as unknown[]).length > 0) {
     readOutcome = "fail";
   } else if (
@@ -2194,7 +2294,7 @@ const recovery = defineCase("AS-47", "token-family-recovery-is-lifecycle-only", 
     exchangeOutcome = "pass";
   }
   const outcome = combines([assessmentOutcome, introspectionOutcome, readOutcome, exchangeOutcome]);
-  if (outcome === "not-verified") {
+  if (outcome === "undecided") {
     return unresolved(
       "Recovery exchange, lifecycle query, introspection and ordinary read",
       "Decoded lifecycle-only exchange, inactive-token decision and RS refusal"
@@ -2209,11 +2309,23 @@ const recovery = defineCase("AS-47", "token-family-recovery-is-lifecycle-only", 
 });
 
 const ownerErasureDisclaimer = defineCase("7.18-29", "token-family-owner-erasure-confirmation", async (family) => {
-  const observe = input(family.observeOwnerErasureConfirmation, "Owner-facing erasure confirmation capture");
-  const end = input(family.controls?.endGrant, "Synthetic owner erasure control");
+  const observe = needed(
+    family.observeOwnerErasureConfirmation,
+    reason.control("tokens.observeOwnerErasureConfirmation", "Owner-facing erasure confirmation capture")
+  );
+  const end = needed(
+    family.controls?.endGrant,
+    reason.control("tokens.controls.endGrant", "Synthetic owner erasure control")
+  );
   const granted = await issue(family, await oauth(family));
   await end(granted.id, "delete");
-  const confirmation = input(await observe(granted.id), "Displayed confirmation for the synthetic owner delete");
+  const confirmation = needed(
+    await observe(granted.id),
+    reason.fixture(
+      "displayed-confirmation-synthetic-owner-delete",
+      "Displayed confirmation for the synthetic owner delete"
+    )
+  );
   family.capture.ownerErasureConfirmation(confirmation);
   return observed(
     "Owner erasure confirmation",
@@ -2224,20 +2336,26 @@ const ownerErasureDisclaimer = defineCase("7.18-29", "token-family-owner-erasure
 });
 
 const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-token", async (family) => {
-  const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
+  const end = needed(
+    family.controls?.endGrant,
+    reason.control("tokens.controls.endGrant", "Synthetic owner revocation control")
+  );
   const as = await oauth(family);
   const granted = await issue(family, as);
-  const refresh = input(granted.refresh, "Refresh credential of a continuous grant");
+  const refresh = needed(
+    granted.refresh,
+    reason.fixture("refresh-credential-continuous-grant", "Refresh credential of a continuous grant")
+  );
   await end(granted.id, "keep");
   const refreshed = await as.refresh(refresh).catch(() => undefined);
   const lifecycleResponse = await as.lifecycle(granted.id, refresh).catch(() => undefined);
   const lifecycle = lifecycleResponse ? lifecycleObservation(lifecycleResponse, granted.id) : undefined;
-  const refreshOutcome = refreshed ? issuedCredentialOutcome(object(refreshed.json), refreshed.status) : "not-verified";
+  const refreshOutcome = refreshed ? issuedCredentialOutcome(object(refreshed.json), refreshed.status) : "undecided";
   const lifecycleOutcome = lifecycle
     ? lifecycleFieldOutcome(lifecycle, "read_state", "revoked", "active")
-    : "not-verified";
+    : "undecided";
   const outcome = combines([refreshOutcome, lifecycleOutcome]);
-  if (outcome === "not-verified") {
+  if (outcome === "undecided") {
     return unresolved(
       "Refresh exchange and lifecycle assessment after the owner ended the grant",
       `A credential-free invalid_grant refusal and decoded ended-grant lifecycle answer; refresh returned HTTP ${refreshed?.status ?? "no response"}.`
@@ -2252,31 +2370,40 @@ const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-t
 });
 
 const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token", async (family) => {
-  const advance = input(family.controls?.advanceTo, "Controlled clock for the grant expiry");
-  input(family.approve, "Owner approval control that sets a grant expiry");
+  const advance = needed(
+    family.controls?.advanceTo,
+    reason.control("tokens.controls.advanceTo", "Controlled clock for the grant expiry")
+  );
+  needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
   const expiresAt = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
   const as = await oauth(family);
   const granted = await issue(family, as, false, { expiresAt: expiresAt.toISOString().replace(FRACTION, "Z") });
-  const refresh = input(granted.refresh, "Refresh credential of a continuous grant");
-  input(tokenObservation(await family.introspect(granted.token)).active === true, "Initially active token status");
+  const refresh = needed(
+    granted.refresh,
+    reason.fixture("refresh-credential-continuous-grant", "Refresh credential of a continuous grant")
+  );
+  established(
+    tokenObservation(await family.introspect(granted.token)).active === true,
+    reason.fixture("initially-active-token-status", "Initially active token status")
+  );
   await advance(expiresAt.getTime() + 1000);
   const token = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
   const refreshed = await as.refresh(refresh).catch(() => undefined);
   const lifecycleResponse = await as.lifecycle(granted.id, refresh).catch(() => undefined);
   const lifecycle = lifecycleResponse ? lifecycleObservation(lifecycleResponse, granted.id) : undefined;
-  let tokenOutcome: Decision = "not-verified";
+  let tokenOutcome: Decision = "undecided";
   if (token.active === true) {
     tokenOutcome = "fail";
   }
   if (token.active === false) {
     tokenOutcome = "pass";
   }
-  const refreshOutcome = refreshed ? issuedCredentialOutcome(object(refreshed.json), refreshed.status) : "not-verified";
+  const refreshOutcome = refreshed ? issuedCredentialOutcome(object(refreshed.json), refreshed.status) : "undecided";
   const lifecycleOutcome = lifecycle
     ? lifecycleFieldOutcome(lifecycle, "read_state", "expired", "active")
-    : "not-verified";
+    : "undecided";
   const outcome = combines([tokenOutcome, refreshOutcome, lifecycleOutcome]);
-  if (outcome === "not-verified") {
+  if (outcome === "undecided") {
     return unresolved(
       "Introspection, refresh exchange and lifecycle assessment after the grant's expiry",
       `Decoded inactive, invalid_grant and expired lifecycle decisions; refresh returned HTTP ${refreshed?.status ?? "no response"}.`
@@ -2294,17 +2421,29 @@ const bindingsKept = defineCase(
   "AS-44i",
   "token-family-ended-grant-bindings-kept-while-erasure-is-owed",
   async (family) => {
-    input(family.client.authentication === "confidential", "Registered confidential client for a tokenless query");
-    const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
-    const advance = input(family.controls?.advanceTo, "Controlled clock for a long interval");
+    established(
+      family.client.authentication === "confidential",
+      reason.fixture(
+        "registered-confidential-client-tokenless-query",
+        "Registered confidential client for a tokenless query"
+      )
+    );
+    const end = needed(
+      family.controls?.endGrant,
+      reason.control("tokens.controls.endGrant", "Synthetic owner revocation control")
+    );
+    const advance = needed(
+      family.controls?.advanceTo,
+      reason.control("tokens.controls.advanceTo", "Controlled clock for a long interval")
+    );
     const as = await oauth(family);
     const granted = await issue(family, as);
     await end(granted.id, "delete");
     const before = assessment(await as.lifecycle(granted.id), granted.id);
     const endedAt = epoch(before.ended_at);
-    input(
+    established(
       before.read_state === "revoked" && text(object(before.erasure).instruction_id) !== undefined,
-      "An ended grant with a recorded erasure instruction"
+      reason.fixture("ended-grant-recorded-erasure-instruction", "An ended grant with a recorded erasure instruction")
     );
     await advance(endedAt + 400 * DAY);
     const after = lifecycleObservation(await as.lifecycle(granted.id), granted.id);
@@ -2441,13 +2580,13 @@ function decide(...parts: readonly Decision[]): Decision {
   if (parts.includes("fail")) {
     return "fail";
   }
-  return parts.includes("not-verified") ? "not-verified" : "pass";
+  return parts.includes("undecided") ? "undecided" : "pass";
 }
 
 /** A reply the target could not answer is not verified; otherwise the held condition decides pass or fail. */
 function replyDecision(reply: { readonly status: number }, holds: boolean): Decision {
   if (reply.status >= 500 || reply.status === 429) {
-    return "not-verified";
+    return "undecided";
   }
   return holds ? "pass" : "fail";
 }
@@ -2457,7 +2596,7 @@ const NO_STORE = /\bno-store\b/iu;
 /** An introspection that reports the token inactive passes; an undecoded answer is not verified. */
 function activeDecision(active: boolean | undefined): Decision {
   if (active === undefined) {
-    return "not-verified";
+    return "undecided";
   }
   return active ? "fail" : "pass";
 }
@@ -2473,7 +2612,7 @@ function recoveryReadDecision(read: Response, readBody: unknown): Decision {
     BEARER_CHALLENGE.test(challenge) &&
     bearerInvalidToken(challenge) &&
     object(object(readBody).error).code === "authentication_error";
-  return refused ? "pass" : "not-verified";
+  return refused ? "pass" : "undecided";
 }
 
 /** Judges one decoded lifecycle answer for the requested grant; a refusal or a contrary answer fails. */
@@ -2482,7 +2621,7 @@ function answerDecision(
   holds: (answer: Readonly<Record<string, unknown>>) => boolean
 ): Decision {
   if (!observation.decoded) {
-    return observation.decodedRefusal ? "fail" : "not-verified";
+    return observation.decodedRefusal ? "fail" : "undecided";
   }
   if (!observation.bound) {
     return "fail";
@@ -2496,11 +2635,9 @@ function judgement(
   decision: Decision,
   success: string,
   failure: string,
-  missingInput: string
+  lacks: string
 ): AssertionOutcome {
-  return decision === "not-verified"
-    ? unresolved(source, missingInput)
-    : observed(source, decision === "pass", success, failure);
+  return decision === "undecided" ? unresolved(source, lacks) : observed(source, decision === "pass", success, failure);
 }
 
 const instructionIdOf = (observation: ReturnType<typeof lifecycleObservation>) =>
@@ -2520,7 +2657,13 @@ const endedTokenCannotWrite = defineCase(
     // Core Section 7 (Authentication, Writes): a confidential client's write is authenticated by its client credentials,
     // so a server that accepts a write sent with an ended token has not let the token authenticate it. Only a public
     // client's write is authenticated by its token.
-    input(family.client.authentication === "public", "Registered public client whose token authenticates a write");
+    established(
+      family.client.authentication === "public",
+      reason.fixture(
+        "registered-public-client-whose-token",
+        "Registered public client whose token authenticates a write"
+      )
+    );
     const as = await oauth(family);
     const granted = await issue(family, as);
     const { capture } = family;
@@ -2533,11 +2676,17 @@ const endedTokenCannotWrite = defineCase(
       instructionIdOf(written) === undefined
         ? lifecycleObservation(await as.lifecycle(granted.id, granted.token), granted.id)
         : written;
-    const instructionId = input(
+    const instructionId = needed(
       instructionIdOf(current),
-      "Erasure instruction from a disposition write with a current token"
+      reason.fixture(
+        "erasure-instruction-disposition-write-current",
+        "Erasure instruction from a disposition write with a current token"
+      )
     );
-    const acceptedAt = input(text(object(current.answer?.erasure).accepted_at), "Erasure acceptance time");
+    const acceptedAt = needed(
+      text(object(current.answer?.erasure).accepted_at),
+      reason.fixture("erasure-acceptance-time", "Erasure acceptance time")
+    );
     const write = lifecycleObservation(
       await as.lifecycle(granted.id, granted.token, { pdpp_disposition: "delete" }),
       granted.id
@@ -2603,11 +2752,17 @@ const currentWriteAuthentication = defineCase(
     const source = "Lifecycle disposition write with and without current client authentication";
     const isPublic = family.client.authentication === "public";
     if (isPublic) {
-      const end = input(family.controls?.endGrant, "Owner ending control for the public client token");
+      const end = needed(
+        family.controls?.endGrant,
+        reason.control("tokens.controls.endGrant", "Owner ending control for the public client token")
+      );
       await end(target.id, "keep");
     }
     const queryCredential = isPublic
-      ? input(target.refresh, "Token with query authority for the ended grant")
+      ? needed(
+          target.refresh,
+          reason.fixture("query-authority-token", "Token with query authority for the ended grant")
+        )
       : undefined;
     const before = lifecycleObservation(await as.lifecycle(target.id, queryCredential), target.id);
     if (
@@ -2681,8 +2836,17 @@ const requestErrors = defineCase(
   "7-1739-0",
   "token-family-request-level-error-responses",
   async (family) => {
-    input(family.client.authentication === "confidential", "Registered confidential client for a wrong-secret probe");
-    const disable = input(family.controls?.disableLifecycleToken, "Synthetic disable control for a lifecycle token");
+    established(
+      family.client.authentication === "confidential",
+      reason.fixture(
+        "registered-confidential-client-wrong-secret",
+        "Registered confidential client for a wrong-secret probe"
+      )
+    );
+    const disable = needed(
+      family.controls?.disableLifecycleToken,
+      reason.control("tokens.controls.disableLifecycleToken", "Synthetic disable control for a lifecycle token")
+    );
     const as = await oauth(family);
     const { capture } = family;
     const granted = await issue(family, as);
@@ -2747,8 +2911,14 @@ const recoveryOpenAfterDisable = defineCase(
   "7-1717-0",
   "token-family-recovery-open-after-token-disable",
   async (family) => {
-    const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
-    const disable = input(family.controls?.disableLifecycleToken, "Synthetic disable control for a lifecycle token");
+    const end = needed(
+      family.controls?.endGrant,
+      reason.control("tokens.controls.endGrant", "Synthetic owner revocation control")
+    );
+    const disable = needed(
+      family.controls?.disableLifecycleToken,
+      reason.control("tokens.controls.disableLifecycleToken", "Synthetic disable control for a lifecycle token")
+    );
     const as = await oauth(family);
     const granted = await issue(family, as);
     await end(granted.id, "keep");
@@ -2797,7 +2967,10 @@ const recoveryTokenScope = defineCase(
   "D3-2",
   "token-family-recovery-token-approved-grants-only",
   async (family) => {
-    const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
+    const end = needed(
+      family.controls?.endGrant,
+      reason.control("tokens.controls.endGrant", "Synthetic owner revocation control")
+    );
     const as = await oauth(family);
     const approved = await issue(family, as);
     const foreign = await issue(family, as);
@@ -2887,10 +3060,10 @@ async function observeLaterEnding(family: CapturingTokenFamily, as: OAuth, first
   const { capture } = family;
   const end = family.controls?.endGrant;
   const advance = family.controls?.advanceTo;
-  const missing = (needed: string) => ({
-    "7-1731-0": unresolved("First ending time", needed),
-    "7-1731-3": unresolved("Later revocation and disposition", needed),
-    "7-1748-6": unresolved("Disposition write's returned answer", needed),
+  const missing = (absent: string) => ({
+    "7-1731-0": unresolved("First ending time", absent),
+    "7-1731-3": unresolved("Later revocation and disposition", absent),
+    "7-1748-6": unresolved("Disposition write's returned answer", absent),
   });
   if (!(end && advance)) {
     return missing("Owner revocation and a controlled clock for the later ending attempts");
@@ -2952,7 +3125,7 @@ async function observeLaterEnding(family: CapturingTokenFamily, as: OAuth, first
       ),
     };
   } catch (error) {
-    if (!(error instanceof MissingFamilyInput || error instanceof PreconditionFailed)) {
+    if (!isStop(error)) {
       throw error;
     }
     return missing("Completed, independently decoded responses to the first and later ending attempts");
@@ -2968,7 +3141,10 @@ const lifecycleAnswerAndFirstEnding = defineCase(
     const as = await oauth(family);
     const first = await issue(family, as);
     const second = await issue(family, as);
-    input(first.id !== second.id, "Two independently issued grant identifiers");
+    established(
+      first.id !== second.id,
+      reason.fixture("two-independently-issued-grant-identifiers", "Two independently issued grant identifiers")
+    );
     const ordered = await as.lifecycleForm([
       ["grant_id", second.id],
       ["grant_id", first.id],
@@ -2977,7 +3153,7 @@ const lifecycleAnswerAndFirstEnding = defineCase(
     const entries = rows(body.grants).map(object);
     const onSuccess = (holds: boolean): Decision => {
       if (ordered.status !== 200) {
-        return "not-verified";
+        return "undecided";
       }
       return holds ? "pass" : "fail";
     };
@@ -3029,9 +3205,18 @@ const existingErasureClocks = defineCase(
   "7-1746-3",
   "token-family-repeated-delete-keeps-erasure-clocks",
   async (family) => {
-    input(family.client.authentication === "confidential", "A confidential client for an ended grant's write");
-    const end = input(family.controls?.endGrant, "Owner control to issue an effective erasure instruction");
-    const advance = input(family.controls?.advanceTo, "Controlled clock to distinguish a newly recorded instruction");
+    established(
+      family.client.authentication === "confidential",
+      reason.fixture("confidential-client-ended-grant-s", "A confidential client for an ended grant's write")
+    );
+    const end = needed(
+      family.controls?.endGrant,
+      reason.control("tokens.controls.endGrant", "Owner control to issue an effective erasure instruction")
+    );
+    const advance = needed(
+      family.controls?.advanceTo,
+      reason.control("tokens.controls.advanceTo", "Controlled clock to distinguish a newly recorded instruction")
+    );
     const as = await oauth(family);
     const granted = await issue(family, as);
     await end(granted.id, "delete");
@@ -3040,8 +3225,8 @@ const existingErasureClocks = defineCase(
     const id = text(before.instruction_id);
     const accepted = epoch(before.accepted_at);
     const effective = epoch(before.effective_at);
-    const stop = epoch(before.stop_use_by);
-    if (!(first.decoded && first.bound && id && [accepted, effective, stop].every(Number.isFinite))) {
+    const stopUseBy = epoch(before.stop_use_by);
+    if (!(first.decoded && first.bound && id && [accepted, effective, stopUseBy].every(Number.isFinite))) {
       return {
         byRecord: {
           "7-1746-3": unresolved("Prior erasure instruction", "A bound effective instruction with all three clocks"),
@@ -3059,7 +3244,7 @@ const existingErasureClocks = defineCase(
         text(next.instruction_id) === id &&
         epoch(next.accepted_at) === accepted &&
         epoch(next.effective_at) === effective &&
-        epoch(next.stop_use_by) === stop
+        epoch(next.stop_use_by) === stopUseBy
       );
     });
     return {
@@ -3272,11 +3457,17 @@ const refreshRevocation = defineCase(
     const { capture } = family;
     const as = await oauth(family);
     const first = await issue(family, as);
-    const refresh = input(first.refresh, "First refresh credential");
+    const refresh = needed(first.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
     const rotated = await as.refresh(refresh);
-    input(rotated.status === 200, "Successful refresh rotation");
-    const successor = input(text(object(rotated.json).refresh_token), "Replacement refresh credential");
-    const reissued = input(text(object(rotated.json).access_token), "Access token issued under the family");
+    established(rotated.status === 200, reason.fixture("successful-refresh-rotation", "Successful refresh rotation"));
+    const successor = needed(
+      text(object(rotated.json).refresh_token),
+      reason.fixture("replacement-refresh-credential", "Replacement refresh credential")
+    );
+    const reissued = needed(
+      text(object(rotated.json).access_token),
+      reason.fixture("access-token-issued-family", "Access token issued under the family")
+    );
     const revoked = await as.revoke(successor);
     // A public client's lifecycle query presents one token. The grant's access token authenticates it (D2), so the
     // answer does not depend on how the superseded refresh token is treated (P8-3).
@@ -3363,7 +3554,13 @@ const accessRevocation = defineCase(
     const singleToken = tokenObservation(await family.introspect(single.token));
     // A public client's lifecycle query presents one token: the covered grant's refresh token, the single-use grant's access token.
     const coveredGrant = lifecycleObservation(
-      await as.lifecycle(covered.id, input(covered.refresh, "Refresh credential of the covered grant")),
+      await as.lifecycle(
+        covered.id,
+        needed(
+          covered.refresh,
+          reason.fixture("refresh-credential-covered-grant", "Refresh credential of the covered grant")
+        )
+      ),
       covered.id
     );
     const singleGrant = lifecycleObservation(await as.lifecycle(single.id, single.token), single.id);
@@ -3437,12 +3634,18 @@ const publicSuperseded = defineCase(
   "P4-5",
   "token-family-public-superseded-revocation-records-no-disposition",
   async (family) => {
-    input(family.client.authentication === "public", "Registered public client without token-endpoint authentication");
+    established(
+      family.client.authentication === "public",
+      reason.fixture(
+        "registered-public-client-without-token",
+        "Registered public client without token-endpoint authentication"
+      )
+    );
     const as = await oauth(family);
     const first = await issue(family, as);
-    const refresh = input(first.refresh, "First refresh credential");
+    const refresh = needed(first.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
     const rotated = await as.refresh(refresh);
-    input(rotated.status === 200, "Successful refresh rotation");
+    established(rotated.status === 200, reason.fixture("successful-refresh-rotation", "Successful refresh rotation"));
     await as.revoke(refresh, { pdpp_disposition: "delete" });
     const after = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
     const outcome = lifecycleCheck(
@@ -3465,16 +3668,26 @@ const dispositionValues = defineCase(
   async (family) => {
     const as = await oauth(family);
     const granted = await issue(family, as);
-    const refresh = input(granted.refresh, "Refresh credential for the disposition values");
+    const refresh = needed(
+      granted.refresh,
+      reason.fixture("refresh-credential-disposition-values", "Refresh credential for the disposition values")
+    );
     const refused = await as.revoke(refresh, { pdpp_disposition: "purge" });
     const accepted = await as.revoke(refresh, { pdpp_disposition: "keep" });
     const source = "Revocation requests with pdpp_disposition values purge and keep";
     if (refused.status === 401 && accepted.status === 401) {
-      return {
-        outcome: "not-verified",
-        missingInput: "A revocation endpoint that authenticates the synthetic client. Both requests returned HTTP 401.",
-        blockedBy: "S10-revocation-10/token-family-advertised-revocation-endpoint",
-      };
+      return stoppedOutcome(
+        stop.blockedBy(
+          {
+            recordId: "S10-revocation-10",
+            detail: "The revocation endpoint answered HTTP 401 to the synthetic client's authenticated requests.",
+            evidence: [
+              { source, observation: "Both revocation requests returned HTTP 401, though the client authenticated." },
+            ],
+          },
+          "A revocation endpoint that authenticates the synthetic client. Both requests returned HTTP 401."
+        )
+      );
     }
     if (isNonDecision(refused.status) || isNonDecision(accepted.status)) {
       return unresolved(source, "Decoded replies to a rejected value and to keep");
@@ -3663,7 +3876,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
     : assessed;
 });
 
-/** Duties the token stand-in cannot express, each Not verified with the input it lacks. */
+/** Duties the token stand-in cannot express, each Not run with the control it lacks. */
 export const TOKEN_LIFECYCLE_EVIDENCE_GAPS: readonly AssessedAssertion[] = requirementRecords([
   "7.23-36",
   "7.23-37",
@@ -3671,8 +3884,10 @@ export const TOKEN_LIFECYCLE_EVIDENCE_GAPS: readonly AssessedAssertion[] = requi
   (requirement): AssessedAssertion => ({
     caseId: `${requirement.id}/token-family-history-compaction`,
     requirement,
-    outcome: "not-verified",
-    missingInput:
-      "A control that makes the AS compact its resolved history to terminal records, a restore, replay or later issuance attempt against the compacted history, and a read of the compacted records.",
+    outcome: "not-run",
+    reason: reason.control(
+      "tokens.compactHistory",
+      "A control that makes the AS compact its resolved history to terminal records, a restore, replay or later issuance attempt against the compacted history, and a read of the compacted records."
+    ),
   })
 );

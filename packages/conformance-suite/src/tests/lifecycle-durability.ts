@@ -3,11 +3,9 @@
 
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { PreconditionFailed } from "../harness/adapter.ts";
 import { stopOutcomeOf } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
-import { IncompleteExchange } from "../harness/incomplete-exchange.ts";
 import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
 import { ObservedConformanceFailure } from "../harness/observed-conformance-failure.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
@@ -69,19 +67,6 @@ async function completeLifecycleVerdicts(
     const stopped = stopOutcomeOf(error);
     if (stopped) {
       return stoppedVerdict(stopped, error instanceof ProductAnswer ? [error.exchange] : undefined, byRecord);
-    }
-    // These two producers are still on the legacy contract; only this consumer owns the outcome.
-    if (error instanceof IncompleteExchange) {
-      return {
-        ...inconclusive("A later protocol exchange ended before it could be observed.", [error.evidence]),
-        byRecord,
-      };
-    }
-    if (error instanceof PreconditionFailed) {
-      return {
-        ...notRun(reason.fixture("later-lifecycle-precondition", "The suite could not complete a later observation.")),
-        byRecord,
-      };
     }
     return { ...suiteError("The suite could not complete a later observation."), byRecord };
   }

@@ -17,7 +17,7 @@ import { request } from "../harness/http.ts";
 import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { advisory, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { inconclusive, notRun, pass, warning } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { T0 } from "./held-data.ts";
@@ -86,7 +86,7 @@ const finiteExpiration = deploymentCase(
       );
     }
     if (!shown) {
-      return advisory(
+      return warning(
         "The first access token of a continuous grant showed no finite expiration. Core recommends one (a SHOULD); it is not a conformance failure."
       );
     }
@@ -117,7 +117,7 @@ const finiteExpiration = deploymentCase(
         return missingExpiry(fixture, "The successor token has no observed expiration evidence.", exchanges);
       }
       if (!successor) {
-        return advisory(
+        return warning(
           "A refreshed access token of a continuous grant showed no finite expiration. Core recommends one (a SHOULD); it is not a conformance failure."
         );
       }
@@ -160,7 +160,7 @@ const refreshFamily = deploymentCase(
       }
       const { error } = object(renewed.tokenResponseBody);
       if (renewed.status === 400 && error === "invalid_grant") {
-        return advisory(
+        return warning(
           "The AS issued a refresh token for a continuous grant, but the ordinary refresh exchange refused it as invalid_grant, so the client cannot renew without fresh consent. Core recommends a refresh-token family (a SHOULD); it is not a conformance failure."
         );
       }
@@ -180,7 +180,7 @@ const refreshFamily = deploymentCase(
         "No refresh token was issued and the AS's metadata does not state which grant types it offers."
       );
     }
-    return advisory(
+    return warning(
       types.includes("refresh_token")
         ? "The AS advertises the refresh_token grant but issued no refresh token for a continuous grant, so renewal needs fresh consent. Core recommends a refresh-token family (a SHOULD); it is not a conformance failure."
         : "The AS offers no refresh_token grant, so renewal of a continuous grant needs fresh consent. Core recommends a refresh-token family (a SHOULD); it is not a conformance failure."

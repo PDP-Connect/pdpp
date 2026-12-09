@@ -7,7 +7,7 @@
 //
 // The fixture answers every operation the client's application offers; the request log is the observation.
 
-import { PreconditionFailed } from "../harness/adapter.ts";
+import { isStop } from "../harness/case-stop.ts";
 import type { ClientCoreOperations, ClientRequest, CoreOperationName } from "../harness/client-adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
@@ -59,7 +59,7 @@ async function attempt(action: Promise<unknown>): Promise<void> {
   await action.then(
     () => undefined,
     (error) => {
-      if (error instanceof PreconditionFailed) {
+      if (isStop(error)) {
         throw error;
       }
     }

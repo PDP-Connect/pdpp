@@ -1,9 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { CollectionOperation, ResourceCollectionTimeline } from "../harness/resource-collection.ts";
+import { reason } from "../report/verdict.ts";
 import { freshnessVerdictMembers } from "./freshness-verdict.ts";
 import { protectedResourceMetadataUrl } from "./resource-family-access.ts";
 import { carriesFailureTime, secondsOf, usesUtcBoundary } from "./resource-family-freshness.ts";
@@ -11,7 +13,6 @@ import {
   decodedListReply,
   defineCase,
   grantOf,
-  input,
   Observation,
   object,
   rows,
@@ -23,9 +24,9 @@ const RANGE = { since: "2026-01-01T00:00:00Z", until: "2026-02-01T00:00:00Z" };
 const NO_CHANGE = { kind: "all" } as const;
 
 async function openTimeline(target: ResourcesFamily) {
-  const open = input(
+  const open = needed(
     target.openCollectionTimeline,
-    "A disposable collection producer and independently controllable clock"
+    reason.control("openCollectionTimeline", "A disposable collection producer and independently controllable clock")
   );
   return await open();
 }
@@ -89,7 +90,12 @@ const scopedCollection = defineCase("uses-confirmed-successes-in-the-full-grant-
     const seen = new Observation("Freshness after source operations with independently set scope and outcome", true);
     const { value } = await granularity(seen, family);
     if (value === undefined || value < MINIMUM) {
-      return seen.unobservable("A valid declared client granularity for the scoped collection timeline");
+      return seen.unobservable(
+        reason.fixture(
+          "valid-declared-client-granularity-scoped",
+          "A valid declared client granularity for the scoped collection timeline"
+        )
+      );
     }
     const bucket = value * 1000;
     const start = Math.ceil(timeline.now() / bucket) * bucket;
@@ -186,12 +192,20 @@ const intervals = defineCase("client-freshness-opens-only-at-the-declared-bounda
     const options = { stream: streams.primary, token };
     const baseline = await readAt(seen, family, timeline, timeline.now(), options);
     if (!(baseline && entryOn(baseline, handle))) {
-      return seen.unobservable("A client record page that attaches freshness in the controlled collection fixture");
+      return seen.unobservable(
+        reason.fixture(
+          "client-record-page-attaches-freshness",
+          "A client record page that attaches freshness in the controlled collection fixture"
+        )
+      );
     }
     // Without a null baseline the later null would not show the interval rule: an earlier success could exist.
     if (entryOn(baseline, handle)?.last_success_at !== null) {
       return seen.unobservable(
-        "A controlled collection fixture with no earlier success: client freshness of the instance is null before the timed operations"
+        reason.fixture(
+          "controlled-collection-fixture-no-earlier",
+          "A controlled collection fixture with no earlier success: client freshness of the instance is null before the timed operations"
+        )
       );
     }
     if (value === undefined || value < MINIMUM) {
@@ -204,7 +218,12 @@ const intervals = defineCase("client-freshness-opens-only-at-the-declared-bounda
         );
         return seen.outcome();
       }
-      return seen.unobservable("Protected resource metadata with the declared freshness granularity");
+      return seen.unobservable(
+        reason.fixture(
+          "protected-resource-metadata-declared-freshness",
+          "Protected resource metadata with the declared freshness granularity"
+        )
+      );
     }
     const bucket = value * 1000;
     const start = Math.ceil(timeline.now() / bucket) * bucket;
@@ -215,14 +234,24 @@ const intervals = defineCase("client-freshness-opens-only-at-the-declared-bounda
         (await runAt(timeline, start + 28_000, { ...operation, outcome: "failed" }))
       )
     ) {
-      return seen.unobservable("Independently timed committed and failed operations in the same open interval");
+      return seen.unobservable(
+        reason.fixture(
+          "independently-timed-committed-failed-operations",
+          "Independently timed committed and failed operations in the same open interval"
+        )
+      );
     }
     const open = await readAt(seen, family, timeline, start + bucket - 1, options);
     const closed = await readAt(seen, family, timeline, start + bucket, options);
     const before = entryOn(open, handle);
     const after = entryOn(closed, handle);
     if (!(open && before && closed && after)) {
-      return seen.unobservable("Client freshness for the same instance just before and at the interval boundary");
+      return seen.unobservable(
+        reason.fixture(
+          "client-freshness-instance-just-interval",
+          "Client freshness for the same instance just before and at the interval boundary"
+        )
+      );
     }
     seen.expect(
       before.last_success_at === null &&
@@ -284,7 +313,10 @@ const noVerdict = defineCase(
     }
     if (!observed) {
       return seen.unobservable(
-        "An ordinary client listing, stream metadata or record page that attaches the optional freshness array"
+        reason.fixture(
+          "ordinary-client-listing-stream-metadata",
+          "An ordinary client listing, stream metadata or record page that attaches the optional freshness array"
+        )
       );
     }
     return seen.sampledOutcome(

@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { established, needed } from "../harness/case-stop.ts";
 import type { ResourceFailureKind, ResourceFailureProbe } from "../harness/families/resources.ts";
 import { describeResourceExchange, MIXED_EXISTING_FIELD, MIXED_INVENTED_FIELD } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, requestCore } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
+import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
 import {
@@ -16,7 +18,6 @@ import {
   defineCase,
   errorOf,
   grantOf,
-  input,
   matchesResourceError,
   matchesResourceErrorTable,
   Observation,
@@ -30,20 +31,20 @@ function storageCase(
   id: string,
   slug: string,
   kind: ResourceFailureKind,
-  needed: string,
+  controlNeed: string,
   run: (probe: Probe, seen: Observation) => Promise<ReturnType<Observation["outcome"]>>
 ) {
-  const missing = `Target exposes no openFailureProbe ${kind} control with ${needed}.`;
+  const missing = `Target exposes no openFailureProbe ${kind} control with ${controlNeed}.`;
   return defineCase(slug, [id], async (family) => {
-    const probe = await input(
-      family.openFailureProbe?.(kind).catch(() => undefined),
-      missing
+    const probe = needed(
+      await family.openFailureProbe?.(kind).catch(() => undefined),
+      reason.control("resources.openFailureProbe", missing)
     );
-    const seen = new Observation(needed, true);
+    const seen = new Observation(controlNeed, true);
     try {
-      return await run(input(probe, missing), seen);
+      return await run(probe, seen);
     } finally {
-      await probe?.close();
+      await probe.close();
     }
   });
 }
@@ -51,9 +52,12 @@ function storageCase(
 async function trace<K extends ResourceFailureKind>(probe: Probe, reply: PdppResponse, kind: K) {
   const requestId = reply.headers.get("Request-Id");
   const observed = requestId ? await probe.traceFor(requestId) : null;
-  return input(
+  return needed(
     observed?.kind === kind ? (observed as Extract<Awaited<ReturnType<Probe["traceFor"]>>, { kind: K }>) : undefined,
-    `A Request-Id-correlated ${kind} trace for the protected read`
+    reason.fixture(
+      "request-id-correlated-trace-protected",
+      `A Request-Id-correlated ${kind} trace for the protected read`
+    )
   );
 }
 
@@ -91,7 +95,10 @@ function judgeEnvelope(seen: Observation, reply: PdppResponse, code: string) {
 
 async function liveList(seen: Observation, probe: Probe, token: string, query?: Record<string, string>) {
   const reply = await seen.get(probe, listPath(probe), { token, ...(query && { query }) });
-  input(decodedListReply(reply) && dataOf(reply).length > 0, "A healthy granted list over stored records");
+  established(
+    decodedListReply(reply) && dataOf(reply).length > 0,
+    reason.fixture("healthy-granted-list-stored-records", "A healthy granted list over stored records")
+  );
   seen.cite(describeResourceExchange(reply));
   return reply;
 }
@@ -102,17 +109,23 @@ const legacy = storageCase(
   "legacy-authorization",
   "independently installed unsupported persisted authorization state and its read trace",
   async (probe, seen) => {
-    const install = input(
+    const install = needed(
       probe.installLegacyAuthorization,
-      "A loader for unsupported persisted state of the issued bearer"
+      reason.control(
+        "resources.installLegacyAuthorization",
+        "A loader for unsupported persisted state of the issued bearer"
+      )
     );
     const grant = await readGrant(probe);
     await liveList(seen, probe, grant.token);
     await install(grant);
     const reply = await seen.get(probe, listPath(probe), { token: grant.token });
-    input(
+    established(
       (await trace(probe, reply, "legacy-authorization")).unsupportedShape,
-      "The resource admission trace identifying the unsupported persisted shape"
+      reason.fixture(
+        "resource-admission-trace-identifying-unsupported",
+        "The resource admission trace identifying the unsupported persisted shape"
+      )
     );
     seen.cite("The correlated authorization-state reader encountered the independently installed unsupported shape.");
     return judgeEnvelope(seen, reply, "authorization_state.unsupported_legacy_shape");
@@ -125,14 +138,20 @@ const internal = storageCase(
   "internal-fault",
   "a disposable storage fault and a correlated record-store trace",
   async (probe, seen) => {
-    const failStore = input(probe.failNextRecordLookup, "A one-shot fault at the actual record-store read boundary");
+    const failStore = needed(
+      probe.failNextRecordLookup,
+      reason.control("resources.failNextRecordLookup", "A one-shot fault at the actual record-store read boundary")
+    );
     const { token } = await readGrant(probe);
     await liveList(seen, probe, token);
     await failStore();
     const reply = await seen.get(probe, listPath(probe), { token });
-    input(
+    established(
       (await trace(probe, reply, "internal-fault")).storageFault,
-      "The record-store trace of the independently arranged fault on this request"
+      reason.fixture(
+        "record-store-trace-independently-arranged",
+        "The record-store trace of the independently arranged fault on this request"
+      )
     );
     await liveList(seen, probe, token);
     seen.cite("The record-store trace confirmed that the observed request reached the armed lookup fault.");
@@ -146,29 +165,53 @@ const expired = storageCase(
   "expired-checkpoint",
   "an independently retired checkpoint and a correlated expiry trace",
   async (probe, seen) => {
-    const expire = input(probe.expireCheckpoint, "A control that retires the stored horizon of an issued checkpoint");
+    const expire = needed(
+      probe.expireCheckpoint,
+      reason.control("resources.expireCheckpoint", "A control that retires the stored horizon of an issued checkpoint")
+    );
     const { token } = await readGrant(probe);
     const sync = (cursor: string) =>
       seen.get(probe, listPath(probe), { token, query: { changes_since: cursor, limit: "100" } });
     const atTerminal = await sync("beginning");
-    const checkpoint = input(
+    const checkpoint = needed(
       decodedListReply(atTerminal) &&
         object(atTerminal.json).has_more === false &&
         typeof object(atTerminal.json).next_changes_since === "string"
         ? String(object(atTerminal.json).next_changes_since)
         : undefined,
-      "A terminal changes_since checkpoint for the same protected query"
+      reason.fixture(
+        "terminal-changes-since-checkpoint-protected",
+        "A terminal changes_since checkpoint for the same protected query"
+      )
     );
     const resumed = await sync(checkpoint);
-    input(decodedListReply(resumed), "The checkpoint worked before its stored horizon was retired");
-    input(await expire(checkpoint), "The operator retired the previously working checkpoint horizon");
+    established(
+      decodedListReply(resumed),
+      reason.fixture(
+        "checkpoint-worked-stored-horizon-was",
+        "The checkpoint worked before its stored horizon was retired"
+      )
+    );
+    established(
+      await expire(checkpoint),
+      reason.fixture(
+        "operator-retired-previously-working-checkpoint",
+        "The operator retired the previously working checkpoint horizon"
+      )
+    );
     const reply = await sync(checkpoint);
-    input(
+    established(
       (await trace(probe, reply, "expired-checkpoint")).expired,
-      "The correlated read classified the issued checkpoint as expired"
+      reason.fixture(
+        "correlated-read-classified-issued-checkpoint",
+        "The correlated read classified the issued checkpoint as expired"
+      )
     );
     const fresh = await sync("beginning");
-    input(decodedListReply(fresh), "A healthy new sync after retirement of the old horizon");
+    established(
+      decodedListReply(fresh),
+      reason.fixture("healthy-new-sync-retirement-old", "A healthy new sync after retirement of the old horizon")
+    );
     seen.cite(describeResourceExchange(atTerminal));
     seen.cite(describeResourceExchange(resumed));
     seen.cite(describeResourceExchange(fresh));
@@ -185,28 +228,37 @@ const unsafeProjection = storageCase(
   "unsafe-projection",
   "an independently declared inseparable projection and a correlated disclosure decision",
   async (probe, seen) => {
-    const { value, context } = input(
+    const { value, context } = needed(
       probe.projectionMeaning,
-      "The independently declared value and indispensable context fields"
+      reason.control("resources.projectionMeaning", "The independently declared value and indispensable context fields")
     );
     const whole = await readGrant(probe, ["id", value, context]);
     const restricted = await readGrant(probe, ["id", value]);
     const full = await liveList(seen, probe, whole.token, { fields: `${value},${context}` });
-    const witness = input(
+    const witness = needed(
       dataOf(full).find(
         ({ data }) => typeof object(data)[value] === "number" && typeof object(data)[context] === "string"
       ),
-      "A stored value with its indispensable semantic context, observed through the wider grant"
+      reason.fixture(
+        "stored-value-indispensable-semantic-context",
+        "A stored value with its indispensable semantic context, observed through the wider grant"
+      )
     );
     const safe = await liveList(seen, probe, restricted.token, { fields: "id" });
-    input(
+    established(
       dataOf(safe).some(({ id, instance_id }) => id === witness.id && instance_id === witness.instance_id),
-      "A safe projection of the same record under the restricted grant"
+      reason.fixture(
+        "safe-projection-record-restricted-grant",
+        "A safe projection of the same record under the restricted grant"
+      )
     );
     const reply = await seen.get(probe, listPath(probe), { token: restricted.token, query: { fields: value } });
-    input(
+    established(
       (await trace(probe, reply, "unsafe-projection")).withheldRequiredContext,
-      "The read's projection decision found withheld essential context"
+      reason.fixture(
+        "read-s-projection-decision-found",
+        "The read's projection decision found withheld essential context"
+      )
     );
     seen.cite(
       "A full read exposed both indispensable fields, and the protected read reached the unsafe projection decision."
@@ -222,9 +274,9 @@ const invalidTime = storageCase(
   "a present invalid stored date-time and the operator diagnostic sink",
   async (probe, seen) => {
     const { instances, streams, records } = probe.fixture.cast;
-    const consent = input(
+    const consent = needed(
       probe.fixture.streams.find(({ name }) => name === streams.primary)?.consentTime,
-      "A consent-time declaration on the fixture stream"
+      reason.fixture("consent-time-declaration-fixture-stream", "A consent-time declaration on the fixture stream")
     );
     const selection = { name: streams.primary, fields: ["id", consent.field], instanceIds: [instances.first] };
     const unrestricted = await grantOf(probe, [selection]);
@@ -233,28 +285,34 @@ const invalidTime = storageCase(
       query: { instance_id: servedHandle(unrestricted, instances.first) },
     });
     const value = object(object(stored.json).data)[consent.field];
-    input(
+    established(
       decodedRecordReply(stored, records.invalidTime) &&
         value !== undefined &&
         value !== null &&
         !isConsentTimeValue(value, consent.type),
-      "An unrestricted detail proving the fixture record stores a present invalid time"
+      reason.fixture(
+        "unrestricted-detail-proving-fixture-record",
+        "An unrestricted detail proving the fixture record stores a present invalid time"
+      )
     );
     const positive = await seen.get(probe, `${listPath(probe)}/${encodeURIComponent(records.shared)}`, {
       token: unrestricted.token,
       query: { instance_id: servedHandle(unrestricted, instances.first) },
     });
     const bound = object(object(positive.json).data)[consent.field];
-    const since = input(
+    const since = needed(
       decodedRecordReply(positive, records.shared) && isConsentTimeValue(bound, consent.type) ? bound : undefined,
-      "An observed valid stored time for the control record"
+      reason.fixture("observed-valid-stored-time-control", "An observed valid stored time for the control record")
     );
     const grant = await grantOf(probe, [{ ...selection, timeRange: { since } }]);
     const bounded = await liveList(seen, probe, grant.token, { limit: "100" });
-    input(
+    established(
       dataOf(bounded).some(({ id }) => id === records.shared) &&
         !dataOf(bounded).some(({ id }) => id === records.invalidTime),
-      "The bounded read encountered and excluded the invalid fixture record"
+      reason.fixture(
+        "bounded-read-encountered-excluded-invalid",
+        "The bounded read encountered and excluded the invalid fixture record"
+      )
     );
     const diagnostic = await trace(probe, bounded, "invalid-stored-time");
     const reported = diagnostic.reports.some(
@@ -316,8 +374,14 @@ const identicalFields = storageCase(
   "field-lookup",
   "a reversible current-schema change and correlated traces for the same protected request",
   async (probe, seen) => {
-    const setField = input(probe.setLookupField, "A control changing presence of the same field in the current schema");
-    const ownerToken = input(probe.ownerToken, "The owner credential for a live stream-metadata read");
+    const setField = needed(
+      probe.setLookupField,
+      reason.control("resources.setLookupField", "A control changing presence of the same field in the current schema")
+    );
+    const ownerToken = needed(
+      probe.ownerToken,
+      reason.control("resources.ownerToken", "The owner credential for a live stream-metadata read")
+    );
     const { token } = await readGrant(probe);
     await liveList(seen, probe, token, { fields: "title" });
     const metadata = () =>
@@ -329,14 +393,17 @@ const identicalFields = storageCase(
     const after = await metadata();
     const existing = await read();
     const schema = (reply: PdppResponse) => object(object(object(reply.json).schema).properties);
-    input(
+    established(
       before.status === 200 &&
         after.status === 200 &&
         Object.hasOwn(schema(before), "title") &&
         Object.hasOwn(schema(after), "title") &&
         !Object.hasOwn(schema(before), MIXED_INVENTED_FIELD) &&
         Object.hasOwn(schema(after), MIXED_INVENTED_FIELD),
-      "Owner metadata proving the exact requested field was absent and then declared in the live schema"
+      reason.fixture(
+        "owner-metadata-proving-exact-requested",
+        "Owner metadata proving the exact requested field was absent and then declared in the live schema"
+      )
     );
     const absentTrace = await trace(probe, absent, "field-lookup");
     const existingTrace = await trace(probe, existing, "field-lookup");
@@ -377,11 +444,23 @@ function refusedClientCondition(
     ]);
     const path = `${family.queryBase}/streams/${encodeURIComponent(streams.primary)}/records`;
     const control = await requestCore(family.queryBase, path, { token });
-    input(decodedListReply(control), "A successful protected read confirming the Core HTTP 0.1 contract");
+    established(
+      decodedListReply(control),
+      reason.fixture(
+        "successful-protected-read-confirming-core",
+        "A successful protected read confirming the Core HTTP 0.1 contract"
+      )
+    );
     const probe = await requestCore(family.queryBase, path, { token, query });
-    input(!isNonDecision(probe.status), `A decided reply to the client request ${Object.keys(query).join(", ")}`);
+    established(
+      !isNonDecision(probe.status),
+      reason.fixture(
+        "decided-reply-client-request",
+        `A decided reply to the client request ${Object.keys(query).join(", ")}`
+      )
+    );
     if (probe.status !== 400 || !matchesResourceError(probe, "invalid_request")) {
-      return { outcome: "not-verified", cause: "suite", missingInput: unreachedProbe };
+      return { outcome: "error", reason: reason.suiteError(unreachedProbe) };
     }
     const { trigger } = requirementRecord(id);
     if (trigger.kind !== "core-condition") {

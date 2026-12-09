@@ -2,17 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { established, needed } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import { RESOURCE_PROBE_HEADER } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { FixtureRecordWrite } from "../harness/record-operator-fixture.ts";
+import { reason } from "../report/verdict.ts";
 import {
   dataOf,
   decodedListReply,
   defineCase,
   errorOf,
   grantOf,
-  input,
   joinOutcomes,
   Observation,
   object,
@@ -26,7 +27,10 @@ const EMITTED = "2026-03-03T00:00:00Z";
 
 function producer(family: ResourcesFamily) {
   const { instances, streams } = family.fixture.cast;
-  const submit = input(family.submitRecord, "A producer interface that captures the submitted RECORD decision");
+  const submit = needed(
+    family.submitRecord,
+    reason.control("resources.submitRecord", "A producer interface that captures the submitted RECORD decision")
+  );
   const stream = streams.primary;
   return {
     instance: instances.first,
@@ -55,7 +59,13 @@ function sample(id: string, fields: Record<string, unknown> = {}) {
 }
 
 function accepted(reply: PdppResponse) {
-  input(counts(reply) === "accepted", "A decoded producer receipt accepting the valid synthetic RECORD");
+  established(
+    counts(reply) === "accepted",
+    reason.fixture(
+      "decoded-producer-receipt-accepting-valid",
+      "A decoded producer receipt accepting the valid synthetic RECORD"
+    )
+  );
 }
 
 function issuedStream(grant: ResourceGrant, name: string) {
@@ -95,13 +105,19 @@ const identity = defineCase("producer-rejects-mismatched-record-identity", ["4.6
   const query = { limit: LIST_LIMIT };
   const before = await seen.get(family, path, { token, query });
   const beforeRows = dataOf(before);
-  input(
+  established(
     decodedListReply(before) &&
       beforeRows.some((row) => matchesRow(row, id, stream, instance)) &&
       !beforeRows.some((row) => row.id === invalid),
-    "A complete baseline list containing the valid control and no conflicting identity"
+    reason.fixture(
+      "complete-baseline-list-containing-valid",
+      "A complete baseline list containing the valid control and no conflicting identity"
+    )
   );
-  input(object(before.json).has_more === false, "A complete baseline list of the disposable instance");
+  established(
+    object(before.json).has_more === false,
+    reason.fixture("complete-baseline-list-disposable-instance", "A complete baseline list of the disposable instance")
+  );
   const write = await submit(sample(invalid, { id }));
   const after = await seen.get(family, path, { token, query });
   const decision = counts(write);
@@ -151,9 +167,12 @@ const jsonAndPathKeys = {
       read(escaped, both.token),
       read(literal, exact.token),
     ]);
-    input(
+    established(
       isDeepStrictEqual(issuedStream(exact, stream)?.resources, [escaped]),
-      "An issued grant that preserved the literal percent-containing JSON resource key"
+      reason.fixture(
+        "issued-grant-preserved-literal-percent",
+        "An issued grant that preserved the literal percent-containing JSON resource key"
+      )
     );
     listDecision(
       json,
@@ -212,9 +231,9 @@ const exactInstantOrder = defineCase("producer-time-offsets-sort-by-instant", ["
   ]);
   const seen = new Observation("RFC 3339 offset order against producer inputs", true);
   const list = await seen.get(family, path, { token: grant.token, headers: HEADERS, query: { order: "asc" } });
-  input(
+  established(
     issuedStream(grant, stream)?.sort_field === "created_at",
-    "An issued grant with the frozen date-time sort field"
+    reason.fixture("issued-grant-frozen-date-time", "An issued grant with the frozen date-time sort field")
   );
   const [earliest, latest] = dataOf(list);
   listDecision(
@@ -254,10 +273,13 @@ const hiddenChangeOrder = defineCase("producer-hidden-edits-do-not-order-sync", 
   const sync = (at: string) =>
     seen.get(family, path, { token, headers: HEADERS, query: { changes_since: at, order: "asc", limit: LIST_LIMIT } });
   const baseline = await sync("beginning");
-  const next = input(checkpoint(baseline), "A complete baseline sync checkpoint");
-  input(
+  const next = needed(
+    checkpoint(baseline),
+    reason.fixture("complete-baseline-sync-checkpoint", "A complete baseline sync checkpoint")
+  );
+  established(
     [first, hidden, last].every((id) => dataOf(baseline).some((row) => matchesRow(row, id, stream, instance))),
-    "A baseline containing all three seeded records"
+    reason.fixture("baseline-containing-all-three-seeded", "A baseline containing all three seeded records")
   );
   accepted(await submit(sample(last, { title: "visible last" })));
   accepted(await submit(sample(hidden, { body: "changed hidden body" })));

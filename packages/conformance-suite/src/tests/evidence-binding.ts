@@ -178,8 +178,8 @@ async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
     },
     "The pinned fixture detail read did not establish a decoded record or refusal."
   );
-  if ("missingInput" in decision) {
-    return { verdict: inconclusive(decision.missingInput, evidence) };
+  if ("lacks" in decision) {
+    return { verdict: inconclusive(decision.lacks, evidence) };
   }
   if (decision.decision === "refused") {
     return { verdict: fail("The authorized fixture detail read returned a decoded refusal.", evidence) };

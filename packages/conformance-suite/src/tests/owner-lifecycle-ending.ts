@@ -102,7 +102,7 @@ const NOT_COMPROMISED = /(?:not|never) (?:been )?compromised/iu;
 const ORDINARY_USE = /approved purpose/iu;
 const USE_LIMIT = /(?:only|within|limited to)/iu;
 
-function withoutProcessing(outcome: ReturnType<typeof observed>, fixture: OwnerHistoryFixture, missingInput: string) {
+function withoutProcessing(outcome: ReturnType<typeof observed>, fixture: OwnerHistoryFixture, lacks: string) {
   if (outcome.outcome !== "pass") {
     return outcome;
   }
@@ -124,7 +124,7 @@ function withoutProcessing(outcome: ReturnType<typeof observed>, fixture: OwnerH
   // unless the deployment contradicts it by declaring processing support.
   return outcome.evidence.includes(absentProcessingArm) && support?.supported !== true
     ? outcome
-    : ({ outcome: "not-run", reason: reason.fixture("processing-profile-control", missingInput) } as const);
+    : ({ outcome: "not-run", reason: reason.fixture("processing-profile-control", lacks) } as const);
 }
 
 const ownerChoices = ownerCase(

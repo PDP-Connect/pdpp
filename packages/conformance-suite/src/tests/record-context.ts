@@ -22,13 +22,13 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { SeededStream, TargetAdapter } from "../harness/adapter.ts";
-import { PreconditionFailed } from "../harness/adapter.ts";
+import { isStop } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { CoreContractUnavailable, errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
+import { errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, inconclusive, isUndecided, notRun, pass } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { sample } from "./record-operator.ts";
 import { object, rows } from "./record-wire.ts";
 
@@ -324,7 +324,7 @@ async function judged(subject: string, run: (walk: Walk) => Promise<readonly str
     if (error instanceof ForeignRows) {
       return verdict(walk, ["a later read was outside the caller's disposable fixture inventory"], subject);
     }
-    if (error instanceof CoreContractUnavailable) {
+    if (isStop(error)) {
       return verdict(walk, [error.message], subject);
     }
     throw error;
@@ -451,7 +451,7 @@ async function clientContextVerdict(context: CaseContext, family: Family): Promi
   });
   const primary =
     [bindings, contextVariants].find(({ outcome }) => outcome === "fail") ??
-    [bindings, contextVariants].find(isUndecided) ??
+    [bindings, contextVariants].find(isUndecidedOutcome) ??
     bindings;
   return {
     ...primary,
@@ -730,7 +730,7 @@ async function ownerExactFilterContext(context: CaseContext, family: Family): Pr
         walk.evidence
       );
     }
-    if (error instanceof PreconditionFailed) {
+    if (isStop(error)) {
       return notRun(reason.fixture("disposable-owner-records", error.message), walk.evidence);
     }
     throw error;

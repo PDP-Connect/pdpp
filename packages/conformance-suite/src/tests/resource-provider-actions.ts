@@ -2,25 +2,42 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual as equal } from "node:util";
+import { needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { StampPermissions } from "../harness/provider-action.ts";
-import { defineCase, input, Observation, object } from "./resource-family-kit.ts";
+import { reason } from "../report/verdict.ts";
+import { defineCase, Observation, object } from "./resource-family-kit.ts";
 
 const DENIED = { status: "denied" } as const;
 
 async function ready(family: ResourcesFamily, rights: StampPermissions) {
-  const open = input(
+  const open = needed(
     family.openProviderAction,
-    "A disposable provider-action exchange with independently issued action permission and data grant"
+    reason.control(
+      "resources.openProviderAction",
+      "A disposable provider-action exchange with independently issued action permission and data grant"
+    )
   );
-  const fixture = input(await open(rights), "A provider-action caller with independently approved rights");
-  const wire = input(fixture.exchange, "Ordinary provider-action and governed read paths for the same caller and row");
+  const fixture = needed(
+    await open(rights),
+    reason.fixture(
+      "provider-action-caller-independently-approved",
+      "A provider-action caller with independently approved rights"
+    )
+  );
+  const wire = needed(
+    fixture.exchange,
+    reason.fixture(
+      "ordinary-provider-action-governed-read",
+      "Ordinary provider-action and governed read paths for the same caller and row"
+    )
+  );
   const fields = wire.grantedFields;
   const pinnedGrant = rights.data
     ? fields?.includes("title") && fields.every((name) => name === "title" || name === "id")
     : fields === null;
-  return input(
+  return needed(
     equal(fixture.permissions, rights) &&
       pinnedGrant &&
       fixture.row.title &&
@@ -29,7 +46,10 @@ async function ready(family: ResourcesFamily, rights: StampPermissions) {
       (await fixture.journal()).length === 0
       ? { fixture, wire }
       : undefined,
-    "The independently approved action permission, frozen title grant, marked existing row and empty action journal"
+    reason.fixture(
+      "independently-approved-action-permission-frozen",
+      "The independently approved action permission, frozen title grant, marked existing row and empty action journal"
+    )
   );
 }
 
@@ -84,7 +104,10 @@ const dataGrantDoesNotAuthorizeAction = defineCase(
       journal.length !== 0
     ) {
       return seen.unobservable(
-        "A working data-only read, action-only receipt with its effect, and a decoded data-only action refusal"
+        reason.fixture(
+          "working-data-only-read-action",
+          "A working data-only read, action-only receipt with its effect, and a decoded data-only action refusal"
+        )
       );
     }
     seen.expect(true, "The data grant allowed its read but authorized no provider action or effect.", "", [
@@ -123,11 +146,19 @@ const grantIndependence = defineCase(
       operation?.operationId === object(allowed.json).operation_id;
     if (!control) {
       return seen.unobservable(
-        "An independently granted read, a decoded provider action denial, and an action-only receipt"
+        reason.fixture(
+          "independently-granted-read-decoded-provider",
+          "An independently granted read, a decoded provider action denial, and an action-only receipt"
+        )
       );
     }
     if ([after, ungranted, ungrantedAfter].some((reply) => isNonDecision(reply.status))) {
-      return seen.unobservable("Deciding governed reads on both permission combinations");
+      return seen.unobservable(
+        reason.fixture(
+          "deciding-governed-reads-both-permission",
+          "Deciding governed reads on both permission combinations"
+        )
+      );
     }
     seen.expect(
       after.status === 200 &&
@@ -176,7 +207,10 @@ const actionProjection = defineCase(
       [narrow, denied, record, derived, noGrant, noGrantDerived].some((reply) => isNonDecision(reply.status))
     ) {
       return seen.unobservable(
-        "A broad provider read returning the existing private field and recorded decisions for the governed read and actions"
+        reason.fixture(
+          "broad-provider-read-returning-existing",
+          "A broad provider read returning the existing private field and recorded decisions for the governed read and actions"
+        )
       );
     }
     const { title } = both.fixture.row;

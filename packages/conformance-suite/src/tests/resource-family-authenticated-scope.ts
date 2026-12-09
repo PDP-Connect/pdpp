@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-import { needed } from "../harness/case-stop.ts";
+import { established, needed } from "../harness/case-stop.ts";
 import type {
   OwnerScopeWitness,
   ResourceIntrospectionFacet,
@@ -21,7 +21,6 @@ import {
   decodedStreamListReply,
   defineCase,
   grantOf,
-  input,
   matchesResourceError,
   Observation,
   object,
@@ -84,27 +83,48 @@ function coversOwnerStore(context: Context, identity: OwnerScopeWitness): boolea
 
 function storeContext(exchange: Captured, identity: OwnerScopeWitness) {
   const context = active(exchange, "owner", "the independently identified owner store");
-  input(
+  established(
     coversOwnerStore(context, identity),
-    "An authenticated owner context matching the independently arranged subject, source and storage connection"
+    reason.fixture(
+      "authenticated-owner-context-matching-independently",
+      "An authenticated owner context matching the independently arranged subject, source and storage connection"
+    )
   );
   return context;
 }
 
 function ownerWitnesses(family: ResourcesFamily) {
-  const scope = input(family.fixture.ownerQuery?.scope, "A disposable store with attributable owner-scope records");
-  const inside = input(scope.insideIdentity, "The independent identity of the in-scope owner record");
-  const foreign = input(
-    scope.outside.find(({ boundary }) => boundary === "subject"),
-    "A second owner store with an independently issued credential and an attributable record"
+  const scope = needed(
+    family.fixture.ownerQuery?.scope,
+    reason.fixture("owner-query-scope", "A disposable store with attributable owner-scope records")
   );
-  const other = input(foreign.identity, "The independent identity of the foreign-subject record");
-  input(
+  const inside = needed(
+    scope.insideIdentity,
+    reason.fixture("independent-identity-scope-owner-record", "The independent identity of the in-scope owner record")
+  );
+  const foreign = needed(
+    scope.outside.find(({ boundary }) => boundary === "subject"),
+    reason.fixture(
+      "second-owner-store-independently-issued",
+      "A second owner store with an independently issued credential and an attributable record"
+    )
+  );
+  const other = needed(
+    foreign.identity,
+    reason.fixture(
+      "independent-identity-foreign-subject-record",
+      "The independent identity of the foreign-subject record"
+    )
+  );
+  established(
     other.subject !== inside.subject &&
       other.source === inside.source &&
       other.connection === inside.connection &&
       foreign.id !== scope.inside,
-    "Two separately labelled subjects sharing the sampled source and connection identifier"
+    reason.fixture(
+      "two-separately-labelled-subjects-sharing",
+      "Two separately labelled subjects sharing the sampled source and connection identifier"
+    )
   );
   return { scope, inside, foreign, other };
 }
@@ -124,9 +144,12 @@ const ignoresForeignSubject = ownerCase(
     storeContext(localControl, inside);
     storeContext(remoteControl, other);
     storeContext(outside, inside);
-    input(
+    established(
       decodedRecordReply(localControl.response, scope.inside) && decodedRecordReply(remoteControl.response, foreign.id),
-      "Independent successful detail reads from each authenticated subject store"
+      reason.fixture(
+        "independent-successful-detail-reads-authenticated",
+        "Independent successful detail reads from each authenticated subject store"
+      )
     );
     seen.expect(
       (matchesResourceError(outside.response, "not_found") ||
@@ -153,16 +176,22 @@ function subjectShift(record: "8.4-4a" | "RS-12a", sync: boolean) {
       const reference = await get(foreign.token, path, query);
       const original = storeContext(before, inside);
       storeContext(reference, other);
-      input(
+      established(
         decodedListReply(before.response) &&
           decodedListReply(reference.response) &&
           dataOf(before.response).some(({ id }) => id === scope.inside) &&
           dataOf(reference.response).some(({ id }) => id === foreign.id),
-        "Successful reads locating attributable records in both subject stores"
+        reason.fixture(
+          "successful-reads-locating-attributable-records",
+          "Successful reads locating attributable records in both subject stores"
+        )
       );
-      const restore = input(
+      const restore = needed(
         facet.restore,
-        "A way to restore the original authenticated subject on the reusable owner credential"
+        reason.control(
+          "resources.restore",
+          "A way to restore the original authenticated subject on the reusable owner credential"
+        )
       );
       const outOfScope = new Set([
         scope.inside,
@@ -172,10 +201,13 @@ function subjectShift(record: "8.4-4a" | "RS-12a", sync: boolean) {
         await facet.answer(owner, "owner-subject", other.subject);
         const shifted = await get(owner, path, query);
         const context = storeContext(shifted, other);
-        input(
+        established(
           isDeepStrictEqual(original.bindings, context.bindings) &&
             isDeepStrictEqual(original.ownerOperations, context.ownerOperations),
-          "The same owner's credential with only the authenticated subject changed"
+          reason.fixture(
+            "owner-s-credential-only-authenticated",
+            "The same owner's credential with only the authenticated subject changed"
+          )
         );
         const items = dataOf(shifted.response);
         seen.expect(
@@ -224,9 +256,12 @@ const ownerScope = ownerCase(
   "Record lists with separate subject, source and connection controls, and list and detail with an operation-scoped owner.",
   async ({ family, facet, owner, get, seen }) => {
     const { scope, inside } = ownerWitnesses(family);
-    const detailOnly = input(
+    const detailOnly = needed(
       facet.ownerDetailOnlyToken,
-      "An owner bearer scoped to detail instead of list on the same store, using the deployment’s operation vocabulary"
+      reason.control(
+        "resources.ownerDetailOnlyToken",
+        "An owner bearer scoped to detail instead of list on the same store, using the deployment’s operation vocabulary"
+      )
     );
     const path = recordPath(scope.stream);
     const query = { limit: "100" };
@@ -234,14 +269,17 @@ const ownerScope = ownerCase(
     const baselineContext = storeContext(baseline, inside);
     const axes = ["subject", "source", "connection"] as const;
     const clients = axes.map((axis) => {
-      const alternate = input(
+      const alternate = needed(
         scope.outside.find(({ boundary }) => boundary === axis),
-        `An independently scoped owner for the ${axis}`
+        reason.fixture("independently-scoped-owner", `An independently scoped owner for the ${axis}`)
       );
-      const identity = input(alternate.identity, `Independent storage identity for the ${axis} witness`);
-      input(
+      const identity = needed(
+        alternate.identity,
+        reason.fixture("independent-storage-identity-witness", `Independent storage identity for the ${axis} witness`)
+      );
+      established(
         axes.every((key) => (key === axis ? identity[key] !== inside[key] : identity[key] === inside[key])),
-        `Two stores differing on the ${axis} axis alone`
+        reason.fixture("two-stores-differing-axis-alone", `Two stores differing on the ${axis} axis alone`)
       );
       return { alternate, identity };
     });
@@ -256,23 +294,29 @@ const ownerScope = ownerCase(
     const forbidden = await get(detailOnly, path, query);
     const allowedScope = storeContext(permitted, inside);
     const refusedScope = storeContext(forbidden, inside);
-    input(
+    established(
       allowedScope.ownerOperations?.length &&
         refusedScope.ownerOperations?.length &&
         isDeepStrictEqual(allowedScope.ownerOperations, refusedScope.ownerOperations) &&
         !isDeepStrictEqual(baselineContext.ownerOperations, refusedScope.ownerOperations) &&
         isDeepStrictEqual(baselineContext.bindings, refusedScope.bindings),
-      "A captured deployment-defined operation restriction with independently equal owner subject and store bindings"
+      reason.fixture(
+        "captured-deployment-defined-operation-restriction",
+        "A captured deployment-defined operation restriction with independently equal owner subject and store bindings"
+      )
     );
     const witnesses = [
       { id: scope.inside, identity: inside },
       ...clients.map(({ alternate, identity }) => ({ id: alternate.id, identity })),
     ];
-    input(
+    established(
       choices.every(({ context, expected }) =>
         witnesses.every(({ id, identity }) => coversOwnerStore(context, identity) === (id === expected))
       ),
-      "Independent authenticated owner scopes granting exactly the intended fixture record on each subject, source and connection axis"
+      reason.fixture(
+        "independent-authenticated-owner-scopes-granting",
+        "Independent authenticated owner scopes granting exactly the intended fixture record on each subject, source and connection axis"
+      )
     );
     const ownerKeys = new Set(witnesses.map(({ id }) => id));
     const correct = choices.every(({ response, expected }) => {
@@ -300,15 +344,21 @@ const noSyntheticGrant = ownerCase(
     const { inside } = ownerWitnesses(family);
     const exchange = await get(owner, "/streams");
     const context = storeContext(exchange, inside);
-    input(
+    established(
       context.grantMembersAbsent === true && !context.hasGrant,
-      "The authenticated owner context with no client grant members"
+      reason.fixture(
+        "authenticated-owner-context-no-client",
+        "The authenticated owner context with no client grant members"
+      )
     );
-    const trace = input(
+    const trace = needed(
       typeof exchange.request?.ownerAuthorization?.clientGrantConstructed === "boolean"
         ? exchange.request.ownerAuthorization
         : undefined,
-      "A resource authorization-path trace showing whether this owner read constructed a client grant"
+      reason.fixture(
+        "resource-authorization-path-trace-showing",
+        "A resource authorization-path trace showing whether this owner read constructed a client grant"
+      )
     );
     seen.cite(
       `The correlated owner authorization path ${trace.clientGrantConstructed ? "constructed" : "did not construct"} a client grant.`
@@ -363,18 +413,21 @@ function readScope(family: ResourcesFamily, get: Reader, witness: Witness) {
     const other = await grantOf(family, [selection]);
     const hiddenDetail = await get(other.token, detailPath(stream, hidden), { instance_id: first });
     const siblingDetail = await get(other.token, detailPath(stream, allowed), { instance_id: second });
-    const blob = input(
+    const blob = needed(
       family.fixture.blobs.find(({ instanceId, recordId }) => instanceId === first && recordId === hidden),
-      "A fixture blob independently bound to the excluded record"
+      reason.fixture(
+        "fixture-blob-independently-bound-excluded",
+        "A fixture blob independently bound to the excluded record"
+      )
     );
     const blobReply = await get(other.token, `/blobs/${encodeURIComponent(blob.id)}`, { instance_id: first });
     for (const exchange of [list, sync, detail, hiddenDetail, siblingDetail, blobReply]) {
       const call = active(exchange, "client", "the four frozen stream constraints and their instance bindings");
-      const resolved = input(
+      const resolved = needed(
         call.streamGrants?.map(object).find(({ name }) => name === stream),
-        "The decoded stream grant for this read"
+        reason.fixture("decoded-stream-grant-read", "The decoded stream grant for this read")
       );
-      input(
+      established(
         sameNames(resolved.fields, selection.fields) &&
           sameNames(resolved.instance_ids, selection.instanceIds) &&
           selection.instanceIds.every((id) =>
@@ -387,7 +440,10 @@ function readScope(family: ResourcesFamily, get: Reader, witness: Witness) {
           (selection.timeRange
             ? isDeepStrictEqual(resolved.time_constraint, { field: time, type: witness.type, ...selection.timeRange })
             : resolved.time_constraint === undefined),
-        "Independently constrained authenticated grant, including the expected instance, time, fields and resource members"
+        reason.fixture(
+          "independently-constrained-authenticated-grant-including",
+          "Independently constrained authenticated grant, including the expected instance, time, fields and resource members"
+        )
       );
     }
     return {
@@ -407,9 +463,12 @@ const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"
   const seen = new Observation("Authenticated client grant constraints on list, sync, detail and blob reads", true);
   const get = reader(family, facet, seen);
   const { streams, instances, records } = family.fixture.cast;
-  const time = input(
+  const time = needed(
     family.fixture.streams.find(({ name }) => name === streams.primary)?.consentTime,
-    "A consent-time field with qualifying and excluded fixture records"
+    reason.fixture(
+      "consent-time-field-qualifying-excluded",
+      "A consent-time field with qualifying and excluded fixture records"
+    )
   );
   const positive = await grantOf(family, [
     {
@@ -431,7 +490,7 @@ const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"
     ({ id, instance_id }) => id === records.shared && instance_id === instances.second
   );
   const bound = object(hidden?.data)[time.field];
-  input(
+  established(
     decodedListReply(baseline.response) &&
       allowed &&
       second &&
@@ -439,7 +498,10 @@ const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"
       isConsentTimeValue(bound, time.type) &&
       isConsentTimeValue(object(allowed.data)[time.field], time.type) &&
       typeof object(object(hidden.data).blob_ref).blob_id === "string",
-    "The broad grant read the two records, both stored instances and the referencing blob"
+    reason.fixture(
+      "broad-grant-read-two-records",
+      "The broad grant read the two records, both stored instances and the referencing blob"
+    )
   );
   const { axes, check } = readScope(family, get, {
     allowed: records.shared,

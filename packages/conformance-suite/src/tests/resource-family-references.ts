@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { established, needed } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { reason } from "../report/verdict.ts";
 import {
   dataOf,
   decodedListReply,
   decodedRecordReply,
   defineCase,
   grantOf,
-  input,
   matchesResourceError,
   Observation,
   object,
@@ -47,22 +48,31 @@ export const REFERENCE_SCOPE_CASE = defineCase(
   "client-and-owner-reference-visibility-at-sync-horizons",
   ["RS-23b"],
   async (family) => {
-    const fixture = input(
+    const fixture = needed(
       family.fixture.ownerQuery?.crossSourceReference,
-      "The target supplies no comparable local and foreign-source reference witnesses."
+      reason.fixture(
+        "owner-query-cross-source-reference",
+        "The target supplies no comparable local and foreign-source reference witnesses."
+      )
     );
-    const write = input(
+    const write = needed(
       family.controls?.write,
-      "The target supplies no operator control to write a reference and remove its local target."
+      reason.control(
+        "resources.controls.write",
+        "The target supplies no operator control to write a reference and remove its local target."
+      )
     );
     const { streams, instances, records } = family.fixture.cast;
     const local = { id: records.shared, instanceId: instances.first };
     const foreign = { id: records.blobbed, instanceId: instances.first };
     const { localTarget } = fixture;
     const edge = { source_id: fixture.source, stream: fixture.stream, record_id: fixture.id };
-    input(
+    established(
       fixture.source !== family.fixture.sourceId,
-      "An independently identified different source for the second target."
+      reason.fixture(
+        "independently-identified-different-source-second",
+        "An independently identified different source for the second target."
+      )
     );
     const localResolved = {
       source_id: family.fixture.sourceId,
@@ -89,12 +99,15 @@ export const REFERENCE_SCOPE_CASE = defineCase(
     const foreignTarget = await detail(fixture.ownerToken, fixture.stream, fixture.id, fixture.instanceId);
     const narrowParent = await detail(narrow.token, streams.primary, local.id, local.instanceId);
     const narrowTarget = await detail(narrow.token, localTarget.stream, localTarget.id, local.instanceId);
-    input(
+    established(
       decodedRecordReply(foreignTarget, fixture.id) &&
         object(foreignTarget.json).instance_id === fixture.instanceId &&
         decodedRecordReply(narrowParent, local.id) &&
         matchesResourceError(narrowTarget, "grant_stream_not_allowed"),
-      "Controls showing the foreign target can be read directly and only the narrower client grant lacks the local target."
+      reason.fixture(
+        "controls-showing-foreign-target-can",
+        "Controls showing the foreign target can be read directly and only the narrower client grant lacks the local target."
+      )
     );
 
     const arms = await settleResourceRequests(
@@ -106,26 +119,35 @@ export const REFERENCE_SCOPE_CASE = defineCase(
           detail(token, streams.primary, foreign.id, foreign.instanceId),
           detail(token, localTarget.stream, localTarget.id, local.instanceId),
         ]);
-        input(
+        established(
           direct.every((reply, index) =>
             decodedRecordReply(reply, [local.id, foreign.id, localTarget.id][index] ?? "")
           ) && object(direct[2].json).instance_id === local.instanceId,
-          "Ordinary detail lower-level controls showing both parents and the local target are readable."
+          reason.fixture(
+            "ordinary-detail-lower-level-controls",
+            "Ordinary detail lower-level controls showing both parents and the local target are readable."
+          )
         );
         const before = await read({ changes_since: "beginning", limit: "100" });
         const checkpoint = object(before.json).next_changes_since;
-        input(
+        established(
           decodedListReply(before) && object(before.json).has_more === false && typeof checkpoint === "string",
-          "A complete pre-deletion sync horizon for each authenticated reader."
+          reason.fixture(
+            "complete-pre-deletion-sync-horizon",
+            "A complete pre-deletion sync horizon for each authenticated reader."
+          )
         );
         const opening = await read({ changes_since: "beginning", limit: "1" });
         const cursor = object(opening.json).next_cursor;
-        input(
+        established(
           decodedListReply(opening) &&
             object(opening.json).has_more === true &&
             typeof cursor === "string" &&
             !dataOf(opening).some(({ id, instance_id }) => id === local.id && instance_id === local.instanceId),
-          "A first page captured before deletion with the referring record on a later page."
+          reason.fixture(
+            "first-page-captured-deletion-referring",
+            "A first page captured before deletion with the referring record on a later page."
+          )
         );
         return { read, direct, before, checkpoint: checkpoint as string, cursor: cursor as string };
       })

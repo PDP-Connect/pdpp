@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual as equal } from "node:util";
-import { needed } from "../harness/case-stop.ts";
+import { established, needed } from "../harness/case-stop.ts";
 import type { ResourceGrant } from "../harness/families/resources.ts";
 import { judgeMetadataRevision, withReviewReceipt } from "../harness/resource-review-receipts.ts";
 import { reason } from "../report/verdict.ts";
@@ -13,7 +13,6 @@ import {
   defineCase,
   errorOf,
   grantOf,
-  input,
   Observation,
   object,
   resourceDecision,
@@ -58,9 +57,12 @@ export const DECLARATION_REVISION_CASE = {
     "issued-grant-outlives-source-declaration-update",
     ["7-1381-5", "8.L1969a", "8.L1969c", "5.10-9-rs", "8.L2110g"],
     async (family) => {
-      const publish = input(
+      const publish = needed(
         family.publishTimeRevision,
-        "A fixture that can republish a source while its grants stay live"
+        reason.control(
+          "resources.publishTimeRevision",
+          "A fixture that can republish a source while its grants stay live"
+        )
       );
       const submit = needed(
         family.submitRecord,
@@ -85,9 +87,9 @@ export const DECLARATION_REVISION_CASE = {
           emitted_at: IN,
           data: { id: row.id, title: row.id, body: row.body, created_at: row.created_at },
         });
-        input(
+        established(
           result.status === 200 && object(result.json).records_accepted === 1,
-          "The producer accepted each revision witness"
+          reason.fixture("producer-accepted-revision-witness", "The producer accepted each revision witness")
         );
       }
       const path = `/streams/${encodeURIComponent(stream)}/records`;
@@ -106,9 +108,12 @@ export const DECLARATION_REVISION_CASE = {
       const oldMetadata = await frozenMetadata.get(family, metadataPath, { token: old.token });
       const listOptions = { limit: "100" };
       const before = await listing.get(family, path, { token: old.token, query: listOptions });
-      input(
+      established(
         completeList(before) && dataOf(before).length === 1 && dataOf(before)[0]?.id === original,
-        "The old grant initially yields only its time-, instance-, and resource-bounded witness"
+        reason.fixture(
+          "old-grant-initially-yields-only",
+          "The old grant initially yields only its time-, instance-, and resource-bounded witness"
+        )
       );
       await publish(REVISION);
       const current = await grantOf(family, [{ ...selection, fields: ["id", "body"] }]);
@@ -118,7 +123,7 @@ export const DECLARATION_REVISION_CASE = {
       });
       const oldTerms = grantTerms(old, stream);
       const currentTerms = grantTerms(current, stream);
-      input(
+      established(
         oldTerms.bound &&
           currentTerms.bound &&
           typeof oldTerms.source === "string" &&
@@ -128,15 +133,21 @@ export const DECLARATION_REVISION_CASE = {
           oldTerms.time === "created_at" &&
           currentTerms.time === REVISION.field &&
           current.grantId !== old.grantId,
-        "Two actual grants stamped at different revisions of the same source, with different frozen time fields"
+        reason.fixture(
+          "two-actual-grants-stamped-different",
+          "Two actual grants stamped at different revisions of the same source, with different frozen time fields"
+        )
       );
-      input(
+      established(
         completeList(newList) &&
           dataOf(newList).length === 1 &&
           dataOf(newList)[0]?.id === later &&
           dataOf(newList)[0]?.instance_id === servedHandle(current, instance) &&
           object(dataOf(newList)[0]?.data).body === IN,
-        "A changed-date and newly selected field witness under the new grant"
+        reason.fixture(
+          "changed-date-newly-selected-field",
+          "A changed-date and newly selected field witness under the new grant"
+        )
       );
       const currentMetadata = await frozenMetadata.get(family, metadataPath, { token: current.token });
       const repeatedMetadata = await frozenMetadata.get(family, metadataPath, { token: old.token });

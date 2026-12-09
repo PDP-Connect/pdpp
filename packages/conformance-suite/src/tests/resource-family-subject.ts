@@ -3,10 +3,12 @@
 //
 // Compare client response values with the fixture's independently configured internal identifier.
 
+import { needed } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { defineCase, grantOf, input, Observation, object, servedHandle } from "./resource-family-kit.ts";
+import { reason } from "../report/verdict.ts";
+import { defineCase, grantOf, Observation, object, servedHandle } from "./resource-family-kit.ts";
 
 function containsSubject(value: unknown, internalId: string): boolean {
   if (typeof value === "string") {
@@ -36,9 +38,12 @@ const subjectNeverNamedOnRecordReads = defineCase(
   ["8.3-2b", "8.L1997b"],
   async (family) => {
     const { instances, records, streams: names } = family.fixture.cast;
-    const internalId = input(
+    const internalId = needed(
       family.fixture.internalSubjectId || undefined,
-      "The independently configured private subject identifier"
+      reason.fixture(
+        "independently-configured-private-subject-identifier",
+        "The independently configured private subject identifier"
+      )
     );
     const seen = new Observation("Client record reads", true);
     const grant = await grantOf(family, [

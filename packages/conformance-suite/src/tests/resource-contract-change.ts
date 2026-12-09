@@ -2,16 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual as equal } from "node:util";
+import { needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision } from "../harness/http.ts";
+import { reason } from "../report/verdict.ts";
 import { exerciseProfile } from "./resource-extension-contracts.ts";
 import {
   dataOf,
   decodedListReply,
   defineCase,
   grantOf,
-  input,
   matchesResourceError,
   Observation,
   object,
@@ -40,9 +41,12 @@ function grant(family: ResourcesFamily) {
 }
 
 async function openContractChange(target: ResourcesFamily) {
-  const open = input(
+  const open = needed(
     target.openContractChange,
-    "A disposable operator control enabling another HTTP contract on the same resource"
+    reason.control(
+      "openContractChange",
+      "A disposable operator control enabling another HTTP contract on the same resource"
+    )
   );
   return await open();
 }
@@ -57,7 +61,10 @@ const defaultStable = defineCase("default-contract-survives-enabling-a-later-con
     const refused = await read(secondContract, { limit: "1" });
     if (!(secondContract !== CORE && selected(initial, CORE) && matchesResourceError(refused, "unsupported_version"))) {
       return seen.unobservable(
-        "An initial default Core 0.1 selection and a decoded refusal of the not-yet-enabled second contract"
+        reason.fixture(
+          "initial-default-core-0-1",
+          "An initial default Core 0.1 selection and a decoded refusal of the not-yet-enabled second contract"
+        )
       );
     }
     await enable();
@@ -65,7 +72,10 @@ const defaultStable = defineCase("default-contract-survives-enabling-a-later-con
     const later = await read(undefined, { limit: "1" });
     if (!selected(enabled, secondContract) || isNonDecision(later.status)) {
       return seen.unobservable(
-        "A successful explicit read under the newly enabled contract and a subsequent unversioned read"
+        reason.fixture(
+          "successful-explicit-read-newly-enabled",
+          "A successful explicit read under the newly enabled contract and a subsequent unversioned read"
+        )
       );
     }
     seen.expect(

@@ -4,11 +4,13 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual as equal } from "node:util";
+import { established, needed } from "../harness/case-stop.ts";
 import { EVIDENCE_PROFILE_V1 } from "../harness/evidence-profile-fixture.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import { isNonDecision } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import { EVIDENCE_DISCOVERY_MEMBER, EVIDENCE_DISCOVERY_SHA256 } from "../harness/resource-extension.ts";
+import { reason } from "../report/verdict.ts";
 import { openProfileControls, verifiesChain } from "./profile-evidence-controls.ts";
 import { evidenceFault } from "./record-wire.ts";
 import { protectedResourceMetadataUrl } from "./resource-family-access.ts";
@@ -18,7 +20,6 @@ import {
   decodedRecordReply,
   defineCase,
   grantOf,
-  input,
   instanceQuery,
   matchesResourceError,
   Observation,
@@ -44,9 +45,12 @@ const streamOf = (grant: ResourceGrant, name: string) =>
     .find((stream) => stream.name === name);
 
 async function deployment(target: ResourcesFamily, configuration: Configuration) {
-  const open = input(
+  const open = needed(
     target.openExtensionDeployment,
-    "A deployment-provided complete inventory of installed extension profiles"
+    reason.control(
+      "openExtensionDeployment",
+      "A deployment-provided complete inventory of installed extension profiles"
+    )
   );
   const opened = await open(configuration);
   if (configuration === "core-only" && opened.installedProfiles.length === 0) {
@@ -63,11 +67,14 @@ async function deployment(target: ResourcesFamily, configuration: Configuration)
     return opened;
   }
   await opened.close();
-  return input(
+  return needed(
     undefined as typeof opened | undefined,
-    configuration === "core-only"
-      ? "An operator inventory establishing that the deployment implements no extension profile"
-      : "A deployment inventory naming the pinned optional evidence-discovery fixture profile"
+    reason.fixture(
+      "configuration-core-only-operator-inventory",
+      configuration === "core-only"
+        ? "An operator inventory establishing that the deployment implements no extension profile"
+        : "A deployment inventory naming the pinned optional evidence-discovery fixture profile"
+    )
   );
 }
 
@@ -76,26 +83,41 @@ export async function exerciseProfile(
   seen: Observation,
   contracts: readonly string[] = ["0.1"]
 ) {
-  const open = input(
+  const open = needed(
     family.openEvidenceProfile,
-    "The registered profile's independent producer, attester and read control"
+    reason.control(
+      "resources.openEvidenceProfile",
+      "The registered profile's independent producer, attester and read control"
+    )
   );
   const fixture = await open();
-  const registered = input(
+  const registered = needed(
     "profileSha256" in fixture && fixture.profileSha256 === EVIDENCE_PROFILE_V1.sha256 ? fixture : undefined,
-    "A deployment implementing the signed evidence binding registered by this companion profile"
+    reason.fixture(
+      "deployment-implementing-signed-evidence-binding",
+      "A deployment implementing the signed evidence binding registered by this companion profile"
+    )
   );
   const control = await openProfileControls(registered, PROFILE_RECORD_TITLE);
   const id = registered.records.probe;
   const { stream, client } = registered;
   const { instance } = client.audience;
   const accepted = await registered.writeRecord(id, { title: PROFILE_RECORD_TITLE, body: "withheld" });
-  input(accepted, "The independent producer acknowledgement for the record under test");
+  established(
+    accepted,
+    reason.fixture(
+      "independent-producer-acknowledgement-record-test",
+      "The independent producer acknowledgement for the record under test"
+    )
+  );
   const path = `/streams/${encodeURIComponent(stream)}/records`;
   const invalid = control.attest(id, { id: "altered" }, { signedValue: "different signed value" });
-  input(
+  established(
     await control.submit(id, [control.attest(id, { id: "discovery" }), invalid]),
-    "A producer acknowledgement for the paired valid and altered evidence items"
+    reason.fixture(
+      "producer-acknowledgement-paired-valid-altered",
+      "A producer acknowledgement for the paired valid and altered evidence items"
+    )
   );
   const captures = await Promise.all(
     contracts.map(async (contract) => {
@@ -106,13 +128,16 @@ export async function exerciseProfile(
         query: instanceQuery(family, instance),
       });
       const row = object(detail.json);
-      input(
+      established(
         decodedRecordReply(detail, id) &&
           row.stream === stream &&
           row.instance_id === instance &&
           detail.headers.get("pdpp-version") === contract &&
           object(row.data).title === PROFILE_RECORD_TITLE,
-        "The registered profile's known record on an authorized detail read under each selected contract"
+        reason.fixture(
+          "registered-profile-s-known-record",
+          "The registered profile's known record on an authorized detail read under each selected contract"
+        )
       );
       const items = rows(row.evidence).map(object);
       const source = items.find((item) => item.id === "discovery" && item.type === control.clientType);
@@ -145,7 +170,9 @@ const noExtensions = defineCase("core-only-metadata-omits-capabilities", ["8.L20
     const seen = new Observation("Resource metadata of an independently provisioned Core-only deployment", true);
     const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
     if (metadata.status !== 200 || object(metadata.json).resource !== family.resource) {
-      return seen.unobservable("The Core-only resource's own decoded protected resource metadata");
+      return seen.unobservable(
+        reason.fixture("core-only-resource-s-own", "The Core-only resource's own decoded protected resource metadata")
+      );
     }
     seen.expect(
       !Object.hasOwn(object(metadata.json), "capabilities"),
@@ -172,7 +199,10 @@ const discovery = defineCase(
       } = await exerciseProfile(family, seen);
       if (!(exercised?.verified && metadata.status === 200 && object(metadata.json).resource === family.resource)) {
         return seen.unobservable(
-          "The registered profile's independently verifiable operation and the target's own resource metadata"
+          reason.fixture(
+            "registered-profile-s-independently-verifiable",
+            "The registered profile's independently verifiable operation and the target's own resource metadata"
+          )
         );
       }
       seen.expect(
@@ -202,12 +232,17 @@ const exactShapes = defineCase("profile-keeps-exact-tombstone-and-evidence-shape
       instance,
       captures: [capture],
     } = await exerciseProfile(family, seen);
-    const { detail, row, verified } = input(capture, "A deciding profile-enabled evidence response");
+    const { detail, row, verified } = needed(
+      capture,
+      reason.fixture("deciding-profile-enabled-evidence-response", "A deciding profile-enabled evidence response")
+    );
     const relevantEvidence = rows(row.evidence)
       .map(object)
       .some((item) => item.id === "discovery" && item.type === EVIDENCE_PROFILE_V1.client);
     if (!relevantEvidence) {
-      return seen.unobservable("A served evidence item of the registered profile");
+      return seen.unobservable(
+        reason.fixture("served-evidence-item-registered-profile", "A served evidence item of the registered profile")
+      );
     }
     const error = evidenceFault(row);
     if (error) {
@@ -215,7 +250,12 @@ const exactShapes = defineCase("profile-keeps-exact-tombstone-and-evidence-shape
       return seen.outcome();
     }
     if (!verified) {
-      return seen.unobservable("An independently verified evidence item before the profile-backed record is removed");
+      return seen.unobservable(
+        reason.fixture(
+          "independently-verified-evidence-item-profile",
+          "An independently verified evidence item before the profile-backed record is removed"
+        )
+      );
     }
     const { token } = registered.client;
     const first = await seen.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
@@ -227,17 +267,32 @@ const exactShapes = defineCase("profile-keeps-exact-tombstone-and-evidence-shape
         dataOf(first).some((item) => item.id === id && item.instance_id === instance && item.deleted !== true)
       )
     ) {
-      return seen.unobservable("An opening sync checkpoint that served the profile-backed record");
+      return seen.unobservable(
+        reason.fixture(
+          "opening-sync-checkpoint-served-profile",
+          "An opening sync checkpoint that served the profile-backed record"
+        )
+      );
     }
     if (!(await registered.writeRecord(id, null))) {
-      return seen.unobservable("The producer acknowledgement for deletion of the profile-backed record");
+      return seen.unobservable(
+        reason.fixture(
+          "producer-acknowledgement-deletion-profile-backed",
+          "The producer acknowledgement for deletion of the profile-backed record"
+        )
+      );
     }
     const next = await seen.get(family, path, { token, query: { changes_since: checkpoint, limit: "100" } });
     const tombstone = dataOf(next).find(
       (item) => item.id === id && item.instance_id === instance && item.deleted === true
     );
     if (!(decodedListReply(next) && tombstone)) {
-      return seen.unobservable("A resumed sync response containing the exact removed record's tombstone");
+      return seen.unobservable(
+        reason.fixture(
+          "resumed-sync-response-containing-exact",
+          "A resumed sync response containing the exact removed record's tombstone"
+        )
+      );
     }
     seen.expect(
       equal(Object.keys(tombstone).sort(compareCodePoints), CLIENT_TOMBSTONE) &&
@@ -264,9 +319,12 @@ async function projectionArm(family: ResourcesFamily, seen: Observation) {
   const before = await grantOf(family, selection);
   const frozen = streamOf(before, name);
   const declaration = object(object(before.issuedGrant).source_declaration).version;
-  const publish = input(
+  const publish = needed(
     family.publishTimeRevision,
-    "A controlled source declaration revision with the old grant still valid"
+    reason.control(
+      "resources.publishTimeRevision",
+      "A controlled source declaration revision with the old grant still valid"
+    )
   );
   const route = `/streams/${encodeURIComponent(name)}`;
   const list = `${route}/records`;
@@ -274,12 +332,15 @@ async function projectionArm(family: ResourcesFamily, seen: Observation) {
   const revision = "9001";
   await publish({ version: revision, field: "body" });
   const after = await grantOf(family, selection);
-  input(
+  established(
     typeof declaration === "string" &&
       declaration !== revision &&
       object(object(after.issuedGrant).source_declaration).version === revision &&
       sameFields(frozen?.fields, fields),
-    "Independent pre-revision grant terms and a newly issued grant pinning the changed declaration"
+    reason.fixture(
+      "independent-pre-revision-grant-terms",
+      "Independent pre-revision grant terms and a newly issued grant pinning the changed declaration"
+    )
   );
   const metadata = await seen.get(family, route, { token: before.token });
   const permitted = await seen.get(family, list, { token: before.token, query: { fields: "title", limit: "100" } });
@@ -322,9 +383,12 @@ const projection = defineCase(
         const {
           captures: [capture],
         } = await exerciseProfile(enabled.family, seen);
-        const { detail } = input(
+        const { detail } = needed(
           capture?.verified ? capture : undefined,
-          "An independently verified operation on the enabled optional profile"
+          reason.fixture(
+            "independently-verified-operation-enabled-optional",
+            "An independently verified operation on the enabled optional profile"
+          )
         );
         const core = await projectionArm(plain.family, seen);
         const companion = await projectionArm(enabled.family, seen);
@@ -396,9 +460,12 @@ const RESERVED_TRAINING_IDENTIFIER = "https://pdpp.dev/processing/ai_training";
 
 async function grantScopeArm(target: Awaited<ReturnType<typeof deployment>>, seen: Observation) {
   const { family } = target;
-  const requestProcessing = input(
+  const requestProcessing = needed(
     target.requestProcessingPermission,
-    "A captured authorization exchange requesting an unsupported processing permission with the same selection"
+    reason.control(
+      "requestProcessingPermission",
+      "A captured authorization exchange requesting an unsupported processing permission with the same selection"
+    )
   );
   const { streams, records, instances, titles } = family.fixture.cast;
   const selection = [
@@ -410,10 +477,16 @@ async function grantScopeArm(target: Awaited<ReturnType<typeof deployment>>, see
     },
   ];
   const issued = await grantOf(family, selection);
-  const raw = input(issued.issuedGrant, "The actual frozen grant from ordinary OAuth issuance");
-  const terms = input(
+  const raw = established(
+    issued.issuedGrant,
+    reason.fixture("actual-frozen-grant-ordinary-oauth", "The actual frozen grant from ordinary OAuth issuance")
+  );
+  const terms = needed(
     streamOf(issued, streams.primary),
-    "The selected stream and frozen authorization context from issuance"
+    reason.fixture(
+      "selected-stream-frozen-authorization-context",
+      "The selected stream and frozen authorization context from issuance"
+    )
   );
   const request = await requestProcessing(selection, RESERVED_TRAINING_IDENTIFIER);
   const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
@@ -449,9 +522,9 @@ const grantMeaning = defineCase(
         const {
           captures: [capture],
         } = await exerciseProfile(enabled.family, seen);
-        const { detail } = input(
+        const { detail } = needed(
           capture?.verified ? capture : undefined,
-          "The independently verified optional capability"
+          reason.fixture("independently-verified-optional-capability", "The independently verified optional capability")
         );
         const basic = await grantScopeArm(plain, seen);
         const companion = await grantScopeArm(enabled, seen);

@@ -12,7 +12,6 @@ import { OWNER_LIST_SORT_WITNESSES, RECORD_LIST_TIME_WINDOW } from "../harness/o
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import {
-  advisory,
   arrange,
   fail,
   inconclusive,
@@ -20,6 +19,7 @@ import {
   pass,
   shareObservation,
   topologyGate,
+  warning,
 } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { compareConsentTimes, isConsentTimeValue, parseRfc3339Instant } from "../source/consent-time.ts";
@@ -878,7 +878,7 @@ export const OPERATOR_HTTP_CASES = [
       }
       return typeof body.resource_name === "string" && body.resource_name.trim()
         ? pass([observed.evidence])
-        : advisory("The resource metadata omitted a human-readable resource_name.");
+        : warning("The resource metadata omitted a human-readable resource_name.");
     }
   ),
   operatorCase(

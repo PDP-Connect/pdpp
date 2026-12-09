@@ -2,12 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-import { needed } from "../harness/case-stop.ts";
+import { established, needed, stop } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import {
   dataOf,
@@ -16,7 +15,6 @@ import {
   errorOf,
   grantOf,
   idsOf,
-  input,
   joinOutcomes,
   matchesResourceError,
   matchesResourceErrorTable,
@@ -56,7 +54,13 @@ class OwnerProbe extends Observation {
   }
 
   get fixture() {
-    return input(this.family.fixture.ownerQuery, "Disposable fixture with independently arranged owner query controls");
+    return needed(
+      this.family.fixture.ownerQuery,
+      reason.fixture(
+        "disposable-fixture-independently-arranged-owner",
+        "Disposable fixture with independently arranged owner query controls"
+      )
+    );
   }
 
   list(stream: string, query: Query = {}, token = this.owner) {
@@ -75,7 +79,7 @@ class OwnerProbe extends Observation {
 
   control(matches: boolean, label: string, reply: PdppResponse) {
     if (!matches) {
-      throw new MissingFamilyInput(`A positive control for ${label}`, { owner: "target" });
+      throw stop.fixture("positive-control", `A positive control for ${label}`);
     }
     this.expect(true, `Observed the positive control for ${label}.`, "", [reply]);
   }
@@ -133,9 +137,9 @@ const mutex: Inspect = async (probe) => {
         rows(item.fields).length > 0 &&
         !rows(item.fields).includes(fields)
     );
-  const view = input(
+  const view = established(
     typeof definition?.id === "string" && definition.id,
-    "A published view distinct from the plain field selection"
+    reason.fixture("published-view-distinct-plain-field", "A published view distinct from the plain field selection")
   );
   const required = rows(object(document.schema).required).filter((field): field is string => typeof field === "string");
   const viewFields = rows(definition?.fields).filter((field): field is string => typeof field === "string");
@@ -201,13 +205,19 @@ function invalidFilters(requireCode: boolean): Inspect {
 }
 
 function isolatedOwnerScopes({ insideIdentity, outside }: OwnerProbe["fixture"]["scope"]) {
-  const inside = input(insideIdentity, "Independently seeded identity of the in-scope owner record");
+  const inside = needed(
+    insideIdentity,
+    reason.fixture(
+      "independently-seeded-identity-scope-owner",
+      "Independently seeded identity of the in-scope owner record"
+    )
+  );
   const axes = ["subject", "source", "connection"] as const;
   for (const axis of axes) {
     const partner = outside.find(({ boundary }) => boundary === axis)?.identity;
-    input(
+    established(
       partner && axes.every((dimension) => (partner[dimension] !== inside[dimension]) === (dimension === axis)),
-      `A seeded owner witness that differs only in ${axis}`
+      reason.fixture("seeded-owner-witness-differs-only", `A seeded owner witness that differs only in ${axis}`)
     );
   }
   return outside;
@@ -239,7 +249,13 @@ function firstOwnerRecord(probe: OwnerProbe, reply: PdppResponse) {
 const noClientProjection: Inspect = async (probe) => {
   const { instances, records } = probe.family.fixture.cast;
   const required = probe.family.fixture.streams.find(({ name }) => name === probe.primary)?.requiredFields ?? [];
-  input(!required.includes("body"), "An optional stored body outside the narrow client field selection");
+  established(
+    !required.includes("body"),
+    reason.fixture(
+      "optional-stored-body-outside-narrow",
+      "An optional stored body outside the narrow client field selection"
+    )
+  );
   const { token } = await grantOf(probe.family, [
     { name: probe.primary, fields: [...new Set([...required, "id", "title"])], instanceIds: [instances.first] },
   ]);
@@ -263,11 +279,20 @@ const noClientProjection: Inspect = async (probe) => {
 
 // Core 410, 449 and 2223: judge the schema floor separately from the absence of a client grant.
 const ownerSchemaFloor: Inspect = async (probe) => {
-  const required = input(
+  const required = needed(
     probe.family.fixture.streams.find(({ name }) => name === probe.primary)?.requiredFields,
-    "An independently seeded stream schema-required field inventory"
+    reason.fixture(
+      "independently-seeded-stream-schema-required",
+      "An independently seeded stream schema-required field inventory"
+    )
   );
-  input(required.length > 0 && !required.includes("body"), "A nonempty schema floor distinct from the selected field");
+  established(
+    required.length > 0 && !required.includes("body"),
+    reason.fixture(
+      "nonempty-schema-floor-distinct-selected",
+      "A nonempty schema floor distinct from the selected field"
+    )
+  );
   const baseline = await probe.list(probe.primary);
   const full = object(firstOwnerRecord(probe, baseline)?.data);
   probe.control(
@@ -329,9 +354,12 @@ const declaredRange: Inspect = async (probe) => {
 // Core 1499–1515, 2241 and 2601. Use independent frozen expectations and separate valid and invalid bounds.
 const typedRange: Inspect = async (probe) => {
   const { probes, constrained } = probe.family.fixture.cast.time;
-  input(
+  established(
     probes.length > 0 && constrained.length > 0,
-    "Synthetic date and date-time rows with independent comparison expectations"
+    reason.fixture(
+      "synthetic-date-date-time-rows",
+      "Synthetic date and date-time rows with independent comparison expectations"
+    )
   );
   const formats = new Set<string>();
   const comparisons: { combined: PdppResponse; expected: readonly string[] }[] = [];
@@ -393,7 +421,10 @@ const typedRange: Inspect = async (probe) => {
     );
     comparisons.push({ combined, expected });
   }
-  input(formats.size === 2, "Both a date and a date-time range declaration");
+  established(
+    formats.size === 2,
+    reason.fixture("both-date-date-time-range", "Both a date and a date-time range declaration")
+  );
   for (const sample of constrained) {
     const { stream, field, range, valid } = sample;
     const isDate = range.since.length === 10;
@@ -466,7 +497,10 @@ function relationship(check: ExpansionCheck): Inspect {
     );
     if (check === "instance" || check === "scope") {
       const related = relation(many)?.stream;
-      const relatedStream = input(typeof related === "string" && related, "The declared expansion target stream");
+      const relatedStream = established(
+        typeof related === "string" && related,
+        reason.fixture("declared-expansion-target-stream", "The declared expansion target stream")
+      );
       if (check === "instance") {
         const visible = await probe.list(relatedStream);
         probe.control(
@@ -487,7 +521,13 @@ function relationship(check: ExpansionCheck): Inspect {
         const witnesses = isolatedOwnerScopes(fixture.scope);
         const ids: string[] = [];
         for (const { token, boundary, expansionId } of witnesses) {
-          const id = input(expansionId, `A related record seeded in the independently scoped ${boundary} context`);
+          const id = needed(
+            expansionId,
+            reason.fixture(
+              "related-record-seeded-independently-scoped",
+              `A related record seeded in the independently scoped ${boundary} context`
+            )
+          );
           // biome-ignore lint/performance/noAwaitInLoops: each witness is read with its own owner credential.
           const visible = await probe.list(relatedStream, {}, token);
           probe.control(
@@ -552,15 +592,21 @@ const invalidExpandError: Inspect = async (probe) => {
   const stream = probe.family.fixture.ownerQuery?.expansion.stream ?? probe.primary;
   const { document, reply } = await probe.metadata(stream);
   const expansionNames = rows(object(document.query).expand).map((entry) => object(entry).name);
-  const expandable = input(
+  const expandable = needed(
     expansionNames.find((name): name is string => typeof name === "string"),
-    "An advertised expansion to exercise as a positive control"
+    reason.fixture(
+      "advertised-expansion-exercise-positive-control",
+      "An advertised expansion to exercise as a positive control"
+    )
   );
-  const structural = input(
+  const structural = needed(
     rows(document.relationships)
       .map((entry) => object(entry).name)
       .find((name): name is string => typeof name === "string" && !expansionNames.includes(name)),
-    "An advertised structural relation that does not appear in query.expand"
+    reason.fixture(
+      "advertised-structural-relation-does-not",
+      "An advertised structural relation that does not appear in query.expand"
+    )
   );
   probe.control(true, "a structural relation and a separately advertised expansion", reply);
   const expanded = await probe.list(stream, { "expand[]": expandable });
@@ -643,9 +689,12 @@ const checkpoint = (reply: PdppResponse) => {
 
 async function projectionArm(probe: OwnerProbe, query: Query, label: string) {
   const { records, titles, instances } = probe.family.fixture.cast;
-  const write = input(
+  const write = needed(
     probe.family.controls?.write,
-    "A control that changes visible and hidden fixture fields between owner sessions"
+    reason.control(
+      "resources.family.controls.write",
+      "A control that changes visible and hidden fixture fields between owner sessions"
+    )
   );
   const patch = (data: Record<string, unknown>) =>
     write({ kind: "patch", stream: probe.primary, instanceId: instances.first, id: records.shared, data });
@@ -665,7 +714,13 @@ async function projectionArm(probe: OwnerProbe, query: Query, label: string) {
     current
   );
   const start = await probe.list(probe.primary, { ...query, changes_since: "beginning" });
-  const token = input(checkpoint(start), "A terminal owner checkpoint for the projection control");
+  const token = needed(
+    checkpoint(start),
+    reason.fixture(
+      "terminal-owner-checkpoint-projection-control",
+      "A terminal owner checkpoint for the projection control"
+    )
+  );
   const first = dataOf(start).find((row) => row.id === records.shared && row.instance_id === before?.instance_id);
   probe.control(
     same(Object.keys(object(first?.data)).sort(compareCodePoints), ["id", "title"]) &&
@@ -718,10 +773,19 @@ const syncProjectionCase = {
 
 const syncViewBinding: Inspect = async (probe) => {
   const { view, changeView } = probe.fixture;
-  const change = input(changeView, "A disposable control that changes the published field set of the same view");
+  const change = needed(
+    changeView,
+    reason.fixture(
+      "disposable-control-changes-published-field",
+      "A disposable control that changes the published field set of the same view"
+    )
+  );
   const id = probe.family.fixture.cast.records.shared;
   const before = await probe.list(probe.primary, { view, changes_since: "beginning" });
-  const old = input(checkpoint(before), "A terminal checkpoint bound to the original owner view");
+  const old = needed(
+    checkpoint(before),
+    reason.fixture("terminal-checkpoint-bound-original-owner", "A terminal checkpoint bound to the original owner view")
+  );
   const stable = await probe.list(probe.primary, { view, changes_since: old });
   await change(["body"]);
   try {

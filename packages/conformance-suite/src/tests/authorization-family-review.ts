@@ -64,9 +64,6 @@ function closedRulesVerdict(verdict: AssertionOutcome): AssertionOutcome {
   }
   const context =
     "An accepted ordinary control, to tie the refusal of the independent-recipient permission request to the permission.";
-  if (verdict.outcome === "not-verified") {
-    return { ...verdict, missingInput: `${context} ${verdict.missingInput}` };
-  }
   if ("reason" in verdict) {
     return { ...verdict, reason: { ...verdict.reason, text: `${context} ${verdict.reason.text}` } } as typeof verdict;
   }
@@ -1230,9 +1227,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
       redirect.origin === "https://unregistered.conformance.invalid";
     const noninteractiveUnproven = noninteractive.some(({ response }) => response.unprovenCorrelation);
     const source = "PAR, callback validation and noninteractive authorization";
-    const undecided = (missingInput: string): AssertionOutcome => ({
+    const undecided = (lacks: string): AssertionOutcome => ({
       outcome: "inconclusive" as const,
-      reason: reason.rerun(missingInput),
+      reason: reason.rerun(lacks),
     });
     const entryVerdict = observed(
       source,

@@ -4,7 +4,7 @@
 // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
 
 import { isDeepStrictEqual } from "node:util";
-import { PreconditionFailed } from "../harness/adapter.ts";
+import { isStop, needed } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import {
   FIELD_ORDER_PROBE_LIMIT,
@@ -13,14 +13,14 @@ import {
   UNISSUED_TOKEN_PROBE,
 } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { CoreContractUnavailable, isNonDecision, resolveResponseLink } from "../harness/http.ts";
+import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { canonicalJson } from "../harness/lifecycle-wire-trace.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import { judgePreLookup } from "../harness/resource-review-receipts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import {
   dataOf,
   decodedListReply,
@@ -30,7 +30,6 @@ import {
   errorOf,
   grantOf,
   idsOf,
-  input,
   instanceQuery,
   joinOutcomes,
   matchesResourceError,
@@ -84,7 +83,13 @@ function fieldOrder(record: "4.7-14a" | "4.7-14b" | "4.7-14c", slug: string): Fa
   return defineCase(slug, [record], async (family) => {
     const introspection =
       record === "4.7-14b"
-        ? input(family.introspection, "A cooperating AS control for an inactive answer to the same grant")
+        ? needed(
+            family.introspection,
+            reason.control(
+              "resources.introspection",
+              "A cooperating AS control for an inactive answer to the same grant"
+            )
+          )
         : undefined;
     const { instances, streams } = family.fixture.cast;
     const { token } = await grantOf(family, [
@@ -136,8 +141,11 @@ function fieldOrder(record: "4.7-14a" | "4.7-14b" | "4.7-14c", slug: string): Fa
     }
     if (!expected || baseline.status !== 403 || errorOf(baseline).code !== "field_not_granted") {
       return {
-        outcome: "not-verified",
-        missingInput: "The deciding refusal and a live granted-stream control that reaches field comparison.",
+        outcome: "not-run",
+        reason: reason.fixture(
+          "deciding-refusal-live-granted-stream",
+          "The deciding refusal and a live granted-stream control that reaches field comparison."
+        ),
       };
     }
     return { outcome: "pass", evidence };
@@ -224,7 +232,7 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   );
   const { ownerToken } = family;
   if (!ownerToken) {
-    return seen.unobservable("Owner token for the store");
+    return seen.unobservable(reason.control("resources.ownerToken", "Owner token for the store"));
   }
   const before = await seen.get(family, deletePath, { token, query: selector });
   seen.expectResponse(
@@ -288,7 +296,7 @@ async function observeInstanceLeg(family: ResourcesFamily): Promise<AssertionOut
       "A grant for the other instance lists only that instance's records"
     );
   } catch (error) {
-    if (!(error instanceof MissingFamilyInput)) {
+    if (!isStop(error)) {
       throw error;
     }
     leg.unresolved(`the instance-restricted read (${error.message})`);
@@ -640,7 +648,10 @@ const errors = defineCase(
 const MISSING_FIELD = "pdpp_fixture_missing_field";
 
 const ownerCurrentFieldError = defineCase("owner-current-field-error", ["8.L2416a"], async (family) => {
-  const ownerBearer = input(family.ownerToken, "An owner token for a current-capability read.");
+  const ownerBearer = needed(
+    family.ownerToken,
+    reason.control("resources.ownerToken", "An owner token for a current-capability read.")
+  );
   const { streams } = family.fixture.cast;
   const endpoint = `/streams/${encodeURIComponent(streams.primary)}/records`;
   const seen = new Observation("Owner-current field refusal", true);
@@ -662,7 +673,10 @@ const ownerCurrentFieldError = defineCase("owner-current-field-error", ["8.L2416
   });
   if (!(decodedListReply(control) && projects)) {
     return seen.unobservable(
-      "A successful owner-current read with the seeded title field that omits a field the unprojected read carries."
+      reason.fixture(
+        "successful-owner-current-read-seeded",
+        "A successful owner-current read with the seeded title field that omits a field the unprojected read carries."
+      )
     );
   }
   const reply = await seen.get(family, endpoint, {
@@ -768,7 +782,10 @@ const unknownParameters = defineCase(
     const ordinary = await control.get(family, path, { token });
     if (!decodedListReply(ordinary) || dataOf(ordinary).length === 0) {
       return control.unobservable(
-        "A populated list for the same grant, path and supported request before judging query rejection"
+        reason.fixture(
+          "populated-list-grant-path-supported",
+          "A populated list for the same grant, path and supported request before judging query rejection"
+        )
       );
     }
     for (const query of [
@@ -856,8 +873,11 @@ async function observeCrossContractTokens(
 ): Promise<AssertionOutcome> {
   if (alternate === undefined) {
     return {
-      outcome: "not-verified",
-      missingInput: "Observation of 8.17-18: a second supported HTTP contract on the same resource",
+      outcome: "not-run",
+      reason: reason.fixture(
+        "observation-8-17-18-second",
+        "Observation of 8.17-18: a second supported HTTP contract on the same resource"
+      ),
     };
   }
   const seen = new Observation("Core 0.1 continuation values replayed under another supported contract", true);
@@ -1304,7 +1324,7 @@ const clientMetadata = defineCase(
     ] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: capture each independently granted metadata exchange in order.
       const reply = await read.get(family, `/streams/${names.primary}`, { token: grant.token }).catch((error) => {
-        if (!(error instanceof CoreContractUnavailable)) {
+        if (!isStop(error)) {
           throw error;
         }
       });
@@ -1396,7 +1416,7 @@ const ownerMetadata = defineCase(
     const { streams: names } = family.fixture.cast;
     const scope = new Observation("Owner stream metadata access within the fixture's store", true);
     const contents = new Observation("Owner stream metadata versus independently arranged current capabilities", true);
-    const owner = input(family.ownerToken, "Owner token for the store");
+    const owner = needed(family.ownerToken, reason.control("resources.ownerToken", "Owner token for the store"));
     let populatedQuery = false;
     for (const name of [names.primary, names.related]) {
       // biome-ignore lint/performance/noAwaitInLoops: each observation binds its response to its own seeded stream.
@@ -1733,7 +1753,7 @@ const metadataMembers = defineCase(
           token: grant.token,
         });
       } catch (error) {
-        if (!(error instanceof PreconditionFailed || error instanceof MissingFamilyInput)) {
+        if (!(isStop(error) || isStop(error))) {
           throw error;
         }
         listingInput = error.message;
@@ -1752,12 +1772,18 @@ const metadataMembers = defineCase(
         byRecord: {
           "RS-16a": seen.outcome(),
           "8.L2044a": {
-            outcome: "not-verified",
-            missingInput: "A decoded metadata document naming the Core query base",
+            outcome: "not-run",
+            reason: reason.fixture(
+              "decoded-metadata-document-naming-core",
+              "A decoded metadata document naming the Core query base"
+            ),
           },
           "8.L2054a": {
-            outcome: "not-verified",
-            missingInput: "A decoded metadata document naming the authorization servers",
+            outcome: "not-run",
+            reason: reason.fixture(
+              "decoded-metadata-document-naming-authorization",
+              "A decoded metadata document naming the authorization servers"
+            ),
           },
         },
       };
@@ -1944,7 +1970,7 @@ const metadataTruth = defineCase(
         [metadata, owner]
       );
     } else if (isAuthorizationRefusal(owner)) {
-      selfExport.unresolved("An owner bearer independently authorized for this stream and read operation");
+      selfExport.unresolved("An owner credential independently authorized for this stream and read operation");
       // Self-export is optional, so use the owner-scoped stream listing as a separate witness.
       const ownerListing = await kinds.get(family, "/streams", { token: ownerToken });
       if (decodedStreamListReply(ownerListing)) {
@@ -2030,7 +2056,12 @@ const streamCountScopes = defineCase("stream-list-counts-match-token-scope", ["8
     fixture: { ownerStreams },
   } = family;
   if (!(ownerToken && ownerStreams)) {
-    return seen.unobservable("An owner credential and independently arranged stream inventory for its store");
+    return seen.unobservable(
+      reason.fixture(
+        "owner-credential-independently-arranged-stream",
+        "An owner credential and independently arranged stream inventory for its store"
+      )
+    );
   }
   await compareStreamCounts(family, seen, ownerToken, ownerStreams, "owner");
   return seen.outcome();
@@ -2042,7 +2073,12 @@ const consentResourceName = defineCase("metadata-publishes-consent-resource-name
   const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
   const body = object(metadata.json);
   if (metadata.status !== 200 || body.resource !== family.resource) {
-    return seen.unobservable("Decoded RFC 9728 metadata identifying the tested resource");
+    return seen.unobservable(
+      reason.fixture(
+        "decoded-rfc-9728-metadata-identifying",
+        "Decoded RFC 9728 metadata identifying the tested resource"
+      )
+    );
   }
   const name = body.resource_name;
   const hasName = typeof name === "string" && name.trim().length > 0 && !CONTROL_CHARACTER.test(name);

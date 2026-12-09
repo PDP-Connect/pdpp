@@ -14,14 +14,14 @@
 // Cases that require destructive setup run only on adapter-declared disposable records.
 
 import type { IssuedGrant, SeededStream, TargetAdapter } from "../harness/adapter.ts";
-import { PreconditionFailed } from "../harness/adapter.ts";
+import { isStop, stopEvidence, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { CoreContractUnavailable, errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
+import { errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, isUndecided, notRun, pass, suiteError, undecidedText } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass, stopVerdict, suiteError } from "../harness/runner.ts";
 import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
 import type { Evidence } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import type { ConsentTimeFormat } from "../source/consent-time.ts";
 import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
 import { clientSyncCheckpointContext } from "./record-context.ts";
@@ -207,11 +207,9 @@ async function walkBeginningSync(
     const drained = await drainSyncSession({ ...options, cursor: first.next_cursor, limit: "1" });
     return "terminalToken" in drained ? { paged: true, terminalToken: drained.terminalToken } : drained;
   } catch (error) {
-    if (error instanceof CoreContractUnavailable) {
-      evidence.push(error.evidence);
-    }
-    if (error instanceof PreconditionFailed) {
-      return { fail: error.message };
+    if (isStop(error)) {
+      evidence.push(...stopEvidence(error));
+      return { unavailable: error.message };
     }
     throw error;
   }
@@ -296,8 +294,8 @@ async function checkStreamEnumeration(
       ? await checkStreamBeginningSync(context, { grant, stream }, "record-enumeration")
       : notRun(reason.control("issueGrant", "The target could not issue a grant for this stream."));
   } catch (error) {
-    if (error instanceof PreconditionFailed) {
-      return notRun(reason.control("issueGrant", error.message));
+    if (isStop(error)) {
+      return stopVerdict(stopOutcomeOf(error), stopEvidence(error));
     }
     throw error;
   }
@@ -316,13 +314,10 @@ async function checkRecordEnumeration(context: Parameters<ConformanceCase["run"]
     evidence.push(...(result.evidence ?? []));
     if (result.outcome === "fail") {
       failure ??= `Stream "${stream.name}": ${result.detail}`;
-    } else if (isUndecided(result)) {
-      const detail = `Stream "${stream.name}": ${undecidedText(result)}`;
+    } else if (isUndecidedOutcome(result)) {
+      const detail = `Stream "${stream.name}": ${result.reason.text}`;
       // Keep each verdict tied to its own reason type.
       switch (result.outcome) {
-        case "not-verified":
-          incomplete ??= inconclusive(detail);
-          break;
         case "inconclusive":
           incomplete ??= { ...result, reason: { ...result.reason, text: detail } };
           break;
@@ -1951,8 +1946,8 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
           query: { ...syncQuery, changes_since: resumeToken },
         });
       } catch (error) {
-        if (error instanceof CoreContractUnavailable) {
-          return missing(error.message, [error.evidence]);
+        if (isStop(error)) {
+          return missing(error.message, stopEvidence(error));
         }
         throw error;
       }

@@ -60,8 +60,8 @@ const rejectsInvalidRetention: ConformanceCase = {
         },
         `Retention duration ${JSON.stringify(duration)} did not yield a decoded validation decision.`
       );
-      if ("missingInput" in decision) {
-        unresolved ??= decision.missingInput;
+      if ("lacks" in decision) {
+        unresolved ??= decision.lacks;
         continue;
       }
       if (

@@ -16,7 +16,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { unavailableHook } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, isUndecided, notRun, pass } from "../harness/runner.ts";
+import { arrange, fail, notRun, pass } from "../harness/runner.ts";
 import type {
   DisclosureFacet,
   DisclosureRetention,
@@ -26,7 +26,7 @@ import type {
   SafeRenderField,
   SelectionFixture,
 } from "../harness/selection-fixture.ts";
-import { reason } from "../report/verdict.ts";
+import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { detail } from "./selection-request-shape.ts";
 import { both, exactMinimum, object, select } from "./selection-resolution.ts";
 
@@ -130,7 +130,7 @@ function safeRenderCase(
             )
       );
     }
-    return verdicts.find((v) => v.outcome === "fail") ?? verdicts.find(isUndecided) ?? pass();
+    return verdicts.find((v) => v.outcome === "fail") ?? verdicts.find(isUndecidedOutcome) ?? pass();
   });
 }
 
@@ -290,7 +290,7 @@ function judge(
 }
 
 function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
-  return verdicts.find((v) => v.outcome === "fail") ?? verdicts.find(isUndecided) ?? pass();
+  return verdicts.find((v) => v.outcome === "fail") ?? verdicts.find(isUndecidedOutcome) ?? pass();
 }
 
 function finalReviewCase(

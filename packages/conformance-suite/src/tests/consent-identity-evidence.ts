@@ -13,7 +13,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { unavailableHook } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { advisory, arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass, warning } from "../harness/runner.ts";
 import type {
   ConsentLogoRender,
   ConsentLogoVariant,
@@ -349,7 +349,7 @@ function logoVerdict(unapproved: ConsentLogoRender | undefined, approved: Consen
   const monogram = unapproved.monogram?.trim();
   return monogram && unapproved.displayName.toLowerCase().includes(monogram.toLowerCase())
     ? pass()
-    : advisory("The unverified client's page shows no monogram generated from its resolved display name (a SHOULD).");
+    : warning("The unverified client's page shows no monogram generated from its resolved display name (a SHOULD).");
 }
 
 function logoCase(): ConformanceCase {

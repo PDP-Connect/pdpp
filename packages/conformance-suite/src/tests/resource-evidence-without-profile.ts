@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomUUID } from "node:crypto";
+import { isStop, stop } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
-import { CoreContractUnavailable } from "../harness/http.ts";
-import { IncompleteExchange } from "../harness/incomplete-exchange.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { dataOf, grantOf, instanceQuery, Observation, object, servedHandle } from "./resource-family-kit.ts";
 
@@ -34,7 +33,13 @@ const absent = (row: Readonly<Record<string, unknown>>) =>
 function sampledRead(seen: Observation, caseId: string, assertion: string): AssertionOutcome {
   const outcome = seen.sampledOutcome(caseId, assertion);
   return outcome.outcome === "pass" && !outcome.testedOn
-    ? { outcome: "not-verified", missingInput: "A captured exchange for the named evidence sample" }
+    ? {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "captured-exchange-named-evidence-sample",
+          "A captured exchange for the named evidence sample"
+        ),
+      }
     : outcome;
 }
 
@@ -42,7 +47,7 @@ export async function withoutEvidenceProfile(family: ResourcesFamily, caseId: st
   const { streams, instances, records } = family.fixture.cast;
   const declared = "The deployed evidence profile's producer, fixture and named independent verifier";
   if (family.fixture.evidenceProfile) {
-    throw new MissingFamilyInput(declared, { owner: "target" });
+    throw stop.fixture("declared", declared);
   }
   const stream = streams.primary;
   const instanceId = instances.first;
@@ -65,18 +70,21 @@ export async function withoutEvidenceProfile(family: ResourcesFamily, caseId: st
     row.instance_id !== handle ||
     row.stream !== stream
   ) {
-    throw new MissingFamilyInput("An ordinary decoded record read to observe delivery without an evidence profile", {
-      owner: "target",
-    });
+    throw stop.fixture(
+      "ordinary-decoded-record-read-observe",
+      "An ordinary decoded record read to observe delivery without an evidence profile"
+    );
   }
   if (!absent(row)) {
-    throw new MissingFamilyInput(declared, { owner: "target" });
+    throw stop.fixture("declared", declared);
   }
   const inventory = family.fixture.evidenceTypeInventory;
   const missingItem: AssertionOutcome = {
-    outcome: "not-verified",
-    missingInput:
-      "An independently prepared evidence item and positive verification control for this duty; the sampled record delivered no item.",
+    outcome: "not-run",
+    reason: reason.fixture(
+      "independently-prepared-evidence-item-positive",
+      "An independently prepared evidence item and positive verification control for this duty; the sampled record delivered no item."
+    ),
   };
   const conditional = (id: Parameters<typeof evidenceConditionAbsent>[0]): AssertionOutcome =>
     inventory && inventory.types.length === 0 && inventory.source.trim() && INVENTORY_SHA256.test(inventory.sha256)
@@ -91,9 +99,11 @@ export async function withoutEvidenceProfile(family: ResourcesFamily, caseId: st
           ]
         )
       : {
-          outcome: "not-verified",
-          missingInput:
-            "An independently observed evidence-type inventory or a positive item that exercises this Core condition.",
+          outcome: "not-run",
+          reason: reason.fixture(
+            "independently-observed-evidence-type-inventory",
+            "An independently observed evidence-type inventory or a positive item that exercises this Core condition."
+          ),
         };
   return {
     byRecord: {
@@ -127,7 +137,13 @@ async function tombstoneWithoutEvidence(
 ): Promise<AssertionOutcome> {
   const write = family.controls?.write;
   if (!write) {
-    return { outcome: "not-verified", missingInput: "A record write and deletion for a resumed sync tombstone" };
+    return {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "record-write-deletion-resumed-sync",
+        "A record write and deletion for a resumed sync tombstone"
+      ),
+    };
   }
 
   const seen = new Observation("Sync tombstone without an evidence profile", true);
@@ -144,17 +160,32 @@ async function tombstoneWithoutEvidence(
 
     if (before.status !== 200 || !live || live.deleted === true || typeof checkpoint !== "string" || !checkpoint) {
       return {
-        outcome: "not-verified",
-        missingInput: "A live record in the baseline sync and its completed checkpoint",
+        outcome: "not-run",
+        reason: reason.fixture(
+          "live-record-baseline-sync-completed",
+          "A live record in the baseline sync and its completed checkpoint"
+        ),
       };
     }
     if (!absent(live)) {
-      return { outcome: "not-verified", missingInput: "The sync evidence type's profile and independent verifier" };
+      return {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "sync-evidence-type-profile-independent",
+          "The sync evidence type's profile and independent verifier"
+        ),
+      };
     }
     const after = await read(checkpoint);
     const matching = dataOf(after).filter(record);
     if (after.status !== 200 || !matching.some(({ deleted }) => deleted === true)) {
-      return { outcome: "not-verified", missingInput: "A decoded tombstone after the fixture record was deleted" };
+      return {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "decoded-tombstone-fixture-record-was",
+          "A decoded tombstone after the fixture record was deleted"
+        ),
+      };
     }
     seen.expect(
       matching.every((row) => row.deleted === true && !Object.hasOwn(row, "evidence")),
@@ -168,13 +199,7 @@ async function tombstoneWithoutEvidence(
       "Deletion followed by a resumed sync returning a tombstone; evidence-only change eligibility was not exercised."
     );
   } catch (error) {
-    if (
-      !(
-        error instanceof MissingFamilyInput ||
-        error instanceof IncompleteExchange ||
-        error instanceof CoreContractUnavailable
-      )
-    ) {
+    if (!(isStop(error) || isStop(error) || isStop(error))) {
       throw error;
     }
     seen.unresolved("A completed sync across a fixture record deletion");

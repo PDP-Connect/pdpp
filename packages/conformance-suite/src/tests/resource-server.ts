@@ -23,11 +23,11 @@ import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isNonDecision, request, requestCore, requestCoreBytes } from "../harness/http.ts";
 import { isValidMediaType } from "../harness/media-type.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, isUndecided, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { noteCandidate490OwnerViews } from "../report/candidate-490.ts";
 import type { Evidence } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
 
@@ -304,8 +304,8 @@ function unsupportedShapeVerdict(
     },
     `No decoded ${role}-token refusal or served record page for the unsupported bracketed parameter.`
   );
-  if ("missingInput" in decision) {
-    return inconclusive(decision.missingInput, evidence);
+  if ("lacks" in decision) {
+    return inconclusive(decision.lacks, evidence);
   }
   if (decision.decision === "accepted") {
     return fail(`A ${role}-token request with limit[x] was served (${response.status}) instead of rejected.`, evidence);
@@ -2664,7 +2664,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const outcomes = [selected, status, param, omission];
       const result =
         outcomes.find(({ outcome }) => outcome === "fail") ??
-        outcomes.find(isUndecided) ??
+        outcomes.find(isUndecidedOutcome) ??
         pass([...selectionEvidence, ...evidence]);
       return {
         ...result,

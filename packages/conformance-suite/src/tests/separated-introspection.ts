@@ -6,7 +6,7 @@ import { unavailableHook } from "../harness/adapter.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, isUndecided, notRun, pass } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type {
   FrozenReadEvidence,
   IntrospectedIssuance,
@@ -19,7 +19,7 @@ import type {
 import { INTROSPECTION_TIME_VECTORS } from "../harness/separated-introspection.ts";
 import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
 import type { CaseScope } from "../report/result.ts";
-import { INPUT, reason } from "../report/verdict.ts";
+import { INPUT, isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { topologyDecision } from "../requirements/applicability.ts";
 import type { CoreCondition } from "../requirements/catalog.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
@@ -63,7 +63,7 @@ function separatedGate(adapter: Parameters<typeof topologyDecision>[1], cite?: C
       return notRun(
         reason.input(
           INPUT.roleManifest,
-          `Missing input: ${decision.missingInput} Set applicability.topology with the observed topology evidence, or expose a separatedIntrospectionFixture when the separated boundary exists.`
+          `${decision.reason.text} Set applicability.topology with the observed topology evidence, or expose a separatedIntrospectionFixture when the separated boundary exists.`
         )
       );
   }
@@ -379,7 +379,7 @@ function schemaFaults(evidence: FrozenReadEvidence, stream: Json): CaseVerdict {
 function faultsResult(verdicts: readonly CaseVerdict[]): CaseVerdict {
   return (
     verdicts.find((verdict) => verdict.outcome === "fail") ??
-    verdicts.find(isUndecided) ??
+    verdicts.find(isUndecidedOutcome) ??
     pass(verdicts.flatMap((verdict) => (verdict.outcome === "pass" ? (verdict.evidence ?? []) : [])))
   );
 }

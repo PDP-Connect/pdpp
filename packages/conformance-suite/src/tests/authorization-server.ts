@@ -21,20 +21,21 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { GrantRequest, TargetAdapter } from "../harness/adapter.ts";
+import { stop } from "../harness/case-stop.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, evidenceOf, isNonDecision, request } from "../harness/http.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import {
-  advisory,
   arrange,
   fail,
   inconclusive,
   notRun,
-  unverified as notVerified,
   pass,
   shareObservation,
+  stopVerdict,
+  warning,
 } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
@@ -347,6 +348,8 @@ function issueTokenGrant(adapter: TargetAdapter, selection: GrantRequest) {
 }
 
 const TOKEN_GRANT_SHAPE_CASE = "AS-32/token-response-carries-granted-authorization-details";
+/** The record that case judges: each authorization_details element carries the complete immutable grant. */
+const TOKEN_GRANT_SHAPE_RECORD_ID = "7.3-2";
 
 const captureTokenResult = shareObservation(async ({ adapter, streams }: CaseContext) => {
   const [stream] = streams;
@@ -395,9 +398,23 @@ const captureTokenAndRsGrants = shareObservation(async (context: CaseContext) =>
   if (!result.complete) {
     return {
       kind: "unavailable" as const,
-      verdict: notVerified("A complete client grant to compare with the authenticated RS.", result.evidence, {
-        blockedBy: TOKEN_GRANT_SHAPE_CASE,
-      }),
+      verdict: stopVerdict(
+        stop.blockedBy(
+          {
+            recordId: TOKEN_GRANT_SHAPE_RECORD_ID,
+            detail: "The token response did not carry one complete { type, grant } result for the bound grant.",
+            evidence: [
+              {
+                source: "token response",
+                observation:
+                  "The token response did not carry one complete { type, grant } result for the bound grant.",
+              },
+            ],
+          },
+          `A complete client grant to compare with the authenticated RS. See ${TOKEN_GRANT_SHAPE_RECORD_ID}.`
+        ).outcome,
+        result.evidence
+      ),
     };
   }
   const response = await introspectByAnyRoute(context.adapter, result.issued.accessToken);
@@ -556,7 +573,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         (key) => exchange.body[key] !== undefined
       );
       return disclosed.length > 0
-        ? advisory(
+        ? warning(
             `The inactive response included ${disclosed.join(", ")}. RFC 7662 Section 2.2 recommends withholding token details.`,
             exchange.evidence
           )

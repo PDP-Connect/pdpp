@@ -80,17 +80,17 @@ function deadlineValue(
 export function storageDeadlineVerdict(
   phase: "before" | "deadline",
   observation: { status: number; matches: boolean }
-): "continue" | "served" | "refused" | "not-verified" {
+): "continue" | "served" | "refused" | "undecided" {
   if (phase === "before") {
-    return observation.matches ? "continue" : "not-verified";
+    return observation.matches ? "continue" : "undecided";
   }
   if (isNonDecision(observation.status)) {
-    return "not-verified";
+    return "undecided";
   }
   if (observation.matches) {
     return "served";
   }
-  return [401, 403, 404, 410].includes(observation.status) ? "refused" : "not-verified";
+  return [401, 403, 404, 410].includes(observation.status) ? "refused" : "undecided";
 }
 
 async function checkStorageLifetime(

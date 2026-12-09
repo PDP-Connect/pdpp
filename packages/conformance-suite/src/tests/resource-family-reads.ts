@@ -4,15 +4,14 @@
 // Sub-area 2: reads, projections, field disclosure, time bounds, instances and order.
 
 import { isDeepStrictEqual } from "node:util";
-import { needed } from "../harness/case-stop.ts";
+import { established, needed, stop } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import { SPARSE_LIST_PROBE_LIMIT } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
 import { refusalHeaders } from "./field-refusal.ts";
 import { CLIENT_ORDER_CASE } from "./resource-family-client-order.ts";
@@ -28,7 +27,6 @@ import {
   fetchUrlOf,
   grantOf,
   idsOf,
-  input,
   instanceQuery,
   joinOutcomes,
   matchesResourceError,
@@ -77,12 +75,18 @@ const timeByType = defineCase("time-bounds-follow-the-frozen-type", ["RS-22a", "
 function observeBlobWithInvalidTime(family: ResourcesFamily, seen: Observation) {
   return observeLeg(seen, async () => {
     const { instances, records, streams } = family.fixture.cast;
-    const write = input(
+    const write = needed(
       family.controls?.write,
-      "A store control that can change the referencing record's consent time"
+      reason.control(
+        "resources.controls.write",
+        "A store control that can change the referencing record's consent time"
+      )
     );
     const fixture = family.fixture.streams.find(({ name }) => name === streams.primary);
-    const time = input(fixture?.consentTime, "A declared consent-time field on the blob's fixture stream");
+    const time = needed(
+      fixture?.consentTime,
+      reason.fixture("declared-consent-time-field-blob", "A declared consent-time field on the blob's fixture stream")
+    );
     const selection = {
       name: streams.primary,
       instanceIds: [instances.first],
@@ -97,16 +101,31 @@ function observeBlobWithInvalidTime(family: ResourcesFamily, seen: Observation) 
       });
     const original = await read(open);
     const value = object(object(original.json).data)[time.field];
-    const validTime = input(
+    const validTime = needed(
       decodedRecordReply(original, records.blobbed) && isConsentTimeValue(value, time.type) ? value : undefined,
-      "An independently read blob reference with a valid consent time"
+      reason.fixture(
+        "independently-read-blob-reference-valid",
+        "An independently read blob reference with a valid consent time"
+      )
     );
     const constrained = await grantOf(family, [{ ...selection, timeRange: { since: validTime } }]);
     const held = await read(constrained);
-    const url = input(fetchUrlOf(held), "A blob fetch URL initially available under the same frozen time grant");
-    input(new URL(url).origin === new URL(family.queryBase).origin, "A blob fetch URL on the resource endpoint");
+    const url = needed(
+      fetchUrlOf(held),
+      reason.fixture(
+        "blob-fetch-url-initially-available",
+        "A blob fetch URL initially available under the same frozen time grant"
+      )
+    );
+    established(
+      new URL(url).origin === new URL(family.queryBase).origin,
+      reason.fixture("blob-fetch-url-resource-endpoint", "A blob fetch URL on the resource endpoint")
+    );
     const before = await seen.raw(family, url, { token: constrained.token });
-    input(before.status === 200 || before.status === 302, "An initially available blob under the frozen time grant");
+    established(
+      before.status === 200 || before.status === 302,
+      reason.fixture("initially-available-blob-frozen-time", "An initially available blob under the frozen time grant")
+    );
     const patchTime = (fieldValue: string) =>
       write({
         kind: "patch",
@@ -119,12 +138,15 @@ function observeBlobWithInvalidTime(family: ResourcesFamily, seen: Observation) 
     await patchTime(invalid);
     try {
       const stored = await read(open);
-      input(
+      established(
         decodedRecordReply(stored, records.blobbed) &&
           object(object(stored.json).data)[time.field] === invalid &&
           object(object(object(stored.json).data).blob_ref).blob_id ===
             object(object(object(original.json).data).blob_ref).blob_id,
-        "An unrestricted read confirming the existing blob reference and its invalid stored consent time"
+        reason.fixture(
+          "unrestricted-read-confirming-existing-blob",
+          "An unrestricted read confirming the existing blob reference and its invalid stored consent time"
+        )
       );
       const refused = await seen.raw(family, url, { token: constrained.token });
       if (refused.status === 302) {
@@ -153,8 +175,11 @@ function observeBlobWithInvalidTime(family: ResourcesFamily, seen: Observation) 
 function withValidControl(excluded: AssertionOutcome, control: AssertionOutcome): AssertionOutcome {
   return excluded.outcome === "pass" && control.outcome !== "pass"
     ? {
-        outcome: "not-verified",
-        missingInput: "A valid record served under the same time constraint, as the control for what is excluded",
+        outcome: "not-run",
+        reason: reason.fixture(
+          "valid-record-served-time-constraint",
+          "A valid record served under the same time constraint, as the control for what is excluded"
+        ),
       }
     : excluded;
 }
@@ -274,17 +299,23 @@ async function observeOwnerInstancePages(family: ResourcesFamily) {
   const observed = new Observation("Owner record identity across page cursors", true);
   const membership = new Observation("Authorized owner instance handles on continuation pages", true);
   const identity = await observeLeg(observed, async () => {
-    const token = input(family.ownerToken, "An owner bearer for the instance identity probe");
+    const token = needed(
+      family.ownerToken,
+      reason.control("resources.ownerToken", "An owner bearer for the instance identity probe")
+    );
     const authorized = family.fixture.ownerAuthorizedInstances?.[streams.primary];
-    const handles = input(
+    const handles = needed(
       authorized && authorized.length > 1 ? authorized : undefined,
-      "Two independently authorized owner instance handles for the shared record"
+      reason.fixture(
+        "two-independently-authorized-owner-instance",
+        "Two independently authorized owner instance handles for the shared record"
+      )
     );
     const path = `/streams/${streams.primary}/records`;
     const baseline = await observed.get(family, path, { token, query: { limit: "100" } });
     const shared = dataOf(baseline).filter(({ id }) => id === records.shared);
     const earlier = shared.map(({ instance_id, data }) => [instance_id, object(data).title]);
-    input(
+    established(
       decodedListReply(baseline) &&
         earlier.length === 2 &&
         sameSet(
@@ -295,7 +326,10 @@ async function observeOwnerInstancePages(family: ResourcesFamily) {
           shared.map(({ data }) => String(object(data).title)),
           [titles.sharedFirst, titles.sharedSecond]
         ),
-      "An independent owner read with the shared key in two authorized instances"
+      reason.fixture(
+        "independent-owner-read-shared-key",
+        "An independent owner read with the shared key in two authorized instances"
+      )
     );
     let cursor: string | undefined;
     const pages: PdppResponse[] = [];
@@ -340,7 +374,7 @@ async function observeOwnerInstancePages(family: ResourcesFamily) {
   });
   const handleOutcome = membership.outcome();
   return {
-    handles: identity.outcome === "not-verified" && handleOutcome.outcome === "not-verified" ? identity : handleOutcome,
+    handles: isUndecidedOutcome(identity) && isUndecidedOutcome(handleOutcome) ? identity : handleOutcome,
     identity,
   };
 }
@@ -487,7 +521,7 @@ async function observeSyncHandles(
     }
     if (!write) {
       // The tombstone is the only observation that needs a write: what was seen above still decides.
-      throw new MissingFamilyInput("A control that changes the store's records", { owner: "target" });
+      throw stop.fixture("control-changes-store-records", "A control that changes the store's records");
     }
     await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
     const second = await tombstone.get(family, path, { token, query: { changes_since: resume, limit: "100" } });
@@ -559,8 +593,8 @@ const blobInstance = defineCase(
         located.unresolved("A decoded seed record with its fixture blob reference.");
       }
       const blocked: AssertionOutcome = {
-        outcome: "not-verified",
-        missingInput: "A blob fetch_url to test, from the record read",
+        outcome: "not-run",
+        reason: reason.fixture("blob-fetch-url-test-record", "A blob fetch_url to test, from the record read"),
       };
       return {
         byRecord: { "RS-23e": located.outcome(), "8.15-1": blocked, "8.15-2": blocked, "8.15-3": listedOutcome },
@@ -582,7 +616,10 @@ const blobInstance = defineCase(
     let controlPassed = false;
     const selectedOutcome = await observeLeg(selected, async () => {
       if (!expectedBlob || known === undefined) {
-        throw new MissingFamilyInput("The independently named blob fixture and its bytes.", { owner: "target" });
+        throw stop.fixture(
+          "independently-named-blob-fixture-bytes",
+          "The independently named blob fixture and its bytes."
+        );
       }
       const control = await selected.raw(family, fetchUrl, { token });
       if (blobId !== expectedBlob.id) {
@@ -590,18 +627,20 @@ const blobInstance = defineCase(
         return;
       }
       if (control.status === 200 && control.body.length === 0 && known.length > 0) {
-        throw new MissingFamilyInput("A working blob URL control with the known bytes and instance handle.", {
-          owner: "target",
-        });
+        throw stop.fixture(
+          "working-blob-url-control-known",
+          "A working blob URL control with the known bytes and instance handle."
+        );
       }
       observeBlobDelivery(selected, control, known);
       controlPassed = selected.outcome().outcome === "pass";
     });
     const bareOutcome = await observeLeg(bare, async () => {
       if (!controlPassed || known === undefined) {
-        throw new MissingFamilyInput("A working blob URL control with the known bytes and instance handle.", {
-          owner: "target",
-        });
+        throw stop.fixture(
+          "working-blob-url-control-known",
+          "A working blob URL control with the known bytes and instance handle."
+        );
       }
       const bareUrl = new URL(fetchUrl);
       bareUrl.searchParams.delete("instance_id");
@@ -616,7 +655,13 @@ const blobInstance = defineCase(
     });
     const uncovered = new Observation("Blob fetch with an uncovered instance selector", true);
     const uncoveredOutcome = await observeLeg(uncovered, async () => {
-      input(controlPassed, "A working blob URL before substituting an uncovered instance");
+      established(
+        controlPassed,
+        reason.fixture(
+          "working-blob-url-substituting-uncovered",
+          "A working blob URL before substituting an uncovered instance"
+        )
+      );
       const wrongUrl = new URL(fetchUrl);
       wrongUrl.searchParams.set("instance_id", instances.absent);
       const reply = await uncovered.raw(family, wrongUrl.href, { token });
@@ -676,7 +721,7 @@ const requiredFloor = defineCase(
         "One declared client field outside the known schema-required floor"
       )
     );
-    needed(
+    established(
       floor.length > 0 || undefined,
       reason.fixture("schema-required-floor", "A non-empty required floor independently known at grant issuance")
     );
@@ -692,7 +737,12 @@ const requiredFloor = defineCase(
       .map(object)
       .find(({ name }) => name === names.primary);
     if (issued && !(Array.isArray(issued.required_fields) && sameSet(floor, issued.required_fields))) {
-      return seen.unobservable("An issued grant with the expected fixture-required floor");
+      return seen.unobservable(
+        reason.fixture(
+          "issued-grant-expected-fixture-required",
+          "An issued grant with the expected fixture-required floor"
+        )
+      );
     }
     const projection = new Set([...floor, requested]);
     const path = `/streams/${names.primary}/records`;
@@ -704,14 +754,21 @@ const requiredFloor = defineCase(
       ![...originalById.values()].every((data) => floor.every((field) => Object.hasOwn(data, field))) ||
       ![...originalById.values()].some((data) => Object.keys(data).some((field) => !projection.has(field)))
     ) {
-      return seen.unobservable("A client list showing the required members and a populated field to narrow away");
+      return seen.unobservable(
+        reason.fixture(
+          "client-list-showing-required-members",
+          "A client list showing the required members and a populated field to narrow away"
+        )
+      );
     }
     const list = await seen.get(family, path, {
       token: grant.token,
       query: { fields: requested, limit: "100" },
     });
     if (list.status >= 500) {
-      return seen.unobservable("A protocol decision for the sparse client list");
+      return seen.unobservable(
+        reason.fixture("protocol-decision-sparse-client-list", "A protocol decision for the sparse client list")
+      );
     }
     seen.expectResponse(
       list,
@@ -974,7 +1031,10 @@ const topLevelFields = defineCase("fields-are-top-level-names-only", ["8.L2223c"
   const refusedAsMalformed = response.status === 400 && errorOf(response).code === "invalid_request";
   if (!(isNonDecision(response.status) || response.status === 200 || refusedAsTopLevel || refusedAsMalformed)) {
     return seen.unobservable(
-      "A reply that shows how the dotted name was read: 403 field_not_granted, 400 invalid_request, or a served list"
+      reason.fixture(
+        "reply-shows-how-dotted-name",
+        "A reply that shows how the dotted name was read: 403 field_not_granted, 400 invalid_request, or a served list"
+      )
     );
   }
   seen.expectResponse(
@@ -1015,7 +1075,12 @@ const grantAndRequestedProjection = defineCase(
       !decodedListReply(both) ||
       !dataOf(both).some((row) => row.id === records.secondOnly && row.instance_id === secondOf(broadGrant))
     ) {
-      return seen.unobservable("A broad list control showing a fixture row in the other instance");
+      return seen.unobservable(
+        reason.fixture(
+          "broad-list-control-showing-fixture",
+          "A broad list control showing a fixture row in the other instance"
+        )
+      );
     }
     if (
       object(first.json).has_more !== false ||
@@ -1027,14 +1092,21 @@ const grantAndRequestedProjection = defineCase(
           typeof object(row.data).title === "string"
       )
     ) {
-      return seen.unobservable("A narrowed control showing the granted title before sparse projection");
+      return seen.unobservable(
+        reason.fixture(
+          "narrowed-control-showing-granted-title",
+          "A narrowed control showing the granted title before sparse projection"
+        )
+      );
     }
     const projected = await seen.get(family, path, {
       token: narrow,
       query: { limit: SPARSE_LIST_PROBE_LIMIT, fields: "id" },
     });
     if (decodedListReply(projected) && object(projected.json).has_more === true) {
-      return seen.unobservable("A complete sparse list for the narrowed fixture grant");
+      return seen.unobservable(
+        reason.fixture("complete-sparse-list-narrowed-fixture", "A complete sparse list for the narrowed fixture grant")
+      );
     }
     const expected = dataOf(both)
       .filter((row) => row.instance_id === firstOf(broadGrant))

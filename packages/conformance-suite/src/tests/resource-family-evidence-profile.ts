@@ -3,6 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { isStop, stop } from "../harness/case-stop.ts";
 import type {
   EvidenceProfileFixture,
   EvidenceProfileSubmission,
@@ -10,10 +11,8 @@ import type {
 } from "../harness/evidence-profile-fixture.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { CoreContractUnavailable } from "../harness/http.ts";
-import { IncompleteExchange } from "../harness/incomplete-exchange.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { openProfileControls, verifiesChain } from "./profile-evidence-controls.ts";
 import { evidenceConditionAbsent, withoutEvidenceProfile } from "./resource-evidence-without-profile.ts";
 import { dataOf, defineCase, instanceQuery, joinOutcomes, Observation, object, rows } from "./resource-family-kit.ts";
@@ -63,23 +62,26 @@ async function prepared(fixture: EvidenceProfileFixture | TargetEvidenceProfileF
     attest: profile.attest,
     async submit(id: string, items: readonly EvidenceProfileSubmission<unknown>[]) {
       if (!(await profile.submit(id, items))) {
-        throw new MissingFamilyInput("The target's profile producer acknowledgement for the submitted evidence batch", {
-          owner: "target",
-        });
+        throw stop.fixture(
+          "profile-producer-acknowledgement-submitted-evidence",
+          "The target's profile producer acknowledgement for the submitted evidence batch"
+        );
       }
     },
     async write(id: string, body: string, title = visible) {
       if (!(await fixture.writeRecord(id, { title, body }))) {
-        throw new MissingFamilyInput("The target's producer acknowledgement for the fixture record write", {
-          owner: "target",
-        });
+        throw stop.fixture(
+          "producer-acknowledgement-fixture-record-write",
+          "The target's producer acknowledgement for the fixture record write"
+        );
       }
     },
     async remove(id: string) {
       if (!(await fixture.writeRecord(id, null))) {
-        throw new MissingFamilyInput("The target's producer acknowledgement for the fixture record deletion", {
-          owner: "target",
-        });
+        throw stop.fixture(
+          "producer-acknowledgement-fixture-record-deletion",
+          "The target's producer acknowledgement for the fixture record deletion"
+        );
       }
     },
     async detail(seen: Observation, id: string, reader = client) {
@@ -96,9 +98,10 @@ async function prepared(fixture: EvidenceProfileFixture | TargetEvidenceProfileF
         row.instance_id !== reader.audience.instance ||
         typeof object(row.data).title !== "string"
       ) {
-        throw new MissingFamilyInput("An ordinary decoded detail read of the authorized fixture record", {
-          owner: "target",
-        });
+        throw stop.fixture(
+          "ordinary-decoded-detail-read-authorized",
+          "An ordinary decoded detail read of the authorized fixture record"
+        );
       }
       return { reply, row };
     },
@@ -110,9 +113,9 @@ async function prepared(fixture: EvidenceProfileFixture | TargetEvidenceProfileF
       const envelope = object(reply.json);
       const checkpoint = envelope.next_changes_since;
       if (reply.status !== 200 || !Array.isArray(envelope.data) || typeof checkpoint !== "string" || !checkpoint) {
-        throw new MissingFamilyInput(
-          "A decoded completed changes_since read with a checkpoint, for the evidence profile stream",
-          { owner: "target" }
+        throw stop.fixture(
+          "decoded-completed-changes-since-read",
+          "A decoded completed changes_since read with a checkpoint, for the evidence profile stream"
         );
       }
       return {
@@ -134,10 +137,8 @@ async function observe(label: string, run: (seen: Observation) => Promise<void>)
     await run(seen);
     return seen.outcome();
   } catch (error) {
-    if (error instanceof MissingFamilyInput || error instanceof IncompleteExchange) {
+    if (isStop(error)) {
       seen.unresolved(error.message);
-    } else if (error instanceof CoreContractUnavailable) {
-      seen.unresolved("Core HTTP 0.1 confirmation for the evidence profile read");
     } else {
       throw error;
     }
@@ -231,18 +232,10 @@ function mappingChecks(session: Session) {
   return run()
     .then((direct) => direct ?? ([reference.outcome(), identifier.outcome()] as const))
     .catch((error: unknown) => {
-      if (
-        !(
-          error instanceof MissingFamilyInput ||
-          error instanceof IncompleteExchange ||
-          error instanceof CoreContractUnavailable
-        )
-      ) {
+      if (!isStop(error)) {
         throw error;
       }
-      const missing =
-        error instanceof CoreContractUnavailable ? "Core HTTP 0.1 confirmation for the mapping read" : error.message;
-      unresolved(missing);
+      unresolved(error.message);
       return [reference.outcome(), identifier.outcome()] as const;
     });
 }
@@ -578,8 +571,11 @@ async function changedClaims(session: Session) {
   return [
     otherType === undefined
       ? {
-          outcome: "not-verified" as const,
-          missingInput: "A second implemented type to isolate type authentication from unsupported-type rejection",
+          outcome: "not-run" as const,
+          reason: reason.fixture(
+            "second-implemented-type-isolate-type",
+            "A second implemented type to isolate type authentication from unsupported-type rejection"
+          ),
         }
       : await refuses(session, "substituted implemented type", () => altered("type", () => ({ type: otherType }))),
     await refuses(session, "substituted attester identity", () =>

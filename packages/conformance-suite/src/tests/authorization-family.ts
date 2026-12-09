@@ -506,9 +506,9 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const refusals = refusalOutcome(decisions, [0], "Authorization request that omits the description");
         const shownDescription = review?.shown?.purposeDescription;
         const boundCode = review?.shown?.purposeCode;
-        const unobserved = (missingInput: string): AssertionOutcome => ({
+        const unobserved = (lacks: string): AssertionOutcome => ({
           outcome: "not-run" as const,
-          reason: reason.fixture("rendered-owner-review", missingInput),
+          reason: reason.fixture("rendered-owner-review", lacks),
         });
         // Core 1090 and 1091 say the AS displays the description: the review terms show what the AS holds, and only
         // the rendered page shows what the owner sees. Without the page the display leg is Not verified.
@@ -1061,59 +1061,59 @@ export const AUTHORIZATION_EVIDENCE_GAPS: readonly AssessedAssertion[] = [
   {
     suffix: "registered-permission-approval",
     ids: ["AS-36a", "AS-36b", "AS-36c", "AS-36e", "AS-36f", "AS-36g"],
-    missingInput:
+    lacks:
       "For an AS that advertises a registered processing permission: its published defining profile and an AS that implements the complete contract. An AS that advertises none is Not applicable (Core 1144, 2660).",
   },
   {
     suffix: "processing-authority-separate-from-read",
     ids: ["AS-37a", "AS-37c", "AS-37d", "AS-37e"],
-    missingInput:
+    lacks:
       "For an AS that advertises a registered processing permission: its profile's processing authority exchange and independent read-window, expiry and revocation observations. An AS that advertises none is Not applicable (Core 1144, 2660).",
   },
   {
     suffix: "operator-training-use",
     ids: ["AS-38"],
-    missingInput: "A reviewed operator data-use inventory and authorization evidence for any training on owner data.",
+    lacks: "A reviewed operator data-use inventory and authorization evidence for any training on owner data.",
   },
   {
     suffix: "deployment-retrieval-evidence",
     ids: ["AS-48b", "AS-48c"],
-    missingInput: "A deployment capture binding TLS, DNS policy and each independently observed socket connection.",
+    lacks: "A deployment capture binding TLS, DNS policy and each independently observed socket connection.",
   },
   {
     suffix: "authenticated-noninteractive-authorization",
     ids: ["6.12-26", "6.12-27"],
-    missingInput: "A supported noninteractive flow with a valid owner session and a matched eligible control.",
+    lacks: "A supported noninteractive flow with a valid owner session and a matched eligible control.",
   },
   {
     suffix: "every-entry-point-keeps-the-boundary",
     ids: ["6.12-22", "AS-55a", "AS-55b"],
-    missingInput:
+    lacks:
       "A signed statement of the AS's privacy observation inventory (entry points, protected-state variants, timing method, observation limits), and an independent inventory of its supported entry points with an equivalence comparison at each.",
   },
   {
     suffix: "deployment-timing-equivalence",
     ids: ["6.12-30"],
-    missingInput:
+    lacks:
       "Repeated, interleaved timing measurements on the deployment across every supported entry point and protected-state variant.",
   },
   {
     suffix: "companion-grants-remain-separate",
     ids: ["7.3-9", "7.3-10"],
-    missingInput: "A deployment with a supported companion binding and captured multi-grant issuance and enforcement.",
+    lacks: "A deployment with a supported companion binding and captured multi-grant issuance and enforcement.",
   },
   {
     suffix: "independent-publisher-trust",
     ids: ["5.10-3"],
-    missingInput: "A reviewed record of the AS's accepted publisher bindings and authority decisions.",
+    lacks: "A reviewed record of the AS's accepted publisher bindings and authority decisions.",
   },
-].flatMap(({ suffix, ids, missingInput }) =>
+].flatMap(({ suffix, ids, lacks }) =>
   requirementRecords(ids as [string, ...string[]]).map(
     (requirement): AssessedAssertion => ({
       caseId: `${requirement.id}/authorization-family-${suffix}`,
       requirement,
-      outcome: "not-verified",
-      missingInput,
+      outcome: "not-run",
+      reason: reason.fixture(`reviewed-evidence:${suffix}`, lacks),
     })
   )
 );

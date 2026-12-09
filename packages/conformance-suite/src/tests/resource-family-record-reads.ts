@@ -1,9 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { needed } from "../harness/case-stop.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import { CURSOR_PRIVACY_CASE } from "./resource-family-cursor-privacy.ts";
-import { input } from "./resource-family-kit.ts";
 import { OWNER_BLOB_SCOPE_CASE } from "./resource-family-owner-blob-scope.ts";
 import { PAGE_CONTEXT_CASE } from "./resource-family-page-context.ts";
 import { READ_GAP_CASES } from "./resource-family-read-gaps.ts";
@@ -37,9 +38,12 @@ export const RECORD_READ_CASES: readonly FamilyCase<"resources">[] = [
   ...testCase,
   async run(family) {
     const witness = missingFixture[testCase.requirements[0]?.id ?? ""];
-    const fixture = await input(
+    const fixture = await needed(
       family.openRecordReads?.(),
-      `The target supplies no disposable record-read fixture with ${witness}.`
+      reason.fixture(
+        "disposable-record-read-fixture",
+        `The target supplies no disposable record-read fixture with ${witness}.`
+      )
     );
     try {
       return await testCase.run(fixture.family);

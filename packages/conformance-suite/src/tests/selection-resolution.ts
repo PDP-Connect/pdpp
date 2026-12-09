@@ -6,16 +6,7 @@ import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import {
-  arrange,
-  fail,
-  inconclusive,
-  isUndecided,
-  notRun,
-  pass,
-  suiteError,
-  undecidedText,
-} from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type {
   OwnerSelection,
   OwnerSelectionResult,
@@ -29,7 +20,7 @@ import {
   SELECTION_FIXTURE as FIXTURE,
 } from "../harness/selection-fixture.ts";
 import type { Evidence } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
 import {
   accepted,
@@ -482,8 +473,8 @@ async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
     if (verdict.outcome === "fail") {
       return fail(`${label}: ${verdict.detail}`);
     }
-    if (isUndecided(verdict)) {
-      missing ??= notRun(reason.input("capability:live-passthrough", `${label}: ${undecidedText(verdict)}`));
+    if (isUndecidedOutcome(verdict)) {
+      missing ??= notRun(reason.input("capability:live-passthrough", `${label}: ${verdict.reason.text}`));
     }
   }
   return missing ?? pass(witness);

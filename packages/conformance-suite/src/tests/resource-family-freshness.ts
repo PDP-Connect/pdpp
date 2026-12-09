@@ -5,6 +5,7 @@
 // the granularity a client's view is coarsened to, and the snapshot a sync session repeats on every page.
 
 import { isDeepStrictEqual } from "node:util";
+import { needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { judgeScopedFreshness, withReviewReceipt } from "../harness/resource-review-receipts.ts";
@@ -16,7 +17,6 @@ import {
   dataOf,
   defineCase,
   grantOf,
-  input,
   Observation,
   object,
   observeLeg,
@@ -173,7 +173,7 @@ async function ownerFreshness(family: ResourcesFamily): Promise<{
   const fetched = new Observation("Owner stream metadata and sync page", true);
   const got: { metadata?: PdppResponse; page?: PdppResponse } = {};
   const fetchedOutcome = await observeLeg(fetched, async () => {
-    const owner = input(family.ownerToken, "Owner token for the store");
+    const owner = needed(family.ownerToken, reason.control("resources.ownerToken", "Owner token for the store"));
     got.metadata = await fetched.get(family, `/streams/${names.primary}`, { token: owner });
     // The owner reads records through a session (RS-13); its first page names the instance of a record it holds.
     got.page = await fetched.get(family, `/streams/${names.primary}/records`, {
@@ -274,7 +274,9 @@ const instancesCase: FamilyCase<"resources"> = {
         ["the records page", page],
       ]);
       if (carried.length === 0) {
-        return fetched.unobservable("A client response that carries freshness");
+        return fetched.unobservable(
+          reason.fixture("client-response-carries-freshness", "A client response that carries freshness")
+        );
       }
       const responses = carried.map(({ response }) => response);
       const listed = arraysOf(carried);
@@ -423,7 +425,9 @@ const granularityCase: FamilyCase<"resources"> = {
         ["the records page", before],
       ]);
       if (carried.length === 0) {
-        return fetched.unobservable("A client response that carries freshness");
+        return fetched.unobservable(
+          reason.fixture("client-response-carries-freshness", "A client response that carries freshness")
+        );
       }
       const listed = arraysOf(carried);
       const onPage = listed.filter(({ response }) => response === before);
@@ -544,7 +548,10 @@ const granularityCase: FamilyCase<"resources"> = {
 
       const outside = judge("Client freshness across a change outside the grant", fetched, [before]);
       const kept = await observeLeg(outside, async () => {
-        const write = input(family.controls?.write, "A control that changes the store's records");
+        const write = needed(
+          family.controls?.write,
+          reason.control("resources.controls.write", "A control that changes the store's records")
+        );
         const earlier = freshnessOf(before);
         if (!Array.isArray(earlier)) {
           outside.unresolved("A client records page that carries a freshness array");

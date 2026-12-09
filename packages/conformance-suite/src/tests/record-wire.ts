@@ -4,8 +4,9 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { BlobFixture } from "../harness/adapter.ts";
+import { isStop, stopEvidence } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { CoreContractUnavailable, errorBody, isNonDecision, requestCore, requestCoreBytes } from "../harness/http.ts";
+import { errorBody, isNonDecision, requestCore, requestCoreBytes } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
@@ -380,14 +381,14 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
           query: { instance_id: sample.instance_id },
         });
       } catch (error) {
-        if (!(error instanceof CoreContractUnavailable)) {
+        if (!isStop(error)) {
           throw error;
         }
         const fault = listed
           .filter((row) => Object.hasOwn(row, "evidence"))
           .map(evidenceFault)
           .find((problem) => problem !== undefined);
-        const missing = inconclusive(error.message, [error.evidence]);
+        const missing = inconclusive(error.message, stopEvidence(error));
         return evidenceMemberResult(fault ? fail(fault, [list.evidence]) : missing, listed, [list.evidence]);
       }
       const single = object(detail.json);

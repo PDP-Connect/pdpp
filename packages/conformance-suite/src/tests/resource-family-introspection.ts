@@ -7,7 +7,7 @@
 // shape-only, together with what the RS then answered the client. A target that cannot hand back the
 // capture leaves every record here Not verified.
 
-import { stop } from "../harness/case-stop.ts";
+import { established, isStop, needed, stop } from "../harness/case-stop.ts";
 import type {
   IntrospectionAnswerChange,
   ResourceIntrospectionCall,
@@ -20,7 +20,6 @@ import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired, isNonDecision } from "../harness/http.ts";
 import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import {
@@ -30,7 +29,6 @@ import {
   decodedRecordReply,
   defineCase,
   grantOf,
-  input,
   joinOutcomes,
   matchesResourceError,
   matchesResourceErrorTable,
@@ -68,7 +66,10 @@ function challengesInvalidToken(response: PdppResponse): boolean {
 }
 
 function facetOf(family: ResourcesFamily): ResourceIntrospectionFacet {
-  return input(family.introspection, unavailableMember(family, "introspection", CAPTURE));
+  return needed(
+    family.introspection,
+    reason.control("resources.introspection", unavailableMember(family, "introspection", CAPTURE))
+  );
 }
 
 /** One captured call, as safe report text: header names only, body shape only, kind as a closed category. */
@@ -127,7 +128,7 @@ async function freshGrant(family: ResourcesFamily): Promise<string> {
 function onlyCall(seen: Observation, { calls }: Read, what: string): ResourceIntrospectionCall {
   const [call] = calls;
   if (!call) {
-    throw new MissingFamilyInput(`An RS-to-AS introspection call captured for ${what}`, { owner: "target" });
+    throw stop.fixture("rs-introspection-call-captured", `An RS-to-AS introspection call captured for ${what}`);
   }
   for (const each of calls) {
     seen.cite(describeIntrospectionCall(each));
@@ -231,7 +232,7 @@ const oneAuthenticatedCall = defineCase(
       family.resourceTopology !== "separated" &&
       colocated
     ) {
-      const uncaptured = { outcome: "not-verified", missingInput: CAPTURE } as const;
+      const uncaptured = { outcome: "not-run", reason: reason.fixture("capture", CAPTURE) } as const;
       return {
         byRecord: {
           "8.L2006c": observedConditionAbsent("8.L2006c", colocated),
@@ -255,9 +256,10 @@ const oneAuthenticatedCall = defineCase(
         }
         const [first] = served.calls;
         if (!first) {
-          throw new MissingFamilyInput("An RS-to-AS introspection call captured for a client read", {
-            owner: "target",
-          });
+          throw stop.fixture(
+            "rs-introspection-call-captured-client",
+            "An RS-to-AS introspection call captured for a client read"
+          );
         }
         for (const call of served.calls) {
           if (call.authenticated === undefined) {
@@ -280,9 +282,10 @@ const oneAuthenticatedCall = defineCase(
         }
         const [first] = served.calls;
         if (!first) {
-          throw new MissingFamilyInput("An RS-to-AS introspection call captured for a client read", {
-            owner: "target",
-          });
+          throw stop.fixture(
+            "rs-introspection-call-captured-client",
+            "An RS-to-AS introspection call captured for a client read"
+          );
         }
         for (const call of served.calls) {
           const formPost =
@@ -358,7 +361,7 @@ async function agesOut(
   }
   const seconds = wait(initial);
   if (seconds === undefined) {
-    throw new MissingFamilyInput(`An active answer whose exp lets the ${rule} be told apart`, { owner: "target" });
+    throw stop.fixture("active-answer-whose-exp-lets", `An active answer whose exp lets the ${rule} be told apart`);
   }
   if (call) {
     await facet.answer(token, "inactive");
@@ -476,7 +479,7 @@ async function changedRead(
     onlyCall(seen, result, `a read whose introspection answer was changed (${change})`);
     return { response: result.response, seen, calls: result.calls };
   } catch (error) {
-    if (!(error instanceof MissingFamilyInput)) {
+    if (!isStop(error)) {
       throw error;
     }
     return { missing: error.message };
@@ -511,7 +514,7 @@ function refused(
   exact?: { readonly code: string; readonly status: number }
 ): AssertionOutcome {
   if ("missing" in read) {
-    return { outcome: "not-verified", missingInput: read.missing };
+    return { outcome: "not-run", reason: reason.fixture("read-missing", read.missing) };
   }
   expectRefused(read.seen, read.response, what, exact);
   return read.seen.outcome();
@@ -537,7 +540,7 @@ function refusedExactly(
     expectRefused(seen, read.response, what, exact);
   }
   if (gaps.length > 0 && !seen.failed) {
-    return { outcome: "not-verified", missingInput: gaps.join("; ") };
+    return { outcome: "not-run", reason: reason.fixture("gaps-join", gaps.join("; ")) };
   }
   return seen.outcome();
 }
@@ -548,9 +551,9 @@ async function control(family: ResourcesFamily): Promise<void> {
   const token = await freshGrant(family);
   const result = await readIntrospected(family, seen, token, family.fixture.cast.streams.primary);
   if (!decodedListReply(result.response)) {
-    throw new MissingFamilyInput(
-      `A read under an unchanged grant that the RS serves (it answered ${result.response.status})`,
-      { owner: "target" }
+    throw stop.fixture(
+      "read-unchanged-grant-rs-serves",
+      `A read under an unchanged grant that the RS serves (it answered ${result.response.status})`
     );
   }
 }
@@ -618,29 +621,41 @@ async function changedArrayFloor(
     const affected = otherStream ? streams.related : streams.primary;
     const names = otherStream ? [streams.primary, affected] : [affected];
     const selection = names.map((name) => {
-      const declared = input(
+      const declared = needed(
         family.fixture.streams.find((stream) => stream.name === name),
-        "A second declared stream for the unused StreamGrant witness"
+        reason.fixture(
+          "second-declared-stream-unused-streamgrant",
+          "A second declared stream for the unused StreamGrant witness"
+        )
       );
       return { name, fields: [...new Set([...declared.requiredFields, "id"])], instanceIds: [instances.first] };
     });
     const facet = facetOf(family);
     const baseline = await grantOf(family, selection);
     const before = await readIntrospected(family, seen, baseline.token, streams.primary);
-    input(decodedListReply(before.response), "A served primary read under the unchanged StreamGrant selection");
+    established(
+      decodedListReply(before.response),
+      reason.fixture(
+        "served-primary-read-unchanged-streamgrant",
+        "A served primary read under the unchanged StreamGrant selection"
+      )
+    );
     const { token } = await grantOf(family, selection);
     await facet.answer(token, kind === "duplicate" ? "floor-duplicate" : "floor-non-string", affected);
     const read = await readIntrospected(family, seen, token, streams.primary);
     const call = onlyCall(seen, read, "a primary read whose grant contains the malformed StreamGrant");
-    input(
+    established(
       call.active &&
         call.kind === "client" &&
         call.floorProblems?.some((entry) => entry.stream === affected && entry.kind === kind),
-      `The received AS grant containing a ${kind} required_fields entry on the ${otherStream ? "unused" : "requested"} stream`
+      reason.fixture(
+        "received-grant-containing-required-fields",
+        `The received AS grant containing a ${kind} required_fields entry on the ${otherStream ? "unused" : "requested"} stream`
+      )
     );
     return { ...read, seen };
   } catch (error) {
-    if (!(error instanceof MissingFamilyInput)) {
+    if (!isStop(error)) {
       throw error;
     }
     return { missing: error.message };
@@ -678,7 +693,7 @@ const grantContext = defineCase(
             id,
             id === "8.L2006b"
               ? observedConditionAbsent(id, colocated)
-              : ({ outcome: "not-verified", missingInput: CAPTURE } as const),
+              : ({ outcome: "not-run", reason: reason.fixture("capture", CAPTURE) } as const),
           ])
         ),
       };
@@ -776,11 +791,14 @@ async function ownerBindingReads(
   query: Record<string, string>
 ) {
   const facet = facetOf(family);
-  const restore = input(
+  const restore = needed(
     facet.restore?.bind(facet),
-    "A cooperating AS that can restore the owner binding after the probe"
+    reason.control("resources.restore", "A cooperating AS that can restore the owner binding after the probe")
   );
-  const token = input(family.ownerToken, "Owner bearer with two distinct stored instance bindings");
+  const token = needed(
+    family.ownerToken,
+    reason.control("resources.ownerToken", "Owner bearer with two distinct stored instance bindings")
+  );
   const { instances } = family.fixture.cast;
   const read = async (firstBound: boolean) => {
     await facet.advance(CACHE_SECONDS + 1);
@@ -799,9 +817,10 @@ async function ownerBindingReads(
       call.bindingHandles?.includes(instances.first) !== firstBound ||
       !call.bindingHandles.includes(instances.second)
     ) {
-      throw new MissingFamilyInput("An active owner introspection reply with the intended fixture bindings", {
-        owner: "target",
-      });
+      throw stop.fixture(
+        "active-owner-introspection-reply-intended",
+        "An active owner introspection reply with the intended fixture bindings"
+      );
     }
     seen.cite(
       `The captured AS answer ${firstBound ? "included" : "omitted"} the tested binding and retained its sibling.`
@@ -827,7 +846,13 @@ async function ownerHandleDecision(family: ResourcesFamily, path: string): Promi
     const { before, after } = await ownerBindingReads(family, seen, detail, { instance_id: instances.first });
     const servedTarget = (reply: PdppResponse) =>
       decodedRecordReply(reply, records.shared) && object(reply.json).instance_id === instances.first;
-    input(servedTarget(before), "An authorized owner response for the exact stored record and handle");
+    established(
+      servedTarget(before),
+      reason.fixture(
+        "authorized-owner-response-exact-stored",
+        "An authorized owner response for the exact stored record and handle"
+      )
+    );
     seen.expect(true, "The original owner binding let the owner read the selected record.", "", [before]);
     seen.expectResponse(
       after,
@@ -852,13 +877,14 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
       await control(family);
       const read = await changedRead(family, "Client read missing an introspected handle", "binding-missing");
       if ("missing" in read) {
-        throw new MissingFamilyInput(read.missing, { owner: "target" });
+        throw stop.fixture("read-missing", read.missing);
       }
       const call = onlyCall(seen, read, "the client read for the binding probe");
       if (!call.active || call.kind !== "client" || call.bindingHandles?.includes(instances.first) !== false) {
-        throw new MissingFamilyInput("An active client introspection reply omitting the target instance binding", {
-          owner: "target",
-        });
+        throw stop.fixture(
+          "active-client-introspection-reply-omitting",
+          "An active client introspection reply omitting the target instance binding"
+        );
       }
       seen.cite("The captured AS answer omitted the tested client binding.");
       seen.adopt(read.seen, read.response);
@@ -890,9 +916,12 @@ export const OWNER_BINDING_LIST_CASE = defineCase(
     const complete = (reply: PdppResponse) => decodedListReply(reply) && object(reply.json).has_more === false;
     await observeLeg(seen, async () => {
       const { before, after } = await ownerBindingReads(family, seen, path, { limit: "100" });
-      input(
+      established(
         complete(before) && has(before, instances.first) && has(before, instances.second),
-        "A complete owner-list response showing both fixture instances before removing a binding"
+        reason.fixture(
+          "complete-owner-list-response-showing",
+          "A complete owner-list response showing both fixture instances before removing a binding"
+        )
       );
       seen.expect(true, "The original owner list showed both bound instances.", "", [before]);
       const leaked = dataOf(after).some(({ instance_id }) => instance_id === instances.first);

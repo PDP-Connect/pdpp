@@ -5,7 +5,7 @@ import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, isUndecided, notRun, pass, suiteError, undecidedText } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type {
   OwnerSelection,
   OwnerSelectionResult,
@@ -18,7 +18,7 @@ import {
   privacyEquivalenceGap,
 } from "../harness/selection-fixture.ts";
 import type { CaseScope } from "../report/result.ts";
-import { INPUT, ownerOf, reason } from "../report/verdict.ts";
+import { INPUT, isUndecidedOutcome, ownerOf, reason } from "../report/verdict.ts";
 import type { PublicRefusalAnswer } from "./public-refusal-answer.ts";
 import { classifyPublicRefusalAnswer, isErrorCode, isTemporaryError } from "./public-refusal-answer.ts";
 
@@ -435,15 +435,15 @@ async function publicVerdict(
 }
 
 /**
- * One verdict from the parts that decide it: any Fail stands, then every Not verified together (each part's reason, and the
- * target's cause when any part's gap is the target's), else a pass.
+ * One verdict from the parts that decide it: any Fail stands, then every undecided part together (each part's reason,
+ * led by a part whose reason the developer owns), else a pass.
  */
 function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
   const failed = verdicts.find(({ outcome }) => outcome === "fail");
   if (failed) {
     return failed;
   }
-  const open = verdicts.filter(isUndecided);
+  const open = verdicts.filter(isUndecidedOutcome);
   const [first] = open;
   if (!first) {
     return pass();
@@ -451,16 +451,9 @@ function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
   if (open.length === 1) {
     return first;
   }
-  const joined = [...new Set(open.map(undecidedText))].join(" ");
-  if (first.outcome === "not-verified") {
-    const cause = open.some((verdict) => verdict.outcome === "not-verified" && verdict.cause === "target")
-      ? "target"
-      : first.cause;
-    return { ...first, detail: joined, ...(cause && { cause }) };
-  }
-  // A typed stop carries its owner in its reason code. The reason the target owns leads, as the target's cause did.
-  const typed = open.flatMap((verdict) => (verdict.outcome === "not-verified" ? [] : [verdict]));
-  const lead = typed.find(({ reason: { code } }) => ownerOf(code) !== "suite") ?? first;
+  const joined = [...new Set(open.map(({ reason: { text } }) => text))].join(" ");
+  // A stop carries its owner in its reason code. A reason the developer owns leads.
+  const lead = open.find(({ reason: { code } }) => ownerOf(code) !== "suite") ?? first;
   // The spread loses the pairing of reason code and outcome; the lead keeps its own code, so the pairing holds.
   return { ...lead, reason: { ...lead.reason, text: joined } } as typeof lead;
 }

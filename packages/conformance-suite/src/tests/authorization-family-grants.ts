@@ -2512,9 +2512,9 @@ export const AUTHORIZATION_GRANT_CASES = [
         control.grant.purpose_description === PURPOSE_DESCRIPTION &&
         isDeepStrictEqual(control.grant.retention, RETENTION);
       // An input the run lacks is Not verified naming it, never a mismatch: only terms that were observed can differ.
-      const missing = (missingInput: string): AssertionOutcome => ({
+      const missing = (absent: string): AssertionOutcome => ({
         outcome: "not-run" as const,
-        reason: reason.fixture("reviewed-and-retained-terms", missingInput),
+        reason: reason.fixture("reviewed-and-retained-terms", absent),
       });
       const FINAL_REVIEW = "The terms the final owner review shows for the current request";
       const changed =

@@ -1,9 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { stop } from "../harness/case-stop.ts";
 import { describeResourceExchange } from "../harness/families/resources.ts";
 import { requestCore } from "../harness/http.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import { defineCase, grantOf, Observation, object } from "./resource-family-kit.ts";
 
 const INPUT =
@@ -12,10 +12,10 @@ const INPUT =
 function rateCase(record: "8.L2431a" | "8.L2431b", slug: string) {
   return defineCase(slug, [record], async (family) => {
     if (!family.openFailureProbe) {
-      throw new MissingFamilyInput(INPUT, { owner: "target" });
+      throw stop.control("resources.openFailureProbe", INPUT);
     }
     const probe = await family.openFailureProbe("rate-limit").catch((cause: unknown) => {
-      throw new MissingFamilyInput(INPUT, { cause, owner: "target" });
+      throw stop.control("resources.openFailureProbe", INPUT, cause);
     });
     try {
       const { token } = await grantOf(probe, [
@@ -28,18 +28,18 @@ function rateCase(record: "8.L2431a" | "8.L2431b", slug: string) {
       const location = `${probe.queryBase}/streams`;
       const control = await requestCore(probe.queryBase, location, { token });
       if (control.status !== 200) {
-        throw new MissingFamilyInput(
-          "The target did not admit the first otherwise identical protected read in its disposable quota.",
-          { owner: "target" }
+        throw stop.fixture(
+          "did-not-admit-first-otherwise",
+          "The target did not admit the first otherwise identical protected read in its disposable quota."
         );
       }
       const refusal = await requestCore(probe.queryBase, location, { token });
       const requestId = refusal.headers.get("Request-Id");
       const trace = requestId === null ? null : await probe.traceFor(requestId);
       if (trace?.kind !== "rate-limit" || !trace.denied) {
-        throw new MissingFamilyInput(
-          "The target provided no Request-Id-correlated rate limiter denial for the observed exchange.",
-          { owner: "target" }
+        throw stop.fixture(
+          "provided-no-request-id-correlated",
+          "The target provided no Request-Id-correlated rate limiter denial for the observed exchange."
         );
       }
       const observed = new Observation("Core protected read with a correlated operator limiter decision", true);

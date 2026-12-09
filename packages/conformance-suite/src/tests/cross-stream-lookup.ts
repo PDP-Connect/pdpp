@@ -6,8 +6,8 @@ import type { IssuedGrant } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
-import { reason } from "../report/verdict.ts";
+import { fail, notRun, pass, stopVerdict } from "../harness/runner.ts";
+import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 import { Observation } from "./resource-family-kit.ts";
 
@@ -44,10 +44,10 @@ export function crossStreamDecision(
   response: Pick<PdppResponse, "status" | "json">,
   matches: boolean,
   shape: "list" | "record",
-  missingInput: string
+  undecided: string
 ) {
   if (isNonDecision(response.status) || response.status >= 500) {
-    return { decision: "non-decision", missingInput } as const;
+    return { decision: "non-decision", undecided } as const;
   }
   const body = object(response.json);
   const error = object(body?.error);
@@ -63,7 +63,7 @@ export function crossStreamDecision(
       : typeof body?.id === "string" && typeof body.instance_id === "string" && object(body.data) !== undefined);
   return decodedError || decodedRead
     ? ({ decision: "decoded", matches } as const)
-    : ({ decision: "missing", missingInput } as const);
+    : ({ decision: "missing", undecided } as const);
 }
 
 export const CROSS_STREAM_LOOKUP: ConformanceCase = {
@@ -210,8 +210,8 @@ export const CROSS_STREAM_LOOKUP: ConformanceCase = {
     if (verdict.outcome === "fail") {
       return fail(verdict.detail, evidence);
     }
-    if (verdict.outcome === "not-verified") {
-      return inconclusive(verdict.missingInput, evidence);
+    if (isUndecidedOutcome(verdict)) {
+      return stopVerdict(verdict, evidence);
     }
     return pass(evidence);
   },

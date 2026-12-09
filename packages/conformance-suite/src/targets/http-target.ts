@@ -39,7 +39,6 @@ import type {
   TargetCapabilities,
   TargetReviewIdentity,
 } from "../harness/adapter.ts";
-import { PreconditionFailed } from "../harness/adapter.ts";
 import { stop } from "../harness/case-stop.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { request } from "../harness/http.ts";
@@ -236,7 +235,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     await Promise.resolve();
   }
 
-  /** POST an arrangement request; a transport error means the step did not happen, so it is a precondition failure. */
+  /** POST an arrangement request; a transport error means the step did not happen, so the case reruns. */
   private async arrange(endpoint: string, body: string): Promise<Awaited<ReturnType<typeof request>>> {
     try {
       return await request(this.baseUrl, endpoint, {
@@ -246,9 +245,10 @@ export class HttpTargetAdapter implements TargetAdapter {
         body,
       });
     } catch (error) {
-      throw new PreconditionFailed(
+      throw stop.rerun(
         `${endpoint} could not reach the target: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error }
+        undefined,
+        error
       );
     }
   }
