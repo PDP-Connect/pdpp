@@ -495,7 +495,7 @@ it("a retried multi-grant action fails when it rewrites any member of a recorded
 
 /** The proof fixture with one control replaced, so a case sees a failure and a missing control together. */
 function withControl(
-  defect: LifecycleDefect,
+  defect: LifecycleDefect | undefined,
   patch: (fixture: LifecycleFixture) => Partial<LifecycleFixture>
 ): TargetAdapter {
   const target = createTarget(defect);
@@ -512,6 +512,58 @@ function withControl(
     },
   };
 }
+
+it("legal-hold display can omit basis and scope while persisted corrections preserve them", async () => {
+  const scenario = LIFECYCLE_RETENTION_REPORT_CASES.find(({ caseId }) =>
+    caseId.endsWith("/C9-legal-hold-display-and-correction-history")
+  );
+  assert.ok(scenario);
+  const displayOnly = withControl(undefined, (fixture) => {
+    const review = fixture.ownerReview;
+    assert.ok(review);
+    return {
+      ownerReview: async (...args) => {
+        const view = await review(...args);
+        return {
+          ...view,
+          grants: view.grants.map((row) => ({
+            ...row,
+            ...(row.retainedHistory && {
+              retainedHistory: row.retainedHistory.map(({ retainedUntil, reportedAt }) => ({
+                retainedUntil,
+                reportedAt,
+              })),
+            }),
+          })),
+        };
+      },
+    };
+  });
+  const result = await runCase(scenario, makeContext(displayOnly, []));
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+
+  const changedStore = withControl(undefined, (fixture) => {
+    const evidence = fixture.erasureEvidence;
+    assert.ok(evidence);
+    return {
+      erasureEvidence: {
+        ...evidence,
+        async instruction(grantId) {
+          const instruction = await evidence.instruction(grantId);
+          return (
+            instruction && {
+              ...instruction,
+              exceptions: instruction.exceptions.map((event) => ({ ...event, scope: "Unrelated stored scope" })),
+            }
+          );
+        },
+      },
+    };
+  });
+  const changed = await runCase(scenario, makeContext(changedStore, []));
+  assert.equal(legacyOutcomeName(changed.outcome), "fail", legacyDetail(changed));
+  assert.match(legacyDetail(changed), /A retained correction removed or changed an earlier report/u);
+});
 
 const recorded = (suffix: string) => {
   const found = LIFECYCLE_RECORDED_EVENT_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));

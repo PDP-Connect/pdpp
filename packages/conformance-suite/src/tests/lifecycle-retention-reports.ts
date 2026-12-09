@@ -137,18 +137,20 @@ const retainedDisplay = lifecycleCase(
       if (displayed?.stage !== "retained" || displayed.retainedUntil !== retainedUntil) {
         return fail("Owner display conflated legal retention with completion or changed the reported end.");
       }
-      if (!displayed.retainedHistory) {
+      // Core 1748 requires the recorded correction history, but only the retention end on the owner display.
+      const persisted = await fixture.erasureEvidence?.instruction(grant.grantId);
+      if (!persisted) {
         return notRun(
           reason.control(
-            "lifecycleDeployment.open.ownerReview",
-            "No adapter observation of persisted correction history."
+            "lifecycleDeployment.open.erasureEvidence.instruction",
+            "No independent capture of the persisted retained-report correction history."
           )
         );
       }
       const expectedHistory = legalEnds.slice(0, index + 1);
       if (
-        displayed.retainedHistory.length !== expectedHistory.length ||
-        !displayed.retainedHistory.every(
+        persisted.exceptions.length !== expectedHistory.length ||
+        !persisted.exceptions.every(
           (event, position) =>
             event.retainedUntil === expectedHistory[position] &&
             event.reportedAt === T0 + (position + 2) * HOUR &&
