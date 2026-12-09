@@ -685,6 +685,86 @@ test("8.3-2b does not pass when the present record read is an empty 200", async 
   }
 });
 
+test("8.L2368a uses the server's same-grant blob size with no bytes in fixture metadata", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    const family = {
+      ...peer,
+      fixture: { ...peer.fixture, blobs: peer.fixture.blobs.map(({ bytes: _bytes, ...rest }) => rest) },
+    };
+    const result = await collapsedFamilyCase(byId("8.L2368a"), { families: { resources: family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await peer.close();
+  }
+});
+
+const SAME_GRANT_RECORD = /same-grant record/u;
+
+async function withRecordReply(
+  rewrite: (record: Record<string, unknown>) => Record<string, unknown>,
+  judge: (family: Awaited<ReturnType<typeof through>>["family"]) => Promise<void>
+) {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    reply: (body) => {
+      try {
+        const parsed = JSON.parse(body) as Record<string, unknown>;
+        return parsed.object === "record" && parsed.id === DEFAULT_NAMES.records.blobbed
+          ? JSON.stringify(rewrite(parsed))
+          : body;
+      } catch {
+        return body;
+      }
+    },
+  });
+  try {
+    await judge(front.family);
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+}
+
+test("8.L2368a cannot use a reported blob size from a different instance", async () => {
+  await withRecordReply(
+    (record) => ({ ...record, instance_id: "unrelated-instance" }),
+    async (family) => {
+      const result = await runLegacyFamilyCase(byId("8.L2368a"), { families: { resources: family } });
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
+      assert.match(JSON.stringify(result), SAME_GRANT_RECORD);
+    }
+  );
+});
+
+test("8.L2368a does not require a length the server never stated", async () => {
+  await withRecordReply(
+    (record) => {
+      const data = record.data as Record<string, unknown>;
+      const { size_bytes: _size, ...ref } = data.blob_ref as Record<string, unknown>;
+      return { ...record, data: { ...data, blob_ref: ref } };
+    },
+    async (family) => {
+      const result = await runLegacyFamilyCase(byId("8.L2368a"), { families: { resources: family } });
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
+    }
+  );
+});
+
+test("8.L2368a fails a direct reply whose length differs from the size the server stated", async () => {
+  await withRecordReply(
+    (record) => {
+      const data = record.data as Record<string, unknown>;
+      const ref = data.blob_ref as Record<string, unknown>;
+      return { ...record, data: { ...data, blob_ref: { ...ref, size_bytes: Number(ref.size_bytes) + 1 } } };
+    },
+    async (family) => {
+      const result = await collapsedFamilyCase(byId("8.L2368a"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
 // ---- RS-1: a blob URL that answers 200 must serve the known bytes.
 
 const BLOB_TEXT = "PDPP resource blob\n";
