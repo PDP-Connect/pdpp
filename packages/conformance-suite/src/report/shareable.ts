@@ -10,7 +10,8 @@ import { readTargetReviewIdentity } from "./review-evidence.ts";
 import { section9ProcedureById } from "./section9-scenarios.ts";
 import type { SubjectPins } from "./subject.ts";
 import { recordedExample } from "./tested-example.ts";
-import { publicHttpStatuses, type Worklist, worklistForReport } from "./worklist.ts";
+import type { Worklist } from "./worklist.ts";
+import { publicHttpStatuses, worklistForReport } from "./worklist.ts";
 
 export type ReviewReceipt = ReviewScope &
   Pick<ReviewEvidence, "role" | "outcome" | "specSha256" | "suiteSha256"> & {

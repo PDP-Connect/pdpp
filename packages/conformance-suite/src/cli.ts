@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { parse as parseYaml } from "yaml";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -28,17 +30,28 @@ import { renderAssessmentMarkdown } from "./report/assessment-markdown.ts";
 import { renderAssessmentText } from "./report/assessment-text.ts";
 import { attachCandidate490, candidate490Heading, candidate490Report } from "./report/candidate-490.ts";
 import { inspectReportClassification } from "./report/classification.ts";
+import { configurationSha256, readEvidencePack, writeEvidencePack } from "./report/evidence-pack.ts";
 import {
   importLegacyAssessment,
   LegacyImportError,
   renderMigratedMarkdown,
   renderMigratedText,
 } from "./report/legacy-import.ts";
-import { writeEvidencePack } from "./report/evidence-pack.ts";
 import { checkDestinations, ReportPathError, writePrivateReport } from "./report/local-files.ts";
 import { renderMarkdown } from "./report/markdown.ts";
 import { publicAssessmentReport } from "./report/publish.ts";
 import { buildRequirementsReport, readSpecText } from "./report/requirements.ts";
+import type { PackResults } from "./report/rerun-pack.ts";
+import {
+  exchangesByRecord,
+  failureExchanges,
+  RESULTS_FORMAT,
+  readPackResults,
+  receiptsForRun,
+  unitsToRun,
+} from "./report/rerun-pack.ts";
+import type { RecordedRerunIdentity } from "./report/rerun-plan.ts";
+import { mergeRerunCaseReceipts, rerunIdentityMismatches, selectCasesForRerun } from "./report/rerun-plan.ts";
 import type { AssessmentReport, ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, exitCodeFor, validateTargetRoles, withAssessedRecords } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
@@ -47,6 +60,7 @@ import { assertRerunTarget, SuitePublicationIdentityError, shareableReport } fro
 import { parseApplicabilityDeclarations } from "./requirements/applicability.ts";
 import { CAPABILITY_CONSISTENCY } from "./requirements/capability-consistency.ts";
 import { isCoreRole, SPEC_SOURCE } from "./requirements/catalog.ts";
+import type { RerunSelection, SuiteObservations } from "./suite.ts";
 import { ALL_CASES, runAssessedSuite } from "./suite.ts";
 import { SUITE_SHA256 } from "./suite-identity.ts";
 import type { HttpTargetConfig } from "./targets/http-target.ts";
@@ -69,7 +83,7 @@ Options:
   --check-target <role>
                      Validate local target configuration and role before running cases.
                      Requires --target. A module factory can start resources when loaded.
-  --case <id>        Rerun one case against the selected target. Other evidence stays incomplete.
+  --case <id>        Run one case against the selected target. Other evidence stays incomplete.
   --pics <path>      Read capability answers; defaults to pics.yaml when present.
   --pixit <path>     Read deployment checks; defaults to pixit.yaml when present.
   --core-candidate 490
@@ -85,7 +99,13 @@ Options:
   --json <path>      Write the machine-readable report to this path.
   --markdown <path>  Write the human-readable report to this path.
   --evidence-pack <dir>
-                     Save redacted report views and file hashes from a full run in a new directory.
+                     Save a full run in a new directory: public/ report views safe to share, private/ results
+                     and the request and answer behind each failure, and a manifest with a sha256 per file.
+  --rerun-failed <pack-dir>
+                     Rerun only the cases still open in a pack (Fail, Inconclusive, Error, or Not run behind a
+                     failure), keep every other result, and write the merged run with --evidence-pack <new dir>.
+                     Refused if the suite release, product name or version, roles, capability answers, target
+                     configuration, pics.yaml or pixit.yaml differ from the pack.
   --assessment-json <path>
                      Write the assessment (one of Pass, Warning, Fail, Inconclusive, Not run, Error,
                      Not applicable or Uncovered per Core record) as JSON. A full run always prints it; these flags save it.
@@ -453,6 +473,7 @@ function parseCli() {
       markdown: { type: "string" },
       "requirements-json": { type: "string" },
       "evidence-pack": { type: "string" },
+      "rerun-failed": { type: "string" },
       "assessment-json": { type: "string" },
       "assessment-markdown": { type: "string" },
       "assessment-public": { type: "boolean" },
@@ -504,7 +525,149 @@ async function main(): Promise<number> {
   return await runTarget({ ...values, target: values.target });
 }
 
+/** The part of the target configuration a rerun must find unchanged, before `${ENV}` values are filled in. */
+function targetConfiguration(target: string): unknown {
+  if (target === "self-test" || target === "reference") {
+    return { kind: "self-test" };
+  }
+  if (target.endsWith(".json")) {
+    return { kind: "config", config: readJsonFile(target, "Target configuration") };
+  }
+  try {
+    return {
+      kind: "module",
+      sha256: createHash("sha256")
+        .update(readFileSync(resolve(target)))
+        .digest("hex"),
+    };
+  } catch (cause) {
+    throw new CliError("Could not read the target adapter module.", { cause });
+  }
+}
+
+function worksheetConfiguration(files: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(
+    files.map((path) => {
+      try {
+        return [basename(path), parseYaml(readFileSync(path, "utf8"), { maxAliasCount: 0 }) as unknown];
+      } catch (cause) {
+        throw new CliError("Could not read the worksheets again to record the configuration.", { cause });
+      }
+    })
+  );
+}
+
+/** What an earlier pack must have recorded for this run to continue it. */
+function rerunMismatchMessage(mismatches: readonly string[]): string {
+  return `The rerun does not match the pack: ${mismatches.join(", ")}. Run the whole suite again with --evidence-pack to start a new pack.`;
+}
+
+interface RerunSource {
+  readonly manifestSha256: string;
+  readonly results: PackResults;
+}
+
+function checkRerunOptions(values: RunValues): void {
+  if (values["rerun-failed"] === undefined) {
+    return;
+  }
+  if (values.case !== undefined || values["review-evidence"] !== undefined || values["match-report"] !== undefined) {
+    throw new CliError(
+      "Use --rerun-failed with --target and --evidence-pack, not with --case, --review-evidence or --match-report."
+    );
+  }
+  if (values["evidence-pack"] === undefined) {
+    throw new CliError("Use --evidence-pack <new directory> with --rerun-failed to save the merged run.");
+  }
+}
+
+function loadRerunSource(directory: string): RerunSource {
+  const pack = readEvidencePack(directory);
+  let results: PackResults;
+  try {
+    results = readPackResults(pack.results);
+  } catch (cause) {
+    throw new CliError(cause instanceof Error ? cause.message : "The pack results are not readable.", { cause });
+  }
+  if (results.reviewEvidence) {
+    throw new CliError(
+      "This pack includes review evidence, which a rerun cannot reproduce. Run the whole suite again."
+    );
+  }
+  return { manifestSha256: pack.manifestSha256, results };
+}
+
+/** Everything the pack writer needs beyond the report: how the run was configured, and the pack it continues. */
+interface PackInput {
+  readonly identity: RecordedRerunIdentity;
+  readonly observations: SuiteObservations;
+  readonly parent?: RerunSource;
+  readonly unscreenedAssessment: AssessmentReport | undefined;
+}
+
+/** What a pack run needs: the pack it continues, if any, and the identity this run records. */
+function packContext(values: RunValues & { target: string }, worksheets: ReturnType<typeof readRunWorksheets>) {
+  const pack = values["evidence-pack"];
+  if (pack !== undefined && existsSync(resolve(pack))) {
+    // Refuse before the target starts, not after a long run: a pack is never written over.
+    throw new ReportPathError("Choose a new evidence-pack directory in an existing writable folder.");
+  }
+  const rerunDirectory = values["rerun-failed"];
+  const parent = rerunDirectory === undefined ? undefined : loadRerunSource(rerunDirectory);
+  const configuration =
+    pack === undefined
+      ? undefined
+      : configurationSha256({
+          target: targetConfiguration(values.target),
+          worksheets: worksheetConfiguration(worksheets.files),
+        });
+  const identityOf = (candidate: TargetAdapter): RecordedRerunIdentity => ({
+    suiteSha256: SUITE_SHA256,
+    specSha256: SPEC_SOURCE.sha256,
+    targetId: candidate.targetId,
+    targetVersion: candidate.targetVersion,
+    roles: validateTargetRoles(candidate.roles),
+    ...(worksheets.pics && { capabilityAnswers: worksheets.pics.answers }),
+    ...(configuration && { configurationSha256: configuration }),
+  });
+  return { parent, identityOf };
+}
+
+function verifyRerunIdentity(parent: RerunSource | undefined, current: RecordedRerunIdentity): void {
+  const mismatches = parent ? rerunIdentityMismatches(parent.results.identity, current) : [];
+  if (mismatches.length > 0) {
+    throw new CliError(rerunMismatchMessage(mismatches));
+  }
+}
+
+/** Run the cases still open in the pack; every other case's earlier result stands. */
+function rerunSelection(parent: RerunSource): RerunSelection {
+  const caseIds = unitsToRun(selectCasesForRerun(parent.results.receipts));
+  process.stderr.write(
+    `Rerunning ${caseIds.legacy.size + caseIds.family.size} open cases; every other case keeps its earlier result.\n`
+  );
+  return {
+    caseIds,
+    previous: { legacy: parent.results.legacy, family: parent.results.family },
+    startedAt: parent.results.runs[0]?.startedAt ?? "",
+  };
+}
+
+function reviewEvidenceInput(manifest: string | undefined): ReviewEvidenceInput | undefined {
+  return manifest === undefined
+    ? undefined
+    : { directory: dirname(resolve(manifest)), packets: readJsonFile(manifest, "Review evidence manifest") };
+}
+
+/** A client-only target provisions its own per-case client (sharing one peer, say); any other is loaded again. */
+function clientTargetOption(adapter: TargetAdapter, targetPath: string) {
+  return adapter.roles.length === 1 && adapter.roles.includes("client")
+    ? { createClientTarget: adapter.createClientTarget?.bind(adapter) ?? (() => loadAdapter(targetPath)) }
+    : {};
+}
+
 async function runTarget(values: ReturnType<typeof parseCli>["values"] & { target: string }): Promise<number> {
+  checkRerunOptions(values);
   const { cases, diagnosticOnly, selectedCase, selectedCaseId } = runScope(values);
   if (values["evidence-pack"] !== undefined && (selectedCaseId !== undefined || diagnosticOnly)) {
     throw new CliError("Use a full run to write an evidence pack.");
@@ -513,6 +676,7 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
     ...(values.pics !== undefined && { pics: values.pics }),
     ...(values.pixit !== undefined && { pixit: values.pixit }),
   });
+  const { parent, identityOf } = packContext(values, worksheets);
   const originalPath = values["match-report"];
   const original =
     originalPath === undefined ? undefined : readJsonFile(originalPath, "Original shareable Core report");
@@ -541,29 +705,27 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
     if (selectedCase && !candidate.roles.includes(assertCaseScope(selectedCase))) {
       throw new CliError("The selected case does not match a role in this target configuration.");
     }
+    // Before any case runs: a rerun continues one product, suite release and configuration, or none.
+    verifyRerunIdentity(parent, identityOf(candidate));
   });
+  const identity = identityOf(adapter);
   // The diagnostic alone still compares an empty answer set with what the target's setup observed.
   const capabilityAnswers = worksheets.pics?.answers ?? (diagnosticOnly ? {} : undefined);
-  const manifest = values["review-evidence"];
-  const reviewEvidence: ReviewEvidenceInput | undefined =
-    manifest === undefined
-      ? undefined
-      : {
-          directory: dirname(resolve(manifest)),
-          packets: readJsonFile(manifest, "Review evidence manifest"),
-        };
-  const { report: diagnostics, assessment: observed } = await runAssessedSuite(
+  const reviewEvidence = reviewEvidenceInput(values["review-evidence"]);
+  const {
+    report: diagnostics,
+    assessment: observed,
+    observations,
+  } = await runAssessedSuite(
     adapter,
     cases,
     {
+      ...(parent && { rerun: rerunSelection(parent) }),
       ...(selectedCaseId && { selectedCaseId }),
       ...(capabilityAnswers && { capabilityAnswers }),
       ...(reviewEvidence ? { reviewEvidence } : {}),
       ...(originalPath === undefined ? {} : { verifyTarget: (target) => verifyRerunTarget(original, target) }),
-      ...(adapter.roles.length === 1 && adapter.roles.includes("client")
-        ? // A target that provisions its own per-case client (sharing one peer, say) says how; any other is loaded again.
-          { createClientTarget: adapter.createClientTarget?.bind(adapter) ?? (() => loadAdapter(targetPath)) }
-        : {}),
+      ...clientTargetOption(adapter, targetPath),
     },
     selectedCaseId === undefined
   ).catch((error: unknown) => executionFailure(error, values["private-diagnostics"]));
@@ -580,7 +742,12 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
     assessment,
     spec,
     candidateForRun(values["core-candidate"], diagnostics, observed),
-    worksheets.pics?.answers
+    {
+      identity,
+      observations,
+      ...(parent && { parent }),
+      unscreenedAssessment: observed,
+    }
   );
 }
 
@@ -661,6 +828,70 @@ function combinedExitCode(report: ReturnType<typeof shareableReport>, assessment
   return legacy === 0 && assessed === 0 ? 0 : 2;
 }
 
+/** The pack for this run: public views, private results, and a manifest naming its configuration and parent. */
+function writePack(
+  directory: string,
+  report: ReturnType<typeof shareableReport>,
+  assessment: AssessmentReport,
+  requirements: ReturnType<typeof buildRequirementsReport>,
+  candidate: Candidate,
+  heading: string,
+  input: PackInput
+): void {
+  const { identity, observations, parent, unscreenedAssessment } = input;
+  const runId = randomUUID();
+  let receipts: PackResults["receipts"];
+  try {
+    const fresh = receiptsForRun(observations, runId);
+    receipts = parent
+      ? mergeRerunCaseReceipts(parent.results.receipts, fresh, parent.results.identity, identity)
+      : fresh;
+  } catch (cause) {
+    throw new CliError(
+      `The rerun did not produce a current result for every selected case, so nothing was written. ${cause instanceof Error ? cause.message : ""}`.trim(),
+      { cause }
+    );
+  }
+  const exchanges = failureExchanges({ family: observations.family, legacy: observations.legacy, receipts });
+  const results: PackResults = {
+    format: RESULTS_FORMAT,
+    identity,
+    legacy: observations.legacy,
+    family: observations.family,
+    receipts,
+    reviewEvidence: report.reviewEvidence.length > 0,
+    runs: [
+      ...(parent?.results.runs ?? []),
+      {
+        runId,
+        startedAt: observations.startedAt,
+        finishedAt: observations.finishedAt,
+        timestampsFixed: observations.timestampsFixed,
+      },
+    ],
+  };
+  writeEvidencePack(
+    directory,
+    {
+      mode: parent ? "rerun-failed" : "full-suite",
+      suite: { name: report.suite.name, version: report.suite.version, sha256: report.suite.sha256 },
+      spec: { sha256: report.spec.sha256, version: report.specVersion },
+      run: { startedAt: report.run.startedAt, finishedAt: report.run.finishedAt },
+      target: { id: report.target.id, version: report.target.version, roles: report.target.roles },
+      configurationSha256: identity.configurationSha256 ?? "",
+      ...(parent && { parent: { manifestSha256: parent.manifestSha256 } }),
+      ...(identity.capabilityAnswers === undefined ? {} : { capabilityAnswers: identity.capabilityAnswers }),
+    },
+    {
+      report: attachCandidate490(report, candidate),
+      markdown: heading + renderMarkdown(report, { privateExchanges: exchangesByRecord(report.records, exchanges) }),
+      assessment: attachCandidate490(publicAssessmentReport(assessment), candidate),
+      requirements,
+    },
+    { results, assessment: unscreenedAssessment ?? assessment, exchanges }
+  );
+}
+
 /** Write every requested report, print the run, and return the exit code. */
 function writeRunOutputs(
   values: RunValues,
@@ -668,34 +899,24 @@ function writeRunOutputs(
   assessment: AssessmentReport | undefined,
   spec: ReturnType<typeof readSpecText>,
   candidate: Candidate,
-  capabilityAnswers?: object
+  packInput: PackInput
 ): number {
   const report = shareableReport(withAssessedRecords(diagnostics, assessment));
   const heading = candidate ? candidate490Heading(candidate) : "";
   const markdown = renderMarkdown(report);
   // Built before any file is written, so a failure here leaves no partial output.
   const pack = values["evidence-pack"];
-  const requirements = values["requirements-json"] || pack !== undefined
-    ? buildRequirementsReport(report, spec, undefined, assessment?.records)
-    : undefined;
+  const requirements =
+    values["requirements-json"] || pack !== undefined
+      ? buildRequirementsReport(report, spec, undefined, assessment?.records)
+      : undefined;
   const assessmentOptions = { public: values["assessment-public"] === true };
 
   if (pack !== undefined) {
-    if (!assessment || !requirements) {
+    if (!(assessment && requirements)) {
       throw new CliError("The run did not produce a full assessment for the evidence pack.");
     }
-    writeEvidencePack(pack, {
-      suite: { name: report.suite.name, version: report.suite.version, sha256: report.suite.sha256 },
-      spec: { sha256: report.spec.sha256, version: report.specVersion },
-      run: { startedAt: report.run.startedAt, finishedAt: report.run.finishedAt },
-      target: { id: report.target.id, version: report.target.version, roles: report.target.roles },
-      ...(capabilityAnswers === undefined ? {} : { capabilityAnswers }),
-    }, {
-      report: attachCandidate490(report, candidate),
-      markdown: heading + markdown,
-      assessment: attachCandidate490(publicAssessmentReport(assessment), candidate),
-      requirements,
-    });
+    writePack(pack, report, assessment, requirements, candidate, heading, packInput);
   }
 
   writeDiagnosticReports(values, report, diagnostics, requirements, candidate, heading, markdown);
