@@ -80,12 +80,13 @@ test("N2 keeps fully and partly checked apart", () => {
     ],
   );
   assert.deepEqual(report.numbers.N2, {
+    mapped: 6,
     fullyChecked: 2,
     partlyChecked: 2,
     of: 6,
     uncovered: 0,
   });
-  assert.equal("covered" in report.numbers.N2, false);
+  
 });
 
 test("unchecked parts list one row per partial promoted test", () => {

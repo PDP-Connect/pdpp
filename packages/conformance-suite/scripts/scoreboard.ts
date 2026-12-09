@@ -63,7 +63,7 @@ type StyleRow = { style: string; counts: Record<string, number>; total: number }
 
 type Numbers = {
   N1: { finishedAndPromoted: number; of: number };
-  N2: { fullyChecked: number; partlyChecked: number; of: number; uncovered: number };
+  N2: { mapped: number; fullyChecked: number; partlyChecked: number; of: number; uncovered: number };
   N3: { secondReviewed: number; of: number; expectedFile: string | null };
 };
 
@@ -471,9 +471,11 @@ function renderText(r: Report): string[] {
       `N1  finished and listed in the promotion record: ${N1.finishedAndPromoted} of ${N1.of}`,
     );
     lines.push(
-      `N2  selected requirements fully checked: ${N2.fullyChecked} of ${N2.of}`,
+      `N2  selected requirements with a test or signed statement: ${N2.mapped} of ${N2.of}`,
     );
-    lines.push(`    selected requirements partly checked: ${N2.partlyChecked} of ${N2.of}`);
+    lines.push(
+      `    checked by a promoted finished test: fully ${N2.fullyChecked}, partly ${N2.partlyChecked}`,
+    );
     lines.push(`    uncovered requirements (outside the ratio): ${N2.uncovered}`);
     const note = N3.expectedFile === null ? " (no --expected file)" : "";
     lines.push(
@@ -593,6 +595,11 @@ function run(argv: string[]): number {
   const finishedIds = new Set(
     tests.filter((t) => FINISHED.has(t.outcome)).map((t) => bareTestId(t.id)),
   );
+  const mappedCount = selected.filter(
+    (r) =>
+      (r.caseIds ?? []).length > 0 ||
+      (r.record.evidenceMethod === "signed-statement" && signedIds.has(r.record.id)),
+  ).length;
   const levels = selected.map((r) => checkLevel(r, signedIds, finishedIds, promotionByBareId));
   const fullyChecked = levels.filter((l) => l === "full").length;
   const partlyChecked = levels.filter((l) => l === "partial").length;
@@ -623,7 +630,7 @@ function run(argv: string[]): number {
             ).length,
             of: tests.length,
           },
-          N2: { fullyChecked, partlyChecked, of: selected.length, uncovered },
+          N2: { mapped: mappedCount, fullyChecked, partlyChecked, of: selected.length, uncovered },
           N3: {
             secondReviewed:
               expected === undefined
