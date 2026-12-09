@@ -604,27 +604,36 @@ test("AS-27a fails a target that admits a declaration with an ineligible time fi
   assert.equal((await runLegacyFamilyCase(TIME_DECLARATION, { families: { authorization: nothing } })).outcome, "fail");
 });
 
-test("AS-27a fails a target that retains a refused declaration, so the repair at the same revision is not admitted", async () => {
+test("AS-27a judges the original refusal without readmitting the same declaration revision", async () => {
   const stand = createAuthorizationStandIn();
   const { declarations } = stand;
   assert.ok(declarations);
-  const refusedButRetained = new Set<string>();
-  const authorization = {
-    ...stand,
-    declarations: {
-      ...declarations,
-      admit: async (document: unknown) => {
-        const revision = String((document as { declaration_version?: unknown }).declaration_version);
-        const result = await declarations.admit(document);
-        if (result === "rejected") {
-          refusedButRetained.add(revision);
-          return result;
-        }
-        return refusedButRetained.has(revision) ? "rejected" : result;
-      },
-    },
-  };
-  assert.equal((await runLegacyFamilyCase(TIME_DECLARATION, { families: { authorization } })).outcome, "fail");
+  const revisions: string[] = [];
+  const authorization = withDeclarations(async (document) => {
+    revisions.push(String((document as { declaration_version?: unknown }).declaration_version));
+    const result = await declarations.admit(document);
+    if (result === "violation") {
+      throw new Error("The clean stand-in reported a declaration violation");
+    }
+    return result;
+  });
+
+  assert.equal((await runLegacyFamilyCase(TIME_DECLARATION, { families: { authorization } })).outcome, "pass");
+  assert.equal(revisions.length, 5);
+  assert.equal(new Set(revisions).size, revisions.length);
+});
+
+test("AS-27a does not credit a lost declaration response as a refusal", async () => {
+  let submitted = 0;
+  const unavailable = withDeclarations(() => {
+    submitted += 1;
+    if (submitted === 1) {
+      return Promise.resolve("accepted");
+    }
+    return Promise.reject(new Error("Synthetic transport failure before an admission decision"));
+  });
+  const result = await runLegacyFamilyCase(TIME_DECLARATION, { families: { authorization: unavailable } });
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
 });
 
 test("AS-27a is Not verified without a declaration admission control, naming it", async () => {

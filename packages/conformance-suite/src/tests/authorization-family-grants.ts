@@ -2200,12 +2200,23 @@ export const AUTHORIZATION_GRANT_CASES = [
       review.renderedHtml,
       reason.fixture("rendered-owner-review", "Captured consent output")
     );
-    return observed(
-      "Rendered final review for a time-bounded continuous request",
-      decodeEntities(html).includes(SEEDS.period.meaning),
-      "The rendered consent text states the declared meaning of the time field.",
-      "The rendered consent text omits the declared meaning of the time field."
-    );
+    // Core 879 requires the declared meaning to be conveyed, not quoted: the declared text proves it, but its absence
+    // does not show the meaning is missing (equivalent wording or another language also conveys it), so no fail here.
+    if (decodeEntities(html).includes(SEEDS.period.meaning)) {
+      return observed(
+        "Rendered final review for a time-bounded continuous request",
+        true,
+        "The rendered consent text states the declared meaning of the time field.",
+        "The rendered consent text omits the declared meaning of the time field."
+      );
+    }
+    return {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "rendered-consent-time-meaning",
+        "A human reading of whether the captured review conveys the declared meaning of the time field in other words"
+      ),
+    };
   }),
 
   {

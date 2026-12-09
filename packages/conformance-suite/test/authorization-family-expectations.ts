@@ -57,6 +57,8 @@ export const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> 
   "7-1379-5": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
   "7-1379-7": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
   "AS-31a": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
+  // The fault removes the declared wording; 5.R879-1 cannot tell that from other words, so it is listed unobservable below.
+  "5.R879-1": ["5.R879-1/authorization-family-consent-time-meaning-rendered"],
 };
 
 // AS-3a judges the issued grant for a purpose code outside Appendix A (7-1383-5). Under AS-6a the server issues no such
@@ -75,6 +77,9 @@ export const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
   "S11-data-minimization-2": ["AS-51c/authorization-family-empty-required-floor-is-explicit"],
   // Issuance still carries the expiry; without the review's value there is nothing to compare it with.
   "6.16-21": [ALL_LISTED_TERMS],
+  // Core 879 accepts the declared meaning in other words, so a review that omits the declared text is left for a human
+  // reading (Not verified) rather than failed.
+  "5.R879-1": ["5.R879-1/authorization-family-consent-time-meaning-rendered"],
 };
 
 // A server that offers no pushed requests has no pushed endpoint whose answers the 6.12-25 case could judge (Core 1232).
