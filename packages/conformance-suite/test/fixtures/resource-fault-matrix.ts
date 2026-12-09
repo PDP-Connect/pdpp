@@ -209,7 +209,9 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
   "8.L2038a": [
     ["8.L2052a/metadata-publishes-consent-resource-name", "Decoded RFC 9728 metadata identifying the tested resource"],
   ],
-  "8.L2380a": [["8.L2368a/direct-blob-replies-name-known-byte-length", "decoded deciding resource exchange"]],
+  "8.L2380a": [
+    ["8.L2368a/direct-blob-replies-name-known-byte-length", "A direct HTTP 200 HEAD response for the same blob"],
+  ],
   "RS-14": [["RS-20d/owner-tombstones-say-why", "A current owner query declaring a range over created_at"]],
   "RS-13": [
     ["8.16-8/invalid-cursor-refusals", "A first page of the owner's read with a continuation"],

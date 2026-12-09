@@ -273,30 +273,71 @@ const blobFilter = defineCase("blob-reference-respects-frozen-record-filter", ["
   return seen.outcome();
 });
 
+const DECIMAL = /^[0-9]+$/u;
+
 const blobLength = defineCase("direct-blob-replies-name-known-byte-length", ["8.L2368a"], async (family) => {
-  const { blob, selection, path, instances } = blobWitness(family);
-  const bytes = needed(
-    blob.bytes,
-    reason.fixture("independently-known-fixture-blob-length", "An independently known fixture blob length")
-  );
+  const { blob, selection, path, instances, records } = blobWitness(family);
   const grant = await grantOf(family, [selection]);
   const { token } = grant;
   const seen = new Observation("Direct blob size headers", true);
+  const handle = servedHandle(grant, instances.first);
+  const query = { instance_id: handle };
+  // The same grant's ordinary detail read of the referencing record: the size the server itself states for the blob.
+  const witness = await seen.get(
+    family,
+    `/streams/${encodeURIComponent(selection.name)}/records/${encodeURIComponent(records.blobbed)}`,
+    { token, headers: PROBE_HEADERS, query }
+  );
+  const body = witness.status === 200 ? object(witness.json) : {};
+  const record =
+    body.object === "record" &&
+    body.stream === selection.name &&
+    body.instance_id === handle &&
+    body.id === records.blobbed
+      ? body
+      : undefined;
+  const reference = object(object(record?.data).blob_ref);
+  const size = reference.size_bytes;
+  if (reference.blob_id !== blob.id || typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) {
+    seen.lacks(
+      reason.fixture(
+        "same-grant-blob-size",
+        "The resource server published no unambiguous, exactly known size for this blob in the sampled same-grant record."
+      )
+    );
+    return seen.outcome();
+  }
+
   for (const method of ["GET", "HEAD"] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: cite GET and HEAD in request order.
     const reply = await seen.get(family, path, {
       token,
       method,
       headers: PROBE_HEADERS,
-      query: { instance_id: servedHandle(grant, instances.first) },
+      query,
     });
-    const directResponse = reply.status === 200 && (method === "HEAD" || reply.body.length > 0);
-    decided(
-      seen,
-      reply,
-      directResponse && reply.headers.get("content-length") === String(bytes.byteLength),
-      directResponse,
-      "A direct response omitted or misstated the known blob size."
+    if (reply.status !== 200 || (method === "GET" && reply.body.length === 0)) {
+      seen.lacks(
+        reason.fixture("direct-blob-length-response", `A direct HTTP 200 ${method} response for the same blob.`)
+      );
+      continue;
+    }
+    const encoding = reply.headers.get("content-encoding");
+    if (encoding !== null && encoding.toLowerCase() !== "identity") {
+      seen.lacks(
+        reason.fixture(
+          "unencoded-blob-length",
+          "An unencoded direct blob reply whose length is comparable to the record size."
+        )
+      );
+      continue;
+    }
+    const length = reply.headers.get("content-length");
+    seen.expect(
+      length !== null && DECIMAL.test(length) && Number(length) === size,
+      "The direct response counted the bytes the server reported on its same-grant record.",
+      "A direct response omitted or misstated the known blob size.",
+      [witness, reply]
     );
   }
   return seen.outcome();
