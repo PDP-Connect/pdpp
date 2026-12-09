@@ -94,9 +94,9 @@ export function decodeAnswer(observed: AnswerObservation, contract: AnswerContra
   }
   const refusal = status >= 400 ? contract.refusal(observed) : undefined;
   const decision = decodeWireDecision(
-    observed,
+    { ...observed, body: observed.body },
     {
-      accepted: (reply) => (contract.accepts(reply) ? true : undefined),
+      accepted: () => (contract.accepts(observed) ? true : undefined),
       refused: () => refusal?.code,
     },
     "A decoded, attributable decision for the request"

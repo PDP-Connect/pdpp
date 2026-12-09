@@ -120,6 +120,7 @@ const STOP_OUTCOME_OF_KIND = {
   control: "not-run",
   input: "not-run",
   fixture: "not-run",
+  "product-answered": "not-run",
   "adapter-error": "error",
   "suite-error": "error",
 } as const satisfies Record<keyof typeof REASON_KINDS, string>;
@@ -134,6 +135,7 @@ test("every undecided reason kind projects to not-verified, with the actor as it
     control: reason.control("op", "t"),
     input: reason.input("name", "t"),
     fixture: reason.fixture("name", "t"),
+    "product-answered": reason.productAnswered("operation", "t"),
     "adapter-error": reason.adapterError("t"),
     "suite-error": reason.suiteError("t"),
   };

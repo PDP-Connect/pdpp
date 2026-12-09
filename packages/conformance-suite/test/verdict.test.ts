@@ -25,9 +25,10 @@ import {
 } from "../src/report/verdict.ts";
 import type { RequirementLevel } from "../src/requirements/catalog.ts";
 
-const UNKNOWN_CODE = /Unknown reason code/u;
+const UNKNOWN_CODE = /Invalid reason code/u;
 const ONE_TOKEN = /one token/u;
-const CANNOT_BE_VIOLATED = /cannot be violated/u;
+const NO_EVIDENCE = /cannot be decided without evidence/u;
+const CANNOT_JUDGE = /cannot judge/u;
 const alphabetical = (values: Iterable<string>) => [...values].sort((a, b) => a.localeCompare(b));
 
 // The two level types name the same literals. A change to one that skips the other fails to compile here.
@@ -51,6 +52,7 @@ const ONE_OF_EACH: readonly {
   { built: reason.control("owner-review.approve", "x"), verdict: "not-run", owner: "developer" },
   { built: reason.input("test-client-id", "x"), verdict: "not-run", owner: "developer" },
   { built: reason.fixture("seeded-streams", "x"), verdict: "not-run", owner: "developer" },
+  { built: reason.productAnswered("owner-review.approve", "x"), verdict: "not-run", owner: "developer" },
   { built: reason.adapterError("x"), verdict: "error", owner: "developer" },
   { built: reason.suiteError("x"), verdict: "error", owner: "suite" },
 ];
@@ -128,7 +130,8 @@ test("severity orders fail above error above not-run above inconclusive above wa
       assert.equal(worstVerdict([lower, verdict, lower]), verdict);
     }
   }
-  assert.equal(worstVerdict([]), "pass");
+  assert.equal(worstVerdict(["pass"]), "pass");
+  assert.throws(() => Reflect.apply(worstVerdict, undefined, [[]]), NO_EVIDENCE);
   assert.deepEqual(alphabetical(Object.keys(VERDICT_SEVERITY)), alphabetical(VERDICTS));
 });
 
@@ -137,18 +140,20 @@ test("Fail, Inconclusive, Not run and Error block the claim; Pass and Warning do
   assert.deepEqual(alphabetical(blocking), ["error", "fail", "inconclusive", "not-run"]);
 });
 
-test("a SHOULD departure is a Warning, a MAY cannot Fail, and any other duty keeps its Fail", () => {
+test("a SHOULD departure is a Warning, a MAY or a normative statement cannot Fail, and a MUST keeps its Fail", () => {
   for (const level of ["should", "should-not"] as const) {
     const folded = foldFailForLevel(level, "no cache header");
     assert.equal(folded.verdict, "warning");
     assert.deepEqual(folded.reason, { code: "should-departure", text: "no cache header" });
     assert.equal(blocksClaim(folded.verdict), false);
   }
-  const may = foldFailForLevel("may", "shape fault");
-  assert.equal(may.verdict, "error");
-  assert.equal(may.reason.code, "suite-error");
-  assert.match(may.reason.text, CANNOT_BE_VIOLATED);
-  for (const level of ["must", "must-not", "normative-statement"] as const) {
+  for (const level of ["may", "normative-statement"] as const) {
+    const cannotJudge = foldFailForLevel(level, "shape fault");
+    assert.equal(cannotJudge.verdict, "error");
+    assert.equal(cannotJudge.reason.code, "suite-error");
+    assert.match(cannotJudge.reason.text, CANNOT_JUDGE);
+  }
+  for (const level of ["must", "must-not"] as const) {
     const folded = foldFailForLevel(level, "broken");
     assert.equal(folded.verdict, "fail");
     assert.deepEqual(folded.reason, { code: "violation", text: "broken" });

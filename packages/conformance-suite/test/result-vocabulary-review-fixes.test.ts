@@ -121,7 +121,9 @@ test("9: suite work takes precedence in a legacy record, and an empty undecided 
   const suite = reason.suiteError("Suite could not judge the answer");
   assert.equal(interimLegacyRecord(selected([target, programme, suite])).cause, "suite");
   assert.equal(interimLegacyRecord(selected([suite, programme, target])).cause, "suite");
-  assert.match(interimLegacyRecord(selected([target, programme])).missingInputs[1], /^Programme:/u);
+  const [, programmeReason] = interimLegacyRecord(selected([target, programme])).missingInputs;
+  assert.ok(programmeReason, "the programme reason must be retained");
+  assert.match(programmeReason, /^Programme:/u);
   assert.throws(() => interimLegacyRecord(selected([])), /at least one reason/);
 });
 
