@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { FixtureBoundFormat } from "./authorization-time-bound.ts";
+import { fixtureReviewBound } from "./authorization-time-bound.ts";
 import { parse } from "bcp-47";
 import type { Detail, FixtureStreamGrant } from "../client-selection.ts";
 import { object } from "../client-selection.ts";
@@ -174,7 +176,12 @@ function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-function timeDisclosure(streams: readonly FixtureStreamGrant[], showCrossing: boolean): string {
+function timeDisclosure(
+  streams: readonly FixtureStreamGrant[],
+  showCrossing: boolean,
+  format: FixtureBoundFormat,
+  fault?: AuthorizationFault
+): string {
   return streams
     .flatMap(({ name, time_constraint: range }) => {
       if (!range) {
@@ -187,8 +194,17 @@ function timeDisclosure(streams: readonly FixtureStreamGrant[], showCrossing: bo
       const meaning = name === SEEDS.period.stream ? SEEDS.period.meaning : fieldMeaning;
       return [
         meaning,
-        ...(range.since ? [`Since ${range.since} (inclusive).`] : []),
-        ...(range.until ? [`Until ${range.until} (exclusive).`] : []),
+        ...(range.since
+          ? [
+              fixtureReviewBound(
+                "since",
+                range.since,
+                format,
+                fault === "AS-28a" && name === SEEDS.period.stream ? fault : undefined
+              ),
+            ]
+          : []),
+        ...(range.until ? [fixtureReviewBound("until", range.until, format)] : []),
         ...(name === SEEDS.period.stream
           ? ["Matching records can contain data from outside the selected window."]
           : []),
@@ -301,7 +317,7 @@ export function renderReview(
     readonly retention?: unknown;
   },
   detail: Detail,
-  options: { readonly language?: string; readonly expiresAt?: string },
+  options: { readonly language?: string; readonly expiresAt?: string; readonly reviewBoundFormat?: FixtureBoundFormat },
   fault?: AuthorizationFault,
   identity: { readonly names: IdentityNames; readonly trusted: boolean } = { names: {}, trusted: false },
   declarationText?: string
@@ -324,7 +340,12 @@ export function renderReview(
       ? chosenLabel(localized, fault)
       : { member: "display.name", language: null, text: declarationText };
   const statements = disclosure(terms.retention, fault);
-  const timeExplanation = timeDisclosure(terms.streams, terms.access_mode === "continuous" && fault !== "AS-28a");
+  const timeExplanation = timeDisclosure(
+    terms.streams,
+    terms.access_mode === "continuous" && fault !== "AS-28d",
+    options.reviewBoundFormat ?? "iso",
+    fault
+  );
   const shown = omitSeededTerm(
     {
       accessMode: terms.access_mode,

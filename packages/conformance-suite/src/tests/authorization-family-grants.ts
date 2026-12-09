@@ -46,6 +46,7 @@ import {
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
 import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
+import { sampleReviewBounds } from "./consent-review-bounds.ts";
 import { carriesGrantResult } from "./consent-identity-evidence.ts";
 import { declaredSelectionRequest, retainedPresetName, retainedViewName } from "./retained-selection-names.ts";
 import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
@@ -151,42 +152,37 @@ function envelopeReview(html: string): AssertionOutcome {
 const OUTSIDE_CONTENT = /(?:outside the selected (?:window|period)|outside (?:these|the selected) bounds)/iu;
 const RECORDS_LEAVING = /(?:see records leave|observe records (?:leave|fall outside)|see when records leave)/iu;
 
-/**
- * AS-28a over one review's time explanation. Core requires the meaning of each bound, not particular words, so the
- * suite decides only the English phrasings it samples: a sampled phrasing that states each bound's meaning passes, a
- * sampled phrasing that states the opposite meaning fails, and any other wording needs a reader.
- */
+/** AS-28a: sampled exact bounds and the declared meaning must all be present. */
 function reviewedBounds(wording: string, source: string): AssertionOutcome {
-  const { since, until } = DATE_RANGE;
   if (!wording.includes(SEEDS.period.meaning)) {
     return observed(source, false, "", "The review's time explanation omits the declared meaning of the time field.");
   }
-  const opposite = [`${since} (exclusive)`, `${until} (inclusive)`, `on or before ${until}`, `at or before ${until}`];
-  if (opposite.some((phrase) => wording.includes(phrase))) {
-    return observed(
-      source,
-      false,
-      "",
-      "The review's time explanation gives a bound the opposite inclusive or exclusive meaning."
-    );
+  switch (sampleReviewBounds(wording, DATE_RANGE, "date")) {
+    case "wrong-bound":
+      return observed(source, false, "", "The review's time explanation shows a different bound from the approved window.");
+    case "wrong-inclusivity":
+      return observed(
+        source,
+        false,
+        "",
+        "The review's time explanation gives a bound the opposite inclusive or exclusive meaning."
+      );
+    case "match":
+      return observed(
+        source,
+        true,
+        "The review states the declared meaning, the exact inclusive lower bound, and the exact exclusive upper bound.",
+        ""
+      );
+    default:
+      return {
+        outcome: "not-run" as const,
+        reason: reason.input(
+          "review:owner-temporal-explanation",
+          "A reading of the review's time explanation: the suite could not decide both exact bounds and their inclusive and exclusive meaning from the sampled ISO or unambiguous English wording."
+        ),
+      };
   }
-  const inclusive = wording.includes(`${since} (inclusive)`) || wording.includes(`at or after ${since}`);
-  const exclusive = wording.includes(`${until} (exclusive)`) || wording.includes(`and before ${until}`);
-  if (inclusive && exclusive) {
-    return observed(
-      source,
-      true,
-      "The review states the declared meaning, the inclusive lower bound and the exclusive upper bound, in a sampled English phrasing.",
-      ""
-    );
-  }
-  return {
-    outcome: "not-run" as const,
-    reason: reason.input(
-      "review:owner-temporal-explanation",
-      `A reading of the review's time explanation: it states neither bound's meaning in a phrasing the suite samples ('${since} (inclusive)' or 'at or after ${since}'; '${until} (exclusive)' or 'and before ${until}'), so whether it renders the exact bounds with their inclusive and exclusive meaning is not decided`
-    ),
-  };
 }
 
 /**

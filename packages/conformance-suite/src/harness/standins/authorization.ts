@@ -28,6 +28,7 @@ import { createDeclarationRegistry } from "./authorization-declarations.ts";
 import { issueFixtureExpiry, selectFixtureExpiry } from "./authorization-expiry.ts";
 import { prepareRepresentatives, REPRESENTATIVE_SESSIONS } from "./authorization-representatives.ts";
 import { renderReview } from "./authorization-review.ts";
+import type { FixtureBoundFormat } from "./authorization-time-bound.ts";
 
 const ORIGIN = "https://as.conformance.invalid";
 const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/u;
@@ -544,6 +545,8 @@ export interface AuthorizationStandInOptions {
   readonly policyExpiry?: boolean;
   /** Model the ordinary owner page without an expiry control; representative sessions are separate. */
   readonly offersOwnerExpiry?: boolean;
+  /** Render the synthetic consent calendar bounds without changing the underlying selected values. */
+  readonly reviewBoundFormat?: FixtureBoundFormat;
   /**
    * Support one processing permission: advertise it and issue it exactly as requested. Off by default, because
    * the closed-permission case for AS-14a assumes an AS whose advertised inventory is empty.
@@ -1238,7 +1241,11 @@ export function createAuthorizationStandIn(
           clientId,
           terms,
           detail,
-          { ...choice, ...(selectedExpiry !== undefined && { expiresAt: selectedExpiry }) },
+          {
+            ...choice,
+            ...(selectedExpiry !== undefined && { expiresAt: selectedExpiry }),
+            ...(options.reviewBoundFormat !== undefined && { reviewBoundFormat: options.reviewBoundFormat }),
+          },
           fault,
           identity,
           declarationLabel
