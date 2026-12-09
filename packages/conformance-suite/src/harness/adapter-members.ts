@@ -50,7 +50,7 @@ interface ProductMember {
 
 export type AdapterMember = { readonly kind: "control" } | ProductMember;
 
-const PRODUCTS: ReadonlyMap<string, ProductMember> = new Map<string, ProductMember>([
+const PRODUCT_ENTRIES = [
   ["issueGrant", { kind: "product", requestClass: "grant-issuance", stage: "after-approval" }],
   ["issueMultiInstanceGrant", { kind: "product", requestClass: "grant-issuance", stage: "after-approval" }],
   ["issueRefreshableGrant", { kind: "product", requestClass: "grant-issuance", stage: "after-approval" }],
@@ -60,6 +60,14 @@ const PRODUCTS: ReadonlyMap<string, ProductMember> = new Map<string, ProductMemb
   ["authorization.approve", { kind: "product", requestClass: "owner-approval", stage: "after-approval" }],
   ["authorization.submit", { kind: "product", requestClass: "authorization-request", stage: "public" }],
   ["authorization.exchange", { kind: "product", requestClass: "token-exchange", stage: "after-approval" }],
+] as const satisfies readonly (readonly [string, ProductMember])[];
+
+export type AdapterProductName = (typeof PRODUCT_ENTRIES)[number][0];
+const PRODUCTS: ReadonlyMap<string, ProductMember> = new Map<string, ProductMember>(PRODUCT_ENTRIES);
+
+/** Exact registered names used by the additive migration inventory. */
+export const REGISTERED_ADAPTER_MEMBER_NAMES: readonly string[] = Object.freeze([
+  ...new Set([...ARRANGEMENT_MEMBERS, ...PRODUCTS.keys()]),
 ]);
 
 export function adapterMember(name: string): AdapterMember | undefined {

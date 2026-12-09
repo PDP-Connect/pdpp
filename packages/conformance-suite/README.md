@@ -11,6 +11,10 @@ This release uses the October 27 Core v0.1.0 text at commit `2553c73117642b8038f
 
 The report records a SHA-256 digest for the suite code, workspace validator sources, deterministic fixture code, locked spec and dependency lockfile. Keep the target adapter revision and deployment evidence with the run.
 
+## Published product controls
+
+[`pdpp-conformance-controls/1`](src/controls/README.md) lists the suite-owned operations a product can supply as automated bindings or documented tester steps. A missing operation or input is Not run, not a failure of the product. The contract and the adapter mapping are additive; existing adapters and cases still use their current arrangement paths.
+
 ## Run a target
 
 Use Node 24 and the pnpm version in the root package manifest. From a checkout of this suite, install dependencies and run the package self-tests.
