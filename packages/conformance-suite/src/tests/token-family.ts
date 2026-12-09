@@ -139,7 +139,8 @@ function completeGrantDetails(value: unknown, mode?: "continuous" | "single_use"
       fields !== undefined &&
       fields.length > 0 &&
       required?.every((field) => fields.includes(field)) &&
-      (resources === undefined || resources.length > 0) &&
+      // A present resources member must be a valid non-empty list; failed parsing is not the same as omission.
+      (!("resources" in stream) || (resources !== undefined && resources.length > 0)) &&
       (!hasTimeConstraint ||
         (text(time.field) !== undefined &&
           (time.type === "date" || time.type === "date-time") &&
@@ -1671,11 +1672,24 @@ const refreshResult = defineCase("AS-32", "token-family-refresh-returns-frozen-g
     reason.fixture("observed-refresh-access-token-issuance", "Observed refresh access token issuance")
   );
   const introspection = tokenObservation(await family.introspect(text(body.access_token) as string));
-  if (
-    (introspection.status !== undefined && introspection.status !== 200) ||
-    !Array.isArray(introspection.body.authorization_details)
-  ) {
-    return unresolved("Refresh successor introspection", "The introspection authorization_details result");
+  if ((introspection.status !== undefined && introspection.status !== 200) || introspection.active !== true) {
+    return unresolved(
+      "Refresh successor introspection",
+      "A decoded active introspection result for the successor token"
+    );
+  }
+  // A captured (HTTP 200) active result without the grant element is a Core 2548 omission; a body with no captured
+  // status shows nothing about what the AS answered.
+  if (!Array.isArray(introspection.body.authorization_details)) {
+    if (introspection.status !== 200) {
+      return unresolved("Refresh successor introspection", "The introspection authorization_details result");
+    }
+    return observed(
+      "Refresh successor introspection",
+      false,
+      "",
+      "The active introspection result for the refreshed access token omitted a well-formed authorization_details array."
+    );
   }
   if (!(completeGrantDetails(first.details) && completeGrantDetails(body.authorization_details))) {
     return observed(

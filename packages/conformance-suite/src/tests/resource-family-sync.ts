@@ -15,9 +15,9 @@ import { isConsentTimeValue } from "../source/consent-time.ts";
 import {
   carriedValues,
   POSITION_NAMES,
-  readableTokenPosition,
   timeMarkers,
   tokenDisclosure,
+  tokenPositionReading,
 } from "./record-continuation.ts";
 import { lateInsert } from "./resource-family-horizon.ts";
 import {
@@ -719,6 +719,31 @@ const binding: FamilyCase<"resources"> = {
   verdict: "per-record",
 };
 
+/** A token is opaque when no standard decoding yields a carried value, time or position that tracks the rows served. */
+function judgeOpaqueToken(
+  seen: Observation,
+  name: string,
+  token: string,
+  rowsServed: number,
+  carried: readonly string[],
+  stamps: Parameters<typeof tokenDisclosure>[1],
+  reply: PdppResponse
+) {
+  const disclosed = tokenDisclosure(token, stamps);
+  const leaks = carriedValues(token, carried).length > 0 || disclosed !== undefined;
+  const reading = tokenPositionReading(token, rowsServed);
+  if (!leaks && reading === "ambiguous") {
+    seen.unresolved(`A ${name} whose numeric position-named member matches no position observed`);
+    return;
+  }
+  seen.expect(
+    !leaks && reading === "none",
+    `${name} carried no readable position or value.`,
+    `${name} revealed readable position or value.`,
+    [reply]
+  );
+}
+
 const SESSION_SHAPE_CASE = "RS-21b/session-order-expansion-and-opaque-tokens";
 const tokenSample = (token: string) =>
   `The ${token} token, read raw and through percent, base64, base64url and hex decodings, checked for the fixture's record ids, a title and the instance handle (a short one only in readable form, including an exact id and decimal position), the stored created_at instants, and a numeric ${POSITION_NAMES.join(", ")} member.`;
@@ -796,46 +821,15 @@ const sessionShape: FamilyCase<"resources"> = {
         .flatMap((at) => timeMarkers("created_at", at));
       const cursor = object(plain.json).next_cursor;
       // A token that was not issued is not an opaque one: it is judged on nothing, and the case says so.
+      const carried = [records.shared, records.blobbed, records.deletable, titles.sharedFirst, instances.first];
       if (typeof resume === "string") {
         syncToken.adopt(sessionSeen, session);
-        const decoded = tokenDisclosure(resume, stamps);
-        const leaks = [
-          ...carriedValues(resume, [
-            records.shared,
-            records.blobbed,
-            records.deletable,
-            titles.sharedFirst,
-            instances.first,
-          ]),
-          ...(decoded ? [decoded] : []),
-        ];
-        syncToken.expect(
-          leaks.length === 0 && !readableTokenPosition(resume),
-          "next_changes_since carried no readable position or value.",
-          "next_changes_since revealed readable position or value.",
-          [session]
-        );
+        judgeOpaqueToken(syncToken, "next_changes_since", resume, recordsInOrder.length, carried, stamps, session);
       } else {
         syncToken.unresolved(`A next_changes_since issued to the client (the session answered ${answered(session)})`);
       }
       if (typeof cursor === "string") {
-        const decoded = tokenDisclosure(cursor, stamps);
-        const leaks = [
-          ...carriedValues(cursor, [
-            records.shared,
-            records.blobbed,
-            records.deletable,
-            titles.sharedFirst,
-            instances.first,
-          ]),
-          ...(decoded ? [decoded] : []),
-        ];
-        pageCursor.expect(
-          leaks.length === 0 && !readableTokenPosition(cursor),
-          "next_cursor carried no readable position or value.",
-          "next_cursor revealed readable position or value.",
-          [plain]
-        );
+        judgeOpaqueToken(pageCursor, "next_cursor", cursor, dataOf(plain).length, carried, stamps, plain);
       } else {
         pageCursor.unresolved(`A next_cursor issued to the client (the page answered ${answered(plain)})`);
       }

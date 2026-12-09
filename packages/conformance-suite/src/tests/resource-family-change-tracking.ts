@@ -215,8 +215,38 @@ function blobWitness(family: ResourcesFamily) {
 }
 const direct = (response: PdppResponse) => response.status === 200 && response.body.length > 0;
 
+/**
+ * The blob_refs that this grant can read for one blob, from its ordinary record list (Core 2356-2358: a blob is served
+ * only through a record the token may read). Undefined when the list is not a complete decoded page, so the
+ * caller cannot say how many readable references exist.
+ */
+async function readableReferences(
+  seen: Observation,
+  family: ResourcesFamily,
+  grant: Awaited<ReturnType<typeof grantOf>>,
+  stream: string,
+  instance: string,
+  blobId: string
+): Promise<readonly Record<string, unknown>[] | undefined> {
+  const listing = await seen.get(family, `/streams/${encodeURIComponent(stream)}/records`, {
+    token: grant.token,
+    query: { limit: "100" },
+  });
+  if (!decodedListReply(listing) || object(listing.json).has_more !== false) {
+    return undefined;
+  }
+  const handle = servedHandle(grant, instance);
+  return (
+    dataOf(listing)
+      .filter((row) => row.instance_id === handle && object(object(row.data).blob_ref).blob_id === blobId)
+      // One record is one reference, however many times another rule's fault lists it.
+      .filter((row, index, all) => all.findIndex((other) => other.id === row.id) === index)
+      .map((row) => object(object(row.data).blob_ref))
+  );
+}
+
 const recheckBlob = defineCase("blob-authorization-is-rechecked-after-removal", ["8.L2356b"], async (family) => {
-  const { instances, records, selection, streams, path } = blobWitness(family);
+  const { blob, instances, records, selection, streams, path } = blobWitness(family);
   const write = needed(
     family.controls?.write,
     reason.control("resources.controls.write", "A control to remove the only referencing fixture record")
@@ -231,10 +261,21 @@ const recheckBlob = defineCase("blob-authorization-is-rechecked-after-removal", 
     seen.unresolved("A positive direct blob control before removing its sole reference");
     return seen.outcome();
   }
+  // Core 2356 and 2364 require refusal only when no readable reference remains: establish that this record is the only one.
+  const heldBefore = await readableReferences(seen, family, grant, streams.primary, instances.first, blob.id);
+  if (heldBefore?.length !== 1) {
+    seen.unresolved("A single readable reference to the blob before its removal");
+    return seen.outcome();
+  }
   // Arrange the second observation before recording a judgement; an adapter write can throw.
   await write({ kind: "remove", stream: streams.primary, instanceId: instances.first, id: records.blobbed });
   const after = await get();
   decided(seen, before, true, true, "The blob control did not return bytes.");
+  const heldAfter = await readableReferences(seen, family, grant, streams.primary, instances.first, blob.id);
+  if (heldAfter?.length !== 0) {
+    seen.unresolved("Removal of the only readable reference to the blob, as the same grant lists records");
+    return seen.outcome();
+  }
   decided(
     seen,
     after,
@@ -246,7 +287,7 @@ const recheckBlob = defineCase("blob-authorization-is-rechecked-after-removal", 
 });
 
 const blobFilter = defineCase("blob-reference-respects-frozen-record-filter", ["8.L2359a"], async (family) => {
-  const { instances, records, selection, path } = blobWitness(family);
+  const { blob, instances, records, selection, streams, path } = blobWitness(family);
   const control = await grantOf(family, [{ ...selection, resources: [records.blobbed] }]);
   const narrowed = await grantOf(family, [{ ...selection, resources: [records.shared] }]);
   const seen = new Observation("Exact grants to one referring and one non-referring record", true);
@@ -258,6 +299,21 @@ const blobFilter = defineCase("blob-reference-respects-frozen-record-filter", ["
     });
   const before = await get(control);
   const after = await get(narrowed);
+  // Core 2359 refuses only when no record the grant selects refers to the blob. The second grant selects exactly
+  // one record by key: read that record under the grant and see that it holds no reference to this blob.
+  const selected = await seen.get(
+    family,
+    `/streams/${encodeURIComponent(streams.primary)}/records/${encodeURIComponent(records.shared)}`,
+    { token: narrowed.token, query: { instance_id: servedHandle(narrowed, instances.first) } }
+  );
+  const selectedBody = object(selected.json);
+  if (
+    !(selected.status === 200 && selectedBody.object === "record") ||
+    object(object(selectedBody.data).blob_ref).blob_id === blob.id
+  ) {
+    seen.unresolved("A second grant whose selected record holds no reference to the blob");
+    return seen.outcome();
+  }
   if (direct(before)) {
     decided(seen, before, true, true, "The selected referencing record did not authorize its fixture blob.");
   } else {
@@ -274,7 +330,7 @@ const blobFilter = defineCase("blob-reference-respects-frozen-record-filter", ["
 });
 
 const blobLength = defineCase("direct-blob-replies-name-known-byte-length", ["8.L2368a"], async (family) => {
-  const { blob, selection, path, instances } = blobWitness(family);
+  const { blob, selection, path, instances, streams } = blobWitness(family);
   const bytes = needed(
     blob.bytes,
     reason.fixture("independently-known-fixture-blob-length", "An independently known fixture blob length")
@@ -282,6 +338,10 @@ const blobLength = defineCase("direct-blob-replies-name-known-byte-length", ["8.
   const grant = await grantOf(family, [selection]);
   const { token } = grant;
   const seen = new Observation("Direct blob size headers", true);
+  // Core 2368 requires Content-Length only "if known". The resource server states what it knows in the record's
+  // blob_ref.size_bytes; an adapter-held fixture size alone does not show the response length is known to it.
+  const declared = await readableReferences(seen, family, grant, streams.primary, instances.first, blob.id);
+  const serverKnowsSize = declared?.length === 1 && declared[0]?.size_bytes === bytes.byteLength;
   for (const method of ["GET", "HEAD"] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: cite GET and HEAD in request order.
     const reply = await seen.get(family, path, {
@@ -291,10 +351,15 @@ const blobLength = defineCase("direct-blob-replies-name-known-byte-length", ["8.
       query: { instance_id: servedHandle(grant, instances.first) },
     });
     const directResponse = reply.status === 200 && (method === "HEAD" || reply.body.length > 0);
+    const length = reply.headers.get("content-length");
+    if (directResponse && length === null && !serverKnowsSize) {
+      seen.unresolved(`A ${method} direct response with no Content-Length where the server's own size is not shown`);
+      continue;
+    }
     decided(
       seen,
       reply,
-      directResponse && reply.headers.get("content-length") === String(bytes.byteLength),
+      directResponse && length === String(bytes.byteLength),
       directResponse,
       "A direct response omitted or misstated the known blob size."
     );

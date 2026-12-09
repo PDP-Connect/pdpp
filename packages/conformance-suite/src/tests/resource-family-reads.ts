@@ -43,7 +43,6 @@ const sameSet = (a: readonly string[], b: readonly string[]) => {
   const [left, right] = [sorted(a), sorted(b)];
   return left.length === right.length && left.every((value, index) => value === right[index]);
 };
-const INVENTED_FIELD = /\bzzzzzz\b/gu;
 const keys = (value: unknown) => Object.keys(object(value));
 const ids = (response: PdppResponse) => dataOf(response).map((row) => String(row.id));
 
@@ -695,7 +694,14 @@ const noNulls = defineCase("withheld-members-are-absent", ["RS-26a", "4.3-3", "4
     list,
     list.status === 200 &&
       dataOf(list).length > 0 &&
-      dataOf(list).every((row) => keys(row.data).every((field) => field === "id" || field === "title")),
+      // A disclosed data member that is not a plain object is no disclosure to judge: object() would read it as empty.
+      dataOf(list).every(
+        (row) =>
+          typeof row.data === "object" &&
+          row.data !== null &&
+          !Array.isArray(row.data) &&
+          keys(row.data).every((field) => field === "id" || field === "title")
+      ),
     "Disclosed data held only granted members, with nothing standing in for withheld ones.",
     "A record carried members beyond the grant.",
     "A protocol decision for the list resource-server reply"
@@ -847,12 +853,22 @@ const mixedFields: FamilyCase<"resources"> = {
         "The error's param was not fields.",
         response.json === undefined ? [] : [response]
       );
-      message.expect(
-        sameSet(named, ["body", "created_at"]),
-        "The error named exactly the ungranted fields.",
-        "The error message did not name exactly body and created_at.",
-        response.json === undefined ? [] : [response]
+      // A declared simple name that appears bare in free prose may be a word or a named field: the message cannot decide.
+      const bareDeclared = declared.filter(
+        (field) =>
+          !(requested.includes(field) || field.includes("_") || extraNames.includes(field)) &&
+          fieldTokens.includes(field)
       );
+      if (sameSet(named, ["body", "created_at"]) && bareDeclared.length > 0) {
+        message.unresolved("An error message that names the ungranted fields without an unquoted declared field name");
+      } else {
+        message.expect(
+          sameSet(named, ["body", "created_at"]),
+          "The error named exactly the ungranted fields.",
+          "The error message did not name exactly body and created_at.",
+          response.json === undefined ? [] : [response]
+        );
+      }
       return {
         byRecord: {
           "RS-31a": refusal.outcome(),
@@ -916,19 +932,24 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
   if (refused(existing) && refused(invented)) {
     const { message: existingMessage, ...existingShape } = shape(existing);
     const { message: inventedMessage, ...inventedShape } = shape(invented);
-    // The invented name is a sentinel. Substitute it in that message only so a literal "request body" stays intact.
-    const sameMessage =
-      typeof inventedMessage === "string" && inventedMessage.replace(INVENTED_FIELD, "body") === existingMessage;
+    // Core 449 fixes the message only as naming exactly the ungranted names in the request, so the two messages
+    // are not compared with each other; each must name its own ungranted name and not the granted one.
+    const namesOnly = (message: unknown, ungranted: string) => {
+      const words: readonly string[] =
+        typeof message === "string" ? (message.match(/[A-Za-z_][A-Za-z0-9_]*/gu) ?? []) : [];
+      return words.includes(ungranted) && !words.includes("title");
+    };
+    const sameMessage = namesOnly(existingMessage, "body") && namesOnly(inventedMessage, "zzzzzz");
     seen.expect(
       sameMessage && isDeepStrictEqual(existingShape, inventedShape),
-      "A schema-known and an invented ungranted name were refused identically.",
-      "The normalized refusals differed.",
+      "A schema-known and an invented ungranted name were refused identically, each message naming only its own ungranted name.",
+      "The refusals differed in more than the ungranted name, or a message did not name exactly its ungranted name.",
       [existing, invented]
     );
   }
   return seen.sampledOutcome(
     "RS-32a/existing-and-invented-names-refused-alike",
-    "Two outside-grant names (one declared and one invented) under the same grant; the case compares stable replies, normalizing only the named field in error.message. It does not stage a change to the current schema."
+    "Two outside-grant names (one declared and one invented) under the same grant; the case compares stable replies apart from error.message, which must name each request's own ungranted name. It does not stage a change to the current schema."
   );
 });
 

@@ -220,6 +220,31 @@ const READABLE_POSITION = new RegExp(
   "iu"
 );
 
+const INDEX_MEMBER = /^[?&{,\s"]*index/iu;
+const POSITION_MEMBER = new RegExp(
+  `(?:^|[?&{,])\\s*"?(?:${POSITION_NAMES.join("|")})"?\\s*[=:]\\s*(\\d+)(?:$|[&},\\s])`,
+  "giu"
+);
+
+/**
+ * A numeric member with a position-like name is a readable position only when its value tracks the rows served
+ * (within one of the count). A numeric member that agrees with nothing observed may be an unrelated public field, so the
+ * token is ambiguous and the caller reports it undecided rather than as a leak.
+ */
+export function tokenPositionReading(token: string, rowsServed: number): "position" | "ambiguous" | "none" {
+  let ambiguous = false;
+  for (const view of tokenViews(token)) {
+    for (const match of view.toString("utf8").matchAll(POSITION_MEMBER)) {
+      // Only the generic name "index" is also an ordinary public member; the other names are positions by name.
+      if (!INDEX_MEMBER.test(match[0]) || Math.abs(Number(match[1]) - rowsServed) <= 1) {
+        return "position";
+      }
+      ambiguous = true;
+    }
+  }
+  return ambiguous ? "ambiguous" : "none";
+}
+
 /** Check for a numeric position member (offset, position, page, seq, index, skip) in a common token encoding. */
 export function readableTokenPosition(token: string): boolean {
   return tokenViews(token).some((view) => READABLE_POSITION.test(view.toString("utf8")));
