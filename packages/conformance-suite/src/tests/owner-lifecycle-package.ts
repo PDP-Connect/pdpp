@@ -173,12 +173,14 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
       entry.instruction_id.length > 0 &&
       bounded(entry.accepted_at) &&
       bounded(entry.effective_at) &&
+      Date.parse(entry.accepted_at as string) === effective &&
       matchesClock(fixture, entry.stop_use_by, effective + 48 * 60 * MINUTE)
     );
   };
   const erased = (reply: typeof before, grant: typeof a, from: number, to: number) =>
     status(reply, grant.grantId, "revoked", "erase") && recordedWithin(instruction(reply, grant.grantId), from, to);
-  const ok = (reply: typeof before) => reply.status >= 200 && reply.status < 300;
+  // The disconnect request follows RFC 7009 Section 2, whose success response is HTTP 200.
+  const ok = (reply: typeof before) => reply.status === 200;
   if (!partial) {
     return {
       "P1a-1": observed(

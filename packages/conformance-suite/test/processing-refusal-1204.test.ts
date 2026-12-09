@@ -129,6 +129,7 @@ for (const nested of [
   { data: { access_token: "synthetic" } },
   { id_token: "synthetic" },
   { device_code: "synthetic" },
+  { details: [{ token: "synthetic" }] },
 ]) {
   test(`AS-14 fails a refusal that carries a credential as ${JSON.stringify(nested)}`, async () => {
     const result = await judge((permissions) =>
@@ -138,12 +139,12 @@ for (const nested of [
   });
 }
 
-test("AS-14 does not fail a refusal whose diagnostic only names a grant or a token", async () => {
+test("AS-14 does not fail a refusal whose diagnostic only names a grant or holds an empty token", async () => {
   const result = await judge((permissions) =>
     permissions === unknown
       ? {
           status: 400,
-          body: { error: "invalid_authorization_details", details: [{ grant_id: "g1", token: "kind" }], grant: "none" },
+          body: { error: "invalid_authorization_details", details: [{ grant_id: "g1", token: null }], grant: "none" },
         }
       : undefined
   );

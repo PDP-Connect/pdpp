@@ -30,7 +30,7 @@ const MALFORMED_PERMISSIONS: readonly unknown[] = [
  * grant in place of the detail). A member that only names a grant, or holds a null or object placeholder, is a
  * diagnostic and not issuance.
  */
-const CREDENTIAL_MEMBERS = new Set(["access_token", "refresh_token", "id_token", "device_code"]);
+const CREDENTIAL_MEMBERS = new Set(["access_token", "refresh_token", "id_token", "device_code", "token"]);
 const carriesCredential = (value: unknown): boolean => {
   if (Array.isArray(value)) {
     return value.some(carriesCredential);

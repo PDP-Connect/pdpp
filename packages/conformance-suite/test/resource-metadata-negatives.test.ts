@@ -139,3 +139,64 @@ for (const status of [429, 503]) {
     }
   });
 }
+
+const QUERY_BASE_CASE = "8.5-5/advertised-default-resolves-at-query-base";
+
+it("8.5-5 passes on the clean self-test target", async () => {
+  const result = await runMetadataCase(QUERY_BASE_CASE);
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
+it("8.5-5 sends no bearer to a query base on another origin and credits no answer from it", async (t) => {
+  const send = globalThis.fetch;
+  const foreignRequests: string[] = [];
+  t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    if (url.hostname === "query.example.invalid") {
+      foreignRequests.push(request.url);
+      return Promise.resolve(Response.json({ data: [{ name: "anything" }] }, { headers: { "PDPP-Version": "0.1" } }));
+    }
+    if (url.pathname === "/.well-known/oauth-protected-resource") {
+      return Promise.resolve(
+        Response.json({
+          pdpp_core_query_base: "https://query.example.invalid/v1",
+          pdpp_provider_connect_version: "0.1",
+        })
+      );
+    }
+    return send(input, init);
+  });
+  const result = await runMetadataCase(QUERY_BASE_CASE);
+  assert.deepEqual(foreignRequests, []);
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+});
+
+it("8.5-5 checks the metadata version before judging a query base with a search", async (t) => {
+  const send = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const request = new Request(input, init);
+    if (new URL(request.url).pathname === "/.well-known/oauth-protected-resource") {
+      return Promise.resolve(
+        Response.json({ pdpp_core_query_base: "/v1?x=1", pdpp_provider_connect_version: "2026-04-06" })
+      );
+    }
+    return send(input, init);
+  });
+  const result = await runMetadataCase(QUERY_BASE_CASE);
+  assert.equal(legacyOutcomeName(result.outcome), "fail");
+});
+
+it("8.5-5 keeps a transport failure on one query attempt unresolved", async (t) => {
+  const send = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    if (url.pathname.endsWith("/streams") && !request.headers.has("PDPP-Version")) {
+      return Promise.reject(new TypeError("fetch failed"));
+    }
+    return send(input, init);
+  });
+  const result = await runMetadataCase(QUERY_BASE_CASE);
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+});

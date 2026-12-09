@@ -364,7 +364,8 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       const body = object(metadata.json);
       const evidence = [metadata.evidence];
       const advertised = body?.pdpp_core_query_base;
-      // Core 2044/2047 name a "base path" and do not fix its origin, so a base on another origin is read where it points.
+      // Core 2044/2047 name a "base path" and do not fix its origin. The grant's bearer goes only to the assessed
+      // target's own origin; a base elsewhere is never asked and never credited.
       const base = typeof advertised === "string" && advertised.length > 0 && URL.parse(advertised, adapter.baseUrl);
       if (isNonDecision(metadata.status)) {
         return inconclusive(`HTTP ${metadata.status} did not decide this resource-server check.`, [metadata.evidence]);
@@ -372,31 +373,43 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       if (metadata.status !== 200 || !base || (base.protocol !== "http:" && base.protocol !== "https:")) {
         return fail("Metadata did not publish a usable Core query base path.", evidence);
       }
+      if (body?.pdpp_provider_connect_version !== CORE_VERSION) {
+        return fail("The protected resource metadata default contract must be the JSON string 0.1.", evidence);
+      }
       if (base.search || base.hash) {
         return inconclusive(
           "A query base without a search or fragment: Core does not say how to extend one that has them.",
           evidence
         );
       }
-      if (body?.pdpp_provider_connect_version !== CORE_VERSION) {
-        return fail("The protected resource metadata default contract must be the JSON string 0.1.", evidence);
+      if (base.origin !== URL.parse(adapter.baseUrl)?.origin) {
+        return notRun(
+          reason.control(
+            "query-base-origin",
+            "The advertised query base is not on the assessed target's origin, so the fixture grant is not sent there and its answer is not credited."
+          )
+        );
       }
       const endpoint = `${base.origin}${base.pathname.replace(TRAILING_SLASH, "")}/streams`;
       const token = grant.accessToken;
       const implicit = await request(adapter.baseUrl, endpoint, { token });
       const explicit = await request(adapter.baseUrl, endpoint, { token, headers: { [VERSION_HEADER]: CORE_VERSION } });
       evidence.push(implicit.evidence, explicit.evidence);
-      return [implicit, explicit].every(
-        (read) =>
-          read.status === 200 &&
-          read.headers.get(VERSION_HEADER) === CORE_VERSION &&
-          rows(read.json)?.some((row) => row.name === stream.name)
-      )
-        ? pass(evidence)
-        : fail(
-            "The advertised query base failed to list the granted stream with the default and explicitly selected 0.1 contract.",
-            evidence
-          );
+      const reads = [implicit, explicit];
+      const listsStream = (read: (typeof reads)[number]) =>
+        read.status === 200 &&
+        read.headers.get(VERSION_HEADER) === CORE_VERSION &&
+        rows(read.json)?.some((row) => row.name === stream.name);
+      // A response that did not arrive or is a non-decision leaves its leg open; a decisive wrong answer still fails.
+      if (reads.some((read) => !(isNonDecision(read.status) || listsStream(read)))) {
+        return fail(
+          "The advertised query base failed to list the granted stream with the default and explicitly selected 0.1 contract.",
+          evidence
+        );
+      }
+      return reads.some((read) => isNonDecision(read.status))
+        ? inconclusive("A query-base exchange gave no decisive answer, so the other did not settle the case.", evidence)
+        : pass(evidence);
     },
   },
   {
