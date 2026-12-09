@@ -493,21 +493,6 @@ const HELD_WORDING = [
   },
 ] as const;
 
-/**
- * Core 7 (L1286-L1299) requires these facts, not these sentences. Every group must find a trace in an English row
- * labelled with the facet; a row with no trace of a group omits that fact. Wording that carries the traces is left for
- * a person, because a mechanical check cannot tell a true paraphrase from a false one.
- */
-const HELD_FACTS: Readonly<Record<(typeof HELD_WORDING)[number]["facet"], readonly RegExp[]>> = {
-  "keep-use-for-purpose": [/\b(?:keep|hold|retain|use)\w*\b/iu, /\bpurpose\b/iu, /\bdelet\w*\b/iu],
-  "deletion-any-time": [/\bdelet\w*\b/iu, /\bany ?time\b/iu],
-  "learns-on-answer": [/\banswer\w*\b/iu, /\b(?:daily|day|hour\w*)\b/iu],
-  "attempt-not-answer": [/\b(?:attempt|try|tries)\b/iu, /\bnot an answer\b/iu, /\b(?:delay|deliver\w*)\b/iu],
-  "not-running-does-not-check": [/\bnot running\b/iu, /\bcheck\w*\b/iu],
-  "erasure-scope": [/\b(?:derivativ\w*|derived)\b/iu, /\bbackups?\b/iu],
-  "outage-keeps-indefinitely": [/\b(?:permanent\w*|for good)\b/iu, /\b(?:keep|use)\w*\b/iu],
-};
-
 type ReviewRows = readonly DisclosureStatement[];
 
 const normalizeReview = (wording: string) => wording.trim().replaceAll(/\s+/gu, " ").replaceAll("’", "'");
@@ -561,10 +546,9 @@ function heldFacet(rows: ReviewRows, check: (typeof HELD_WORDING)[number]): Revi
   if (!selected.unresolved && wording.length > 0 && wording.every((statement) => check.affirmation.test(statement))) {
     return "affirmative";
   }
-  // The fact may sit under another label, so look for its traces anywhere in the English review.
-  const text = englishSentences(rows).join(" ");
-  const omitsFact = HELD_FACTS[check.facet].some((trace) => !trace.test(text));
-  return !selected.unresolved && wording.length > 0 && omitsFact ? "missing" : "review";
+  // Core 7 lets the AS word these facts freely, so unrecognised wording is never a failure or a missing fact:
+  // it goes to a person. Only a recognised contradiction or a structurally empty section is decided here.
+  return "review";
 }
 
 const RETENTION_BOUND =

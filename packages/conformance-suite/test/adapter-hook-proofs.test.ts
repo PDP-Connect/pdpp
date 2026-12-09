@@ -148,26 +148,34 @@ describe("localized approval oracles use render and retained evidence independen
     });
   }
 
-  it("skips only the owner-preference scenario when the target declares it has no owner preference", async () => {
+  it("an adapter's own no-owner-preference claim never yields a pass; the request preference is still judged", async () => {
     const conformanceCase = ALL_CASES.find(
       ({ caseId }) => caseId === "AS-34/localized-consent-selects-owner-request-or-default-language"
     );
     assert.ok(conformanceCase);
-    const withoutPreference = (declare: boolean) => {
+    const withoutPreference = (declare: boolean, language: keyof typeof DISPLAY_BY_LANGUAGE) => {
       const adapter = new SelfTestAdapter() as TargetAdapter;
       adapter.renderLocalizedConsent = (input) => {
         const review = consentObservation(input);
         return Promise.resolve(
           input.ownerLanguage
-            ? { ...review, rendered: [DISPLAY_BY_LANGUAGE.fr], ...(declare && { ownerLanguagePreference: "unsupported" as const }) }
+            ? {
+                ...review,
+                rendered: [DISPLAY_BY_LANGUAGE[language]],
+                ...(declare && { ownerLanguagePreference: "unsupported" as const }),
+              }
             : review
         );
       };
       return adapter;
     };
-    const declared = await runCase(conformanceCase, makeContext(withoutPreference(true), []));
-    assert.equal(legacyOutcomeName(declared.outcome), "pass", legacyDetail(declared));
-    const silent = await runCase(conformanceCase, makeContext(withoutPreference(false), []));
+    // Request preference honoured, owner precedence unverifiable: not run, never an unqualified pass.
+    const honoured = await runCase(conformanceCase, makeContext(withoutPreference(true, "es"), []));
+    assert.equal(legacyOutcomeName(honoured.outcome), "not-verified", legacyDetail(honoured));
+    // The still-applicable request preference (es-MX before fr) is judged: a French label is wrong.
+    const wrongFallback = await runCase(conformanceCase, makeContext(withoutPreference(true, "fr"), []));
+    assert.equal(legacyOutcomeName(wrongFallback.outcome), "fail", legacyDetail(wrongFallback));
+    const silent = await runCase(conformanceCase, makeContext(withoutPreference(false, "fr"), []));
     assert.equal(legacyOutcomeName(silent.outcome), "fail", legacyDetail(silent));
   });
 

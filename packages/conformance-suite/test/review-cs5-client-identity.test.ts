@@ -16,6 +16,7 @@ import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 const POSITIVE = "AS-50/valid-url-hosted-client-identity-accepted";
 const NEGATIVE = "AS-50/malformed-url-hosted-client-identity-refused";
 
+const REQ = { method: "GET", url: "https://as.invalid/authorize" };
 const ACCEPT: UrlHostedClientOutcome = { accepted: true, status: 200, documentFetched: true };
 
 /** Answers the control as the self-test does, and the impostor with `impostor`. */
@@ -117,15 +118,21 @@ it("the self-test HTTP probe withholds a pass and still discriminates a fetched 
 });
 
 it("a trusted HTTPS negative control accepts a decoded identity refusal after fetch", async () => {
-  const refused = { accepted: false, status: 401, errorCode: "invalid_client", documentFetched: true };
+  const refused = { accepted: false, status: 401, errorCode: "invalid_client", documentFetched: true, request: REQ };
   assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(ACCEPT, refused, true))).outcome), "pass");
 });
 
 it("a trusted HTTPS negative control accepts a 400 invalid_request refusal after fetch, since Core names no code", async () => {
-  const refused = { accepted: false, status: 400, errorCode: "invalid_request", documentFetched: true };
+  const refused = { accepted: false, status: 400, errorCode: "invalid_request", documentFetched: true, request: REQ };
   assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(ACCEPT, refused, true))).outcome), "pass");
-  const noCode = { accepted: false, status: 400, documentFetched: true };
-  assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(ACCEPT, noCode, true))).outcome), "pass");
+  // A bare status, an unattributable code, or a reply with no captured exchange is not an identity decision.
+  const noCode = { accepted: false, status: 400, documentFetched: true, request: REQ };
+  const route404 = { accepted: false, status: 404, errorCode: "not_found", documentFetched: true, request: REQ };
+  const adapterOnly = { accepted: false, status: 400, errorCode: "invalid_client", documentFetched: true };
+  for (const generic of [noCode, route404, adapterOnly]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each scripted reply is an independent run.
+    assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(ACCEPT, generic, true))).outcome), "not-verified");
+  }
 });
 
 it("a purported acceptance without evidence of fetching the mismatched document is undecided", async () => {

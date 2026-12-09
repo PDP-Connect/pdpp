@@ -109,6 +109,14 @@ function validDocument(documentUrl: string, redirectUri: string): string {
 
 const REDIRECT_URI = "http://127.0.0.1/conformance-url-hosted-callback";
 
+const IDENTITY_REFUSAL_CODES: ReadonlySet<string> = new Set([
+  "invalid_client",
+  "invalid_client_metadata",
+  "invalid_request",
+  "invalid_request_uri",
+  "unauthorized_client",
+]);
+
 export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
   // ------------------------------------------------------- 6.1-2 / 6.1-4 ---
   {
@@ -248,21 +256,28 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
             evidence
           );
         }
-        if (
+        // Core names no error code for a refused identity document (6.1-2, Core 1021-1023), so more than one 4xx
+        // code is legitimate. A pass still needs an attributable product decision: the exchange the product answered
+        // is captured, and the refusal carries an OAuth error code naming the request or client. A bare status
+        // (route failure, auth failure, adapter-only reply) is not an identity decision.
+        const identityRefusal =
           isHttps(hosted) &&
           !outcome.accepted &&
           outcome.documentFetched === true &&
           !outcome.policyDenied &&
-          outcome.status >= 400
-        ) {
-          // Core names no error code for a refused identity document (6.1-2, Core 1021-1023), so any 4xx refusal
-          // after the fetch decides. The valid control above was accepted on this host, so the mismatch is the only
-          // difference. RFC 6749 4.1.2.1 puts invalid_request, not invalid_client, on the authorization endpoint.
+          outcome.request !== undefined &&
+          outcome.status >= 400 &&
+          outcome.status < 500 &&
+          typeof outcome.errorCode === "string" &&
+          IDENTITY_REFUSAL_CODES.has(outcome.errorCode);
+        if (identityRefusal) {
           return pass(evidence);
         }
-        return inconclusive(
-          "An HTTPS identity validation control and an observed client-error refusal of the mismatched client_id after its document was fetched.",
-          evidence
+        return notRun(
+          reason.input(
+            "product-answer:identity-refusal",
+            "The mismatched client document was fetched and not accepted, but the answer carried no captured, attributable identity refusal (an HTTP exchange with an OAuth error code such as invalid_client or invalid_request)."
+          )
         );
       } finally {
         await hosted.close();

@@ -219,3 +219,13 @@ test("the normal AS plan still includes every exercised review duty", () => {
     );
   }
 });
+
+test("erasure wording the suite does not recognise is routed to review, never reported missing", async () => {
+  const sentence = "You may request erasure whenever the application still possesses your information.";
+  const results = await observe(
+    HELD,
+    editRows((row) => (row.facet === "erasure-scope" ? [{ ...row, text: sentence }] : [row]))
+  );
+  assert.notEqual(resultFor(results, "AS-45").outcome, "fail");
+  assert.equal(resultFor(results, "AS-45").outcome, "not-verified");
+});

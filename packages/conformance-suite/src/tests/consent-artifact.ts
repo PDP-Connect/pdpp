@@ -776,12 +776,20 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         },
         { label: "unsupported language fallback", language: "FR", preferences: { uiLocales: "eo" } },
       ];
+      let ownerPrecedenceUnverified = false;
       for (const scenario of scenarios) {
         // biome-ignore lint/performance/noAwaitInLoops: owner language is target state which the adapter changes between renders.
         const review = await adapter.renderLocalizedConsent({ ...LOCALIZED_LABEL, ...scenario.preferences });
-        // Core 5 (Display language): the owner's own preference leads the list "when one exists". A target that
-        // declares it has none has nothing to set, so this scenario does not apply. Silence does not declare it.
+        // Core 5 (Display language): the owner's own preference leads the list "when one exists". The adapter's own
+        // "unsupported" answer is a claim, not evidence of absence: the applicable request preference is still
+        // judged, and owner precedence is left unverified (not run) rather than dropped from a pass.
         if ("ownerLanguage" in scenario.preferences && review?.ownerLanguagePreference === "unsupported") {
+          if (!(review && (matchesDisplayLabel(review.rendered, "es") || matchesDisplayLabel(review.rendered, "en")))) {
+            return fail(
+              `With ${scenario.label}, expected exactly the es or en declaration label on final review.`
+            );
+          }
+          ownerPrecedenceUnverified = true;
           continue;
         }
         // The rendered label is read from the adapter's own consent surface, which no request returns,
@@ -791,6 +799,14 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
             `With ${scenario.label}, expected exactly the ${scenario.language} declaration label on final review.`
           );
         }
+      }
+      if (ownerPrecedenceUnverified) {
+        return notRun(
+          reason.control(
+            "renderLocalizedConsent",
+            "Owner language precedence was not verified: the adapter reported no owner preference, which the suite cannot confirm from the product."
+          )
+        );
       }
       return pass();
     },
