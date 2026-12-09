@@ -156,9 +156,10 @@ export function renderedConsentText(html: string, kind?: string): string {
       const attributes = groups?.attributes ?? "";
       const matchesKind =
         kind !== undefined &&
-        [...attributes.matchAll(HTML_ATTRIBUTE)].some(({ groups: attribute }) =>
-          attribute?.name?.toLowerCase() === "data-kind" &&
-          (attribute.quoted ?? attribute.single ?? attribute.bare) === kind
+        [...attributes.matchAll(HTML_ATTRIBUTE)].some(
+          ({ groups: attribute }) =>
+            attribute?.name?.toLowerCase() === "data-kind" &&
+            (attribute.quoted ?? attribute.single ?? attribute.bare) === kind
         );
       stack.push({ tag, hidden: hidden || hidesLabel(attributes), included: included || matchesKind });
     }
@@ -733,15 +734,31 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       const grant = details[0].grant as
         | { source?: { id?: string }; streams?: { name?: string; instance_ids?: string[] }[] }
         | undefined;
+      const handles =
+        Array.isArray(grant?.streams) && grant.streams.length === 1 ? grant.streams[0]?.instance_ids : undefined;
       if (
         grant?.source?.id !== approved.sourceId ||
         !Array.isArray(grant.streams) ||
         grant.streams.length !== 1 ||
         grant.streams[0]?.name !== approved.stream ||
-        !isDeepStrictEqual(grant.streams[0].instance_ids, [approved.instanceId])
+        !Array.isArray(handles) ||
+        handles.length !== 1 ||
+        typeof handles[0] !== "string" ||
+        unapproved.includes(handles[0])
       ) {
         return fail(
           "The result's source, stream, or instance scope differs from the owner's independently observed approval."
+        );
+      }
+      // Core 1429: a client receives a pairwise handle, which differs from the identifier the owner's review
+      // names. One handle that is neither the approved identifier nor a known unapproved one cannot be tied to
+      // the approved instance from this capture, so the case does not decide it.
+      if (!isDeepStrictEqual(handles, [approved.instanceId])) {
+        return notRun(
+          reason.fixture(
+            "client-instance-handle",
+            "The result names one instance handle that differs from the owner-review identifier; the fixture does not map the client's pairwise handle to the approved instance."
+          )
         );
       }
       const serialized = JSON.stringify(tokenResponse);
