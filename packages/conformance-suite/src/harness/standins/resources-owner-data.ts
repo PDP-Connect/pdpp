@@ -204,7 +204,7 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
     row(keyOrderStream, first, "key-z", { label: "first" }),
     row(keyOrderStream, second, "key-a", { label: "second" }),
   ];
-  const fixture: OwnerQueryFixture = {
+  const fixture = {
     view: view.id,
     blobScope: {
       authorized: {
@@ -320,6 +320,6 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
       ],
       keyOnly: { stream: keyOrderStream, descending: [`${second}/key-a`, `${first}/key-z`] },
     },
-  };
+  } satisfies OwnerQueryFixture;
   return { fixture, scopes, seeded, local, declarations, detailOnlyToken: detailOnly[0] };
 }
