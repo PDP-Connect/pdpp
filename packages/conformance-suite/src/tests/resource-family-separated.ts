@@ -1054,7 +1054,11 @@ async function revocationWitness(facet: Facet, candidate: ResourceGrant) {
 export const HELD_REVOCATION_RESPONSE_CASE = defineCase(
   "shared-pre-revocation-answer-expires-before-read-or-signed-blob",
   ["D1a-7"],
-  async (family) => {
+  async (family, context) => {
+    const colocated = topologyEvidence(context, "co-located");
+    if (!family.openSeparatedResources && family.resourceTopology !== "separated" && colocated) {
+      return observedConditionAbsent("D1a-7", colocated);
+    }
     const facet = await open(family);
     const hold = input(facet.holdPositivePair, "One held positive AS reply correlated to both protected requests");
     const revoke = input(
