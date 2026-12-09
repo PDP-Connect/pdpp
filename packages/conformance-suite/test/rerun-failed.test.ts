@@ -104,7 +104,7 @@ test("missing, unrelated, repeated, mixed-run and stale receipts cannot promote 
 test("a Not run that waits on another record's failure is rerun with it; one that waits on an input is not", () => {
   const rows = [
     receipt("fixture-root", "fail"),
-    { ...receipt("fixture-behind-root", "not-run"), blocked: true },
+    { ...receipt("fixture-behind-root", "not-run"), blocked: true, blockedByCaseIds: ["fixture-root"] },
     receipt("fixture-needs-input", "not-run"),
     { ...receipt("fixture-blocked-but-passing", "pass"), blocked: true },
   ];

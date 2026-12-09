@@ -79,6 +79,8 @@ export interface RerunCaseReceipt {
    * runs again, so it is rerun with the failure and not left to read as an unmet input.
    */
   readonly blocked?: boolean;
+  /** Exact recorded case keys that supplied the blocking observations. */
+  readonly blockedByCaseIds?: readonly string[];
   readonly caseId: string;
   readonly finishedAt: string;
   readonly outcome: RerunOutcome;
@@ -95,18 +97,37 @@ const outcomes = new Set<RerunOutcome>([
   "not-applicable",
 ]);
 const reruns = new Set<RerunOutcome>(["fail", "inconclusive", "error"]);
-const needsRerun = ({ outcome, blocked }: Pick<RerunCaseReceipt, "outcome" | "blocked">) =>
-  reruns.has(outcome) || (blocked === true && outcome === "not-run");
+function selectedCases(rows: readonly RerunCaseReceipt[]): Set<string> {
+  const selected = new Set(rows.filter(({ outcome }) => reruns.has(outcome)).map(({ caseId }) => caseId));
+  const dependents = new Map<string, string[]>();
+  for (const row of rows) {
+    if (row.outcome !== "not-run") continue;
+    for (const blocker of row.blockedByCaseIds ?? []) {
+      const tail = dependents.get(blocker) ?? [];
+      tail.push(row.caseId);
+      dependents.set(blocker, tail);
+    }
+  }
+  // Set iteration sees new entries, but each key is added at most once.
+  for (const id of selected) {
+    for (const dependent of dependents.get(id) ?? []) selected.add(dependent);
+  }
+  return selected;
+}
 
 function indexCases<T extends RerunCaseReceipt>(rows: readonly T[]): Map<string, T> {
   const indexed = new Map<string, T>();
   for (const row of rows) {
     if (
       !(
-        row.caseId.trim() &&
-        row.runId.trim() &&
+        row != null &&
+        typeof row.caseId === "string" && row.caseId.trim() &&
+        typeof row.runId === "string" && row.runId.trim() &&
         outcomes.has(row.outcome) &&
-        Number.isFinite(Date.parse(row.finishedAt))
+        typeof row.finishedAt === "string" && Number.isFinite(Date.parse(row.finishedAt)) &&
+        (row.blockedByCaseIds === undefined ||
+          (Array.isArray(row.blockedByCaseIds) &&
+            row.blockedByCaseIds.every((id) => typeof id === "string" && id.trim())))
       ) ||
       indexed.has(row.caseId)
     ) {
@@ -119,9 +140,9 @@ function indexCases<T extends RerunCaseReceipt>(rows: readonly T[]): Map<string,
 
 /** Build a proposal only; nothing here authorizes invoking a target or claims a result. */
 export function selectCasesForRerun(rows: readonly RerunCaseReceipt[]): string[] {
-  return Array.from(indexCases(rows).values())
-    .filter(needsRerun)
-    .map(({ caseId }) => caseId);
+  const indexed = indexCases(rows);
+  const selected = selectedCases([...indexed.values()]);
+  return [...indexed.keys()].filter((id) => selected.has(id));
 }
 
 /** Replace exactly the selected cases with newer, actually observed receipts from one run.
@@ -139,7 +160,8 @@ export function mergeRerunCaseReceipts<T extends RerunCaseReceipt>(
   }
   const earlier = indexCases(previous);
   const updated = indexCases(reran);
-  const selected = [...earlier.values()].filter(needsRerun);
+  const selection = selectedCases([...earlier.values()]);
+  const selected = [...earlier.values()].filter(({ caseId }) => selection.has(caseId));
   const rerunIds = new Set(reran.map(({ runId }) => runId));
   const previousRunIds = new Set(previous.map(({ runId }) => runId));
   if (
