@@ -247,7 +247,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2524, condition: "on a stream with more than one instance" },
     text: "Rejects `resources` on a stream with more than one instance.",
   },
   {
@@ -498,7 +498,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2539,
+      condition: "Issues a grant with `grantors`",
+      capability: "representative-approval",
+    },
     text: "Issues a grant with `grantors` only after each listed representative approves the same immutable final review revision.",
   },
   {
@@ -508,7 +513,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2539,
+      condition: "each representative",
+      capability: "representative-approval",
+    },
     text: "Authenticates each representative and, before showing any subject-specific information or accepting approval, verifies their authority under [Representative approval](#representative-approval).",
   },
   {
@@ -518,7 +528,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2539,
+      condition: "each identity and capacity",
+      capability: "representative-approval",
+    },
     text: "Binds each identity and capacity to that revision and retained consent evidence, and keeps the data subject in `subject`.",
   },
   {
@@ -573,7 +588,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2542,
+      condition: "one grant among several",
+      capability: "multi-grant-credentials",
+    },
     text: "Ends one grant among several that share a credential without revoking that credential or ending the other grants.",
   },
   {
@@ -968,7 +988,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2553,
       condition: "When it supports a processing permission",
-      capability: "it supports a processing permission",
+      capability: "processing permission",
     },
     text: "When it supports a processing permission, keeps read access and processing authority distinct as [Read access and processing authority](#processing-authority) defines.",
   },
@@ -1967,7 +1987,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2597,
+      condition: "a redirect's signed URL",
+      capability: "signed-url-blob-delivery",
+    },
     text: "Gives a redirect's signed URL an expiry no later than the positive-status cache expiry, or, when no result was cached, 60 seconds after the RS sent the introspection request that validated the token.",
   },
   {
@@ -1977,7 +2002,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2597,
+      condition: "a redirect's signed URL",
+      capability: "signed-url-blob-delivery",
+    },
     text: "The expiry is also no later than the token or grant expiration when present.",
   },
   {
@@ -1987,7 +2017,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2597,
+      condition: "a redirect's signed URL",
+      capability: "signed-url-blob-delivery",
+    },
     text: "A delayed response never restarts this deadline.",
   },
   {
@@ -2299,7 +2334,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2604,
       condition: "When it attaches `freshness`",
-      capability: "freshness",
+      capability: "freshness-metadata",
     },
     text: "Reports no staleness verdict.",
   },
@@ -3464,7 +3499,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2541,
+      condition: "if it offers client-initiated revocation",
+      capability: "client-initiated-revocation",
+    },
     text: "Each grant the family covers then answers `erase`.",
   },
   {
@@ -3509,7 +3549,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2670,
+      condition: "A confidential client with valid current authentication",
+      capability: "confidential-clients",
+    },
     text: "A confidential client with valid current authentication records `delete` even when the target token is superseded.",
   },
   {
@@ -3533,7 +3578,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2541,
+      condition: "if it offers client-initiated revocation",
+      capability: "client-initiated-revocation",
+    },
     text: "A retry of the same request, with no replacement credential, completes the revocation and the disposition without new owner approval and without restarting any clock.",
   },
   {
@@ -3557,7 +3607,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2541,
+      condition: "if it offers client-initiated revocation",
+      capability: "client-initiated-revocation",
+    },
     text: "The grants end and answer `revoked` with `held_data` `permitted`.",
   },
   {
@@ -3567,7 +3622,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2541,
+      condition: "if it offers client-initiated revocation",
+      capability: "client-initiated-revocation",
+    },
     text: "No erasure instruction exists.",
   },
   {
@@ -3577,7 +3637,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2541,
+      condition: "if it offers client-initiated revocation",
+      capability: "client-initiated-revocation",
+    },
     text: "Revoking an access token that a family covers ends only that token.",
   },
   {
@@ -3657,7 +3722,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2674,
+      condition: "The client reuses a superseded refresh token.",
+      capability: "refresh-tokens",
+    },
     text: "The family's tokens are revoked.",
   },
   {
@@ -3667,7 +3737,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2674,
+      condition: "The client reuses a superseded refresh token.",
+      capability: "refresh-tokens",
+    },
     text: "The grant does not end and no erasure instruction exists.",
   },
   {
@@ -3677,7 +3752,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2674,
+      condition: "The client reuses a superseded refresh token.",
+      capability: "refresh-tokens",
+    },
     text: "The superseded token still authenticates a lifecycle query.",
   },
   {
@@ -5557,7 +5637,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2896,
+      condition: "via extensions",
+      capability: "extension-profiles",
+    },
     text: "Implementations MUST NOT change the meaning of Core-granted access via extensions: a grant issued under this specification authorizes exactly what Sections 6, 7, and 8 define, including any processing permission it carries, regardless of what additional capabilities a deployment offers.",
   },
   {

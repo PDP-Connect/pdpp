@@ -651,7 +651,10 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "MUST NOT be an absolute URI.",
     trigger: {
-      kind: "unconditional",
+      kind: "optional-capability",
+      coreLine: 416,
+      condition: "MAY carry an `evidence` member",
+      capability: "record-evidence",
     },
   },
   {
@@ -662,7 +665,10 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "The proof MUST cover `refs`.",
     trigger: {
-      kind: "unconditional",
+      kind: "optional-capability",
+      coreLine: 416,
+      condition: "MAY carry an `evidence` member",
+      capability: "record-evidence",
     },
   },
   {
@@ -673,7 +679,10 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "A resource server MUST NOT add a member to an item.",
     trigger: {
-      kind: "unconditional",
+      kind: "optional-capability",
+      coreLine: 416,
+      condition: "MAY carry an `evidence` member",
+      capability: "record-evidence",
     },
   },
   {
@@ -791,7 +800,10 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "References. A resource server MUST NOT deliver an item whose local `refs` entries do not all name items delivered in the same array.",
     trigger: {
-      kind: "unconditional",
+      kind: "optional-capability",
+      coreLine: 416,
+      condition: "MAY carry an `evidence` member",
+      capability: "record-evidence",
     },
   },
   {
@@ -987,7 +999,10 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "No widening. Evidence MUST NOT reveal anything outside the effective projection.",
     trigger: {
-      kind: "unconditional",
+      kind: "optional-capability",
+      coreLine: 416,
+      condition: "MAY carry an `evidence` member",
+      capability: "record-evidence",
     },
   },
   {
@@ -998,7 +1013,10 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "It MUST NOT reveal a value, field name, or subject identifier other than one already disclosed to this caller.",
     trigger: {
-      kind: "unconditional",
+      kind: "optional-capability",
+      coreLine: 416,
+      condition: "MAY carry an `evidence` member",
+      capability: "record-evidence",
     },
   },
   {
@@ -1009,7 +1027,10 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "It MUST NOT reveal any fact about hidden data, such as whether a hidden value changed or how many hidden fields or records exist.",
     trigger: {
-      kind: "unconditional",
+      kind: "optional-capability",
+      coreLine: 416,
+      condition: "MAY carry an `evidence` member",
+      capability: "record-evidence",
     },
   },
   {
@@ -1140,7 +1161,10 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "A resource server MUST NOT pass through an item that it cannot check, and MUST NOT mark an item as verified or unverified.",
     trigger: {
-      kind: "unconditional",
+      kind: "optional-capability",
+      coreLine: 416,
+      condition: "MAY carry an `evidence` member",
+      capability: "record-evidence",
     },
   },
   {
