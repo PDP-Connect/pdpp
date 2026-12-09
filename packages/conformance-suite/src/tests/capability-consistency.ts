@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
-import { INPUT, type NeedCode, type Reason, reason, worstVerdict } from "../report/verdict.ts";
-import { CAPABILITY_CONSISTENCY, type ConsistencyItem } from "../requirements/capability-consistency.ts";
+import type { NeedCode, Reason } from "../report/verdict.ts";
+import { INPUT, reason, worstVerdict } from "../report/verdict.ts";
+import type { ConsistencyItem } from "../requirements/capability-consistency.ts";
+import { CAPABILITY_CONSISTENCY } from "../requirements/capability-consistency.ts";
 
 export type CapabilityAnswers = Readonly<Partial<Record<ConsistencyItem, boolean | null>>>;
 
@@ -67,9 +69,13 @@ function distinctStrings(value: unknown): Set<string> | undefined {
 
 /** Existence in an issuer-bound document is a sign of advertising, not a successful protocol trial. */
 function hasEndpoint(value: unknown): boolean {
-  if (typeof value !== "string" || value !== value.trim()) return false;
+  if (typeof value !== "string" || value !== value.trim()) {
+    return false;
+  }
   const uri = URL.parse(value);
-  return !!uri && (uri.protocol === "https:" || uri.protocol === "http:") && !uri.username && !uri.password && !uri.hash;
+  return (
+    !!uri && (uri.protocol === "https:" || uri.protocol === "http:") && !uri.username && !uri.password && !uri.hash
+  );
 }
 
 const confidentialMethods = new Set([
@@ -83,25 +89,34 @@ const confidentialMethods = new Set([
 
 function advertisesSeveralUiLanguages(value: unknown): boolean {
   const locales = distinctStrings(value);
-  if (!locales) return false;
+  if (!locales) {
+    return false;
+  }
   try {
     return Intl.getCanonicalLocales([...locales]).length > 1;
   } catch (error) {
-    if (!(error instanceof RangeError)) throw error;
+    if (!(error instanceof RangeError)) {
+      throw error;
+    }
     return false;
   }
 }
 
 function signalAfterResponse(reply: { readonly status: number } | undefined, measure: () => Signal): Signal {
-  if (!reply) return noObservation;
-  if (isProductAnswerNonDecision(reply.status)) return { kind: "retry", status: reply.status };
+  if (!reply) {
+    return noObservation;
+  }
+  if (isProductAnswerNonDecision(reply.status)) {
+    return { kind: "retry", status: reply.status };
+  }
   return reply.status === 200 ? measure() : noObservation;
 }
 
 function metadataSignal(item: ConsistencyItem, reply: CapabilityObservations["authorizationMetadata"]): Signal {
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One switch maps each item to its own metadata member; splitting it would scatter that one table.
   return signalAfterResponse(reply, () => {
     const document = object(reply?.body);
-    if (!reply || !document || !hasEndpoint(reply.expectedIssuer) || document.issuer !== reply.expectedIssuer) {
+    if (!(reply && document && hasEndpoint(reply.expectedIssuer)) || document.issuer !== reply.expectedIssuer) {
       return noObservation;
     }
     switch (item) {
@@ -119,8 +134,12 @@ function metadataSignal(item: ConsistencyItem, reply: CapabilityObservations["au
         return hasEndpoint(document.pushed_authorization_request_endpoint) ? observed(true) : noObservation;
       case "confidential-clients": {
         const methods = distinctStrings(document.token_endpoint_auth_methods_supported);
-        if (!methods) return noObservation;
-        if ([...methods].some((method) => confidentialMethods.has(method))) return observed(true);
+        if (!methods) {
+          return noObservation;
+        }
+        if ([...methods].some((method) => confidentialMethods.has(method))) {
+          return observed(true);
+        }
         return methods.size === 1 && methods.has("none") ? observed(false) : noObservation;
       }
       default:
@@ -132,16 +151,24 @@ function metadataSignal(item: ConsistencyItem, reply: CapabilityObservations["au
 function freshnessSignal(reply: CapabilityObservations["resourceRead"]): Signal {
   return signalAfterResponse(reply, () => {
     const body = object(reply?.body);
-    if (!body || !reply) return noObservation;
+    if (!(body && reply)) {
+      return noObservation;
+    }
     if (reply.kind === "stream-metadata") {
       return body.object === "stream_metadata" && Array.isArray(body.freshness) ? observed(true) : noObservation;
     }
-    if (body.object !== "list" || !Array.isArray(body.data)) return noObservation;
-    if (reply.kind === "record-list") return Array.isArray(body.freshness) ? observed(true) : noObservation;
+    if (body.object !== "list" || !Array.isArray(body.data)) {
+      return noObservation;
+    }
+    if (reply.kind === "record-list") {
+      return Array.isArray(body.freshness) ? observed(true) : noObservation;
+    }
     return body.data.some((entry) => {
       const stream = object(entry);
       return stream?.object === "stream" && Array.isArray(stream.freshness);
-    }) ? observed(true) : noObservation;
+    })
+      ? observed(true)
+      : noObservation;
   });
 }
 
@@ -162,8 +189,12 @@ function viewSignal(reply: CapabilityObservations["viewSelection"]): Signal {
 }
 
 function findSignal(item: ConsistencyItem, observations: CapabilityObservations): Signal {
-  if (item === "freshness") return freshnessSignal(observations.resourceRead);
-  if (item === "views") return viewSignal(observations.viewSelection);
+  if (item === "freshness") {
+    return freshnessSignal(observations.resourceRead);
+  }
+  if (item === "views") {
+    return viewSignal(observations.viewSelection);
+  }
   return metadataSignal(item, observations.authorizationMetadata);
 }
 
@@ -174,21 +205,47 @@ export function checkCapabilityConsistency(
   observations: CapabilityObservations
 ): Finding {
   const answer = answers[item];
-  const observation = CAPABILITY_CONSISTENCY.items[item].observation;
+  const { observation } = CAPABILITY_CONSISTENCY.items[item];
   if (typeof answer !== "boolean") {
-    return { item, answer: null, outcome: "not-run", reason: reason.control(INPUT.capability(item), `Supply the capability answer for ${item}.`) };
+    return {
+      item,
+      answer: null,
+      outcome: "not-run",
+      reason: reason.control(INPUT.capability(item), `Supply the capability answer for ${item}.`),
+    };
   }
   const signal = findSignal(item, observations);
   if (signal.kind === "retry") {
-    return { item, answer, outcome: "inconclusive", reason: reason.rerun(`${item}: HTTP ${signal.status} did not decide the observation; run the check again.`) };
+    return {
+      item,
+      answer,
+      outcome: "inconclusive",
+      reason: reason.rerun(`${item}: HTTP ${signal.status} did not decide the observation; run the check again.`),
+    };
   }
   if (signal.kind === "unobserved") {
-    return { item, answer, outcome: "not-run", reason: reason.fixture(item, `Supply a bound observation of ${observation}; an unobserved feature is not absent.`) };
+    return {
+      item,
+      answer,
+      outcome: "not-run",
+      reason: reason.fixture(
+        item,
+        `Supply a bound observation of ${observation}; an unobserved feature is not absent.`
+      ),
+    };
   }
-  const words = signal.supported ? `Observed ${observation} indicating support.` : `The explicit ${observation} inventory did not list support.`;
+  const words = signal.supported
+    ? `Observed ${observation} indicating support.`
+    : `The explicit ${observation} inventory did not list support.`;
   return signal.supported === answer
     ? { item, answer, observation: words, outcome: "pass" }
-    : { item, answer, observation: words, outcome: "fail", reason: reason.violation(`${item}: maker answered ${answer ? "yes" : "no"}. ${words}`) };
+    : {
+        item,
+        answer,
+        observation: words,
+        outcome: "fail",
+        reason: reason.violation(`${item}: maker answered ${answer ? "yes" : "no"}. ${words}`),
+      };
 }
 
 /** One diagnostic result for downstream hosts. It does not add a Core record or affect selection. */

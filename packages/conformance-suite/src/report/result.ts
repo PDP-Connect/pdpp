@@ -38,6 +38,7 @@ import { pendingErratumFor } from "../requirements/pending-errata.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
+import type { capabilityConsistencyReport } from "../tests/capability-consistency.ts";
 import type { GovernanceReview } from "./governance-review.ts";
 import { assessGovernanceReview } from "./governance-review.ts";
 import type { LegacyCause } from "./interim-legacy.ts";
@@ -1205,6 +1206,8 @@ export interface ClauseCoverage {
 }
 
 export interface ConformanceReport {
+  /** An optional worksheet consistency diagnostic, outside every Core coverage count. */
+  readonly capabilityConsistency?: ReturnType<typeof capabilityConsistencyReport>;
   /** Cases for clauses with no Section 9 item. */
   readonly clauseCases: readonly CaseResult[];
   /** Clause-level counts at `specVersion`. */
@@ -1670,11 +1673,12 @@ function againstDeployedAccount(result: CaseResult): CaseResult {
 /** The CLI exit code for a report: 1 failures, 0 complete pass, 2 no failures but incomplete. */
 export function exitCodeFor(
   report: Pick<ConformanceReport, "summary" | "target"> &
-    Partial<Pick<ConformanceReport, "run">> & {
+    Partial<Pick<ConformanceReport, "run" | "capabilityConsistency">> & {
       readonly reviewEvidence: readonly Pick<ReviewEvidence, "outcome">[];
     }
 ): 0 | 1 | 2 {
   if (
+    report.capabilityConsistency?.outcome === "fail" ||
     report.summary.failedRequirements.length > 0 ||
     report.summary.failedMustClauses.length > 0 ||
     report.reviewEvidence.some((packet) => packet.outcome === "fail")

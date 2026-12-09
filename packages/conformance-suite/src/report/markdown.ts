@@ -471,6 +471,23 @@ function renderSampledPasses(report: ReportView): string {
   ].join("\n");
 }
 
+function renderCapabilityConsistency(report: ReportView): string {
+  const check = report.capabilityConsistency;
+  if (!check) {
+    return "";
+  }
+  return [
+    "## Capability answers",
+    "",
+    `**${check.outcome.toUpperCase()}** · This check compares your answers with observations. It does not certify a feature or count towards Core coverage.`,
+    "",
+    ...check.findings.map((finding) => {
+      const explanation = "reason" in finding ? finding.reason.text : finding.observation;
+      return `- ${finding.item}: ${finding.outcome.toUpperCase()} · ${markdownText(explanation)}`;
+    }),
+  ].join("\n");
+}
+
 export function renderMarkdown(report: ReportView): string {
   const sections = [
     renderHeader(report),
@@ -478,6 +495,7 @@ export function renderMarkdown(report: ReportView): string {
     renderLegend(),
     renderCoverageTable(report.coverage),
     renderFailures(report),
+    renderCapabilityConsistency(report),
     renderAdvisories(report.requirements),
     renderNotVerified(report.requirements),
     renderAllResults(report.requirements),

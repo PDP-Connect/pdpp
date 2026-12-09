@@ -51,6 +51,14 @@ export const GUIDED_CAPABILITIES = {
     citations: [cites(914, "Views are named field projections that the authorization server may define for a stream")],
     optional: ["authorization-server-views"],
   },
+  "localized-review": {
+    question: "Does your authorization server offer its approval page in more than one language?",
+    roles: [AS],
+    citations: [
+      cites(49, "reuses the `ui_locales` authorization request parameter"),
+      cites(1075, "ui_locales_supported"),
+    ],
+  },
   freshness: {
     question: "Can your resource server report data freshness in its responses?",
     roles: [RS],
@@ -274,12 +282,22 @@ export const GUIDED_CAPABILITIES = {
 } as const satisfies Readonly<Record<string, GuidedCapability>>;
 
 export type GuidedItem = keyof typeof GUIDED_CAPABILITIES;
+export type GuidedCapabilityAnswers = Readonly<Partial<Record<GuidedItem, boolean | null>>>;
+
+export const isGuidedItem = (item: unknown): item is GuidedItem =>
+  typeof item === "string" && Object.hasOwn(GUIDED_CAPABILITIES, item);
+
 export const GUIDED_ITEMS = Object.entries(GUIDED_CAPABILITIES) as readonly (readonly [GuidedItem, GuidedCapability])[];
 
 /** Never drop an unconditional duty, or infer feature absence from a similar phrase. */
 export function matchesGuidedCapability(capability: GuidedCapability, record: RequirementRecord): boolean {
   const { trigger } = record;
-  if (trigger.kind === "unconditional" || capability.retain?.includes(record.id)) {
+  if (
+    trigger.kind === "unconditional" ||
+    record.level === "should" ||
+    record.level === "should-not" ||
+    capability.retain?.includes(record.id)
+  ) {
     return false;
   }
   return trigger.kind === "optional-capability"
@@ -287,4 +305,14 @@ export function matchesGuidedCapability(capability: GuidedCapability, record: Re
     : (capability.conditions?.some(
         ({ coreLine, condition }) => coreLine === trigger.coreLine && condition === trigger.condition
       ) ?? false);
+}
+
+/** A No narrows scheduling only. It never establishes a product verdict or applicability evidence. */
+export function guidedDeselection(record: RequirementRecord, answers: GuidedCapabilityAnswers): GuidedItem | undefined {
+  return GUIDED_ITEMS.find(
+    ([item, capability]) =>
+      answers[item] === false &&
+      capability.roles.some((role) => role === record.role) &&
+      matchesGuidedCapability(capability, record)
+  )?.[0];
 }

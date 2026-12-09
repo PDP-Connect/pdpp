@@ -16,7 +16,7 @@ export const CAPABILITY_CONSISTENCY = {
     },
     "localized-review": {
       observation: "ui_locales_supported",
-      coreLines: [1073, 1075],
+      coreLines: [49, 1073, 1075],
       basis: "Core names ui_locales_supported; it describes UI languages, not what a particular review rendered.",
     },
     "refresh-tokens": {

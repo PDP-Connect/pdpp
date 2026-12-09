@@ -24,6 +24,7 @@ import type { ProductionRelease, SubjectPins } from "../report/subject.ts";
 import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { TargetDeclarations } from "../requirements/declared-outcomes.ts";
+import type { CapabilityObservations } from "../tests/capability-consistency.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
 import type { DetailExpansionTranscript } from "./detail-expansion-transcript.ts";
 import type { FamilyAdapters } from "./family.ts";
@@ -1193,6 +1194,8 @@ export interface TargetAdapter {
    */
   blobFixture?: () => Promise<BlobFixture | null>;
   readonly capabilities: TargetCapabilities;
+  /** Bounded wire observations already captured by the target's normal isolated setup. Never infer support from PICS. */
+  capabilityObservations?: () => Promise<CapabilityObservations>;
 
   /** Instrumented client under test when this adapter claims the client role. */
   readonly clientUnderTest?: ClientUnderTest;
