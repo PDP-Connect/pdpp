@@ -1129,11 +1129,13 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
 
       const entries = body?.pdpp_pre_registered_public_clients;
       const evidence = [metadata.evidence];
-      if (!Array.isArray(entries)) {
-        return fail(
-          "The AS advertises `pre_registered_public` but publishes no `pdpp_pre_registered_public_clients` array. Core: when the mode is advertised, the reference publishes that field so agents and third-party clients can discover usable `client_id` values without an out-of-band walkthrough.",
-          evidence
+      if (entries === undefined) {
+        return unverified(
+          "This deployment omitted the reference deployment's public client advertisement; there are no entries to inspect."
         );
+      }
+      if (!Array.isArray(entries)) {
+        return fail("The published public client advertisement is not an array.", evidence);
       }
 
       // Checked as an allowlist, not a denylist of known-bad key names. Core

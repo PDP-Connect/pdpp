@@ -905,12 +905,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
   }),
 
-  // Entry matching and callback binding decide AS-52b; the noninteractive responses decide AS-52c; AS-52a, the privacy
-  // boundary at every entry, rests on the entries and the noninteractive responses but not on callback binding.
+  // Entry matching and callback binding decide AS-52b. An optional noninteractive mode needs its own support evidence.
   defineAuthorizationCase(["AS-52a", "AS-52b", "AS-52c"], "owner-independent-entry-points", async (family) => {
     const client = await oauth(family);
     // Core 6.12 binds every supported entry point; PAR is one only when the target offers it.
     const entries = client.pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
+    const metadata = await discovery(family);
+    const declaresNoninteractive =
+      Array.isArray(metadata.prompt_values_supported) && metadata.prompt_values_supported.includes("none");
     let matchedEntries = true;
     let unproven = false;
     for (const entry of entries) {
@@ -932,6 +934,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       });
       const error = callback(response, family.client)?.get("error") ?? "";
       return {
+        answered: response.status !== 429 && response.status < 500 && response.status >= 200,
         response: await capture(family, response),
         interaction: [
           "login_required",
@@ -952,40 +955,56 @@ export const AUTHORIZATION_REVIEW_CASES = [
       noninteractive.every(({ interaction }) => interaction) &&
       isDeepStrictEqual(missing.response, absent.response) &&
       isDeepStrictEqual(missing.response, hinted.response);
-    // A 5xx decided nothing about the callback; only a client error shows it was refused.
-    const callbackBound =
-      callbackRejected.status >= 400 && callbackRejected.status < 500 && !callbackRejected.headers.has("location");
+    const location = callbackRejected.headers.get("location");
+    const redirect = location && URL.parse(location, family.metadataUrl);
+    const rejectedOnServer =
+      callbackRejected.status >= 200 &&
+      callbackRejected.status < 500 &&
+      callbackRejected.status !== 408 &&
+      callbackRejected.status !== 429 &&
+      !location;
+    const usedInvalidCallback =
+      callbackRejected.status >= 300 &&
+      callbackRejected.status < 400 &&
+      redirect &&
+      redirect.origin === "https://unregistered.conformance.invalid";
     const noninteractiveUnproven = noninteractive.some(({ response }) => response.unprovenCorrelation);
     const source = "PAR, callback validation and noninteractive authorization";
-    return {
-      byRecord: {
-        "AS-52a": privacyVerdict(
-          observed(
-            source,
-            matchedEntries && interactionRequired,
-            "Owner eligibility did not affect any supported entry point or its missing-interaction outcome.",
-            "Private state or an unauthenticated hint changed a client exchange at a supported entry point."
-          ),
-          unproven || noninteractiveUnproven
-        ),
-        "AS-52b": privacyVerdict(
-          observed(
-            source,
-            matchedEntries && callbackBound,
-            "Owner eligibility did not affect the entry checks, and an unregistered callback was not used.",
-            "Private state changed an entry check, or an unregistered callback was used."
-          ),
-          unproven
-        ),
-        "AS-52c": privacyVerdict(
-          observed(
+    const undecided = (missingInput: string): AssertionOutcome => ({
+      outcome: "not-verified",
+      missingInput,
+      cause: "target",
+    });
+    const entryVerdict = observed(
+      source,
+      matchedEntries,
+      "The ordinary entries matched.",
+      "Protected state changed an ordinary entry exchange."
+    );
+    const promptVerdict =
+      (declaresNoninteractive || noninteractive.some(({ interaction }) => interaction)) &&
+      noninteractive.every(({ answered }) => answered)
+        ? observed(
             source,
             interactionRequired,
-            "Noninteractive requests deferred to authenticated review whatever the owner's eligibility or hint.",
-            "A noninteractive request resolved owner-dependent state, or an unauthenticated hint changed its outcome."
-          ),
-          noninteractiveUnproven
-        ),
+            "Supported noninteractive requests deferred to review.",
+            "A supported noninteractive request resolved protected owner state or did not defer to review."
+          )
+        : undecided("A deciding noninteractive exchange on a binding that supports prompt=none.");
+    const bindingVerdict =
+      usedInvalidCallback || rejectedOnServer
+        ? observed(
+            source,
+            !usedInvalidCallback,
+            "The server did not send the client to the unregistered callback.",
+            "The server redirected to the unregistered callback."
+          )
+        : undecided("A deciding callback refusal or a redirect to the supplied invalid callback.");
+    return {
+      byRecord: {
+        "AS-52a": privacyVerdict(matchedEntries ? promptVerdict : entryVerdict, unproven || noninteractiveUnproven),
+        "AS-52b": privacyVerdict(matchedEntries ? bindingVerdict : entryVerdict, unproven),
+        "AS-52c": privacyVerdict(promptVerdict, noninteractiveUnproven),
       },
     };
   }),

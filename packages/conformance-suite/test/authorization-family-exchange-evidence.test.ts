@@ -19,7 +19,7 @@ test("authorization evidence binds accepted and refused purpose exchanges to dif
   const accepted = acceptance.evidence.filter(({ source }) => source.endsWith("(POST)"));
   const refused = refusal.evidence.filter(({ source }) => source.endsWith("(POST)"));
   assert.equal(accepted.length, 1);
-  assert.equal(refused.length, 2);
+  assert.equal(refused.length, 1);
   assert.ok(accepted[0]?.observation.startsWith("HTTP 201;"));
   assert.ok(refused.every(({ observation }) => observation.startsWith("HTTP 400;")));
   assert.ok(accepted[0]?.observation.includes("request_uri present"));
@@ -30,9 +30,12 @@ test("authorization evidence reports the actual no-PAR response without exposing
   const authorization = createAuthorizationStandIn(undefined, { pushedRequests: false });
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-rar-envelope"));
   assert.ok(testCase);
-  const [result] = await runFamilyAssertions(testCase, { families: { authorization } });
+  const [result, unknownType] = await runFamilyAssertions(testCase, { families: { authorization } });
   assert.equal(result?.outcome, "pass");
-  const exchanges = result.evidence.filter(({ source }) => source === "OAuth authorization endpoint (GET)");
+  assert.equal(unknownType?.outcome, "pass");
+  const sourceIsDirect = ({ source }: { source: string }) => source === "OAuth authorization endpoint (GET)";
+  assert.equal(result.evidence.filter(sourceIsDirect).length, 1);
+  const exchanges = unknownType.evidence.filter(sourceIsDirect);
   assert.equal(exchanges.length, 2);
   assert.ok(exchanges.every(({ observation }) => observation.startsWith("HTTP 302;")));
   assert.ok(exchanges.some(({ observation }) => observation.includes("registered callback")));

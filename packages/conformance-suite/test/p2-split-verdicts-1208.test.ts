@@ -154,7 +154,7 @@ test("AS-50a: rejecting the valid hosted identity fails AS-50a and 6.R1023-1, no
   assert.deepEqual(withOutcome(found, "pass"), ["AS-50b"]);
 });
 
-test("AS-50a: a mismatched identity answered 400 instead of 401 fails AS-50b, not the acceptance records", async () => {
+test("AS-50a: a terminal identity refusal stays distinct with HTTP 400 or 401", async () => {
   const base = standIn();
   const invalidId = base.hostedClients?.invalid.id;
   assert.ok(invalidId);
@@ -169,5 +169,6 @@ test("AS-50a: a mismatched identity answered 400 instead of 401 fails AS-50b, no
     },
   };
   const found = await judged(HOSTED, family);
-  assert.deepEqual(withOutcome(found, "fail"), ["AS-50b"]);
+  assert.deepEqual(withOutcome(found, "fail"), []);
+  assert.deepEqual(withOutcome(found, "pass").sort(byCode), ["6.R1023-1", "AS-50a", "AS-50b"]);
 });

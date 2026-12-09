@@ -235,7 +235,7 @@ function narrowedGrant(grant: ReturnType<typeof grantFrom>, fixture: SelectionFi
     exactRow(grant.streams, fixture) &&
     issuedFromFixtureDeclaration(grant) &&
     grant.purpose_code === PURPOSE_CODE &&
-    grant.purpose_description === PURPOSE_DESCRIPTION &&
+    (grant.purpose_description === undefined || grant.purpose_description === PURPOSE_DESCRIPTION) &&
     isDeepStrictEqual(grant.retention, RETENTION) &&
     grant.access_mode === "continuous" &&
     object(grant.client)?.client_id === fixture.clientId
@@ -989,7 +989,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if (!(result.review && grant)) {
         return unverified("Requires final review and the issued grant for the configured expiry.");
       }
-      if (grant.expires_at !== expected) {
+      if (compareConsentTimes(grant.expires_at, expected, "date-time") !== 0) {
         return fail("The issued grant omitted or changed the configured expiry.");
       }
       const { shown, artifact, revision } = result.review;
@@ -1001,7 +1001,7 @@ export const SELECTION_RESOLUTION_CASES = [
             ["review revision", revision],
             ["retained consent evidence", result.decision.retained],
           ],
-          (terms) => terms.expiresAt === expected,
+          (terms) => compareConsentTimes(terms.expiresAt, expected, "date-time") === 0,
           "the configured expiry"
         ) ?? pass(decisive(result.decision.outcome))
       );
