@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { AdapterProductName, ARRANGEMENT_MEMBERS } from "../harness/adapter-members.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
+import type { AdapterProductName, ARRANGEMENT_MEMBERS } from "../harness/adapter-members.ts";
 import type { ControlNameV1 } from "./v1.ts";
 
 type AdapterArrangement = (typeof ARRANGEMENT_MEMBERS)[number];

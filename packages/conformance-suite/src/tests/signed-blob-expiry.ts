@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
-import type { SignedBlobDeadline, SignedBlobExpiryFixture } from "../harness/adapter.ts";
+import { performControl } from "../controls/perform.ts";
+import type { ControlObservationsV1 } from "../controls/v1.ts";
+import type { SignedBlobDeadline, SignedBlobExpiryFixture, TargetAdapter } from "../harness/adapter.ts";
 import { isNonDecision, requestBytes, requestCoreBytes } from "../harness/http.ts";
 import { judgeSignedLinkExpiry } from "../harness/resource-review-receipts.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -93,7 +95,23 @@ export function storageDeadlineVerdict(
   return [401, 403, 404, 410].includes(observation.status) ? "refused" : "undecided";
 }
 
+/**
+ * The fixture's own clock, performed as the clock control. It reports the instant it was set to, or nothing when the
+ * fixture refused the advance. The caller reads the clock back independently, so this step only acts.
+ */
+async function advanceFixtureClock(
+  fixture: SignedBlobExpiryFixture,
+  untilMs: number | undefined
+): Promise<ControlObservationsV1["clock"]> {
+  if (untilMs === undefined) {
+    return {};
+  }
+  const moved = await arrange("advance the adapter-owned clock to the deadline", () => fixture.advanceClock(untilMs));
+  return moved ? { effectiveTime: String(untilMs) } : {};
+}
+
 async function checkStorageLifetime(
+  adapter: TargetAdapter,
   fixture: SignedBlobExpiryFixture,
   signed: URL,
   deadline: number,
@@ -107,7 +125,15 @@ async function checkStorageLifetime(
       evidence
     );
   }
-  if (!(await arrange("advance the adapter-owned clock to the deadline", () => fixture.advanceClock(deadline)))) {
+  const advanced = await performControl(
+    "clock",
+    { action: "advance", untilMs: deadline },
+    {
+      adapter,
+      bindings: { clock: { kind: "binding", run: (request) => advanceFixtureClock(fixture, request.untilMs) } },
+    }
+  );
+  if (advanced.outcome !== "observed" || advanced.observation.effectiveTime === undefined) {
     return notRun(
       reason.control("signedBlobExpiryFixture.advanceClock", "The fixture clock did not reach the selected deadline.")
     );
@@ -229,7 +255,7 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
         )
       );
     }
-    const verdict = await checkStorageLifetime(fixture, signed, deadline, evidence);
+    const verdict = await checkStorageLifetime(adapter, fixture, signed, deadline, evidence);
     return { ...verdict, byRecord: { [record]: verdict } };
   },
 }));

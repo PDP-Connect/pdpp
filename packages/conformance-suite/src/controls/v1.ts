@@ -8,6 +8,7 @@ type Role = "authorization-server" | "resource-server" | "source-declaration" | 
 type Topology = "co-located" | "separated" | "standalone";
 type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue };
 
+// biome-ignore assist/source/useSortedInterfaceMembers: members follow the contract's operation order, as the README lists them.
 export interface ControlRequestsV1 {
   deployment: {
     readonly action: "boot" | "reset" | "tear-down";
@@ -59,7 +60,11 @@ export interface ControlRequestsV1 {
     readonly pending: OpaqueRef;
     readonly owner: OpaqueRef;
     readonly reason?: string;
-    readonly selection?: { readonly streams?: readonly string[]; readonly fields?: readonly string[]; readonly instances?: readonly string[] };
+    readonly selection?: {
+      readonly streams?: readonly string[];
+      readonly fields?: readonly string[];
+      readonly instances?: readonly string[];
+    };
     readonly expiresAt?: string;
     /** The owner's language preference, set at the authorization server with `set-language`. It outranks `uiLocales` (Core 1075-1082). */
     readonly language?: string;
@@ -128,8 +133,15 @@ export interface ControlRequestsV1 {
   };
 }
 
+// biome-ignore assist/source/useSortedInterfaceMembers: members follow the contract's operation order, as the README lists them.
 export interface ControlObservationsV1 {
-  deployment: { readonly identity: string; readonly roles: readonly Role[]; readonly topology: Topology; readonly components: readonly string[]; readonly state: "ready" | "reset" | "stopped" };
+  deployment: {
+    readonly identity: string;
+    readonly roles: readonly Role[];
+    readonly topology: Topology;
+    readonly components: readonly string[];
+    readonly state: "ready" | "reset" | "stopped";
+  };
   clients: { readonly client: OpaqueRef; readonly method: string; readonly registered: boolean };
   identities: {
     readonly owner: OpaqueRef;
@@ -137,7 +149,12 @@ export interface ControlObservationsV1 {
     readonly ownerSession?: OpaqueRef;
     readonly assignedSubject?: OpaqueRef;
   };
-  declare: { readonly source: OpaqueRef; readonly revision?: string; readonly observedDeclaration?: JsonValue; readonly eligibility?: boolean };
+  declare: {
+    readonly source: OpaqueRef;
+    readonly revision?: string;
+    readonly observedDeclaration?: JsonValue;
+    readonly eligibility?: boolean;
+  };
   seed: { readonly id: string; readonly state: "present" | "absent"; readonly receipt?: OpaqueRef };
   "owner-review": {
     readonly phase: "pending" | "approved" | "denied";
@@ -167,17 +184,72 @@ function describe<K extends ControlNameV1>(
 
 /** The suite publishes the controls; the product can bind them or provide a documented tester step. */
 export const CONTROL_OPERATIONS_V1 = {
-  deployment: describe<"deployment">("server", ["action", "deployment"], ["identity", "roles", "topology", "components", "state"], "boot, reset or tear down the disposable deployment and record its identity and topology"),
-  clients: describe<"clients">("server", ["action", "client", "registration"], ["client", "method", "registered"], "register the synthetic client or set its operator-held name and trust"),
-  identities: describe<"identities">("server", ["action", "owner"], ["owner", "ownerCredential", "ownerSession", "assignedSubject"], "arrange the synthetic owner or second subject and record the subject assigned by the AS"),
-  declare: describe<"declare">("server", ["action", "source"], ["source", "revision", "observedDeclaration", "eligibility"], "use the publisher or owner surface to install, read or accept the declaration"),
-  seed: describe<"seed">("server", ["action", "source", "item"], ["id", "state", "receipt"], "create, edit or delete the synthetic item through the ordinary producer path"),
-  "owner-review": describe<"owner-review">("server", ["action", "pending", "owner"], ["phase", "html", "image", "receipt"], "act on the pending request in the synthetic owner's review and capture what was shown"),
-  lifecycle: describe<"lifecycle">("server", ["action", "subject"], ["changed", "endingView", "receipt"], "use the existing owner or operator action and capture the ending view or receipt"),
-  clock: describe<"clock">("server", ["action"], ["effectiveTime", "lifetimes"], "advance the test clock or supply the short test lifetimes as PIXIT values"),
-  restart: describe<"restart">("server", ["action", "deployment"], ["state", "persistedState"], "stop or restart the disposable deployment without replacing its state"),
-  peers: describe<"peers">("server", ["action", "peer"], ["bound", "peer"], "point the disposable deployment at the suite-run peer"),
-  "app-driver": describe<"app-driver">("client", ["action", "application", "scenario"], ["displayed", "stored"], "drive the synthetic client app through the requested action and capture what it showed and stored"),
+  deployment: describe<"deployment">(
+    "server",
+    ["action", "deployment"],
+    ["identity", "roles", "topology", "components", "state"],
+    "boot, reset or tear down the disposable deployment and record its identity and topology"
+  ),
+  clients: describe<"clients">(
+    "server",
+    ["action", "client", "registration"],
+    ["client", "method", "registered"],
+    "register the synthetic client or set its operator-held name and trust"
+  ),
+  identities: describe<"identities">(
+    "server",
+    ["action", "owner"],
+    ["owner", "ownerCredential", "ownerSession", "assignedSubject"],
+    "arrange the synthetic owner or second subject and record the subject assigned by the AS"
+  ),
+  declare: describe<"declare">(
+    "server",
+    ["action", "source"],
+    ["source", "revision", "observedDeclaration", "eligibility"],
+    "use the publisher or owner surface to install, read or accept the declaration"
+  ),
+  seed: describe<"seed">(
+    "server",
+    ["action", "source", "item"],
+    ["id", "state", "receipt"],
+    "create, edit or delete the synthetic item through the ordinary producer path"
+  ),
+  "owner-review": describe<"owner-review">(
+    "server",
+    ["action", "pending", "owner"],
+    ["phase", "html", "image", "receipt"],
+    "act on the pending request in the synthetic owner's review and capture what was shown"
+  ),
+  lifecycle: describe<"lifecycle">(
+    "server",
+    ["action", "subject"],
+    ["changed", "endingView", "receipt"],
+    "use the existing owner or operator action and capture the ending view or receipt"
+  ),
+  clock: describe<"clock">(
+    "server",
+    ["action"],
+    ["effectiveTime", "lifetimes"],
+    "advance the test clock or supply the short test lifetimes as PIXIT values"
+  ),
+  restart: describe<"restart">(
+    "server",
+    ["action", "deployment"],
+    ["state", "persistedState"],
+    "stop or restart the disposable deployment without replacing its state"
+  ),
+  peers: describe<"peers">(
+    "server",
+    ["action", "peer"],
+    ["bound", "peer"],
+    "point the disposable deployment at the suite-run peer"
+  ),
+  "app-driver": describe<"app-driver">(
+    "client",
+    ["action", "application", "scenario"],
+    ["displayed", "stored"],
+    "drive the synthetic client app through the requested action and capture what it showed and stored"
+  ),
 } satisfies Record<ControlNameV1, { readonly audience: ControlAudienceV1 }>;
 
 export const CONTROL_CONTRACT_V1 = {
@@ -206,10 +278,16 @@ export type MissingControlV1 =
 function readInput(draft: unknown, path: string): unknown {
   let value = draft;
   for (const key of path.split(".")) {
-    if (!value || typeof value !== "object" || !Object.hasOwn(value, key)) return undefined;
+    if (!value || typeof value !== "object" || !Object.hasOwn(value, key)) {
+      return undefined;
+    }
     value = (value as Record<string, unknown>)[key];
   }
   return value;
+}
+
+function has(draft: unknown, path: string): boolean {
+  return readInput(draft, path) !== undefined;
 }
 
 function isBlank(value: unknown): boolean {
@@ -220,83 +298,165 @@ function isBlank(value: unknown): boolean {
 const EMPTY_LIST_IS_ANSWER: ReadonlySet<string> = new Set(["redirects", "uiLocales"]);
 
 /**
- * The inputs an action needs, given the fields the draft already sets. A named optional input is required only when the
- * draft declares the scenario it belongs to (a set of fields that come together), so a case that declares one must supply the rest.
+ * A rule gives the named inputs an operation needs for the fields a draft already sets. Each rule starts from the
+ * operation's common inputs. A named optional input is required only when the draft declares the scenario it belongs
+ * to, and the inputs of one scenario come together: a draft that sets one of them must set the rest.
  */
-function neededFields(operation: ControlNameV1, draft: unknown): readonly string[] {
-  const common: readonly string[] = CONTROL_OPERATIONS_V1[operation].inputs;
-  const action = readInput(draft, "action");
-  const has = (path: string) => readInput(draft, path) !== undefined;
-  switch (operation) {
-    case "clients":
-      if (!readInput(draft, "registration")) return common;
-      if (action === "set-name-and-trust") return [...common, "registration.displayName", "registration.trusted"];
-      if (action === "register") {
-        const hosted = readInput(draft, "registration.kind") === "hosted";
-        return [...common, "registration.kind", "registration.authMethod", ...(hosted ? ["registration.clientIdUrl"] : [])];
-      }
-      return common;
-    case "identities":
-      return readInput(draft, "relationship") === "grantor" ? [...common, "capacity", "grantorAuthority"] : common;
-    case "seed": {
-      const base = !readInput(draft, "item")
-        ? common
-        : [...common, "item.kind", "item.id", ...(action === "create" || action === "edit" ? ["item.content"] : [])];
-      return has("collection") || has("completedAt") ? [...base, "collection", "completedAt"] : base;
-    }
-    case "peers": {
-      if (!has("peer")) return common;
-      const declarationHost = readInput(draft, "peer.kind") === "declaration-host";
-      return [...common, "peer.kind", "peer.address", ...(declarationHost ? ["peer.redirects", "peer.destinationAddress"] : [])];
-    }
-    case "declare":
-      if (action === "publish" || action === "revise") return [...common, "revision", "declaration"];
-      if (action === "read") return [...common, "revision"];
-      if (action === "set-owner-eligibility") return [...common, "owner", "eligible"];
-      return common;
-    case "owner-review":
-      if (action === "deny") return [...common, "reason"];
-      if (action === "narrow") return [...common, "selection"];
-      if (action === "set-expiry") return [...common, "expiresAt"];
-      if (action === "set-language") return [...common, "language"];
-      if (action === "elect-identifier") return [...common, "identifierDisclosure"];
-      if (action === "approve" && ["grantors", "grantorAuthority", "jointGrantors"].some(has)) {
-        return [...common, "grantors", "grantors.capacity", "grantorAuthority", "jointGrantors"];
-      }
-      if (action === "show" && (has("language") || has("uiLocales"))) return [...common, "language", "uiLocales"];
-      return common;
-    case "lifecycle":
-      if (action === "end" || action === "withdraw") {
-        if (readInput(draft, "cause") === "security") return [...common, "reason"];
-        const scoped = readInput(draft, "scope") === "whole-client" || readInput(draft, "scope") === "server";
-        return [...common, "disposition", ...(scoped ? ["affected"] : [])];
-      }
-      if (action === "record-erasure") return [...common, "election"];
-      if (action === "narrow") return [...common, "selection"];
-      return common;
-    case "clock":
-      if (action === "advance") return [...common, has("untilMs") ? "untilMs" : "seconds"];
-      if (action === "declare-test-lifetimes") return [...common, "lifetimes"];
-      return common;
-    case "restart":
-      return has("restoreFrom") || has("terminalEvent") ? [...common, "restoreFrom", "terminalEvent"] : common;
-    case "app-driver": {
-      const scenario = readInput(draft, "scenario.kind");
-      if (scenario === "downstream-holders") return [...common, "downstreamHolders"];
-      if (scenario === "restore-replay") return [...common, "restoredBackup"];
-      if (scenario === "clock-rollback") return [...common, "clockRollbackSeconds"];
-      return common;
-    }
+type InputRule = (draft: unknown, common: readonly string[]) => readonly string[];
+
+const clientInputs: InputRule = (draft, common) => {
+  if (!readInput(draft, "registration")) {
+    return common;
+  }
+  switch (readInput(draft, "action")) {
+    case "set-name-and-trust":
+      return [...common, "registration.displayName", "registration.trusted"];
+    case "register":
+      return readInput(draft, "registration.kind") === "hosted"
+        ? [...common, "registration.kind", "registration.authMethod", "registration.clientIdUrl"]
+        : [...common, "registration.kind", "registration.authMethod"];
     default:
       return common;
   }
+};
+
+const identityInputs: InputRule = (draft, common) =>
+  readInput(draft, "relationship") === "grantor" ? [...common, "capacity", "grantorAuthority"] : common;
+
+const declareInputs: InputRule = (draft, common) => {
+  switch (readInput(draft, "action")) {
+    case "publish":
+    case "revise":
+      return [...common, "revision", "declaration"];
+    case "read":
+      return [...common, "revision"];
+    case "set-owner-eligibility":
+      return [...common, "owner", "eligible"];
+    default:
+      return common;
+  }
+};
+
+const seedInputs: InputRule = (draft, common) => {
+  const action = readInput(draft, "action");
+  const item = readInput(draft, "item")
+    ? [...common, "item.kind", "item.id", ...(action === "create" || action === "edit" ? ["item.content"] : [])]
+    : common;
+  return has(draft, "collection") || has(draft, "completedAt") ? [...item, "collection", "completedAt"] : item;
+};
+
+const peerInputs: InputRule = (draft, common) => {
+  if (!has(draft, "peer")) {
+    return common;
+  }
+  const declarationHost = readInput(draft, "peer.kind") === "declaration-host";
+  return [
+    ...common,
+    "peer.kind",
+    "peer.address",
+    ...(declarationHost ? ["peer.redirects", "peer.destinationAddress"] : []),
+  ];
+};
+
+const ownerReviewInputs: InputRule = (draft, common) => {
+  switch (readInput(draft, "action")) {
+    case "deny":
+      return [...common, "reason"];
+    case "narrow":
+      return [...common, "selection"];
+    case "set-expiry":
+      return [...common, "expiresAt"];
+    case "set-language":
+      return [...common, "language"];
+    case "elect-identifier":
+      return [...common, "identifierDisclosure"];
+    case "approve":
+      return ["grantors", "grantorAuthority", "jointGrantors"].some((input) => has(draft, input))
+        ? [...common, "grantors", "grantors.capacity", "grantorAuthority", "jointGrantors"]
+        : common;
+    case "show":
+      return has(draft, "language") || has(draft, "uiLocales") ? [...common, "language", "uiLocales"] : common;
+    default:
+      return common;
+  }
+};
+
+const endInputs = (draft: unknown, common: readonly string[]): readonly string[] => {
+  if (readInput(draft, "cause") === "security") {
+    return [...common, "reason"];
+  }
+  const scope = readInput(draft, "scope");
+  return [...common, "disposition", ...(scope === "whole-client" || scope === "server" ? ["affected"] : [])];
+};
+
+const lifecycleInputs: InputRule = (draft, common) => {
+  switch (readInput(draft, "action")) {
+    case "end":
+    case "withdraw":
+      return endInputs(draft, common);
+    case "record-erasure":
+      return [...common, "election"];
+    case "narrow":
+      return [...common, "selection"];
+    default:
+      return common;
+  }
+};
+
+const clockInputs: InputRule = (draft, common) => {
+  switch (readInput(draft, "action")) {
+    case "advance":
+      return [...common, has(draft, "untilMs") ? "untilMs" : "seconds"];
+    case "declare-test-lifetimes":
+      return [...common, "lifetimes"];
+    default:
+      return common;
+  }
+};
+
+const restartInputs: InputRule = (draft, common) =>
+  has(draft, "restoreFrom") || has(draft, "terminalEvent") ? [...common, "restoreFrom", "terminalEvent"] : common;
+
+const appDriverInputs: InputRule = (draft, common) => {
+  switch (readInput(draft, "scenario.kind")) {
+    case "downstream-holders":
+      return [...common, "downstreamHolders"];
+    case "restore-replay":
+      return [...common, "restoredBackup"];
+    case "clock-rollback":
+      return [...common, "clockRollbackSeconds"];
+    default:
+      return common;
+  }
+};
+
+const INPUT_RULES: { readonly [K in ControlNameV1]: InputRule } = {
+  deployment: (_draft, common) => common,
+  clients: clientInputs,
+  identities: identityInputs,
+  declare: declareInputs,
+  seed: seedInputs,
+  "owner-review": ownerReviewInputs,
+  lifecycle: lifecycleInputs,
+  clock: clockInputs,
+  restart: restartInputs,
+  peers: peerInputs,
+  "app-driver": appDriverInputs,
+};
+
+function neededFields(operation: ControlNameV1, draft: unknown): readonly string[] {
+  return INPUT_RULES[operation](draft, CONTROL_OPERATIONS_V1[operation].inputs as readonly string[]);
 }
 
 /** A named input is missing when it is absent or blank, or when a list it needs has no item. */
 function isMissingInput(draft: unknown, input: string): boolean {
   if (input === "grantors.capacity") {
     const grantors = readInput(draft, "grantors");
-    return Array.isArray(grantors) && grantors.length > 0 && grantors.some((grantor) => isBlank(readInput(grantor, "capacity")));
+    return (
+      Array.isArray(grantors) &&
+      grantors.length > 0 &&
+      grantors.some((grantor) => isBlank(readInput(grantor, "capacity")))
+    );
   }
   const value = readInput(draft, input);
   if (Array.isArray(value)) {
@@ -323,13 +483,17 @@ export function missingControlsV1(
   const missing: MissingControlV1[] = [];
   for (const operation of Object.keys(CONTROL_OPERATIONS_V1) as ControlNameV1[]) {
     const description = CONTROL_OPERATIONS_V1[operation];
-    if (audience && audience !== description.audience) continue;
+    if (audience && audience !== description.audience) {
+      continue;
+    }
     const binding = bindings[operation];
     if (!binding || (binding.kind === "tester-step" && !binding.instructions.trim())) {
       missing.push({ kind: "operation", operation });
     }
     const draft = drafts[operation];
-    if (!draft) continue;
+    if (!draft) {
+      continue;
+    }
     for (const input of missingInputsV1(operation, draft)) {
       missing.push({ kind: "input", operation, input });
     }

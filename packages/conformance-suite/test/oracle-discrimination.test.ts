@@ -2537,7 +2537,6 @@ describe("signed fixture URL lifetime", () => {
       const refused = await runExpiryCase(kind, "clock-refused");
       assert.equal(refused.outcome, "not-run", kind);
       assert.equal(refused.reason?.code, "control:signedBlobExpiryFixture.advanceClock", kind);
-      // biome-ignore lint/performance/noAwaitInLoops: isolate each controlled clock and signing authority.
       const skewed = await runExpiryCase(kind, "readback-mismatch");
       assert.equal(skewed.outcome, "not-run", kind);
       assert.equal(skewed.reason?.code, "control:signedBlobExpiryFixture.timing", kind);

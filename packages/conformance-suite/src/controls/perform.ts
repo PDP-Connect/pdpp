@@ -3,23 +3,23 @@
 
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { arrange } from "../harness/runner.ts";
-import { type NeedCode, type Reason, reason } from "../report/verdict.ts";
-import { ADAPTER_CONTROL_MAPPING_V1, type AdapterDispositionV1 } from "./adapter-mapping-v1.ts";
-import {
-  type ControlBindingV1,
-  type ControlNameV1,
-  type ControlObservationsV1,
-  type ControlRequestsV1,
-  missingInputsV1,
-  missingLineV1,
-} from "./v1.ts";
+import type { NeedCode, Reason } from "../report/verdict.ts";
+import { reason } from "../report/verdict.ts";
+import type { AdapterDispositionV1 } from "./adapter-mapping-v1.ts";
+import { ADAPTER_CONTROL_MAPPING_V1 } from "./adapter-mapping-v1.ts";
+import type { ControlBindingV1, ControlNameV1, ControlObservationsV1, ControlRequestsV1 } from "./v1.ts";
+import { missingInputsV1, missingLineV1 } from "./v1.ts";
 
 /**
  * What a case learns from performing one operation. Every variant is a report of what happened. None is a verdict:
  * the case judges the observation, and a missing control reads as Not run, never as Fail or Error.
  */
 export type ControlOutcomeV1<K extends ControlNameV1 = ControlNameV1> =
-  | { readonly outcome: "observed"; readonly source: "binding" | "legacy"; readonly observation: ControlObservationsV1[K] }
+  | {
+      readonly outcome: "observed";
+      readonly source: "binding" | "legacy";
+      readonly observation: ControlObservationsV1[K];
+    }
   | { readonly outcome: "tester-step"; readonly instructions: string }
   | { readonly outcome: "not-run"; readonly reason: Reason<NeedCode> };
 
@@ -28,9 +28,9 @@ export type ControlOutcomeV1<K extends ControlNameV1 = ControlNameV1> =
  * that member cannot perform this request faithfully, so resolution continues with the next step.
  */
 export interface LegacyControlInvokerV1 {
-  readonly operation: ControlNameV1;
-  readonly member: string;
   readonly invoke: (adapter: TargetAdapter, request: never) => Promise<unknown>;
+  readonly member: string;
+  readonly operation: ControlNameV1;
 }
 
 /** Types one invoker for its operation. The member must be named for that operation in the mapping; resolution checks it. */
@@ -65,14 +65,21 @@ async function legacyObservation<K extends ControlNameV1>(
   const mapping: Readonly<Record<string, AdapterDispositionV1>> = ADAPTER_CONTROL_MAPPING_V1;
   const adapter = scope.adapter as unknown as Readonly<Record<string, unknown>>;
   for (const invoker of scope.legacy ?? LEGACY_CONTROL_INVOKERS_V1) {
-    if (invoker.operation !== operation || mapping[invoker.member] !== operation) continue;
-    if (typeof adapter[invoker.member] !== "function") continue;
+    if (invoker.operation !== operation || mapping[invoker.member] !== operation) {
+      continue;
+    }
+    if (typeof adapter[invoker.member] !== "function") {
+      continue;
+    }
     const invoke = invoker.invoke as (
       target: TargetAdapter,
       value: ControlRequestsV1[K]
     ) => Promise<ControlObservationsV1[K] | undefined>;
+    // biome-ignore lint/performance/noAwaitInLoops: invokers are tried in registration order, and the first that performs the request wins.
     const observation = await invoke(scope.adapter, request);
-    if (observation !== undefined) return observation;
+    if (observation !== undefined) {
+      return observation;
+    }
   }
   return undefined;
 }
@@ -99,7 +106,7 @@ export async function performControl<K extends ControlNameV1>(
   }
   const binding = scope.bindings?.[operation] as ControlBindingV1[K] | undefined;
   if (binding?.kind === "binding") {
-    const run = binding.run;
+    const { run } = binding;
     const observation = await arrange(`${operation} binding`, () => run(request));
     return { outcome: "observed", source: "binding", observation };
   }
