@@ -1,1 +1,92 @@
-[]
+[
+  {
+    "test": "family:4.7-14a/explicit-fields-syntax-before-stream",
+    "reviewer": "muse/dot review job pdpp-conf-promo-p1a-1209",
+    "coreLines": [
+      449
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Fields+view on an ungranted stream must get 400 invalid_request before stream authorization, per Core 449 syntax-before-stream order; the baseline check only gates to not-run."
+  },
+  {
+    "test": "family:4.7-14c/stream-before-field-comparison",
+    "reviewer": "muse/dot review job pdpp-conf-promo-p1a-1209",
+    "coreLines": [
+      449
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "An ungranted stream with an ungranted field must get grant_stream_not_allowed, showing stream authorization precedes field comparison as Core 449 requires."
+  },
+  {
+    "test": "family:5.3-7/authorization-family-unsupported-selection-parameter",
+    "reviewer": "muse/dot review job pdpp-conf-promo-p1a-1209",
+    "coreLines": [
+      792
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Matched controls plus time_range-on-timeless and resources-on-fields-only probes sent on normal entry points decide exactly the Core 792 rejection duty."
+  },
+  {
+    "test": "family:6.11-4/authorization-family-sole-field-wildcard",
+    "reviewer": "muse/dot review job pdpp-conf-promo-p1a-1209",
+    "coreLines": [
+      1188
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Control fields=[*] against refused [*,field] and [*,*] on normal authorization entry points decides Core 1188's sole-element rule."
+  },
+  {
+    "test": "family:6.11-5/authorization-family-resource-single-instance",
+    "reviewer": "muse/dot review job pdpp-conf-promo-p1a-1209",
+    "coreLines": [
+      1190
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "A resources selection accepted with one instance and refused with two instance_ids decides Core 1190's single-instance rejection."
+  },
+  {
+    "test": "family:6.12-25/authorization-family-pushed-request-binding-answers",
+    "reviewer": "muse/dot review job pdpp-conf-promo-p1a-1209",
+    "coreLines": [
+      1232
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Not-applicable follows from Core 1232, whose duty applies at every supported entry point including pushed requests, so no advertised pushed endpoint means no duty; when supported, valid and invalid pushes must answer 201/request_uri or an OAuth error with no owner-interaction answer."
+  },
+  {
+    "test": "family:6.16-21/authorization-family-review-and-issued-expiry",
+    "reviewer": "muse/dot review job pdpp-conf-promo-p1a-1209",
+    "coreLines": [
+      1282
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Review-shown expiry and issued grant expiry are compared on the same exchange, failing a grant expiry omitted from review and requiring the same instant Core 1282 requires in both."
+  },
+  {
+    "test": "family:6.6-6/authorization-family-closed-detail-members",
+    "reviewer": "muse/dot review job pdpp-conf-promo-p1a-1209",
+    "coreLines": [
+      1099
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "An ordinary detail control against the same detail plus an unknown member decides Core 1099's reject-unknown-members duty."
+  },
+  {
+    "test": "family:7-1398-6/instance-rights-stay-with-their-stream",
+    "reviewer": "muse/dot review job pdpp-conf-promo-p1a-1209",
+    "coreLines": [
+      1398
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Cross-scoped grants on two streams are listed through normal record reads and each must show only its own authorized handle, per Core 1398 per-stream authorization."
+  },
+  {
+    "test": "family:7-1403-6/omitting-resource-selector-serves-all-records",
+    "reviewer": "muse/dot review job pdpp-conf-promo-p1a-1209",
+    "coreLines": [
+      1403
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "A grant with no resources selector must list all eligible seeded records in the authorized instance, as Core 1403 absent-means-all requires."
+  }
+]
