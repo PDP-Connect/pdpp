@@ -103,7 +103,14 @@ export type {
   AuthorizationStandIn,
 } from "./harness/families/authorization.ts";
 export { AUTHORIZATION_FAULTS, AUTHORIZATION_MEMORY_LIMIT } from "./harness/families/authorization.ts";
-export type { HeldDataClient, HeldDataClientOptions, HeldDataFamily } from "./harness/families/held-data.ts";
+export type {
+  CapturedSyntheticClientEvidenceRead,
+  HeldDataClient,
+  HeldDataClientOptions,
+  HeldDataFamily,
+  ObservedClientEvidenceCheck,
+  ObservedClientSelectionExchange,
+} from "./harness/families/held-data.ts";
 export { HELD_DATA_FAULTS, HELD_DATA_STAND_IN_LIMIT } from "./harness/families/held-data.ts";
 export type {
   IntrospectionAnswerChange,
@@ -123,6 +130,8 @@ export type {
 } from "./harness/families/resources.ts";
 export { RESOURCE_FAULTS } from "./harness/families/resources.ts";
 export type {
+  CapturedSyntheticDerivedDeclaration,
+  CapturedSyntheticPeriodRecord,
   SourceArtifactFault,
   SourceArtifactStandIn,
   SourceArtifactsFamily,

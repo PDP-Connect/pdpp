@@ -1082,8 +1082,8 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 462,
-    // Slot: The client's check of a profile's verification results runs inside the client; no exchange shows that check.
-    evidenceMethod: "signed-statement",
+    // An independently checked synthetic comparison observes one client decision, not its verifier's internals.
+    evidenceMethod: "isolated-control",
     id: "4.7-35",
     level: "must",
     role: "client",

@@ -5,7 +5,8 @@
 // independent recipient may hold. The suite plays the AS and RS peers; the client under test
 // (or this family's conforming stand-in) is the subject.
 
-import type { ClientActionResult, ClientUnderTest, SyncRecord } from "../client-adapter.ts";
+import type { ClientActionResult, ClientRequest, ClientUnderTest, SyncRecord } from "../client-adapter.ts";
+import type { EvidenceProfileAudience } from "../evidence-profile-fixture.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 
 /** Which reader application the case needs. The record and authorization-result readers share one seam. */
@@ -38,7 +39,38 @@ export interface HeldDataClient extends ClientUnderTest {
 
 export type HeldDataControls = FamilyControls;
 
+/** A previously recorded, synthetic authorization selection. Supply no production owner data or credentials. */
+export interface ObservedClientSelectionExchange {
+  readonly origin: "synthetic-fixture";
+  readonly request: Pick<ClientRequest, "method" | "path" | "queryString" | "rawBody" | "responseStatus">;
+}
+
+/** The synthetic peer's completed read and the client output observed for that same record. */
+export interface CapturedSyntheticClientEvidenceRead {
+  readonly disposition: {
+    readonly id: string;
+    readonly instanceId: string;
+    readonly stream: string;
+    readonly verifiedEvidenceIds: readonly string[];
+  };
+  readonly peerRead: { readonly status: number; readonly body: unknown };
+}
+
+/** Two already captured reads of one synthetic record under the suite's independently verifiable fixture profile. */
+export interface ObservedClientEvidenceCheck {
+  readonly attesterPublicKey: string;
+  readonly audience: EvidenceProfileAudience;
+  readonly control: CapturedSyntheticClientEvidenceRead;
+  readonly origin: "synthetic-fixture";
+  readonly profileSha256: string;
+  readonly sample: CapturedSyntheticClientEvidenceRead;
+}
+
 export interface HeldDataFamily extends ConformanceFamily<"heldData", HeldDataControls> {
+  /** Offline fixture proof observations; do not supply customer, owner or deployment records. */
+  readonly observedEvidenceChecks?: readonly ObservedClientEvidenceCheck[];
+  /** Offline peer receipts; these observations never open the target or send an authorization request. */
+  readonly observedSelectionExchanges?: readonly ObservedClientSelectionExchange[];
   /** A fresh client with its own peer fixture. The caller closes it with `client.fixture.close()`. */
   openClient: (options?: HeldDataClientOptions) => Promise<HeldDataClient>;
 }

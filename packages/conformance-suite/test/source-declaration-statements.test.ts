@@ -25,7 +25,6 @@ const expected = [
   { id: "5.R868-1", line: 868, reason: "separate members by construction" },
   { id: "S12-predicate-based-grant-scoping-3", line: 2890, reason: "design preference" },
   { id: "S12-predicate-based-grant-scoping-4", line: 2890, reason: "no lexical rule" },
-  { id: "S12-predicate-based-grant-scoping-4-m", line: 2890, reason: "no lexical rule" },
 ] as const;
 const ids = expected.map(({ id }) => id);
 const subject = { id: "source-fixture", version: "1", limits: [] };
@@ -55,7 +54,7 @@ function signed(requirementIds: readonly string[], checksum = subjectSha256(pins
     kind: "self-signed" as const,
     signer: "Fixture maker",
     requirementIds,
-    statement: "Our declaration implements the four stated source design duties.",
+    statement: "Our declaration implements the three stated source design duties.",
     subjectSha256: checksum,
     issuedAt: "2026-11-01T00:00:00Z",
     expiresAt: "2027-11-01T00:00:00Z",
@@ -66,7 +65,7 @@ function signed(requirementIds: readonly string[], checksum = subjectSha256(pins
   };
 }
 
-test("the four source Core records plan and render as signed-statement slots", () => {
+test("the three statement-only source Core records plan and render as signed-statement slots", () => {
   const { plan, report } = sourceReport();
   assert.deepEqual(
     plan.entries.map(({ kind }) => kind),

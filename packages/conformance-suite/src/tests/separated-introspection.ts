@@ -40,6 +40,13 @@ function separatedGate(adapter: Parameters<typeof topologyDecision>[1], cite?: C
     case "applies":
       return;
     case "not-applicable":
+      if (!cite) {
+        return unverified(
+          "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange.",
+          undefined,
+          { cause: "target" }
+        );
+      }
       return {
         outcome: "not-applicable",
         detail: `Core line ${decision.condition.coreLine}: ${decision.condition.condition}. Not applicable on this evidence.`,

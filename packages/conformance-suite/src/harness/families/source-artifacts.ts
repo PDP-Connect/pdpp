@@ -12,6 +12,30 @@ interface DeclarationArtifact {
   readonly textOrigin?: "fixture";
 }
 
+/** Previously captured, wholly synthetic owner record and independently observed content inputs. */
+export interface CapturedSyntheticPeriodRecord {
+  /** The fixture producer's separately captured constituent times, retained in one served data field. */
+  readonly content: {
+    readonly recordId: string;
+    readonly instanceId: string;
+    readonly stream: string;
+    readonly field: string;
+    readonly times: readonly string[];
+  };
+  readonly declarationVersion: string;
+  readonly origin: "synthetic-fixture";
+  readonly ownerPage: { readonly status: number; readonly body: unknown };
+  readonly sourceId: string;
+}
+
+/** A declaration independently read while a fresh synthetic request context offered a derived stream. */
+export interface CapturedSyntheticDerivedDeclaration {
+  readonly contextId: string;
+  readonly declarationRead: { readonly status: number; readonly body: unknown };
+  readonly observedDerivedStream: string;
+  readonly origin: "synthetic-fixture";
+}
+
 /** The parsed declaration under assessment, supplied by its publisher or reviewer. */
 export interface SourceArtifactsFamily extends ConformanceFamily<"sourceArtifacts">, DeclarationArtifact {
   /**
@@ -22,7 +46,11 @@ export interface SourceArtifactsFamily extends ConformanceFamily<"sourceArtifact
   readonly acceptedResourceIdentifier?: string;
   /** Read both forms from a single snapshot, when the adapter can supply one. */
   captureArtifact?: (includeText: boolean) => DeclarationArtifact;
+  /** Independently completed declaration reads from contrasting synthetic contexts. */
+  readonly observedDerivedDeclarations?: readonly CapturedSyntheticDerivedDeclaration[];
   /** Field names observed independently on the source platform (Core 4.8-1). */
+  /** Complete offline owner-page and producer captures, bound to this declaration revision. */
+  readonly observedPeriodRecords?: readonly CapturedSyntheticPeriodRecord[];
   readonly platformFieldNames?: readonly string[];
 }
 

@@ -86,9 +86,9 @@ above the clause total.
 | Observable | Clauses |
 | --- | --- |
 | black-box-http | 389 |
-| adapter-observed | 160 |
-| review-only | 80 |
-| client-capture | 138 |
+| adapter-observed | 161 |
+| review-only | 78 |
+| client-capture | 139 |
 | declaration-static | 23 |
 | artifact-static | 2 |
 
@@ -1968,7 +1968,7 @@ reports.
 | `5.4-4` | 817 | MUST | declaration-static | `5.4-4/undeclared-display-field-key-refused` | The admission case observes AS refusal. The Source runner checks all display field keys in the pinned declaration. | [declaration-structure](#declaration-structure) |
 | `5.4-5` | 819 | MUST | client-capture | `5.4-5/client-does-not-override-display-descriptions` | client · sample. Other selection shapes repeat the same no-override duty.<br>Observes an ordinary fixture selection through a loopback code flow. Other supported selection shapes and binding-specific display surfaces remain unobserved. | [safe-display-text](#safe-display-text) |
 | `5.6-2` | 875 | MUST | declaration-static | Source: `declared-consent-time-format` | Pending evidence procedure: consent-time-declaration. | [consent-time-declaration](#consent-time-declaration) |
-| `5.6-4` | 877 | MUST | review-only | Signed statement slot (not a pass): `5.6-4`<br>Source: `period-content-disclosure-flag` | The published flag alone does not establish what the records can contain. Review the source's period semantics and representative full records. | [period-record-content](#period-record-content) |
+| `5.6-4` | 877 | MUST | adapter-observed | Source: `period-content-disclosure-flag` | source-declaration · sample. Compares observed outside-time constituents of a matched synthetic period record with the published declaration.<br>The flag alone cannot establish content. A deciding sample needs a completed owner record response, independent producer dates for the same record and matching declaration revision. Other streams and period semantics remain unobserved. | [period-record-content](#period-record-content) |
 | `5.6-9` | 882 | MUST | adapter-observed | `AS-7/owner-review-shows-declared-budget-date-meaning` | authorization-server · sample. Localized wording and its comprehensibility are other instances of the same date-meaning disclosure.<br>Checks the declared owner-entered date meaning and a controlled source-date fallback when the date has no declared meaning. Equivalent localized wording and its comprehensibility need human review. | [owner-date-meaning](#owner-date-meaning) |
 | `5.6-13` | 885 | SHOULD | declaration-static | — | — | — |
 | `5.8-1` | 916 | MAY | declaration-static | — | — | — |
@@ -2105,7 +2105,7 @@ reports.
 | `6.L1034-1` | 1034 | SHOULD | review-only | — | Capture the generated monogram alongside the resolved display name. | — |
 | `6.L1090-1` | 1090 | SHOULD | review-only | — | Compare the requested purpose URI with the declared use and linked agreement identifiers. | — |
 | `6.L1090-2` | 1090 | SHOULD | review-only | — | Compare the requested URI with each adequate Appendix A purpose. | — |
-| `6.L1091-1` | 1091 | SHOULD | review-only | — | Capture the selection request and check its purpose description. | — |
+| `6.L1091-1` | 1091 | SHOULD | client-capture | — | Checks a nonblank description in captured Appendix A selection requests. Understood meaning, other clients and uncaptured requests are not decided. | — |
 | `7.L1483-1` | 1483 | SHOULD | review-only | — | Record issuance time, expiration and the deployment policy for the first token. | — |
 | `7.L1608-1` | 1608 | SHOULD | review-only | — | Advance the test clock through repeated failures. Record intervals, jitter policy and cap. | — |
 | `7.L1648-1` | 1648 | SHOULD | review-only | — | Match receipt and completed deletion timestamps to reports at the lifecycle endpoint. | — |

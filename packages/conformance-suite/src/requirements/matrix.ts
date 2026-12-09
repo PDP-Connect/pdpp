@@ -2113,11 +2113,18 @@ const SECTION_5: readonly ClauseEntry[] = [
     text: "A stream whose records can do this MUST declare `consent_time_content_may_exceed: true`.",
     specAnchor: "#consent-time-field",
     applicability: "a source's period or summary records can include data outside their own consent-time value",
-    observable: "review-only",
+    observable: "adapter-observed",
     caseIds: [],
-    statementSlotIds: ["5.6-4"],
+    externalCheckIds: ["period-content-disclosure-flag"],
+    partial: {
+      "source-declaration": {
+        scope: "sample",
+        reason:
+          "Compares observed outside-time constituents of a matched synthetic period record with the published declaration.",
+      },
+    },
     gapNote:
-      "The published flag alone does not establish what the records can contain. Review the source's period semantics and representative full records.",
+      "The flag alone cannot establish content. A deciding sample needs a completed owner record response, independent producer dates for the same record and matching declaration revision. Other streams and period semantics remain unobserved.",
   },
   {
     clauseId: "5.6-5",
@@ -13829,9 +13836,10 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
     text: "Clients SHOULD provide this field for Appendix A codes, and MUST provide a non-empty description that the owner can understand for any other code.",
     specAnchor: "#request-level-parameters",
     applicability: "client supplies an Appendix A code",
-    observable: "review-only",
+    observable: "client-capture",
     caseIds: [],
-    gapNote: "Capture the selection request and check its purpose description.",
+    gapNote:
+      "Checks a nonblank description in captured Appendix A selection requests. Understood meaning, other clients and uncaptured requests are not decided.",
   },
   {
     clauseId: "7.L1483-1",
