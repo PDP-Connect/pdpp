@@ -368,81 +368,32 @@ async function withIssuer(
   }
 }
 
-const CASE_IDS_WITH_ONE_CONDITION = [
+// Advertising no processing permission does not negate these cases' Core conditions: a product may issue processing
+// grants it never advertised (Core 1164, 1650), and a request or continuation duty (Core 1154, 1650) still binds.
+// No case is not applicable from the issuer's metadata alone.
+const CASES_THAT_STAY_NOT_RUN = [
   "AS-36/training-grant-input-scope",
   "AS-43/processing-owner-stop-time",
+  "CL-18/processing-request",
+  "CL-26/processing-continuation-after-effective-erasure",
   "RS-29/processing-credential-read",
 ];
-// These cite records whose Core conditions differ, so one condition cannot hold for each of them.
-const CASE_IDS_WITH_MIXED_CONDITIONS = ["AS-36/training-consent-expiry", "AS-37/processing-issuance"];
 
-async function outcomes(authorizationServerUrl: string | undefined, caseIds: readonly string[]) {
-  const adapter = {
-    lifecycleDeployment: createLifecycleDeployment(),
-    ...(authorizationServerUrl === undefined ? {} : { authorizationServerUrl }),
-  } as unknown as TargetAdapter;
-  const results: Record<string, string> = {};
-  for (const id of caseIds) {
-    const found = PROCESSING_PROFILE_CASES.find(({ caseId }) => caseId === id);
-    assert.ok(found, id);
-    results[id] = legacyOutcomeName((await runCase(found, makeContext(adapter, []))).outcome);
-  }
-  return results;
-}
-
-test("an empty or absent advertisement observed from the configured issuer is not applicable where one Core condition covers the case", async () => {
+test("a configured issuer that advertises no processing permission never makes these cases not applicable", async () => {
   for (const body of [{ pdpp_processing_permissions_supported: [] }, {}]) {
     await withIssuer(
       (issuer) => ({ body: { issuer, ...body } }),
       async (issuer) => {
-        for (const [id, outcome] of Object.entries(await outcomes(issuer, CASE_IDS_WITH_ONE_CONDITION))) {
-          assert.equal(outcome, "not-applicable", id);
-        }
-        for (const [id, outcome] of Object.entries(await outcomes(issuer, CASE_IDS_WITH_MIXED_CONDITIONS))) {
-          assert.equal(outcome, "not-verified", id);
+        const adapter = {
+          lifecycleDeployment: createLifecycleDeployment(),
+          authorizationServerUrl: issuer,
+        } as unknown as TargetAdapter;
+        for (const id of CASES_THAT_STAY_NOT_RUN) {
+          const found = PROCESSING_PROFILE_CASES.find(({ caseId }) => caseId === id);
+          assert.ok(found, id);
+          assert.equal(legacyOutcomeName((await runCase(found, makeContext(adapter, []))).outcome), "not-verified", id);
         }
       }
     );
   }
-});
-
-test("a nonempty advertisement leaves the case to run its own checks", async () => {
-  await withIssuer(
-    (issuer) => ({ body: { issuer, pdpp_processing_permissions_supported: ["https://example.test/permission"] } }),
-    async (issuer) => {
-      for (const [id, outcome] of Object.entries(await outcomes(issuer, CASE_IDS_WITH_ONE_CONDITION))) {
-        assert.equal(outcome, "not-verified", id);
-      }
-    }
-  );
-});
-
-test("no configured issuer, an unreachable document or a mismatching issuer is never not applicable", async () => {
-  await withIssuer(
-    (issuer) => ({ body: { issuer, pdpp_processing_permissions_supported: [] } }),
-    async (issuer) => {
-      for (const configured of [undefined, `${issuer}/`, `${issuer}/tenant`, ` ${issuer}`]) {
-        for (const [id, outcome] of Object.entries(await outcomes(configured, CASE_IDS_WITH_ONE_CONDITION))) {
-          assert.equal(outcome, "not-verified", `${id} with ${configured}`);
-        }
-      }
-    }
-  );
-  // The document names a different issuer than the one the target configured.
-  await withIssuer(
-    () => ({ body: { issuer: "https://other.example", pdpp_processing_permissions_supported: [] } }),
-    async (issuer) => {
-      for (const [id, outcome] of Object.entries(await outcomes(issuer, CASE_IDS_WITH_ONE_CONDITION))) {
-        assert.equal(outcome, "not-verified", id);
-      }
-    }
-  );
-  await withIssuer(
-    () => ({ status: 503, body: {} }),
-    async (issuer) => {
-      for (const [id, outcome] of Object.entries(await outcomes(issuer, CASE_IDS_WITH_ONE_CONDITION))) {
-        assert.equal(outcome, "not-verified", id);
-      }
-    }
-  );
 });
