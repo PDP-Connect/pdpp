@@ -9,6 +9,7 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { reason } from "../report/verdict.ts";
 import { capabilityAbsent, entry, lifecycleCase, lifecycleControlGap, object, recorded } from "./lifecycle-case.ts";
+import { codedFailClosed, reestablishRestoredHistory } from "./lifecycle-reestablish.ts";
 
 async function revokeForRestore(fixture: LifecycleFixture, grant: LifecycleGrantFixture): Promise<boolean> {
   return (await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged;
@@ -135,24 +136,55 @@ const restoredRefresh = lifecycleCase(
       return notRun(reason.fixture("acknowledged-revocation", "The revocation was not acknowledged."));
     }
     await fixture.restoreMain(snapshot);
-    const after = await fixture.exchangeRefresh(rotated.refreshToken);
-    const { value: introspected, exchanges: introspectionExchange } = await recorded(fixture, async () =>
-      fixture.introspect?.(rotated.accessToken ?? "")
-    );
-    const introspection = object(introspected);
-    if (
-      after.accessToken !== undefined ||
-      after.refreshToken !== undefined ||
-      tokenDecision(after.status, after.tokenResponseBody) === "issued" ||
-      introspection.active === true
-    ) {
-      return fail("A restored family returned credentials or active introspection for the revoked grant.");
+    const exchangeRefresh = fixture.exchangeRefresh.bind(fixture);
+    const introspect = fixture.introspect.bind(fixture);
+    const rotatedAccess = rotated.accessToken;
+    const rotatedRefresh = rotated.refreshToken;
+    const observeRestored = async () => {
+      const after = await exchangeRefresh(rotatedRefresh);
+      const { value: introspected, exchanges: introspectionExchange } = await recorded(fixture, async () =>
+        introspect(rotatedAccess)
+      );
+      const introspection = object(introspected);
+      const revived =
+        after.accessToken !== undefined ||
+        after.refreshToken !== undefined ||
+        tokenDecision(after.status, after.tokenResponseBody) === "issued" ||
+        introspection.active === true;
+      const evidence = [...capturedExchanges({ ...after, body: after.tokenResponseBody }), ...introspectionExchange];
+      return { after, evidence, introspection, revived };
+    };
+    const revivedText = "A restored family returned credentials or active introspection for the revoked grant.";
+    const before = await observeRestored();
+    if (before.revived) {
+      return fail(revivedText);
     }
     // A refusal is a decoded token error; an inactive result or the explicit unavailable answer is the introspection decision.
-    const decided = introspection.active === false || introspection.error === "temporarily_unavailable";
-    return tokenDecision(after.status, after.tokenResponseBody) === "refused" && decided
-      ? pass([...capturedExchanges({ ...after, body: after.tokenResponseBody }), ...introspectionExchange])
-      : inconclusive("The refresh refusal or the introspection result was not a decoded decision.");
+    const decided = before.introspection.active === false || before.introspection.error === "temporarily_unavailable";
+    if (tokenDecision(before.after.status, before.after.tokenResponseBody) === "refused" && decided) {
+      return pass(before.evidence);
+    }
+    const undecidedText = "The refresh refusal or the introspection result was not a decoded decision.";
+    if (!codedFailClosed(before.after.status, before.after.tokenResponseBody)) {
+      return inconclusive(undecidedText, before.evidence);
+    }
+    // A coded 503 before the owner re-establishes the history is kept as evidence and decides nothing. The decision is
+    // the product's answers once the owner's declared recovery has made the history current again.
+    const stopped = await reestablishRestoredHistory(fixture, [initial.grantId], before.evidence);
+    if (stopped) {
+      return stopped;
+    }
+    const restored = await observeRestored();
+    if (restored.revived) {
+      return fail(revivedText);
+    }
+    return tokenDecision(restored.after.status, restored.after.tokenResponseBody) === "refused" &&
+      restored.introspection.active === false
+      ? pass(restored.evidence)
+      : inconclusive(
+          "After the owner re-established the history, the refresh refusal or the introspection result was not a decoded decision.",
+          restored.evidence
+        );
   }
 );
 
@@ -281,8 +313,19 @@ const restoredSingleUse = lifecycleCase(
       );
     }
     await fixture.restoreMain(snapshot);
+    const opened = "The consumed grant or redeemed code opened another read window after restoration.";
     const after = await redeem();
-    return exchangeVerdict(after, "The consumed grant or redeemed code opened another read window after restoration.");
+    const verdict = exchangeVerdict(after, opened);
+    if (verdict.outcome !== "inconclusive" || !codedFailClosed(after.status, after.body)) {
+      return verdict;
+    }
+    // A coded 503 before the owner re-establishes the history is kept as evidence and decides nothing. The code
+    // belongs to a grant the case cannot name, so every grant the restore left active takes the default disposition.
+    const stopped = await reestablishRestoredHistory(fixture, [], capturedExchanges(after));
+    if (stopped) {
+      return stopped;
+    }
+    return exchangeVerdict(await redeem(), opened);
   }
 );
 

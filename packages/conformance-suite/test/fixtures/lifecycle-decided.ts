@@ -8,6 +8,7 @@ import type { ConformanceCase } from "../../src/harness/runner.ts";
 import { makeContext, runCase } from "../../src/harness/runner.ts";
 import type { LifecycleDefect } from "../../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../../src/harness/standins/lifecycle-deployment.ts";
+import type { ReestablishMember } from "../../src/tests/lifecycle-reestablish.ts";
 import { legacyOutcomeName } from "../legacy-outcome-kit.ts";
 
 export interface Reply {
@@ -17,7 +18,7 @@ export interface Reply {
 export type Patch = (
   fixture: LifecycleFixture,
   afterRestore: () => boolean
-) => Partial<LifecycleFixture> | Promise<Partial<LifecycleFixture>>;
+) => (Partial<LifecycleFixture> & ReestablishMember) | Promise<Partial<LifecycleFixture> & ReestablishMember>;
 
 export function targetWith(patch: Patch, defect?: LifecycleDefect): TargetAdapter {
   const deployment = createLifecycleDeployment(defect);
