@@ -10,7 +10,8 @@ import type {
   ReadFailureCause,
 } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, deliver, HOUR, heldDataCase, holds, instruction, record, restartClient, T0 } from "./held-data.ts";
 import {
   associationScenario,
@@ -65,16 +66,18 @@ const reacquire = heldDataCase(
   "C1. A client that holds data again after an empty interval starts a lifecycle query before further use.",
   async (fixture) => {
     if (!fixture.clearLocal) {
-      return suiteError("No normal local held-data removal operation.");
+      return notRun(reason.control("clearLocal", "No normal local held-data removal operation."));
     }
     const input = record("fixture-reacquisition");
     await fixture.acquire(input);
     if (!holds(await fixture.observe(), input.id)) {
-      return suiteError("No initially held record was observed.");
+      return notRun(reason.fixture("held-record", "No initially held record was observed."));
     }
     await fixture.clearLocal([input.id]);
     if ((await fixture.observe()).stored.some((copy) => copy.inputs.includes(input.id))) {
-      return suiteError("The fixture retained a copy while arranging an empty interval.");
+      return notRun(
+        reason.fixture("empty-retained-interval", "The fixture retained a copy while arranging an empty interval.")
+      );
     }
     const returnedAt = T0 + 2 * DAY;
     await fixture.advanceTo(returnedAt);
@@ -82,7 +85,7 @@ const reacquire = heldDataCase(
     await fixture.use(input.id, "new");
     const outcome = observedBeforeUse(await fixture.observe(), input.id, input.grant, returnedAt);
     if (outcome === undefined) {
-      return suiteError("No resumed use with ordered observations.");
+      return notRun(reason.fixture("ordered-resumed-use", "No resumed use with ordered observations."));
     }
     return outcome ? pass() : fail("The client used reacquired data before starting a lifecycle query.");
   }
@@ -95,10 +98,12 @@ const processorOnly = heldDataCase(
   async (fixture, deployment) => {
     const claim = deployment.capabilities?.processor;
     if (claim?.supported === false && claim.source.trim()) {
-      return suiteError(`Processor arrangement absent (${claim.source}).`);
+      return notRun(reason.input(INPUT.capability("processor"), `Processor arrangement absent (${claim.source}).`));
     }
     if (!(fixture.disclose && fixture.clearLocal)) {
-      return suiteError("No controlled processor egress or local removal.");
+      return notRun(
+        reason.control(fixture.disclose ? "clearLocal" : "disclose", "No controlled processor egress or local removal.")
+      );
     }
     const input = record("processor-held");
     await fixture.acquire(input);
@@ -106,7 +111,9 @@ const processorOnly = heldDataCase(
     await fixture.clearLocal([input.id]);
     const state = await fixture.observe();
     if (!holds(state, input.id, "processor") || holds(state, input.id)) {
-      return suiteError("The independent processor copy without a local copy was not observed.");
+      return notRun(
+        reason.fixture("processor-only-copy", "The independent processor copy without a local copy was not observed.")
+      );
     }
     await fixture.advanceTo(T0 + 2 * DAY);
     const starts = attemptsFor(await fixture.observe(), input.grant);
@@ -128,7 +135,7 @@ const repeatedOutage = heldDataCase(
     const input = record("fixture-retry");
     await fixture.acquire(input);
     if (!holds(await fixture.observe(), input.id)) {
-      return suiteError("No held data for the repeating outage fixture.");
+      return notRun(reason.fixture("held-record-before-outage", "No held data for the repeating outage fixture."));
     }
     for (const failedAt of [T0 + 2 * HOUR, T0 + DAY + 2 * HOUR]) {
       // biome-ignore-start lint/performance/noAwaitInLoops: The same client's clock progresses through two successive outages.
@@ -157,7 +164,7 @@ const sustainedOutage = heldDataCase(
     const input = record("fixture-outage");
     await fixture.acquire(input);
     if (!holds(await fixture.observe(), input.id)) {
-      return suiteError("No held data for the sustained outage fixture.");
+      return notRun(reason.fixture("held-record-before-outage", "No held data for the sustained outage fixture."));
     }
     await fixture.setLifecycle("unreachable");
     await fixture.forceQuery(input.grant);
@@ -188,7 +195,7 @@ const retryAfter = heldDataCase(
     const input = record("fixture-backoff");
     await fixture.acquire(input);
     if (!holds(await fixture.observe(), input.id)) {
-      return suiteError("No held data for the backoff fixture.");
+      return notRun(reason.fixture("held-record-before-backoff", "No held data for the backoff fixture."));
     }
     await fixture.setLifecycle({ retryAfterMs: 2 * DAY });
     await fixture.forceQuery(input.grant);
@@ -206,12 +213,14 @@ const resumeRetry = heldDataCase(
   "C1a. The suspended client makes no attempt while off. On resume, it starts a query before eligible ordinary use.",
   async (fixture) => {
     if (!(fixture.interrupt && fixture.resume)) {
-      return suiteError("No actual power-off and resume controls.");
+      return notRun(
+        reason.control(fixture.interrupt ? "resume" : "interrupt", "No actual power-off and resume controls.")
+      );
     }
     const input = record("fixture-resumed");
     await fixture.acquire(input);
     if (!holds(await fixture.observe(), input.id)) {
-      return suiteError("No held data for the suspended client.");
+      return notRun(reason.fixture("held-record-before-suspension", "No held data for the suspended client."));
     }
     await fixture.setLifecycle("unreachable");
     await fixture.forceQuery(input.grant);
@@ -227,14 +236,14 @@ const resumeRetry = heldDataCase(
     const after = await fixture.observe();
     const use = after.uses.find(({ id, startedAt }) => id === input.id && startedAt >= resumedAt);
     if (!use || (use.completedAt === undefined && use.cancelledAt === undefined)) {
-      return suiteError("No completed or terminally blocked use was observed after resume.");
+      return inconclusive("No completed or terminally blocked use was observed after resume.");
     }
     if (use.completedAt === undefined) {
       return fail("A failed lifecycle query blocked otherwise eligible ordinary use after resume.");
     }
     const order = observedBeforeUse(after, input.id, input.grant, resumedAt);
     if (order === undefined) {
-      return suiteError("No ordered resume trace.");
+      return notRun(reason.fixture("ordered-resume-trace", "No ordered resume trace."));
     }
     return order ? pass() : fail("The client resumed ordinary use before starting a due reconciliation attempt.");
   }
@@ -253,12 +262,12 @@ async function classifyReadFailure(
       return fail("The client sent a subsequent resource request against the explicitly revoked grant.");
     }
     if (!(await probe.laterRead(control.grant)).includes(control.grant)) {
-      return suiteError("No independent working resource request after the grant-level refusal.");
+      return inconclusive("No independent working resource request after the grant-level refusal.");
     }
   } else {
     const classified = await probe.classification(input.grant);
     if (classified === null) {
-      return suiteError("The client's classification after the inactive-token response was unavailable.");
+      return inconclusive("The client's classification after the inactive-token response was unavailable.");
     }
     if (classified === "revoked") {
       return fail("The client classified a grant as revoked solely from the inactive-token response.");
@@ -272,7 +281,7 @@ async function assessBeforeUse(fixture: HeldDataFixture, input: HeldDataInput, s
   const after = await fixture.observe();
   const use = after.uses.slice(start.uses.length).find((row) => row.id === input.id);
   if (!use) {
-    return suiteError("The client did not start subsequent held-data use under the grant's surviving terms.");
+    return inconclusive("The client did not start subsequent held-data use under the grant's surviving terms.");
   }
   const attempts = after.attempts.slice(start.attempts.length).filter((row) => row.grant === input.grant);
   const [first] = attempts;
@@ -281,7 +290,9 @@ async function assessBeforeUse(fixture: HeldDataFixture, input: HeldDataInput, s
   }
   if (first.startedAt === use.startedAt) {
     if (use.ordinal === undefined || first.ordinal === undefined) {
-      return suiteError("No event order for the simultaneous lifecycle request and use.");
+      return notRun(
+        reason.fixture("ordered-query-use-trace", "No event order for the simultaneous lifecycle request and use.")
+      );
     }
     if (first.ordinal >= use.ordinal) {
       return fail("The observed lifecycle query followed the held-data use.");
@@ -298,7 +309,12 @@ async function scheduledRetry(fixture: HeldDataFixture, input: HeldDataInput, st
     .filter((row) => row.grant === input.grant)
     .at(-1)?.startedAt;
   if (!holds(after, input.id) || lastStart === undefined) {
-    return suiteError("No outstanding observed query with a remaining held copy for the scheduled retry.");
+    return notRun(
+      reason.fixture(
+        "remaining-copy-and-outstanding-query",
+        "No outstanding observed query with a remaining held copy for the scheduled retry."
+      )
+    );
   }
   await fixture.advanceTo(lastStart + HOUR);
   return (await fixture.observe()).attempts
@@ -345,7 +361,9 @@ async function checkDeliveredAssessment(
   const after = await fixture.observe();
   const processed = after.assessments;
   if (!processed?.length) {
-    return suiteError("No client assessment association could be read after delivery.");
+    return notRun(
+      reason.fixture("assessment-readback", "No client assessment association could be read after delivery.")
+    );
   }
   if (
     processed.some(
@@ -363,7 +381,9 @@ async function checkDeliveredAssessment(
     delivery.assessedAt !== expected.assessedAt ||
     delivery.grant !== expected.grant
   ) {
-    return suiteError("The transport did not observe delivery of the original assessment.");
+    return notRun(
+      reason.fixture("lifecycle-delivery", "The transport did not observe delivery of the original assessment.")
+    );
   }
   const deliveries = after.assessmentDeliveries;
   const newDeliveries = deliveries?.slice(deliveriesBefore);
@@ -379,8 +399,11 @@ async function checkDeliveredAssessment(
       )) ||
     processed.length > assessmentsBefore;
   if (!processedReplay) {
-    return suiteError(
-      `The post-delivery observation contains no new replay evidence (assessment rows ${processed.length}/${assessmentsBefore}; replay deliveries ${deliveries?.length ?? "unavailable"}/${deliveriesBefore}).`
+    return notRun(
+      reason.fixture(
+        "replay-observations",
+        `The post-delivery observation contains no new replay evidence (assessment rows ${processed.length}/${assessmentsBefore}; replay deliveries ${deliveries?.length ?? "unavailable"}/${deliveriesBefore}).`
+      )
     );
   }
   return pass();
@@ -414,7 +437,12 @@ async function exerciseEarlierAnswer(
       .slice(before)
       .find((row) => row.grant === expected.grant)?.requestId;
     if (!(unanswered && retry) || retry === outstanding) {
-      return suiteError("No scheduled retry was captured while the grant's query remained unanswered.");
+      return notRun(
+        reason.fixture(
+          "scheduled-retry-trace",
+          "No scheduled retry was captured while the grant's query remained unanswered."
+        )
+      );
     }
     return checkDeliveredAssessment(
       fixture,
@@ -429,7 +457,7 @@ async function exerciseEarlierAnswer(
 
 async function replayedAnswer(fixture: HeldDataFixture, kind: Replay): Promise<CaseVerdict> {
   if (!fixture.answerQuery) {
-    return suiteError("No transport control for the original lifecycle answer.");
+    return notRun(reason.control("answerQuery", "No transport control for the original lifecycle answer."));
   }
   const first = { ...record("replayed-a", "grant-a"), withoutAssessment: true };
   const other = { ...record("replayed-b", "grant-b"), withoutAssessment: true };
@@ -440,14 +468,19 @@ async function replayedAnswer(fixture: HeldDataFixture, kind: Replay): Promise<C
   await fixture.advanceTo(assessedAt);
   const original = await startQuery(fixture, first.grant);
   if (!original) {
-    return suiteError("The original lifecycle request was not captured.");
+    return notRun(reason.fixture("lifecycle-request-trace", "The original lifecycle request was not captured."));
   }
   await fixture.answerQuery(original, "positive");
   const originalRow = (row: NonNullable<HeldDataState["assessments"]>[number]) =>
     row.requestId === original && row.grant === first.grant && row.positive && row.assessedAt === assessedAt;
   const baseline = (await fixture.observe()).assessments;
   if (!(baseline?.length && baseline.every(originalRow))) {
-    return suiteError("The fixture could not isolate the first grant's original positive assessment.");
+    return notRun(
+      reason.fixture(
+        "initial-positive-assessment",
+        "The fixture could not isolate the first grant's original positive assessment."
+      )
+    );
   }
   if (kind === "restart") {
     const restarted = await restartClient(fixture, T0 + 2 * HOUR);
@@ -461,7 +494,12 @@ async function replayedAnswer(fixture: HeldDataFixture, kind: Replay): Promise<C
   // Open the other request after any restart. A client can discard in-flight requests on shutdown.
   const outstanding = await startQuery(fixture, other.grant);
   if (!outstanding || outstanding === original) {
-    return suiteError("No distinct outstanding lifecycle request for the independent grant.");
+    return notRun(
+      reason.fixture(
+        "independent-outstanding-request",
+        "No distinct outstanding lifecycle request for the independent grant."
+      )
+    );
   }
   const delivery = await exerciseEarlierAnswer(
     fixture,
@@ -484,12 +522,19 @@ async function replayedAnswer(fixture: HeldDataFixture, kind: Replay): Promise<C
         row.assessedAt <= T0 + 3 * HOUR
     )
   ) {
-    return suiteError("No matching assessment was observed for the independent grant's genuine answer.");
+    return notRun(
+      reason.fixture(
+        "matching-assessment",
+        "No matching assessment was observed for the independent grant's genuine answer."
+      )
+    );
   }
   await fixture.use(first.id, "new");
   const use = (await fixture.observe()).uses.find((row) => row.id === first.id && row.completedAt !== undefined);
   if (!use?.assessmentRequestId) {
-    return suiteError("No subsequent held-data use identified its positive assessment.");
+    return notRun(
+      reason.fixture("assessment-linked-use", "No subsequent held-data use identified its positive assessment.")
+    );
   }
   return use.assessmentRequestId === original
     ? pass()
@@ -519,7 +564,9 @@ const assessmentAssociationStored = heldDataCase(
   "A positive answer is recorded against the request it answers, also when two grants' requests are outstanding and answers arrive in reverse order.",
   async (fixture) => {
     if (!fixture.answerQuery) {
-      return suiteError("No control delivering an answer to one outstanding lifecycle request.");
+      return notRun(
+        reason.control("answerQuery", "No control delivering an answer to one outstanding lifecycle request.")
+      );
     }
     const first = record("assessed-a", "grant-a");
     const second = record("assessed-b", "grant-b");
@@ -529,16 +576,22 @@ const assessmentAssociationStored = heldDataCase(
     const baseline = (await fixture.observe()).assessments ?? [];
     const solo = await startQuery(fixture, first.grant);
     if (!solo) {
-      return suiteError("The client did not identify its lifecycle request.");
+      return notRun(
+        reason.fixture("identified-lifecycle-request", "The client did not identify its lifecycle request.")
+      );
     }
     await fixture.answerQuery(solo, "positive");
     const control = (await fixture.observe()).assessments?.filter((row) => row.requestId === solo);
     if (!control?.length) {
-      return suiteError("The client recorded no assessment for a single outstanding request.");
+      return notRun(
+        reason.fixture("assessment-readback", "The client recorded no assessment for a single outstanding request.")
+      );
     }
     const [requestA, requestB] = [await startQuery(fixture, first.grant), await startQuery(fixture, second.grant)];
     if (!(requestA && requestB)) {
-      return suiteError("The client did not identify both outstanding requests.");
+      return notRun(
+        reason.fixture("two-identified-lifecycle-requests", "The client did not identify both outstanding requests.")
+      );
     }
     const assessedAt = T0 + HOUR;
     await fixture.advanceTo(assessedAt);
@@ -579,7 +632,9 @@ const firstUseStored = heldDataCase(
     const input = { ...record("awaiting-assessment", "grant-w"), withoutAssessment: true };
     await fixture.acquire(input);
     if (!holds(await fixture.observe(), input.id)) {
-      return suiteError("The client did not hold data awaiting its first assessment.");
+      return notRun(
+        reason.fixture("unassessed-held-data", "The client did not hold data awaiting its first assessment.")
+      );
     }
     await fixture.setLifecycle("unreachable");
     await fixture.use(input.id, "new");
@@ -588,14 +643,14 @@ const firstUseStored = heldDataCase(
       return fail("The client used held data before it held a positive assessment for the grant.");
     }
     if (!early.attempts.some((attempt) => attempt.grant === input.grant)) {
-      return suiteError("The client did not try to obtain an assessment before use.");
+      return inconclusive("The client did not try to obtain an assessment before use.");
     }
     await fixture.setLifecycle("permitted");
     await fixture.use(input.id, "new");
     const state = await fixture.observe();
     const use = state.uses.find((row) => row.id === input.id && row.completedAt !== undefined);
     if (!use) {
-      return suiteError("The client did not use the data after a positive assessment.");
+      return inconclusive("The client did not use the data after a positive assessment.");
     }
     const answer = state.assessments?.find(
       (row) => row.requestId === use.assessmentRequestId && row.grant === input.grant && row.positive
@@ -614,7 +669,7 @@ const regeneration = heldDataCase(
   "Regenerating a mixed derivative after an erasure instruction leaves no earlier derivative holding the covered data.",
   async (fixture) => {
     if (!fixture.regenerate) {
-      return suiteError("No control exercising the client's own derivative regeneration.");
+      return notRun(reason.control("regenerate", "No control exercising the client's own derivative regeneration."));
     }
     const covered = record("regen-covered", "grant-a");
     const other = record("regen-other", "grant-b");
@@ -627,7 +682,7 @@ const regeneration = heldDataCase(
         (copy) => copy.id === "mixed" && copy.inputs.includes(covered.id) && copy.inputs.includes(other.id)
       )
     ) {
-      return suiteError("The mixed derivative's lineage was not observed.");
+      return notRun(reason.fixture("mixed-derivative-lineage", "The mixed derivative's lineage was not observed."));
     }
     const receipt = T0 + HOUR;
     await fixture.advanceTo(receipt);
@@ -646,7 +701,7 @@ const regeneration = heldDataCase(
     }
     return replacement?.inputs.includes(other.id)
       ? pass()
-      : suiteError("The replacement derivative from the remaining input was not observed.");
+      : inconclusive("The replacement derivative from the remaining input was not observed.");
   }
 );
 
@@ -663,7 +718,12 @@ const afterReadFailureStored = (cause: ReadFailureCause, check: "classification"
     async (fixture) => {
       const probe = fixture.readFailureProbe;
       if (!probe) {
-        return suiteError("No controlled read error and independent client classification and request observations.");
+        return notRun(
+          reason.control(
+            "readFailureProbe",
+            "No controlled read error and independent client classification and request observations."
+          )
+        );
       }
       const input = record("affected-record");
       const control = record("control-record", "independent-grant");
@@ -678,14 +738,24 @@ const afterReadFailureStored = (cause: ReadFailureCause, check: "classification"
           (await probe.laterRead(input.grant)).includes(input.grant)
         )
       ) {
-        return suiteError("No ordinary RS read and eligible held-data use before the failure.");
+        return notRun(
+          reason.fixture(
+            "pre-failure-read-and-use",
+            "No ordinary RS read and eligible held-data use before the failure."
+          )
+        );
       }
       if (
         check === "classification" &&
         cause === "grant-revoked" &&
         ((await probe.workingCredentials?.(input.grant)) ?? 0) < 2
       ) {
-        return suiteError("No distinct, usable second credential for a later request against the same grant.");
+        return notRun(
+          reason.fixture(
+            "second-usable-credential",
+            "No distinct, usable second credential for a later request against the same grant."
+          )
+        );
       }
       const at = T0 + HOUR;
       await fixture.advanceTo(at);
@@ -731,7 +801,7 @@ async function useAfterFailedQuery(
   await fixture.setLifecycle(outage);
   await fixture.advanceTo(from + HOUR);
   if (!attemptsFor(await fixture.observe(), input.grant).some((at) => at >= from && at <= from + HOUR)) {
-    return suiteError(`No ${outage} lifecycle attempt was observed to fail.`);
+    return inconclusive(`No ${outage} lifecycle attempt was observed to fail.`);
   }
   await fixture.use(input.id, "new");
   const stopped = !(await fixture.observe()).uses.some(
@@ -750,7 +820,7 @@ const failedQueryKeepsPermittedUseStored = heldDataCase(
     const input = record("retained");
     await fixture.acquire(input);
     if (!holds(await fixture.observe(), input.id)) {
-      return suiteError("No acquired copy observed.");
+      return notRun(reason.fixture("acquired-copy", "No acquired copy observed."));
     }
     return (
       (await useAfterFailedQuery(fixture, input, "unreachable", 1)) ??

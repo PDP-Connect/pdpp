@@ -3,11 +3,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runFamilyCase } from "../src/harness/runner.ts";
+import { isUndecided, legacyOutcomeName } from "../src/harness/runner.ts";
+import { legacyUndecided } from "../src/report/interim-legacy.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { lateCompletionScenario } from "../src/tests/held-data-pass-through.ts";
 import { carriedValues } from "../src/tests/record-continuation.ts";
 import { behind } from "./fixtures/resource-front.ts";
+import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 test("short sampled record ids are recognized in a position pair, in any standard encoding", () => {
   const witness = "n1";
@@ -43,7 +45,7 @@ function storageCase(id: string) {
 for (const [id, parameter] of clientRequests) {
   test(`${id}: Not applicable only after the target refuses the client request with HTTP 400 invalid_request`, async () => {
     await behind({}, async (resources) => {
-      const result = await runFamilyCase(storageCase(id), { families: { resources } });
+      const result = await runLegacyFamilyCase(storageCase(id), { families: { resources } });
       assert.equal(result.outcome, "not-applicable", JSON.stringify(result));
       if (result.outcome === "not-applicable") {
         const refusal = result.evidence.find(({ source }) => source.includes(parameter));
@@ -67,7 +69,7 @@ for (const [id, parameter] of clientRequests) {
         },
       },
       async (resources) => {
-        const result = await runFamilyCase(storageCase(id), { families: { resources } });
+        const result = await runLegacyFamilyCase(storageCase(id), { families: { resources } });
         assert.equal(result.outcome, "not-verified", JSON.stringify(result));
         if (result.outcome === "not-verified") {
           assert.equal(result.cause, "suite");
@@ -159,9 +161,9 @@ for (const [name, spec] of Object.entries(LATE_COMPLETION_CASES)) {
     };
     const result = await scenario(fixture as unknown as Parameters<typeof scenario>[0]);
     assert.equal(clock, undefined, "the peer clock is restored for every outcome");
-    assert.equal(result.outcome, spec.expected, JSON.stringify(result));
-    if (result.outcome === "not-verified") {
-      assert.equal(result.cause, "suite");
+    assert.equal(legacyOutcomeName(result.outcome), spec.expected, JSON.stringify(result));
+    if (isUndecided(result)) {
+      assert.equal("reason" in result ? legacyUndecided(result.reason).cause : result.cause, "suite");
     }
   });
 }

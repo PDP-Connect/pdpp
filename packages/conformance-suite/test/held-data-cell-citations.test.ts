@@ -11,12 +11,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HeldDataFault } from "../src/harness/families/held-data.ts";
 import { heldDataDefects } from "../src/harness/families/held-data.ts";
-import { familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { familyPlanItems } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 import { HELD_DATA_UNOBSERVED_CELLS } from "../src/tests/held-data-family-records.ts";
+import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 const OBSERVED: Readonly<Record<string, readonly string[]>> = {
   "CL-22/C4-first-receipt-survives-redelivery": ["C4-1", "C4-2", "CL-22c", "7-erasure-1637"],
@@ -83,7 +84,7 @@ test("each cited cell of a narrowed row has its own defect, and the case fails u
       const standIn = createHeldDataStandIn();
       standIn.fault(cell as HeldDataFault);
       // biome-ignore lint/performance/noAwaitInLoops: each cell's fault needs its own stand-in and peer.
-      const result: Awaited<ReturnType<typeof runFamilyCase>> = await runFamilyCase(testCase, {
+      const result: Awaited<ReturnType<typeof runLegacyFamilyCase>> = await runLegacyFamilyCase(testCase, {
         families: { heldData: standIn },
       });
       if (caseId.startsWith("CL-29/O8-owner-return-")) {
@@ -139,7 +140,7 @@ test("a client with a well-formed envelope and a changed opaque identifier fails
   standIn.fault("5.8-4-cl" as HeldDataFault);
   // The envelope case also cites 5.10-1, so each case states one result per record it cites.
   const results = (
-    await Promise.all(cases.map((testCase) => runFamilyAssertions(testCase, { families: { heldData: standIn } })))
+    await Promise.all(cases.map((testCase) => runLegacyFamilyAssertions(testCase, { families: { heldData: standIn } })))
   ).flat();
   const subject = { id: "Held-data stand-in", version: "0.1", limits: [] };
   const report = buildAssessmentReport({ subject, plan: cases.flatMap(familyPlanItems), results });

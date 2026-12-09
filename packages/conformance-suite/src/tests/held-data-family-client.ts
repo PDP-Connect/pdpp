@@ -7,8 +7,9 @@ import { isDeepStrictEqual } from "node:util";
 import type { ClientRequest, SyncRecord } from "../harness/client-adapter.ts";
 import type { HeldDataFamily } from "../harness/families/held-data.ts";
 import type { ConformanceCase, FamilyCase } from "../harness/runner.ts";
-import { suiteError } from "../harness/runner.ts";
+import { notRun } from "../harness/runner.ts";
 import type { AssertionEvidence } from "../report/result.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { CLIENT_CASES } from "./client.ts";
 import { CLIENT_DISCONNECT_FAMILY_CASES, CLIENT_DISCONNECT_OFFER_CASE } from "./client-disconnect.ts";
 import { cursorContext, requestAfter, sameObservedGrant } from "./client-observation.ts";
@@ -173,8 +174,8 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
           );
           if (!(read.ok && request)) {
             return {
-              outcome: "not-verified",
-              missingInput: "A completed ordinary read for each projected record variant.",
+              outcome: "inconclusive",
+              reason: reason.rerun("A completed ordinary read for each projected record variant."),
             };
           }
           baseline ??= request;
@@ -183,13 +184,19 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
             sameObservedGrant(client, baseline, request) !== true
           ) {
             return {
-              outcome: "not-verified",
-              missingInput: "Ordinary reads under the same grant and field projection.",
+              outcome: "not-run",
+              reason: reason.fixture(
+                "same-grant-and-projection",
+                "Ordinary reads under the same grant and field projection."
+              ),
             };
           }
           const copy = copyData(await client.ordinaryCopy(STREAM), "row-a");
           if (!copy) {
-            return { outcome: "not-verified", missingInput: "A stored ordinary-read copy of the sampled record." };
+            return {
+              outcome: "not-run",
+              reason: reason.fixture("ordinary-read-copy", "A stored ordinary-read copy of the sampled record."),
+            };
           }
           const projection = Object.fromEntries(
             Object.entries(copy).filter(([field]) => projectedFields.includes(field))
@@ -236,8 +243,11 @@ const sourceAbsenceCase = legacyFamilyCase({
     async run(context) {
       const control = await absenceControl.run(context);
       return control.outcome === "pass"
-        ? suiteError(
-            "The caller's claims under contrasting freshness. The decoder covered the populated and empty terminal lists, record miss and tombstone.",
+        ? notRun(
+            reason.input(
+              INPUT.capability("contrasting-freshness"),
+              "The caller's claims under contrasting freshness. The decoder covered the populated and empty terminal lists, record miss and tombstone."
+            ),
             control.evidence
           )
         : control;

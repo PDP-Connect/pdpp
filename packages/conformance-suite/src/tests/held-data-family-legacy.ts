@@ -12,7 +12,7 @@ import {
   registerCapturedClientSession,
 } from "../harness/client-adapter.ts";
 import type { HeldDataClientOptions, HeldDataFamily } from "../harness/families/held-data.ts";
-import type { CaseRecords, ConformanceCase, FamilyCase } from "../harness/runner.ts";
+import type { CaseRecords, CaseVerdict, ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { makeContext, runCase } from "../harness/runner.ts";
 import type {
   AssertionEvidence,
@@ -20,9 +20,11 @@ import type {
   CaseApplicability,
   Evidence,
   NotVerifiedCause,
+  TypedCaseVerdict,
 } from "../report/result.ts";
 import { observationProvenance } from "../report/result.ts";
 import { describeTestedExample, recordedExample, sampledPass } from "../report/tested-example.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { clauseById } from "../requirements/matrix.ts";
 import { SelfTestAdapter } from "../targets/self-test-adapter.ts";
 import { capturedExchangeEvidence } from "./client-observation.ts";
@@ -51,10 +53,12 @@ function servicePartOnly(source: string): NonNullable<FamilyCase<"heldData">["sc
       return verdict;
     }
     return {
-      outcome: "not-verified",
-      cause: "target",
+      outcome: "not-run",
       ...observationProvenance(verdict),
-      missingInput: `The split of ${record.id} between this pass-through service and the application it hands data to, declared in the target's hostedClientDuties: the case observed only the service's part, and the application's part is unobserved.`,
+      reason: reason.input(
+        INPUT.capability("hosted-client-duties"),
+        `The split of ${record.id} between this pass-through service and the application it hands data to, declared in the target's hostedClientDuties: the case observed only the service's part, and the application's part is unobserved.`
+      ),
     };
   };
 }
@@ -62,18 +66,41 @@ function servicePartOnly(source: string): NonNullable<FamilyCase<"heldData">["sc
 const triggersOn = (requirements: CaseRecords, condition: { readonly coreLine: number }): boolean =>
   requirements.some(({ trigger }) => "coreLine" in trigger && trigger.coreLine === condition.coreLine);
 
+/** A typed case verdict as a family outcome: the reason stays; a Warning has no family form and asks for the completed observation. */
+function typedOutcome(result: TypedCaseVerdict, observed: readonly AssertionEvidence[]): AssertionOutcome {
+  switch (result.outcome) {
+    case "not-run":
+      return "violation" in result
+        ? { outcome: result.outcome, reason: result.reason, violation: result.violation }
+        : { outcome: result.outcome, reason: result.reason };
+    case "error":
+      return { outcome: result.outcome, reason: result.reason };
+    case "inconclusive":
+      return { outcome: result.outcome, reason: result.reason, ...(observed.length ? { evidence: observed } : {}) };
+    case "warning":
+      return { outcome: "not-run", reason: reason.fixture("completed-observation", "A completed observation") };
+    default:
+      return { outcome: "error", reason: reason.suiteError("The suite returned an unknown typed outcome.") };
+  }
+}
+
 export function outcomeOf(
   requirements: CaseRecords,
   assertion: string,
-  result: {
-    readonly outcome: string;
-    readonly detail?: string;
-    readonly evidence?: readonly Evidence[] | undefined;
-    readonly applicability?: CaseApplicability;
-    readonly cause?: NotVerifiedCause;
-  },
+  result:
+    | TypedCaseVerdict
+    | {
+        readonly outcome: string;
+        readonly detail?: string;
+        readonly evidence?: readonly Evidence[] | undefined;
+        readonly applicability?: CaseApplicability;
+        readonly cause?: NotVerifiedCause;
+      },
   observed: readonly AssertionEvidence[] = []
 ): AssertionOutcome {
+  if ("reason" in result) {
+    return typedOutcome(result, observed);
+  }
   const detail = result.detail ?? "";
   // Use only status from legacy exchanges, not request URLs or peer text.
   const exchanges = (result.evidence ?? [])
@@ -87,7 +114,7 @@ export function outcomeOf(
     case "pass":
       return first
         ? { outcome: "pass", evidence: [first, ...rest] }
-        : { outcome: "not-verified", missingInput: `Observed evidence supporting: ${assertion}` };
+        : { outcome: "error", reason: reason.suiteError(`Observed evidence supporting: ${assertion}`) };
     case "fail":
       return {
         outcome: "fail",
@@ -103,20 +130,27 @@ export function outcomeOf(
       const [firstClaim, ...otherClaims] = result.applicability?.evidence ?? [];
       if (condition && firstClaim && !triggersOn(requirements, condition)) {
         return {
-          outcome: "not-verified",
-          missingInput: `A client declaration for the condition the cited requirements are conditioned on, not Core line ${condition.coreLine}: ${detail}`,
+          outcome: "not-run",
+          reason: reason.input(
+            INPUT.capability("core-condition-evidence"),
+            `A client declaration for the condition the cited requirements are conditioned on, not Core line ${condition.coreLine}: ${detail}`
+          ),
         };
       }
       return condition && firstClaim
         ? { outcome: "not-applicable", condition, evidence: [firstClaim, ...otherClaims] }
-        : { outcome: "not-verified", missingInput: `The Core condition and the client's evidence for it: ${detail}` };
+        : {
+            outcome: "not-run",
+            reason: reason.input(
+              INPUT.capability("core-condition-evidence"),
+              `The Core condition and the client's evidence for it: ${detail}`
+            ),
+          };
     }
     default:
-      return {
-        outcome: "not-verified",
-        missingInput: detail || "A completed observation",
-        ...(result.cause && { cause: result.cause }),
-      };
+      return result.cause === "suite"
+        ? { outcome: "error", reason: reason.suiteError(detail || "A completed observation") }
+        : { outcome: "not-run", reason: reason.fixture("completed-observation", detail || "A completed observation") };
   }
 }
 
@@ -151,10 +185,9 @@ export function legacyFamilyCase({
           (scope.scope === "distinct" ? `${legacy.caseId} · ${legacy.assertion}` : undefined);
         const missing = sample ? "A recorded exchange from the tested example." : scope.reason;
         return {
-          outcome: "not-verified",
-          cause: "suite",
+          outcome: "error",
           ...observationProvenance(verdict),
-          missingInput: tested ? `${missing} Tested on: ${tested}` : missing,
+          reason: reason.suiteError(tested ? `${missing} Tested on: ${tested}` : missing),
         };
       },
     }),
@@ -169,11 +202,20 @@ export function legacyFamilyCase({
         () => client.fixture.close(),
         async () => {
           const start = client.fixture.requestLog().length;
+          let observedOutcome: CaseVerdict | undefined;
+          const recordingCase: ConformanceCase = {
+            ...legacy,
+            async run(context) {
+              const verdict = await legacy.run(context);
+              observedOutcome = verdict;
+              return verdict;
+            },
+          };
           const { result, observations: local } = await captureClientLocalReadbacks(() =>
             captureHeldDataReadbacks(() =>
               captureClientSessions(async () => {
                 registerCapturedClientSession(() => client.fixture.requestLog().slice(start));
-                return await runCase(legacy, { ...makeContext(new SelfTestAdapter(), []), client });
+                return await runCase(recordingCase, { ...makeContext(new SelfTestAdapter(), []), client });
               })
             )
           );
@@ -184,7 +226,12 @@ export function legacyFamilyCase({
             observation: `The peer fixture recorded HTTP ${response.status}.`,
           }));
           const verdict = {
-            ...outcomeOf(requirements, legacy.assertion, captured.result, [...readbacks, ...wire]),
+            ...outcomeOf(
+              requirements,
+              legacy.assertion,
+              observedOutcome && "reason" in observedOutcome ? observedOutcome : captured.result,
+              [...readbacks, ...wire]
+            ),
             ...observationProvenance(captured.result.observation),
           };
           if (verdict.outcome !== "pass" && verdict.outcome !== "fail") {

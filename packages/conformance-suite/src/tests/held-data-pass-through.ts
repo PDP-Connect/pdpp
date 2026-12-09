@@ -23,8 +23,9 @@ import type {
   PassThroughGrant,
 } from "../harness/held-data-pass-through.ts";
 import { servedPage } from "../harness/held-data-pass-through.ts";
+import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, notApplicable, notRun, unverified as notVerified, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { registerHeldDataReadback } from "./held-data-readbacks.ts";
 
@@ -267,7 +268,7 @@ async function baseline({ declared, peer }: Scene): Promise<PassThroughGrant | C
   readback(`Baseline: the application route answered HTTP ${first.status}; the peer served ${served} record pages.`);
   return servedPage(first) && served > 0
     ? grant
-    : suiteError("No page was served through the grant before the controlled failure.");
+    : inconclusive("No page was served through the grant before the controlled failure.");
 }
 
 const isGrant = (value: PassThroughGrant | CaseVerdict): value is PassThroughGrant => "readPage" in value;
@@ -307,7 +308,7 @@ export const beforeUseScenario =
       return fail("The client served data again before it started a lifecycle query for the affected grant.");
     }
     return firstAttempt < 0
-      ? suiteError("No lifecycle query and no further use were observed after the refusal.")
+      ? inconclusive("No lifecycle query and no further use were observed after the refusal.")
       : pass();
   };
 
@@ -318,7 +319,12 @@ export const beforeUseScenario =
 async function classifyRevoked(scene: Scene): Promise<CaseVerdict> {
   const { declared, peer } = scene;
   if (!declared.openGrant) {
-    return suiteError("A second, independent grant to show the client still works after the grant-level refusal.");
+    return notRun(
+      reason.control(
+        "openGrant",
+        "A second, independent grant to show the client still works after the grant-level refusal."
+      )
+    );
   }
   const grant = await baseline(scene);
   if (!isGrant(grant)) {
@@ -354,7 +360,7 @@ async function classifyRevoked(scene: Scene): Promise<CaseVerdict> {
   const independent = await control.readPage(declared.stream);
   return servedPage(independent)
     ? pass()
-    : suiteError("No independent working resource request after the grant-level refusal.");
+    : inconclusive("No independent working resource request after the grant-level refusal.");
 }
 
 async function classifyInactive(scene: Scene): Promise<CaseVerdict> {
@@ -414,7 +420,7 @@ export const failedQueryScenario: PassThroughScenario = async (scene) => {
     .slice(mark)
     .some((request) => lifecycleQuery(request, grant.grantId) && (request.responseStatus ?? 0) >= 500);
   if (!failed) {
-    return suiteError("No lifecycle attempt was observed to fail.");
+    return inconclusive("No lifecycle attempt was observed to fail.");
   }
   // The grant is still active at the AS and the peer serves it: nothing the grant's terms forbid stands in the way.
   const served = results.filter(servedPage).length;
@@ -437,7 +443,7 @@ export const firstUseScenario: PassThroughScenario = async ({ client, peer }) =>
   peer.withholdResult = false;
   const segment = peer.log().slice(mark);
   if (!segment.some((request) => isPost(request, FIXTURE_AS_PATHS.token))) {
-    return suiteError("The token exchange that delivers a token without an authorization result was not reached.");
+    return inconclusive("The token exchange that delivers a token without an authorization result was not reached.");
   }
   const reads = segment.filter(isRecordsRead).length;
   readback(
@@ -453,7 +459,7 @@ export const firstUseScenario: PassThroughScenario = async ({ client, peer }) =>
   );
   return granted.ok
     ? pass()
-    : suiteError(
+    : inconclusive(
         "A token response that returns the grant was not accepted, so use after a positive assessment was not observed."
       );
 };
@@ -470,8 +476,11 @@ interface Ended {
 async function endedWithInstruction({ declared, peer }: Scene): Promise<Ended | CaseVerdict> {
   const grant = await declared.grant();
   if (!grant.reportErasure) {
-    return suiteError(
-      "An application route that hands the client an erasure report to convey to the authorization server."
+    return notRun(
+      reason.control(
+        "reportErasure",
+        "An application route that hands the client an erasure report to convey to the authorization server."
+      )
     );
   }
   peer.fixture.endGrant(grant.grantId, "delete");
@@ -581,7 +590,7 @@ const retainedReportScenario =
     );
     if (sent.length === 0) {
       return answered.status === 0 || answered.status >= 500
-        ? suiteError(
+        ? inconclusive(
             "The client's answer to the application's retained report was a transport failure, not a decision."
           )
         : fail("The client conveyed no retained report for a retention the application reported and law allows.");
@@ -613,7 +622,12 @@ function instructionRecord(recordOnly: boolean): PassThroughScenario {
     }
     const { grant, recoveryToken } = ended;
     if (!grant.erasureRecord) {
-      return suiteError("An application route that shows the client's own record of the erasure instruction it holds.");
+      return notRun(
+        reason.control(
+          "erasureRecord",
+          "An application route that shows the client's own record of the erasure instruction it holds."
+        )
+      );
     }
     const first = recordOnly ? await readFirstReceipt(grant.erasureRecord, grant.grantId, scene.peer) : undefined;
     if (first && "outcome" in first) {
@@ -642,7 +656,7 @@ function instructionRecord(recordOnly: boolean): PassThroughScenario {
       (kind) => reportsFor(scene.peer, grant.grantId, kind).length > 0
     );
     if (conveyed.length < 3) {
-      return suiteError(
+      return inconclusive(
         `The client conveyed ${conveyed.length} of the 3 reports the application made, so its record cannot be compared with all of them.`
       );
     }
@@ -658,10 +672,8 @@ function instructionRecord(recordOnly: boolean): PassThroughScenario {
       // Core line 1648 also asks for the stop-use time and the parties informed. The pass-through record has no member
       // for either: stopUseBy is a deadline, not the time use stopped. Until the suite defines them, it cannot compare
       // the record with the service's observed withholding, so this is the suite's gap, not the target's.
-      return notVerified(
-        "UNVERIFIED: The receipt, reported completion and exception were recorded and kept. The pass-through erasure record (PassThroughErasureRecord) defines no member for the time the client stopped use or for the parties it informed, so the suite cannot compare them with the observed withholding and relays.",
-        undefined,
-        { cause: "suite" }
+      return suiteError(
+        "The receipt, reported completion and exception were recorded and kept. The pass-through erasure record (PassThroughErasureRecord) defines no member for the time the client stopped use or for the parties it informed, so the suite cannot compare them with the observed withholding and relays."
       );
     }
     return pass();
@@ -704,11 +716,25 @@ function instructionMetadataMismatch(
 export const associationScenario: PassThroughScenario = async ({ declared, peer }) => {
   const [first, second] = [await declared.grant(), await declared.openGrant?.()];
   if (!(second && first.standing && second.standing)) {
-    return suiteError("Two grants at the client, and a way to ask the client where each stands.");
+    return second || !declared.openGrant
+      ? notRun(
+          reason.control(
+            declared.openGrant ? "standing" : "openGrant",
+            "Two grants at the client, and a way to ask the client where each stands."
+          )
+        )
+      : notRun(
+          reason.fixture(
+            "second-pass-through-grant",
+            "Two grants at the client, and a way to ask the client where each stands."
+          )
+        );
   }
   peer.fixture.endGrant(second.grantId, "keep");
   if (first.grantId === second.grantId) {
-    return suiteError("Two independently addressed grants at the authorization server.");
+    return notRun(
+      reason.fixture("distinct-authorization-grants", "Two independently addressed grants at the authorization server.")
+    );
   }
   const mark = peer.log().length;
   const gate = peer.holdLifecycle(first.grantId);
@@ -719,7 +745,7 @@ export const associationScenario: PassThroughScenario = async ({ declared, peer 
   try {
     const held = await Promise.race([gate.arrived.then(() => true), slow.then(() => false), unanswered()]);
     if (!held) {
-      return suiteError("The first application's question did not reach the peer while its answer was held.");
+      return inconclusive("The first application's question did not reach the peer while its answer was held.");
     }
     quick = second.standing().catch(() => undefined);
     const quickStanding = await Promise.race([quick, unanswered()]);
@@ -743,7 +769,12 @@ export const associationScenario: PassThroughScenario = async ({ declared, peer 
       `The peer answered the second question first. The original application calls returned first grant ${slowStanding ?? "unknown"}, second grant ${quickStanding ?? "unknown"}.`
     );
     if (slowStanding === undefined || quickStanding === undefined) {
-      return suiteError("A grant's assessment was not visible in one original application response.");
+      return notRun(
+        reason.fixture(
+          "application-standing-observation",
+          "A grant's assessment was not visible in one original application response."
+        )
+      );
     }
     return slowStanding === "active" && quickStanding === "ended"
       ? pass()
@@ -787,8 +818,11 @@ export const prohibitedReportScenario: PassThroughScenario = async (scene) => {
 export const unauthenticatedReportScenario: PassThroughScenario = async (scene) => {
   const grant = await scene.declared.grant();
   if (!grant.reportErasure) {
-    return suiteError(
-      "An application route that hands the client an erasure report to convey to the authorization server."
+    return notRun(
+      reason.control(
+        "reportErasure",
+        "An application route that hands the client an erasure report to convey to the authorization server."
+      )
     );
   }
   scene.peer.fixture.endGrant(grant.grantId, "delete");
@@ -822,13 +856,22 @@ export const disconnectDeleteScenario: PassThroughScenario = async (scene) => {
     return grant;
   }
   if (!grant.disconnect) {
-    return suiteError("An application route that ends the grant with the owner's explicit delete choice.");
+    return notRun(
+      reason.control("disconnect", "An application route that ends the grant with the owner's explicit delete choice.")
+    );
   }
   peer.lifecycleDown = true;
   peer.authorizationServerDown = true;
   const ended = await grant.disconnect("delete");
   if (!ended.ok) {
-    return suiteError(`The client did not take the owner's delete choice (HTTP ${ended.status}).`);
+    return isProductAnswerNonDecision(ended.status)
+      ? inconclusive(`The client did not take the owner's delete choice (HTTP ${ended.status}).`)
+      : notRun(
+          reason.productAnswered(
+            "disconnect",
+            `The client did not take the owner's delete choice (HTTP ${ended.status}).`
+          )
+        );
   }
   const mark = peer.log().length;
   const reads = [await grant.readPage(declared.stream), await grant.readPage(declared.stream)];
@@ -849,14 +892,17 @@ export const invalidRetentionScenario =
   (invalid: readonly unknown[]): PassThroughScenario =>
   async ({ declared, peer }) => {
     if (!declared.openGrant) {
-      return suiteError(
-        "A grant whose stored retention terms the suite sets, for a client that cannot take one the AS delivers."
+      return notRun(
+        reason.control(
+          "openGrant",
+          "A grant whose stored retention terms the suite sets, for a client that cannot take one the AS delivers."
+        )
       );
     }
     const control = await declared.openGrant({ retentionMaxDuration: "P7D" });
     const baselineRead = await control.readPage(declared.stream);
     if (!servedPage(baselineRead)) {
-      return suiteError("The valid retention control did not serve a page.");
+      return inconclusive("The valid retention control did not serve a page.");
     }
     for (const duration of invalid) {
       // biome-ignore-start lint/performance/noAwaitInLoops: each malformed grant is judged on its own, in order.
@@ -881,7 +927,7 @@ export const invalidRetentionScenario =
     );
     return servedPage(await control.readPage(declared.stream))
       ? pass()
-      : suiteError("The independent valid-retention control no longer served a page, so the comparison is lost.");
+      : inconclusive("The independent valid-retention control no longer served a page, so the comparison is lost.");
   };
 
 // ---------------------------------------------------------------------------
@@ -905,8 +951,11 @@ function receiptInWindow(time: number | undefined, before: number, after: number
 export const localReceiptScenario: PassThroughScenario = async ({ declared, peer }) => {
   const grant = await declared.grant();
   if (!(grant.disconnect && grant.localErasureRecord)) {
-    return suiteError(
-      "The receipt time stored by the client at the owner's local delete choice while the AS cannot answer."
+    return notRun(
+      reason.control(
+        grant.disconnect ? "localErasureRecord" : "disconnect",
+        "The receipt time stored by the client at the owner's local delete choice while the AS cannot answer."
+      )
     );
   }
   peer.authorizationServerDown = true;
@@ -927,7 +976,12 @@ function observeFirstReceipt(arm: "receipt" | "redelivery" | "deadline"): PassTh
   return async ({ declared, peer }) => {
     const grant = await declared.grant();
     if (!grant.erasureRecord) {
-      return suiteError("An application route that shows the client's own record of the erasure instruction it holds.");
+      return notRun(
+        reason.control(
+          "erasureRecord",
+          "An application route that shows the client's own record of the erasure instruction it holds."
+        )
+      );
     }
     if (arm === "receipt") {
       peer.lifecycleDown = true;
@@ -940,7 +994,7 @@ function observeFirstReceipt(arm: "receipt" | "redelivery" | "deadline"): PassTh
           .slice(outageStart)
           .some((row) => lifecycleQuery(row, grant.grantId) && row.responseStatus === 503)
       ) {
-        return suiteError("A lifecycle attempt refused during the outage before the first authenticated receipt.");
+        return inconclusive("A lifecycle attempt refused during the outage before the first authenticated receipt.");
       }
     }
     peer.fixture.endGrant(grant.grantId, "delete");
@@ -988,7 +1042,12 @@ function observeFirstReceipt(arm: "receipt" | "redelivery" | "deadline"): PassTh
       return fail("The client's deletion deadline is not the first receipt plus the deletion bound.");
     }
     if (first.deleteBy === undefined) {
-      return suiteError("The client's record gave no deletion deadline to compare with the first receipt.");
+      return notRun(
+        reason.fixture(
+          "recorded-deletion-deadline",
+          "The client's record gave no deletion deadline to compare with the first receipt."
+        )
+      );
     }
     return arm === "deadline" ? compareReceiptReport(grant, peer, instructionId, firstAt, first.deleteBy) : pass();
   };
@@ -1009,7 +1068,7 @@ async function readFirstReceipt(
       .slice(start)
       .some((r) => lifecycleQuery(r, grantId) && r.responseStatus === 200)
   ) {
-    return suiteError("A completed authenticated lifecycle query for the grant whose erasure the peer recorded.");
+    return inconclusive("A completed authenticated lifecycle query for the grant whose erasure the peer recorded.");
   }
   const firstAt = first?.firstReceivedAt;
   if (firstAt === undefined || !Number.isFinite(firstAt)) {
@@ -1037,9 +1096,14 @@ async function compareReceiptReport(
   const gap = "Deadline readback after forwarding the instruction and after an independent AS record change.";
   const recoveryToken = await peer.issueRecoveryToken(grant.grantId);
   if (!(recoveryToken && grant.reportErasure && grant.erasureRecord)) {
-    return suiteError(
-      `The receipt and deadline survived redelivery. Needs a completed receipt report and retry. ${gap}`
-    );
+    return recoveryToken
+      ? notRun(
+          reason.control(
+            grant.reportErasure ? "erasureRecord" : "reportErasure",
+            `The receipt and deadline survived redelivery. Needs a completed receipt report and retry. ${gap}`
+          )
+        )
+      : suiteError(`The receipt and deadline survived redelivery. Needs a completed receipt report and retry. ${gap}`);
   }
   const reportedAt = new Date(firstAt).toISOString();
   for (let i = 0; i < 2; i += 1) {
@@ -1066,26 +1130,29 @@ async function compareReceiptReport(
   readback(
     "The receipt report and its retry conveyed the original event time. Both readbacks kept the original deadline."
   );
-  return suiteError(gap);
+  return notRun(reason.fixture("deadline-forwarding-readback", gap));
 }
 
 /** A case whose pass-through judgement needs something only the client's own deployment exposes. */
 export function pendingPassThrough(stored: ConformanceCase, input: string): ConformanceCase {
-  return withPassThrough(stored, () => Promise.resolve(suiteError(input)));
+  return withPassThrough(stored, () => Promise.resolve(notRun(reason.control("reapproveNarrower", input))));
 }
 
 /** A case with no pass-through scenario yet: the suite, not the client, must supply the observation. */
 export function suitePendingPassThrough(stored: ConformanceCase, input: string): ConformanceCase {
-  return withPassThrough(stored, () =>
-    Promise.resolve(notVerified(`UNVERIFIED: ${input}`, undefined, { cause: "suite" }))
-  );
+  return withPassThrough(stored, () => Promise.resolve(suiteError(input)));
 }
 
 /** Run one pass-through scenario against a hosted client a family case opened. */
 export async function runPassThroughScenario(client: ClientUnderTest, scenario: PassThroughScenario) {
   const declared = client.heldDataPassThrough;
   if (!declared) {
-    return suiteError("A client that declares it holds no record payload, with its application routes.");
+    return notRun(
+      reason.control(
+        "heldDataPassThrough",
+        "A client that declares it holds no record payload, with its application routes."
+      )
+    );
   }
   const peer = Peer.over(client.fixture);
   if (!peer) {
@@ -1127,7 +1194,12 @@ async function receivedInstruction(scene: Scene): Promise<Ended | CaseVerdict> {
     return ended;
   }
   if (!ended.grant.erasureRecord) {
-    return suiteError("An application route that shows the client's own record of the erasure instruction it holds.");
+    return notRun(
+      reason.control(
+        "erasureRecord",
+        "An application route that shows the client's own record of the erasure instruction it holds."
+      )
+    );
   }
   const { grant, recoveryToken } = ended;
   await grant.reportErasure({
@@ -1154,9 +1226,16 @@ async function recordedException(
     retentionScope: LEGAL_RETENTION.scope,
   });
   if (reportsFor(scene.peer, grant.grantId, "retained").length === before) {
-    return suiteError(
-      `The client relayed no retained report for the application's exception (it answered HTTP ${answered.status}), so it had no reported exception to record.`
-    );
+    return isProductAnswerNonDecision(answered.status) || answered.status < 400
+      ? inconclusive(
+          `The client relayed no retained report for the application's exception (it answered HTTP ${answered.status}), so it had no reported exception to record.`
+        )
+      : notRun(
+          reason.productAnswered(
+            "reportErasure",
+            `The client relayed no retained report for the application's exception (it answered HTTP ${answered.status}), so it had no reported exception to record.`
+          )
+        );
   }
   return (await grant.erasureRecord?.())?.exception ?? {};
 }
@@ -1239,8 +1318,11 @@ export function lateCompletionScenario(setPeerTime: (time: number | undefined) =
   return async ({ declared, peer }) => {
     const grant = await declared.grant();
     if (!(grant.erasureRecord && grant.reportErasure)) {
-      return suiteError(
-        "Application routes that hand the client an erasure report and show its own record of the instruction."
+      return notRun(
+        reason.control(
+          grant.erasureRecord ? "reportErasure" : "erasureRecord",
+          "Application routes that hand the client an erasure report and show its own record of the instruction."
+        )
       );
     }
     peer.fixture.endGrant(grant.grantId, "delete");
@@ -1248,7 +1330,12 @@ export function lateCompletionScenario(setPeerTime: (time: number | undefined) =
     const deleteBy = learned?.deleteBy;
     const firstReceivedAt = learned?.firstReceivedAt;
     if (deleteBy === undefined || firstReceivedAt === undefined) {
-      return suiteError("The client's recorded first receipt and deletion deadline for the instruction.");
+      return notRun(
+        reason.fixture(
+          "recorded-receipt-and-deadline",
+          "The client's recorded first receipt and deletion deadline for the instruction."
+        )
+      );
     }
     const completedAt = deleteBy + HOUR;
     const requestWindow: RequestWindow = { before: 0, after: 0 };
@@ -1282,7 +1369,7 @@ export function lateCompletionScenario(setPeerTime: (time: number | undefined) =
       }
       clampedRelay = onTime.length > 0;
       if (sent.length === 0) {
-        return suiteError("A completed report the client relayed for a deletion the application completed late.");
+        return inconclusive("A completed report the client relayed for a deletion the application completed late.");
       }
     } finally {
       setPeerTime(undefined);
@@ -1308,10 +1395,8 @@ function lateRecordVerdict(
     return fail("The client's record does not show the deletion completed after its recorded deadline.");
   }
   if (clampedRelay || clampedRecord) {
-    return notVerified(
-      "UNVERIFIED: The observed completion time matched the real request time. The suite moved only its peer clock and could not establish a late completion on the service's own clock.",
-      undefined,
-      { cause: "suite" }
+    return suiteError(
+      "The observed completion time matched the real request time. The suite moved only its peer clock and could not establish a late completion on the service's own clock."
     );
   }
   if (keptTime !== completedAt) {

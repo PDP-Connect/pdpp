@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import type { HeldDataFault } from "../src/harness/families/held-data.ts";
 import { HELD_DATA_FAULTS, HELD_DATA_STAND_IN_LIMIT, heldDataDefects } from "../src/harness/families/held-data.ts";
-import { familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { familyPlanItems } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
@@ -14,6 +14,7 @@ import { requirementRecord } from "../src/requirements/records/index.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 import { HELD_DATA_UNOBSERVED_ITEMS } from "../src/tests/held-data-family-records.ts";
 import { HELD_DATA_ALTERNATIVES } from "./fixtures/held-data-deployment-proofs.ts";
+import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 const SPEC = new URL("../spec/spec-core.md", import.meta.url);
 const subject = { id: "Held-data stand-in", version: "0.1", limits: [HELD_DATA_STAND_IN_LIMIT] };
@@ -38,7 +39,7 @@ const cites = (testCase: (typeof HELD_DATA_FAMILY_CASES)[number], id: string) =>
 async function run(testCase: (typeof HELD_DATA_FAMILY_CASES)[number], fault?: HeldDataFault) {
   const standIn = createHeldDataStandIn();
   standIn.fault(fault);
-  return await runFamilyCase(testCase, { families: { heldData: standIn } });
+  return await runLegacyFamilyCase(testCase, { families: { heldData: standIn } });
 }
 
 test("every held-data case cites inventory records and passes the record oracle", async () => {
@@ -67,7 +68,9 @@ test("every case has a fault and a seeded defect, and every fault has a case", (
 test("every case with a fault passes clean within its stated coverage", async () => {
   const results = (
     await Promise.all(
-      calibrated.map((testCase) => runFamilyAssertions(testCase, { families: { heldData: createHeldDataStandIn() } }))
+      calibrated.map((testCase) =>
+        runLegacyFamilyAssertions(testCase, { families: { heldData: createHeldDataStandIn() } })
+      )
     )
   ).flat();
   for (const result of results) {
@@ -131,7 +134,7 @@ for (const [caseId, defect] of [
   test(`${caseId} fails under ${defect}`, async () => {
     const testCase = HELD_DATA_FAMILY_CASES.find((candidate) => candidate.caseId === caseId);
     assert.ok(testCase, caseId);
-    const result = await runFamilyCase(testCase, { families: { heldData: createHeldDataStandIn([defect]) } });
+    const result = await runLegacyFamilyCase(testCase, { families: { heldData: createHeldDataStandIn([defect]) } });
     assert.equal(result.outcome, "fail", JSON.stringify(result));
   });
 }
@@ -139,7 +142,7 @@ for (const [caseId, defect] of [
 test("an omitted family adapter yields a named unverified assertion", async () => {
   const [testCase] = HELD_DATA_FAMILY_CASES;
   assert.ok(testCase);
-  assert.deepEqual(await runFamilyCase(testCase, {}), {
+  assert.deepEqual(await runLegacyFamilyCase(testCase, {}), {
     caseId: testCase.caseId,
     outcome: "not-verified",
     missingInput: "Family adapter: heldData",
@@ -152,7 +155,7 @@ for (const [suffix, alternative] of HELD_DATA_ALTERNATIVES) {
     assert.ok(testCase, suffix);
     const standIn = createHeldDataStandIn();
     const family = { ...standIn, openClient: (options = {}) => standIn.openClient({ ...options, alternative }) };
-    const result = await runFamilyCase(testCase, { families: { heldData: family } });
+    const result = await runLegacyFamilyCase(testCase, { families: { heldData: family } });
     assert.equal(result.outcome, "pass", JSON.stringify(result));
   });
 }
@@ -168,7 +171,7 @@ for (const requirementId of ["CL-8a", "CL-8b"] as const) {
     assert.ok(own.length);
     const family = declaring({ declaresProvenancePolicy: false });
     const results = (
-      await Promise.all(own.map((testCase) => runFamilyAssertions(testCase, { families: { heldData: family } })))
+      await Promise.all(own.map((testCase) => runLegacyFamilyAssertions(testCase, { families: { heldData: family } })))
     ).flat();
     assert.ok(results.length);
     for (const result of results) {
@@ -193,7 +196,7 @@ for (const [requirementId, options] of [
     assert.ok(own.length);
     const family = declaring(options);
     const results = (
-      await Promise.all(own.map((testCase) => runFamilyAssertions(testCase, { families: { heldData: family } })))
+      await Promise.all(own.map((testCase) => runLegacyFamilyAssertions(testCase, { families: { heldData: family } })))
     ).flat();
     for (const result of results) {
       assert.notEqual(result.outcome, "fail", JSON.stringify(result));
@@ -224,7 +227,7 @@ test("a client that does not declare the capability absent is never scored not a
     ["P4-1", "O9a-2", "C8-1", "O2-1"].includes(requirements[0].id)
   )) {
     // biome-ignore lint/performance/noAwaitInLoops: cases run one at a time, in order, as before
-    const result = await runFamilyCase(testCase, { families: { heldData: createHeldDataStandIn() } });
+    const result = await runLegacyFamilyCase(testCase, { families: { heldData: createHeldDataStandIn() } });
     assert.notEqual(result.outcome, "not-applicable", testCase.caseId);
   }
 });

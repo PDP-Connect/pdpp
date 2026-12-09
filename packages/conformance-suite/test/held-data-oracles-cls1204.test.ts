@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { HeldDataDeployment, HeldDataFixture, HeldDataState } from "../src/harness/held-data-deployment.ts";
-import { makeContext, runCase, runFamilyCase } from "../src/harness/runner.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
 import { DAY, HOUR, T0 } from "../src/tests/held-data.ts";
 import {
@@ -20,6 +20,7 @@ import {
 import { HELD_DATA_CLOCK_CASES } from "../src/tests/held-data-clock.ts";
 import { HELD_DATA_CLIENT_CASES } from "../src/tests/held-data-family-client.ts";
 import { createHeldDataDeployment } from "./fixtures/held-data-deployment.ts";
+import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 // ------------------------------------------------------------------ CL-5c
 
@@ -74,7 +75,7 @@ it("CL-5c keeps an observed wrong copy when a later read is unavailable", async 
       };
     },
   };
-  const result = await runFamilyCase(testCase, { families: { heldData: family } });
+  const result = await runLegacyFamilyCase(testCase, { families: { heldData: family } });
   assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 
@@ -96,7 +97,7 @@ it("CL-5c stays Not verified when a later read is unavailable and no copy was wr
       };
     },
   };
-  const result = await runFamilyCase(testCase, { families: { heldData: family } });
+  const result = await runLegacyFamilyCase(testCase, { families: { heldData: family } });
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 

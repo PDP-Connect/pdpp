@@ -9,9 +9,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ClientActionResult } from "../src/harness/client-adapter.ts";
 import type { HeldDataFault } from "../src/harness/families/held-data.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
+import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 const SURFACED = /surfaced handling of/u;
 const WRAPPED = new Set(["CL-2", "CL-7a", "CL-7b", "CL-7d", "CL-32a", "CL-32b"]);
@@ -46,7 +46,7 @@ function wrappedStandIn(fault?: HeldDataFault) {
 }
 
 const run = (testCase: (typeof cases)[number], fault?: HeldDataFault) =>
-  runFamilyCase(testCase, { families: { heldData: wrappedStandIn(fault) } });
+  runLegacyFamilyCase(testCase, { families: { heldData: wrappedStandIn(fault) } });
 
 test("CL-2, CL-7 and CL-32 never Fail a client that wraps errors in its own envelope", async () => {
   const results = await Promise.all(cases.map((testCase) => run(testCase)));

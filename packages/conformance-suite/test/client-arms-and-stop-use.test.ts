@@ -174,7 +174,7 @@ test("stop-use accepts a definitive refusal without requiring one product error 
 test("stop-use does not convert an unavailable application result into Fail", async () => {
   const outcome = await stopUse.run(stopUseFixture({ ok: false, status: 503 }));
   assert.ok("outcome" in outcome);
-  assert.equal(outcome.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(outcome.outcome), "not-verified");
 });
 
 const context = (client: ClientUnderTest) => ({ ...makeContext(new SelfTestAdapter(), []), client });

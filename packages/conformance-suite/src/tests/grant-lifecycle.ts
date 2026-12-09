@@ -23,7 +23,7 @@
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { SelfTestAdapter } from "../targets/self-test-adapter.ts";
 
@@ -159,7 +159,7 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return suiteError("The target could not issue a grant for a seeded stream.");
+        return notRun(reason.fixture("issued-seeded-grant", "The target could not issue a grant for a seeded stream."));
       }
 
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
@@ -170,7 +170,7 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
         token: grant.accessToken,
       });
       if (!servedList(before, stream.recordCount)) {
-        return suiteError(
+        return inconclusive(
           `The grant did not return a decoded record list before revocation (${before.status}), so revocation cannot be isolated.`
         );
       }
@@ -180,7 +180,7 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
       const polled = await pollResourceServerRefusal(adapter.baseUrl, recordsPath, grant.accessToken);
       if ("undecided" in polled) {
         return {
-          ...suiteError(
+          ...inconclusive(
             `Every read until the ${REVOCATION_TIMING.ceilingMs}ms propagation deadline answered ${polled.undecided.status}, a timeout, throttle or server fault, so no refusal was observed.`
           ),
           evidence: [before.evidence, polled.undecided.evidence],
@@ -196,13 +196,18 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
           streams: [{ name: stream.name, fields: [...stream.fields] }],
         });
         if (!independent || independent.grantId === grant.grantId || independent.accessToken === grant.accessToken) {
-          return suiteError("The adapter could not arrange an independently active grant for the same stream.");
+          return notRun(
+            reason.fixture(
+              "independent-active-grant",
+              "The adapter could not arrange an independently active grant for the same stream."
+            )
+          );
         }
         const active = await requestCore(adapter.baseUrl, recordsPath, { token: independent.accessToken });
         const evidence = [before.evidence, after.evidence, active.evidence];
         if (!servedList(active, stream.recordCount)) {
           return {
-            ...suiteError(
+            ...inconclusive(
               "The independent active grant returned no decoded record list after revocation, so the denial is ambiguous."
             ),
             evidence,
@@ -240,16 +245,26 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
       }
       const active = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!active) {
-        return suiteError("The target could not arrange an active control for the expired grant's stream.");
+        return notRun(
+          reason.fixture(
+            "active-expiry-control",
+            "The target could not arrange an active control for the expired grant's stream."
+          )
+        );
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const control = await requestCore(adapter.baseUrl, recordsPath, { token: active.accessToken });
       if (!servedList(control, stream.recordCount)) {
-        return suiteError("The active control returned no decoded record list for the same stream.");
+        return inconclusive("The active control returned no decoded record list for the same stream.");
       }
       const token = await adapter.expiredGrantToken(stream.name);
       if (!token || token === active.accessToken) {
-        return suiteError("The adapter did not arrange a separate expired-grant token covering the same stream.");
+        return notRun(
+          reason.fixture(
+            "expired-grant-token",
+            "The adapter did not arrange a separate expired-grant token covering the same stream."
+          )
+        );
       }
       const response = await requestCore(adapter.baseUrl, recordsPath, { token });
       const evidence = [control.evidence, response.evidence];
@@ -284,7 +299,12 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
         accessMode: "single_use",
       });
       if (!first) {
-        return suiteError("The target could not arrange the first token issuance for a single-use grant.");
+        return notRun(
+          reason.fixture(
+            "single-use-grant",
+            "The target could not arrange the first token issuance for a single-use grant."
+          )
+        );
       }
 
       const attempt = await adapter.reissueAgainstConsumedGrant(first.grantId);
@@ -293,10 +313,15 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
       const localDiagnostic = adapter instanceof SelfTestAdapter && adapter.answersInProcess === true;
       if (attempt.kind === "inconclusive" || !(evidence.length || (localDiagnostic && attempt.inProcess))) {
         const detail = attempt.kind === "inconclusive" ? attempt.detail : "The issuance decision carried no evidence.";
-        return { ...suiteError(detail), evidence };
+        return { ...inconclusive(detail), evidence };
       }
       if (attempt.grantId !== first.grantId) {
-        return { ...suiteError("The issuance decision did not concern the same consumed grant."), evidence };
+        return {
+          ...notRun(
+            reason.fixture("same-consumed-grant", "The issuance decision did not concern the same consumed grant.")
+          ),
+          evidence,
+        };
       }
       if (attempt.kind === "refused") {
         if (!attempt.evidence) {
@@ -306,7 +331,7 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
         return status >= 400 && status < 500 && !isTransientStatus(status)
           ? pass(evidence)
           : {
-              ...suiteError(
+              ...inconclusive(
                 `The refusal evidence carried status ${status}, not a client-error decision about the consumed grant.`
               ),
               evidence,
@@ -314,7 +339,7 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
       }
       if (attempt.accessToken === first.accessToken) {
         return {
-          ...suiteError("The target returned the original token; a second issuance was not observed."),
+          ...inconclusive("The target returned the original token; a second issuance was not observed."),
           evidence,
         };
       }

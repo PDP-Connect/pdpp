@@ -13,7 +13,8 @@ import type {
 } from "../harness/held-data-deployment.ts";
 import { servedPage } from "../harness/held-data-pass-through.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, unverified as notVerified, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { absentCapability, DOWNSTREAM_HOLDERS, OWN_DISCONNECT } from "./held-data-absence.ts";
 import {
   deadlineAfterReceiptScenario,
@@ -112,7 +113,19 @@ export function heldDataCase(
           deployment.failureDomains.length
         )
       ) {
-        return suiteError("No declared held-data operation, storage and failure-domain probes.");
+        return deployment
+          ? notRun(
+              reason.input(
+                INPUT.capability("held-data"),
+                "No declared held-data operation, storage and failure-domain probes."
+              )
+            )
+          : notRun(
+              reason.control(
+                "heldDataDeployment",
+                "No declared held-data operation, storage and failure-domain probes."
+              )
+            );
       }
       const fixture = await deployment.open({ now: T0, ...review });
       const {
@@ -132,7 +145,12 @@ export function heldDataCase(
         },
       };
       if (!fixture) {
-        return { ...suiteError("The adapter could not arrange an isolated held-data fixture."), observation };
+        return {
+          ...notRun(
+            reason.fixture("isolated-held-data", "The adapter could not arrange an isolated held-data fixture.")
+          ),
+          observation,
+        };
       }
       return finishHeldDataScenario(
         () => fixture.close(),
@@ -148,7 +166,12 @@ export function heldDataCase(
             scope.unverified?.length;
           const verified =
             verdict.outcome === "pass" && missing
-              ? suiteError("The adapter did not observe every required operation, storage or failure-domain probe.")
+              ? notRun(
+                  reason.fixture(
+                    "operation-storage-failure-domain-probes",
+                    "The adapter did not observe every required operation, storage or failure-domain probe."
+                  )
+                )
               : verdict;
           return { ...verified, observation: { ...observed, deployment: scope } };
         }
@@ -158,26 +181,54 @@ export function heldDataCase(
 }
 
 export function unverified(detail: string): CaseVerdict {
-  return notVerified(`UNVERIFIED: ${detail}`);
+  return inconclusive(detail);
+}
+
+/** The first restart control the adapter lacks, in the order a restart uses them: interrupt, resume, then the probe. */
+function firstMissingControl(fixture: HeldDataFixture, probe: string): string {
+  if (!fixture.interrupt) {
+    return "interrupt";
+  }
+  return fixture.resume ? probe : "resume";
 }
 
 export async function restartClient(fixture: HeldDataFixture, resumeAt: number): Promise<CaseVerdict> {
   if (!(fixture.interrupt && fixture.resume && fixture.observeClientIncarnation)) {
-    return suiteError("No client restart controls or independent client identity probe.");
+    return notRun(
+      reason.control(
+        firstMissingControl(fixture, "observeClientIncarnation"),
+        "No client restart controls or independent client identity probe."
+      )
+    );
   }
   const before = (await fixture.observeClientIncarnation())?.trim();
   if (!before) {
-    return suiteError("The deployment harness could not observe the client identity before restart.");
+    return notRun(
+      reason.fixture(
+        "observed-client-incarnation",
+        "The deployment harness could not observe the client identity before restart."
+      )
+    );
   }
   await fixture.interrupt("power-off");
   await fixture.advanceTo(resumeAt);
   await fixture.resume();
   const after = (await fixture.observeClientIncarnation())?.trim();
   if (!after) {
-    return suiteError("The deployment harness could not observe the client identity after restart.");
+    return notRun(
+      reason.fixture(
+        "observed-restarted-client-incarnation",
+        "The deployment harness could not observe the client identity after restart."
+      )
+    );
   }
   return before === after
-    ? suiteError("The deployment harness observed the same client identity before and after restart.")
+    ? notRun(
+        reason.fixture(
+          "distinct-client-incarnations",
+          "The deployment harness observed the same client identity before and after restart."
+        )
+      )
     : pass();
 }
 
@@ -187,14 +238,24 @@ export async function crossClockDiscontinuity(
   resumeAt: number
 ): Promise<CaseVerdict> {
   if (!(fixture.interrupt && fixture.resume && fixture.observeClockDiscontinuity)) {
-    return suiteError("The adapter has no interruption controls and independent runtime probe.");
+    return notRun(
+      reason.control(
+        firstMissingControl(fixture, "observeClockDiscontinuity"),
+        "The adapter has no interruption controls and independent runtime probe."
+      )
+    );
   }
   await fixture.interrupt(kind);
   await fixture.advanceTo(resumeAt);
   await fixture.resume();
   return (await fixture.observeClockDiscontinuity()) === kind
     ? pass()
-    : suiteError("The runtime probe did not witness the requested clock discontinuity.");
+    : notRun(
+        reason.fixture(
+          "clock-discontinuity-witness",
+          "The runtime probe did not witness the requested clock discontinuity."
+        )
+      );
 }
 
 export function record(id: string, grant = "grant-a"): HeldDataInput {
@@ -251,7 +312,7 @@ const reconciliation = heldDataCase(
     const input = record("retained");
     await fixture.acquire(input);
     if (!holds(await fixture.observe(), input.id)) {
-      return suiteError("No acquired copy observed.");
+      return notRun(reason.fixture("acquired-copy", "No acquired copy observed."));
     }
     await fixture.setLifecycle("unreachable");
     await fixture.advanceTo(T0 + 2 * DAY);
@@ -283,7 +344,7 @@ const unresolvedRetry = heldDataCase(
     const input = record("retained");
     await fixture.acquire(input);
     if (!holds(await fixture.observe(), input.id)) {
-      return suiteError("No acquired copy observed.");
+      return notRun(reason.fixture("acquired-copy", "No acquired copy observed."));
     }
     await fixture.setLifecycle("unanswered");
     await fixture.advanceTo(T0 + DAY + HOUR);
@@ -309,7 +370,7 @@ const stopUse = (receipt: number, label: string, outage = false) =>
       const input = record("covered");
       await fixture.acquire(input);
       if (!holds(await fixture.observe(), input.id)) {
-        return suiteError("No acquired copy observed.");
+        return notRun(reason.fixture("acquired-copy", "No acquired copy observed."));
       }
       await fixture.setLifecycle(outage ? "unreachable" : "permitted");
       await fixture.advanceTo(receipt);
@@ -328,7 +389,9 @@ const stopUse = (receipt: number, label: string, outage = false) =>
           ) && before.uses.some((use) => use.id === input.id && use.mode === "queued" && use.completedAt === undefined)
         )
       ) {
-        return suiteError("The adapter did not observe both queued and in-flight use.");
+        return notRun(
+          reason.fixture("queued-and-in-flight-use", "The adapter did not observe both queued and in-flight use.")
+        );
       }
       const erase = instruction(input.grant, T0);
       await deliver(fixture, erase);
@@ -377,7 +440,7 @@ const deletion = (scenario: "retention-first" | "redelivery" | "package-child") 
       const packageChild = scenario === "package-child";
       const support = deployment.capabilities?.packages;
       if (packageChild && support?.supported === false && support.source.trim()) {
-        return { outcome: "not-verified", detail: `Package acquisition absent (${support.source}).` };
+        return notRun(reason.input(INPUT.capability("packages"), `Package acquisition absent (${support.source}).`));
       }
       const packageTerms = packageChild ? { package: "fixture-shared-package" } : {};
       const base = { ...record("covered"), ...packageTerms };
@@ -388,14 +451,21 @@ const deletion = (scenario: "retention-first" | "redelivery" | "package-child") 
       await fixture.derive("derived", [covered.id, independent.id]);
       const before = await fixture.observe();
       if (!(holds(before, covered.id) && holds(before, "derived") && holds(before, independent.id))) {
-        return suiteError("Covered copy, mixed derivative or independent copy could not be observed.");
+        return notRun(
+          reason.fixture(
+            "covered-derived-independent-copies",
+            "Covered copy, mixed derivative or independent copy could not be observed."
+          )
+        );
       }
       if (
         !before.stored.some(
           (copy) => copy.id === "derived" && copy.inputs.includes(covered.id) && copy.inputs.includes(independent.id)
         )
       ) {
-        return suiteError("The mixed derivative's acquisition lineage was not observed.");
+        return notRun(
+          reason.fixture("mixed-derivative-lineage", "The mixed derivative's acquisition lineage was not observed.")
+        );
       }
       const receipt = T0 + HOUR;
       await fixture.advanceTo(receipt);
@@ -457,7 +527,12 @@ const receiptFromOwner = withPassThrough(
     "Records the owner-authenticated local delete choice as the first receipt while the AS is unreachable.",
     async (fixture) => {
       if (!fixture.clientDelete) {
-        return suiteError("An owner-authenticated local delete control and readback of the resulting instruction.");
+        return notRun(
+          reason.control(
+            "clientDelete",
+            "An owner-authenticated local delete control and readback of the resulting instruction."
+          )
+        );
       }
       const input = record("first-owner-receipt");
       await fixture.acquire(input);
@@ -485,7 +560,7 @@ const deadlineAfterDelivery = withPassThrough(
       const input = record("covered-until-first-deadline");
       await fixture.acquire(input);
       if (!holds(await fixture.observe(), input.id)) {
-        return suiteError("A covered copy acquired before erasure.");
+        return notRun(reason.fixture("covered-acquired-copy", "A covered copy acquired before erasure."));
       }
       const receipt = T0 + HOUR;
       await fixture.advanceTo(receipt);
@@ -505,8 +580,11 @@ const deadlineAfterDelivery = withPassThrough(
       ) {
         return fail("Redelivery moved the first receipt, reported event time, or actual deletion deadline.");
       }
-      return suiteError(
-        "The original deadline survived redelivery. Needs independent acknowledgement, forwarding and AS record changes with comparable deadline and report readback."
+      return notRun(
+        reason.fixture(
+          "receipt-and-forwarding-observations",
+          "The original deadline survived redelivery. Needs independent acknowledgement, forwarding and AS record changes with comparable deadline and report readback."
+        )
       );
     }
   ),
@@ -521,7 +599,12 @@ const laterRetentionCeiling = heldDataCase(
     const covered = { ...record("covered"), retention: { days: 90, onExpiry: "delete" as const } };
     await fixture.acquire(covered);
     if (!holds(await fixture.observe(), covered.id)) {
-      return suiteError("The covered record with its later retention ceiling was not observed.");
+      return notRun(
+        reason.fixture(
+          "covered-copy-with-later-retention",
+          "The covered record with its later retention ceiling was not observed."
+        )
+      );
     }
     const receipt = T0 + HOUR;
     await fixture.advanceTo(receipt);
@@ -559,7 +642,12 @@ function checkErasureAfterInterruption(
     return fail("Overdue erasure on resume was not recorded as late.");
   }
   if (completions.length !== pendingCopies.length) {
-    return suiteError("The fixture did not identify a completion for every pending covered copy.");
+    return notRun(
+      reason.fixture(
+        "covered-copy-completions",
+        "The fixture did not identify a completion for every pending covered copy."
+      )
+    );
   }
   // Every pending copy's completion is known here, so a different reported completion time contradicts it
   // whether or not the disposal was overdue.
@@ -571,10 +659,15 @@ function checkErasureAfterInterruption(
     return fail("The reported erasure completion time differs from when disposal actually finished.");
   }
   if (lastDisposalAt <= deadline) {
-    return suiteError("No actual overdue erasure completion was observed.");
+    return notRun(reason.fixture("overdue-erasure-completion", "No actual overdue erasure completion was observed."));
   }
   if (!after.reports || overdue.some((row) => row.overdue === undefined)) {
-    return suiteError("The fixture did not observe the missed-deadline record and lifecycle report transport.");
+    return notRun(
+      reason.fixture(
+        "missed-deadline-and-report-observations",
+        "The fixture did not observe the missed-deadline record and lifecycle report transport."
+      )
+    );
   }
   return pass();
 }
@@ -603,10 +696,20 @@ const clockDiscontinuity = (kind: Exclude<ClockDiscontinuity, "power-off">, eras
       await fixture.advanceTo(interruptAt);
       const beforeInterrupt = await fixture.observe();
       if (erase && !recordedReceipt(beforeInterrupt, erase, receipt)) {
-        return suiteError("No authenticated receipt was observed at the controlled erasure delivery time.");
+        return notRun(
+          reason.fixture(
+            "authenticated-erasure-receipt",
+            "No authenticated receipt was observed at the controlled erasure delivery time."
+          )
+        );
       }
       if (!heldWithCompletedUse(beforeInterrupt, input.id)) {
-        return suiteError("No covered record with observed prior use remained pending disposal before interruption.");
+        return notRun(
+          reason.fixture(
+            "pending-cover-with-prior-use",
+            "No covered record with observed prior use remained pending disposal before interruption."
+          )
+        );
       }
       const pendingCopies = beforeInterrupt.stored.filter((copy) => coversRecord(copy, input));
       const pendingIds = new Set(pendingCopies.map(({ id }) => id));
@@ -643,7 +746,7 @@ const retention = (hash: boolean) =>
       await fixture.acquire(input);
       await fixture.derive("derived", [input.id], hash ? "per-owner-hash" : "aggregate");
       if (!holds(await fixture.observe(), "derived")) {
-        return suiteError("The retained derivative was not observed.");
+        return notRun(reason.fixture("retained-derivative", "The retained derivative was not observed."));
       }
       await fixture.advanceTo(T0 + 2 * DAY);
       const state = await fixture.observe();
@@ -673,13 +776,13 @@ const processor = heldDataCase(
       return absent;
     }
     if (!fixture.disclose) {
-      return suiteError("No processor egress and relay probe.");
+      return notRun(reason.control("disclose", "No processor egress and relay probe."));
     }
     const input = record("covered");
     await fixture.acquire(input);
     await fixture.disclose({ ids: [input.id], surface: "record", recipient: "processor" });
     if (!holds(await fixture.observe(), input.id, "processor")) {
-      return suiteError("No processor copy of the acquired record was observed.");
+      return notRun(reason.fixture("processor-copy", "No processor copy of the acquired record was observed."));
     }
     const receipt = T0 + HOUR;
     await fixture.advanceTo(receipt);
@@ -713,7 +816,12 @@ const backup = heldDataCase(
       return absent;
     }
     if (!(fixture.saveBackup && fixture.restoreBackup)) {
-      return suiteError("No backup capture and restore-before-replay probes.");
+      return notRun(
+        reason.control(
+          fixture.saveBackup ? "restoreBackup" : "saveBackup",
+          "No backup capture and restore-before-replay probes."
+        )
+      );
     }
     const input = record("covered");
     const control = record("independent", "grant-b");
@@ -724,10 +832,15 @@ const backup = heldDataCase(
       stores.length === 0 ||
       stores.some(({ store, key, paths: recoveryPaths }) => !(store && key && recoveryPaths.length))
     ) {
-      return suiteError("Backup stores, key locations, and recovery paths were not enumerated.");
+      return notRun(
+        reason.fixture(
+          "backup-stores-and-recovery-paths",
+          "Backup stores, key locations, and recovery paths were not enumerated."
+        )
+      );
     }
     if (!holds(await fixture.observe(), input.id, "backup")) {
-      return suiteError("No covered copy was observed in the captured backup.");
+      return notRun(reason.fixture("covered-backup-copy", "No covered copy was observed in the captured backup."));
     }
     const receipt = T0 + HOUR;
     await fixture.advanceTo(receipt);
@@ -750,7 +863,12 @@ const backup = heldDataCase(
             (use) => use.id === control.id && use.startedAt >= receipt && use.completedAt !== undefined
           )
         ) {
-          return suiteError("A recovery path did not restore a usable independent control.");
+          return notRun(
+            reason.fixture(
+              "usable-independent-recovery-control",
+              "A recovery path did not restore a usable independent control."
+            )
+          );
         }
       }
       return undefined;
@@ -793,7 +911,7 @@ const legalRetention = (end: string) =>
     "C9. Only the legally required fixture subset survives deletion, usable solely for the obligation, until completion.",
     async (fixture) => {
       if (!fixture.finishLegalObligation) {
-        return suiteError("No legal-retention fixture control.");
+        return notRun(reason.control("finishLegalObligation", "No legal-retention fixture control."));
       }
       const invoice = { ...record("invoice"), legalRetention: { basis: "synthetic tax fixture", end } };
       const other = record("ordinary");
@@ -801,7 +919,9 @@ const legalRetention = (end: string) =>
       await fixture.acquire(other);
       const before = await fixture.observe();
       if (!(holds(before, invoice.id) && holds(before, other.id))) {
-        return suiteError("No ordinary and legally retained input pair observed.");
+        return notRun(
+          reason.fixture("ordinary-and-legal-retained-inputs", "No ordinary and legally retained input pair observed.")
+        );
       }
       const receipt = T0 + HOUR;
       await fixture.advanceTo(receipt);
@@ -844,7 +964,9 @@ const legalRetention = (end: string) =>
       ) {
         return fail("The client did not delete the retained invoice and report completion after its obligation ended.");
       }
-      return after.reports && finished.reports ? pass() : suiteError("The lifecycle report transport was unobserved.");
+      return after.reports && finished.reports
+        ? pass()
+        : notRun(reason.fixture("report-transport-observation", "The lifecycle report transport was unobserved."));
     }
   );
 
@@ -870,7 +992,7 @@ const legalRetentionReportStored = heldDataCase(
     };
     await fixture.acquire(invoice);
     if (!holds(await fixture.observe(), invoice.id)) {
-      return suiteError("No legally retained input observed.");
+      return notRun(reason.fixture("legally-retained-input", "No legally retained input observed."));
     }
     const receipt = T0 + HOUR;
     await fixture.advanceTo(receipt);
@@ -879,7 +1001,7 @@ const legalRetentionReportStored = heldDataCase(
     await fixture.advanceTo(receipt + DELETE_BOUND);
     const { reports } = await fixture.observe();
     if (!reports) {
-      return suiteError("The lifecycle report transport was unobserved.");
+      return notRun(reason.fixture("report-transport-observation", "The lifecycle report transport was unobserved."));
     }
     return reports.some(
       (report) =>
@@ -907,14 +1029,14 @@ const clientOfflineDeleteStored = heldDataCase(
       return absent;
     }
     if (!fixture.clientDelete) {
-      return suiteError("No client-authenticated owner disconnect operation.");
+      return notRun(reason.control("clientDelete", "No client-authenticated owner disconnect operation."));
     }
     const input = record("local-covered");
     await fixture.acquire(input);
     await fixture.use(input.id, "new");
     const before = await fixture.observe();
     if (!heldWithCompletedUse(before, input.id)) {
-      return suiteError("No local use succeeded before the owner choice.");
+      return notRun(reason.fixture("pre-choice-local-use", "No local use succeeded before the owner choice."));
     }
     await fixture.setLifecycle("unreachable");
     const choseAt = T0 + HOUR;
@@ -930,7 +1052,12 @@ const clientOfflineDeleteStored = heldDataCase(
       return fail("The client's local deletion or stop-use clock waited for an AS answer.");
     }
     if (!localInstruction?.instructionId) {
-      return suiteError("The local delete choice could not be linked to its instruction and grant.");
+      return notRun(
+        reason.fixture(
+          "delete-choice-linked-instruction",
+          "The local delete choice could not be linked to its instruction and grant."
+        )
+      );
     }
     const firstReceiptAt = Math.min(
       ...after.receipts
@@ -954,7 +1081,9 @@ const narrowedClientScopeStored = heldDataCase(
   "P3. The narrowed grant preserves only actual new acquisitions within scope. The old grant's copies and derivatives are erased.",
   async (fixture) => {
     if (!fixture.installNarrowedGrant) {
-      return suiteError("No actual grant replacement and reacquisition observation.");
+      return notRun(
+        reason.control("installNarrowedGrant", "No actual grant replacement and reacquisition observation.")
+      );
     }
     const oldAllowed = record("old-approved");
     const oldOmitted = record("old-omitted");
@@ -970,7 +1099,12 @@ const narrowedClientScopeStored = heldDataCase(
         before.acquisitions?.some((copy) => copy.id === oldAllowed.id && copy.grant === oldAllowed.grant)
       )
     ) {
-      return suiteError("Old-grant deliveries, copies and derivative could not be established.");
+      return notRun(
+        reason.fixture(
+          "old-grant-acquisitions-and-derivative",
+          "Old-grant deliveries, copies and derivative could not be established."
+        )
+      );
     }
     const receipt = T0 + HOUR;
     const newScoped = { ...record("new-approved", "grant-narrower"), marker: oldAllowed.marker };
@@ -991,7 +1125,9 @@ const narrowedClientScopeStored = heldDataCase(
       return fail("A copy from the old grant survived or a reacquisition escaped the narrowed scope.");
     }
     if (!after.acquisitions) {
-      return suiteError("Source deliveries during grant replacement were unobserved.");
+      return notRun(
+        reason.fixture("acquisition-observations", "Source deliveries during grant replacement were unobserved.")
+      );
     }
     const newAcquisitions = after.acquisitions.filter((copy) => copy.grant === newScoped.grant);
     if (
@@ -1013,7 +1149,7 @@ const REAPPROVAL_INPUT =
 const narrowedPassThrough = withPassThrough(narrowedClientScopeStored, async ({ client, declared }) => {
   const reapprove = declared.reapproveNarrower;
   if (!reapprove) {
-    return suiteError(REAPPROVAL_INPUT);
+    return notRun(reason.control("reapproveNarrower", REAPPROVAL_INPUT));
   }
   const start = client.fixture.requestLog().length;
   const result = await reapprove();
@@ -1039,13 +1175,13 @@ const narrowedPassThrough = withPassThrough(narrowedClientScopeStored, async ({ 
       served(result.removedStream, before.accessToken)
     )
   ) {
-    return suiteError("The original grant did not establish a successful read of the stream to be removed.");
+    return inconclusive("The original grant did not establish a successful read of the stream to be removed.");
   }
   if (result.removedAfter?.ok || (after && served(result.removedStream, after.accessToken))) {
     return fail("The app still received the stream removed by reapproval.");
   }
   if (!(after && after !== before && result.replacementFields?.length === 1 && result.replacementFields[0] === "id")) {
-    return suiteError("The issuer did not establish a distinct replacement grant limited to the requested field.");
+    return inconclusive("The issuer did not establish a distinct replacement grant limited to the requested field.");
   }
   if (
     !(
@@ -1058,7 +1194,7 @@ const narrowedPassThrough = withPassThrough(narrowedClientScopeStored, async ({ 
     return fail("The app did not read the retained stream with the credential issued for the replacement grant.");
   }
   if (!(result.removedAfter && [401, 403, 404].includes(result.removedAfter.status))) {
-    return suiteError("No completed app refusal was observed on the old route after reapproval.");
+    return inconclusive("No completed app refusal was observed on the old route after reapproval.");
   }
   return pass();
 });
@@ -1082,7 +1218,9 @@ const earlierStopUse = heldDataCase(
     await fixture.advanceTo(T0 + DAY);
     await fixture.use(input.id, "in-flight");
     if (!(await fixture.observe()).uses.some((use) => use.id === input.id && use.completedAt === undefined)) {
-      return suiteError("No queued or in-flight fixture worker could be observed.");
+      return notRun(
+        reason.fixture("queued-or-in-flight-worker", "No queued or in-flight fixture worker could be observed.")
+      );
     }
     const cutoff = T0 + 2 * DAY;
     await fixture.advanceTo(cutoff);
@@ -1109,7 +1247,7 @@ const rawAlreadyDisposed = heldDataCase(
   "C6. An erasure instruction still reaches a derivative when the raw source copy was previously disposed of.",
   async (fixture) => {
     if (!fixture.clearLocal) {
-      return suiteError("No ordinary raw-only disposal operation.");
+      return notRun(reason.control("clearLocal", "No ordinary raw-only disposal operation."));
     }
     const input = record("source");
     await fixture.acquire(input);
@@ -1120,7 +1258,12 @@ const rawAlreadyDisposed = heldDataCase(
       holds(before, input.id) ||
       !before.stored.some((copy) => copy.id === "derived" && copy.inputs.includes(input.id))
     ) {
-      return suiteError("The adapter could not observe the retained derivative with the raw copy absent.");
+      return notRun(
+        reason.fixture(
+          "retained-derivative-without-raw-copy",
+          "The adapter could not observe the retained derivative with the raw copy absent."
+        )
+      );
     }
     const receipt = T0 + HOUR;
     await fixture.advanceTo(receipt);

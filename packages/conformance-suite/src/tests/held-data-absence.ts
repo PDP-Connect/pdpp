@@ -8,8 +8,9 @@
 
 import type { HeldDataDeployment } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { notApplicable, suiteError } from "../harness/runner.ts";
+import { notApplicable, notRun, suiteError } from "../harness/runner.ts";
 import type { AssertionEvidence } from "../report/result.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 
 type Claim = { readonly supported: boolean; readonly source: string } | undefined;
 type Capability = keyof NonNullable<HeldDataDeployment["capabilities"]>;
@@ -83,8 +84,11 @@ export function absentCapability(
     return undefined;
   }
   if (own?.supported === false && !resolvableSource(own.source)) {
-    return suiteError(
-      `The client declares no ${needs}, but its source ${JSON.stringify(own.source)} does not point to claim or metadata evidence a reader can follow.`
+    return notRun(
+      reason.input(
+        INPUT.capability(needs),
+        `The client declares no ${needs}, but its source ${JSON.stringify(own.source)} does not point to claim or metadata evidence a reader can follow.`
+      )
     );
   }
   if (!declaredAbsent(own)) {
@@ -104,7 +108,10 @@ export function absentCapability(
       evidence: [first as AssertionEvidence, ...rest],
     });
   }
-  return suiteError(
-    `The client declares no ${needs} (${own.source}); the row also applies to ${also.join(", ")}, which it did not declare absent.`
+  return notRun(
+    reason.input(
+      INPUT.capability(needs),
+      `The client declares no ${needs} (${own.source}); the row also applies to ${also.join(", ")}, which it did not declare absent.`
+    )
   );
 }

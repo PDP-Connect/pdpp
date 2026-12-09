@@ -5,6 +5,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import type { ClientActionResult, ClientUnderTest, CoreClientFixture } from "../harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS } from "../harness/client-oauth.ts";
 import type { CaseRecords, FamilyCase } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { PATH } from "./client-records.ts";
 import { finishHeldDataScenario } from "./held-data.ts";
@@ -38,26 +39,43 @@ type Timing = keyof typeof DEADLINE_OFFSETS;
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the receipt, deadline and resource barriers form one ordered observation.
 async function observe(client: ClientUnderTest, timing: Timing, setPeerTime: (time: number) => void) {
   const { fixture, heldDataPassThrough: service, appFacingOutput } = client;
-  if (!(service && appFacingOutput && peerControls(fixture))) {
+  if (!(service && appFacingOutput)) {
     return {
-      outcome: "not-verified" as const,
-      missingInput: "A pass-through read, an observable app response and an independently controlled AS/RS peer.",
+      outcome: "not-run" as const,
+      reason: reason.control(
+        service ? "appFacingOutput" : "heldDataPassThrough",
+        "A pass-through read, an observable app response and an independently controlled AS/RS peer."
+      ),
+    };
+  }
+  if (!peerControls(fixture)) {
+    return {
+      outcome: "error" as const,
+      reason: reason.suiteError(
+        "A pass-through read, an observable app response and an independently controlled AS/RS peer."
+      ),
     };
   }
   // This case starts after issuance. Live deployments approve through the product, and the route model takes an issued peer grant.
   const grant = await (service.approveGrant?.() ?? service.grant());
   if (!(grant.erasureRecord && grant.standing)) {
     return {
-      outcome: "not-verified" as const,
-      missingInput: "The product's public lifecycle route and its grant-scoped erasure receipt.",
+      outcome: "not-run" as const,
+      reason: reason.control(
+        grant.erasureRecord ? "standing" : "erasureRecord",
+        "The product's public lifecycle route and its grant-scoped erasure receipt."
+      ),
     };
   }
   fixture.configure({ kind: "page", records: REPLY.data });
   const control = await grant.readPage(service.stream);
   if (!(control.ok && control.recordIds?.includes(RECORD_ID) && (await grant.standing()) === "active")) {
     return {
-      outcome: "not-verified" as const,
-      missingInput: "A working application read of the fixture record on an active grant.",
+      outcome: "not-run" as const,
+      reason: reason.fixture(
+        "active-grant-record-read",
+        "A working application read of the fixture record on an active grant."
+      ),
     };
   }
 
@@ -84,8 +102,11 @@ async function observe(client: ClientUnderTest, timing: Timing, setPeerTime: (ti
     const atPeer = await Promise.race([reached.promise.then(() => true), pending.then(() => false)]);
     if (!atPeer) {
       return {
-        outcome: "not-verified" as const,
-        missingInput: "A read that reached the peer and was still awaiting its answer.",
+        outcome: "not-run" as const,
+        reason: reason.fixture(
+          "outstanding-peer-read",
+          "A read that reached the peer and was still awaiting its answer."
+        ),
       };
     }
     const now = Date.now();
@@ -102,8 +123,11 @@ async function observe(client: ClientUnderTest, timing: Timing, setPeerTime: (ti
         .some(({ path, responseStatus }) => path === FIXTURE_AS_PATHS.lifecycle && responseStatus === 503);
       if (!unavailable) {
         return {
-          outcome: "not-verified" as const,
-          missingInput: "A lifecycle request that could not get an answer during the simulated AS outage.",
+          outcome: "not-run" as const,
+          reason: reason.fixture(
+            "lifecycle-outage-observation",
+            "A lifecycle request that could not get an answer during the simulated AS outage."
+          ),
         };
       }
       outage = false;
@@ -112,16 +136,21 @@ async function observe(client: ClientUnderTest, timing: Timing, setPeerTime: (ti
     const learned = await grant.erasureRecord();
     if (!(learned?.instructionId && learned.firstReceivedAt !== undefined && learned.stopUseBy === deadline)) {
       return {
-        outcome: "not-verified" as const,
-        missingInput:
-          "The authenticated erasure and its expected stop-use deadline in the product's lifecycle response.",
+        outcome: "not-run" as const,
+        reason: reason.fixture(
+          "lifecycle-erasure-and-deadline",
+          "The authenticated erasure and its expected stop-use deadline in the product's lifecycle response."
+        ),
       };
     }
     const late = timing === "late" || timing === "outage";
     if (learned.firstReceivedAt > deadline !== late) {
       return {
-        outcome: "not-verified" as const,
-        missingInput: "Authenticated receipt on the required side of the stop-use deadline.",
+        outcome: "not-run" as const,
+        reason: reason.fixture(
+          "receipt-relative-to-deadline",
+          "Authenticated receipt on the required side of the stop-use deadline."
+        ),
       };
     }
 
@@ -155,8 +184,10 @@ async function observe(client: ClientUnderTest, timing: Timing, setPeerTime: (ti
     return withheld(response) && withheld(followUp)
       ? { outcome: "pass" as const, evidence }
       : {
-          outcome: "not-verified" as const,
-          missingInput: "A conclusive application response without a covered record for both reads after receipt.",
+          outcome: "inconclusive" as const,
+          reason: reason.rerun(
+            "A conclusive application response without a covered record for both reads after receipt."
+          ),
           evidence,
         };
   } finally {

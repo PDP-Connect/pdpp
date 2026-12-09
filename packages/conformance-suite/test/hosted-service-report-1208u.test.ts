@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import type { HeldDataPassThrough } from "../src/harness/held-data-pass-through.ts";
-import { familyPlanItems, makeContext, runCase, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { familyPlanItems, makeContext, runCase } from "../src/harness/runner.ts";
 import { openRecordReaderWith } from "../src/harness/standins/client-readers.ts";
 import { createPassThroughStandIn } from "../src/harness/standins/pass-through-client.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
@@ -21,6 +21,7 @@ import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 import { HOSTED_CLIENT_PROTOCOL_CASES } from "../src/tests/hosted-client-protocol.ts";
+import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 const subject = { id: "hosted service", version: "1", limits: [] };
 // A pull request or a repository address in the suite's source can name a private one. The guard names none: it lets
@@ -181,7 +182,7 @@ test("a CL-8 service-part pass stands only where the target declares the applica
     const testCase = familyCase(caseId);
     const [record] = testCase.requirements;
     // biome-ignore lint/performance/noAwaitInLoops: each case opens its own stand-in client.
-    const [undeclared] = await runFamilyAssertions(testCase, { families: { heldData: noOwnPolicy() } });
+    const [undeclared] = await runLegacyFamilyAssertions(testCase, { families: { heldData: noOwnPolicy() } });
     assert.equal(undeclared?.outcome, "not-verified", JSON.stringify(undeclared));
     assert.equal(undeclared.cause, "target");
     assert.ok(undeclared.missingInput.includes("hostedClientDuties"), undeclared.missingInput);
@@ -196,7 +197,10 @@ test("a CL-8 service-part pass stands only where the target declares the applica
         ),
       },
     };
-    const [declared] = await runFamilyAssertions(testCase, { families: { heldData: noOwnPolicy() }, declarations });
+    const [declared] = await runLegacyFamilyAssertions(testCase, {
+      families: { heldData: noOwnPolicy() },
+      declarations,
+    });
     assert.equal(declared?.outcome, "pass", JSON.stringify(declared));
   }
 });
@@ -234,11 +238,11 @@ const ERASURE_RECORD_CASES = [
 
 for (const [caseId, defect] of ERASURE_RECORD_CASES) {
   test(`${caseId} passes a conforming service and fails with ${defect}`, async () => {
-    const clean = await runFamilyCase(familyCase(caseId), {
+    const clean = await runLegacyFamilyCase(familyCase(caseId), {
       families: { heldData: createPassThroughStandIn([], { keepsErasureRecord: true }) },
     });
     assert.equal(clean.outcome, "pass", JSON.stringify(clean).slice(0, 800));
-    const faulty = await runFamilyCase(familyCase(caseId), {
+    const faulty = await runLegacyFamilyCase(familyCase(caseId), {
       families: { heldData: createPassThroughStandIn([defect], { keepsErasureRecord: true }) },
     });
     assert.equal(faulty.outcome, "fail", JSON.stringify(faulty).slice(0, 800));
@@ -257,7 +261,7 @@ test("the new erasure-record cases judge the service's part of 7.18-13b, 7.18-15
   const results = (
     await Promise.all(
       ERASURE_RECORD_CASES.map(([caseId]) =>
-        runFamilyAssertions(familyCase(caseId), {
+        runLegacyFamilyAssertions(familyCase(caseId), {
           families: { heldData: createPassThroughStandIn([], { keepsErasureRecord: true }) },
           declarations,
         })
@@ -275,7 +279,7 @@ test("the new erasure-record cases judge the service's part of 7.18-13b, 7.18-15
 // ------------------------------------------------------------------- 6 and 7: what a pass-through record still lacks
 
 test("7.18-18 on a pass-through service names the record members the suite lacks, as the suite's gap", async () => {
-  const [result] = await runFamilyAssertions(
+  const [result] = await runLegacyFamilyAssertions(
     familyCase("CL-26/instruction-record-matches-observed-events-and-parties"),
     {
       families: { heldData: createPassThroughStandIn([], { keepsErasureRecord: true }) },
@@ -289,7 +293,7 @@ test("7.18-18 on a pass-through service names the record members the suite lacks
 test("C9's legal-retention cases on a pass-through service are the suite's gap, not a held-data deployment to supply", async () => {
   for (const caseId of ["CL-23/C9-event-legal-retention", "CL-23/C9-unknown-legal-retention"]) {
     // biome-ignore lint/performance/noAwaitInLoops: each case opens its own stand-in client.
-    const results = await runFamilyAssertions(familyCase(caseId), {
+    const results = await runLegacyFamilyAssertions(familyCase(caseId), {
       families: { heldData: createPassThroughStandIn() },
     });
     assert.ok(results.length);

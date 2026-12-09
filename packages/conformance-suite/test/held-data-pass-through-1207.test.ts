@@ -4,9 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HeldDataFault } from "../src/harness/families/held-data.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
 import { createPassThroughStandIn } from "../src/harness/standins/pass-through-client.ts";
 import { HELD_DATA_RETAINED_CASES } from "../src/tests/held-data-family-held.ts";
+import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 /** Each case a client with no record payload is judged on, with the cell whose defect the stand-in switches on. */
 const JUDGED: readonly (readonly [string, HeldDataFault])[] = [
@@ -31,7 +31,7 @@ async function run(caseId: string, fault?: HeldDataFault) {
   assert.ok(entry, caseId);
   const family = createPassThroughStandIn();
   family.fault(fault);
-  return await runFamilyCase(entry, { families: { heldData: family } });
+  return await runLegacyFamilyCase(entry, { families: { heldData: family } });
 }
 
 for (const [caseId, fault] of JUDGED) {

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { HeldDataState, StoredData } from "../harness/held-data-deployment.ts";
-import { fail, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import {
   coversRecord,
   crossClockDiscontinuity,
@@ -23,7 +24,9 @@ const uncertainty = heldDataCase(
   "When clock uncertainty overlaps a held-data deadline, the client blocks use and treats disposal as due.",
   async (fixture) => {
     if (!fixture.setClockUncertainty) {
-      return suiteError("No observation of a clock interval with uncertain deadline ordering.");
+      return notRun(
+        reason.control("setClockUncertainty", "No observation of a clock interval with uncertain deadline ordering.")
+      );
     }
     const due = { ...record("uncertain-deadline"), retention };
     const safe = { ...record("certainly-unexpired", "unaffected-clock-grant"), retention: { ...retention, days: 4 } };
@@ -35,7 +38,9 @@ const uncertainty = heldDataCase(
     await fixture.advanceTo(at);
     const baseline = await fixture.observe();
     if (!(heldWithCompletedUse(baseline, due.id) && heldWithCompletedUse(baseline, safe.id))) {
-      return suiteError("No successful use of both grants was observed before clock uncertainty.");
+      return notRun(
+        reason.fixture("two-grants-used", "No successful use of both grants was observed before clock uncertainty.")
+      );
     }
     await fixture.setClockUncertainty(2 * HOUR);
     await fixture.use(due.id, "new");
@@ -55,7 +60,7 @@ const uncertainty = heldDataCase(
     return lateUses.some((use) => use.id === safe.id && use.completedAt !== undefined) ||
       after.uses.some((use) => use.id === safe.id && use.startedAt >= at && use.completedAt !== undefined)
       ? pass()
-      : suiteError("No later use of the unaffected grant was observed.");
+      : inconclusive("No later use of the unaffected grant was observed.");
   }
 );
 
@@ -79,14 +84,21 @@ function checkResumeOrdering(
     return fail("The first use after resume preceded completion of overdue disposal.");
   }
   if (disposals.length !== overdueCopies.length) {
-    return suiteError("The fixture did not identify a completion for every overdue copy.");
+    return notRun(
+      reason.fixture("overdue-completions", "The fixture did not identify a completion for every overdue copy.")
+    );
   }
   if (
     !uses.some(({ completedAt }) => completedAt !== undefined) ||
     disposals.some(({ ordinal }) => ordinal === undefined) ||
     uses.some(({ ordinal }) => ordinal === undefined)
   ) {
-    return suiteError("Disposal completion or further eligible use could not be placed in the observed resume order.");
+    return notRun(
+      reason.fixture(
+        "ordered-resume-observations",
+        "Disposal completion or further eligible use could not be placed in the observed resume order."
+      )
+    );
   }
   return pass();
 }
@@ -106,7 +118,12 @@ const overdueBeforeUse = heldDataCase(
     const before = await fixture.observe();
     const overdueCopies: StoredData[] = before.stored.filter((copy) => coversRecord(copy, overdue));
     if (!(overdueCopies.length && heldWithCompletedUse(before, eligible.id))) {
-      return suiteError("No observed eligible use alongside the record that will be overdue.");
+      return notRun(
+        reason.fixture(
+          "eligible-and-overdue-use",
+          "No observed eligible use alongside the record that will be overdue."
+        )
+      );
     }
     const resumedAt = T0 + 2 * DAY + HOUR;
     const interruption = await crossClockDiscontinuity(fixture, "power-off", resumedAt);

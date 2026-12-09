@@ -6,7 +6,7 @@ import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { capturedExchanges, evidenceOf, isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { introspectByAnyRoute, normalizeGrant } from "./authorization-server.ts";
 import { capabilityAbsent, lifecycleCase, object, recorded } from "./lifecycle-case.ts";
@@ -52,7 +52,9 @@ const refresh: ConformanceCase = {
   async run({ adapter, streams }) {
     const [stream] = streams;
     if (!(stream && adapter.issueRefreshableGrant)) {
-      return suiteError("No observable normal refresh family setup.");
+      return stream
+        ? notRun(reason.control("issueRefreshableGrant", "No observable normal refresh family setup."))
+        : notRun(reason.fixture("seeded-streams", "No observable normal refresh family setup."));
     }
     const original = await adapter.issueRefreshableGrant({
       streams: [{ name: stream.name, fields: stream.fields }],
@@ -62,11 +64,16 @@ const refresh: ConformanceCase = {
     }
     const expected = grantsFrom(original.tokenResponseBody);
     if (expected?.length !== 1) {
-      return suiteError("No complete immutable grant in the initial token result for this refresh case.");
+      return notRun(
+        reason.fixture(
+          "initial-immutable-grant",
+          "No complete immutable grant in the initial token result for this refresh case."
+        )
+      );
     }
     const refreshed = await original.refresh(original.refreshToken);
     if (!refreshed) {
-      return suiteError("No successful, observed refresh token result.");
+      return inconclusive("No successful, observed refresh token result.");
     }
     if ("refused" in refreshed) {
       return refreshed.status >= 400 &&
@@ -77,7 +84,7 @@ const refresh: ConformanceCase = {
         : inconclusive("The refresh token produced no decoded refusal decision.");
     }
     if (refreshed.tokenResponseBody === undefined) {
-      return suiteError("No successful, observed refresh token result.");
+      return notRun(reason.fixture("raw-refresh-result", "No successful, observed refresh token result."));
     }
     const delivered = grantsFrom(refreshed.tokenResponseBody);
     if (!sameGrants(expected, delivered)) {
@@ -92,12 +99,14 @@ const refresh: ConformanceCase = {
     }
     const observed = await introspectByAnyRoute(adapter, refreshed.accessToken);
     if (observed?.status !== 200) {
-      return suiteError("No authenticated introspection of the refreshed access token.");
+      return inconclusive("No authenticated introspection of the refreshed access token.");
     }
     if (object(observed.json).active !== true) {
       return object(observed.json).active === false
         ? fail("Authenticated introspection marked the newly issued refreshed access token inactive.")
-        : suiteError("Authenticated introspection returned no decoded active decision for the refreshed access token.");
+        : inconclusive(
+            "Authenticated introspection returned no decoded active decision for the refreshed access token."
+          );
     }
     return sameGrants(expected, grantsFrom(observed.json))
       ? pass(evidenceOf(observed))
@@ -127,7 +136,16 @@ async function checkPackageRefresh(
   expected: readonly Record<string, unknown>[]
 ): Promise<CaseVerdict> {
   if (!(bundle.refreshToken && fixture.exchangeRefresh && fixture.introspect)) {
-    return suiteError("No observable package refresh and corresponding RS introspection.");
+    return bundle.refreshToken
+      ? notRun(
+          reason.control(
+            fixture.exchangeRefresh ? "introspect" : "exchangeRefresh",
+            "No observable package refresh and corresponding RS introspection."
+          )
+        )
+      : notRun(
+          reason.fixture("package-refresh-token", "No observable package refresh and corresponding RS introspection.")
+        );
   }
   const refreshed = await fixture.exchangeRefresh(bundle.refreshToken);
   if (
@@ -139,7 +157,7 @@ async function checkPackageRefresh(
     return fail("The AS returned a decoded refusal for the issued package refresh token.");
   }
   if (!refreshed.accessToken || refreshed.tokenResponseBody === undefined || refreshed.status !== 200) {
-    return suiteError("No successful observed package refresh result.");
+    return inconclusive("No successful observed package refresh result.");
   }
   if (
     object(refreshed.tokenResponseBody).access_token !== refreshed.accessToken ||
@@ -151,7 +169,7 @@ async function checkPackageRefresh(
     fixture.introspect?.(refreshed.accessToken ?? "")
   );
   if (!reported) {
-    return suiteError("The adapter could not observe authenticated package-token introspection.");
+    return inconclusive("The adapter could not observe authenticated package-token introspection.");
   }
   // The refresh answer and the introspection of the new token decide the package's grants.
   return sameGrants(expected, grantsFrom(reported))
@@ -181,15 +199,25 @@ const packageDelivery = (renew: boolean) =>
       }
       const bundle = await fixture.issuePackage?.();
       if (!bundle || bundle.tokenResponseBody === undefined) {
-        return suiteError("No raw token result from a supported package exchange.");
+        return notRun(reason.fixture("raw-package-exchange", "No raw token result from a supported package exchange."));
       }
       const originals = bundle.children.map((child) => child.issuedGrant);
       if (originals.some((grant) => grantSchemaViolations(grant).length)) {
-        return suiteError("No independently observed immutable artifact for each covered grant.");
+        return notRun(
+          reason.fixture(
+            "immutable-package-grants",
+            "No independently observed immutable artifact for each covered grant."
+          )
+        );
       }
       const expected = originals.map((grant) => normalizeGrant(object(grant)));
       if (!separatePackageScopes(expected)) {
-        return suiteError("The granted fixture scopes do not distinguish fields, instance handles, and resource IDs.");
+        return notRun(
+          reason.fixture(
+            "distinct-package-scopes",
+            "The granted fixture scopes do not distinguish fields, instance handles, and resource IDs."
+          )
+        );
       }
       if (
         object(bundle.tokenResponseBody).access_token !== bundle.accessToken ||
@@ -210,13 +238,18 @@ const recoveryResult = lifecycleCase(
   "protocol-visible",
   async (fixture) => {
     if (!fixture.recover) {
-      return suiteError("No ordinary owner-approved recovery operation and raw token response.");
+      return notRun(reason.control("recover", "No ordinary owner-approved recovery operation and raw token response."));
     }
     const first = await fixture.issue({ client: "recovery-client" });
     const second = await fixture.issue({ client: "recovery-client" });
     const excluded = await fixture.issue({ client: "recovery-client" });
     if (!(first && second && excluded) || new Set([first.grantId, second.grantId, excluded.grantId]).size !== 3) {
-      return suiteError("No distinct approved and excluded grants for the actual requesting client.");
+      return notRun(
+        reason.fixture(
+          "distinct-recovery-grants",
+          "No distinct approved and excluded grants for the actual requesting client."
+        )
+      );
     }
     const scope = [first.grantId, second.grantId];
     const result = await fixture.recover(first.clientId, scope);
