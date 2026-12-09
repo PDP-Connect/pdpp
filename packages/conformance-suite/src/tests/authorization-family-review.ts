@@ -17,7 +17,6 @@ import type { DisclosureFacet, DisclosureStatement, IdentityNames } from "../har
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import {
-  affirmsDisclosure,
   callback,
   decideSentRefusals,
   defineAuthorizationCase,
@@ -408,7 +407,10 @@ function withStatusChannelVerdict(exchanges: AssertionOutcome, status: Assertion
 
 const NEGATED_PREVENTION = /\b(?:does|do|did|can|will) not technically prevent\b|\bcannot technically prevent\b/giu;
 const TECHNICAL_PREVENTION = /\btechnically prevents?\b/iu;
-const INDEPENDENT_RECIPIENT = /(?:does not authorize|does not allow|gives no authority for).+independent recipient/iu;
+const RECIPIENT_AFFIRMATION =
+  /^ordinary access (?:(?:does not authorize|does not allow) the (?:app|client) to (?:disclose|share) (?:pdpp data|your data|the data|data) (?:to|with) (?:an? )?independent recipients?|confers no independent-recipient disclosure authority)[.!]?$/iu;
+const RECIPIENT_CONTRADICTION =
+  /^(?:ordinary access|this grant) (?:authorizes|allows|permits) the (?:app|client) to (?:disclose|share) (?:pdpp data|your data|the data|data) (?:to|with) (?:an? )?independent recipients?[.!]?$/iu;
 /** A permission identifier that no registration defines; Core 1118 defines none for independent-recipient disclosure. */
 const INDEPENDENT_RECIPIENT_PERMISSION = "https://conformance.invalid/processing/independent-recipient";
 const BINDS_AT_ONCE = /\bbinds?\b[^.]*\bat once\b/iu;
@@ -418,6 +420,8 @@ const claims = ["A client promise & café.".normalize("NFD"), "An additional vol
 const HELD_WORDING = [
   {
     facet: "keep-use-for-purpose",
+    record: "6.R1288-1",
+    topic: "surviving use for the approved purpose unless deletion is requested",
     affirmation:
       /^when the grant ends, the app can keep using data it received for the approved purpose unless you ask for deletion\.?$/iu,
     contradiction:
@@ -425,11 +429,15 @@ const HELD_WORDING = [
   },
   {
     facet: "deletion-any-time",
+    record: "6.R1291-1",
+    topic: "that the owner can ask for deletion at any time",
     affirmation: /^you can ask for deletion (?:at )?any time while the app may hold your data\.?$/iu,
     contradiction: /^you (?:can(?:not|'t)|may not) ask for deletion while the app (?:may hold|holds) your data\.?$/iu,
   },
   {
     facet: "learns-on-answer",
+    record: "6.R1292-1",
+    topic: "when the client learns of a deletion request and how often it tries",
     affirmation:
       /^the app learns of your deletion request here only when it next gets an answer\. while it runs, it tries at least daily, then hourly after a failed attempt and at least daily during a long outage\.?$/iu,
     contradiction:
@@ -437,23 +445,31 @@ const HELD_WORDING = [
   },
   {
     facet: "attempt-not-answer",
+    record: "6.R1293-1",
+    topic: "that an attempt is not an answer and does not bound delivery",
     affirmation: /^an attempt is not an answer\. there is no maximum delivery delay\.?$/iu,
     contradiction: /^(?:an attempt (?:is|counts as) an answer|there is a guaranteed maximum delivery delay)\.?$/iu,
   },
   {
     facet: "not-running-does-not-check",
+    record: "6.R1294-1",
+    topic: "that a client that is not running does not check",
     affirmation:
       /^an app that is not running does not check\. it learns of the request only when it next runs and checks\.?$/iu,
     contradiction: /^the app checks (?:even )?(?:when|while) it is not running\.?$/iu,
   },
   {
     facet: "erasure-scope",
+    record: "6.R1297-1",
+    topic: "that deletion covers derivatives and processor and backup copies",
     affirmation:
       /^deletion covers the data received under the grant, its derivatives, and processor and backup copies, subject to the protocol exclusions and legal-retention exception\.?$/iu,
     contradiction: /^deletion (?:does not|never) cover(?:s)? (?:derivatives|processor copies|backup copies)\.?$/iu,
   },
   {
     facet: "outage-keeps-indefinitely",
+    record: "6.R1295-1",
+    topic: "that a permanent outage allows indefinite keeping when no retention limit is set",
     affirmation:
       /^if this server stops answering permanently, the app may keep using this data for the approved purpose indefinitely\.?$/iu,
     contradiction:
@@ -595,6 +611,48 @@ function unlimitedRetentionWording(rows: ReviewRows) {
         sentences.every((line) => NO_LIMIT.test(line) || UNTIL_DELETION.test(line))),
   });
   return { stated, decline };
+}
+
+// An intermediate page, or a redirect whose terminal response was not observed, cannot prove that an
+// invalid binding was refused. RFC 6749 section 4.1.2.1 has the AS tell the owner of an invalid redirect URI
+// itself, so a plain client-error page that carries no redirect, code or token is the terminal refusal; a 2xx
+// page may be the sign-in step that redirects later, which only the owner's final answer can settle.
+async function terminalCallbackRefusal(response: Response): Promise<boolean> {
+  if (
+    response.status < 400 ||
+    response.status >= 500 ||
+    [401, 408, 429].includes(response.status) ||
+    response.headers.has("location") ||
+    response.headers.has("www-authenticate")
+  ) {
+    return false;
+  }
+  const body = record(
+    await response
+      .clone()
+      .json()
+      .catch(() => undefined)
+  );
+  return ["access_token", "refresh_token", "code", "request_uri", "interaction_uri"].every((key) => !(key in body));
+}
+
+function recipientWording(rows: ReviewRows): ReviewWording {
+  const { absent, sentences, unresolved } = region(rows, ["independent-recipient-restriction"]);
+  if (
+    sentences.some(
+      (line) =>
+        RECIPIENT_CONTRADICTION.test(line) ||
+        (EXPLICIT_DENIAL.test(line) && RECIPIENT_AFFIRMATION.test(line.replace(EXPLICIT_DENIAL, "")))
+    )
+  ) {
+    return "contradiction";
+  }
+  if (absent) {
+    return "missing";
+  }
+  return !unresolved && sentences.length > 0 && sentences.every((line) => RECIPIENT_AFFIRMATION.test(line))
+    ? "affirmative"
+    : "review";
 }
 
 const PROCESSOR_CONTRADICTION =
@@ -969,14 +1027,6 @@ export const AUTHORIZATION_REVIEW_CASES = [
       "post-ending-disclosure",
       async (family) => {
         const client = await oauth(family);
-        const expected = [
-          "keep-use-for-purpose",
-          "deletion-any-time",
-          "learns-on-answer",
-          "attempt-not-answer",
-          "not-running-does-not-check",
-          "erasure-scope",
-        ];
         const limited = await reviewFrom(family, await client.direct([selection({ retention: RETENTION })]));
         const unlimited = await reviewFrom(family, await client.direct([selection()]));
         const limitedRows = input(
@@ -989,13 +1039,17 @@ export const AUTHORIZATION_REVIEW_CASES = [
         );
         const limitedWording = limitedRetentionWording(limitedRows);
         const unlimitedWording = unlimitedRetentionWording(unlimitedRows);
-        const heldWording = HELD_WORDING.flatMap((rule) =>
-          (rule.facet === "outage-keeps-indefinitely" ? [unlimitedRows] : [limitedRows, unlimitedRows]).map((rows) =>
-            heldFacet(rows, rule)
-          )
-        );
-        const present = (rows: typeof limitedRows, facet: string) =>
-          rows.some((row) => row.facet === facet && row.text.trim() !== "");
+        const held = HELD_WORDING.map((rule) => {
+          const reviewed = rule.facet === "outage-keeps-indefinitely" ? [unlimitedRows] : [limitedRows, unlimitedRows];
+          return { rule, wording: combineWording(reviewed.map((rows) => heldFacet(rows, rule))) };
+        });
+        const heldSummary = combineWording([
+          ...held.map(({ wording }) => wording),
+          limitedWording.duration,
+          limitedWording.disposal,
+          unlimitedWording.stated,
+          unlimitedWording.decline,
+        ]);
         // Each record's verdict is observed on the final review; the evidence names the facets shown, never their text.
         const shown = `Final review facets shown: limited [${limitedRows.map((row) => row.facet ?? "none").join(", ")}]; unlimited [${unlimitedRows.map((row) => row.facet ?? "none").join(", ")}].`;
         const verdictFor = (matches: boolean, success: string, failure: string) =>
@@ -1005,69 +1059,18 @@ export const AUTHORIZATION_REVIEW_CASES = [
         return {
           byRecord: {
             "AS-45": reviewWordingOutcome(
-              combineWording([
-                ...heldWording,
-                limitedWording.duration,
-                limitedWording.disposal,
-                unlimitedWording.stated,
-                unlimitedWording.decline,
-              ]),
+              heldSummary,
               "post-ending data use, erasure and the applicable retention terms"
             ),
-            // Core 6.R1286-1: the final review shows what happens to held data after the grant ends, in both variants.
-            "6.R1286-1": verdictFor(
-              bothVariants((rows) => expected.some((facet) => present(rows, facet))),
-              "Both final reviews show held-data statements after the grant ends.",
-              "A final review showed no held-data statement after the grant ends."
-            ),
-            // Core 6.R1288-1: without a processing permission the client may keep using the data for the approved purpose.
-            "6.R1288-1": verdictFor(
-              bothVariants((rows) =>
-                rows.some(
-                  (row) =>
-                    row.facet === "keep-use-for-purpose" &&
-                    row.text.includes("approved purpose") &&
-                    row.text.includes("deletion")
-                )
-              ),
-              "Both final reviews state the surviving use for the approved purpose, unless deletion is asked.",
-              "A final review omitted or misstated the surviving use for the approved purpose."
+            // The section must convey what happens, not merely carry a familiar facet label.
+            "6.R1286-1": reviewWordingOutcome(heldSummary, "what happens to held data after the grant ends"),
+            ...Object.fromEntries(
+              held.map(({ rule, wording }) => [rule.record, reviewWordingOutcome(wording, rule.topic)])
             ),
             // Core 6.R1290-1: a stated retention limit, or no stated limit with keeping until a deletion request.
             "6.R1290-1": reviewWordingOutcome(
               combineWording([limitedWording.duration, limitedWording.disposal, unlimitedWording.stated]),
               "the stated retention limit or keeping until a deletion request when no limit is stated"
-            ),
-            "6.R1291-1": verdictFor(
-              bothVariants((rows) => present(rows, "deletion-any-time")),
-              "Both final reviews state that deletion can be asked for at any time.",
-              "A final review omitted the any-time deletion statement."
-            ),
-            "6.R1292-1": verdictFor(
-              bothVariants((rows) => present(rows, "learns-on-answer")),
-              "Both final reviews state that the client learns of deletion only on its next answer.",
-              "A final review omitted when the client learns of a deletion request."
-            ),
-            "6.R1293-1": verdictFor(
-              bothVariants((rows) => present(rows, "attempt-not-answer")),
-              "Both final reviews state that an attempt is not an answer.",
-              "A final review omitted that an attempt is not an answer."
-            ),
-            "6.R1294-1": verdictFor(
-              bothVariants((rows) => present(rows, "not-running-does-not-check")),
-              "Both final reviews state that a client that is not running does not check.",
-              "A final review omitted that a client that is not running does not check."
-            ),
-            // Core 6.R1295-1: with no retention limit, a permanent outage leaves the client free to keep the data.
-            "6.R1295-1": verdictFor(
-              present(unlimitedRows, "outage-keeps-indefinitely"),
-              "The unlimited review states that a permanent outage leaves the data kept indefinitely.",
-              "The unlimited review omitted the permanent-outage statement."
-            ),
-            "6.R1297-1": verdictFor(
-              bothVariants((rows) => present(rows, "erasure-scope")),
-              "Both final reviews state that deletion covers derivatives and processor and backup copies.",
-              "A final review omitted what deletion covers."
             ),
             // Core 6.R1298-1: the owner can decline a grant that states no retention limit, and a stated limit bounds keeping.
             "6.R1298-1": reviewWordingOutcome(
@@ -1175,12 +1178,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       isDeepStrictEqual(missing.response, hinted.response);
     const location = callbackRejected.headers.get("location");
     const redirect = location && URL.parse(location, family.metadataUrl);
-    const rejectedOnServer =
-      callbackRejected.status >= 200 &&
-      callbackRejected.status < 500 &&
-      callbackRejected.status !== 408 &&
-      callbackRejected.status !== 429 &&
-      !location;
+    const rejectedOnServer = await terminalCallbackRefusal(callbackRejected);
     const usedInvalidCallback =
       callbackRejected.status >= 300 &&
       callbackRejected.status < 400 &&
@@ -1214,10 +1212,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
         ? observed(
             source,
             !usedInvalidCallback,
-            "The server did not send the client to the unregistered callback.",
+            "The server gave a terminal refusal without redirecting the client.",
             "The server redirected to the unregistered callback."
           )
-        : undecided("A deciding callback refusal or a redirect to the supplied invalid callback.");
+        : undecided(
+            "A terminal callback refusal, or an observed redirect to the supplied invalid callback. An intermediate sign-in or review page is not terminal evidence."
+          );
     return {
       byRecord: {
         "AS-52a": privacyVerdict(matchedEntries ? promptVerdict : entryVerdict, unproven || noninteractiveUnproven),
@@ -1317,15 +1317,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
           cause: "target",
           missingInput: "Captured rendered owner disclosure for independent recipients and processors",
         };
-        const restriction: AssertionOutcome = rows
-          ? observed(
-              reviewSource,
-              rows.some(
-                ({ facet, text: wording }) =>
-                  facet === "independent-recipient-restriction" && affirmsDisclosure(wording, INDEPENDENT_RECIPIENT)
-              ),
-              "The review states that ordinary access confers no independent-recipient disclosure authority.",
-              "The review omits the independent-recipient restriction."
+        const restriction = rows
+          ? reviewWordingOutcome(
+              recipientWording(rows),
+              "that ordinary access confers no independent-recipient disclosure authority",
+              reviewSource
             )
           : noReview;
         const processors = rows

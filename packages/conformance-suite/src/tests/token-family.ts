@@ -1584,7 +1584,14 @@ async function continuousRenewal(
         )
       : unknown;
   const issuedAt = await observedIssuanceTime(family, { token: bearer, headers: next.headers }, status);
-  return { renewal, successorExpiry: finiteExpiry("Renewed continuous token expiry", body, status, issuedAt) };
+  const successorExpiry = family.capture.attach(
+    finiteExpiry("Renewed continuous token expiry", body, status, issuedAt),
+    "case",
+    finitePositive(body.expires_in)
+      ? ["POST token endpoint (refresh)"]
+      : ["POST token endpoint (refresh)", "Token introspection"]
+  );
+  return { renewal, successorExpiry };
 }
 
 const finiteExpiration = defineCase(
@@ -1612,10 +1619,14 @@ const finiteExpiration = defineCase(
       "S10-token-security-9": capture.attach(noExpiresInOmitsExp(first.body, status), "case", INITIAL_EXPIRY_ROUTES),
     };
     const { renewal, successorExpiry } = await continuousRenewal(family, as, first);
-    const expiry =
-      successorExpiry?.outcome === "fail"
-        ? capture.attach(successorExpiry, "case", ["POST token endpoint (refresh)", "Token introspection"])
-        : finite;
+    // Evidence that the initial token expires cannot settle the lifetime of a token issued on renewal.
+    const observedLifetimes = successorExpiry ? [finite, successorExpiry] : [finite];
+    const expiry: AssertionOutcome =
+      observedLifetimes.find(({ outcome }) => outcome === "fail") ??
+      observedLifetimes.find(({ outcome }) => outcome !== "pass") ??
+      (finite.outcome === "pass" && successorExpiry?.outcome === "pass"
+        ? { ...finite, evidence: [finite.evidence[0], ...finite.evidence.slice(1), ...successorExpiry.evidence] }
+        : finite);
     const renewed = capture.attach(renewal, "case", ["POST token endpoint (refresh)"]);
     // Core 1484 and 2551 give the finite expiration and the refresh-family renewal in one sentence: a token with no
     // expiration fails both halves, and an unobserved renewal leaves the sentence Not verified, never Passed.
