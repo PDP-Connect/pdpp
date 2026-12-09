@@ -3,7 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { established, needed, stop } from "../harness/case-stop.ts";
-import type { ResourcesFamily } from "../harness/families/resources.ts";
+import type { OwnerQueryFixture, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -53,14 +53,43 @@ class OwnerProbe extends Observation {
     return this.family.fixture.cast.streams.primary;
   }
 
-  get fixture() {
-    return needed(
-      this.family.fixture.ownerQuery,
-      reason.fixture(
-        "disposable-fixture-independently-arranged-owner",
-        "Disposable fixture with independently arranged owner query controls"
-      )
+  /** Each owner-query member is needed on its own: a target supplying only some members still reaches the legs that read them. */
+  member<K extends "expansion" | "order" | "scope" | "view" | "changeView">(
+    key: K,
+    code: string,
+    text: string
+  ): NonNullable<OwnerQueryFixture[K]> {
+    return needed(this.family.fixture.ownerQuery?.[key], reason.fixture(code, text)) as NonNullable<
+      OwnerQueryFixture[K]
+    >;
+  }
+
+  get expansion() {
+    return this.member(
+      "expansion",
+      "owner-query-expansion-fixture",
+      "An owner query expansion fixture with related, other-instance and out-of-scope witnesses"
     );
+  }
+
+  get scope() {
+    return this.member(
+      "scope",
+      "owner-query-scope-fixture",
+      "An owner query scope fixture with independently scoped owner credentials"
+    );
+  }
+
+  get order() {
+    return this.member(
+      "order",
+      "owner-query-order-fixture",
+      "An owner query order fixture with seeded cursor-field values"
+    );
+  }
+
+  get view() {
+    return this.member("view", "owner-query-view-fixture", "A published owner view on the primary stream");
   }
 
   list(stream: string, query: Query = {}, token = this.owner) {
@@ -204,7 +233,7 @@ function invalidFilters(requireCode: boolean): Inspect {
   };
 }
 
-function isolatedOwnerScopes({ insideIdentity, outside }: OwnerProbe["fixture"]["scope"]) {
+function isolatedOwnerScopes({ insideIdentity, outside }: NonNullable<OwnerQueryFixture["scope"]>) {
   const inside = needed(
     insideIdentity,
     reason.fixture(
@@ -224,8 +253,8 @@ function isolatedOwnerScopes({ insideIdentity, outside }: OwnerProbe["fixture"][
 }
 
 const ownerScope: Inspect = async (probe) => {
-  const { stream, inside } = probe.fixture.scope;
-  const outside = isolatedOwnerScopes(probe.fixture.scope);
+  const { stream, inside } = probe.scope;
+  const outside = isolatedOwnerScopes(probe.scope);
   const local = await probe.list(stream);
   const controls = await Promise.all(
     outside.map(async ({ token, id, boundary }) => ({ id, boundary, response: await probe.list(stream, {}, token) }))
@@ -475,8 +504,7 @@ type ExpansionCheck = "structural" | "limit" | "instance" | "undeclared" | "scop
 function relationship(check: ExpansionCheck): Inspect {
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the expansion checks share the declared positive join and branch by Core duty.
   return async (probe) => {
-    const { fixture } = probe;
-    const { stream, parent, many, one, structuralOnly, undeclared, sameInstance, otherInstance } = fixture.expansion;
+    const { stream, parent, many, one, structuralOnly, undeclared, sameInstance, otherInstance } = probe.expansion;
     const { reply, document } = await probe.metadata(stream);
     const relationships = rows(document.relationships).map(object);
     const expansions = rows(object(document.query).expand).map(object);
@@ -518,7 +546,7 @@ function relationship(check: ExpansionCheck): Inspect {
           "an expansion confined to the parent record's instance"
         );
       } else {
-        const witnesses = isolatedOwnerScopes(fixture.scope);
+        const witnesses = isolatedOwnerScopes(probe.scope);
         const ids: string[] = [];
         for (const { token, boundary, expansionId } of witnesses) {
           const id = needed(
@@ -589,7 +617,7 @@ function relationship(check: ExpansionCheck): Inspect {
 // This error check needs advertised capabilities and actual reads, so it can also run on an adapter
 // that does not provide the stand-in's independently seeded owner-query controls.
 const invalidExpandError: Inspect = async (probe) => {
-  const stream = probe.family.fixture.ownerQuery?.expansion.stream ?? probe.primary;
+  const stream = probe.family.fixture.ownerQuery?.expansion?.stream ?? probe.primary;
   const { document, reply } = await probe.metadata(stream);
   const expansionNames = rows(object(document.query).expand).map((entry) => object(entry).name);
   const expandable = needed(
@@ -624,7 +652,7 @@ const invalidExpandError: Inspect = async (probe) => {
 };
 
 const currentSort: Inspect = async (probe) => {
-  const { stream, field, ascending, descending, keyOnly } = probe.fixture.order;
+  const { stream, field, ascending, descending, keyOnly } = probe.order;
   const { reply, document } = await probe.metadata(stream);
   probe.control(document.cursor_field === field, "the published current cursor field", reply);
   for (const [query, expected] of [
@@ -765,16 +793,16 @@ const syncProjectionCase = {
     const fields = new OwnerProbe(family, owner, "Owner sync projection with fields");
     const view = new OwnerProbe(family, owner, "Owner sync projection with a view");
     const fieldsOutcome = await observeLeg(fields, () => projectionArm(fields, { fields: "title" }, "fields"));
-    const viewOutcome = await observeLeg(view, () => projectionArm(view, { view: view.fixture.view }, "view"));
+    const viewOutcome = await observeLeg(view, () => projectionArm(view, { view: view.view }, "view"));
     return { byRecord: { "8.L2251c": joinOutcomes([fieldsOutcome, viewOutcome]) } };
   }),
   verdict: "per-record",
 } as const;
 
 const syncViewBinding: Inspect = async (probe) => {
-  const { view, changeView } = probe.fixture;
+  const { view } = probe;
   const change = needed(
-    changeView,
+    probe.family.fixture.ownerQuery?.changeView,
     reason.fixture(
       "disposable-control-changes-published-field",
       "A disposable control that changes the published field set of the same view"
