@@ -10,7 +10,7 @@ import type {
   ProcessingRegistration,
 } from "../harness/processing-profile.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import type { ProcessingSupportEvidence } from "../report/profile-scope.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { requirementById } from "../requirements/catalog.ts";
@@ -177,6 +177,37 @@ async function assessAdvertisedProfiles(
   fixture: LifecycleFixture,
   claims: ProcessingSupportEvidence | undefined
 ): Promise<CaseVerdict> {
+  const metadataResponse = await request(fixture.metadataUrl, fixture.metadataUrl);
+  if (
+    metadataResponse.status === 200 &&
+    metadataResponse.json &&
+    typeof metadataResponse.json === "object" &&
+    !Array.isArray(metadataResponse.json)
+  ) {
+    const advertised = object(metadataResponse.json).pdpp_processing_permissions_supported;
+    // Core 1144: absent or empty means the AS supports none. With no registered permission (Core 1146) no profile
+    // can be defined, so the duty has nothing to exercise (Core 2660). The observed metadata decides, not a claim.
+    if (
+      !hasRegisteredProcessingPermissions() &&
+      (advertised === undefined || (Array.isArray(advertised) && !advertised.length))
+    ) {
+      return notApplicable(
+        "Core 1144: the observed authorization-server metadata advertises no processing permission.",
+        {
+          condition: {
+            coreLine: 1144,
+            condition: "The AS advertises a processing permission whose complete defining contract it implements",
+          },
+          evidence: [
+            {
+              source: fixture.metadataUrl,
+              observation: `pdpp_processing_permissions_supported is ${advertised === undefined ? "absent" : "empty"} in the authorization-server metadata, and no processing permission is registered (Core 1146).`,
+            },
+          ],
+        }
+      );
+    }
+  }
   if (!claims?.source.trim()) {
     return notRun(
       reason.input(
@@ -185,7 +216,6 @@ async function assessAdvertisedProfiles(
       )
     );
   }
-  const metadataResponse = await request(fixture.metadataUrl, fixture.metadataUrl);
   if (
     metadataResponse.status !== 200 ||
     !metadataResponse.json ||
