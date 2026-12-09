@@ -308,6 +308,11 @@ export function otherPartyDuty(
 
 export const appDuty = (coreLine: string, basis: string): HostedClientDuty => ({ basis, coreLines: [coreLine] });
 
+/** A summary cannot close a more specific duty on the same assessed part. */
+export const CLIENT_RECORD_COMPONENTS: Readonly<Record<string, readonly string[]>> = {
+  "CL-26a": ["7.18-18"],
+};
+
 export const sharedDuty = (
   coreLine: string,
   basis: string,

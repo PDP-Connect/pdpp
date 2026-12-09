@@ -297,6 +297,8 @@ export interface ClientFixture {
     readonly selection: ClientSelection;
     readonly grant?: FixtureGrant;
     readonly accessToken: string;
+    /** Null means the observed response contained no refresh token; absent means it was not captured. */
+    readonly refreshToken?: string | null;
   }[];
   /** Whether the fixture served the configured successful refresh response. */
   readonly issuedRefresh?: () => boolean;
@@ -332,6 +334,7 @@ export interface CoreClientFixture extends ClientFixture {
     readonly selection: ClientSelection;
     readonly grant: FixtureGrant;
     readonly accessToken: string;
+    readonly refreshToken?: string | null;
   }[];
   readonly lifecycleReports: () => readonly ClientFixtureReport[];
   readonly reopenOwnerInstructions: () => void;
@@ -463,6 +466,8 @@ export interface ClientUnderTest {
    */
   readonly openUngrantedCaller?: () => Promise<{
     readonly readPage: (stream: string) => Promise<ClientActionResult>;
+    /** Grant this same caller its own independent grant for a positive comparison, after the ungranted read. */
+    readonly grantForControl?: () => Promise<ClientActionResult>;
   }>;
   /**
    * What the client needs from a reader fixture the suite starts for it when the client authorizes through its own
@@ -1919,13 +1924,20 @@ export async function createPdppClientUnderTest(
           ? { processing_permissions: [{ permission: "urn:fixture:processing" }] }
           : {}),
       }),
-    openUngrantedCaller: () =>
-      Promise.resolve({
+    openUngrantedCaller: () => {
+      let granted = false;
+      return Promise.resolve({
+        async grantForControl() {
+          const approved = await underTest.authorize(FIXTURE_SELECTION);
+          granted = approved.ok;
+          return approved;
+        },
         readPage: async (stream) =>
-          defectSet.has("serve-ungranted-caller")
+          granted || defectSet.has("serve-ungranted-caller")
             ? outbound(await underTest.readPage(stream))
             : outbound({ errorCode: "not_granted", ok: false, status: 403 }),
-      }),
+      });
+    },
     readPage: async (stream, cursor) => outbound(await underTest.readPage(stream, cursor)),
     syncAgain: async (stream) => outbound(await underTest.syncAgain(stream)),
     syncOnce: async (stream) => outbound(await underTest.syncOnce(stream)),

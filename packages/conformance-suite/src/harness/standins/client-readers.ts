@@ -124,6 +124,24 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
           },
         };
       },
+      async readSyncPage(stream, changesSince) {
+        const query = new URLSearchParams({ changes_since: changesSince });
+        const rs = await fetch(`${fixtureUrl}/v1/streams/${stream}/records?${query}`, {
+          headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
+        });
+        const envelope = rs.ok
+          ? validateListEnvelope<SyncRecord>(
+              (await rs.json()) as { object?: unknown; data?: unknown; has_more?: unknown; next_cursor?: unknown }
+            )
+          : undefined;
+        const accepted = envelope?.kind === "valid";
+        return {
+          ok: accepted,
+          status: rs.status,
+          records: accepted ? envelope.data.filter((row) => !("deleted" in row)) : [],
+          ...(accepted && { sourceClaims: { recordAbsent: false, collectionComplete: false } }),
+        };
+      },
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one reader carries each seeded defect switch.
       async readPage(stream) {
         const refused = { ok: false, status: 0, records: [], verifiedEvidenceIds: [] };

@@ -163,7 +163,7 @@ export function createFixtureAuthorization(
     );
   const pushed = new Map<string, { params: URLSearchParams; expiresAt: number }>();
   const codes = new Map<string, PendingCode>();
-  const issued: { selection: Detail; grant: FixtureGrant; accessToken: string }[] = [];
+  const issued: { selection: Detail; grant: FixtureGrant; accessToken: string; refreshToken: string | null }[] = [];
   let owner: ClientFixtureApproval = {};
   let metadataOverride: ClientFixtureAuthorizationMetadata = {};
 
@@ -410,7 +410,12 @@ export function createFixtureAuthorization(
       oauthJson(response, 400, { error: "invalid_grant" });
       return;
     }
-    issued.push({ selection: approval.selection, grant, accessToken: result.access_token });
+    issued.push({
+      selection: approval.selection,
+      grant,
+      accessToken: result.access_token,
+      refreshToken: typeof result.refresh_token === "string" ? result.refresh_token : null,
+    });
     options.onTokenIssued?.({ issuedAt: now, response: result });
     tokenReply(response, result);
   }

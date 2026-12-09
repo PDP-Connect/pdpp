@@ -14,11 +14,10 @@ import { renderAssessmentText } from "../src/report/assessment-text.ts";
 import { assessmentView } from "../src/report/assessment-view.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionEvidence, AssertionResult } from "../src/report/result.ts";
-import { UNDECLARED_SERVICE_PART } from "../src/report/result.ts";
 import type { RequirementRecord } from "../src/requirements/catalog.ts";
 import type { TargetDeclarations } from "../src/requirements/declared-outcomes.ts";
 import { declarationFor, inapplicabilityProblem } from "../src/requirements/declared-outcomes.ts";
-import { HOLDER_DUTY_GROUPS, hostedClientServiceProblem } from "../src/requirements/other-party.ts";
+import { HOLDER_DUTY_GROUPS, hostedClientServiceProblem, sharedDuty } from "../src/requirements/other-party.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import {
   FIXTURE_AUDITED_REVISION,
@@ -108,13 +107,13 @@ test("an invalid hosted-service declaration places no duty elsewhere", () => {
   }
 });
 
-test("an observed failure always wins over a declaration, and an observed pass stays a pass", () => {
+test("an observed failure wins over an other-party declaration; an unscoped pass does not", () => {
   const failed = assess("4.4-8", hosted, [fail("case-4.4-8")]);
   assert.equal(failed.records[0]?.outcome, "fail");
   assert.equal(failed.counts.otherParty, 0);
   assert.equal(failed.exitCode, 1);
   const passed = assess("4.4-8", hosted, [pass("case-4.4-8")]);
-  assert.equal(passed.records[0]?.outcome, "pass");
+  assert.equal(passed.records[0]?.outcome, "not-verified");
   assert.equal(passed.counts.otherParty, 0);
 });
 
@@ -430,7 +429,7 @@ test("the service judges handoff and relaying a choice while the app owns its co
   assert.ok(markdown.includes("before handing"));
 });
 
-test("app-allocated disconnect observations retain the app duty when the case passes", () => {
+test("app-allocated disconnect observations retain the app duty without crediting an undeclared part", () => {
   for (const id of ["CL-25b", "P4-1"]) {
     const result: AssertionResult = {
       caseId: `case-${id}`,
@@ -439,9 +438,9 @@ test("app-allocated disconnect observations retain the app duty when the case pa
     };
     const report = assess(id, SERVICE_DECLARATIONS, [result]);
     const [row] = report.records;
-    assert.equal(row?.outcome, "pass", id);
-    // The part is the declared one; with none declared it is the fixed label, never the case's evidence text.
-    assert.equal(row?.assessedPart, UNDECLARED_SERVICE_PART, id);
+    assert.equal(row?.outcome, "not-verified", id);
+    assert.equal(row?.assessedPart, undefined, id);
+    assert.equal(report.counts.scopedPass, 0, id);
     assert.equal(row?.otherParty?.dataHolder, FIXTURE_DATA_HOLDER, id);
     const failed = assess(id, SERVICE_DECLARATIONS, [fail(result.caseId)]);
     assert.equal(failed.records[0]?.outcome, "fail");
@@ -449,8 +448,17 @@ test("app-allocated disconnect observations retain the app duty when the case pa
   }
 });
 
+const ASSESSED_DISCONNECT_PART = "The service relays the application choice.";
+const declaredDisconnectPart = (id: string): TargetDeclarations => ({
+  ...SERVICE_DECLARATIONS,
+  hostedClientDuties: {
+    ...SERVICE_DECLARATIONS.hostedClientDuties,
+    [id]: sharedDuty("2644", "The app handles its copy.", ASSESSED_DISCONNECT_PART, [`case-${id}`]),
+  },
+});
+
 test("a scoped success has its own JSON count and names the remaining duty in the main Markdown list", () => {
-  const report = assess("CL-25b", SERVICE_DECLARATIONS, [pass("case-CL-25b")]);
+  const report = assess("CL-25b", declaredDisconnectPart("CL-25b"), [pass("case-CL-25b")]);
   assert.equal(report.counts.pass, 0);
   assert.equal(report.counts.scopedPass, 1);
   const markdown = renderAssessmentMarkdown(report);
@@ -490,7 +498,7 @@ test("a mismatched hosted client statement explains its affected rows and preser
 });
 
 test("an all-scoped required verdict names the subject and the remaining duty", () => {
-  const report = assess("CL-25b", SERVICE_DECLARATIONS, [pass("case-CL-25b")]);
+  const report = assess("CL-25b", declaredDisconnectPart("CL-25b"), [pass("case-CL-25b")]);
   const view = assessmentView(report);
   assert.equal(report.exitCode, 0);
   assert.equal(view.requiredScopedPass, 1);
@@ -503,7 +511,7 @@ test("an all-scoped required verdict names the subject and the remaining duty", 
 test("no scoped-pass row prints the case's evidence text as the part assessed", () => {
   const secret = "EVIDENCE-TEXT-THAT-IS-NOT-A-DECLARED-PART";
   for (const id of ["CL-25b", "P4-1"]) {
-    const report = assess(id, SERVICE_DECLARATIONS, [
+    const report = assess(id, declaredDisconnectPart(id), [
       {
         caseId: `case-${id}`,
         outcome: "pass",
@@ -511,11 +519,11 @@ test("no scoped-pass row prints the case's evidence text as the part assessed", 
       },
     ]);
     assert.equal(report.counts.scopedPass, 1, id);
-    assert.equal(report.records[0]?.assessedPart, UNDECLARED_SERVICE_PART, id);
+    assert.equal(report.records[0]?.assessedPart, ASSESSED_DISCONNECT_PART, id);
     const view = assessmentView(report);
     assert.ok(view.sharedDuties.length > 0, id);
     for (const duty of view.sharedDuties) {
-      assert.equal(duty.assessedPart, UNDECLARED_SERVICE_PART, id);
+      assert.equal(duty.assessedPart, ASSESSED_DISCONNECT_PART, id);
     }
     // Case evidence is printed in its own section; a scoped-pass row and its "Assessed here" line carry none of it.
     const rows = (text: string) =>
