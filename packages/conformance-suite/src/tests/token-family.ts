@@ -756,6 +756,27 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
 
 const WHOLE_SECOND_MS = 1000;
 
+/**
+ * The family a grant-expiry case acts on. A target with an owner expiry control is asked for a chosen expiry on its
+ * ordinary family. A target whose expiry comes from operator policy supplies `shortLived`, a client configured with a
+ * short grant lifetime; the case then asks for no expiry and judges against the expiry the product states for the
+ * issued grant.
+ */
+function expiryFamily(family: CapturingTokenFamily): { subject: CapturingTokenFamily; requestExpiry: boolean } {
+  const { shortLived } = family;
+  if (!shortLived) {
+    return { subject: family, requestExpiry: true };
+  }
+  return {
+    subject: {
+      ...shortLived,
+      capture: family.capture,
+      introspect: async (token) => family.capture.introspection(await shortLived.introspect(token)),
+    },
+    requestExpiry: false,
+  };
+}
+
 /** The first instant strictly beyond all subsecond values represented by the reported whole second. */
 function afterReportedExpiry(deadline: number): number {
   return deadline + WHOLE_SECOND_MS;
@@ -800,19 +821,22 @@ function capturedSingleUse(known: NonNullable<CapturedTokenIntrospectionLifecycl
 /** The single-use window decision. `expiry` receives the 8.L2000a observation from the positive introspection. */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep the ordered clock, token and replay observations together so their precedence stays visible.
 async function singleUseWindowDecision(
-  family: CapturingTokenFamily,
+  supplied: CapturingTokenFamily,
   expiry: { exp?: AssertionOutcome }
 ): Promise<AssertionOutcome> {
+  const { subject: family, requestExpiry } = expiryFamily(supplied);
   const advance = needed(
     family.controls?.advanceTo,
     reason.control("tokens.controls.advanceTo", "Controlled clock for the single-use read window")
   );
-  needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
-  const expiresAt = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
+  let choice: TokenOwnerChoice | undefined;
+  if (requestExpiry) {
+    needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
+    const expiresAt = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
+    choice = { expiresAt: expiresAt.toISOString().replace(FRACTION, "Z") };
+  }
   const as = await oauth(family);
-  const granted = await issue(family, as, true, {
-    expiresAt: expiresAt.toISOString().replace(FRACTION, "Z"),
-  });
+  const granted = await issue(family, as, true, choice);
   const status = tokenObservation(await family.introspect(granted.token));
   if (status.active !== true) {
     return unresolved("Initial single-use token introspection", "A decoded active status with the token expiry");
@@ -2441,15 +2465,23 @@ const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-t
   );
 });
 
-const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token", async (family) => {
+const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token", async (supplied) => {
+  const { subject: family, requestExpiry } = expiryFamily(supplied);
   const advance = needed(
     family.controls?.advanceTo,
     reason.control("tokens.controls.advanceTo", "Controlled clock for the grant expiry")
   );
-  needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
-  const expiresAt = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
+  let choice: TokenOwnerChoice | undefined;
+  if (requestExpiry) {
+    needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
+    const requested = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
+    choice = { expiresAt: requested.toISOString().replace(FRACTION, "Z") };
+  }
   const as = await oauth(family);
-  const granted = await issue(family, as, false, { expiresAt: expiresAt.toISOString().replace(FRACTION, "Z") });
+  const granted = await issue(family, as, false, choice);
+  // The expiry the product states for the issued grant: the requested one when the owner chose it, else its own.
+  const expiresAtMs = epoch(granted.grant.expires_at);
+  established(Number.isFinite(expiresAtMs), reason.fixture("issued-grant-expiry", "Issued grant expiry"));
   const refresh = needed(
     granted.refresh,
     reason.fixture("refresh-credential-continuous-grant", "Refresh credential of a continuous grant")
@@ -2458,7 +2490,7 @@ const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token"
     tokenObservation(await family.introspect(granted.token)).active === true,
     reason.fixture("initially-active-token-status", "Initially active token status")
   );
-  await advance(expiresAt.getTime() + 1000);
+  await advance(expiresAtMs + 1000);
   const token = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
   const refreshed = await as.refresh(refresh).catch(() => undefined);
   const lifecycleResponse = await as.lifecycle(granted.id, refresh).catch(() => undefined);
@@ -2484,7 +2516,7 @@ const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token"
   return observed(
     "Introspection, refresh exchange and lifecycle assessment after the grant's expiry",
     outcome === "pass",
-    "After the owner-set expiry the token was inactive, refresh issued nothing, and the assessment reported the grant expired.",
+    "After the grant's stated expiry the token was inactive, refresh issued nothing, and the assessment reported the grant expired.",
     "An expired grant still produced an active token, a refreshed token, or a positive assessment."
   );
 });
