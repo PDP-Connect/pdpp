@@ -3226,13 +3226,21 @@ const lifecycleAnswerAndFirstEnding = defineCase(
       first.id !== second.id,
       reason.fixture("two-independently-issued-grant-identifiers", "Two independently issued grant identifiers")
     );
-    // A public client authenticates a query with `token` (Core 1712). The first grant's token covers the first grant only;
-    // the answer still carries one entry per requested grant, in request order, with the other grant's entry an error.
-    const ordered = await as.lifecycleForm([
-      ["grant_id", second.id],
-      ["grant_id", first.id],
-      ...(family.client.authentication === "public" ? ([["token", first.token]] as [string, string][]) : []),
-    ]);
+    // A public client authenticates a query with `token` (Core 1712) and MUST send grant_id once (Core 1698): only a
+    // confidential client may ask about several grants in one query. A public client is therefore asked about the first
+    // grant alone; the multi-grant order duty is then left to a confidential client.
+    const isPublic = family.client.authentication === "public";
+    const ordered = await as.lifecycleForm(
+      isPublic
+        ? [
+            ["grant_id", first.id],
+            ["token", first.token],
+          ]
+        : [
+            ["grant_id", second.id],
+            ["grant_id", first.id],
+          ]
+    );
     const body = object(ordered.json);
     const entries = rows(body.grants).map(object);
     const onSuccess = (holds: boolean): Decision => {
@@ -3256,21 +3264,26 @@ const lifecycleAnswerAndFirstEnding = defineCase(
       ),
       "lifecycle"
     );
-    const order = capture.attach(
-      judgement(
-        "Lifecycle answer body for two requested grants",
-        onSuccess(
-          Object.keys(body).join(",") === "grants" &&
-            entries.length === 2 &&
-            entries[0]?.grant_id === second.id &&
-            entries[1]?.grant_id === first.id
-        ),
-        "The body had one grants member with one entry per requested grant, in request order.",
-        "The successful body's grants entries did not follow the request order or its member set.",
-        "A successful lifecycle answer for two grants"
-      ),
-      "lifecycle"
-    );
+    const order = isPublic
+      ? unresolved(
+          "Lifecycle answer body for two requested grants",
+          "A confidential client, the only kind Core 1698 lets ask about several grants in one query"
+        )
+      : capture.attach(
+          judgement(
+            "Lifecycle answer body for two requested grants",
+            onSuccess(
+              Object.keys(body).join(",") === "grants" &&
+                entries.length === 2 &&
+                entries[0]?.grant_id === second.id &&
+                entries[1]?.grant_id === first.id
+            ),
+            "The body had one grants member with one entry per requested grant, in request order.",
+            "The successful body's grants entries did not follow the request order or its member set.",
+            "A successful lifecycle answer for two grants"
+          ),
+          "lifecycle"
+        );
     return { byRecord: { "7-1720-0": shape, "7-1720-1": order, ...(await observeLaterEnding(family, as, first)) } };
   },
   ["7-1720-1", "7-1731-0", "7-1731-3", "7-1748-6"],
