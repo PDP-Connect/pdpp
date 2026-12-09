@@ -323,7 +323,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "RS-13/owner-reads-records-without-a-grant": ALL,
   "RS-14/owner-stream-metadata-is-whole": ALL,
   "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,
-  "AS-8/token-family-immediate-introspection-revocation": ALL,
   // AS-20/token-family-no-single-use-refresh-token is per-record (listed in PER_RECORD_CASES): its case decides each
   // record separately and lists here only the records no exchange in the stand-in can show.
   "AS-35/token-family-continuous-token-finite-expiration": {
@@ -421,6 +420,7 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   // One positive introspection exchange decides the client-facing members (8.L1995a and siblings) and S10-token-security-3 as separate observations.
   "8.L1995a/token-family-introspection-response-members",
   // One single-use exchange decides the first token's window (AS-10) and its positive introspection's exp (8.L2000a) as separate observations.
+  "AS-8/token-family-immediate-introspection-revocation",
   "AS-10/token-family-first-single-use-window",
   // One expiry exchange decides the continuous token's finite expiration and the agreement of expires_in with exp as separate observations.
   "AS-35/token-family-continuous-token-finite-expiration",

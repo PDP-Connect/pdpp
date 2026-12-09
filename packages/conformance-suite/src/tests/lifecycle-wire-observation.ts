@@ -8,14 +8,14 @@ import type { ClientUnderTest, CoreClientFixture } from "../harness/client-adapt
 import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../harness/client-oauth.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import { request } from "../harness/http.ts";
-import type { WireEvaluation, WireGroup } from "../harness/lifecycle-wire-trace.ts";
+import type { LifecycleWireTrace, WireEvaluation, WireGroup } from "../harness/lifecycle-wire-trace.ts";
 import { evaluateWire } from "../harness/lifecycle-wire-trace.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { givenSelection } from "./client-observation.ts";
 import { unverified } from "./held-data.ts";
 import { registerHeldDataReadback } from "./held-data-readbacks.ts";
-import { deploymentCase, object } from "./lifecycle-case.ts";
+import { deploymentCase, lifecycleProvenance, object } from "./lifecycle-case.ts";
 
 const AUTHORITY_SCOPE = /(?:^| )(?:read|processing)(?: |$)/u;
 const SENTENCE_END = /\.$/u;
@@ -58,9 +58,20 @@ const wireCase = (requirementId: string, suffix: string, assertion: string, grou
     if (trace.configuration && (trace.configuration.endpoint !== endpoint || trace.configuration.issuer !== issuer)) {
       return unverified("The records' configured endpoint or issuer differs from live RFC 8414 discovery.");
     }
-    return wireVerdict(
+    const verdict = wireVerdict(
       evaluateWire(trace, { ...trace.configuration, endpoint, issuer, proofWindowMs: trace.proofWindowMs }, group)
     );
+    return verdict.outcome === "pass"
+      ? {
+          ...verdict,
+          observation: {
+            kind: "adapter-observed",
+            ...lifecycleProvenance(
+              trace.provenance.origin === "operator-ordinary-traffic" ? trace.provenance.configurationDigest : undefined
+            ),
+          },
+        }
+      : verdict;
   });
 
 const AUTHORITY_FIELDS = [
@@ -136,6 +147,37 @@ async function observeRecoveryRequest(client: ClientUnderTest): Promise<ReturnTy
   return recovery.ok ? pass() : unverified("The peer did not complete the correctly shaped recovery control.");
 }
 
+function clientWireObservation(
+  verdict: CaseVerdict,
+  trace: Partial<Pick<LifecycleWireTrace, "provenance">>
+): CaseVerdict {
+  const { provenance: captured } = trace;
+  const captureId = captured?.captureId;
+  const provenance =
+    verdict.outcome === "pass"
+      ? lifecycleProvenance(captured?.origin === "operator-ordinary-traffic" ? captured.configurationDigest : undefined)
+      : {};
+  if (!captured || typeof captureId !== "string") {
+    return { ...verdict, observation: { kind: "adapter-observed", ...provenance } };
+  }
+  return {
+    ...verdict,
+    observation: {
+      kind: "adapter-observed",
+      ...provenance,
+      ...(captured.origin === "synthetic-fixture"
+        ? { wireTraceSource: "seeded" as const }
+        : captured.source && { wireTraceSource: captured.source }),
+      deployment: {
+        adapterId: captureId,
+        operationSurfaces: ["lifecycle requests as the client captured them"],
+        storageSurfaces: ["client egress capture", "AS decision record", "credential configuration"],
+        failureDomains: ["the operator's own captured records"],
+      },
+    },
+  };
+}
+
 /**
  * Client-role cases judge only what the client's own capture shows it sent.
  * No outbound request is made: the adapter or client hands over records.
@@ -148,9 +190,13 @@ const clientWireCase = (suffix: string, assertion: string, group: WireGroup): Co
   async run({ adapter, client }) {
     const read = client?.lifecycleWireTrace ?? adapter.lifecycleWireTrace;
     if (!read) {
-      return client && group === "client-recovery-request"
-        ? observeRecoveryRequest(client)
-        : unverified("No passive record reader for the client's lifecycle requests.");
+      if (!(client && group === "client-recovery-request")) {
+        return unverified("No passive record reader for the client's lifecycle requests.");
+      }
+      const result = await observeRecoveryRequest(client);
+      return result.outcome === "pass"
+        ? { ...result, observation: { kind: "adapter-observed", ...lifecycleProvenance(undefined) } }
+        : result;
     }
     const trace = await read();
     if (!trace?.configuration) {
@@ -165,25 +211,7 @@ const clientWireCase = (suffix: string, assertion: string, group: WireGroup): Co
         "The request carried exactly one lifecycle recovery detail and asked for no read or processing authority."
       );
     }
-    const captureId = trace.provenance?.captureId;
-    if (typeof captureId !== "string") {
-      return verdict;
-    }
-    return {
-      ...verdict,
-      observation: {
-        kind: "adapter-observed",
-        ...(trace.provenance.origin === "synthetic-fixture"
-          ? { wireTraceSource: "seeded" as const }
-          : trace.provenance.source && { wireTraceSource: trace.provenance.source }),
-        deployment: {
-          adapterId: captureId,
-          operationSurfaces: ["lifecycle requests as the client captured them"],
-          storageSurfaces: ["client egress capture", "AS decision record", "credential configuration"],
-          failureDomains: ["the operator's own captured records"],
-        },
-      },
-    };
+    return clientWireObservation(verdict, trace);
   },
 });
 

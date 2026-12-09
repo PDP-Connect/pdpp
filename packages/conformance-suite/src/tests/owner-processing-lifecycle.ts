@@ -25,7 +25,9 @@ import {
   refusedRead,
   status,
   successfulRead,
+  unboundCapture,
 } from "./owner-lifecycle-kit.ts";
+import { processingOutageNotice } from "./owner-notice-observation.ts";
 import {
   absentProcessingArm,
   acquiredRecord,
@@ -39,11 +41,6 @@ import {
 } from "./owner-processing-kit.ts";
 
 const EXPIRY_INTERVAL = 15_000;
-const PERMANENT_OUTAGE = /\b(?:never answers again|stops answering for good|permanently stops answering)\b/iu;
-const MAY_KEEP = /\b(?:may|can) (?:keep|retain) (?:the|its) (?:data|copy)\b/iu;
-const NO_AUTHORITY =
-  /\b(?:gains? no (?:use or processing|processing or use) authority|(?:may|can)not (?:use or process|process or use))\b/iu;
-
 function scoped(verdict: AssertionOutcome, profile: LifecycleProcessingProfile): AssertionOutcome {
   if (verdict.outcome !== "pass" && verdict.outcome !== "fail") {
     return verdict;
@@ -262,15 +259,13 @@ const outage = ownerCase("processing-grant-delete-discloses-permanent-outage", [
       const reply = await select({ grantId: grant.grantId }, "delete");
       const row = ownerRow(reply, grant.grantId);
       need(row.selected === "delete", "The selected delete disposition in the owner confirmation");
-      const wording = object(row.delete).outage;
-      return observed(
-        typeof wording === "string" &&
-          PERMANENT_OUTAGE.test(wording) &&
-          MAY_KEEP.test(wording) &&
-          NO_AUTHORITY.test(wording),
-        "The outage explanation allows keeping the data and grants neither use nor processing authority.",
-        [reply],
-        decodedOwner(reply)
+      if (!decodedOwner(reply) || unboundCapture(reply)) {
+        return { outcome: "not-verified", missingInput: "A decoded, bound processing delete notice." };
+      }
+      return processingOutageNotice(
+        object(row.delete).outage,
+        grant.grantId,
+        await fixture.erasureEvidence?.ownerNotice?.(grant.grantId)
       );
     }),
   };

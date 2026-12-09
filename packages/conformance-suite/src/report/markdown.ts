@@ -432,6 +432,9 @@ function renderSection9Scenarios(report: ReportView): string {
       const findings = assertion.evidenceByRole.map(({ role, outcome }) => `${role}: ${outcome}`).join(", ");
       const detail = [
         assertion.detail,
+        assertion.observation?.provenanceNote,
+        assertion.observation?.configurationDigest &&
+          `Build/configuration digest: ${assertion.observation.configurationDigest}`,
         assertion.applicableWhen && `Applies when: ${assertion.applicableWhen}`,
         assertion.sourcedAbsence &&
           `Empty processing inventory (source ${"source" in assertion.sourcedAbsence ? assertion.sourcedAbsence.source : `sha256:${assertion.sourcedAbsence.sourceSha256}`})`,

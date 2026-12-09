@@ -136,7 +136,7 @@ function signedStatementLabel(screened: boolean, kind: string): string {
 }
 
 function assertionView(assertion: AssessedAssertion, row: RecordAssessment | undefined) {
-  const { accountModel, wireTraceSource } = assertion;
+  const { accountModel, wireTraceSource, configurationDigest, provenanceNote } = assertion;
   const duty = row?.assessedPart && row.otherParty;
   const remainingDuty = duty && `Duty of ${assessmentText(duty.dataHolder)}: ${assessmentText(duty.basis)}`;
   const modelMode = accountModel === undefined ? undefined : ACCOUNT_MODEL_LABELS[accountModel];
@@ -155,6 +155,8 @@ function assertionView(assertion: AssessedAssertion, row: RecordAssessment | und
     remainingDuty,
     staleStatement: staleStatement === undefined ? undefined : assessmentText(staleStatement),
     wireTraceSource,
+    configurationDigest,
+    provenanceNote,
   };
   // biome-ignore lint/style/useDefaultSwitchClause: exhaustive over the outcome union; a default would hide a newly added outcome from the compiler.
   switch (assertion.outcome) {

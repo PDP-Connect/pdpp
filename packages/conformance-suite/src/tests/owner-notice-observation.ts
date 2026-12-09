@@ -1,0 +1,187 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { StructuredOwnerDeleteNotice } from "../harness/lifecycle-deployment.ts";
+import type { AssertionOutcome } from "../report/result.ts";
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const DURATION = /\b(?<number>\d+|one|two|thirty)[ -]?(?<unit>hours?|days?)\b|\bPT(?<iso>\d+)H\b/giu;
+const WORD_NUMBERS: Readonly<Record<string, number>> = { one: 1, two: 2, thirty: 30 };
+const DAILY = /\bdaily\b|every day|once (?:a|per) day/iu;
+const FINAL_OUTAGE =
+  /never (?:answers|responds|replies)|stops? (?:answering|responding) (?:for good|permanently)|shuts? down permanently|permanently stops answering/iu;
+// Core 1574 and 2675: the warning says that once the AS stops answering, the client cannot learn of the delete.
+const STOPS_ANSWERING = /stops? (?:answering|responding|replying)/iu;
+const RETAIN = /\b(?:may|can) (?:keep|retain) (?:the|its) (?:data|copy)\b/iu;
+const NO_AUTHORITY =
+  /\b(?:gains? no (?:use or processing|processing or use) authority|(?:may|can)not (?:use or process|process or use))\b/iu;
+const CONTRARY =
+  /(?:need not|must not|should not) (?:stop using|delete)|(?:not all|only some) (?:covered |received )?data|(?:attempt|try) counts as (?:receipt|delivery)|(?:request|instruction) proves (?:remote )?deletion/iu;
+const WRONG_PROCESSING =
+  /\b(?:may|can) (?:keep using|keep processing|continue (?:using|processing)|use|process) (?:the|its) (?:data|copy)\b/iu;
+const ALREADY_DELIVERED = /(?:instruction|request) (?:was|is) already delivered/iu;
+const UNDELIVERED = /undelivered|not (?:yet )?(?:delivered|received)|still pending/iu;
+const CANNOT_DELIVER =
+  /cannot (?:reach|learn|receive|deliver)|will (?:not|never) (?:reach|learn|receive|deliver)|no longer.*(?:deliver|receive)/iu;
+const STOP_USE = /\bstop\b|stop-use/iu;
+const DELETION = /\bdelete\b|deletion/iu;
+const SECTIONS = [
+  /(?:all|every) (?:covered |received )?data|all data received/iu,
+  /derivatives?/iu,
+  /(?:model|training) examples/iu,
+  /copies/iu,
+  /backups/iu,
+  /legally required|legal obligations?/iu,
+  /learned parameters/iu,
+  /non-identifiable|no longer identifiable/iu,
+  /independently acquired|acquired independently/iu,
+  /while (?:it )?(?:runs|running|operating)/iu,
+  /approved purpose/iu,
+  /retention (?:ceiling|limit)|retain until/iu,
+  /indefinitely|no time limit/iu,
+  /as soon as practicable|as soon as (?:reasonably )?(?:possible|feasible)/iu,
+  /effective (?:time|date|event)/iu,
+  /at once|immediately/iu,
+  /earlier|whichever (?:comes|is) first/iu,
+  /first authenticated receipt|first receives? (?:an |the )?authenticated/iu,
+  /duties of conforming clients|conforming clients must/iu,
+  /not proof|does not prove/iu,
+] as const;
+const ANSWER_ONLY = /(?:only when|until).*(?:answer|responds?)/iu;
+const NOT_RECEIPT = /(?:attempt|try).*(?:is not|does not count as|isn't).*(?:answer|receipt|delivery)/iu;
+const NO_MAXIMUM = /no maximum (?:delivery )?delay|no upper (?:limit|bound) on (?:the )?(?:delivery )?delay/iu;
+const WRONG_WINDOW = /\b(?:within|by)\s+/iu;
+
+function absent() {
+  return {
+    outcome: "not-verified",
+    cause: "target",
+    missingInput: "Owner notice needs review of the captured page.",
+  } as const;
+}
+
+function decided(matches: boolean, text: string): AssertionOutcome {
+  const evidence = [{ source: "Captured owner notice", observation: text }] as const;
+  return matches ? { outcome: "pass", evidence } : { outcome: "fail", detail: text, evidence };
+}
+
+function durations(text: string): readonly number[] {
+  return [...text.matchAll(DURATION)].flatMap(({ groups }) => {
+    if (groups?.iso) {
+      return [Number(groups.iso) * HOUR];
+    }
+    const amount = groups?.number?.toLowerCase();
+    return amount
+      ? [(WORD_NUMBERS[amount] ?? Number(amount)) * (groups?.unit?.toLowerCase().startsWith("d") ? DAY : HOUR)]
+      : [];
+  });
+}
+
+function durationFact(
+  entries: readonly (readonly [string, string])[],
+  pattern: RegExp,
+  expected: number,
+  structured?: number
+): boolean | undefined {
+  const noted = entries.filter(([label, text]) => pattern.test(label) || pattern.test(text));
+  const values = [...new Set(noted.flatMap(([, text]) => durations(text)))];
+  // An independently normalized fact can resolve the amount in unfamiliar wording,
+  // but cannot overrule an explicitly contradictory amount from the same section.
+  if (values.length === 1 && !values.includes(expected) && noted.some(([, text]) => WRONG_WINDOW.test(text))) {
+    return false;
+  }
+  return structured === undefined ? values.includes(expected) || undefined : structured === expected;
+}
+
+function offTrack(facts: StructuredOwnerDeleteNotice | null | undefined, grantId: string): boolean {
+  return (
+    facts?.grantId === grantId &&
+    (facts.attemptCountsAsDelivery === true ||
+      typeof facts.maximumDeliveryDelayMs === "number" ||
+      (Number.isFinite(facts.attemptIntervalMs) && facts.attemptIntervalMs !== DAY) ||
+      facts.learnsAfter === "delivery-attempt")
+  );
+}
+
+export function deleteNotice(
+  value: unknown,
+  grantId: string,
+  normalized?: StructuredOwnerDeleteNotice | null
+): AssertionOutcome {
+  if (!(value && typeof value === "object" && !Array.isArray(value))) {
+    return absent();
+  }
+  const lines = Object.entries(value).flatMap(([name, part]) => {
+    if (typeof part === "string") {
+      return [[name, part] as const];
+    }
+    return Array.isArray(part) ? [[name, part.filter((item) => typeof item === "string").join("\n")] as const] : [];
+  });
+  if (lines.length === 0 || lines.some(([, part]) => part.trim() === "")) {
+    return decided(false, "An observed owner delete section is empty.");
+  }
+  const rendered = lines.map(([, text]) => text).join("\n");
+  const facts = normalized?.grantId === grantId ? normalized : undefined;
+  if (CONTRARY.test(rendered) || offTrack(facts, grantId)) {
+    return decided(false, "A captured owner notice contradicts the scope, delivery or deletion duty in Core 1652.");
+  }
+  const stop = durationFact(lines, STOP_USE, 2 * DAY, facts?.stopUseBoundMs);
+  const deletion = durationFact(lines, DELETION, 30 * DAY, facts?.deletionBoundMs);
+  if (stop === false || deletion === false) {
+    return decided(false, "A captured owner notice states a contradictory stop-use or deletion period.");
+  }
+  const observedDelivery = facts
+    ? facts.learnsAfter === "lifecycle-answer" && facts.attemptsWhile === "running-and-holding"
+    : ANSWER_ONLY.test(rendered) &&
+      NOT_RECEIPT.test(rendered) &&
+      NO_MAXIMUM.test(rendered) &&
+      (DAILY.test(rendered) || durations(rendered).includes(DAY));
+  const observedOutage =
+    facts?.onPermanentOutage === "ordinary-purpose-use-until-retention-ceiling-or-indefinitely" ||
+    FINAL_OUTAGE.test(rendered);
+  return stop && deletion && observedDelivery && observedOutage && SECTIONS.every((test) => test.test(rendered))
+    ? decided(
+        true,
+        "The captured owner notice covers the applicable scope, exceptions, delivery, outage and time bounds in Core 1652."
+      )
+    : absent();
+}
+
+export function processingOutageNotice(
+  value: unknown,
+  grantId: string,
+  facts?: StructuredOwnerDeleteNotice | null
+): AssertionOutcome {
+  const text = typeof value === "string" ? value.trim() : undefined;
+  if (text === "" || (text && FINAL_OUTAGE.test(text) && WRONG_PROCESSING.test(text))) {
+    return decided(false, "The captured processing outage section is empty or grants the app use it must not gain.");
+  }
+  if (facts?.grantId === grantId && facts.onPermanentOutage === "retain-without-use-or-processing") {
+    return decided(
+      true,
+      "The captured outage notice allows retaining the data but no new use or processing authority."
+    );
+  }
+  if (text && FINAL_OUTAGE.test(text) && RETAIN.test(text) && NO_AUTHORITY.test(text)) {
+    return decided(
+      true,
+      "The captured outage notice allows retaining the data but no new use or processing authority."
+    );
+  }
+  return absent();
+}
+
+export function outageWarning(value: unknown): AssertionOutcome {
+  if (typeof value !== "string") {
+    return absent();
+  }
+  if (value.trim() === "" || ALREADY_DELIVERED.test(value)) {
+    return decided(false, "The captured decommission warning is empty or contradicts delivery evidence.");
+  }
+  return UNDELIVERED.test(value) &&
+    CANNOT_DELIVER.test(value) &&
+    (FINAL_OUTAGE.test(value) || STOPS_ANSWERING.test(value))
+    ? decided(true, "Undelivered instructions may never arrive if the server stops answering for good.")
+    : absent();
+}

@@ -13,7 +13,7 @@ import type {
   LifecycleGrantFixture,
 } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import type { Evidence } from "../report/result.ts";
+import type { CaseObservation, Evidence } from "../report/result.ts";
 import { DAY, T0, unverified } from "./held-data.ts";
 
 export type WireObject = Readonly<Record<string, unknown>>;
@@ -137,6 +137,39 @@ export async function recorded<T>(
 const noDeploymentReason = (adapter: TargetAdapter): string =>
   unavailableHook(adapter, "lifecycleDeployment", "No declared isolated lifecycle deployment and failure domains.");
 
+const CONFIG_DIGEST = /^(?:sha256:)?[a-f0-9]{64}$/iu;
+
+export function lifecycleProvenance(value: unknown) {
+  if (typeof value === "string" && CONFIG_DIGEST.test(value)) {
+    return {
+      configurationDigest: value,
+      provenanceNote: "This Pass describes the sampled observations for the supplied build or configuration digest.",
+    };
+  }
+  return {
+    provenanceNote: "This Pass describes the supplied fixture or records, not the deployed product.",
+  };
+}
+
+function scopedLifecycleVerdict(
+  verdict: CaseVerdict,
+  observation: CaseObservation,
+  digest: string | undefined,
+  incomplete: boolean
+): CaseVerdict {
+  if (verdict.outcome !== "pass") {
+    return { ...verdict, observation };
+  }
+  if (incomplete) {
+    return {
+      ...unverified("The adapter did not observe every required operation, storage or failure-domain probe."),
+      observation,
+    };
+  }
+  const provenance = verdict.observation?.provenanceNote ? verdict.observation : lifecycleProvenance(digest);
+  return { ...verdict, observation: { ...observation, ...provenance } };
+}
+
 export function deploymentCase(
   requirementId: string,
   suffix: string,
@@ -160,6 +193,7 @@ export function deploymentCase(
         storageSurfaces,
         failureDomains,
         unverified: gaps,
+        configurationDigest,
       } = deployment.observationFor?.(caseId) ?? deployment;
       const observation = {
         kind,
@@ -194,15 +228,14 @@ export function deploymentCase(
           observation,
         };
       }
-      const missing =
+      return scopedLifecycleVerdict(
+        verdict,
+        observation,
+        configurationDigest ?? deployment.configurationDigest,
         !(operationSurfaces.length && failureDomains.length) ||
-        gaps?.length ||
-        (kind === "adapter-observed" && !storageSurfaces.length);
-      const verified =
-        verdict.outcome === "pass" && missing
-          ? unverified("The adapter did not observe every required operation, storage or failure-domain probe.")
-          : verdict;
-      return { ...verified, observation };
+          !!gaps?.length ||
+          (kind === "adapter-observed" && !storageSurfaces.length)
+      );
     },
   };
 }

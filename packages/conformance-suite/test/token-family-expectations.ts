@@ -51,8 +51,15 @@ export const NOT_VERIFIED_CLEAN = [
 ] as const;
 /** Cases whose every assertion is Not verified in a clean run, by design. */
 export const UNVERIFIED_PREFIXES = ["AS-39/", ...NOT_VERIFIED_CLEAN] as const;
-/** The AS-10 record stays Not verified on a clean run; its sibling 8.L2000a is observed and passes. */
-export const UNVERIFIED_RECORDS = ["AS-10/token-family-first-single-use-window@AS-10"] as const;
+/**
+ * The AS-10 record stays Not verified on a clean run; its sibling 8.L2000a is observed and passes.
+ * AS-8 (Core 2521) also needs the expiry, refresh-token and companion endings; the stand-in supplies no
+ * correlated capture of them, so one revoked access token no longer passes the whole record. S10-revocation-20 still does.
+ */
+export const UNVERIFIED_RECORDS = [
+  "AS-10/token-family-first-single-use-window@AS-10",
+  "AS-8/token-family-immediate-introspection-revocation@AS-8",
+] as const;
 /** Assertions a case leaves Not verified by a reasoned judgement: the stand-in cannot show the duty it names. */
 export const UNJUDGED_BY_DESIGN = [
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-14",

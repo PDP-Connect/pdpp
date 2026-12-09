@@ -4,7 +4,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { PreconditionFailed } from "../harness/adapter.ts";
-import type { TokenLifecycleFamily, TokenOwnerChoice, TokenRoute } from "../harness/families/tokens.ts";
+import type {
+  CapturedIntrospectionEnding,
+  CapturedTokenIntrospectionLifecycle,
+  TokenLifecycleFamily,
+  TokenOwnerChoice,
+  TokenRoute,
+} from "../harness/families/tokens.ts";
 import { TokenFamilyCapture } from "../harness/families/tokens.ts";
 import { unavailableMember } from "../harness/family.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
@@ -465,35 +471,107 @@ function defineCase(
   };
 }
 
+function capturedEnding(label: string, evidence?: CapturedIntrospectionEnding): AssertionOutcome {
+  if (
+    !evidence?.sameCredential ||
+    evidence.before.status !== 200 ||
+    evidence.before.active !== true ||
+    evidence.after.status !== 200 ||
+    typeof evidence.after.active !== "boolean" ||
+    ![evidence.before.at, evidence.endedAt, evidence.after.at].every(Number.isFinite) ||
+    !(evidence.before.at < evidence.endedAt && evidence.after.at >= evidence.endedAt)
+  ) {
+    return unresolved(
+      label,
+      "Correlated active status before and a decided status at or after the independently recorded ending"
+    );
+  }
+  return observed(
+    label,
+    !evidence.after.active,
+    "Initially active; inactive after ending.",
+    "Still active after the independently observed ending."
+  );
+}
+
+function capturedCompanion(capture: CapturedTokenIntrospectionLifecycle["companion"]): AssertionOutcome {
+  if (capture?.kind === "known-absent" && capture.inventoryObserved) {
+    return observed(
+      "Companion credential binding",
+      true,
+      "An independently observed binding inventory declared no companion binding.",
+      ""
+    );
+  }
+  if (capture?.kind === "declared" && capture.coveredGrants > 1 && capture.allCoveredGrantsEnded) {
+    return capturedEnding("An observed companion token after all its grants ended", capture.status);
+  }
+  return unresolved(
+    "Companion credential binding",
+    "An independent binding inventory or a correlated multi-grant token observed after all grants ended"
+  );
+}
+
+function lifecycleArms(outcomes: readonly AssertionOutcome[]): AssertionOutcome {
+  const failed = outcomes.find((outcome) => outcome.outcome === "fail");
+  if (failed) {
+    return failed;
+  }
+  const gaps = outcomes.flatMap((outcome) => (outcome.outcome === "not-verified" ? [outcome.missingInput] : []));
+  if (gaps.length > 0) {
+    return { outcome: "not-verified", cause: "target", missingInput: gaps.join("; ") };
+  }
+  const evidence = outcomes.flatMap((outcome) => (outcome.outcome === "pass" ? outcome.evidence : []));
+  const [first, ...rest] = evidence;
+  return first
+    ? { outcome: "pass", evidence: [first, ...rest] }
+    : unresolved("Introspection and grant lifecycle", "A deciding capture from the authorized issuer");
+}
+
+async function observeLiveRevocation(family: CapturingTokenFamily): Promise<AssertionOutcome> {
+  const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
+  const as = await oauth(family);
+  const granted = await issue(family, as);
+  input(tokenObservation(await family.introspect(granted.token)).active === true, "Initially active token status");
+  await end(granted.id, "keep");
+  const after = tokenObservation(await family.introspect(granted.token));
+  if (after.active === undefined) {
+    return unresolved("Access-token status after owner revocation", "A decoded post-revocation active decision");
+  }
+  return family.capture.attach(
+    observed(
+      "Local token status or RFC 7662 response after owner revocation",
+      !after.active,
+      "The previously active token became inactive as soon as its grant was revoked.",
+      "Introspection still reported the revoked grant's token active."
+    ),
+    "case",
+    ["Token introspection"]
+  );
+}
+
 const revocationStatus = defineCase(
   "AS-8",
   "token-family-immediate-introspection-revocation",
   async (family) => {
-    const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
-    const as = await oauth(family);
-    const granted = await issue(family, as);
-    input(tokenObservation(await family.introspect(granted.token)).active === true, "Initially active token status");
-    await end(granted.id, "keep");
-    const after = tokenObservation(await family.introspect(granted.token));
-    if (after.active === true) {
-      return observed(
-        "Local token status or RFC 7662 response after owner revocation",
-        false,
-        "",
-        "Introspection still reported the revoked grant's token active."
-      );
-    }
-    if (after.active !== false) {
-      return unresolved("Token status after owner revocation", "A decoded post-revocation active decision");
-    }
-    return observed(
-      "Local token status or RFC 7662 response after owner revocation",
-      true,
-      "The previously active token became inactive as soon as its grant was revoked.",
-      "Introspection did not report the revoked grant's token inactive."
-    );
+    const known = await family.capturedIntrospectionLifecycle?.();
+    const access = known
+      ? capturedEnding("Access-token revocation", known.revokedAccess)
+      : await observeLiveRevocation(family);
+    return {
+      byRecord: {
+        "AS-8": lifecycleArms([
+          access,
+          capturedEnding("Access-token expiry", known?.expiredAccess),
+          capturedEnding("Refresh-token introspection after revocation", known?.revokedRefresh),
+          capturedCompanion(known?.companion),
+        ]),
+        "S10-revocation-20": access,
+      },
+    };
   },
-  ["S10-revocation-20"]
+  ["S10-revocation-20"],
+  "per-record"
 );
 
 function bindingMismatch(status: ReturnType<typeof tokenObservation>, id: string, clientId: string): boolean {
@@ -553,6 +631,49 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
   );
 });
 
+const WHOLE_SECOND_MS = 1000;
+
+/** The first instant strictly beyond all subsecond values represented by the reported whole second. */
+function afterReportedExpiry(deadline: number): number {
+  return deadline + WHOLE_SECOND_MS;
+}
+
+function capturedSingleUse(known: NonNullable<CapturedTokenIntrospectionLifecycle["singleUse"]>) {
+  const { initial, reportedExp, after } = known;
+  const expiration = reportedExp * WHOLE_SECOND_MS;
+  const bounded = Number.isSafeInteger(reportedExp) && Number.isSafeInteger(expiration) && expiration > initial.at;
+  const activeInitial =
+    known.sameCredential && initial.status === 200 && initial.active === true && Number.isFinite(initial.at);
+  const disclosure = activeInitial
+    ? observed(
+        "First working single-use token's introspection",
+        bounded,
+        "The positive response reported an integral expiry.",
+        "The positive response had no finite future integral expiry."
+      )
+    : unresolved("Single-use expiry at issuance", "An initially active correlated token");
+  let decision = unresolved(
+    "Single-use deadline",
+    "A decided post-deadline response and observations of first-token consumption, successor issuance and replay"
+  );
+  if (
+    activeInitial &&
+    bounded &&
+    after?.status === 200 &&
+    Number.isFinite(after.at) &&
+    after.at >= afterReportedExpiry(expiration) &&
+    after.active === true
+  ) {
+    decision = observed(
+      "Single-use deadline",
+      false,
+      "",
+      "The first token was still active after the full reported expiry second."
+    );
+  }
+  return { disclosure, decision };
+}
+
 /** The single-use window decision. `expiry` receives the 8.L2000a observation from the positive introspection. */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep the ordered clock, token and replay observations together so their precedence stays visible.
 async function singleUseWindowDecision(
@@ -603,14 +724,14 @@ async function singleUseWindowDecision(
       "The first single-use token lacked a finite future expiry within its grant's expiry."
     );
   }
-  await advance(deadline);
+  await advance(afterReportedExpiry(deadline));
   const after = tokenObservation(await family.introspect(granted.token));
   if (after.active === true) {
     return observed(
       "Single-use read, introspection and a second issuance attempt across the original token deadline",
       false,
       "",
-      "The first token remained active at the end of its read window."
+      "The first token remained active after the full reported expiry second."
     );
   }
   const read = await family.read(granted.token).catch(() => undefined);
@@ -667,6 +788,11 @@ const singleUseWindow = defineCase(
   "AS-10",
   "token-family-first-single-use-window",
   async (family) => {
+    const known = (await family.capturedIntrospectionLifecycle?.())?.singleUse;
+    if (known) {
+      const { disclosure, decision } = capturedSingleUse(known);
+      return { byRecord: { "AS-10": decision, "8.L2000a": disclosure } };
+    }
     const expiry: { exp?: AssertionOutcome } = {};
     const decision = await singleUseWindowDecision(family, expiry);
     const { capture } = family;
@@ -679,7 +805,7 @@ const singleUseWindow = defineCase(
               "Positive introspection response for the first single-use token",
               "A decoded positive introspection response"
             ),
-          "case",
+          "first-introspection",
           ["Token introspection"]
         ),
       },
