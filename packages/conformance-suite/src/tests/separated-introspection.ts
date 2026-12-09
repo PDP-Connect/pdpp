@@ -17,6 +17,7 @@ import type {
   TimeReadEvidence,
 } from "../harness/separated-introspection.ts";
 import { INTROSPECTION_TIME_VECTORS } from "../harness/separated-introspection.ts";
+import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
 import type { CaseScope } from "../report/result.ts";
 import { topologyDecision } from "../requirements/applicability.ts";
 import type { CoreCondition } from "../requirements/catalog.ts";
@@ -477,9 +478,35 @@ function capturedConstraint(evidence: TimeReadEvidence, type: TimeType) {
   return isDeepStrictEqual(stream?.time_constraint, { ...constraint, type }) ? stream : undefined;
 }
 
+function timeRecordResult(overall: CaseVerdict, comparison: CaseVerdict, validity: CaseVerdict): CaseVerdict {
+  return { ...overall, byRecord: { "7.10-1": comparison, "7.10-2": validity } };
+}
+
+function timeContextMatches(control: IntrospectedRead, constrained: IntrospectedRead): boolean {
+  const controlGrant = coreGrant(control.introspection.body);
+  const boundedGrant = coreGrant(constrained.introspection.body);
+  if (!(controlGrant && boundedGrant)) {
+    return false;
+  }
+  const unbounded = (normalizeGrant(controlGrant).streams as Json[]).find(
+    ({ name }) => name === control.selection.stream
+  );
+  const bounded = (normalizeGrant(boundedGrant).streams as Json[]).find(
+    ({ name }) => name === constrained.selection.stream
+  );
+  const { time_constraint: _, ...scope } = bounded ?? {};
+  return (
+    !!unbounded &&
+    unbounded.time_constraint === undefined &&
+    isDeepStrictEqual(scope, unbounded) &&
+    ["client", "subject", "source", "source_declaration"].every((key) =>
+      isDeepStrictEqual(controlGrant[key], boundedGrant[key])
+    )
+  );
+}
+
 function timedRead(evidence: TimeReadEvidence, type: TimeType): CaseVerdict {
   const { control, constrained, constraint, records } = evidence;
-  const distinct = Object.values(records);
   const { since, until, values: expectedValues } = INTROSPECTION_TIME_VECTORS[type];
   if (constraint.since !== since || constraint.until !== until) {
     return unverified("The exact independently seeded boundary vectors for the resource-server read.");
@@ -490,6 +517,7 @@ function timedRead(evidence: TimeReadEvidence, type: TimeType): CaseVerdict {
     const data = object(row?.data);
     return !!data && data[constraint.field] === expectedValues[name as keyof typeof expectedValues];
   });
+  const distinct = Object.values(records);
   if (
     !(
       allowedRead(control) &&
@@ -503,38 +531,83 @@ function timedRead(evidence: TimeReadEvidence, type: TimeType): CaseVerdict {
       "The unbounded control did not observe the independently seeded boundary values and missing-value records."
     );
   }
-  const controlGrant = coreGrant(control.introspection.body);
-  const boundedGrant = coreGrant(constrained.introspection.body);
-  if (grantSchemaViolations(controlGrant).length) {
-    return unverified("The AS did not supply the expected unbounded control grant.");
-  }
-  const before = (normalizeGrant(controlGrant as Json).streams as Json[]).find(
-    ({ name }) => name === control.selection.stream
-  );
-  const after = capturedConstraint(evidence, type);
-  if (!(after && before) || before.time_constraint !== undefined) {
+  const exchanges = [...readExchanges(control), ...readExchanges(constrained)];
+  if (
+    grantSchemaViolations(coreGrant(control.introspection.body)).length ||
+    !capturedConstraint(evidence, type) ||
+    !timeContextMatches(control, constrained)
+  ) {
     return unverified(
-      "Requires the exact owner-approved typed constraint from the AS and the unbounded control context."
+      "Requires comparable active grants and the exact owner-approved typed constraint from the AS.",
+      exchanges
     );
   }
-  const normalizedBounded = (normalizeGrant(boundedGrant as Json).streams as Json[]).find(
-    ({ name }) => name === constrained.selection.stream
-  );
-  const { time_constraint: _, ...scope } = normalizedBounded ?? {};
-  const matchesScope =
-    isDeepStrictEqual(scope, before) &&
-    ["client", "subject", "source", "source_declaration"].every((key) =>
-      isDeepStrictEqual(controlGrant?.[key], boundedGrant?.[key])
-    );
+
   const boundedIds = rows(constrained.result.body)?.map(({ id }) => id);
-  return allowedRead(constrained) &&
-    matchesScope &&
-    object(constrained.result.body)?.has_more === false &&
-    sameSet(boundedIds, [records.atSince, records.inside])
-    ? pass([...readExchanges(control), ...readExchanges(constrained)])
-    : fail(
-        "The separated RS did not produce exactly the inclusive-lower, exclusive-upper result for the captured typed constraint."
-      );
+  const unresolved = unverified("A decoded separated read with the independently observed window.", exchanges);
+  if (cannotDecideFromWire(constrained.result.status)) {
+    return timeRecordResult(unresolved, unresolved, unresolved);
+  }
+  if (!(allowedRead(constrained) && boundedIds)) {
+    return timeRecordResult(
+      fail("The independently authorized bounded read did not return its normal record-list response.", exchanges),
+      unresolved,
+      unresolved
+    );
+  }
+
+  return judgeTimeSelection(
+    boundedIds,
+    records,
+    object(constrained.result.body)?.has_more === false,
+    unresolved,
+    exchanges
+  );
+}
+
+function judgeTimeSelection(
+  boundedIds: readonly unknown[],
+  records: TimeReadEvidence["records"],
+  terminal: boolean,
+  unresolved: CaseVerdict,
+  exchanges: NonNullable<CaseVerdict["evidence"]>
+): CaseVerdict {
+  const returned = new Set(boundedIds);
+  const atSince = returned.has(records.atSince);
+  const inside = returned.has(records.inside);
+  const wrongSide = returned.has(records.before) || returned.has(records.atUntil);
+  const invalid = returned.has(records.invalid);
+  let comparison = unresolved;
+  if (wrongSide || (terminal && !(atSince && inside))) {
+    comparison = fail(
+      "The bounded read did not apply the sampled start and end boundaries in their calendar or instant order.",
+      exchanges
+    );
+  } else if (atSince && inside && terminal) {
+    comparison = pass(exchanges);
+  }
+  let validity = unverified(
+    "A completed bounded result that serves a valid control and excludes the invalid value.",
+    exchanges
+  );
+  if (invalid) {
+    validity = fail(
+      "The bounded read returned the independently observed invalid value of the grant's frozen temporal type.",
+      exchanges
+    );
+  } else if (terminal && (atSince || inside)) {
+    validity = pass(exchanges);
+  }
+  let overall = unresolved;
+  if (terminal && sameSet(boundedIds, [records.atSince, records.inside])) {
+    overall = pass(exchanges);
+  } else if (terminal || comparison.outcome === "fail" || validity.outcome === "fail") {
+    overall = fail(
+      "The separated RS did not produce the exact membership for the captured typed constraint.",
+      exchanges
+    );
+  }
+  return timeRecordResult(overall, comparison, validity);
 }
 
 export const SEPARATED_INTROSPECTION_CASES = [

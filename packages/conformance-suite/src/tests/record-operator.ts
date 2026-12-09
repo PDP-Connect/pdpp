@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { frozenWindowMatches, hasFrozenSingleInstance } from "../harness/grant-readback.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
+import { CoreContractUnavailable, errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type {
   FixtureRecordWrite,
   FixtureSemantics,
@@ -12,6 +12,7 @@ import type {
 } from "../harness/record-operator-fixture.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
+import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
 import type { Evidence } from "../report/result.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
 import { object, rows } from "./record-wire.ts";
@@ -220,7 +221,110 @@ export function deletion(input: FixtureRecordWrite, id: string): FixtureRecordWr
   return { ...input, op: "delete", emitted_at: RETRY_EMISSION, data: { id } };
 }
 
-async function checkVisibility(context: CaseContext, semantics: FixtureSemantics) {
+interface VisibilityLegs {
+  readonly deleteKeys?: CaseVerdict;
+  readonly identities?: CaseVerdict;
+  readonly omission?: CaseVerdict;
+  readonly ordering?: CaseVerdict;
+  readonly presence?: CaseVerdict;
+  readonly retention?: CaseVerdict;
+}
+
+/** A failed producer, membership or ordering check never substitutes for a different clause. */
+function visibilityResult(overall: CaseVerdict, observed: VisibilityLegs = {}): CaseVerdict {
+  return {
+    ...overall,
+    byRecord: {
+      "4.4-4": observed.presence ?? unverified("A resumed delta for the previously visible deleted record."),
+      "4.4-5": observed.omission ?? unverified("A completed resumed delta after the transient record's removal."),
+      "4.4-6": observed.retention ?? unverified("A usable original horizon with independently witnessed changes."),
+      "4.6-1": observed.deleteKeys ?? unverified("Matched and mismatched producer deletion key controls."),
+      "4.6-9": observed.identities ?? unverified("A returned live record with independently observed data and key."),
+      "8.12-30": observed.ordering ?? unverified("Two known records present in a completed ordered delta."),
+    },
+  };
+}
+
+function hasFixtureIdentity(
+  entry: Record<string, unknown> | undefined,
+  raw: FixtureRecordWrite,
+  fixture: RecordOperatorFixture
+): boolean {
+  return (
+    entry?.object === "record" &&
+    entry.id === raw.key &&
+    entry.instance_id === fixture.instanceId &&
+    entry.stream === fixture.stream
+  );
+}
+
+function observedKeyOrder(removed: number, arrived: number, exchanges: readonly Evidence[]): CaseVerdict {
+  if (removed < 0 || arrived < 0) {
+    return unverified("Both the expected tombstone and live record to compare their descending key order.", exchanges);
+  }
+  return removed < arrived
+    ? pass(exchanges)
+    : fail("The two witnessed records were not in the requested descending key order.", exchanges);
+}
+
+function observedLiveIdentity(
+  live: Record<string, unknown> | undefined,
+  late: FixtureRecordWrite,
+  exchanges: readonly Evidence[]
+): CaseVerdict {
+  if (!live) {
+    return unverified("The late record identified by its witnessed canonical key for comparison with data.", exchanges);
+  }
+  return object(live.data)?.id === late.key
+    ? pass(exchanges)
+    : fail("The live record's data key did not match its envelope id.", exchanges);
+}
+
+function judgeVisibilityDelta(
+  delta: NonNullable<ReturnType<typeof terminal>>,
+  fixture: RecordOperatorFixture,
+  original: FixtureRecordWrite,
+  late: FixtureRecordWrite,
+  deleteKeys: CaseVerdict,
+  exchanges: readonly Evidence[]
+): CaseVerdict {
+  const { records } = delta;
+  const removed = records.findIndex((entry) => entry.deleted === true && hasFixtureIdentity(entry, original, fixture));
+  const arrived = records.findIndex((entry) => entry.deleted !== true && hasFixtureIdentity(entry, late, fixture));
+  const extra = records.some((entry) => entry.deleted === true && !hasFixtureIdentity(entry, original, fixture));
+  const presence =
+    removed >= 0
+      ? pass(exchanges)
+      : fail("The previously visible deleted record did not produce a tombstone.", exchanges);
+  const omission = extra
+    ? fail("The response contained a tombstone for a record not visible at the original horizon.", exchanges)
+    : pass(exchanges);
+  const ordering = observedKeyOrder(removed, arrived, exchanges);
+  const live = records[arrived];
+  const identities = observedLiveIdentity(live, late, exchanges);
+  const retention =
+    removed >= 0 && !extra && live
+      ? pass(exchanges)
+      : unverified(
+          "The response did not establish that the original visibility state was retained; a wrong delta alone cannot distinguish lost state from a projection defect.",
+          exchanges
+        );
+  const full =
+    records.length === 2 &&
+    records[removed]?.removal === "deleted" &&
+    live &&
+    isDeepStrictEqual(live.data, late.data) &&
+    !extra &&
+    ordering.outcome === "pass"
+      ? pass(exchanges)
+      : fail(
+          "The delta did not contain the ordered original tombstone and late insert, with the transient key absent.",
+          exchanges
+        );
+  return visibilityResult(full, { deleteKeys, identities, omission, ordering, presence, retention });
+}
+
+async function checkVisibility(context: CaseContext, semantics: FixtureSemantics): Promise<CaseVerdict> {
   const arranged = await openEmptyOperator(context, semantics);
   if (!arranged) {
     return unverified(`Requires a fresh ${semantics} recordOperatorFixture.`);
@@ -234,44 +338,69 @@ async function checkVisibility(context: CaseContext, semantics: FixtureSemantics
   }
   const opening = await read.sync("beginning");
   const baseline = terminal(opening);
-  const evidence = [opening.evidence];
-  if (baseline?.records.length !== 1 || baseline.records[0]?.id !== original.key) {
-    return fail("The original record was missing at the first horizon.", evidence);
+  const exchanges = [opening.evidence];
+  if (cannotDecideFromWire(opening.status)) {
+    return visibilityResult(unverified("A working opening owner horizon.", exchanges));
+  }
+  const prior = baseline?.records[0];
+  if (
+    baseline?.records.length !== 1 ||
+    !hasFixtureIdentity(prior, original, fixture) ||
+    prior?.deleted === true ||
+    !isDeepStrictEqual(prior?.data, original.data)
+  ) {
+    return visibilityResult(fail("The original live record was missing at the first horizon.", exchanges));
   }
   const badDelete = await fixture.write(deletion(original, "wrong-key"));
   const missingDeleteKey = await fixture.write({ ...deletion(original, "z-original"), data: {} });
   const readBack = await read.detail("z-original");
-  evidence.push(readBack.evidence);
-  if (badDelete !== "rejected" || missingDeleteKey !== "rejected" || !matchesStored(readBack, fixture, original)) {
-    return fail("A delete with missing or nonmatching key data was accepted or changed the original record.", evidence);
+  exchanges.push(readBack.evidence);
+  if (badDelete !== "rejected" || missingDeleteKey !== "rejected") {
+    const rejected = fail("A delete with missing or nonmatching key data was not rejected.", exchanges);
+    return visibilityResult(rejected, { deleteKeys: rejected });
   }
-  for (const write of [transient, deletion(transient, "m-transient"), deletion(original, "z-original"), late]) {
-    // biome-ignore lint/performance/noAwaitInLoops: insertion and owner deletions must occur in their specified order.
+  if (cannotDecideFromWire(readBack.status)) {
+    return visibilityResult(unverified("Readback of the record after the rejected producer requests.", exchanges));
+  }
+  if (!matchesStored(readBack, fixture, original)) {
+    return visibilityResult(fail("The original record changed after invalid producer requests.", exchanges));
+  }
+  if ((await fixture.write(transient)) !== "accepted") {
+    return visibilityResult(fail("The producer refused the transient insert control.", exchanges));
+  }
+  for (const write of [deletion(transient, "m-transient"), deletion(original, "z-original")]) {
+    // biome-ignore lint/performance/noAwaitInLoops: history of the disposable deletes is exercised in order.
     if ((await fixture.write(write)) !== "accepted") {
-      return fail("The normal insert or matching key-only delete of an owned fixture record was refused.", evidence);
+      const accepted = fail("A matching key-only delete of an owned fixture record was refused.", exchanges);
+      return visibilityResult(accepted, { deleteKeys: accepted });
     }
   }
-  const response = await read.sync(baseline.checkpoint);
-  evidence.push(response.evidence);
-  const delta = terminal(response);
-  const [removed, arrived] = delta?.records ?? [];
-  if (
-    !(removed && arrived) ||
-    delta?.records.length !== 2 ||
-    removed.id !== original.key ||
-    removed.instance_id !== fixture.instanceId ||
-    removed.deleted !== true ||
-    removed.removal !== "deleted" ||
-    arrived?.id !== late.key ||
-    arrived.instance_id !== fixture.instanceId ||
-    !isDeepStrictEqual(arrived.data, late.data)
-  ) {
-    return fail(
-      "The delta did not contain the ordered original tombstone and late insert, with the transient key absent.",
-      evidence
-    );
+  const deleteKeys = pass([...exchanges]);
+  if ((await fixture.write(late)) !== "accepted") {
+    return visibilityResult(fail("The producer refused the late insert control.", exchanges), { deleteKeys });
   }
-  return pass(evidence);
+  let response: PdppResponse;
+  try {
+    response = await read.sync(baseline.checkpoint);
+  } catch (error) {
+    if (error instanceof CoreContractUnavailable) {
+      return visibilityResult(unverified(error.message, [error.evidence]), { deleteKeys });
+    }
+    throw error;
+  }
+  exchanges.push(response.evidence);
+  if (cannotDecideFromWire(response.status) || isCursorExpired(response)) {
+    return visibilityResult(unverified("The resumed checkpoint did not produce a visibility decision.", exchanges), {
+      deleteKeys,
+    });
+  }
+  const delta = terminal(response);
+  if (!delta) {
+    return visibilityResult(fail("The resumed owner delta did not produce a complete terminal page.", exchanges), {
+      deleteKeys,
+    });
+  }
+  return judgeVisibilityDelta(delta, fixture, original, late, deleteKeys, exchanges);
 }
 
 async function checkTimeWindowExit(context: CaseContext) {

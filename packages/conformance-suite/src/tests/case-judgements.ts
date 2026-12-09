@@ -30,7 +30,13 @@ export const PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
 export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "RS-11/http-contract-confirmation-on-read",
   "RS-11/unsupported-version-rejected",
+  "RS-7/tombstone-envelope-survives-sparse-fields",
+  "RS-20/append_only-delta-compares-horizons-in-key-order",
+  "RS-20/mutable_state-delta-compares-horizons-in-key-order",
   "RS-20/time-window-tombstones-only-for-visible-records",
+  "RS-22/separated-date-time-window-uses-introspected-constraint",
+  "RS-22/separated-date-window-uses-introspected-constraint",
+  "RS-28/served-evidence-stays-inside-record-envelope",
 ]);
 
 /** Legacy cases that make an isolated observation for a Core record. The aggregate verdict never substitutes for it. */

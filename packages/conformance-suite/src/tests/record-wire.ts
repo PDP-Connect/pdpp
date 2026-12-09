@@ -4,9 +4,12 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { BlobFixture } from "../harness/adapter.ts";
-import { errorBody, isNonDecision, requestCore, requestCoreBytes } from "../harness/http.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import { CoreContractUnavailable, errorBody, isNonDecision, requestCore, requestCoreBytes } from "../harness/http.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
+import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
+import type { Evidence } from "../report/result.ts";
 
 type JsonObject = Record<string, unknown>;
 
@@ -86,6 +89,81 @@ export function evidenceFault(record: JsonObject): string | undefined {
   return references.some((ref) => !(URI_SCHEME.test(ref) || ids.has(ref)))
     ? "an evidence item refers to a local id absent from the array"
     : undefined;
+}
+
+/** Observe item-local rules without awarding profile validation from the served JSON shape. */
+function evidenceMemberResult(
+  overall: CaseVerdict,
+  records: readonly JsonObject[],
+  exchanges: readonly Evidence[]
+): CaseVerdict {
+  const groups = records.flatMap((row) => {
+    if (!Array.isArray(row.evidence)) {
+      return [];
+    }
+    return [{ data: object(row.data), claims: row.evidence.map(object).filter((claim) => claim !== undefined) }];
+  });
+  const ids = groups.flatMap(({ claims }) => claims.flatMap(({ id }) => (typeof id === "string" ? [id] : [])));
+  const allClaims = groups.flatMap((group) => group.claims);
+  const local = groups.flatMap(({ claims: entries }) => {
+    const delivered = new Set(entries.map(({ id }) => id));
+    return entries.flatMap(({ refs }) =>
+      Array.isArray(refs)
+        ? refs.flatMap((ref) => (typeof ref === "string" && !URI_SCHEME.test(ref) ? [delivered.has(ref)] : []))
+        : []
+    );
+  });
+  const leakedCoveredField = groups.some(
+    ({ data, claims: entries }) =>
+      data &&
+      entries.some(
+        ({ covers }) =>
+          Array.isArray(covers) &&
+          covers.some(
+            (pointer) =>
+              typeof pointer === "string" &&
+              DATA_POINTER.test(pointer) &&
+              !Object.hasOwn(data, pointer.slice(1).replaceAll("~1", "/").replaceAll("~0", "~"))
+          )
+      )
+  );
+  const decided = (available: boolean, violated: boolean, missing: string, failure: string) => {
+    if (!available) {
+      return unverified(missing, exchanges);
+    }
+    return violated ? fail(failure, exchanges) : pass(exchanges);
+  };
+  return {
+    ...overall,
+    byRecord: {
+      "4.7-2": decided(
+        ids.length > 0,
+        ids.some((id) => URI_SCHEME.test(id)),
+        "A delivered evidence item with its optional identifier present.",
+        "An evidence item used an absolute URI identifier."
+      ),
+      "4.7-4": decided(
+        allClaims.length > 0,
+        allClaims.some((claim) => Object.keys(claim).some((key) => !EVIDENCE_MEMBERS.has(key))),
+        "A delivered evidence item to inspect for added top-level members.",
+        "The resource server delivered an evidence item with an added top-level member."
+      ),
+      "4.7-11": decided(
+        local.length > 0,
+        local.some((present) => !present),
+        "A delivered evidence item with a local reference.",
+        "A delivered local reference did not resolve within its own evidence array."
+      ),
+      "4.7-24": leakedCoveredField
+        ? fail("An evidence pointer revealed a field outside the served projection.", exchanges)
+        : unverified(
+            "Independent evidence-profile observations of covered values, proof inputs and disclosure under a narrower projection.",
+            exchanges
+          ),
+      "4.7-28": unverified("Independent profile support, verification, caller-binding and disclosure controls."),
+      "4.7-29": unverified("A profile-controlled item whose proof the resource server cannot check."),
+    },
+  };
 }
 
 /** The served bytes equal the stored upload, by retained bytes or by independent digest and length. */
@@ -254,38 +332,72 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       const token = grant.accessToken;
       const list = await requestCore(adapter.baseUrl, endpoint, { token, query: { limit: "100" } });
       const listed = rows(list.json);
-      if (isNonDecision(list.status)) {
+      if (cannotDecideFromWire(list.status)) {
         return unverified(`HTTP ${list.status} did not decide this resource-server check.`, [list.evidence]);
       }
       if (list.status !== 200 || !listed?.length) {
-        return fail("The granted populated stream did not return a record list.", [list.evidence]);
+        const exchanges = [list.evidence];
+        return evidenceMemberResult(
+          fail("The granted populated stream did not return a record list.", exchanges),
+          [],
+          exchanges
+        );
       }
       const sample = listed.find((row) => Object.hasOwn(row, "evidence")) ?? listed[0];
       if (typeof sample?.id !== "string" || typeof sample.instance_id !== "string") {
-        return fail("The sampled record lacked an id or instance_id for readback.", [list.evidence]);
+        const exchanges = [list.evidence];
+        return evidenceMemberResult(
+          fail("The sampled record lacked an id or instance_id for readback.", exchanges),
+          listed,
+          exchanges
+        );
       }
-      const detail = await requestCore(adapter.baseUrl, `${endpoint}/${encodeURIComponent(sample.id)}`, {
-        token,
-        query: { instance_id: sample.instance_id },
-      });
+      let detail: PdppResponse;
+      try {
+        detail = await requestCore(adapter.baseUrl, `${endpoint}/${encodeURIComponent(sample.id)}`, {
+          token,
+          query: { instance_id: sample.instance_id },
+        });
+      } catch (error) {
+        if (!(error instanceof CoreContractUnavailable)) {
+          throw error;
+        }
+        const fault = listed
+          .filter((row) => Object.hasOwn(row, "evidence"))
+          .map(evidenceFault)
+          .find((problem) => problem !== undefined);
+        const missing = unverified(error.message, [error.evidence]);
+        return evidenceMemberResult(fault ? fail(fault, [list.evidence]) : missing, listed, [list.evidence]);
+      }
       const single = object(detail.json);
-      const evidence = [list.evidence, detail.evidence];
-      if (isNonDecision(detail.status)) {
-        return unverified(`HTTP ${detail.status} did not decide this resource-server check.`, [detail.evidence]);
-      }
-      if (detail.status !== 200 || !single || single.id !== sample.id || single.instance_id !== sample.instance_id) {
-        return fail("The single-record control did not return the sampled record and instance.", evidence);
-      }
-      const delivered = [...listed, single].filter((row) => Object.hasOwn(row, "evidence"));
+      const observations = [list.evidence, detail.evidence];
+      const matches = detail.status === 200 && single?.id === sample.id && single.instance_id === sample.instance_id;
+      const sampled = matches ? [...listed, single] : listed;
+      const delivered = sampled.filter((row) => Object.hasOwn(row, "evidence"));
       const fault = delivered.map(evidenceFault).find((problem) => problem !== undefined);
       if (fault) {
-        return fail(fault, evidence);
+        return evidenceMemberResult(fail(fault, observations), sampled, observations);
       }
-      return delivered.some((row) => Array.isArray(row.evidence) && row.evidence.length > 0)
-        ? pass(evidence)
+      if (cannotDecideFromWire(detail.status)) {
+        return evidenceMemberResult(
+          unverified(`HTTP ${detail.status} did not decide this resource-server check.`, observations),
+          sampled,
+          [list.evidence]
+        );
+      }
+      if (!matches) {
+        return evidenceMemberResult(
+          fail("The single-record control did not return the sampled record and instance.", observations),
+          sampled,
+          [list.evidence]
+        );
+      }
+      const verdict = delivered.some((row) => Array.isArray(row.evidence) && row.evidence.length > 0)
+        ? pass(observations)
         : unverified(
             "The sampled populated list and detail reads carried no evidence items. Seed a verifiable item using a supported evidence profile."
           );
+      return evidenceMemberResult(verdict, sampled, observations);
     },
   },
   {

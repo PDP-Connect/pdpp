@@ -12,7 +12,7 @@ import {
   UNISSUED_TOKEN_PROBE,
 } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
+import { CoreContractUnavailable, isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -1125,83 +1125,171 @@ const versioning = defineCase(
   }
 );
 
+const CLIENT_METADATA_DIAGNOSTIC_MEMBERS = [
+  "cursor_field",
+  "query",
+  "views",
+  "relationships",
+  "filters",
+  "expansions",
+  "aggregations",
+] as const;
+const CLIENT_METADATA_MEMBERS = new Set([
+  "object",
+  "name",
+  "schema",
+  "sort_field",
+  "freshness",
+  "availability",
+  ...CLIENT_METADATA_DIAGNOSTIC_MEMBERS,
+]);
+
+/** Current capability placeholders may be empty; a value that advertises capability is not grant metadata. */
+function hasNoCurrentMetadataCapabilities(body: Readonly<Record<string, unknown>>): boolean {
+  const emptyObject = (value: unknown) =>
+    value === undefined ||
+    (value !== null && typeof value === "object" && !Array.isArray(value) && !keys(value).length);
+  const emptyArray = (value: unknown) => value === undefined || (Array.isArray(value) && !value.length);
+  return (
+    emptyObject(body.query) &&
+    emptyArray(body.views) &&
+    emptyArray(body.relationships) &&
+    !["filters", "expansions", "aggregations"].some((member) => Object.hasOwn(body, member))
+  );
+}
+
+type ClientMetadataObservations = Readonly<
+  Record<"read" | "closed" | "frozen" | "cursor" | "capabilities" | "freshness", Observation>
+>;
+
+function observeMetadataMembers(
+  { read, closed, frozen, cursor, capabilities, freshness }: ClientMetadataObservations,
+  reply: PdppResponse,
+  body: Readonly<Record<string, unknown>>,
+  { grant, label, instance, stream }: { grant: ResourceGrant; label: string; instance: string; stream: string }
+): void {
+  for (const observation of [closed, frozen, cursor, capabilities, freshness]) {
+    observation.adopt(read, reply);
+  }
+  const noUnknownMembers = keys(body).every((member) => CLIENT_METADATA_MEMBERS.has(member));
+  const properties = keys(object(body.schema).properties);
+  const grantedStream = issuedStream(grant, stream);
+  const grantedFields = grantedStream?.fields;
+  const hasFieldEvidence = Array.isArray(grantedFields) && grantedFields.every((field) => typeof field === "string");
+  const hasGrantedProjection = hasFieldEvidence && sameSet(properties, grantedFields);
+
+  if (!hasFieldEvidence) {
+    closed.unresolved("An independently captured issued stream field set");
+    frozen.unresolved("Independently captured issued stream fields and optional frozen sort field");
+  }
+  if (hasFieldEvidence || !noUnknownMembers) {
+    closed.expect(
+      noUnknownMembers && hasGrantedProjection,
+      `The client metadata ${label} kept its stream envelope and granted schema properties.`,
+      `The client metadata ${label} exposed an unrecognized member or a schema outside the grant.`,
+      [reply]
+    );
+    frozen.expect(
+      noUnknownMembers && hasGrantedProjection && body.sort_field === grantedStream?.sort_field,
+      "The client metadata matched the fields and frozen sort field of its issued grant.",
+      "The client metadata changed the granted fields, exposed an unfrozen declaration fact, or changed the frozen sort field.",
+      [reply]
+    );
+  }
+  cursor.expect(
+    !Object.hasOwn(body, "cursor_field"),
+    "The client metadata omitted the current cursor field.",
+    "The client metadata exposed the current cursor field.",
+    [reply]
+  );
+  capabilities.expect(
+    hasNoCurrentMetadataCapabilities(body),
+    "The client metadata advertised no current query, view, relationship, filter, expansion or aggregation capabilities.",
+    "The client metadata advertised current capabilities that its Core grant does not freeze.",
+    [reply]
+  );
+
+  const entries = rows(body.freshness).map(object);
+  freshness.expect(
+    body.freshness === undefined ||
+      (Array.isArray(body.freshness) &&
+        entries.length <= 1 &&
+        entries.every(({ instance_id: id }) => id === servedHandle(grant, instance)) &&
+        entries.every((entry) => !Object.hasOwn(entry, "last_failure_at"))),
+    "The client metadata omitted freshness or kept it within its authorized instance.",
+    "The freshness in client metadata did not match the granted instance or carried a failure timestamp.",
+    [reply]
+  );
+}
+
 const clientMetadata = defineCase(
   "client-stream-metadata-is-a-grant-projection",
   ["RS-15a", "8.L2110a", "8.L2110b", "8.L2110c", "8.L2110d", "8.L2110f", "RS-15b", "RS-15c"],
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
-    const seen = new Observation("Stream metadata read with a client token", true);
-    const facts = new Observation("Client stream metadata held against the grant's frozen sort field", true);
-    const freshness = new Observation("Freshness in client stream metadata", true);
+    const read = new Observation("Stream metadata read with a client token", true);
+    const closed = new Observation("Closed metadata projection", true);
+    const frozen = new Observation("Metadata fields and immutable facts of the issued grant", true);
+    const cursor = new Observation("No declaration cursor field in client metadata", true);
+    const capabilities = new Observation("No current capabilities in client metadata", true);
+    const freshness = new Observation("Freshness scoped to the issued client grant", true);
     const sorted = await grantOf(family, [
       { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
     ]);
     const unsorted = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
-    const closed = ["object", "name", "schema", "sort_field", "query", "views", "relationships", "freshness"];
-    for (const [label, grant, fields] of [
-      ["with created_at granted", sorted, ["id", "title", "created_at"]],
-      ["without created_at granted", unsorted, ["id", "title"]],
+    for (const [label, grant] of [
+      ["with created_at granted", sorted],
+      ["without created_at granted", unsorted],
     ] as const) {
-      // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-      const response = await seen.get(family, `/streams/${names.primary}`, { token: grant.token });
-      const body = object(response.json);
-      const properties = keys(object(body.schema).properties);
-      const grantedStream = issuedStream(grant, names.primary);
-      const hasGrantProjection =
-        response.status === 200 &&
-        body.object === "stream_metadata" &&
-        body.name === names.primary &&
-        sameSet(properties, issuedFields(grantedStream, fields));
-      const capabilities = keys(body.query).length + rows(body.views).length + rows(body.relationships).length;
-      seen.expectResponse(
-        response,
-        hasGrantProjection && capabilities === 0 && keys(body).every((member) => closed.includes(member)),
-        `The client projection ${label} listed only granted fields and frozen facts.`,
-        `The client stream metadata ${label} was an unexpected decoded projection (HTTP ${response.status}); it must carry only granted fields and frozen facts.`,
-        "A protocol decision for the response resource-server reply"
-      );
-      freshness.adopt(seen, response);
-      const entries = rows(body.freshness).map(object);
-      const scoped =
-        body.freshness === undefined ||
-        (Array.isArray(body.freshness) &&
-          entries.length <= 1 &&
-          entries.every(({ instance_id: id }) => id === servedHandle(grant, instances.first)) &&
-          entries.every((entry) => !Object.hasOwn(entry, "last_failure_at")));
-      freshness.expectResponse(
-        response,
-        response.status === 200 && scoped,
-        "The client metadata omitted freshness or kept it within its authorized instance.",
-        "The freshness in client metadata did not match the granted instance or carried a failure timestamp.",
-        "A client metadata reply for the freshness observation"
-      );
-      if (!grantedStream) {
-        facts.unresolved(
-          "An independently captured issued grant for the stream metadata, including any frozen sort_field"
-        );
+      // biome-ignore lint/performance/noAwaitInLoops: capture each independently granted metadata exchange in order.
+      const reply = await read.get(family, `/streams/${names.primary}`, { token: grant.token }).catch((error) => {
+        if (!(error instanceof CoreContractUnavailable)) {
+          throw error;
+        }
+      });
+      const body = object(reply?.json);
+      const scoped = body.object === "stream_metadata" && body.name === names.primary;
+      if (reply?.status !== 200 || !scoped) {
+        if (reply?.status === 200) {
+          closed.adopt(read, reply);
+          closed.expectResponse(
+            reply,
+            false,
+            "",
+            `The client metadata ${label} did not identify its stream metadata envelope.`,
+            "A decoded metadata response"
+          );
+        } else {
+          closed.unresolved("A successful client stream metadata reply");
+        }
+        for (const observation of [frozen, cursor, capabilities, freshness]) {
+          observation.unresolved("A successful decoded metadata reply for the intended granted stream");
+        }
         continue;
       }
-      facts.adopt(seen, response);
-      facts.expectResponse(
-        response,
-        hasGrantProjection && body.sort_field === grantedStream.sort_field,
-        "The metadata named the granted stream and fields and matched its frozen sort_field.",
-        "The metadata did not match the granted stream, fields or frozen sort_field.",
-        "A resource response to the client metadata request"
-      );
+
+      observeMetadataMembers({ read, closed, frozen, cursor, capabilities, freshness }, reply, body, {
+        grant,
+        label,
+        instance: instances.first,
+        stream: names.primary,
+      });
     }
-    const projection = seen.outcome();
-    const frozen = facts.outcome();
+    const projection = closed.outcome();
+    const frozenFacts = frozen.outcome();
+    const cursorOmission = cursor.outcome();
+    const capabilityOmission = capabilities.outcome();
+    const nature = joinOutcomes([frozenFacts, capabilityOmission, freshness.outcome()]);
     return {
       byRecord: {
-        "RS-15a": joinOutcomes([projection, frozen, freshness.outcome()]),
+        "RS-15a": joinOutcomes([projection, cursorOmission, nature]),
         "8.L2110a": projection,
-        "8.L2110b": joinOutcomes([projection, frozen]),
-        "8.L2110c": projection,
-        "8.L2110d": projection,
-        "8.L2110f": joinOutcomes([projection, freshness.outcome()]),
+        "8.L2110b": frozenFacts,
+        "8.L2110c": cursorOmission,
+        "8.L2110d": capabilityOmission,
+        "8.L2110f": nature,
       },
     };
   }

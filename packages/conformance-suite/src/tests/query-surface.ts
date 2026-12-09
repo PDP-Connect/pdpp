@@ -470,6 +470,18 @@ interface ArmedTombstone {
   victimInstanceId: string;
 }
 
+/** The owner DELETE, removal signal and complete tombstone envelope are different observations. */
+function sparseTombstoneResult(overall: CaseVerdict, emitted: CaseVerdict, deletion: CaseVerdict): CaseVerdict {
+  return {
+    ...overall,
+    byRecord: {
+      "4.4-4": emitted,
+      "8.14-1": deletion,
+      "8.14-2": unverified("Independent owner instance-selector and canonical-key alternatives for this DELETE."),
+    },
+  };
+}
+
 /**
  * The arrangement both tombstone cases share: open a sync session on a
  * `mutable_state` stream, take the resume token from its terminal page, then
@@ -513,7 +525,7 @@ async function armTombstone(
     token: owner,
     query: { ...syncQuery, changes_since: "beginning" },
   });
-  if (isNonDecision(opened.status)) {
+  if (cannotDecideFromWire(opened.status)) {
     return unverified(`HTTP ${opened.status} did not decide this resource-server check.`, [opened.evidence]);
   }
   if (opened.status !== 200) {
@@ -523,6 +535,10 @@ async function armTombstone(
     );
   }
   const openedBody = asList(opened.json);
+  const openedRows = rows(opened.json);
+  if (sparseFields && (openedBody?.object !== "list" || openedBody.has_more !== false || !openedRows)) {
+    return unverified("A decoded terminal opening owner list for the sparse sync.", [opened.evidence]);
+  }
   if (openedBody?.has_more === true) {
     return unverified(
       "The first sync page was not terminal, and this case does not page to the end; the resume token is only defined on the terminal page."
@@ -534,12 +550,13 @@ async function armTombstone(
       "The terminal page carried no next_changes_since, so there is no cursor to resume from. RS-8 covers that requirement directly."
     );
   }
-  const victim = openedBody?.data?.find(
+  const victim = openedRows?.find(
     (record) =>
-      !record.deleted &&
+      record.deleted !== true &&
+      (!sparseFields || (record.object === "record" && record.stream === stream.name && object(record.data))) &&
       disposableOwnerRecords.some((entry) => entry.id === record.id && entry.instanceId === record.instance_id)
   );
-  if (!(victim?.id && victim.instance_id)) {
+  if (!(typeof victim?.id === "string" && victim.id && typeof victim.instance_id === "string" && victim.instance_id)) {
     return unverified(
       "The sync session returned no live record matching a declared disposableOwnerRecords id and instance."
     );
@@ -553,7 +570,13 @@ async function armTombstone(
   );
   const refusedDelete = judgeOwnerDelete(deleted, "a declared disposable record");
   if (refusedDelete) {
-    return refusedDelete;
+    return sparseFields
+      ? sparseTombstoneResult(
+          refusedDelete,
+          unverified("A completed owner delete followed by a resumed visibility observation."),
+          refusedDelete
+        )
+      : refusedDelete;
   }
   return {
     deleted: deleted.evidence,
@@ -1791,39 +1814,64 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const { adapter } = context;
       const armed = await armTombstone(context, true);
       if ("outcome" in armed) {
-        return armed;
+        const missing = unverified("A live disposable record at an initial owner horizon and an observed DELETE.");
+        return armed.byRecord ? armed : sparseTombstoneResult(armed, missing, missing);
       }
       const { deleted, owner, syncQuery, recordsPath, resumeToken, stream, victimId, victimInstanceId } = armed;
-      const resumed = await requestCore(adapter.baseUrl, recordsPath, {
-        token: owner,
-        query: { ...syncQuery, changes_since: resumeToken },
-      });
+      const deletion = pass([deleted]);
+      const missing = (detail: string, exchanges: readonly Evidence[] = []) => {
+        const unavailable = unverified(detail, exchanges);
+        return sparseTombstoneResult(unavailable, unavailable, deletion);
+      };
+      let resumed: PdppResponse;
+      try {
+        resumed = await requestCore(adapter.baseUrl, recordsPath, {
+          token: owner,
+          query: { ...syncQuery, changes_since: resumeToken },
+        });
+      } catch (error) {
+        if (error instanceof CoreContractUnavailable) {
+          return missing(error.message, [error.evidence]);
+        }
+        throw error;
+      }
       const evidence = [deleted, resumed.evidence];
-      if (isNonDecision(resumed.status)) {
-        return unverified(`HTTP ${resumed.status} did not decide this resource-server check.`, [resumed.evidence]);
+      if (cannotDecideFromWire(resumed.status) || isCursorExpired(resumed)) {
+        return missing("The resumed owner horizon returned no visibility decision.", [resumed.evidence]);
       }
       if (resumed.status !== 200) {
-        return fail(`Resuming the sparse owner sync returned ${resumed.status}.`, evidence);
-      }
-      const tombstone = asList(resumed.json)?.data?.find(
-        (record) => record.id === victimId && record.instance_id === victimInstanceId
-      ) as Record<string, unknown> | undefined;
-      if (
-        tombstone?.object !== "record" ||
-        tombstone.stream !== stream.name ||
-        tombstone.instance_id !== victimInstanceId ||
-        tombstone.deleted !== true ||
-        tombstone.removal !== "deleted" ||
-        typeof tombstone.deleted_at !== "string" ||
-        typeof tombstone.emitted_at !== "string" ||
-        tombstone.data !== undefined
-      ) {
-        return fail(
-          "The sparse owner sync lost the tombstone's identity, deletion reason or timestamps, or returned record data.",
-          evidence
+        return sparseTombstoneResult(
+          fail(`Resuming the sparse owner sync returned ${resumed.status}.`, evidence),
+          unverified("A decoded resumed owner page to observe whether the known record left visibility.", evidence),
+          deletion
         );
       }
-      return pass(evidence);
+      const decoded = object(resumed.json);
+      const records = decoded?.object === "list" ? rows(resumed.json) : undefined;
+      const tombstone = records?.find(
+        (record) =>
+          record.object === "record" &&
+          record.id === victimId &&
+          record.instance_id === victimInstanceId &&
+          record.stream === stream.name &&
+          record.deleted === true
+      );
+      if (!tombstone) {
+        if (!records || decoded?.has_more !== false) {
+          return missing("A complete decoded resumed owner page without the known tombstone.", [resumed.evidence]);
+        }
+        const absent = fail("The complete sparse owner delta did not emit a tombstone for the known record.", evidence);
+        return sparseTombstoneResult(absent, absent, deletion);
+      }
+      const emitted = pass(evidence);
+      const envelope =
+        tombstone.removal === "deleted" &&
+        isConsentTimeValue(tombstone.deleted_at, "date-time") &&
+        isConsentTimeValue(tombstone.emitted_at, "date-time") &&
+        !Object.hasOwn(tombstone, "data")
+          ? pass(evidence)
+          : fail("The owner tombstone lost its deletion reason or timestamps, or returned record data.", evidence);
+      return sparseTombstoneResult(envelope, emitted, deletion);
     },
   },
 
