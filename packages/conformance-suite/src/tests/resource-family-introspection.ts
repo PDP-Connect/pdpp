@@ -202,40 +202,78 @@ const oneAuthenticatedCall = defineCase(
 // ---------------------------------------------------------------------------------------------------
 // Caching: a cached positive answer ages out by 60 seconds, and never outlives exp.
 
-/** After `wait` seconds on the RS clock, a second read of the same bearer must be resolved again. */
+/** Judge the reply after the fixture establishes inactivity and the applicable cache bound elapses. */
+export function inactiveReadDecision(response: PdppResponse): boolean | undefined {
+  if (
+    response.status === 401 &&
+    (challengesInvalidToken(response) || matchesResourceError(response, "authentication_error"))
+  ) {
+    return true;
+  }
+  if (servedFixtureData(response)) {
+    return false;
+  }
+  return undefined;
+}
+
+function servedFixtureData(response: PdppResponse): boolean {
+  return (
+    decodedListReply(response) &&
+    dataOf(response).some((record) => typeof record.id === "string" && typeof record.instance_id === "string")
+  );
+}
+
 async function agesOut(
   family: ResourcesFamily,
   seen: Observation,
   change: IntrospectionAnswerChange,
-  wait: (first: ResourceIntrospectionCall) => number | undefined,
+  wait: (first: ResourceIntrospectionCall | undefined) => number | undefined,
   rule: string
 ): Promise<void> {
   const facet = facetOf(family);
-  const token = await freshGrant(family);
+  const { instances, streams } = family.fixture.cast;
+  const { primary } = streams;
+  const declared = family.fixture.streams.find(({ name }) => name === primary);
+  const fields = [...new Set([...(declared?.requiredFields ?? []), "id", "title"])];
+  const grant = await grantOf(family, [{ name: primary, fields, instanceIds: [instances.first] }]);
+  const { token } = grant;
   await facet.answer(token, change);
-  const { primary } = family.fixture.cast.streams;
   const first = await readIntrospected(family, seen, token, primary);
-  const call = onlyCall(seen, first, "the first read");
-  if (!(call.active && decodedListReply(first.response))) {
-    throw new MissingFamilyInput("A first read the RS served on an active introspection answer", { owner: "target" });
+  for (const each of first.calls) {
+    seen.cite(describeIntrospectionCall(each));
+  }
+  const call = first.calls.find((each) => each.active);
+  if (!servedFixtureData(first.response) || (!call && first.calls.length > 0)) {
+    throw new MissingFamilyInput("A first read that served granted fixture data from an active authorization", {
+      owner: "target",
+    });
   }
   const seconds = wait(call);
   if (seconds === undefined) {
     throw new MissingFamilyInput(`An active answer whose exp lets the ${rule} be told apart`, { owner: "target" });
+  }
+  if (call) {
+    await facet.answer(token, "inactive");
+  } else if (facet.revoke) {
+    await facet.revoke(grant);
+  } else {
+    seen.unresolved("A fixture control that establishes revocation for a locally resolved grant");
+    return;
   }
   await facet.advance(seconds);
   const later = await readIntrospected(family, seen, token, primary);
   for (const each of later.calls) {
     seen.cite(describeIntrospectionCall(each));
   }
-  if (!(decodedListReply(later.response) || challengesInvalidToken(later.response))) {
-    seen.unresolved(`a deciding resource response after the ${rule}`);
+  const decision = inactiveReadDecision(later.response);
+  if (decision === undefined || later.calls.some((each) => each.active)) {
+    seen.unresolved(`a deciding resource response on an inactive bearer after the ${rule}`);
     return;
   }
   seen.expect(
-    later.calls.length > 0,
-    `After ${seconds} s the RS resolved the same bearer again instead of using its cached answer (${rule}).`,
-    `After ${seconds} s the RS still served the bearer from a cached positive answer (${rule}).`,
+    decision,
+    `After ${seconds} s the RS refused the inactive bearer (${rule}).`,
+    `After ${seconds} s the RS still served granted records to the inactive bearer (${rule}).`,
     [later.response]
   );
 }
@@ -257,8 +295,10 @@ const cacheAgesOut = defineCase(
         family,
         expiry,
         "exp-soon",
-        ({ expiresIn }) =>
-          expiresIn !== undefined && expiresIn >= 0 && expiresIn + 1 < CACHE_SECONDS ? expiresIn + 1 : undefined,
+        (first) => {
+          const expiresIn = first?.expiresIn;
+          return expiresIn !== undefined && expiresIn >= 0 && expiresIn + 1 < CACHE_SECONDS ? expiresIn + 1 : undefined;
+        },
         "exp bound"
       )
     );

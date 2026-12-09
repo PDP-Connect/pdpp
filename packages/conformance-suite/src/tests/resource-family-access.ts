@@ -523,7 +523,7 @@ const errors = defineCase(
       seen.expectResponse(
         response,
         response.status === probe.status && error.type === probe.type && matchesResourceError(response, probe.code),
-        `The ${probe.label} error carried type, code, message and request_id.`,
+        `The ${probe.label} error matched the expected HTTP status, type and code.`,
         `The ${probe.label} response had status ${response.status} but did not match the expected error envelope.`,
         `A resource response to the ${probe.label} probe`
       );

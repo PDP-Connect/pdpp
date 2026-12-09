@@ -13,6 +13,7 @@ import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
 import {
+  clientInstanceQuery,
   dataOf,
   decodedListReply,
   decodedRecordReply,
@@ -85,15 +86,19 @@ function observeBlobWithInvalidTime(family: ResourcesFamily, seen: Observation) 
     };
     const open = await grantOf(family, [selection]);
     const path = `/streams/${streams.primary}/records/${encodeURIComponent(records.blobbed)}`;
-    const read = (token: string) => seen.get(family, path, { token, query: instanceQuery(family, instances.first) });
-    const original = await read(open.token);
+    const read = (grant: ResourceGrant) =>
+      seen.get(family, path, {
+        token: grant.token,
+        query: clientInstanceQuery(family, grant, instances.first),
+      });
+    const original = await read(open);
     const value = object(object(original.json).data)[time.field];
     const validTime = input(
       decodedRecordReply(original, records.blobbed) && isConsentTimeValue(value, time.type) ? value : undefined,
       "An independently read blob reference with a valid consent time"
     );
     const constrained = await grantOf(family, [{ ...selection, timeRange: { since: validTime } }]);
-    const held = await read(constrained.token);
+    const held = await read(constrained);
     const url = input(fetchUrlOf(held), "A blob fetch URL initially available under the same frozen time grant");
     input(new URL(url).origin === new URL(family.queryBase).origin, "A blob fetch URL on the resource endpoint");
     const before = await seen.raw(family, url, { token: constrained.token });
@@ -109,7 +114,7 @@ function observeBlobWithInvalidTime(family: ResourcesFamily, seen: Observation) 
     const invalid = "fixture-invalid-consent-time";
     await patchTime(invalid);
     try {
-      const stored = await read(open.token);
+      const stored = await read(open);
       input(
         decodedRecordReply(stored, records.blobbed) &&
           object(object(stored.json).data)[time.field] === invalid &&
@@ -166,13 +171,13 @@ const invalidExcluded = defineCase(
     const serving = new Observation("Reads of a valid record under the same time constraint", true);
     for (const entry of time.constrained) {
       // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-      const { token } = await grantOf(family, [
+      const grant = await grantOf(family, [
         { name: entry.stream, fields: ["id", entry.field], instanceIds: [instances.first], timeRange: entry.range },
       ]);
       const read = (id: string, seen: Observation) =>
         seen.get(family, `/streams/${entry.stream}/records/${id}`, {
-          token,
-          query: instanceQuery(family, instances.first),
+          token: grant.token,
+          query: clientInstanceQuery(family, grant, instances.first),
         });
       for (const { id, why } of entry.invalid) {
         // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
@@ -193,7 +198,10 @@ const invalidExcluded = defineCase(
         `A valid record returned ${valid.status}${valid.status === 200 ? " without the record in its envelope" : ""}.`,
         "A protocol decision for the valid resource-server reply"
       );
-      const list = await excluding.get(family, `/streams/${entry.stream}/records`, { token, query: { limit: "100" } });
+      const list = await excluding.get(family, `/streams/${entry.stream}/records`, {
+        token: grant.token,
+        query: { limit: "100" },
+      });
       serving.adopt(excluding, list);
       excluding.expectResponse(
         list,
@@ -211,7 +219,7 @@ const invalidExcluded = defineCase(
       );
       if (entry.synced) {
         const sync = await excluding.get(family, `/streams/${entry.stream}/records`, {
-          token,
+          token: grant.token,
           query: { changes_since: "beginning", limit: "100" },
         });
         serving.adopt(excluding, sync);

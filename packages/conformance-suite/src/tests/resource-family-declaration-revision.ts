@@ -14,6 +14,7 @@ import {
   object,
   resourceDecision,
   rows,
+  servedHandle,
 } from "./resource-family-kit.ts";
 
 const REVISION = { version: "2", field: "body" } as const;
@@ -75,6 +76,7 @@ export const DECLARATION_REVISION_CASE = {
       const path = `/streams/${encodeURIComponent(stream)}/records`;
       const selection = { name: stream, instanceIds: [instance], resources: [original, later], timeRange: WINDOW };
       const old = await grantOf(family, [{ ...selection, fields: ["id", "title", "created_at"] }]);
+      const oldHandle = servedHandle(old, instance);
       const listing = new Observation("Old grant after publishing a different declaration", true);
       const detail = new Observation("Old grant detail after a new consent-time declaration", true);
       const roster = new Observation("Resource stream discovery under the old declaration stamp", true);
@@ -109,6 +111,7 @@ export const DECLARATION_REVISION_CASE = {
         completeList(newList) &&
           dataOf(newList).length === 1 &&
           dataOf(newList)[0]?.id === later &&
+          dataOf(newList)[0]?.instance_id === servedHandle(current, instance) &&
           object(dataOf(newList)[0]?.data).body === IN,
         "A changed-date and newly selected field witness under the new grant"
       );
@@ -116,7 +119,7 @@ export const DECLARATION_REVISION_CASE = {
       const metadata = await roster.get(family, "/streams", { token: old.token });
       const oldDetail = await detail.get(family, `${path}/${encodeURIComponent(original)}`, {
         token: old.token,
-        query: { instance_id: instance },
+        query: { instance_id: oldHandle },
       });
       const requested = await expansion.get(family, path, {
         token: old.token,
@@ -137,7 +140,7 @@ export const DECLARATION_REVISION_CASE = {
       detail.expectDecision(
         resourceDecision(
           oldDetail,
-          () => record.id === original && record.instance_id === instance && object(record.data).created_at === IN,
+          () => record.id === original && record.instance_id === oldHandle && object(record.data).created_at === IN,
           "A decoded detail reply under the old grant",
           record.object === "record"
         ),
@@ -153,7 +156,7 @@ export const DECLARATION_REVISION_CASE = {
             completeList(oldList) &&
             dataOf(oldList).length === 1 &&
             disclosed?.id === original &&
-            disclosed.instance_id === instance &&
+            disclosed.instance_id === oldHandle &&
             fields.title === original &&
             fields.created_at === IN &&
             Object.keys(fields).length === 3,

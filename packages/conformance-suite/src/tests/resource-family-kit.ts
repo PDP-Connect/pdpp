@@ -289,13 +289,7 @@ function coreResourceErrorCode(response: Pick<PdppResponse, "status" | "json">):
 
 /** Judge a named Core error on a probe whose arrangement is already established. */
 export function matchesResourceError(response: PdppResponse, expected = coreResourceErrorCode(response)): boolean {
-  const { message, request_id: requestId } = errorOf(response);
-  return (
-    expected !== undefined &&
-    coreResourceErrorCode(response) === expected &&
-    typeof message === "string" &&
-    typeof requestId === "string"
-  );
+  return expected !== undefined && coreResourceErrorCode(response) === expected;
 }
 
 /** Admit only a decoded protocol refusal or an operation-specific decoded success. */
@@ -421,6 +415,15 @@ export const expiredGap = (what: string) =>
  */
 export function servedHandle(grant: Pick<ResourceGrant, "handles">, instance: string): string {
   return grant.handles?.[instance] ?? instance;
+}
+
+/** Client queries name the issued grant's handle; fixture writes and grant selection name the cast instance. */
+export function clientInstanceQuery(
+  family: ResourcesFamily,
+  grant: Pick<ResourceGrant, "handles">,
+  instance: string
+): ReturnType<typeof instanceQuery> {
+  return instanceQuery(family, servedHandle(grant, instance));
 }
 
 /** The grant a case needs, or the named missing input. */

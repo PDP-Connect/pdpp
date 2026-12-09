@@ -19,6 +19,7 @@ import {
   object,
   observeLeg,
   rows,
+  servedHandle,
   worst,
 } from "./resource-family-kit.ts";
 
@@ -205,9 +206,9 @@ const instancesCase: FamilyCase<"resources"> = {
       const { instances, streams: names } = family.fixture.cast;
       const stored = family.fixture.storedInstances ?? [instances.first, instances.second];
       const authorized = stored.includes(instances.second) ? [instances.first, instances.second] : [instances.first];
-      const { token } = await grantOf(family, [
-        { name: names.primary, fields: ["id", "title"], instanceIds: authorized },
-      ]);
+      const grant = await grantOf(family, [{ name: names.primary, fields: ["id", "title"], instanceIds: authorized }]);
+      const { token } = grant;
+      const authorizedHandles = authorized.map((instance) => servedHandle(grant, instance));
       const fetched = new Observation("Client stream listing, stream metadata and records page", true);
       const listing = await fetched.get(family, "/streams", { token });
       const metadata = await fetched.get(family, `/streams/${names.primary}`, { token });
@@ -264,14 +265,14 @@ const instancesCase: FamilyCase<"resources"> = {
             "Instances freshness names",
             (entries) => {
               const actual = new Set(ids(entries));
-              return entries.length === authorized.length && authorized.every((id) => actual.has(id));
+              return entries.length === authorizedHandles.length && authorizedHandles.every((id) => actual.has(id));
             },
             "Freshness named exactly the instances the grant authorizes, once each",
             "Freshness omitted, repeated or added an instance outside the authorized inventory"
           ),
           "8.L2179b": each(
             "Authorized instances freshness leaves out",
-            (entries) => authorized.every((id) => ids(entries).includes(id)),
+            (entries) => authorizedHandles.every((id) => ids(entries).includes(id)),
             "Freshness named every authorized instance",
             "Freshness left out an authorized instance"
           ),
