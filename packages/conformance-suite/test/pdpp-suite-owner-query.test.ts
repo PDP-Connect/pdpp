@@ -270,14 +270,15 @@ test("owner expansion witnesses are associated with their scope regardless of fi
   const peer = await startResourceStandIn();
   try {
     const { ownerQuery } = peer.fixture;
-    assert.ok(ownerQuery);
+    assert.ok(ownerQuery?.scope);
+    const { scope } = ownerQuery;
     const family = {
       ...peer,
       fixture: {
         ...peer.fixture,
         ownerQuery: {
           ...ownerQuery,
-          scope: { ...ownerQuery.scope, outside: [...ownerQuery.scope.outside].reverse() },
+          scope: { ...scope, outside: [...scope.outside].reverse() },
         },
       },
     };
@@ -294,7 +295,8 @@ test("owner scope needs independently matched subject, source, and connection", 
   const peer = await startResourceStandIn();
   try {
     const { ownerQuery } = peer.fixture;
-    assert.ok(ownerQuery);
+    assert.ok(ownerQuery?.scope);
+    const { scope } = ownerQuery;
     const family = {
       ...peer,
       fixture: {
@@ -302,8 +304,8 @@ test("owner scope needs independently matched subject, source, and connection", 
         ownerQuery: {
           ...ownerQuery,
           scope: {
-            ...ownerQuery.scope,
-            outside: ownerQuery.scope.outside.map(({ boundary, id, token }) => ({ boundary, id, token })),
+            ...scope,
+            outside: scope.outside.map(({ boundary, id, token }) => ({ boundary, id, token })),
           },
         },
       },
@@ -323,7 +325,7 @@ test("the default owner cursor sort is observed independently of explicit asc an
       forward: (exchange) => {
         const url = new URL(exchange.url);
         if (
-          url.pathname.endsWith(`/${peer.fixture.ownerQuery?.order.stream}/records`) &&
+          url.pathname.endsWith(`/${peer.fixture.ownerQuery?.order?.stream}/records`) &&
           !url.searchParams.has("order")
         ) {
           url.searchParams.set("order", "asc");
@@ -336,4 +338,33 @@ test("the default owner cursor sort is observed independently of explicit asc an
       assert.equal(result?.outcome, "fail");
     }
   );
+});
+
+test("a target supplying only view, changeView and order gets verdicts for sort and view binding and a named not-run for expansion", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    const { ownerQuery } = peer.fixture;
+    assert.ok(ownerQuery?.order && ownerQuery.view);
+    const { order, view, changeView } = ownerQuery;
+    const family = {
+      ...peer,
+      fixture: {
+        ...peer.fixture,
+        ownerQuery: { view, order, ...(changeView ? { changeView } : {}) },
+      },
+    };
+    const observe = async (id: string) => {
+      const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some((item) => item.id === id));
+      assert.ok(testCase);
+      const [result] = await runFamilyAssertions(testCase, { families: { resources: family } });
+      return result;
+    };
+    assert.equal((await observe("8.L2245a"))?.outcome, "pass");
+    assert.equal((await observe("8.L2253b"))?.outcome, "pass");
+    const expansion = await observe("8.L2243a");
+    assert.equal(expansion?.outcome, "not-run");
+    assert.match(JSON.stringify(expansion?.reason), /owner-query-expansion-fixture/uu);
+  } finally {
+    await peer.close();
+  }
 });

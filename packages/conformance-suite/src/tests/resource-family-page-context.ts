@@ -131,7 +131,14 @@ export const PAGE_CONTEXT_CASE = defineCase(
       reason.fixture("two-separately-issued-grants-selection", "Two separately issued grants for the same selection.")
     );
     const seen = new Observation("One changed first-page context dimension at a time", true);
-    const { expansion } = ownerQuery;
+    const expansion = needed(
+      ownerQuery.expansion,
+      reason.fixture("owner-query-expansion-fixture", "The target supplies no owner expansion fixture.")
+    );
+    const ownerView = needed(
+      ownerQuery.view,
+      reason.fixture("owner-query-view-fixture", "The target supplies no published owner view.")
+    );
     await write({
       kind: "upsert",
       stream: expansion.stream,
@@ -142,7 +149,7 @@ export const PAGE_CONTEXT_CASE = defineCase(
 
     const client = { stream: primary.name, token: firstGrant.token };
     const ownerContext = { stream: primary.name, token: owner };
-    const view = { ...ownerContext, query: { view: ownerQuery.view } };
+    const view = { ...ownerContext, query: { view: ownerView } };
     const expanded = {
       ...ownerContext,
       stream: expansion.stream,
