@@ -343,14 +343,15 @@ test("RS-2b rejects a record member granted only to the other client token", asy
 });
 
 const PREDICATE_REPLIES = [
-  ["wrong typed refusal", { error: { code: "invalid_request", type: "api_error" } }, 400, "fail"],
+  // Core 2234 names a status and a code, not a type (Core 2402 to 2403 make a wrong type opaque); RS-6 judges the type.
+  ["wrong typed refusal", { error: { code: "invalid_request", type: "api_error" } }, 400, "pass"],
   ["decoded acceptance", { data: [{ id: "fixture-row" }], has_more: false }, 201, "fail"],
   ["acceptance without a list envelope", {}, 200, "fail"],
   ["bare refusal", {}, 400, "fail"],
 ] as const;
 
 for (const [label, body, status, expected] of PREDICATE_REPLIES) {
-  test(`RS-5b fails a ${label} on a request that must return a Core error`, async () => {
+  test(`RS-5b ${expected === "pass" ? "passes" : "fails"} a ${label} on a request that must return a Core error`, async () => {
     const peer = await startResourceStandIn();
     const front = await through(peer, {
       request: (url) =>
@@ -1060,7 +1061,9 @@ test("client DELETE rejects an error with an invalid Core status and type pair",
   );
 });
 
-test("a grant-excluded record needs a structured not_found error", async () => {
+// Core 2429 types not_found, but RS-2a's sentence (Core 2580) is about enforcing the grant: a refusal that names the right
+// status and code enforces it. The type is judged by RS-6 and 8.L2429a on the error-table probes.
+test("a grant-excluded record needs a structured not_found status and code, not a type", async () => {
   await behind(
     (peer) => ({
       edit: ({ url }, answer) =>
@@ -1072,7 +1075,7 @@ test("a grant-excluded record needs a structured not_found error", async () => {
     }),
     async (family) => {
       const results = await runFamilyAssertions(byId("RS-2a"), { families: { resources: family } });
-      assert.deepEqual(failingRecords(results), ["8.L1962a", "RS-2a"], JSON.stringify(results));
+      assert.deepEqual(failingRecords(results), [], JSON.stringify(results));
     }
   );
 });

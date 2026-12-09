@@ -368,7 +368,8 @@ test("readable token offsets fail the opacity row without deciding session order
   );
 });
 
-test("a changed cursor context requires the error type paired with invalid_cursor", async () => {
+// Core 2247 asks for `invalid_cursor` and names no type; Core 2402 to 2403 make a wrong type opaque. RS-6 judges the type.
+test("a changed cursor context is judged on its invalid_cursor code, not on a type", async () => {
   await behind(
     {
       edit: (exchange, answer) => {
@@ -381,7 +382,7 @@ test("a changed cursor context requires the error type paired with invalid_curso
     },
     async (family) => {
       const results = await runFamilyAssertions(byId("RS-21a"), { families: { resources: family } });
-      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2247e"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2247e"))?.outcome, "pass");
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2253a"))?.outcome, "pass");
     }
   );

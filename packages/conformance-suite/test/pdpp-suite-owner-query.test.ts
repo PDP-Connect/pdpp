@@ -91,7 +91,8 @@ test("an owner expansion must preserve the parent instance on joined rows", asyn
   );
 });
 
-test("owner filter status and structured error are judged independently", async () => {
+// Core 2257 asks for HTTP 400 with `invalid_request` or `unknown_field`; it names no type (Core 2402 to 2403).
+test("owner filter status and error code are judged independently of an error type", async () => {
   const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2257a"));
   assert.ok(testCase);
   await behind(
@@ -108,7 +109,7 @@ test("owner filter status and structured error are judged independently", async 
       const results = await runFamilyAssertions(testCase, { families: { resources: family } });
       assert.deepEqual(
         results.map(({ outcome }) => outcome),
-        ["pass", "fail"]
+        ["pass", "pass"]
       );
     }
   );

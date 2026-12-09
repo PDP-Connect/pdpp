@@ -12,17 +12,24 @@ function reply(status: number, json: unknown, headers: Record<string, string> = 
   return { status, json, headers: new Headers(headers) } as PdppResponse;
 }
 
-test("a Core error identity depends on status, type and code, not diagnostic text or body IDs", () => {
+test("a Core error identity depends on status and code, and on type only where the sentence is the error-table row", () => {
   const error = { type: "invalid_request_error", code: "invalid_cursor" };
   const clean = reply(400, { error }, { "Request-Id": "fixture-request" });
   assert.equal(kit.matchesResourceError(clean, "invalid_cursor"), true);
   assert.equal(kit.matchesResourceError(reply(400, { error }), "invalid_cursor"), true);
   assert.equal(kit.matchesResourceError(reply(404, { error }), "invalid_cursor"), false);
+  assert.equal(kit.matchesResourceError(clean, "invalid_request"), false);
+  // Core 2402 to 2403: a type that is absent, unknown or incompatible is opaque, and Core 2234, 2247 and 2257 name only
+  // a status and a code. The error-table duty (Core 2413 to 2434) also needs the row's type.
+  const wrongType = reply(400, { error: { ...error, type: "permission_error" } });
+  assert.equal(kit.matchesResourceError(wrongType, "invalid_cursor"), true);
+  assert.equal(kit.matchesResourceErrorTable(clean, "invalid_cursor"), true);
+  assert.equal(kit.matchesResourceErrorTable(wrongType, "invalid_cursor"), false);
   assert.equal(
-    kit.matchesResourceError(reply(400, { error: { ...error, type: "permission_error" } }), "invalid_cursor"),
+    kit.matchesResourceErrorTable(reply(400, { error: { code: "invalid_cursor" } }), "invalid_cursor"),
     false
   );
-  assert.equal(kit.matchesResourceError(clean, "invalid_request"), false);
+  assert.equal(kit.matchesResourceErrorTable(reply(404, { error }), "invalid_cursor"), false);
 });
 
 test("a client detail query uses its own grant's pairwise handle, not the stored fixture identity", () => {

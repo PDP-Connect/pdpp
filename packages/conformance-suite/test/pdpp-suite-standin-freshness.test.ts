@@ -203,12 +203,22 @@ test("the clean stand-in passes every judged freshness record", async () => {
   }
 });
 
+const MAY_SHAPE_RECORD: Readonly<Record<string, string>> = { "8.10-1": "8.L2179a", "8.10-10": "8.L2185a" };
+
 for (const fault of JUDGED.filter((id) => id !== "8.L2197a")) {
   test(`the ${fault} fault fails ${fault} and no record that judges other values`, async () => {
     assert.ok((RESOURCE_FAULTS as readonly string[]).includes(fault), `${fault} is a seeded fault`);
     const seen = await outcomes(fault as ResourceFault);
-    assert.equal(seen[fault], "fail", fault);
-    const allowed = new Set<string>([fault, ...(ALSO_FAILS[fault] ?? [])]);
+    // Core 2175 and 2193 only permit attaching the array and the owner failure time (MAY), so a malformed one cannot
+    // fail the permission record; the conditional contracts of Core 2179 and 2185 carry the shape and do fail.
+    const shapeRecord = MAY_SHAPE_RECORD[fault];
+    if (shapeRecord) {
+      assert.equal(seen[fault], "not-verified", fault);
+      assert.equal(seen[shapeRecord], "fail", shapeRecord);
+    } else {
+      assert.equal(seen[fault], "fail", fault);
+    }
+    const allowed = new Set<string>([fault, ...(shapeRecord ? [shapeRecord] : []), ...(ALSO_FAILS[fault] ?? [])]);
     for (const [record, outcome] of Object.entries(seen)) {
       if (outcome === "fail") {
         assert.ok(allowed.has(record), `the ${fault} fault also failed ${record}`);
