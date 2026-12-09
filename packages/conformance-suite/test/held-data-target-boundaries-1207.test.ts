@@ -5,9 +5,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ClientDisconnectCapture } from "../src/harness/client-adapter.ts";
 import type { HeldDataDeployment } from "../src/harness/held-data-deployment.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
 import { CLIENT_DISCONNECT_FAMILY_CASES } from "../src/tests/client-disconnect.ts";
+import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 function disconnect(
   capabilities: NonNullable<HeldDataDeployment["capabilities"]>,
@@ -32,7 +32,7 @@ function disconnect(
     },
   };
   return Promise.all(
-    CLIENT_DISCONNECT_FAMILY_CASES.map((entry) => runFamilyCase(entry, { families: { heldData: family } }))
+    CLIENT_DISCONNECT_FAMILY_CASES.map((entry) => runLegacyFamilyCase(entry, { families: { heldData: family } }))
   );
 }
 

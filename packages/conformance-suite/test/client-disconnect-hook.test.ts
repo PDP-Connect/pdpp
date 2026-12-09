@@ -3,11 +3,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ClientDisconnectCapture } from "../src/harness/client-adapter.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
 import { assertCaseScope } from "../src/report/result.ts";
 import { CLIENT_DISCONNECT_CASES, CLIENT_DISCONNECT_FAMILY_CASES } from "../src/tests/client-disconnect.ts";
 import { HELD_DATA_CLIENT_CASES } from "../src/tests/held-data-family-client.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const clean: ClientDisconnectCapture = {
   choices: [
@@ -28,7 +28,9 @@ async function outcomes(capture?: ClientDisconnectCapture) {
   };
   return (
     await Promise.all(
-      CLIENT_DISCONNECT_FAMILY_CASES.map((entry) => runFamilyAssertions(entry, { families: { heldData: family } }))
+      CLIENT_DISCONNECT_FAMILY_CASES.map((entry) =>
+        runLegacyFamilyAssertions(entry, { families: { heldData: family } })
+      )
     )
   ).flat();
 }
@@ -60,7 +62,7 @@ test("an independent clean capture decides both disconnect predicates", async ()
   );
   assert.equal(cases.length, 2);
   const report = (
-    await Promise.all(cases.map((entry) => runFamilyAssertions(entry, { families: { heldData: family } })))
+    await Promise.all(cases.map((entry) => runLegacyFamilyAssertions(entry, { families: { heldData: family } })))
   ).flat();
   assert.deepEqual(
     report.map(({ outcome }) => outcome),

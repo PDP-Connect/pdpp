@@ -4,9 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SourceArtifactsFamily } from "../src/harness/families/source-artifacts.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
 import { cleanSourceDeclaration } from "../src/harness/standins/source-artifacts.ts";
 import { PROVIDER_NATIVE_SOURCE_CASES } from "../src/tests/source-provider-native.ts";
+import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 const [candidate] = PROVIDER_NATIVE_SOURCE_CASES;
 assert.ok(candidate);
@@ -22,7 +22,8 @@ function family(kind: string, id: string, accepted?: string): SourceArtifactsFam
     ...(accepted === undefined ? {} : { acceptedResourceIdentifier: accepted }),
   };
 }
-const verdict = (value: SourceArtifactsFamily) => runFamilyCase(candidate, { families: { sourceArtifacts: value } });
+const verdict = (value: SourceArtifactsFamily) =>
+  runLegacyFamilyCase(candidate, { families: { sourceArtifacts: value } });
 
 test("5.R936-1 passes when a provider_native source.id is the accepted resource identifier", async () => {
   assert.equal((await verdict(family("provider_native", ACCEPTED, ACCEPTED))).outcome, "pass");

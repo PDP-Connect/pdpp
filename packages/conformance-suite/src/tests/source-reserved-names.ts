@@ -3,6 +3,7 @@
 
 import { captureSourceArtifact } from "../harness/families/source-artifacts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { isObject } from "../source/family-oracles.ts";
 
@@ -56,10 +57,11 @@ export const RESERVED_SOURCE_NAME_CASES: readonly FamilyCase<"sourceArtifacts">[
     async run(family) {
       if (family.platformFieldNames === undefined) {
         return {
-          outcome: "not-verified",
-          cause: "target",
-          missingInput:
-            "The source platform's independently observed field-name list (platformFieldNames) for Core 4.8-1",
+          outcome: "not-run",
+          reason: reason.input(
+            "platformFieldNames",
+            "The source platform's independently observed field-name list (platformFieldNames) for Core 4.8-1"
+          ),
         };
       }
       const platform = new Set(family.platformFieldNames);
@@ -80,8 +82,11 @@ export const RESERVED_SOURCE_NAME_CASES: readonly FamilyCase<"sourceArtifacts">[
       const { declaration } = captureSourceArtifact(family, false);
       if (!(isObject(declaration) && Array.isArray(declaration.streams))) {
         return {
-          outcome: "not-verified",
-          missingInput: "A captured declaration with readable stream schemas for Core 4.8-1",
+          outcome: "not-run",
+          reason: reason.input(
+            INPUT.artifact("source-declaration"),
+            "A captured declaration with readable stream schemas for Core 4.8-1"
+          ),
         };
       }
       const { alternativeFor, observed, unreadable } = scanDeclaredStreams(declaration.streams, expected);
@@ -91,9 +96,11 @@ export const RESERVED_SOURCE_NAME_CASES: readonly FamilyCase<"sourceArtifacts">[
       }
       if (unreadable || observed.size < expected.length || expected.length === 0) {
         return {
-          outcome: "not-verified",
-          missingInput:
-            "Readable declared stream fields corresponding to the observed platform timestamps for Core 4.8-1",
+          outcome: "not-run",
+          reason: reason.input(
+            INPUT.artifact("source-declaration"),
+            "Readable declared stream fields corresponding to the observed platform timestamps for Core 4.8-1"
+          ),
         };
       }
       return {

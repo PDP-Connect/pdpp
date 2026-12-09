@@ -5,18 +5,26 @@ import type { ClientDisconnectCapture, ClientUnderTest } from "../harness/client
 import type { CaseRecords, ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { fail, suiteError } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { finishHeldDataScenario } from "./held-data.ts";
 import { absentCapability, DISCONNECT_OR_END_ACCESS } from "./held-data-absence.ts";
 import { outcomeOf } from "./held-data-family-legacy.ts";
 
+type DisconnectOutcome =
+  | Extract<AssertionOutcome, { outcome: "pass" | "fail" }>
+  | { readonly outcome: "not-run"; readonly reason: ReturnType<typeof reason.control> };
+
 const source = "Independent capture of the target client disconnect controls";
-const missing = (missingInput: string): AssertionOutcome => ({ outcome: "not-verified", missingInput });
-const evidencePass = (observation: string): AssertionOutcome => ({
+const captureNeeded = (text: string): DisconnectOutcome => ({
+  outcome: "not-run",
+  reason: reason.control("captureDisconnectFlow", text),
+});
+const evidencePass = (observation: string): DisconnectOutcome => ({
   outcome: "pass",
   evidence: [{ source, observation }],
 });
-const evidenceFail = (detail: string): AssertionOutcome => ({
+const evidenceFail = (detail: string): DisconnectOutcome => ({
   outcome: "fail",
   detail,
   evidence: [{ source, observation: detail }],
@@ -26,7 +34,7 @@ interface DisconnectOracle {
   readonly assertion: string;
   readonly caseId: string;
   readonly id: "7.16-1" | "7.16-2";
-  readonly judge: (flow: ClientDisconnectCapture | null | undefined) => AssertionOutcome;
+  readonly judge: (flow: ClientDisconnectCapture | null | undefined) => DisconnectOutcome;
 }
 
 const ORACLES: readonly DisconnectOracle[] = [
@@ -36,7 +44,7 @@ const ORACLES: readonly DisconnectOracle[] = [
     assertion: "The observed disconnect flow states what happens to held data before the owner chooses.",
     judge(flow) {
       if (!flow || flow.heldDataConsequences === undefined) {
-        return missing("Independent capture of a client disconnect flow and its visible held-data explanation.");
+        return captureNeeded("Independent capture of a client disconnect flow and its visible held-data explanation.");
       }
       if (flow.heldDataConsequences?.keep === "retained" && flow.heldDataConsequences.delete === "deleted") {
         return evidencePass("The displayed flow explained that keep retains held data and delete removes it.");
@@ -50,7 +58,9 @@ const ORACLES: readonly DisconnectOracle[] = [
     assertion: "The observed disconnect flow enables both choices and initially selects neither.",
     judge(flow) {
       if (!flow) {
-        return missing("Independent capture of disconnect controls before interaction and both submitted choices.");
+        return captureNeeded(
+          "Independent capture of disconnect controls before interaction and both submitted choices."
+        );
       }
       if (
         !(
@@ -66,10 +76,12 @@ const ORACLES: readonly DisconnectOracle[] = [
         return evidenceFail("Proceeding without a selection silently applied a disposition.");
       }
       if (!(flow.submittedChoices?.keep && flow.submittedChoices.delete)) {
-        return missing("Independently completed submissions of both keep and delete in fresh disconnect flows.");
+        return captureNeeded("Independently completed submissions of both keep and delete in fresh disconnect flows.");
       }
       if (flow.submittedChoices.none !== "blocked") {
-        return missing("A fresh disconnect attempt that shows whether the flow proceeds without an explicit choice.");
+        return captureNeeded(
+          "A fresh disconnect attempt that shows whether the flow proceeds without an explicit choice."
+        );
       }
       return evidencePass(
         "Both choices were initially unselected and worked independently. The flow did not choose a disposition on its own."
@@ -100,13 +112,12 @@ export const CLIENT_DISCONNECT_CASES: readonly ConformanceCase[] = ORACLES.map((
     if (observed.outcome === "fail") {
       return fail(observed.detail);
     }
+    if (observed.outcome === "not-run") {
+      return observed;
+    }
     // Legacy evidence is HTTP-shaped. The atomic family below can preserve the
     // actual captured control as evidence without inventing a peer exchange.
-    return suiteError(
-      observed.outcome === "not-verified"
-        ? observed.missingInput
-        : "The atomic held-data assessment records the non-HTTP disconnect capture."
-    );
+    return suiteError("The atomic held-data assessment records the non-HTTP disconnect capture.");
   },
 }));
 
@@ -161,7 +172,7 @@ export const CLIENT_DISCONNECT_OFFER_CASE: FamilyCase<"heldData"> = {
         const [first, ...rest] = outcomes.flatMap((outcome) => (outcome.outcome === "pass" ? outcome.evidence : []));
         return first
           ? { outcome: "pass", evidence: [first, ...rest] }
-          : { outcome: "not-verified", missingInput: "Independent capture of the disconnect flow" };
+          : { outcome: "error", reason: reason.suiteError("The disconnect judges passed without an observation.") };
       }
     );
   },

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { FamilyCase } from "../harness/runner.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { isObject } from "../source/family-oracles.ts";
 
@@ -22,8 +23,11 @@ export const PROVIDER_NATIVE_SOURCE_CASES: readonly FamilyCase<"sourceArtifacts"
       const source = isObject(declaration) ? declaration.source : undefined;
       if (!(isObject(source) && typeof source.kind === "string")) {
         return Promise.resolve({
-          outcome: "not-verified",
-          missingInput: "A captured declaration whose source member names a kind (Core 5.R936-1)",
+          outcome: "not-run",
+          reason: reason.input(
+            INPUT.artifact("source-declaration"),
+            "A captured declaration whose source member names a kind (Core 5.R936-1)"
+          ),
         });
       }
       const evidenceSource = "Captured declaration object and the AS's accepted resource identifier";
@@ -37,9 +41,11 @@ export const PROVIDER_NATIVE_SOURCE_CASES: readonly FamilyCase<"sourceArtifacts"
       }
       if (acceptedResourceIdentifier === undefined) {
         return Promise.resolve({
-          outcome: "not-verified",
-          missingInput:
-            "The protected-resource identifier the authorization server accepted for this resource, from its own resource configuration",
+          outcome: "not-run",
+          reason: reason.input(
+            "acceptedResourceIdentifier",
+            "The protected-resource identifier the authorization server accepted for this resource, from its own resource configuration"
+          ),
         });
       }
       if (source.id !== acceptedResourceIdentifier) {

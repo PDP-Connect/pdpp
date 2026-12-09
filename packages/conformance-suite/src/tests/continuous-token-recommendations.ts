@@ -15,13 +15,25 @@
 
 import { request } from "../harness/http.ts";
 import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
+import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { advisory, pass, suiteError } from "../harness/runner.ts";
+import { advisory, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { T0 } from "./held-data.ts";
 import { deploymentCase, issuedExchange, object, recorded, refreshExchange } from "./lifecycle-case.ts";
 
 const continuous = { accessMode: "continuous", refresh: true } as const;
+
+function missingExpiry(fixture: LifecycleFixture, text: string, exchanges: Evidence[]): CaseVerdict {
+  return fixture.introspect ? inconclusive(text, exchanges) : notRun(reason.control("introspect", text), exchanges);
+}
+
+function undecidedStep(member: string, status: number, text: string, exchanges?: readonly Evidence[]): CaseVerdict {
+  return !Number.isSafeInteger(status) || isProductAnswerNonDecision(status) || (status >= 200 && status < 300)
+    ? inconclusive(text, exchanges)
+    : notRun(reason.productAnswered(member, text), exchanges);
+}
 
 const finitePositive = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0;
 
@@ -62,13 +74,15 @@ const finiteExpiration = deploymentCase(
   async (fixture): Promise<CaseVerdict> => {
     const first = await fixture.issue(continuous);
     if (!first) {
-      return suiteError("The adapter could not arrange a continuous grant exchange.");
+      return notRun(reason.fixture("continuous-grant", "The adapter could not arrange a continuous grant exchange."));
     }
     const exchanges: Evidence[] = [...issuedExchange(first)];
     const shown = await expirationObserved(fixture, first.accessToken, first.tokenResponseBody, exchanges);
     if (shown === null) {
-      return suiteError(
-        "The token response carried no expires_in and no active introspection result was available, so no expiration was observed."
+      return missingExpiry(
+        fixture,
+        "The token response carried no expires_in and no active introspection result was available, so no expiration was observed.",
+        exchanges
       );
     }
     if (!shown) {
@@ -80,16 +94,27 @@ const finiteExpiration = deploymentCase(
     const refresh = first.refreshToken ?? response.refresh_token;
     if (typeof refresh === "string" && refresh.length > 0) {
       if (!fixture.exchangeRefresh) {
-        return suiteError("The AS issued a refresh credential, but the adapter cannot observe its successor token.");
+        return notRun(
+          reason.control(
+            "exchangeRefresh",
+            "The AS issued a refresh credential, but the adapter cannot observe its successor token."
+          ),
+          exchanges
+        );
       }
       const next = await fixture.exchangeRefresh(refresh);
       if (next.status !== 200 || typeof next.accessToken !== "string" || next.accessToken.length === 0) {
-        return suiteError("The issued refresh credential did not produce a decoded successor token.");
+        return undecidedStep(
+          "exchangeRefresh",
+          next.status,
+          "The issued refresh credential did not produce a decoded successor token.",
+          [...exchanges, ...refreshExchange(next)]
+        );
       }
       exchanges.push(...refreshExchange(next));
       const successor = await expirationObserved(fixture, next.accessToken, next.tokenResponseBody, exchanges);
       if (successor === null) {
-        return suiteError("The successor token has no observed expiration evidence.");
+        return missingExpiry(fixture, "The successor token has no observed expiration evidence.", exchanges);
       }
       if (!successor) {
         return advisory(
@@ -109,7 +134,7 @@ const refreshFamily = deploymentCase(
   async (fixture): Promise<CaseVerdict> => {
     const first = await fixture.issue(continuous);
     if (!first) {
-      return suiteError("The adapter could not arrange a continuous grant exchange.");
+      return notRun(reason.fixture("continuous-grant", "The adapter could not arrange a continuous grant exchange."));
     }
     const initial = object(first.tokenResponseBody);
     if (
@@ -117,12 +142,17 @@ const refreshFamily = deploymentCase(
       initial.access_token.length === 0 ||
       initial.access_token !== first.accessToken
     ) {
-      return suiteError("The initial token exchange has no decoded access-token response.");
+      return inconclusive("The initial token exchange has no decoded access-token response.", issuedExchange(first));
     }
     const issued = first.refreshToken ?? initial.refresh_token;
     if (typeof issued === "string" && issued.length > 0 && issued !== first.accessToken) {
       if (!fixture.exchangeRefresh) {
-        return suiteError("The adapter cannot observe whether the issued refresh token renews access.");
+        return notRun(
+          reason.control(
+            "exchangeRefresh",
+            "The adapter cannot observe whether the issued refresh token renews access."
+          )
+        );
       }
       const renewed = await fixture.exchangeRefresh(issued);
       if (renewed.status === 200 && typeof renewed.accessToken === "string" && renewed.accessToken.length > 0) {
@@ -134,14 +164,19 @@ const refreshFamily = deploymentCase(
           "The AS issued a refresh token for a continuous grant, but the ordinary refresh exchange refused it as invalid_grant, so the client cannot renew without fresh consent. Core recommends a refresh-token family (a SHOULD); it is not a conformance failure."
         );
       }
-      return suiteError(
-        `The refresh token's renewal result was not a decoded success or invalid_grant refusal (HTTP ${renewed.status}).`
+      return undecidedStep(
+        "exchangeRefresh",
+        renewed.status,
+        `The refresh token's renewal result was not a decoded success or invalid_grant refusal (HTTP ${renewed.status}).`,
+        refreshExchange(renewed)
       );
     }
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
     const types = object(metadata.json).grant_types_supported;
     if (metadata.status !== 200 || !Array.isArray(types) || !types.every((type) => typeof type === "string")) {
-      return suiteError(
+      return undecidedStep(
+        "authorizationMetadata",
+        metadata.status,
         "No refresh token was issued and the AS's metadata does not state which grant types it offers."
       );
     }
