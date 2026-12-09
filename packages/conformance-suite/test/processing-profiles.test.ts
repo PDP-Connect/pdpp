@@ -5,6 +5,8 @@
 // biome-ignore-all lint/performance/noDelete: Missing receipt fields must be absent from the object.
 
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
@@ -342,4 +344,105 @@ test("reviewed training expiry distinguishes missing surfaces from observed cont
       );
     }
   }
+});
+
+// The decision rests on the issuer the target configured, never on the issuer the document names about itself.
+async function withIssuer(
+  serve: (issuer: string) => { readonly status?: number; readonly body: unknown },
+  run: (issuer: string) => Promise<void>
+): Promise<void> {
+  const server = createServer((req, res) => {
+    const issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    if (req.url !== "/.well-known/oauth-authorization-server") {
+      res.writeHead(404).end();
+      return;
+    }
+    const { status = 200, body } = serve(issuer);
+    res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+const CASE_IDS_WITH_ONE_CONDITION = [
+  "AS-36/training-grant-input-scope",
+  "AS-43/processing-owner-stop-time",
+  "RS-29/processing-credential-read",
+];
+// These cite records whose Core conditions differ, so one condition cannot hold for each of them.
+const CASE_IDS_WITH_MIXED_CONDITIONS = ["AS-36/training-consent-expiry", "AS-37/processing-issuance"];
+
+async function outcomes(authorizationServerUrl: string | undefined, caseIds: readonly string[]) {
+  const adapter = {
+    lifecycleDeployment: createLifecycleDeployment(),
+    ...(authorizationServerUrl === undefined ? {} : { authorizationServerUrl }),
+  } as unknown as TargetAdapter;
+  const results: Record<string, string> = {};
+  for (const id of caseIds) {
+    const found = PROCESSING_PROFILE_CASES.find(({ caseId }) => caseId === id);
+    assert.ok(found, id);
+    results[id] = legacyOutcomeName((await runCase(found, makeContext(adapter, []))).outcome);
+  }
+  return results;
+}
+
+test("an empty or absent advertisement observed from the configured issuer is not applicable where one Core condition covers the case", async () => {
+  for (const body of [{ pdpp_processing_permissions_supported: [] }, {}]) {
+    await withIssuer(
+      (issuer) => ({ body: { issuer, ...body } }),
+      async (issuer) => {
+        for (const [id, outcome] of Object.entries(await outcomes(issuer, CASE_IDS_WITH_ONE_CONDITION))) {
+          assert.equal(outcome, "not-applicable", id);
+        }
+        for (const [id, outcome] of Object.entries(await outcomes(issuer, CASE_IDS_WITH_MIXED_CONDITIONS))) {
+          assert.equal(outcome, "not-verified", id);
+        }
+      }
+    );
+  }
+});
+
+test("a nonempty advertisement leaves the case to run its own checks", async () => {
+  await withIssuer(
+    (issuer) => ({ body: { issuer, pdpp_processing_permissions_supported: ["https://example.test/permission"] } }),
+    async (issuer) => {
+      for (const [id, outcome] of Object.entries(await outcomes(issuer, CASE_IDS_WITH_ONE_CONDITION))) {
+        assert.equal(outcome, "not-verified", id);
+      }
+    }
+  );
+});
+
+test("no configured issuer, an unreachable document or a mismatching issuer is never not applicable", async () => {
+  await withIssuer(
+    (issuer) => ({ body: { issuer, pdpp_processing_permissions_supported: [] } }),
+    async (issuer) => {
+      for (const configured of [undefined, `${issuer}/`, `${issuer}/tenant`, ` ${issuer}`]) {
+        for (const [id, outcome] of Object.entries(await outcomes(configured, CASE_IDS_WITH_ONE_CONDITION))) {
+          assert.equal(outcome, "not-verified", `${id} with ${configured}`);
+        }
+      }
+    }
+  );
+  // The document names a different issuer than the one the target configured.
+  await withIssuer(
+    () => ({ body: { issuer: "https://other.example", pdpp_processing_permissions_supported: [] } }),
+    async (issuer) => {
+      for (const [id, outcome] of Object.entries(await outcomes(issuer, CASE_IDS_WITH_ONE_CONDITION))) {
+        assert.equal(outcome, "not-verified", id);
+      }
+    }
+  );
+  await withIssuer(
+    () => ({ status: 503, body: {} }),
+    async (issuer) => {
+      for (const [id, outcome] of Object.entries(await outcomes(issuer, CASE_IDS_WITH_ONE_CONDITION))) {
+        assert.equal(outcome, "not-verified", id);
+      }
+    }
+  );
 });

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, randomUUID } from "node:crypto";
+import type { TargetAdapter } from "../harness/adapter.ts";
+import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { request } from "../harness/http.ts";
 import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import type {
@@ -10,10 +12,13 @@ import type {
   ProcessingRegistration,
 } from "../harness/processing-profile.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import type { ProcessingSupportEvidence } from "../report/profile-scope.ts";
 import { INPUT, reason } from "../report/verdict.ts";
+import type { CoreCondition } from "../requirements/catalog.ts";
 import { requirementById } from "../requirements/catalog.ts";
+import { CLAUSE_MATRIX } from "../requirements/matrix.ts";
+import { CORE_RECORDS } from "../requirements/records/index.ts";
 import { deploymentCase, object } from "./lifecycle-case.ts";
 import type { ProfileAssertion } from "./processing-trials.ts";
 import { inspectTrial, PROFILE_ASSERTIONS } from "./processing-trials.ts";
@@ -168,9 +173,112 @@ export const PROCESSING_PROFILE_CASES = PROFILE_ASSERTIONS.map((assertion) =>
     assertion.slug,
     assertion.assertion,
     "adapter-observed",
-    async (fixture, _deployment, { processingSupport: claims }) => assessAdvertisedProfiles(assertion, fixture, claims)
+    async (fixture, _deployment, adapter) => {
+      const absent = await processingAbsence(assertion, adapter);
+      return absent ?? assessAdvertisedProfiles(assertion, fixture, adapter.processingSupport);
+    }
   )
 );
+
+const TRAILING_SLASH = /\/$/u;
+// Core 2660: "This rule also applies to processing subcases until the defining profile is registered and supported."
+const PROCESSING_SUBCASE_RULE: CoreCondition = {
+  coreLine: 2660,
+  condition: "processing subcases until the defining profile is registered and supported",
+};
+
+/**
+ * The permission advertisement of the issuer the target configured (`authorizationServerUrl`), read from the RFC 8414
+ * route that issuer defines. The issuer comes from the target's configuration, never from the document: the document
+ * counts only when its `issuer` equals the configured string unmodified (RFC 8414 Section 3.3). Any other answer is
+ * no observation.
+ */
+async function observeTrustedAdvertisement(
+  adapter: Pick<TargetAdapter, "authorizationServerUrl">
+): Promise<{ readonly metadata: Readonly<Record<string, unknown>>; readonly source: string } | undefined> {
+  const issuer = adapter.authorizationServerUrl;
+  const parsed = issuer ? URL.parse(issuer) : null;
+  if (!(issuer && parsed) || issuer !== issuer.trim()) {
+    return;
+  }
+  const path = `${FIXTURE_AS_PATHS.metadata}${parsed.pathname.replace(TRAILING_SLASH, "")}`;
+  let response: Awaited<ReturnType<typeof request>>;
+  try {
+    response = await request(parsed.origin, path);
+  } catch {
+    return;
+  }
+  const { json } = response;
+  if (response.status !== 200 || !json || typeof json !== "object" || Array.isArray(json)) {
+    return;
+  }
+  const metadata = json as Readonly<Record<string, unknown>>;
+  return metadata.issuer === issuer ? { metadata, source: `${parsed.origin}${path}` } : undefined;
+}
+
+/**
+ * Core 1144: absent or empty means the AS supports none. The same test as `processingAdvertisementAbsent` in
+ * authorization-profile-absence.ts, which imports this file and so cannot be imported here.
+ */
+function advertisesNone(metadata: Readonly<Record<string, unknown>>): boolean {
+  const advertised = metadata.pdpp_processing_permissions_supported;
+  return (
+    !hasRegisteredProcessingPermissions() &&
+    (advertised === undefined || (Array.isArray(advertised) && !advertised.length))
+  );
+}
+
+/**
+ * The one Core condition under which every Core record this legacy case decides is not applicable, or undefined when
+ * the records differ, one is unconditional, or one is not an optional-capability or conditional duty. A case that no
+ * record links is judged by Core 2660 itself.
+ */
+function absenceCondition(caseId: string): CoreCondition | undefined {
+  const triggers = CLAUSE_MATRIX.filter(({ caseIds }) => caseIds.includes(caseId)).map(
+    ({ clauseId }) => CORE_RECORDS.find(({ id }) => id === clauseId)?.trigger
+  );
+  if (!triggers.length) {
+    return PROCESSING_SUBCASE_RULE;
+  }
+  const [first] = triggers;
+  return first &&
+    first.kind !== "unconditional" &&
+    triggers.every(
+      (trigger) =>
+        trigger?.kind === first.kind && trigger.coreLine === first.coreLine && trigger.condition === first.condition
+    )
+    ? { coreLine: first.coreLine, condition: first.condition }
+    : undefined;
+}
+
+/**
+ * Not applicable only on the target's own observed answer: the metadata of the configured issuer
+ * advertises no processing permission (Core 1144) and no permission is registered (Core 1146, 2660). Anything less,
+ * including a document whose issuer differs from the configured one, leaves the case to its other paths.
+ */
+async function processingAbsence(
+  assertion: (typeof PROFILE_ASSERTIONS)[number],
+  adapter: TargetAdapter
+): Promise<CaseVerdict | undefined> {
+  const observed = await observeTrustedAdvertisement(adapter);
+  if (!(observed && advertisesNone(observed.metadata))) {
+    return;
+  }
+  const condition = absenceCondition(`${assertion.requirement}/${assertion.slug}`);
+  return (
+    condition &&
+    notApplicable(`Core line ${condition.coreLine}: the authorization server advertises no processing permission.`, {
+      condition,
+      evidence: [
+        {
+          source: observed.source,
+          observation:
+            "The metadata document of the configured issuer, with an equal `issuer`, lists no pdpp_processing_permissions_supported entry, so the AS supports no processing permission (Core 1144). No processing permission is registered (Core 1146).",
+        },
+      ],
+    })
+  );
+}
 
 async function assessAdvertisedProfiles(
   assertion: (typeof PROFILE_ASSERTIONS)[number],
