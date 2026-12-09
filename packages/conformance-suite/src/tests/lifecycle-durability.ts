@@ -17,7 +17,6 @@ import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
 import {
-  capabilityAbsent,
   entry,
   iso,
   lifecycleCase,
@@ -656,14 +655,8 @@ const securityRevocation = lifecycleCase(
   "P7-security-revocation-offers-later-disposition",
   "P7. Security revocation presents the reason and choice, while the grant remains permitted until the owner chooses delete.",
   "adapter-observed",
-  async (fixture, query, deployment) => {
+  async (fixture, query) => {
     if (!(fixture.securityRevoke && fixture.ownerReview)) {
-      // Core 2777: the AS MAY end a grant for a security reason. A declared absence is only honoured when the
-      // deployment offers no such ending to drive.
-      const absent = fixture.securityRevoke ? undefined : capabilityAbsent(deployment, "security-revoke");
-      if (absent) {
-        return absent;
-      }
       return lifecycleControlGap(
         fixture,
         ["securityRevoke", "ownerReview"],
@@ -1223,25 +1216,15 @@ const narrowing = lifecycleCase(
   "P3. An approved narrowed grant is distinct and no broader than requested, and the previous grant answers erase.",
   "protocol-visible",
   async (fixture, query) => {
-    // Core 1528: v0.1 narrows by revoke-and-reissue. The owner revokes the wider grant with disposition delete,
-    // then a new, narrower grant is issued. A deployment's own narrowing flow, when it offers one, is used instead.
-    const old = await fixture.issue(fixture.narrowingFixture ? { fields: fixture.narrowingFixture.wider } : {});
-    if (!(old?.fields && matches(entry(await query(old), old), "active", "permitted"))) {
-      return notRun(
-        reason.fixture("live-wider-grant", "The original wider grant was not issued or readable in lifecycle.")
+    if (!(fixture.narrowingFixture && fixture.ownerNarrow)) {
+      return lifecycleControlGap(
+        fixture,
+        ["narrowingFixture", "ownerNarrow"],
+        "No normal owner narrowing flow or independently selected field fixture."
       );
     }
-    // Without a supplied fixture, the issued grant's own field list is the wider set and its first field is the narrower.
-    const wider = fixture.narrowingFixture?.wider ?? old.fields;
-    const narrower = fixture.narrowingFixture?.narrower ?? old.fields.slice(0, 1);
-    if (
-      !(
-        narrower.length &&
-        wider.length > narrower.length &&
-        narrower.every((field) => wider.includes(field)) &&
-        wider.every((field) => old.fields?.includes(field))
-      )
-    ) {
+    const { wider, narrower } = fixture.narrowingFixture;
+    if (!(narrower.length && wider.length > narrower.length && narrower.every((field) => wider.includes(field)))) {
       return notRun(
         reason.fixture(
           "strict-field-subset",
@@ -1249,29 +1232,23 @@ const narrowing = lifecycleCase(
         )
       );
     }
+    const old = await fixture.issue({ fields: wider });
+    if (
+      !old?.fields ||
+      wider.some((field) => !old.fields?.includes(field)) ||
+      !matches(entry(await query(old), old), "active", "permitted")
+    ) {
+      return notRun(
+        reason.fixture("live-wider-grant", "The original wider grant was not issued or readable in lifecycle.")
+      );
+    }
     const endedAt = T0 + 2 * HOUR;
     await fixture.advanceTo(endedAt);
-    let next: Awaited<ReturnType<typeof fixture.issue>>;
-    if (fixture.ownerNarrow) {
-      next = await fixture.ownerNarrow(old.grantId, narrower, "delete");
-    } else {
-      const ended = await fixture.ownerEnd([old.grantId], { [old.grantId]: "delete" });
-      if (!ended.acknowledged) {
-        return notRun(
-          reason.fixture(
-            "owner-revocation-with-delete",
-            "The owner's revocation of the wider grant was not acknowledged."
-          )
-        );
-      }
-      next = await fixture.issue({ client: old.clientId, fields: narrower });
-    }
-    if (!next?.fields) {
-      return notRun(reason.fixture("narrower-grant", "The narrower replacement grant was not issued."));
-    }
+    const next = await fixture.ownerNarrow(old.grantId, narrower, "delete");
     if (
+      !next?.fields ||
       next.fields.length !== narrower.length ||
-      narrower.some((field) => !next?.fields?.includes(field)) ||
+      narrower.some((field) => !next.fields?.includes(field)) ||
       next.grantId === old.grantId ||
       !matches(entry(await query(next), next), "active", "permitted") ||
       !matches(entry(await query(old), old), "revoked", "erase", endedAt)
