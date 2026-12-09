@@ -981,6 +981,17 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     }
     return isRecordsList(exchange.path) && reply.status === 200 ? decorate(reply) : undefined;
   },
+  // A page cursor issued for one filter is honored under another: the refusal Core 2413 requires becomes the first
+  // page of the filtered read. Only a request that carries both a cursor and a filter is changed.
+  "8.16-8": ({ exchange, forward, issuedTokens, reply }) => {
+    const asked = exchange.query.get("cursor");
+    const refused = reply.status === 400 && object(parsed(reply).error).code === "invalid_cursor";
+    const filtered = [...exchange.query.keys()].some((name) => name.startsWith("filter["));
+    if (!(isRecordsList(exchange.path) && refused && filtered && asked && issuedTokens.has(asked))) {
+      return;
+    }
+    return forward({ query: without(exchange.query, (name) => name === "cursor") });
+  },
   // A resumed sync session also tombstones a record that no session removed: a tombstone for no other record.
   "RS-20a": ({ exchange, names, reply }) => {
     const body = parsed(reply);
