@@ -11,6 +11,7 @@ import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
+import { HOUR, T0 } from "../src/tests/held-data.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
@@ -99,4 +100,42 @@ it("recovery isolation cannot pass on status-only reads", async () => {
     })
   );
   assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});
+
+it("a product that issues no refresh token still decides while the live grant's own token is live", async () => {
+  const result = await run(
+    targetWith((fixture) => ({
+      issue: async (options) => {
+        const grant = await fixture.issue(options);
+        if (!grant) {
+          return grant;
+        }
+        const { refreshToken: _refreshToken, ...withoutRefresh } = grant;
+        return withoutRefresh;
+      },
+    }))
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
+it("a grant record created by the control refresh is not attributed to recovery", async () => {
+  const result = await run(
+    targetWith((fixture) => {
+      let issued = 0;
+      return {
+        // The first (live) grant's own token ends at the first hour, so the control read needs the refresh.
+        issue: (options) => {
+          issued += 1;
+          return fixture.issue(issued === 1 ? { ...options, refresh: true, tokenExpiresAt: T0 + HOUR } : options);
+        },
+        // The stand-in's refreshed token keeps the grant's old deadline, so this refresh also records a new
+        // grant record (as a product that mints a record on refresh would) and returns its live token.
+        exchangeRefresh: async () => {
+          const minted = await fixture.issue({ client: "recovery-fixture-client", ownerId: "recovery-fixture-owner" });
+          return minted ? { status: 200, accessToken: minted.accessToken } : { status: 400 };
+        },
+      };
+    })
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });

@@ -29,10 +29,9 @@ const detail = (ids: readonly string[]) => ({ type: RECOVERY, grant_ids: ids });
 const sorted = (ids: readonly string[]) => ids.toSorted((a, b) => a.localeCompare(b, "en"));
 
 async function liveAndEnded(
-  fixture: LifecycleFixture,
-  refresh = false
+  fixture: LifecycleFixture
 ): Promise<readonly [LifecycleGrantFixture, LifecycleGrantFixture] | null> {
-  const live = await fixture.issue({ client: CLIENT, ownerId: OWNER, ...(refresh && { refresh }) });
+  const live = await fixture.issue({ client: CLIENT, ownerId: OWNER });
   const ended = await fixture.issue({ client: CLIENT, ownerId: OWNER });
   if (!(live && ended) || live.clientId !== ended.clientId || live.grantId === ended.grantId) {
     return null;
@@ -253,7 +252,7 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       const reply = await read(credential);
       return reply.decodedDecision && reply.status === 200;
     };
-    const pair = await liveAndEnded(fixture, true);
+    const pair = await liveAndEnded(fixture);
     if (!pair) {
       return notRun(
         reason.fixture("active-and-revoked-same-client-grants", "No active and revoked same-client grants.")
@@ -278,20 +277,20 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
         )
       );
     }
+    // The positive control reads with the live grant's own token while the server still states it live. After
+    // the clock has passed that token's stated expiry, the control uses a token refreshed for the same grant,
+    // when the product issued a refresh token. Any inventory change from the refresh is taken before recovery.
+    let liveToken: string | undefined = live.accessToken;
+    if (!(await canRead(liveToken))) {
+      const refreshed =
+        live.refreshToken && fixture.exchangeRefresh ? await fixture.exchangeRefresh(live.refreshToken) : null;
+      liveToken = refreshed?.status === 200 ? refreshed.accessToken : undefined;
+      if (liveToken && !(await canRead(liveToken))) {
+        liveToken = undefined;
+      }
+    }
     const before = await probe.inventory(OWNER, live.clientId);
-    // The live grant's first access token was issued at T0 and ends by the server's own stated expiry well before
-    // this point on the clock, so the positive control reads with a fresh token for the same grant, from its
-    // ordinary refresh token. The product's answer to that read decides whether the grant is still readable.
-    const refreshed =
-      live.refreshToken && fixture.exchangeRefresh ? await fixture.exchangeRefresh(live.refreshToken) : null;
-    const liveToken = refreshed?.status === 200 ? refreshed.accessToken : undefined;
-    if (
-      !(
-        liveToken &&
-        [live, ended, spent].every(({ grantId }) => before.includes(grantId)) &&
-        (await canRead(liveToken))
-      )
-    ) {
+    if (!(liveToken && [live, ended, spent].every(({ grantId }) => before.includes(grantId)))) {
       return notRun(
         reason.fixture(
           "matching-inventory-and-working-read",
