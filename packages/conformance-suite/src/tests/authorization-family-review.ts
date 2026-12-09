@@ -1459,39 +1459,19 @@ export const AUTHORIZATION_REVIEW_CASES = [
       "trust-signal-and-logo-rendering",
       async (family) => {
         const client = await oauth(family);
-        // The logo duty (6.R1034-1) needs only an unverified client. The trust leg needs a registry-trusted client,
-        // which only the control can create; Core 1032 applies only where the server has a positive trust signal.
-        const setNames = family.controls?.setClientIdentityNames;
+        const setNames = requiredObservation(
+          family.controls?.setClientIdentityNames,
+          reason.control(
+            "controls.setClientIdentityNames",
+            unavailableMember(family, "setClientIdentityNames", "Isolated requester metadata and trust control")
+          )
+        );
         const logo = "https://logo.conformance.invalid/uncached.png";
         const display = JSON.stringify({ name: "Fixture Reader", logo_uri: logo });
         const reviewAs = async (names: IdentityNames, registryTrusted: boolean) => {
-          await setNames?.(names, registryTrusted);
+          await setNames(names, registryTrusted);
           return reviewFrom(family, await client.direct([selection()], { client_display: display }));
         };
-        if (!setNames) {
-          const unverified = await reviewAs({}, false);
-          const unverifiedHtml = requiredObservation(
-            unverified.renderedHtml,
-            reason.fixture("rendered-owner-review", "Captured unverified consent output")
-          );
-          return {
-            byRecord: {
-              "6.R1032-1": {
-                outcome: "not-run" as const,
-                reason: reason.control(
-                  "controls.setClientIdentityNames",
-                  unavailableMember(family, "setClientIdentityNames", "Isolated requester metadata and trust control")
-                ),
-              },
-              "6.R1034-1": observed(
-                "Final owner review for an unverified client that supplies a logo_uri",
-                !unverifiedHtml.includes(logo),
-                "The unverified client's client-supplied logo is not rendered in consent.",
-                "The consent UI rendered the unverified client's client-supplied logo."
-              ),
-            },
-          };
-        }
         const trusted = await reviewAs({ binding: "Validated binding" }, true);
         const unverified = await reviewAs({}, false);
         const trustedHtml = requiredObservation(
@@ -1538,9 +1518,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
       "observable-requester-presentation",
       async (family) => {
         const client = await oauth(family);
-        // The reset to an empty, untrusted requester is a baseline for a stand-in with a name and trust store. A target
-        // with none starts there, and Core 6.1-7 and 6.1-12 need no reset.
-        await family.controls?.setClientIdentityNames?.({}, false);
+        const setNames = requiredObservation(
+          family.controls?.setClientIdentityNames,
+          reason.control("controls.setClientIdentityNames", "An isolated requester metadata and trust control")
+        );
+        await setNames({}, false);
         const review = async (display?: Readonly<Record<string, string>>) =>
           reviewFrom(
             family,

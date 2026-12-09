@@ -155,6 +155,7 @@ for (const [scenario, pageCount, outcome, observedPages] of [
   ["no non-terminal page", 1, "not-verified", 1],
   ["terminal page omits the checkpoint", 3, "not-verified", 3],
   ["continuation is refused", 3, "fail", 2],
+  ["continuation is rejected as unauthorized", 3, "not-verified", 2],
 ] as const) {
   it(`RS-8 ordinary sync reports ${scenario}`, async (t) => {
     const stream: SeededStream = {
@@ -186,6 +187,10 @@ for (const [scenario, pageCount, outcome, observedPages] of [
       }
       if (page === 2 && scenario === "continuation is refused") {
         response.writeHead(400).end(JSON.stringify({ error: { code: "invalid_cursor" } }));
+        return;
+      }
+      if (page === 2 && scenario === "continuation is rejected as unauthorized") {
+        response.writeHead(401).end(JSON.stringify({ error: { code: "invalid_token" } }));
         return;
       }
       const earlyTerminal =

@@ -435,7 +435,7 @@ export interface LifecycleDeployment extends DeploymentObservation {
   readonly capabilities?: Readonly<
     Partial<
       Record<
-        "packages" | "device-code" | "token-redelivery" | "introspection-cache" | "signed-blobs" | "security-revocation" | "narrowing",
+        "packages" | "device-code" | "token-redelivery" | "introspection-cache" | "signed-blobs",
         {
           readonly supported: boolean;
           readonly source: string;
