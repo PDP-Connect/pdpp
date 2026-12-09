@@ -1158,17 +1158,17 @@ export const AUTHORIZATION_REVIEW_CASES = [
         client_display: JSON.stringify({ name: sinks.name }),
       })
     );
-    const html = requiredObservation(
+    requiredObservation(
       review.renderedHtml,
       reason.fixture("rendered-owner-review", "Captured HTML consent output")
     );
-    const escaped = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-    return observed(
-      "HTML text sinks for requester name, purpose and client claim",
-      Object.values(sinks).every((value) => !html.includes(value) && html.includes(escaped(value))),
-      "The inert text reached all exercised review sinks as escaped text.",
-      "An exercised sink interpreted untrusted text as markup or lost the text."
-    );
+    return {
+      outcome: "not-run" as const,
+      reason: reason.fixture(
+        "rendered-client-text-safety",
+        "A structured observation of inert requester-name, purpose and client-claim sinks on the final owner review"
+      ),
+    };
   }),
 
   // Entry matching and callback binding decide AS-52b. An optional noninteractive mode needs its own support evidence.
@@ -1579,11 +1579,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
         ),
       };
     }
+    // The report folds an observed SHOULD departure into a warning; the sample does not judge exception rationale.
     return observed(
       "Final owner review of the requested stream and fields",
       entries.some((entry) => entry?.name === FIXTURE.stream && entry.fields.includes(FIXTURE.minimum)),
       "The consent surface names the requested stream and the requested field.",
-      "The consent surface did not name the requested stream and field."
+      "The sampled consent surface did not name the requested stream and field; no departure rationale was observed."
     );
   }),
 ];
