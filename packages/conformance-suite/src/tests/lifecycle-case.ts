@@ -53,6 +53,20 @@ export function lifecycleControlGap(
   return notRun(reason.control(`lifecycleDeployment.open.${missing}`, text));
 }
 
+// Optional in Core: a deployment that omits the capability has nothing to test.
+const OPTIONAL_CAPABILITY: Record<string, { coreLine: number; label: string; condition: string } | undefined> = {
+  "introspection-cache": {
+    coreLine: 1819,
+    label: "positive introspection cache",
+    condition: "the resource server MAY authorize a read from a cached introspection result",
+  },
+  "signed-blobs": {
+    coreLine: 2597,
+    label: "signed blob redirect",
+    condition: "the resource server redirects a blob read to a signed URL",
+  },
+};
+
 export function capabilityAbsent(
   deployment: LifecycleDeployment,
   name: keyof NonNullable<LifecycleDeployment["capabilities"]>
@@ -62,6 +76,16 @@ export function capabilityAbsent(
     return;
   }
   const source = redactCredentials(claim.source.trim());
+  const optional = OPTIONAL_CAPABILITY[name];
+  if (optional) {
+    return notApplicable(`Core line ${optional.coreLine}: this deployment declares no ${optional.label}.`, {
+      condition: { coreLine: optional.coreLine, condition: optional.condition },
+      evidence: [
+        { source, observation: `The lifecycle deployment declaration identifies ${optional.label} as absent.` },
+      ],
+      recordEvidenceGap: `A deciding observation of ${optional.label}; the declared absence applies only to this optional capability.`,
+    });
+  }
   if (name !== "device-code" && name !== "token-redelivery") {
     return notRun(reason.input(INPUT.capability(name), `The adapter declares ${name} absent (${source}).`));
   }

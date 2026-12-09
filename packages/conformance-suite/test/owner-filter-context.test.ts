@@ -200,7 +200,7 @@ async function observe(t: TestContext, family: Family, behavior: Behavior) {
 for (const family of ["page", "sync"] as const) {
   for (const [behavior, outcome, detail] of [
     ["unbound", "fail", /exact filter.*returned 200/u],
-    ["not-verified", "not-verified", /refuses this optional/u],
+    ["not-verified", "not-applicable", /refuses the optional owner exact filter/u],
     ["wrong-refusal", "not-verified", /exact-filter opening returned an unusable page/u],
     ["ignored", "not-verified", /exact-filter opening.*unexpected record/u],
     ["unusable", "not-verified", /exact-filter opening.*(?:unusable page|did not resume)/u],

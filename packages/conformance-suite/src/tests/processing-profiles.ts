@@ -3,6 +3,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { request } from "../harness/http.ts";
+import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import type {
   ProcessingProfilePin,
@@ -10,7 +11,7 @@ import type {
   ProcessingRegistration,
 } from "../harness/processing-profile.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import type { ProcessingSupportEvidence } from "../report/profile-scope.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { requirementById } from "../requirements/catalog.ts";
@@ -172,19 +173,39 @@ export const PROCESSING_PROFILE_CASES = PROFILE_ASSERTIONS.map((assertion) =>
   )
 );
 
+/**
+ * Core 1144: absent or empty means the AS supports no processing permission; Core 2660: processing subcases are then
+ * Not applicable, with metadata evidence. The observed advertisement settles this without a kit inventory.
+ */
+function unsupportedByAdvertisement(
+  metadataUrl: string,
+  metadata: object,
+  claims: ProcessingSupportEvidence | undefined
+): CaseVerdict | undefined {
+  const advertisement = (metadata as Record<string, unknown>).pdpp_processing_permissions_supported;
+  const advertisesNone = advertisement === undefined || (Array.isArray(advertisement) && advertisement.length === 0);
+  if (!advertisesNone || claims?.profiles.length || hasRegisteredProcessingPermissions()) {
+    return;
+  }
+  return notApplicable(
+    "Core line 1144: the authorization server advertises no processing permission, so it supports none.",
+    {
+      condition: { coreLine: 1144, condition: "the AS advertises a processing permission it supports" },
+      evidence: [
+        {
+          source: metadataUrl,
+          observation: `pdpp_processing_permissions_supported is absent or empty and no processing permission is registered (Core 1146, 2660). Metadata shape: ${captureBodyShape(metadata, true)}`,
+        },
+      ],
+    }
+  );
+}
+
 async function assessAdvertisedProfiles(
   assertion: (typeof PROFILE_ASSERTIONS)[number],
   fixture: LifecycleFixture,
   claims: ProcessingSupportEvidence | undefined
 ): Promise<CaseVerdict> {
-  if (!claims?.source.trim()) {
-    return notRun(
-      reason.input(
-        INPUT.capability("processing-profiles"),
-        "No sourced profile inventory to compare with independently registered permissions."
-      )
-    );
-  }
   const metadataResponse = await request(fixture.metadataUrl, fixture.metadataUrl);
   if (
     metadataResponse.status !== 200 ||
@@ -193,6 +214,18 @@ async function assessAdvertisedProfiles(
     Array.isArray(metadataResponse.json)
   ) {
     return inconclusive("The fixture authorization server's permission advertisement could not be observed.");
+  }
+  const absent = unsupportedByAdvertisement(fixture.metadataUrl, metadataResponse.json, claims);
+  if (absent) {
+    return absent;
+  }
+  if (!claims?.source.trim()) {
+    return notRun(
+      reason.input(
+        INPUT.capability("processing-profiles"),
+        "No sourced profile inventory to compare with independently registered permissions."
+      )
+    );
   }
   const applicable = advertisedRegistrations(metadataResponse.json, claims, assertion.applies);
   if ("outcome" in applicable) {

@@ -181,7 +181,7 @@ test("a malformed advertisement cannot demonstrate reserved training permission 
   }
 });
 
-test("an evidenced empty advertisement and inventory report unsupported, and a missing inventory stays incomplete", async () => {
+test("an observed empty advertisement is not applicable with or without a kit inventory", async () => {
   const [assertion] = PROCESSING_PROFILE_CASES;
   assert.ok(assertion);
   const deployment = createLifecycleDeployment();
@@ -189,12 +189,12 @@ test("an evidenced empty advertisement and inventory report unsupported, and a m
     lifecycleDeployment: deployment,
     processingSupport: { source: "normal metadata and configuration", profiles: [] },
   } as unknown as TargetAdapter;
-  assert.equal(legacyOutcomeName((await runCase(assertion, makeContext(declared, []))).outcome), "not-verified");
+  assert.equal(legacyOutcomeName((await runCase(assertion, makeContext(declared, []))).outcome), "not-applicable");
   assert.equal(
     legacyOutcomeName(
       (await runCase(assertion, makeContext({ lifecycleDeployment: deployment } as TargetAdapter, []))).outcome
     ),
-    "not-verified"
+    "not-applicable"
   );
 });
 
