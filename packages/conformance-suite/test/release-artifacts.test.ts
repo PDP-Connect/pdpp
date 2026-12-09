@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ReleaseCoverage } from "../scripts/release-artifacts.ts";
+import { GUIDED_ITEMS, guidedDeselection } from "../src/cli/guided-start-catalog.ts";
+import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 
 const script = fileURLToPath(new URL("../scripts/release-artifacts.ts", import.meta.url));
@@ -17,10 +19,15 @@ const output = join(temporary, "release docs");
 const secondOutput = join(temporary, "repeat");
 const generated = [
   "CHALLENGE.md",
+  "capability-items.json",
   "capability-items.md",
+  "challenge.json",
+  "controls.json",
   "controls.md",
   "coverage.json",
   "coverage.md",
+  "manifest.json",
+  "statements.json",
   "statements.md",
 ];
 
@@ -128,51 +135,68 @@ test("release statement and capability rows use exact catalog IDs and Core lines
     source.map(({ id, coreLine }) => ({ id, line: coreLine }))
   );
   assert.ok(statements.includes("Status | Evidence link"));
-  const capability = CORE_RECORDS.filter(({ trigger }) => trigger.kind === "optional-capability");
+  const capabilityMarkdown = file("capability-items.md");
+  const capability = JSON.parse(file("capability-items.json")) as {
+    items: Array<{ id: string; records: Array<{ id: string; coreLine: number }> }>;
+    unguided: Array<{ id: string; coreLine: number }>;
+  };
+  const expected = GUIDED_ITEMS.flatMap(([id]) => {
+    const selected = CORE_RECORDS.filter((record) => guidedDeselection(record, { [id]: false }) === id);
+    return selected.length ? [{ id, records: selected.map(({ id, coreLine }) => ({ id, coreLine })) }] : [];
+  });
   assert.deepEqual(
-    markdownRows(file("capability-items.md")),
-    capability.map(({ id, coreLine }) => ({ id, line: coreLine }))
+    capability.items.map(({ id, records }) => ({ id, records: records.map(({ id, coreLine }) => ({ id, coreLine })) })),
+    expected
   );
+  for (const { id } of capability.items) {
+    assert.ok(capabilityMarkdown.includes(`| \`${id}\` |`), id);
+  }
+  // Every record that depends on an optional capability stays listed under some item.
+  const listed = new Set([
+    ...capability.items.flatMap(({ records }) => records.map(({ id }) => id)),
+    ...capability.unguided.map(({ id }) => id),
+  ]);
+  for (const { id, coreLine } of capability.unguided) {
+    assert.ok(capabilityMarkdown.includes(`| \`${id}\` |`), id);
+    assert.equal(CORE_RECORDS.find((record) => record.id === id)?.coreLine, coreLine, id);
+  }
+  for (const { id } of CORE_RECORDS.filter(({ trigger }) => trigger.kind === "optional-capability")) {
+    assert.ok(listed.has(id), `${id} is listed under a capability item or among the records with no question`);
+  }
 });
 
-test("release controls and challenge template include all required headings and v1 operations", () => {
+test("release controls reference only the canonical version; challenge retains submission context", () => {
   const controls = file("controls.md");
-  const expected = [
-    ["deployment", 5, "4 / 4", "3 / 3", "3 / 3"],
-    ["clients", 4, "43 / 41", "28 / 28", "0 / 0"],
-    ["identities", 3, "13 / 8", "11 / 7", "0 / 0"],
-    ["declare", 4, "117 / 106", "60 / 45", "0 / 0"],
-    ["seed", 3, "89 / 71", "71 / 54", "0 / 0"],
-    ["owner-review", 6, "83 / 72", "35 / 25", "0 / 0"],
-    ["lifecycle", 5, "195 / 21", "21 / 21", "0 / 0"],
-    ["clock", 1, "195 / 14", "194 / 16", "0 / 0"],
-    ["restart", 2, "193 / 20", "191 / 20", "1 / 0"],
-    ["peers", 5, "2 / 1", "32 / 18", "0 / 0"],
-    ["app-driver", 7, "0 / 0", "0 / 0", "6 / 5"],
-  ] as const;
-  for (const [name, operationCount, ...counts] of expected) {
+  assert.match(controls, /Expected control list: `pdpp-conformance-controls\/1`/u);
+  assert.equal(controls.includes("planning columns"), false);
+  const contract = JSON.parse(file("controls.json")) as {
+    id: string;
+    operations: Array<{ name: string; availability: string }>;
+  };
+  assert.equal(contract.id, "pdpp-conformance-controls/1");
+  assert.deepEqual(
+    contract.operations.map(({ name }) => name),
+    ["deployment", "clients", "identities", "declare", "seed", "owner-review", "lifecycle", "clock", "restart", "peers", "app-driver"]
+  );
+  for (const { name, availability } of contract.operations) {
+    assert.equal(availability, "binding or tester step", name);
     const row = controls.split("\n").find((line) => line.startsWith(`| \`${name}\` | `));
-    assert.ok(row, name);
-    const [, operations, ...values] = row.slice(2, -2).split(" | ");
-    assert.deepEqual(values, counts, name);
-    const rows = operations?.split("<br>") ?? [];
-    assert.equal(rows.length, operationCount, name);
-    assert.ok(
-      rows.every((item) => item.endsWith("(binding or tester step)")),
-      name
-    );
-  }
-  for (const example of ["boot()", "currentDeclaration(", "restoreBackup(", "privateSubjectId(", "surfaced()"]) {
-    assert.ok(controls.includes(example), example);
+    assert.ok(row?.endsWith("(binding or tester step) |"), name);
   }
   const challenge = file("CHALLENGE.md");
+  // The Core version the test is challenged against travels in the document header.
+  assert.ok(challenge.includes(SPEC_SOURCE.version));
   for (const field of [
-    "Core version and line",
+    "Core record ID",
+    "Core line",
+    "Core text",
     "Test identifier",
     "Exact suite release",
     "Product name and version",
-    "Explanation of the correct behaviour",
-    "Logs",
+    "Why the test misreads Core",
+    "Proposed fix",
+    "Observed request (redacted)",
+    "Observed response (redacted)",
   ]) {
     assert.ok(challenge.includes(field), field);
   }
