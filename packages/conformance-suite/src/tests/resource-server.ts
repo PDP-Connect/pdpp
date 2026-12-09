@@ -18,12 +18,20 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { BlobFixture, SeededStream, TargetAdapter } from "../harness/adapter.ts";
+import { stopOutcomeOf } from "../harness/case-stop.ts";
 import { REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { errorBody, isNonDecision, request, requestCore, requestCoreBytes } from "../harness/http.ts";
+import {
+  errorBody,
+  isNonDecision,
+  request,
+  requestCore,
+  requestCoreBytes,
+  resolveResponseLink,
+} from "../harness/http.ts";
 import { isValidMediaType } from "../harness/media-type.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass, suiteError, warning } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { noteCandidate490OwnerViews } from "../report/candidate-490.ts";
 import type { Evidence } from "../report/result.ts";
@@ -2871,34 +2879,104 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-13/self-export-supported",
     requirementId: "RS-13",
-    appliesWhen: (adapter) => adapter.capabilities.selfExport,
     assertion:
       "An owner token reads the owner's own records through the client query endpoints without a client grant.",
-    async run({ adapter, streams, path }) {
+    async run({ adapter, streams, path, wellKnownPath }) {
+      const target = URL.parse(adapter.baseUrl);
+      const targetRoute = (route: string) => {
+        if (!target || (target.protocol !== "https:" && target.protocol !== "http:")) {
+          return;
+        }
+        const url = URL.parse(route, target);
+        return url && url.origin === target.origin && !url.username && !url.password && !url.search && !url.hash
+          ? url
+          : undefined;
+      };
+      const metadataUrl = targetRoute(wellKnownPath());
+      const metadataPath = "/.well-known/oauth-protected-resource";
+      if (
+        !metadataUrl ||
+        (metadataUrl.pathname !== metadataPath && !metadataUrl.pathname.startsWith(`${metadataPath}/`))
+      ) {
+        return notRun(reason.fixture("self-export-metadata", "The assessed origin's protected-resource metadata URL."));
+      }
+      const metadata = await request(adapter.baseUrl, metadataUrl.href, { redirect: "manual" }).catch(() => undefined);
+      const availableMetadata =
+        metadata?.status === 200 && resolveResponseLink(metadata, "") === metadataUrl.href
+          ? object(metadata.json)
+          : undefined;
+      const supported = availableMetadata?.pdpp_self_export_supported;
+      const evidence = metadata ? [metadata.evidence] : [];
+      if (typeof supported !== "boolean") {
+        return notRun(
+          reason.fixture(
+            "self-export-metadata",
+            "A boolean pdpp_self_export_supported from the assessed resource server."
+          ),
+          evidence
+        );
+      }
+      if (!supported) {
+        return warning(
+          "The resource server advertises that it does not support owner self-export (Core SHOULD).",
+          evidence
+        );
+      }
       const [stream] = streams;
       if (!stream) {
-        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
+        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."), evidence);
+      }
+      const recordsUrl = targetRoute(path(`/streams/${encodeURIComponent(stream.name)}/records`));
+      if (!recordsUrl) {
+        return notRun(
+          reason.fixture("self-export-query-base", "The assessed origin's seeded owner record-list route."),
+          evidence
+        );
       }
       const owner = await adapter.ownerToken();
       if (!owner) {
         return notRun(
-          reason.control("ownerToken", "The target declares self-export but the adapter produced no owner token.")
+          reason.control("ownerToken", "A seeded-subject owner token to check the advertised support."),
+          evidence
         );
       }
-      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+      const response = await requestCore(adapter.baseUrl, recordsUrl.href, {
         token: owner,
         ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
+      }).catch((error: unknown) => {
+        if (stopOutcomeOf(error)?.outcome === "inconclusive") {
+          return;
+        }
+        throw error;
       });
-      if (isNonDecision(response.status)) {
-        return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      if (response) {
+        evidence.push(response.evidence);
+      }
+      if (!response || isNonDecision(response.status)) {
+        return notRun(reason.fixture("self-export-owner-list", "A decisive owner-token record-list reply."), evidence);
       }
       if (response.status !== 200) {
         return fail(
-          `The target declares pdpp_self_export_supported, but an owner-token read returned ${response.status}.`,
-          [response.evidence]
+          `The resource server advertises owner self-export, but the scoped owner-token read returned HTTP ${response.status}.`,
+          evidence
         );
       }
-      return pass([response.evidence]);
+      const page = object(response.json);
+      const records = rows(page);
+      // RS-13 asks only that the owner read its own records; the record object's other fields belong to other checks.
+      if (page?.object !== "list" || !records) {
+        return fail("Advertised owner self-export returned 200 without a Core record-list response.", evidence);
+      }
+      if (!records.some((row) => row.object === "record" && row.deleted !== true && object(row.data))) {
+        return notRun(
+          reason.fixture(
+            "seeded-owner-records",
+            "A nonempty owner record list; this reply did not show a live seeded record."
+          ),
+          evidence
+        );
+      }
+      return pass(evidence);
     },
   },
 
