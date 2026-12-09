@@ -20,8 +20,14 @@ import {
 } from "../harness/selection-fixture.ts";
 import type { AssertionEvidence, AssertionOutcome, NotVerifiedCause } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
-import type { PublicRefusalAnswer, PublicRefusalDecision } from "./public-refusal-answer.ts";
-import { classifyPublicRefusalAnswer, isErrorCode, isTemporaryError } from "./public-refusal-answer.ts";
+import type { PublicAnswerForm, PublicRefusalAnswer, PublicRefusalDecision } from "./public-refusal-answer.ts";
+import {
+  classifyPublicRefusalAnswer,
+  hasRepeatedErrorMember,
+  isErrorCode,
+  isReportableErrorCode,
+  isTemporaryError,
+} from "./public-refusal-answer.ts";
 import { PURPOSE_CODE } from "./selection-request-shape.ts";
 
 export const plain = { name: FIXTURE.stream, fields: [FIXTURE.minimum] };
@@ -68,9 +74,32 @@ export interface CapturedAuthorizationExchange extends AssertionEvidence {
 const exchanges = new WeakMap<Response, Promise<CapturedAuthorizationExchange>>();
 const AUTHORIZATION_ENTRY_CASE = "AS-1/authorization-family-rar-envelope";
 
-/** A registered-shape OAuth error code short enough to be a protocol word, never prose the target chose. */
-const reportableCode = (code: unknown): code is string =>
-  typeof code === "string" && code.length <= 48 && isErrorCode(code);
+/** A response must preserve the registered destination, including any pre-existing query fields. */
+function registeredCallback(location: string, redirectUri: string, response: Response): URL | undefined {
+  const expected = URL.parse(redirectUri);
+  const responseUrl = response.url || authorizationUrls.get(response);
+  // A relative Location is relative to the replying endpoint, never to the registered client URI.
+  const candidate = URL.parse(location, responseUrl);
+  if (
+    !(expected && candidate) ||
+    candidate.protocol !== expected.protocol ||
+    candidate.origin !== expected.origin ||
+    candidate.pathname !== expected.pathname ||
+    candidate.username !== expected.username ||
+    candidate.password !== expected.password ||
+    candidate.hash !== expected.hash
+  ) {
+    return undefined;
+  }
+  for (const key of new Set(expected.searchParams.keys())) {
+    const registered = expected.searchParams.getAll(key);
+    const received = candidate.searchParams.getAll(key);
+    if (received.length !== registered.length || registered.some((value, index) => value !== received[index])) {
+      return undefined;
+    }
+  }
+  return candidate;
+}
 
 function redirectFacts(response: Response, client: AuthorizationFamily["client"]): string[] {
   const location = response.headers.get("location");
@@ -83,14 +112,14 @@ function redirectFacts(response: Response, client: AuthorizationFamily["client"]
     if (redirect.protocol !== "http:" && redirect.protocol !== "https:") {
       return ["non-HTTP Location"];
     }
-    if (redirect.origin !== expected.origin || redirect.pathname !== expected.pathname) {
+    if (!registeredCallback(location, expected.href, response)) {
       return ["non-callback redirect"];
     }
     return [
       "registered callback",
       `callback code ${redirect.searchParams.has("code") ? "present" : "absent"}`,
       `callback error ${redirect.searchParams.has("error") ? "present" : "absent"}`,
-      ...(reportableCode(redirect.searchParams.get("error"))
+      ...(isReportableErrorCode(redirect.searchParams.get("error"))
         ? [`callback error code ${redirect.searchParams.get("error")}`]
         : []),
       ...(redirect.searchParams.get("error") === "invalid_authorization_details"
@@ -120,7 +149,7 @@ async function jsonFacts(response: Response): Promise<string[]> {
       ? ["body error classified as invalid_authorization_details"]
       : []),
     // A registered OAuth error code is a fixed suite-known word, so a server maker sees which refusal the target gave.
-    ...(reportableCode(body.error) ? [`body error code ${body.error}`] : []),
+    ...(isReportableErrorCode(body.error) ? [`body error code ${body.error}`] : []),
     ...members.map((member) => `${member} ${Object.hasOwn(body, member) ? "present" : "absent"}`),
   ];
 }
@@ -298,10 +327,14 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
     changes: Readonly<Record<string, string>> = {},
     usePar = stagesViaPar
   ) => {
+    const registeredRedirectUri =
+      Object.hasOwn(changes, "redirect_uri") && changes.redirect_uri !== client.redirectUri
+        ? undefined
+        : client.redirectUri;
     if (usePar) {
       const response = await push(details, changes);
       const uri = response.status === 201 ? text(record(await response.clone().json()).request_uri) : undefined;
-      return { response, open: () => follow(input(uri, "PAR request URI")), url: undefined };
+      return { response, open: () => follow(input(uri, "PAR request URI")), url: undefined, registeredRedirectUri };
     }
     const response = await direct(details, changes);
     const shaped = pushedShape(response, client);
@@ -309,7 +342,12 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
     if (capture) {
       exchanges.set(shaped, capture);
     }
-    return { response: shaped, open: async () => response, url: authorizationUrls.get(response) };
+    return {
+      response: shaped,
+      open: async () => response,
+      url: authorizationUrls.get(response),
+      registeredRedirectUri,
+    };
   };
   return {
     pushedRequests: advertisesPar,
@@ -482,18 +520,6 @@ function malformedEntry(sent: Sent, evidence: Early): string | undefined {
   return undefined;
 }
 
-function unobservedEntry(evidence: Early, entry: EntryPoint) {
-  return evidence.hop === "unanswered" ? `${entry.name}: ${evidence.said}` : undefined;
-}
-
-/** A PAR receipt is an accepted opening for valid controls: it is the evidence that the valid request was taken in. */
-async function publicDecision(family: AuthorizationFamily, sent: Sent): Promise<Early> {
-  if (sent.entry.viaPar && (await hopOf(sent.response, family.client, sent.state)) === "accepted") {
-    return { hop: "review", responses: [sent.response], said: "accepted pushed authorization request" };
-  }
-  return earlyOf(family, sent);
-}
-
 const finishings = new WeakMap<Sent, Promise<Early>>();
 
 /**
@@ -550,69 +576,199 @@ async function finishSent(family: AuthorizationFamily, sent: Sent): Promise<Earl
   }
 }
 
-async function observedPublicResponse(response: Response): Promise<PublicRefusalAnswer> {
+type PublicErrorDelivery =
+  | { readonly channel: "pushed" }
+  | { readonly channel: "authorization"; readonly registeredRedirectUri?: string | undefined };
+
+interface DecodedPublicBody {
+  readonly artifact?: IssuedArtifact | undefined;
+  readonly error?: string | undefined;
+  readonly errorPresent: boolean;
+  readonly repeatedError: boolean;
+}
+
+const publicBodies = new WeakMap<Response, Promise<DecodedPublicBody>>();
+
+function decodedPublicBody(response: Response): Promise<DecodedPublicBody> {
+  const previous = publicBodies.get(response);
+  if (previous) {
+    return previous;
+  }
+  const decoded = Promise.resolve()
+    .then(() => response.clone().text())
+    .then((json): DecodedPublicBody => {
+      const fields = record(JSON.parse(json));
+      return {
+        artifact: issuedBodyArtifact(fields),
+        error: typeof fields.error === "string" && isErrorCode(fields.error) ? fields.error : undefined,
+        errorPresent: Object.hasOwn(fields, "error"),
+        repeatedError: hasRepeatedErrorMember(json),
+      };
+    })
+    .catch(() => ({ errorPresent: false, repeatedError: false }));
+  publicBodies.set(response, decoded);
+  return decoded;
+}
+
+type IssuedArtifact = Extract<PublicRefusalAnswer, { kind: "issued" }>["artifact"];
+
+/** Shape only: never retain an artifact's value as evidence or use it in another request. */
+function issuedBodyArtifact(fields: Detail): IssuedArtifact | undefined {
+  if (["access_token", "refresh_token", "id_token"].some((key) => text(fields[key]) !== undefined)) {
+    return "token";
+  }
+  if (text(fields.code)) {
+    return "authorization code";
+  }
+  const namesIssuedGrant = (value: unknown) => text(record(value).grant_id) !== undefined;
+  if (
+    namesIssuedGrant(fields.grant) ||
+    (text(fields.grant_id) && Array.isArray(fields.streams)) ||
+    (Array.isArray(fields.authorization_details) &&
+      fields.authorization_details.some((entry) => namesIssuedGrant(record(entry).grant)))
+  ) {
+    return "grant";
+  }
+  return undefined;
+}
+
+function wrongForm(detail: string): PublicAnswerForm {
+  return { kind: "wrong", detail };
+}
+
+function bodyErrorForm(
+  response: Response,
+  delivery: PublicErrorDelivery | undefined,
+  code: string | undefined,
+  repeated: boolean
+): PublicAnswerForm | undefined {
+  if (!delivery) {
+    return;
+  }
+  if (delivery.channel === "authorization") {
+    const { registeredRedirectUri } = delivery;
+    const location = response.headers.get("location");
+    if (
+      !(registeredRedirectUri && URL.parse(registeredRedirectUri)) ||
+      (location && !registeredCallback(location, registeredRedirectUri, response))
+    ) {
+      return {
+        kind: "unverified",
+        detail: "The registered redirect destination of the authorization request was not verified.",
+      };
+    }
+    return wrongForm(
+      "the authorization endpoint returned an error body instead of redirecting to the verified client destination (RFC 6749 §4.1.2.1)"
+    );
+  }
+  const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  const correctStatus = response.status === 400 || (response.status === 401 && code === "invalid_client");
+  if (!(correctStatus && mediaType === "application/json" && !response.headers.has("location") && !repeated && code)) {
+    return wrongForm(
+      "the pushed authorization endpoint did not return a single OAuth JSON error in the required form (RFC 9126 §2.3; RFC 6749 §5.2)"
+    );
+  }
+  return undefined;
+}
+
+async function observedPublicResponse(
+  response: Response,
+  delivery?: PublicErrorDelivery
+): Promise<PublicRefusalAnswer> {
   const pending = { kind: "pending", detail: `HTTP ${response.status} did not establish a terminal answer` } as const;
-  if (nonDecision(response) || response.status < 400 || response.status >= 500) {
+  if (nonDecision(response) || response.status < 200 || (response.status >= 300 && response.status < 400)) {
     return pending;
   }
-  if (await publicRefusal(response.clone()).catch(() => false)) {
-    return { kind: "terminal-error", code: "invalid_authorization_details" };
+  const { artifact, error: code, errorPresent, repeatedError } = await decodedPublicBody(response);
+  if (artifact) {
+    return { kind: "issued", artifact, form: wrongForm("issuance appeared in a non-callback authorization response") };
   }
-  const result = record(
-    await response
-      .clone()
-      .json()
-      .catch(() => undefined)
-  );
-  const code = result.error;
-  return typeof code === "string" &&
-    code !== "invalid_authorization_details" &&
-    isErrorCode(code) &&
-    !isTemporaryError(code)
-    ? { kind: "terminal-error", code }
-    : pending;
+  if (!errorPresent) {
+    return pending;
+  }
+  if (code && !repeatedError && isTemporaryError(code)) {
+    return pending;
+  }
+  const form = bodyErrorForm(response, delivery, code, repeatedError);
+  const deliveryEvidence = form === undefined ? {} : { form };
+  return code && !repeatedError
+    ? { kind: "terminal-error", code, ...deliveryEvidence }
+    : { ...pending, ...deliveryEvidence };
+}
+
+function observedCallbackError(
+  codes: readonly string[],
+  errors: readonly string[],
+  wrongCallback: PublicAnswerForm | undefined
+): PublicRefusalAnswer {
+  const [error] = errors;
+  if (errors.length === 1 && error && isTemporaryError(error)) {
+    return { kind: "pending", detail: `the callback carried ${error}, a temporary condition that decides nothing` };
+  }
+  const validError = error !== undefined && isErrorCode(error);
+  const errorForm = errors.length > 0 && (errors.length !== 1 || !validError || codes.length > 0);
+  const form =
+    wrongCallback ??
+    (errorForm
+      ? wrongForm(
+          "the authorization callback did not contain one well-formed error without an issuance field (RFC 6749 §4.1.2.1)"
+        )
+      : undefined);
+  const deliveryEvidence = form === undefined ? {} : { form };
+  if (validError && !isTemporaryError(error) && errors.every((value) => value === error)) {
+    return { kind: "terminal-error", code: error, ...deliveryEvidence };
+  }
+  return { kind: "pending", detail: "the callback did not establish one terminal answer", ...deliveryEvidence };
+}
+
+function observedCallbackAnswer(params: URLSearchParams, state: string, initialPush: boolean): PublicRefusalAnswer {
+  if (params.getAll("state").length !== 1 || params.get("state") !== state) {
+    return { kind: "pending", detail: "no callback correlated to the observed request" };
+  }
+  const codes = params.getAll("code");
+  const errors = params.getAll("error");
+  const wrongCallback = initialPush
+    ? wrongForm("the pushed authorization endpoint delivered a callback rather than a JSON error (RFC 9126 §2.3)")
+    : undefined;
+  if (codes.some((value) => value !== "")) {
+    const form =
+      wrongCallback ??
+      (codes.length === 1 && errors.length === 0
+        ? undefined
+        : wrongForm("the authorization callback mixed or repeated issuance and error fields (RFC 6749 §4.1.2.1)"));
+    return { kind: "issued", artifact: "authorization code", ...(form && { form }) };
+  }
+  return observedCallbackError(codes, errors, wrongCallback);
 }
 
 function observedPublicAnswer(family: AuthorizationFamily, sent: Sent, evidence: Early): Promise<PublicRefusalAnswer> {
-  const settled = (answer: PublicRefusalAnswer) => Promise.resolve(answer);
-  if (evidence.hop === "issued") {
-    return settled({ kind: "issued", artifact: "authorization code" });
-  }
   if (evidence.hop === "review" || evidence.hop === "unanswered") {
-    return settled({
+    return Promise.resolve({
       kind: "pending",
       detail: `${sent.entry.name}: ${evidence.said}; no terminal answer was observed`,
     });
   }
   const response = evidence.responses.at(-1);
   if (!response) {
-    return settled({ kind: "pending", detail: evidence.said });
+    return Promise.resolve({ kind: "pending", detail: evidence.said });
   }
+  const initialPush = sent.entry.viaPar && evidence.responses.length === 1 && response === sent.response;
   const location = response.headers.get("location");
-  const callbackUrl = new URL(family.client.redirectUri);
-  const url = location === null ? null : URL.parse(location, callbackUrl);
-  if (response.status === 302 && url?.origin === callbackUrl.origin && url.pathname === callbackUrl.pathname) {
-    const params = url.searchParams;
-    const code = params.get("error");
-    if (
-      params.getAll("state").length === 1 &&
-      params.get("state") === sent.state &&
-      params.getAll("error").length === 1 &&
-      !params.has("code") &&
-      code &&
-      isErrorCode(code)
-    ) {
-      return settled(
-        isTemporaryError(code)
-          ? {
-              kind: "pending",
-              detail: `${sent.entry.name}: the callback carried ${code}, a temporary condition that decides nothing (RFC 6749 §4.1.2.1)`,
-            }
-          : { kind: "terminal-error", code }
-      );
-    }
+  const destination = sent.registeredRedirectUri ?? family.client.redirectUri;
+  const matched = response.status === 302 && location ? registeredCallback(location, destination, response) : undefined;
+  if (matched) {
+    return Promise.resolve(observedCallbackAnswer(matched.searchParams, sent.state, initialPush));
   }
-  return observedPublicResponse(response);
+  return observedPublicResponse(
+    response,
+    initialPush
+      ? { channel: "pushed" }
+      : { channel: "authorization", registeredRedirectUri: sent.registeredRedirectUri }
+  );
+}
+
+function isAcceptedControl(answer: PublicRefusalAnswer): boolean {
+  return answer.kind === "issued" && answer.artifact === "authorization code" && answer.form === undefined;
 }
 
 export async function decideRefusals(
@@ -620,10 +776,12 @@ export async function decideRefusals(
   probes: readonly (readonly Response[])[]
 ): Promise<RefusalDecisions> {
   const publicAnswers = await Promise.all(
-    probes.map((responses) => Promise.all(responses.map(observedPublicResponse)))
+    probes.map((responses) => Promise.all(responses.map((response) => observedPublicResponse(response))))
   );
+  // An uncorrelated response collection cannot prove an actual completed authorization control.
   return {
-    controlsAccepted: await Promise.all(controls.map(accepted)),
+    controlsAccepted: controls.map(() => false),
+    controlsUnanswered: controls.map(() => "no independently correlated final authorization answer"),
     ...summarizePublicAnswers(publicAnswers),
     publicAnswers,
   };
@@ -646,13 +804,23 @@ function summarizePublicAnswers(publicAnswers: readonly (readonly PublicRefusalA
 export async function decideSentRefusals(
   family: AuthorizationFamily,
   controls: readonly Sent[],
-  probes: readonly (readonly Sent[])[]
+  probes: readonly (readonly Sent[])[],
+  /**
+   * Core 2543 (AS-27d): a request the owner's private state cannot satisfy is declined at review, never as a public validation
+   * error. A duty that sets the owner into that state expects its valid control to end in such a decline: an error other than
+   * invalid_authorization_details after review is then the control's answer, and invalid_authorization_details is the defect.
+   */
+  options: { readonly controlMayBeDeclinedPrivately?: boolean } = {}
 ) {
-  const controlDecisions = await Promise.all(controls.map((sent) => publicDecision(family, sent)));
+  const witnesses = await Promise.all(
+    controls.map(async (sent) => {
+      const evidence = await finishedOf(family, sent);
+      return { sent, evidence, answer: await observedPublicAnswer(family, sent, evidence) };
+    })
+  );
   const probeDecisions = await Promise.all(
     probes.map((row) => Promise.all(row.map((sent) => finishedOf(family, sent))))
   );
-  const wasAccepted = ({ hop }: Early) => hop === "review" || hop === "issued";
   const publicAnswers = await Promise.all(
     probeDecisions.map((row, index) =>
       Promise.all(
@@ -665,22 +833,35 @@ export async function decideSentRefusals(
       )
     )
   );
+  const privatelyDeclined = (answer: PublicRefusalAnswer, evidence: Early) =>
+    options.controlMayBeDeclinedPrivately === true &&
+    answer.kind === "terminal-error" &&
+    evidence.followedEntry === true;
+  const wronglyDeclined = (answer: PublicRefusalAnswer) =>
+    answer.kind === "terminal-error" && answer.code === "invalid_authorization_details";
   const decisions: RefusalDecisions = {
-    controlsAccepted: controlDecisions.map(wasAccepted),
-    controlsUnanswered: controlDecisions.map((decision, index) => {
-      const sent = controls[index];
-      return sent && unobservedEntry(decision, sent.entry);
+    controlsAccepted: witnesses.map(
+      ({ answer, evidence }) =>
+        isAcceptedControl(answer) || (privatelyDeclined(answer, evidence) && !wronglyDeclined(answer))
+    ),
+    controlsUnanswered: witnesses.map(({ answer, evidence }) => {
+      if (answer.kind === "pending") {
+        return answer.detail;
+      }
+      if (answer.kind === "issued" && !isAcceptedControl(answer)) {
+        return "the valid control did not produce a well-formed, correlated authorization code";
+      }
+      return answer.kind === "terminal-error" && evidence.followedEntry && !privatelyDeclined(answer, evidence)
+        ? "the valid control was declined after owner interaction and did not issue"
+        : undefined;
     }),
-    controlsMalformed: controlDecisions.map((decision, index) => {
-      const sent = controls[index];
-      return sent && malformedEntry(sent, decision);
-    }),
+    controlsMalformed: witnesses.map(({ sent, evidence }) => malformedEntry(sent, evidence)),
     ...summarizePublicAnswers(publicAnswers),
     publicAnswers,
   };
   return {
     decisions,
-    controlResponses: controlDecisions.flatMap(({ responses }) => responses),
+    controlResponses: witnesses.flatMap(({ evidence }) => evidence.responses),
     probeResponses: probeDecisions.map((row) => row.flatMap(({ responses }) => responses)),
   };
 }
@@ -694,7 +875,7 @@ export interface FinalAnswer {
 }
 
 /**
- * The one rule every authorization case judges a request by (Core 1218, 1222; RFC 9126 §2.1; RFC 6749 §4.1.2.1): finish the
+ * Judge the final answer (Core 1218, 1222; RFC 9126 §2.3; RFC 6749 §§4.1.2.1 and 5.2): finish the
  * transaction with the owner approving, then judge only the final answer. A code or grant correlated to this attempt is an
  * acceptance; `invalid_authorization_details` is the required refusal; another final error is a refusal of the wrong kind;
  * a temporary error, a transaction that cannot be finished, or any receipt or redirect on the way decides nothing.
@@ -769,6 +950,14 @@ export async function acceptanceOutcome(
     };
   }
   const undecided = [
+    ...(finals.length === 0 ? ["no valid request was observed"] : []),
+    ...finals
+      .map(({ answer }) =>
+        answer.kind === "issued" && !isAcceptedControl(answer)
+          ? "the observed issuance did not establish a well-formed, correlated authorization code"
+          : undefined
+      )
+      .filter((detail) => detail !== undefined),
     ...refusals.map(
       (final) => `${named(final)}, for a reason the suite cannot attribute to this duty (local policy, say)`
     ),
@@ -797,42 +986,30 @@ export async function acceptanceOutcome(
 
 const numbered = (indexes: readonly number[]) => indexes.map((index) => index + 1).join(", ");
 
-/**
- * The verdict of one refusal duty over the invalid requests at `indexes`. An accepted invalid request contradicts
- * the duty whatever the controls did. A refused valid control means a refusal cannot be attributed to the invalid
- * request, so the duty stays Not verified until the target accepts a valid control; only a record whose own duty is
- * to accept the controls (`acceptance`) fails on it. With the controls accepted, a refusal of the wrong kind fails.
- */
-export function refusalOutcome(
+function refusalDetails(
+  publicAnswers: RefusalDecisions["publicAnswers"],
+  selected: readonly number[],
+  kind: "accepted" | "wrong-refusal"
+) {
+  return selected
+    .flatMap((index) =>
+      (publicAnswers?.[index] ?? [])
+        .map(classifyPublicRefusalAnswer)
+        .flatMap((answer) =>
+          answer.kind === kind
+            ? [selected.length === 1 ? answer.detail : `invalid request ${index + 1}: ${answer.detail}`]
+            : []
+        )
+    )
+    .join("; ");
+}
+
+/** An observed entry defect or the missing terminal positive control for a refusal record. */
+function refusalControlBarrier(
   decisions: RefusalDecisions,
-  indexes: readonly number[],
   source: string,
-  acceptance = false
-): AssertionOutcome {
-  const { publicAnswers } = decisions;
-  const probes = publicAnswers ? summarizePublicAnswers(publicAnswers) : decisions;
-  const detailsFor = (selected: readonly number[], kind: "accepted" | "wrong-refusal") =>
-    selected
-      .flatMap((index) =>
-        (publicAnswers?.[index] ?? [])
-          .map(classifyPublicRefusalAnswer)
-          .flatMap((answer) =>
-            answer.kind === kind
-              ? [selected.length === 1 ? answer.detail : `invalid request ${index + 1}: ${answer.detail}`]
-              : []
-          )
-      )
-      .join("; ");
-  const acceptedProbes = indexes.filter((index) => probes.probesAccepted[index]);
-  if (acceptedProbes.length > 0) {
-    const detail = detailsFor(acceptedProbes, "accepted");
-    return observed(
-      source,
-      false,
-      "",
-      `The AS accepted invalid request ${numbered(acceptedProbes)} (of ${probes.probesAccepted.length}) instead of refusing it${detail ? `: ${detail}` : ""}.`
-    );
-  }
+  acceptance: boolean
+): AssertionOutcome | undefined {
   const malformedControls = decisions.controlsMalformed?.filter((detail) => detail !== undefined) ?? [];
   if (acceptance && malformedControls.length > 0) {
     return observed(
@@ -863,12 +1040,70 @@ export function refusalOutcome(
   if (unobservedControls?.length) {
     return {
       outcome: "not-verified",
-      missingInput: `The target's decision on the valid control, including authenticated owner review or a terminal refusal: ${unobservedControls.join("; ")}`,
+      missingInput: `The target's decision on the valid control, including a correlated terminal authorization code: ${unobservedControls.join("; ")}`,
       cause: "target",
     };
   }
-  const misclassified = indexes.filter((index) => !(probes.probesRefused[index] || probes.probesUnanswered[index]));
-  const undecided = indexes.filter((index) => probes.probesUnanswered[index]);
+  return undefined;
+}
+
+/**
+ * The verdict of one refusal duty over the invalid requests at `indexes`. An accepted invalid request contradicts
+ * the duty whatever the controls did. A refused valid control means a refusal cannot be attributed to the invalid
+ * request, so the duty stays Not verified until the target accepts a valid control; only a record whose own duty is
+ * to accept the controls (`acceptance`) fails on it. With the controls accepted, a refusal of the wrong kind fails.
+ */
+export function refusalOutcome(
+  decisions: RefusalDecisions,
+  indexes: readonly number[],
+  source: string,
+  acceptance = false
+): AssertionOutcome {
+  const { publicAnswers } = decisions;
+  const probes = publicAnswers ? summarizePublicAnswers(publicAnswers) : decisions;
+  const acceptedProbes = indexes.filter((index) => probes.probesAccepted[index]);
+  if (acceptedProbes.length > 0) {
+    const detail = refusalDetails(publicAnswers, acceptedProbes, "accepted");
+    return observed(
+      source,
+      false,
+      "",
+      `The AS accepted invalid request ${numbered(acceptedProbes)} (of ${probes.probesAccepted.length}) instead of refusing it${detail ? `: ${detail}` : ""}.`
+    );
+  }
+  const forms = indexes.flatMap((index) => (publicAnswers?.[index] ?? []).flatMap(({ form }) => (form ? [form] : [])));
+  const wrongForms = forms.filter(({ kind }) => kind === "wrong").map(({ detail }) => detail);
+  if (acceptance && wrongForms.length > 0) {
+    return observed(
+      source,
+      false,
+      "",
+      `The AS did not deliver the terminal authorization error in the required form: ${wrongForms.join("; ")}.`
+    );
+  }
+  if (decisions.controlsAccepted.length === 0 || indexes.length === 0) {
+    return {
+      outcome: "not-verified",
+      missingInput: "An observed valid control and at least one selected invalid request.",
+      cause: "target",
+    };
+  }
+  const unknownForms = forms.filter(({ kind }) => kind === "unverified").map(({ detail }) => detail);
+  if (acceptance && unknownForms.length > 0) {
+    return { outcome: "not-verified", missingInput: unknownForms.join("; "), cause: "target" };
+  }
+  const controls = refusalControlBarrier(decisions, source, acceptance);
+  if (controls) {
+    return controls;
+  }
+  const selectedProbeIsMissing = (index: number) =>
+    probes.probesAccepted[index] === undefined &&
+    probes.probesRefused[index] === undefined &&
+    probes.probesUnanswered[index] === undefined;
+  const misclassified = indexes.filter(
+    (index) => !(selectedProbeIsMissing(index) || probes.probesRefused[index] || probes.probesUnanswered[index])
+  );
+  const undecided = indexes.filter((index) => selectedProbeIsMissing(index) || probes.probesUnanswered[index]);
   if (misclassified.length === 0 && undecided.length > 0) {
     const details = undecided.flatMap((index) => {
       const detail = probes.probesUnanswered[index];
@@ -883,7 +1118,7 @@ export function refusalOutcome(
       cause: "target",
     };
   }
-  const wrongDetails = detailsFor(misclassified, "wrong-refusal");
+  const wrongDetails = refusalDetails(publicAnswers, misclassified, "wrong-refusal");
   return observed(
     source,
     misclassified.length === 0,
@@ -923,6 +1158,8 @@ export function entryPointsOf(client: Oauth): readonly EntryPoint[] {
 export interface Sent {
   readonly entry: EntryPoint;
   readonly open: () => Promise<Response>;
+  /** Independently bound by the fixture when this request carries the exact registered redirect URI. */
+  readonly registeredRedirectUri?: string | undefined;
   /** In the shape every entry point answers with: 201 and a handle when accepted, 400 and an error when refused. */
   readonly response: Response;
   readonly state: string;
@@ -951,6 +1188,7 @@ export async function sendOn(client: Oauth, entry: EntryPoint, details: readonly
     entry,
     response: staged.response,
     state,
+    registeredRedirectUri: staged.registeredRedirectUri,
     url: staged.url,
     open: () => {
       opened ??= staged.open();
@@ -974,34 +1212,36 @@ async function hopOf(response: Response, client: AuthorizationFamily["client"], 
     if (url === null) {
       return "other";
     }
-    if (url.origin !== callbackUrl.origin || url.pathname !== callbackUrl.pathname) {
+    if (!registeredCallback(location, callbackUrl.href, response)) {
       return "redirect";
     }
     const params = url.searchParams;
     const correlated = params.getAll("state").length === 1 && params.get("state") === state;
-    if (params.get("code")) {
-      return correlated && params.getAll("code").length === 1 && !params.has("error") ? "issued" : "ambiguous-code";
+    if (params.getAll("code").some((code) => code !== "")) {
+      return correlated ? "issued" : "ambiguous-code";
     }
     const error = params.get("error");
     // RFC 6749 §4.1.2.1: temporarily_unavailable and server_error are the redirect form of 503 and 500. They decide nothing.
-    if ((params.has("error") && !correlated) || (error !== null && isTemporaryError(error))) {
+    if (
+      (params.has("error") && !correlated) ||
+      (params.getAll("error").length === 1 && error !== null && isTemporaryError(error))
+    ) {
       return "unanswered";
     }
     return error === "invalid_authorization_details" ? "refused" : "other";
   }
+  const terminal = await observedPublicResponse(response);
+  if (terminal.kind === "issued") {
+    return "issued";
+  }
+  if (terminal.kind === "terminal-error" && terminal.code === "invalid_authorization_details") {
+    return "refused";
+  }
   if (await accepted(response.clone()).catch(() => false)) {
     return "accepted";
   }
-  if (await publicRefusal(response.clone()).catch(() => false)) {
-    return "refused";
-  }
-  const bodyError = record(
-    await response
-      .clone()
-      .json()
-      .catch(() => undefined)
-  ).error;
-  return typeof bodyError === "string" && isTemporaryError(bodyError) ? "unanswered" : "other";
+  const { error, repeatedError } = await decodedPublicBody(response);
+  return !repeatedError && error && isTemporaryError(error) ? "unanswered" : "other";
 }
 
 /** The outcome of opening a request, and the evidence actually observed for this transaction. */
@@ -1077,7 +1317,10 @@ async function resolvedHop(family: AuthorizationFamily, sent: Sent, responses: r
       return { hop: "other", responses, said: `HTTP ${response.status} without observed owner review` };
     case "other":
       // A 200 to a direct request renders sign-in or review inline (Core 1218). The owner's session re-requests the same URL.
-      return response.status === 200 && !sent.entry.viaPar && sent.url
+      return response.status === 200 &&
+        !sent.entry.viaPar &&
+        sent.url &&
+        !(await decodedPublicBody(response)).errorPresent
         ? followToOwner(family, sent, responses, sent.url, "the page the request was answered with")
         : { hop, responses, said: `HTTP ${response.status}` };
     default:

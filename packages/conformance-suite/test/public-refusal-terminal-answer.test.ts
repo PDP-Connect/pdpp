@@ -69,6 +69,9 @@ for (const entry of ["direct", "PAR"] as const) {
 type Entry = "direct" | "PAR";
 type Approval = "refuses with invalid_authorization_details" | "issues a code" | "access_denied" | "cannot finish";
 
+/** The typed-time-bounds case sends this many valid controls, and finishes all of them before it finishes any invalid request. */
+const VALID_CONTROLS = 4;
+
 /** The stand-in whose owner approval ends as `approval` says, reached through one entry point only. */
 function approvedAs(entry: Entry, approval: Approval) {
   const base = createAuthorizationStandIn(undefined, {
@@ -77,6 +80,7 @@ function approvedAs(entry: Entry, approval: Approval) {
   });
   base.fault("AS-27b");
   const decisions: string[] = [];
+  let finishing = 0;
   const target: AuthorizationFamily = {
     ...base,
     request: async (request) => {
@@ -97,11 +101,15 @@ function approvedAs(entry: Entry, approval: Approval) {
           ...review,
           finish: async (decision, revision) => {
             decisions.push(decision);
+            finishing += 1;
+            const control = finishing <= VALID_CONTROLS;
             if (approval === "cannot finish") {
               throw new Error("the owner's session ended");
             }
             const issued = await review.finish(decision, revision);
-            if (approval === "issues a code") {
+            // Only the invalid request ends as `approval` says. The valid control is accepted, or a server that ends every
+            // approved request in a refusal would leave the refusals unattributable (RFC 6749 section 4.1.2.1).
+            if (approval === "issues a code" || control) {
               return issued;
             }
             const callback = new URL(issued.headers.get("location") ?? "");
