@@ -20,8 +20,9 @@ import { requirementRecord } from "../requirements/records/index.ts";
 import {
   affirmsDisclosure,
   callback,
-  decideRefusals,
+  decideSentRefusals,
   defineAuthorizationCase,
+  entryPointsOf,
   exchangeEvidence,
   input,
   oauth,
@@ -32,6 +33,7 @@ import {
   refusalOutcome,
   reviewFrom,
   selection,
+  sendOn,
   text,
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
@@ -2138,22 +2140,23 @@ export const AUTHORIZATION_GRANT_CASES = [
     const client = await oauth(family);
     // The month form is the one the commitments case above refuses. These are the other forms Core names, and the edges of a positive whole number of days.
     const invalid: readonly unknown[] = ["P1Y", "P1W", "PT24H", "P1DT1H", "P0D", "P-1D", "P1.5D", "1D", 7];
-    const control = await client.submit([selection({ retention: { ...RETENTION, max_duration: "P7D" } })]);
-    const replies = await Promise.all(
-      invalid.map((max_duration) => client.submit([selection({ retention: { ...RETENTION, max_duration } })]))
+    const entryPoints = entryPointsOf(client);
+    const sendEach = (details: readonly unknown[]) =>
+      Promise.all(entryPoints.map((entry) => sendOn(client, entry, details)));
+    const control = await sendEach([selection({ retention: { ...RETENTION, max_duration: "P7D" } })]);
+    const sentInvalid = await Promise.all(
+      invalid.map((max_duration) => sendEach([selection({ retention: { ...RETENTION, max_duration } })]))
     );
     // The P7D control is the valid form: a server that refuses it too shows no refusal that the invalid form caused.
-    const decisions = await decideRefusals(
-      [control],
-      replies.map((reply) => [reply])
-    );
+    // An invalid duration the AS takes in is judged by what it finally issues or refuses after the owner approves it.
+    const { decisions, controlResponses, probeResponses } = await decideSentRefusals(family, control, sentInvalid);
     return withExchangeEvidence(
       refusalOutcome(
         decisions,
         invalid.map((_, index) => index),
         "OAuth authorization requests for a P7D control and durations in other forms"
       ),
-      await exchangeEvidence(control, ...replies)
+      await exchangeEvidence(...controlResponses, ...probeResponses.flat())
     );
   }),
 
@@ -2410,7 +2413,10 @@ export const AUTHORIZATION_GRANT_CASES = [
     const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
     const client = await oauth(family);
     const detail = selection({ streams: [required, optional] });
-    const controlResponse = await client.submit([detail]);
+    const entryPoints = entryPointsOf(client);
+    const sendEach = (details: readonly unknown[]) =>
+      Promise.all(entryPoints.map((entry) => sendOn(client, entry, details)));
+    const sentControl = await sendEach([detail]);
     await setEligibility("optional-ineligible");
     const retained = await issue(family, detail);
     const cannot = await stage(family, selection({ streams: [required, { ...optional, necessity: "required" }] }));
@@ -2423,11 +2429,12 @@ export const AUTHORIZATION_GRANT_CASES = [
       { fields: [FIXTURE.outside] },
       { time_range: { since: MINIMUM_RANGE.since } },
     ];
-    const probes = await Promise.all(
-      bad.map(async (minimum) => [await client.submit([selection({ streams: [{ ...required, minimum }] })])])
+    const sentProbes = await Promise.all(
+      bad.map((minimum) => sendEach([selection({ streams: [{ ...required, minimum }] })]))
     );
+    const observedRefusals = await decideSentRefusals(family, sentControl, sentProbes);
     const malformed = refusalOutcome(
-      await decideRefusals([controlResponse], probes),
+      observedRefusals.decisions,
       bad.map((_, index) => index),
       "Requests with malformed minimum syntax, after an accepted control"
     );

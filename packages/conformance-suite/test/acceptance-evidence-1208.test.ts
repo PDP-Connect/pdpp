@@ -10,6 +10,7 @@ const INVALID_DETAILS = "invalid_authorization_details";
 const OWNER_REVIEW = /owner review/iu;
 const ACCEPTED_INVALID = /accepted invalid request/iu;
 const CORRELATED = /correlat/iu;
+const COULD_NOT_FINISH = /could not be finished/iu;
 const AUTHORIZATION_CODE = /authorization code/iu;
 
 function authorizationDetails(request: Request): URL | undefined {
@@ -24,7 +25,7 @@ function redirect(location: URL) {
 }
 
 /** Inert exchange observations, with no external transport or credentials. */
-function withInterstitial(afterSignIn: "refusal" | "review" | "unobserved") {
+function withInterstitial(afterSignIn: "refusal" | "review" | "unobserved" | "approval-issues" | "approval-refuses") {
   const base = family();
   const pending = new Map<string, string>();
   const request: AuthorizationFamily["request"] = (sent) => {
@@ -37,20 +38,30 @@ function withInterstitial(afterSignIn: "refusal" | "review" | "unobserved") {
     pending.set(location.href, state);
     return Promise.resolve(redirect(location));
   };
-  const review: AuthorizationReview = {
+  /** A review whose approval the server answers as the fixture says; the default review cannot be finished. */
+  const reviewFor = (state: string): AuthorizationReview => ({
     artifact: null,
-    finish: () => Promise.reject(new Error("Observing a public validation control must not approve it.")),
+    finish: () => {
+      if (afterSignIn !== "approval-issues" && afterSignIn !== "approval-refuses") {
+        return Promise.reject(new Error("Observing a public validation control must not approve it."));
+      }
+      const callback = new URL(base.client.redirectUri);
+      callback.search = new URLSearchParams(
+        afterSignIn === "approval-issues" ? { code: "fixture-approved-code", state } : { error: INVALID_DETAILS, state }
+      ).toString();
+      return Promise.resolve(redirect(callback));
+    },
     retained: () => Promise.resolve(null),
     revision: "fixture-review",
     shown: null,
-  };
+  });
   const observeReviewEntry = async (location: string) => {
     const state = pending.get(location);
     if (state === undefined) {
       return (await base.review?.(location)) ?? null;
     }
-    if (afterSignIn === "review") {
-      return review;
+    if (afterSignIn === "review" || afterSignIn === "approval-issues" || afterSignIn === "approval-refuses") {
+      return reviewFor(state);
     }
     if (afterSignIn === "unobserved") {
       return null;
@@ -95,10 +106,25 @@ test("an unobserved interstitial is a target-owned evidence gap", async () => {
   assert.match(result.missingInput, OWNER_REVIEW);
 });
 
-test("an invalid request observed in review still fails", async () => {
+// Core 1218 lets an AS check a request after the owner signs in, so reaching review is not a violation. A review the
+// run cannot finish leaves the answer unobserved.
+test("an invalid request that reached review but could not be finished is a target-owned evidence gap", async () => {
   const result = (await recordsOf(TYPED, withInterstitial("review")))["6.11-16"];
+  assert.ok(result?.outcome === "not-verified", reason(result));
+  assert.equal(result.cause, "target", reason(result));
+  assert.match(result.missingInput, COULD_NOT_FINISH);
+});
+
+test("an invalid request refused after the owner approved it is not an accepted invalid request", async () => {
+  const result = (await recordsOf(TYPED, withInterstitial("approval-refuses")))["6.11-16"];
+  assert.equal(result?.outcome, "pass", reason(result));
+});
+
+test("an invalid request that the approved review issued a code for still fails", async () => {
+  const result = (await recordsOf(TYPED, withInterstitial("approval-issues")))["6.11-16"];
   assert.ok(result?.outcome === "fail", reason(result));
   assert.match(result.detail, ACCEPTED_INVALID);
+  assert.match(result.detail, AUTHORIZATION_CODE);
 });
 
 test("a code not bound to the sent state does not establish issuance", async () => {

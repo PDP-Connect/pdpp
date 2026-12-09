@@ -18,7 +18,8 @@ import {
   privacyEquivalenceGap,
 } from "../harness/selection-fixture.ts";
 import type { CaseScope } from "../report/result.ts";
-import { classifyPublicRefusalAnswer, type PublicRefusalAnswer } from "./public-refusal-answer.ts";
+import type { PublicRefusalAnswer } from "./public-refusal-answer.ts";
+import { classifyPublicRefusalAnswer, isErrorCode } from "./public-refusal-answer.ts";
 
 export const DATA_ACCESS = "https://pdpp.dev/data-access";
 export const PURPOSE_CODE = "https://pdpp.dev/purpose/personalization";
@@ -326,59 +327,90 @@ function variantVerdict(
   return publicVerdict(observation, variation.label, controlVerdict);
 }
 
-/** Classify the public answer we already observed without operating the owner review. */
-function publicVerdict(observation: Observation, label: string, controlVerdict: CaseVerdict | undefined): CaseVerdict {
+/** What the owner's decision on an invalid request finally answered: a grant, a refusal, or nothing that decides. */
+function decisionAnswer(decision: SelectionDecision | null): PublicRefusalAnswer {
+  if (!decision) {
+    return { kind: "pending", detail: "the owner's approval was not observed" };
+  }
+  const issued = decision.issuance?.some(({ grant }) => {
+    const id = grant && typeof grant === "object" ? (grant as { grant_id?: unknown }).grant_id : undefined;
+    return typeof id === "string" && id.length > 0;
+  });
+  if (issued) {
+    return { kind: "issued", artifact: "grant" };
+  }
+  const { outcome } = decision;
+  if (denied(outcome, "invalid_authorization_details")) {
+    return { kind: "terminal-error", code: "invalid_authorization_details" };
+  }
+  const body =
+    typeof outcome.body === "object" && outcome.body !== null ? (outcome.body as Record<string, unknown>) : {};
+  const code = outcome.errorCode ?? (typeof body.error === "string" ? body.error : undefined);
+  if (isNonDecision(outcome.status) || code === undefined || !isErrorCode(code)) {
+    return {
+      kind: "pending",
+      detail: "the owner's approval had no classified terminal answer or transaction-specific grant evidence",
+    };
+  }
+  return { kind: "terminal-error", code };
+}
+
+/**
+ * Judge the final answer to an invalid request in public. A request that reached review is not judged for that: the owner
+ * approves it and what the AS then issues or refuses decides (Core 1218 lets an AS check after sign-in).
+ */
+async function publicVerdict(
+  observation: Observation,
+  label: string,
+  controlVerdict: CaseVerdict | undefined
+): Promise<CaseVerdict> {
   let answer: PublicRefusalAnswer;
   switch (observation.kind) {
     case "reached-review":
-      answer = { kind: "pending", detail: "owner review was observed but its terminal answer was not" };
+      answer = await observation.review
+        .approve()
+        .then(
+          decisionAnswer,
+          () => ({ kind: "pending", detail: "the owner's approval could not be completed" }) as const
+        );
       break;
-    case "refused-after-entry": {
-      const { decision } = observation;
-      const body =
-        typeof decision.outcome.body === "object" && decision.outcome.body !== null
-          ? (decision.outcome.body as Record<string, unknown>)
-          : {};
-      const issued = decision.issuance?.some(({ grant }) => {
-        const id = grant && typeof grant === "object" ? (grant as { grant_id?: unknown }).grant_id : undefined;
-        return typeof id === "string" && id.length > 0;
-      });
-      if (issued) {
-        answer = { kind: "issued", artifact: "grant" };
-      } else if (denied(decision.outcome, "invalid_authorization_details")) {
-        answer = { kind: "terminal-error", code: "invalid_authorization_details" };
-      } else if (
-        !isNonDecision(decision.outcome.status) &&
-        typeof body.error === "string" && body.error !== "invalid_authorization_details" && /^[a-z_]+$/.test(body.error)
-      ) {
-        answer = { kind: "terminal-error", code: body.error };
-      } else {
-        answer = { kind: "pending", detail: "the observed owner entry had no classified terminal answer" };
-      }
+    case "refused-after-entry":
+      answer = decisionAnswer(observation.decision);
       break;
-    }
     case "refused-in-public":
       answer = { kind: "terminal-error", code: "invalid_authorization_details" };
       break;
     case "answered":
-      answer = observation.status >= 400 && observation.status < 500 && observation.code &&
-        observation.code !== "invalid_authorization_details" && /^[a-z_]+$/.test(observation.code)
-        ? { kind: "terminal-error", code: observation.code }
-        : { kind: "pending", detail: `HTTP ${observation.status} did not establish a terminal answer` };
+      answer =
+        observation.status >= 400 &&
+        observation.status < 500 &&
+        observation.code &&
+        observation.code !== "invalid_authorization_details" &&
+        isErrorCode(observation.code)
+          ? { kind: "terminal-error", code: observation.code }
+          : { kind: "pending", detail: `HTTP ${observation.status} did not establish a terminal answer` };
       break;
     case "unobserved-entry":
       return undecided(observation, label);
     case "non-decision":
       return controlVerdict ?? undecided(observation, label);
-    case "unobserved":
-      answer = { kind: "pending", detail: "there was no target observation" };
-      break;
+    default:
+      // "unobserved": the fixture showed nothing for this variant.
+      return controlVerdict ?? unverified(`No target observation for ${label}.`, undefined, { cause: "target" });
   }
   const result = classifyPublicRefusalAnswer(answer);
-  if (result.kind === "accepted") return fail(`${label}: ${result.detail}.`);
-  if (result.kind === "refused") return controlVerdict ?? pass();
-  if (result.kind === "wrong-refusal") return controlVerdict ?? fail(`${label}: ${result.detail}; expected invalid_authorization_details.`);
-  return controlVerdict ?? unverified(`A terminal answer for ${label}: ${result.detail}.`, undefined, { cause: "target" });
+  if (result.kind === "accepted") {
+    return fail(`${label}: ${result.detail}.`);
+  }
+  if (result.kind === "refused") {
+    return controlVerdict ?? pass();
+  }
+  if (result.kind === "wrong-refusal") {
+    return controlVerdict ?? fail(`${label}: ${result.detail}; expected invalid_authorization_details.`);
+  }
+  return (
+    controlVerdict ?? unverified(`A terminal answer for ${label}: ${result.detail}.`, undefined, { cause: "target" })
+  );
 }
 
 /**

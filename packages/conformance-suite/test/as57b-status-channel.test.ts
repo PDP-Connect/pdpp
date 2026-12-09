@@ -11,6 +11,7 @@ const MISSING_INVENTORY = /inventory of client-visible transaction-status channe
 const MISSING_STATUS = /"status timeline" \(target\)/u;
 const MISSING_NOTICE = /"completion notice" \(suite\)/u;
 const MISSING_PENDING = /owner review was pending for "status timeline"/u;
+const COMPLETION_NOTICE = /"completion notice"/u;
 const RAW_DIFFERENCE = /different transaction-status samples were owner-dependent for "status timeline"/u;
 const DISCLOSURE = /"status timeline" released the owner's unapproved diagnostic/u;
 const RAW_SAMPLE = /sample-one|sample-two|selected data is unavailable/u;
@@ -127,7 +128,7 @@ test("AS-57b does not infer pending-review observations from equal raw samples",
   assert.ok(status.outcome === "not-verified", JSON.stringify(status));
   assert.equal(status.cause, "suite");
   assert.match(status.missingInput, MISSING_PENDING);
-  assert.match(status.missingInput, /"completion notice"/u);
+  assert.match(status.missingInput, COMPLETION_NOTICE);
 });
 
 test("AS-57b cannot pass if a declared channel captured no observations while review was pending", async () => {
@@ -143,12 +144,12 @@ test("AS-57b cannot pass if a declared channel captured no observations while re
 
 for (const phase of ["before-review", "review-pending", "after-review"] as const) {
   test(`AS-57b leaves a raw status-only difference ${phase} Not verified, owned by the suite`, async () => {
-    const changed: RecordedRead =
-      phase === "before-review"
-        ? [matched[1], finishedCapture()]
-        : phase === "review-pending"
-          ? [matched[0], finishedCapture(["sample-two"])]
-          : [matched[0], { ...finishedCapture(), samples: matched[0] }];
+    const changes: Record<typeof phase, RecordedRead> = {
+      "before-review": [matched[1], finishedCapture()],
+      "review-pending": [matched[0], finishedCapture(["sample-two"])],
+      "after-review": [matched[0], { ...finishedCapture(), samples: matched[0] }],
+    };
+    const changed = changes[phase];
     const { differential, status } = await assess(inventory, {
       "status timeline": [fullRead, fullRead, fullRead, changed],
     });
@@ -164,10 +165,7 @@ for (const phase of ["review-pending", "after-review"] as const) {
   test(`AS-57b fails a recorded owner-only diagnostic ${phase} despite another channel being unobserved`, async () => {
     // Only the inert observation changes. The stand-in's public refusal and owner review stay unchanged.
     const observed = [{ text: ownerDiagnostic }];
-    const diagnostic: RecordedRead = [
-      matched[0],
-      phase === "review-pending" ? finishedCapture(observed) : observed,
-    ];
+    const diagnostic: RecordedRead = [matched[0], phase === "review-pending" ? finishedCapture(observed) : observed];
     const { differential, status } = await assess(inventory, {
       "status timeline": [fullRead, fullRead, fullRead, diagnostic],
     });

@@ -92,6 +92,34 @@ const answering =
       request.method === "POST" && pick(await detailsOf(request)) ? answer() : family.request(request),
   });
 
+/**
+ * A front that takes in the pushed requests `pick` selects and issues a code for each when the client follows its request_uri
+ * (the state the request carried comes back on the callback), and forwards the rest.
+ */
+const issuing =
+  (pick: (details: unknown[]) => boolean) =>
+  (family: Family): Family => {
+    const states = new Map<string, string>();
+    return {
+      ...family,
+      request: async (request: Request) => {
+        if (request.method === "POST" && pick(await detailsOf(request))) {
+          const handle = `urn:fixture:issuing:${states.size}`;
+          states.set(handle, new URLSearchParams(await request.clone().text()).get("state") ?? "");
+          return Response.json({ request_uri: handle, expires_in: 60 }, { status: 201 });
+        }
+        const handle = new URL(request.url).searchParams.get("request_uri");
+        const state = handle === null ? undefined : states.get(handle);
+        if (request.method === "GET" && state !== undefined) {
+          const callback = new URL(family.client.redirectUri);
+          callback.search = new URLSearchParams({ code: "fixture-issued-code", state }).toString();
+          return new Response(null, { status: 302, headers: { Location: callback.href } });
+        }
+        return family.request(request);
+      },
+    };
+  };
+
 const streamsOf = (details: unknown[]) =>
   details.flatMap((detail) => ((detail as { streams?: unknown[] }).streams ?? []) as Record<string, unknown>[]);
 // The typed-time-bounds control that names the untimed stream with no time_range, and the probe that adds one.
@@ -100,7 +128,6 @@ const untimedControl = (details: unknown[]) =>
 const untimedProbe = (details: unknown[]) =>
   streamsOf(details).some((row) => row.name === FIXTURE.optional && row.time_range !== undefined);
 const refusedAsInvalidRequest = () => Response.json({ error: "invalid_request" }, { status: 400 });
-const acceptedPar = () => Response.json({ request_uri: "urn:fixture:accepted", expires_in: 60 }, { status: 201 });
 
 const TYPED = "AS-27b/authorization-family-typed-time-bounds";
 
@@ -115,10 +142,7 @@ test("a refused valid control leaves the time_range refusal records Not verified
 test("an accepted invalid request fails only the records its probe decides, whatever the controls did", async () => {
   const results = await authorization(
     TYPED,
-    answering(
-      (details) => untimedControl(details) || untimedProbe(details),
-      () => acceptedPar()
-    )
+    issuing((details) => untimedControl(details) || untimedProbe(details))
   );
   assert.equal(outcome(results["6.11-14"]), "fail", missing(results["6.11-14"]));
   assert.match(JSON.stringify(results["6.11-14"]), PATTERN_1);
@@ -193,12 +217,33 @@ test("a legacy minimum case is Not verified when its valid control does not reac
     adapter: { selectionFixture: () => Promise.resolve(enteredVariants) },
   } as never);
   assert.equal(entered.outcome, "not-verified", JSON.stringify(entered));
+  // Core 1218 lets an AS check a request after the owner signs in: reaching review is not a violation, and a review whose
+  // approval answered nothing leaves the final answer unobserved.
   const reviewedVariants = legacyFixture(() => ({
     outcome: { status: 201, body: JSON.stringify({ request_uri: "urn:fixture" }) },
     choose: () => Promise.resolve({ review: { approve: () => Promise.resolve(null) } } as never),
   }));
-  const failed = await legacyCase(MINIMA).run({
+  const unfinished = await legacyCase(MINIMA).run({
     adapter: { selectionFixture: () => Promise.resolve(reviewedVariants) },
+  } as never);
+  assert.equal(unfinished.outcome, "not-verified", JSON.stringify(unfinished));
+  assert.equal("cause" in unfinished && unfinished.cause, "target");
+  // A grant the owner's approval issued for an invalid request is the acceptance that fails.
+  const issuingVariants = legacyFixture(() => ({
+    outcome: { status: 201, body: JSON.stringify({ request_uri: "urn:fixture" }) },
+    choose: () =>
+      Promise.resolve({
+        review: {
+          approve: () =>
+            Promise.resolve({
+              outcome: { status: 200, body: {} },
+              issuance: [{ phase: "approved", grant: { grant_id: "fixture-grant" } }],
+            }),
+        },
+      } as never),
+  }));
+  const failed = await legacyCase(MINIMA).run({
+    adapter: { selectionFixture: () => Promise.resolve(issuingVariants) },
   } as never);
   assert.equal(failed.outcome, "fail", JSON.stringify(failed));
 });

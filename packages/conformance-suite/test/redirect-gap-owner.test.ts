@@ -14,9 +14,9 @@ for (const owner of ["suite", "target"] as const) {
     const redirect = new Response(null, { status: 302, headers: { location: "/sign-in" } });
     const input: Pick<AuthorizationFamily, "client" | "observeReviewEntry"> = {
       client: { id: "inert-fixture", redirectUri: "https://fixture.invalid/callback" },
-      observeReviewEntry: async (location) => {
+      observeReviewEntry: (location) => {
         assert.equal(location, "/sign-in");
-        throw new MissingFamilyInput(missing, { owner });
+        return Promise.reject(new MissingFamilyInput(missing, { owner }));
       },
     };
     const sent: Sent = {

@@ -20,7 +20,8 @@ import {
 } from "../harness/selection-fixture.ts";
 import type { AssertionEvidence, AssertionOutcome, NotVerifiedCause } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
-import { classifyPublicRefusalAnswer, type PublicRefusalAnswer } from "./public-refusal-answer.ts";
+import type { PublicRefusalAnswer } from "./public-refusal-answer.ts";
+import { classifyPublicRefusalAnswer, isErrorCode } from "./public-refusal-answer.ts";
 import { PURPOSE_CODE } from "./selection-request-shape.ts";
 
 export const plain = { name: FIXTURE.stream, fields: [FIXTURE.minimum] };
@@ -454,12 +455,68 @@ function unobservedEntry(evidence: Early, entry: EntryPoint) {
   return evidence.hop === "unanswered" ? `${entry.name}: ${evidence.said}` : undefined;
 }
 
-/** A PAR receipt is an accepted opening for valid controls, but not a terminal answer to an invalid probe. */
+/** A PAR receipt is an accepted opening for valid controls: it is the evidence that the valid request was taken in. */
 async function publicDecision(family: AuthorizationFamily, sent: Sent): Promise<Early> {
   if (sent.entry.viaPar && (await hopOf(sent.response, family.client, sent.state)) === "accepted") {
     return { hop: "review", responses: [sent.response], said: "accepted pushed authorization request" };
   }
   return earlyOf(family, sent);
+}
+
+const finishings = new WeakMap<Sent, Promise<Early>>();
+
+/**
+ * What an invalid request finally got. Core 1218 lets an AS check a request after the owner signs in, so reaching review
+ * is not a verdict. An invalid request that reached the owner's review is taken to its end with the owner approving, and
+ * the answer to that approval is what the AS issued or refused. A pushed request is first sent on to the authorization
+ * endpoint with its request_uri. A review that cannot be finished is a missing observation, never an acceptance.
+ */
+function finishedOf(family: AuthorizationFamily, sent: Sent): Promise<Early> {
+  const existing = finishings.get(sent);
+  if (existing) {
+    return existing;
+  }
+  const finishing = finishSent(family, sent);
+  finishings.set(sent, finishing);
+  return finishing;
+}
+
+async function finishSent(family: AuthorizationFamily, sent: Sent): Promise<Early> {
+  const opened = await earlyOf(family, sent);
+  const { review } = opened;
+  if (opened.hop !== "review" || !review) {
+    return opened;
+  }
+  try {
+    const decision = observeExchange(
+      await review.finish("approve", review.revision),
+      "owner decision",
+      undefined,
+      family.client
+    );
+    const responses = [...opened.responses, decision];
+    const hop = await hopOf(decision, family.client, sent.state);
+    switch (hop) {
+      case "accepted":
+      case "redirect":
+      case "unanswered":
+        return unanswered(
+          responses,
+          `no terminal authorization answer after the owner approved (HTTP ${decision.status})`
+        );
+      case "ambiguous-code":
+        return unanswered(responses, "a callback code without correlation to this request");
+      default:
+        return { hop, responses, followedEntry: true, said: `HTTP ${decision.status} after the owner approved` };
+    }
+  } catch (error) {
+    const missing = error instanceof MissingFamilyInput ? error : undefined;
+    return unanswered(
+      opened.responses,
+      `the owner's review could not be finished: ${missing?.message ?? errorText(error)}`,
+      missing?.owner
+    );
+  }
 }
 
 async function observedPublicResponse(response: Response): Promise<PublicRefusalAnswer> {
@@ -470,46 +527,65 @@ async function observedPublicResponse(response: Response): Promise<PublicRefusal
   if (await publicRefusal(response.clone()).catch(() => false)) {
     return { kind: "terminal-error", code: "invalid_authorization_details" };
   }
-  const result = record(await response.clone().json().catch(() => undefined));
+  const result = record(
+    await response
+      .clone()
+      .json()
+      .catch(() => undefined)
+  );
   const code = result.error;
-  return typeof code === "string" && code !== "invalid_authorization_details" && /^[a-z_]+$/.test(code)
+  return typeof code === "string" && code !== "invalid_authorization_details" && isErrorCode(code)
     ? { kind: "terminal-error", code }
     : pending;
 }
 
-async function observedPublicAnswer(family: AuthorizationFamily, sent: Sent, evidence: Early): Promise<PublicRefusalAnswer> {
-  switch (evidence.hop) {
-    case "issued":
-      return { kind: "issued", artifact: "authorization code" };
-    case "review":
-    case "unanswered":
-      return { kind: "pending", detail: `${sent.entry.name}: ${evidence.said}; no terminal answer was observed` };
-    case "refused":
-    case "other": {
-      const response = evidence.responses.at(-1);
-      if (!response) return { kind: "pending", detail: evidence.said };
-      const location = response.headers.get("location");
-      const callback = new URL(family.client.redirectUri);
-      const url = location === null ? null : URL.parse(location, callback);
-      if (response.status === 302 && url?.origin === callback.origin && url.pathname === callback.pathname) {
-        const params = url.searchParams;
-        const code = params.get("error");
-        if (params.getAll("state").length === 1 && params.get("state") === sent.state &&
-            params.getAll("error").length === 1 && !params.has("code") && code && /^[a-z_]+$/.test(code)) {
-          return { kind: "terminal-error", code };
-        }
-      }
-      return observedPublicResponse(response);
+function observedPublicAnswer(family: AuthorizationFamily, sent: Sent, evidence: Early): Promise<PublicRefusalAnswer> {
+  const settled = (answer: PublicRefusalAnswer) => Promise.resolve(answer);
+  if (evidence.hop === "issued") {
+    return settled({ kind: "issued", artifact: "authorization code" });
+  }
+  if (evidence.hop === "review" || evidence.hop === "unanswered") {
+    return settled({
+      kind: "pending",
+      detail: `${sent.entry.name}: ${evidence.said}; no terminal answer was observed`,
+    });
+  }
+  const response = evidence.responses.at(-1);
+  if (!response) {
+    return settled({ kind: "pending", detail: evidence.said });
+  }
+  const location = response.headers.get("location");
+  const callbackUrl = new URL(family.client.redirectUri);
+  const url = location === null ? null : URL.parse(location, callbackUrl);
+  if (response.status === 302 && url?.origin === callbackUrl.origin && url.pathname === callbackUrl.pathname) {
+    const params = url.searchParams;
+    const code = params.get("error");
+    if (
+      params.getAll("state").length === 1 &&
+      params.get("state") === sent.state &&
+      params.getAll("error").length === 1 &&
+      !params.has("code") &&
+      code &&
+      isErrorCode(code)
+    ) {
+      return settled({ kind: "terminal-error", code });
     }
   }
+  return observedPublicResponse(response);
 }
 
 export async function decideRefusals(
   controls: readonly Response[],
   probes: readonly (readonly Response[])[]
 ): Promise<RefusalDecisions> {
-  const publicAnswers = await Promise.all(probes.map((responses) => Promise.all(responses.map(observedPublicResponse))));
-  return { controlsAccepted: await Promise.all(controls.map(accepted)), ...summarizePublicAnswers(publicAnswers), publicAnswers };
+  const publicAnswers = await Promise.all(
+    probes.map((responses) => Promise.all(responses.map(observedPublicResponse)))
+  );
+  return {
+    controlsAccepted: await Promise.all(controls.map(accepted)),
+    ...summarizePublicAnswers(publicAnswers),
+    publicAnswers,
+  };
 }
 
 function summarizePublicAnswers(publicAnswers: readonly (readonly PublicRefusalAnswer[])[]) {
@@ -517,10 +593,12 @@ function summarizePublicAnswers(publicAnswers: readonly (readonly PublicRefusalA
   return {
     probesAccepted: rows.map((row) => row.some(({ kind }) => kind === "accepted")),
     probesRefused: rows.map((row) => row.length > 0 && row.every(({ kind }) => kind === "refused")),
-    probesUnanswered: rows.map((row) => row.some(({ kind }) => kind === "accepted" || kind === "wrong-refusal")
-      ? undefined
-      : row.flatMap((decision) => decision.kind === "unanswered" ? [decision.detail] : []).join("; ") ||
-        (row.length === 0 ? "no entry point supplied a terminal answer" : undefined)),
+    probesUnanswered: rows.map((row) =>
+      row.some(({ kind }) => kind === "accepted" || kind === "wrong-refusal")
+        ? undefined
+        : row.flatMap((decision) => (decision.kind === "unanswered" ? [decision.detail] : [])).join("; ") ||
+          (row.length === 0 ? "no entry point supplied a terminal answer" : undefined)
+    ),
   };
 }
 
@@ -531,17 +609,21 @@ export async function decideSentRefusals(
 ) {
   const controlDecisions = await Promise.all(controls.map((sent) => publicDecision(family, sent)));
   const probeDecisions = await Promise.all(
-    probes.map((row) => Promise.all(row.map((sent) => publicDecision(family, sent))))
+    probes.map((row) => Promise.all(row.map((sent) => finishedOf(family, sent))))
   );
   const wasAccepted = ({ hop }: Early) => hop === "review" || hop === "issued";
-  const publicAnswers = await Promise.all(probeDecisions.map((row, index) =>
-    Promise.all(row.map((evidence, column) => {
-      const sent = probes[index]?.[column];
-      return sent
-        ? observedPublicAnswer(family, sent, evidence)
-        : { kind: "pending", detail: "no request matched the observation" } as const;
-    }))
-  ));
+  const publicAnswers = await Promise.all(
+    probeDecisions.map((row, index) =>
+      Promise.all(
+        row.map((evidence, column) => {
+          const sent = probes[index]?.[column];
+          return sent
+            ? observedPublicAnswer(family, sent, evidence)
+            : ({ kind: "pending", detail: "no request matched the observation" } as const);
+        })
+      )
+    )
+  );
   const decisions: RefusalDecisions = {
     controlsAccepted: controlDecisions.map(wasAccepted),
     controlsUnanswered: controlDecisions.map((decision, index) => {
@@ -575,11 +657,17 @@ export function refusalOutcome(
   const { publicAnswers } = decisions;
   const probes = publicAnswers ? summarizePublicAnswers(publicAnswers) : decisions;
   const detailsFor = (selected: readonly number[], kind: "accepted" | "wrong-refusal") =>
-    selected.flatMap((index) =>
-      (publicAnswers?.[index] ?? []).map(classifyPublicRefusalAnswer).flatMap((answer) =>
-        answer.kind === kind ? [`invalid request ${index + 1}: ${answer.detail}`] : []
+    selected
+      .flatMap((index) =>
+        (publicAnswers?.[index] ?? [])
+          .map(classifyPublicRefusalAnswer)
+          .flatMap((answer) =>
+            answer.kind === kind
+              ? [selected.length === 1 ? answer.detail : `invalid request ${index + 1}: ${answer.detail}`]
+              : []
+          )
       )
-    ).join("; ");
+      .join("; ");
   const acceptedProbes = indexes.filter((index) => probes.probesAccepted[index]);
   if (acceptedProbes.length > 0) {
     const detail = detailsFor(acceptedProbes, "accepted");
@@ -587,9 +675,7 @@ export function refusalOutcome(
       source,
       false,
       "",
-      detail
-        ? `The AS accepted an invalid request: ${detail}.`
-        : `The AS accepted invalid request ${numbered(acceptedProbes)} (of ${probes.probesAccepted.length}) instead of refusing it.`
+      `The AS accepted invalid request ${numbered(acceptedProbes)} (of ${probes.probesAccepted.length}) instead of refusing it${detail ? `: ${detail}` : ""}.`
     );
   }
   const refusedControls = decisions.controlsAccepted.flatMap((ok, index) =>
@@ -617,9 +703,7 @@ export function refusalOutcome(
       cause: "target",
     };
   }
-  const misclassified = indexes.filter(
-    (index) => !(probes.probesRefused[index] || probes.probesUnanswered[index])
-  );
+  const misclassified = indexes.filter((index) => !(probes.probesRefused[index] || probes.probesUnanswered[index]));
   const undecided = indexes.filter((index) => probes.probesUnanswered[index]);
   if (misclassified.length === 0 && undecided.length > 0) {
     const details = undecided.flatMap((index) => {

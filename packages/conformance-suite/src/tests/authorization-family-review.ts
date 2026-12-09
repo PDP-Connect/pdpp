@@ -83,8 +83,8 @@ async function capture(family: AuthorizationFamily, response: Response, normaliz
 }
 
 interface StatusSnapshot {
-  readonly samples: readonly unknown[];
   readonly duringReview?: readonly unknown[];
+  readonly samples: readonly unknown[];
 }
 
 type StatusSamples = ReadonlyMap<string, StatusSnapshot>;
@@ -94,16 +94,20 @@ function isSampleList(value: unknown): value is readonly unknown[] {
 }
 
 function snapshotStatus(
-  capture: AuthorizationPrivacyStatusCapture | readonly unknown[] | null,
+  captured: AuthorizationPrivacyStatusCapture | readonly unknown[] | null,
   read: AuthorizationPrivacyStatusRead
 ): StatusSnapshot | null {
-  if (!capture) return null;
-  const record = "samples" in capture ? capture : { samples: capture };
-  if (!isSampleList(record.samples)) return null;
-  const pending = "whileReviewPending" in record ? record.whileReviewPending : undefined;
+  if (!captured) {
+    return null;
+  }
+  const channel = "samples" in captured ? captured : { samples: captured };
+  if (!isSampleList(channel.samples)) {
+    return null;
+  }
+  const pending = "whileReviewPending" in channel ? channel.whileReviewPending : undefined;
   const during = read.phase === "after-review" && pending?.phase === "review-pending" ? pending.samples : null;
   // Retain an immutable snapshot if the adapter reuses a capture buffer.
-  const result = structuredClone({ samples: record.samples, ...(isSampleList(during) && { duringReview: during }) });
+  const result = structuredClone({ samples: channel.samples, ...(isSampleList(during) && { duringReview: during }) });
   JSON.stringify(result);
   return result;
 }
@@ -229,9 +233,13 @@ function statusContainsDiagnostic(samples: readonly unknown[] | undefined, diagn
   const remaining = [...(samples ?? [])];
   while (remaining.length) {
     const next = remaining.pop();
-    if (typeof next === "string" && next.includes(diagnostic)) return true;
+    if (typeof next === "string" && next.includes(diagnostic)) {
+      return true;
+    }
     if (next && typeof next === "object") {
-      for (const value of Object.values(next)) remaining.push(value);
+      for (const value of Object.values(next)) {
+        remaining.push(value);
+      }
     }
   }
   return false;
@@ -240,7 +248,9 @@ function statusContainsDiagnostic(samples: readonly unknown[] | undefined, diagn
 type StatusTrial = MatchedStatusTrials[number];
 
 function diagnosticWithheldByPublicExchange(trial: StatusTrial, diagnostic: string): boolean {
-  if (reliedOnAdapterCorrelation(trial)) return false;
+  if (reliedOnAdapterCorrelation(trial)) {
+    return false;
+  }
   const encoded = new URLSearchParams({ value: diagnostic }).toString().slice("value=".length);
   const shapes = [diagnostic, JSON.stringify(diagnostic).slice(1, -1), encodeURIComponent(diagnostic), encoded];
   return [...Object.values(trial.pre), trial.terminal].every(
@@ -321,9 +331,15 @@ function statusChannelVerdict(
       const failure = `Transaction-status channel "${channel.name}" released the owner's unapproved diagnostic.`;
       return observed("Client transaction-status observation", false, "", failure);
     }
-    if (missingEndpoints) missing.push(channel);
-    if (missingPending) pending.push(`"${channel.name}"`);
-    if (different) differences.push(`"${channel.name}"`);
+    if (missingEndpoints) {
+      missing.push(channel);
+    }
+    if (missingPending) {
+      pending.push(`"${channel.name}"`);
+    }
+    if (different) {
+      differences.push(`"${channel.name}"`);
+    }
   }
   const gaps = [
     missing.length &&
@@ -338,9 +354,12 @@ function statusChannelVerdict(
     return {
       outcome: "not-verified",
       missingInput: gaps.join("; "),
-      cause: pending.length || differences.length || missing.every(({ missingObservationOwner }) => missingObservationOwner === "suite")
-        ? "suite"
-        : "target",
+      cause:
+        pending.length ||
+        differences.length ||
+        missing.every(({ missingObservationOwner }) => missingObservationOwner === "suite")
+          ? "suite"
+          : "target",
     };
   }
   return observed(

@@ -13,6 +13,13 @@ export type PublicRefusalDecision =
   | { readonly kind: "wrong-refusal"; readonly detail: string }
   | { readonly kind: "unanswered"; readonly detail: string };
 
+const ERROR_CODE = /^[a-z_]+$/u;
+
+/** An OAuth error code as the protocol spells it: lower case words joined by underscores. */
+export function isErrorCode(code: string): boolean {
+  return ERROR_CODE.test(code);
+}
+
 export function classifyPublicRefusalAnswer(answer: PublicRefusalAnswer): PublicRefusalDecision {
   switch (answer.kind) {
     case "issued":
@@ -21,7 +28,7 @@ export function classifyPublicRefusalAnswer(answer: PublicRefusalAnswer): Public
       return answer.code === "invalid_authorization_details"
         ? { kind: "refused" }
         : { kind: "wrong-refusal", detail: `the terminal answer was ${answer.code}` };
-    case "pending":
+    default:
       return { kind: "unanswered", detail: answer.detail };
   }
 }
