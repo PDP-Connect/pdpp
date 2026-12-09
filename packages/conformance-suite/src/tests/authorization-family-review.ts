@@ -622,12 +622,8 @@ function unlimitedRetentionWording(rows: ReviewRows) {
   const decline = classifyReviewWording({
     contradiction: sentences.some((line) => DECLINE_DENIED.test(line)),
     affirmative: complete && sentences.some((line) => DECLINE.test(line)),
-    missing:
-      absent ||
-      (!unresolved &&
-        announced &&
-        until &&
-        sentences.every((line) => NO_LIMIT.test(line) || UNTIL_DELETION.test(line))),
+    // Decline wording may sit in a row this slice does not hold, so not matching DECLINE is never "missing".
+    missing: absent,
   });
   return { stated, decline };
 }

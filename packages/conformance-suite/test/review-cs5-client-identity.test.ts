@@ -122,14 +122,29 @@ it("a trusted HTTPS negative control accepts a decoded identity refusal after fe
   assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(ACCEPT, refused, true))).outcome), "pass");
 });
 
-it("a trusted HTTPS negative control accepts a 400 invalid_request refusal after fetch, since Core names no code", async () => {
-  const refused = { accepted: false, status: 400, errorCode: "invalid_request", documentFetched: true, request: REQ };
-  assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(ACCEPT, refused, true))).outcome), "pass");
-  // A bare status, an unattributable code, or a reply with no captured exchange is not an identity decision.
+it("the mismatched document differs from the control only in client_id", async () => {
+  const offers: { document: string }[] = [];
+  const probe = new Scripted(ACCEPT, ACCEPT, true);
+  const original = probe.offerUrlHostedClientIdentity.bind(probe);
+  probe.offerUrlHostedClientIdentity = (offer) => {
+    offers.push(offer);
+    return original(offer);
+  };
+  await run(NEGATIVE, probe);
+  assert.equal(offers.length, 2);
+  const [control, impostor] = offers.map((o) => JSON.parse(o.document));
+  assert.notEqual(control.client_id, impostor.client_id);
+  assert.deepEqual({ ...impostor, client_id: control.client_id }, control);
+});
+
+it("a generic 400 refusal after fetch is not credited as an identity decision", async () => {
+  // A bare status, a generic OAuth code, an unattributable code, or a reply with no captured exchange is not an identity decision.
+  const invalidRequest = { accepted: false, status: 400, errorCode: "invalid_request", documentFetched: true, request: REQ };
+  const unauthorized = { accepted: false, status: 400, errorCode: "unauthorized_client", documentFetched: true, request: REQ };
   const noCode = { accepted: false, status: 400, documentFetched: true, request: REQ };
   const route404 = { accepted: false, status: 404, errorCode: "not_found", documentFetched: true, request: REQ };
   const adapterOnly = { accepted: false, status: 400, errorCode: "invalid_client", documentFetched: true };
-  for (const generic of [noCode, route404, adapterOnly]) {
+  for (const generic of [invalidRequest, unauthorized, noCode, route404, adapterOnly]) {
     // biome-ignore lint/performance/noAwaitInLoops: each scripted reply is an independent run.
     assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(ACCEPT, generic, true))).outcome), "not-verified");
   }

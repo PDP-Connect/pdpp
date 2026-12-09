@@ -229,3 +229,15 @@ test("erasure wording the suite does not recognise is routed to review, never re
   assert.notEqual(resultFor(results, "AS-45").outcome, "fail");
   assert.equal(resultFor(results, "AS-45").outcome, "not-verified");
 });
+
+test("decline wording outside the unlimited-retention slice is not inferred absent", async () => {
+  const results = await observe(
+    HELD,
+    editRows((row) =>
+      row.facet === "owner-can-decline-unlimited"
+        ? [{ ...row, text: "Nothing obliges you to proceed with this request." }]
+        : [row]
+    )
+  );
+  assert.notEqual(resultFor(results, "6.R1298-1").outcome, "fail");
+});

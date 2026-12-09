@@ -88,7 +88,7 @@ export function reviewWordingOutcome(
       outcome: "not-run",
       reason: reason.input(
         INPUT.review("owner-review-wording"),
-        `This duty needs a human judgement of the wording on the captured page: wording about ${topic} was not recognized.`
+        `This duty needs review of the captured page: wording about ${topic} was not recognized.`
       ),
     };
   }
@@ -780,15 +780,11 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       for (const scenario of scenarios) {
         // biome-ignore lint/performance/noAwaitInLoops: owner language is target state which the adapter changes between renders.
         const review = await adapter.renderLocalizedConsent({ ...LOCALIZED_LABEL, ...scenario.preferences });
-        // Core 5 (Display language): the owner's own preference leads the list "when one exists". The adapter's own
-        // "unsupported" answer is a claim, not evidence of absence: the applicable request preference is still
-        // judged, and owner precedence is left unverified (not run) rather than dropped from a pass.
+        // Core 5 (Display language): the owner's own preference leads the list "when one exists". When the adapter
+        // says it cannot set one, the product's effective owner preference is unknown, so whatever label it
+        // rendered is not judged (any language may be a conforming answer). The isolated request-language and
+        // default scenarios are still judged; owner precedence is left unverified (not run).
         if ("ownerLanguage" in scenario.preferences && review?.ownerLanguagePreference === "unsupported") {
-          if (!(review && (matchesDisplayLabel(review.rendered, "es") || matchesDisplayLabel(review.rendered, "en")))) {
-            return fail(
-              `With ${scenario.label}, expected exactly the es or en declaration label on final review.`
-            );
-          }
           ownerPrecedenceUnverified = true;
           continue;
         }

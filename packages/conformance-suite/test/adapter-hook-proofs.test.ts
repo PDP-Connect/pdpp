@@ -172,9 +172,9 @@ describe("localized approval oracles use render and retained evidence independen
     // Request preference honoured, owner precedence unverifiable: not run, never an unqualified pass.
     const honoured = await runCase(conformanceCase, makeContext(withoutPreference(true, "es"), []));
     assert.equal(legacyOutcomeName(honoured.outcome), "not-verified", legacyDetail(honoured));
-    // The still-applicable request preference (es-MX before fr) is judged: a French label is wrong.
-    const wrongFallback = await runCase(conformanceCase, makeContext(withoutPreference(true, "fr"), []));
-    assert.equal(legacyOutcomeName(wrongFallback.outcome), "fail", legacyDetail(wrongFallback));
+    // The effective owner preference is unknown, so any label in that scenario (even French) is not a violation.
+    const otherLabel = await runCase(conformanceCase, makeContext(withoutPreference(true, "fr"), []));
+    assert.equal(legacyOutcomeName(otherLabel.outcome), "not-verified", legacyDetail(otherLabel));
     const silent = await runCase(conformanceCase, makeContext(withoutPreference(false, "fr"), []));
     assert.equal(legacyOutcomeName(silent.outcome), "fail", legacyDetail(silent));
   });

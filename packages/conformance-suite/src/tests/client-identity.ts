@@ -109,13 +109,9 @@ function validDocument(documentUrl: string, redirectUri: string): string {
 
 const REDIRECT_URI = "http://127.0.0.1/conformance-url-hosted-callback";
 
-const IDENTITY_REFUSAL_CODES: ReadonlySet<string> = new Set([
-  "invalid_client",
-  "invalid_client_metadata",
-  "invalid_request",
-  "invalid_request_uri",
-  "unauthorized_client",
-]);
+// Only codes that name the client. A generic `invalid_request` or `unauthorized_client` can come from any other
+// refusal (route, auth, policy), so it does not attribute the refusal to the identity mismatch.
+const IDENTITY_REFUSAL_CODES: ReadonlySet<string> = new Set(["invalid_client", "invalid_client_metadata"]);
 
 export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
   // ------------------------------------------------------- 6.1-2 / 6.1-4 ---
@@ -226,13 +222,13 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         }
 
         // Valid JSON, well-formed redirect_uris, and it claims to be a
-        // DIFFERENT client. Every part of it is individually plausible — only
-        // the identity binding is wrong, which is the check that stops one host
-        // from speaking for another.
+        // DIFFERENT client. Every other field is identical to the control
+        // document (including client_name), so the refusal can only be about
+        // the identity binding, which is the check that stops one host from
+        // speaking for another.
         const impostor = JSON.stringify({
+          ...JSON.parse(document),
           client_id: "https://someone-else.example/client-metadata.json",
-          client_name: "PDPP conformance impostor document",
-          redirect_uris: [REDIRECT_URI],
         });
         await hosted.setBody(impostor);
         const outcome = await adapter.offerUrlHostedClientIdentity({
