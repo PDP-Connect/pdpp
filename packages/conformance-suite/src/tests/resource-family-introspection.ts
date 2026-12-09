@@ -32,6 +32,7 @@ import {
   object,
   observeLeg,
 } from "./resource-family-kit.ts";
+import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
 
 const FORM = "application/x-www-form-urlencoded";
 const CACHE_SECONDS = 60;
@@ -127,7 +128,22 @@ function onlyCall(seen: Observation, { calls }: Read, what: string): ResourceInt
 const oneAuthenticatedCall = defineCase(
   "rs-resolves-each-request-with-one-authenticated-introspection",
   ["8.L2006c", "8.3-1", "8.L1957a"],
-  async (family) => {
+  async (family, context) => {
+    const colocated = topologyEvidence(context, "co-located");
+    if (
+      !(family.introspection || family.openSeparatedResources) &&
+      family.resourceTopology !== "separated" &&
+      colocated
+    ) {
+      const uncaptured = { outcome: "not-verified", missingInput: CAPTURE } as const;
+      return {
+        byRecord: {
+          "8.L2006c": observedConditionAbsent("8.L2006c", colocated),
+          "8.3-1": uncaptured,
+          "8.L1957a": uncaptured,
+        },
+      };
+    }
     facetOf(family);
     const token = await freshGrant(family);
     const lookups = new Observation("RS-to-AS introspection calls for one client read");
@@ -507,23 +523,42 @@ async function changedArrayFloor(
   }
 }
 
+const GRANT_CONTEXT_RECORDS = [
+  "8.L2006b",
+  "8.L2002d",
+  "8.3-7",
+  "8.3-17b",
+  "8.L2014b",
+  "8.3-12",
+  "8.3-13",
+  "8.3-14",
+  "8.3-15",
+  "8.L2426a",
+  "RS-30a",
+  "RS-30b",
+] as const;
+
 const grantContext = defineCase(
   "rs-enforces-the-grant-context-from-the-answer",
-  [
-    "8.L2006b",
-    "8.L2002d",
-    "8.3-7",
-    "8.3-17b",
-    "8.L2014b",
-    "8.3-12",
-    "8.3-13",
-    "8.3-14",
-    "8.3-15",
-    "8.L2426a",
-    "RS-30a",
-    "RS-30b",
-  ],
-  async (family) => {
+  GRANT_CONTEXT_RECORDS,
+  async (family, context) => {
+    const colocated = topologyEvidence(context, "co-located");
+    if (
+      !(family.introspection || family.openSeparatedResources) &&
+      family.resourceTopology !== "separated" &&
+      colocated
+    ) {
+      return {
+        byRecord: Object.fromEntries(
+          GRANT_CONTEXT_RECORDS.map((id) => [
+            id,
+            id === "8.L2006b"
+              ? observedConditionAbsent(id, colocated)
+              : ({ outcome: "not-verified", missingInput: CAPTURE } as const),
+          ])
+        ),
+      };
+    }
     facetOf(family);
     await control(family);
     const { primary } = family.fixture.cast.streams;

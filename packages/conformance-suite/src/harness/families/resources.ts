@@ -568,6 +568,12 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     readonly cast: ResourceCast;
     /** Positive detail-read control that independently declares its evidence type. */
     readonly evidenceProfile?: { readonly type: string };
+    /** Complete implemented evidence-type inventory, read independently of any sampled resource response. */
+    readonly evidenceTypeInventory?: {
+      readonly types: readonly string[];
+      readonly source: string;
+      readonly sha256: string;
+    };
     /** Synthetic private subject identifier independently configured at the introspection issuer. */
     readonly internalSubjectId?: string;
     readonly sourceId: string;

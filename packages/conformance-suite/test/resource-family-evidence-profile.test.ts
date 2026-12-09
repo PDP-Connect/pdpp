@@ -128,17 +128,27 @@ function editRecordReplies(t: TestContext, edit: (row: Record<string, unknown>, 
   });
 }
 
-test("a resource server without an evidence type receives Core-conditioned outcomes", async () => {
-  const rows = await assessment(undefined, withoutProfile);
+test("a complete independent no-evidence inventory receives Core-conditioned outcomes", async () => {
+  const rows = await assessment(undefined, (family) => ({
+    ...withoutProfile(family),
+    fixture: {
+      ...family.fixture,
+      evidenceTypeInventory: { source: "independent fixture evidence inventory", sha256: "a".repeat(64), types: [] },
+    },
+  }));
   assert.deepEqual(
     rows.map(({ record }) => record.id).sort((a, b) => a.localeCompare(b)),
     records
   );
   for (const row of rows) {
     const conditional = ["4.7-8a", "4.7-8b", "4.7-29a", "RS-28b"].includes(row.record.id);
-    assert.equal(row.outcome, conditional ? "not-applicable" : "pass", row.record.id);
+    const observed = row.record.id === "RS-28d" ? "pass" : "not-verified";
+    const expected = conditional ? "not-applicable" : observed;
+    assert.equal(row.outcome, expected, row.record.id);
     assert.equal(row.basis, "cases", row.record.id);
-    assert.match(JSON.stringify(row), CORE_EVIDENCE_CITATION, row.record.id);
+    if (expected !== "not-verified") {
+      assert.match(JSON.stringify(row), CORE_EVIDENCE_CITATION, row.record.id);
+    }
   }
 });
 

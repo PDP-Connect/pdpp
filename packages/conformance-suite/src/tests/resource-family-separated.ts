@@ -23,7 +23,6 @@ import {
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { requirementRecord } from "../requirements/records/index.ts";
 import { describeIntrospectionCall } from "./resource-family-introspection.ts";
 import {
   decodedRecordReply,
@@ -38,6 +37,7 @@ import {
   observeLeg,
   resourceDecision,
 } from "./resource-family-kit.ts";
+import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
 
 const OPEN =
   "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export.";
@@ -53,18 +53,6 @@ type Context = NonNullable<ResourceIntrospectionCall["context"]>;
 
 const missing = (missingInput: string): AssertionOutcome => ({ outcome: "not-verified", missingInput });
 const phase = (source: string) => new Observation(source, true);
-
-function notApplicable(recordId: string, observation: string): AssertionOutcome {
-  const { trigger } = requirementRecord(recordId);
-  if (trigger.kind !== "core-condition") {
-    throw new Error("This duty has no Core condition.");
-  }
-  return {
-    outcome: "not-applicable",
-    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
-    evidence: [{ source: "Resource fixture deployment", observation }],
-  };
-}
 
 export function open(family: ResourcesFamily): Promise<Facet> {
   return input(
@@ -238,27 +226,27 @@ async function changeAndRead(
 const authority = defineCase(
   "separated-reads-use-the-authenticated-answer-once",
   ["RS-3a", "S10-token-security-1", "S10-token-security-2", "RS-3b"],
-  async (family) => {
-    if (!family.openSeparatedResources && family.resourceTopology === "co-located") {
-      const why =
-        "The adapter's resourceTopology declaration identifies the resource and authorization servers as co-located.";
+  async (family, context) => {
+    const colocated = topologyEvidence(context, "co-located");
+    const manifest = topologyEvidence(context, "separated");
+    if (!family.openSeparatedResources && family.resourceTopology !== "separated" && colocated) {
       return {
         byRecord: {
-          "RS-3a": notApplicable("RS-3a", why),
-          "S10-token-security-1": notApplicable("S10-token-security-1", why),
-          "S10-token-security-2": notApplicable("S10-token-security-2", why),
+          "RS-3a": observedConditionAbsent("RS-3a", colocated),
+          "S10-token-security-1": observedConditionAbsent("S10-token-security-1", colocated),
+          "S10-token-security-2": observedConditionAbsent("S10-token-security-2", colocated),
           "RS-3b": missing("Target exposes no correlated local-equivalent lookup and resource reply."),
         },
       };
     }
-    let separated =
-      family.resourceTopology === "separated"
-        ? notApplicable("RS-3b", "The adapter's resourceTopology declaration identifies a separated AS and RS.")
-        : missing(OPEN);
+    const missingLocal = missing(
+      `${OPEN} A role manifest or verified metadata showing separation, or correlated AS and RS captures on distinct origins, would decide applicability of the local-equivalent duty.`
+    );
+    const manifestOutcome =
+      manifest && family.resourceTopology !== "co-located" ? observedConditionAbsent("RS-3b", manifest) : missingLocal;
     try {
-      const facet = await open(family);
-      separated = notApplicable("RS-3b", "The opened fixture exposes a separated AS lookup capture.");
-      return { byRecord: { ...(await separatedAuthority(family, facet)), "RS-3b": separated } };
+      const { outcomes, separated } = await separatedAuthority(family, await open(family));
+      return { byRecord: { ...outcomes, "RS-3b": separated ?? manifestOutcome } };
     } catch (error) {
       if (!(error instanceof MissingFamilyInput)) {
         throw error;
@@ -268,7 +256,7 @@ const authority = defineCase(
           "RS-3a": missing(error.message),
           "S10-token-security-1": missing(error.message),
           "S10-token-security-2": missing(error.message),
-          "RS-3b": separated,
+          "RS-3b": manifestOutcome,
         },
       };
     }
@@ -281,6 +269,26 @@ async function separatedAuthority(family: ResourcesFamily, facet: Facet) {
   const issued = await recordGrant(family);
   const control = await read(family, facet, seen, issued.token);
   const { calls } = control;
+  const rsOrigin = URL.parse(family.queryBase)?.origin;
+  const split = calls.some((call) => {
+    const asOrigin = URL.parse(call.request.url)?.origin;
+    return (
+      rsOrigin !== undefined &&
+      asOrigin !== undefined &&
+      rsOrigin !== "null" &&
+      asOrigin !== "null" &&
+      rsOrigin !== asOrigin &&
+      authenticated(call)
+    );
+  });
+  const separated = split
+    ? observedConditionAbsent("RS-3b", [
+        {
+          source: "Correlated Core HTTP resource and authenticated introspection exchange",
+          observation: "The protected read and its authenticated AS lookup were observed on distinct origins.",
+        },
+      ])
+    : undefined;
   function expectNoSecondLookup(from: Observation, reply: Exchange) {
     for (const call of reply.calls) {
       once.cite(describeLookup(call));
@@ -341,9 +349,12 @@ async function separatedAuthority(family: ResourcesFamily, facet: Facet) {
   }
   const resolution = joinOutcomes([auth, enforced]);
   return {
-    "RS-3a": joinOutcomes([resolution, once.outcome()]),
-    "S10-token-security-1": resolution,
-    "S10-token-security-2": once.outcome(),
+    outcomes: {
+      "RS-3a": joinOutcomes([resolution, once.outcome()]),
+      "S10-token-security-1": resolution,
+      "S10-token-security-2": once.outcome(),
+    },
+    separated,
   };
 }
 
@@ -683,14 +694,12 @@ function missingOwnerBinding(family: ResourcesFamily, facet: Facet) {
 const bindings = defineCase(
   "separated-resources-route-and-enforce-instance-bindings",
   ["RS-24a", "RS-24b", "RS-24c"],
-  async (family) => {
-    if (!family.openSeparatedResources && family.resourceTopology === "co-located") {
+  async (family, context) => {
+    const colocated = topologyEvidence(context, "co-located");
+    if (!family.openSeparatedResources && family.resourceTopology !== "separated" && colocated) {
       return {
         byRecord: {
-          "RS-24a": notApplicable(
-            "RS-24a",
-            "The adapter's resourceTopology declaration identifies the AS and RS as co-located."
-          ),
+          "RS-24a": observedConditionAbsent("RS-24a", colocated),
           "RS-24b": missing("Target exposes no local-equivalent capture for missing or unstored client bindings."),
           "RS-24c": missing("Target exposes no local-equivalent capture for omitted owner bindings."),
         },
@@ -739,10 +748,13 @@ const jwt = defineCase("separated-jwt-read-honors-introspection-revocation", ["8
         "Consistent token-format evidence: the facet declares opaque tokens but the issued bearer has a signed JWT shape and expiry."
       );
     }
-    return notApplicable(
-      "8.L2018c",
-      "The clientTokenFormat declaration is opaque and the sampled issued bearer had no signed JWT shape with expiry."
-    );
+    return observedConditionAbsent("8.L2018c", [
+      {
+        source: "Issued client token format",
+        observation:
+          "The clientTokenFormat declaration is opaque and the sampled issued bearer had no signed JWT shape with expiry.",
+      },
+    ]);
   }
   const seen = phase("Signed client access token revoked at the authorization server");
   return observeLeg(seen, async () => {

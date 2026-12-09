@@ -42,6 +42,9 @@ import { IncompleteExchange } from "./incomplete-exchange.ts";
 import { ObservedConformanceFailure } from "./observed-conformance-failure.ts";
 import { withSingleAssertionRecorder } from "./verdict-policy.ts";
 
+/** Independent target evidence available to a family oracle, when supplied by the adapter. */
+export type FamilyRunContext = Pick<TargetAdapter, "applicability">;
+
 /** The records a family case asserts: at least one, each taken from the inventory. */
 export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
 
@@ -53,7 +56,7 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
   readonly caseId: string;
   readonly family: Kind;
   readonly requirements: CaseRecords;
-  run: (family: FamilyAdapters[Kind]) => Promise<AssertionOutcome | PerRecordOutcomes>;
+  run: (family: FamilyAdapters[Kind], context?: FamilyRunContext) => Promise<AssertionOutcome | PerRecordOutcomes>;
   /** Bound the credit a successful oracle earns for an individual record. */
   readonly scopePass?: (
     record: RequirementRecord,
@@ -136,14 +139,15 @@ function isSourcedFailure(outcome: AssertionOutcome | undefined): boolean {
 
 function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  family: FamilyAdapters[Kind]
+  family: FamilyAdapters[Kind],
+  context: FamilyRunContext
 ) {
   const run = async () => {
     // A target whose store outlives one case returns it to the fixture first (see ResourcesFamily.beforeCase).
     if ("beforeCase" in family && typeof family.beforeCase === "function") {
       await family.beforeCase();
     }
-    return testCase.run(family);
+    return testCase.run(family, context);
   };
   if (testCase.requirements.length === 1) {
     // Once a protocol contradiction has been recorded, a fixture error or teardown cannot erase it.
@@ -155,7 +159,7 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
 
 export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families">
+  adapter: Pick<TargetAdapter, "families" | "applicability">
 ): Promise<AssertionResult> {
   const { caseId } = testCase;
   const family = adapter.families?.[testCase.family];
@@ -163,7 +167,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
     return { caseId, outcome: "not-verified", missingInput: `Family adapter: ${testCase.family}` };
   }
   try {
-    const outcome = await runRecordedFamilyCase(testCase, family);
+    const outcome = await runRecordedFamilyCase(testCase, family, adapter);
     if (isPerRecord(outcome)) {
       return unjudged(caseId, new Error("a per-record outcome needs runFamilyAssertions"));
     }
@@ -225,7 +229,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
  */
 export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "declarations">
+  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability">
 ): Promise<readonly AssertionResult[]> {
   const family = adapter.families?.[testCase.family];
   if (!family) {
@@ -237,7 +241,7 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   }
   let outcome: AssertionOutcome | PerRecordOutcomes;
   try {
-    outcome = await runRecordedFamilyCase(testCase, family);
+    outcome = await runRecordedFamilyCase(testCase, family, adapter);
   } catch (error) {
     if (error instanceof ObservedConformanceFailure) {
       const [observed] = error.evidence;

@@ -16,7 +16,7 @@ import { OWNER_QUERY_CASES } from "../src/tests/resource-family-owner-query.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
 
 test("owner fields preserve additional required members declared in the stream schema", async () => {
-  const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2236b"));
+  const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2223e"));
   assert.ok(testCase);
   await behind(
     (peer) => ({
@@ -42,8 +42,19 @@ test("owner fields preserve additional required members declared in the stream s
       },
     }),
     async (family) => {
-      const results = await runFamilyAssertions(testCase, { families: { resources: family } });
-      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2236b"))?.outcome, "pass");
+      const withRequiredTitle = {
+        ...family,
+        fixture: {
+          ...family.fixture,
+          streams: family.fixture.streams.map((stream) =>
+            stream.name === family.fixture.cast.streams.primary
+              ? { ...stream, requiredFields: [...new Set([...(stream.requiredFields ?? []), "title"])] }
+              : stream
+          ),
+        },
+      };
+      const [result] = await runFamilyAssertions(testCase, { families: { resources: withRequiredTitle } });
+      assert.equal(result?.outcome, "pass");
     }
   );
 });
@@ -177,10 +188,10 @@ async function run(testCase: FamilyCase<"resources">, fault?: ResourceFault) {
   }
 }
 
-test("the clean stand-in passes all 18 owner-query records registered in the resource-server plan", async () => {
+test("the clean stand-in passes all 19 owner-query records registered in the resource-server plan", async () => {
   const plan = buildAssessmentPlan({ roles: ["resource-server"] });
   const records = OWNER_QUERY_CASES.flatMap(({ requirements }) => requirements.map(({ id }) => id));
-  assert.equal(new Set(records).size, 18);
+  assert.equal(new Set(records).size, 19);
   for (const id of records) {
     const entry = plan.entries.find(({ record }) => record.id === id);
     assert.ok(entry);

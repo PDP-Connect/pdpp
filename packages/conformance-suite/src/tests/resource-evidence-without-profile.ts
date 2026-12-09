@@ -26,6 +26,8 @@ export function evidenceConditionAbsent(
   };
 }
 
+const INVENTORY_SHA256 = /^[0-9a-f]{64}$/u;
+
 const absent = (row: Readonly<Record<string, unknown>>) =>
   !Object.hasOwn(row, "evidence") || (Array.isArray(row.evidence) && row.evidence.length === 0);
 
@@ -70,86 +72,46 @@ export async function withoutEvidenceProfile(family: ResourcesFamily, caseId: st
   if (!absent(row)) {
     throw new MissingFamilyInput(declared, { owner: "target" });
   }
-  seen.expect(
-    true,
-    "The ordinary record read delivered no evidence. Core 4.7 line 466 permits a server with no evidence type to deliver none.",
-    "",
-    [reply]
-  );
-  const sampled = (id: string) =>
-    sampledRead(
-      seen,
-      `${caseId}@${id}`,
-      "Ordinary client record read without an evidence item; item shape, references and verification were not exercised."
-    );
-  // The ordinary read observed one record's delivery. A condition counts as absent for what that read showed, and the
-  // evidence says so: it does not claim the deployment has no composed binding, unchecked item or ingest path.
-  const delivery = seen.outcome();
-  const read = `The ordinary client read of record ${records.shared} delivered no evidence item`;
-  const conditional = (id: Parameters<typeof evidenceConditionAbsent>[0], showed: string) =>
-    delivery.outcome === "pass"
+  const inventory = family.fixture.evidenceTypeInventory;
+  const missingItem: AssertionOutcome = {
+    outcome: "not-verified",
+    missingInput:
+      "An independently prepared evidence item and positive verification control for this duty; the sampled record delivered no item.",
+  };
+  const conditional = (id: Parameters<typeof evidenceConditionAbsent>[0]): AssertionOutcome =>
+    inventory && inventory.types.length === 0 && inventory.source.trim() && INVENTORY_SHA256.test(inventory.sha256)
       ? evidenceConditionAbsent(
           id,
-          `${read}, so ${showed} Other records, owner reads and any evidence ingest path were not observed.`,
-          delivery.evidence
+          "Core 4.7 line 466: the independently read inventory contains no implemented evidence type.",
+          [
+            {
+              source: inventory.source,
+              observation: `Complete empty evidence-type inventory (SHA-256 ${inventory.sha256}).`,
+            },
+          ]
         )
-      : delivery;
-  const composedBinding = "no composed binding or mapping item was observed in it.";
-  const uncheckedItem = "no item the server cannot check was passed through in it.";
-  const perRecordDecision = "no per-record delivery decision was observed in it.";
+      : {
+          outcome: "not-verified",
+          missingInput:
+            "An independently observed evidence-type inventory or a positive item that exercises this Core condition.",
+        };
   return {
     byRecord: {
-      "4.7-8a": conditional("4.7-8a", composedBinding),
-      "4.7-8b": conditional("4.7-8b", composedBinding),
-      "4.7-28.1": sampled("4.7-28.1"),
-      "4.7-28.2a": sampled("4.7-28.2a"),
-      "4.7-28.2b": sampled("4.7-28.2b"),
-      "4.7-28.3": sampled("4.7-28.3"),
-      "4.7-28.4": sampled("4.7-28.4"),
-      "4.7-29a": conditional("4.7-29a", uncheckedItem),
-      "RS-28a": sampled("RS-28a"),
-      "RS-28b": conditional("RS-28b", perRecordDecision),
-      "RS-28c": sampled("RS-28c"),
+      "4.7-8a": conditional("4.7-8a"),
+      "4.7-8b": conditional("4.7-8b"),
+      "4.7-28.1": missingItem,
+      "4.7-28.2a": missingItem,
+      "4.7-28.2b": missingItem,
+      "4.7-28.3": missingItem,
+      "4.7-28.4": missingItem,
+      "4.7-29a": conditional("4.7-29a"),
+      "RS-28a": missingItem,
+      "RS-28b": conditional("RS-28b"),
+      "RS-28c": missingItem,
       "RS-28d": await tombstoneWithoutEvidence(family, `${caseId}@RS-28d`, { base, stream, instanceId, handle, token }),
-      "RS-28e": await ownerWithoutEvidence(family, base, records.shared, instanceId),
+      "RS-28e": missingItem,
     },
   };
-}
-
-async function ownerWithoutEvidence(
-  family: ResourcesFamily,
-  base: string,
-  id: string,
-  instanceId: string
-): Promise<AssertionOutcome> {
-  const seen = new Observation("Owner record read without an evidence profile", true);
-  const missing = "An ordinary decoded owner read to observe owner evidence delivery";
-  if (!family.ownerToken) {
-    seen.unresolved(missing);
-    return seen.outcome();
-  }
-  try {
-    const reply = await seen.get(family, `${base}/${encodeURIComponent(id)}`, {
-      token: family.ownerToken,
-      query: instanceQuery(family, instanceId),
-    });
-    const row = object(reply.json);
-    if (reply.status !== 200 || row.object !== "record" || row.id !== id || row.instance_id !== instanceId) {
-      seen.unresolved(missing);
-    } else if (absent(row)) {
-      seen.expect(true, "The owner read delivered no evidence, as permitted by Core 4.7 lines 449 and 466.", "", [
-        reply,
-      ]);
-    } else {
-      seen.unresolved("The owner evidence type's profile and independent verifier");
-    }
-  } catch (error) {
-    if (!(error instanceof IncompleteExchange || error instanceof CoreContractUnavailable)) {
-      throw error;
-    }
-    seen.unresolved(missing);
-  }
-  return seen.outcome();
 }
 
 async function tombstoneWithoutEvidence(

@@ -1696,6 +1696,16 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: { kind: "unconditional" },
   },
   {
+    id: "8.L2223e",
+    coreLine: 2223,
+    leadInLine: 1951,
+    level: "normative-statement",
+    role: "resource-server",
+    evidenceMethod: "exchange",
+    text: "For an owner token, schema-required fields are included under the current-capability read rules.",
+    trigger: { kind: "unconditional" },
+  },
+  {
     id: "8.L2224a",
     coreLine: 2224,
     level: "must",
