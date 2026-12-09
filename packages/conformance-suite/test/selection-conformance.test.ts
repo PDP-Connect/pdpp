@@ -679,6 +679,28 @@ for (const testCase of SELECTION_REQUEST_SHAPE_CASES) {
   });
 }
 
+it("resource selection checks refusal only with an observed explicit one-instance control", async () => {
+  const testCase =
+    SELECTION_REQUEST_SHAPE_CASES.find(({ caseId }) => caseId === "6.11-5/resources-require-single-instance") ??
+    assert.fail("Missing the resource instance request-shape case");
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  const target = fixture();
+  const submittedInstanceLists: unknown[] = [];
+  const submit: Submit = async (details, options) => {
+    const request = details[0] as { streams?: readonly { instance_ids?: unknown }[] } | undefined;
+    submittedInstanceLists.push(request?.streams?.[0]?.instance_ids);
+    return target.submit(details, options);
+  };
+  adapter.selectionFixture = async () => ({ ...target, submit });
+  const decided = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(decided.outcome), "pass", legacyDetail(decided));
+  assert.deepEqual(submittedInstanceLists[0], [target.instanceId]);
+
+  adapter.selectionFixture = async () => fixture("unread-approval-artifact");
+  const unobserved = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(unobserved.outcome), "not-verified", legacyDetail(unobserved));
+});
+
 it("cursor-only selection uses a selectable stream and a valid bounded control before checking refusal", async () => {
   const testCase =
     SELECTION_VALIDATION_CASES.find(
