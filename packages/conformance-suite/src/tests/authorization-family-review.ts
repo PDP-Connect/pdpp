@@ -14,7 +14,7 @@ import type {
 } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
 import { isNonDecision } from "../harness/http.ts";
-import type { IdentityNames } from "../harness/selection-fixture.ts";
+import type { DisclosureFacet, DisclosureStatement, IdentityNames } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import {
@@ -35,8 +35,15 @@ import {
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
 import { dataAccessGrant } from "./authorization-server.ts";
-import { PRIVACY_CORRELATION_INPUT, privacyHeaders, privacyValues } from "./consent-artifact.ts";
-import { DATE_RANGE, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
+import type { ReviewWording } from "./consent-artifact.ts";
+import {
+  classifyReviewWording,
+  PRIVACY_CORRELATION_INPUT,
+  privacyHeaders,
+  privacyValues,
+  reviewWordingOutcome,
+} from "./consent-artifact.ts";
+import { DATE_RANGE, displayedRetentionHours, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
 
 const instantDetail = selection({
   streams: [{ name: FIXTURE.dateTime, fields: [FIXTURE.instantField], time_range: INSTANT_RANGE }],
@@ -389,10 +396,207 @@ const INDEPENDENT_RECIPIENT = /(?:does not authorize|does not allow|gives no aut
 const INDEPENDENT_RECIPIENT_PERMISSION = "https://conformance.invalid/processing/independent-recipient";
 const BINDS_AT_ONCE = /\bbinds?\b[^.]*\bat once\b/iu;
 const INSTRUCTION_NOT_PHYSICAL_DELETION = /\binstruction\b[^.]*\bnot\b[^.]*\bphysical deletion\b/iu;
-const PROCESSOR_DISTINCTION = /(?:acting for the (?:app|client)|acting on (?:the (?:app|client)'s|its) behalf)/iu;
-/** The access block of the rendered consent output: the streams and fields the review names. */
-const ACCESS_BLOCK = /<pre data-kind="access">(?<body>[\s\S]*?)<\/pre>/u;
 const claims = ["A client promise & café.".normalize("NFD"), "An additional voluntary promise."];
+
+const HELD_WORDING = [
+  {
+    facet: "keep-use-for-purpose",
+    affirmation:
+      /^when the grant ends, the app can keep using data it received for the approved purpose unless you ask for deletion\.?$/iu,
+    contradiction:
+      /^(?:when the grant ends, )?the app (?:can(?:not|'t)|may not|must not) keep using data (?:it received )?for the approved purpose\.?$/iu,
+  },
+  {
+    facet: "deletion-any-time",
+    affirmation: /^you can ask for deletion (?:at )?any time while the app may hold your data\.?$/iu,
+    contradiction: /^you (?:can(?:not|'t)|may not) ask for deletion while the app (?:may hold|holds) your data\.?$/iu,
+  },
+  {
+    facet: "learns-on-answer",
+    affirmation:
+      /^the app learns of your deletion request here only when it next gets an answer\. while it runs, it tries at least daily, then hourly after a failed attempt and at least daily during a long outage\.?$/iu,
+    contradiction:
+      /^the app learns of your deletion request (?:without an answer|as soon as it makes an attempt)\.?$/iu,
+  },
+  {
+    facet: "attempt-not-answer",
+    affirmation: /^an attempt is not an answer\. there is no maximum delivery delay\.?$/iu,
+    contradiction: /^(?:an attempt (?:is|counts as) an answer|there is a guaranteed maximum delivery delay)\.?$/iu,
+  },
+  {
+    facet: "not-running-does-not-check",
+    affirmation:
+      /^an app that is not running does not check\. it learns of the request only when it next runs and checks\.?$/iu,
+    contradiction: /^the app checks (?:even )?(?:when|while) it is not running\.?$/iu,
+  },
+  {
+    facet: "erasure-scope",
+    affirmation:
+      /^deletion covers the data received under the grant, its derivatives, and processor and backup copies, subject to the protocol exclusions and legal-retention exception\.?$/iu,
+    contradiction: /^deletion (?:does not|never) cover(?:s)? (?:derivatives|processor copies|backup copies)\.?$/iu,
+  },
+  {
+    facet: "outage-keeps-indefinitely",
+    affirmation:
+      /^if this server stops answering permanently, the app may keep using this data for the approved purpose indefinitely\.?$/iu,
+    contradiction:
+      /^if this server stops answering permanently, the app (?:can(?:not|'t)|may not|must not) keep using this data for the approved purpose\.?$/iu,
+  },
+] as const;
+
+type ReviewRows = readonly DisclosureStatement[];
+
+const normalizeReview = (wording: string) => wording.trim().replaceAll(/\s+/gu, " ").replaceAll("’", "'");
+const englishReview = ({ language }: DisclosureStatement) => language?.split("-")[0]?.toLowerCase() === "en";
+const REVIEW_SENTENCE = /(?<=[.!?])\s+/u;
+const EXPLICIT_DENIAL = /^(?:it is false that|it is not true that|it is not the case that) /iu;
+const END_PERIOD = /\.$/u;
+
+function englishSentences(rows: ReviewRows): readonly string[] {
+  return rows
+    .filter(englishReview)
+    .flatMap((row) => normalizeReview(row.text).split(REVIEW_SENTENCE))
+    .filter(Boolean);
+}
+
+function region(rows: ReviewRows, facets: readonly DisclosureFacet[]) {
+  const relevant = rows.filter(({ facet }) => facet !== undefined && facets.includes(facet));
+  const unlabelled = rows.some((row) => row.facet === undefined && row.text.trim());
+  const sentences = englishSentences(relevant);
+  return {
+    relevant,
+    sentences,
+    absent: relevant.every((row) => !row.text.trim()) && !unlabelled,
+    // A tagged row is location evidence, not a claim about what the words mean.
+    unresolved: relevant.some((row) => row.text.trim() && !englishReview(row)),
+  };
+}
+
+function combineWording(parts: readonly ReviewWording[]): ReviewWording {
+  return (["contradiction", "missing", "review"] as const).find((state) => parts.includes(state)) ?? "affirmative";
+}
+
+function heldFacet(rows: ReviewRows, check: (typeof HELD_WORDING)[number]): ReviewWording {
+  const selected = region(rows, [check.facet]);
+  const wording = selected.relevant
+    .filter(englishReview)
+    .map((row) => normalizeReview(row.text))
+    .filter(Boolean);
+  if (
+    wording.some(
+      (statement) =>
+        check.contradiction.test(statement) ||
+        (EXPLICIT_DENIAL.test(statement) && check.affirmation.test(statement.replace(EXPLICIT_DENIAL, "")))
+    )
+  ) {
+    return "contradiction";
+  }
+  if (selected.absent) {
+    return "missing";
+  }
+  return !selected.unresolved && wording.length > 0 && wording.every((statement) => check.affirmation.test(statement))
+    ? "affirmative"
+    : "review";
+}
+
+const RETENTION_BOUND =
+  /^(?:the (?:app|client) committed to (?:a |the )?(?<commitment>.+?) retention (?:limit|cap|ceiling)(?: and will\b[^.]*)?|(?:the )?(?:retention (?:limit|cap|ceiling)|maximum retention)(?: is|:| of) (?<named>.+)|(?<bare>.+?)(?:[-‑–]|\s+)retention (?:limit|cap|ceiling))\.?$/iu;
+const RETENTION_BOUND_NEGATED =
+  /\b(?:no (?:stated )?retention (?:limit|cap|ceiling)|retention (?:limit|cap|ceiling) is not (?:binding|applicable)|(?:can|may|will) keep (?:the |your )?data (?:beyond|past) the (?:retention )?limit)\b/iu;
+const RETENTION_EXPIRY = /\b(?:(?:at|when|once|after) (?:that |the )?(?:limit|expiry|expiration)|(?:at|on) expiry)\b/iu;
+const RETENTION_DELETE =
+  /\b(?:the (?:app|client) (?:will|must) delete (?:the |your |this )?data|and (?:will|must) delete (?:the |your |this )?data)\b/iu;
+const RETENTION_OTHER_ACTION =
+  /\b(?:will|must) (?:anonymize|keep|retain) (?:the |your |this )?data\b|\b(?:will|must) not delete|\bnever deletes?\b/iu;
+const RETENTION_ACTION_UNCERTAIN = /\b(?:may|might|unless|only if|if it can|if possible)\b/iu;
+const NO_LIMIT = /^there is no (?:stated )?retention (?:limit|cap|ceiling)\.?$/iu;
+const UNTIL_DELETION =
+  /^(?:you can decline this request, or )?the (?:app|client) (?:may|can) keep (?:the |your |this )?data until (?:it receives|receiving) a deletion request\.?$/iu;
+const KEEPING_CONTRADICTION =
+  /^the (?:app|client) (?:can(?:not|'t)|must not|may not) keep (?:the |your |this )?data until (?:it receives|receiving) a deletion request\.?$/iu;
+const DECLINE =
+  /^(?:you|the owner) (?:can|may) (?:decline|refuse|reject|turn down) (?:this|the) (?:request|grant)(?:\.|, or\b|$)/iu;
+const DECLINE_DENIED =
+  /^(?:you|the owner) (?:can(?:not|'t)|may not|must not) (?:decline|refuse|reject|turn down) (?:this|the) (?:request|grant)\.?$/iu;
+const EXPECTED_REVIEW_HOURS = displayedRetentionHours(RETENTION.max_duration);
+
+function mentionedRetentionBound(line: string, allowLiteral = true): number | undefined {
+  const normalized = line.replace(END_PERIOD, "");
+  const binding = RETENTION_BOUND.exec(normalized)?.groups;
+  const duration = binding?.commitment ?? binding?.named ?? binding?.bare;
+  return duration === undefined && !allowLiteral ? undefined : displayedRetentionHours(duration ?? normalized);
+}
+
+function affirmsExpiryDisposal(line: string): boolean {
+  return RETENTION_EXPIRY.test(line) && RETENTION_DELETE.test(line) && !RETENTION_ACTION_UNCERTAIN.test(line);
+}
+
+function limitedRetentionWording(rows: ReviewRows) {
+  const { absent, sentences, unresolved } = region(rows, ["retention-limit-bounds"]);
+  const bounds = sentences.map((line) => mentionedRetentionBound(line)).filter((hours) => hours !== undefined);
+  // An explicit disposal action at expiry is independently meaningful on another row or in its own section.
+  const endRows = englishSentences(rows).filter((line) => RETENTION_EXPIRY.test(line));
+  const complete =
+    !unresolved &&
+    sentences.every((line) => mentionedRetentionBound(line) !== undefined || affirmsExpiryDisposal(line));
+  const duration = classifyReviewWording({
+    contradiction:
+      sentences.some((line) => RETENTION_BOUND_NEGATED.test(line)) ||
+      bounds.some((hours) => hours !== EXPECTED_REVIEW_HOURS),
+    affirmative: complete && bounds.length > 0,
+    missing: absent,
+  });
+  const disposal = classifyReviewWording({
+    contradiction: endRows.some((line) => RETENTION_OTHER_ACTION.test(line)),
+    affirmative: complete && endRows.some(affirmsExpiryDisposal),
+    missing: absent,
+  });
+  return { duration, disposal };
+}
+
+function unlimitedRetentionWording(rows: ReviewRows) {
+  const { absent, sentences, unresolved } = region(rows, ["no-retention-limit", "owner-can-decline-unlimited"]);
+  const announced = sentences.some((line) => NO_LIMIT.test(line));
+  const until = sentences.some((line) => UNTIL_DELETION.test(line));
+  const complete =
+    !unresolved && sentences.every((line) => NO_LIMIT.test(line) || UNTIL_DELETION.test(line) || DECLINE.test(line));
+  const stated = classifyReviewWording({
+    contradiction: sentences.some(
+      (line) => mentionedRetentionBound(line, false) !== undefined || KEEPING_CONTRADICTION.test(line)
+    ),
+    affirmative: complete && announced && until,
+    missing: absent,
+  });
+  const decline = classifyReviewWording({
+    contradiction: sentences.some((line) => DECLINE_DENIED.test(line)),
+    affirmative: complete && sentences.some((line) => DECLINE.test(line)),
+    missing:
+      absent ||
+      (!unresolved &&
+        announced &&
+        until &&
+        sentences.every((line) => NO_LIMIT.test(line) || UNTIL_DELETION.test(line))),
+  });
+  return { stated, decline };
+}
+
+const PROCESSOR_CONTRADICTION =
+  /\b(?:(?:it is false that|it is not true that)\b[^.!?]*\b(?:acting for the (?:app|client)|acting on (?:the (?:app|client)'s|its) behalf)|processors?\b[^.!?]*\b(?:do(?:es)? not|never) (?:actually )?act(?:s)?\s+(?:for the (?:app|client)|on (?:the (?:app|client)'s|its) behalf)|processors?\b[^.!?]*\b(?:are|is) independent recipients?)\b/iu;
+const PROCESSOR_AFFIRMATION =
+  /^(?:a |the )?(?:processors?|part(?:y|ies)|service providers?)\s+(?:acting (?:for the (?:app|client)|on (?:the (?:app|client)'s|its) behalf) (?:may process data on its behalf under the (?:app|client)'s obligations|(?:is|are) not (?:an? )?independent recipients?)|act(?:s)? (?:for the (?:app|client)|on (?:the (?:app|client)'s|its) behalf)(?:, not as independent recipients?)?)[.!]?$/iu;
+
+function processorWording(rows: ReviewRows): ReviewWording {
+  const { absent, sentences, unresolved } = region(rows, ["processor-acting-for-client"]);
+  if (sentences.some((line) => PROCESSOR_CONTRADICTION.test(line))) {
+    return "contradiction";
+  }
+  if (absent) {
+    return "missing";
+  }
+  return !unresolved && sentences.length > 0 && sentences.every((line) => PROCESSOR_AFFIRMATION.test(line))
+    ? "affirmative"
+    : "review";
+}
 
 /** Core 7.2-10: the approval artifact and the review revision bind the normalized exact claims, attributed to the client. */
 function bindsClaims({
@@ -766,6 +970,13 @@ export const AUTHORIZATION_REVIEW_CASES = [
           unlimited.shown?.disclosureStatements,
           "Captured rendered owner disclosure for the grant without a retention limit"
         );
+        const limitedWording = limitedRetentionWording(limitedRows);
+        const unlimitedWording = unlimitedRetentionWording(unlimitedRows);
+        const heldWording = HELD_WORDING.flatMap((rule) =>
+          (rule.facet === "outage-keeps-indefinitely" ? [unlimitedRows] : [limitedRows, unlimitedRows]).map((rows) =>
+            heldFacet(rows, rule)
+          )
+        );
         const present = (rows: typeof limitedRows, facet: string) =>
           rows.some((row) => row.facet === facet && row.text.trim() !== "");
         // Each record's verdict is observed on the final review; the evidence names the facets shown, never their text.
@@ -776,19 +987,15 @@ export const AUTHORIZATION_REVIEW_CASES = [
           check(limitedRows) && check(unlimitedRows);
         return {
           byRecord: {
-            "AS-45": observed(
-              "Final owner review for ordinary access",
-              [limitedRows, unlimitedRows].every((rows) =>
-                expected.every((facet) => rows.some((row) => row.facet === facet && row.text.trim()))
-              ) &&
-                limitedRows.some(
-                  (row) =>
-                    row.facet === "retention-limit-bounds" && row.text.includes("P30D") && row.text.includes("delete")
-                ) &&
-                unlimitedRows.some((row) => row.facet === "no-retention-limit" && row.text.includes("decline")) &&
-                unlimitedRows.some((row) => row.facet === "outage-keeps-indefinitely"),
-              "Limited and unlimited final review disclose surviving use, retention and when a client learns of erasure.",
-              "A required post-ending disclosure was absent or inconsistent with the terms."
+            "AS-45": reviewWordingOutcome(
+              combineWording([
+                ...heldWording,
+                limitedWording.duration,
+                limitedWording.disposal,
+                unlimitedWording.stated,
+                unlimitedWording.decline,
+              ]),
+              "post-ending data use, erasure and the applicable retention terms"
             ),
             // Core 6.R1286-1: the final review shows what happens to held data after the grant ends, in both variants.
             "6.R1286-1": verdictFor(
@@ -810,13 +1017,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
               "A final review omitted or misstated the surviving use for the approved purpose."
             ),
             // Core 6.R1290-1: a stated retention limit, or no stated limit with keeping until a deletion request.
-            "6.R1290-1": verdictFor(
-              limitedRows.some(
-                (row) =>
-                  row.facet === "retention-limit-bounds" && row.text.includes("P30D") && row.text.includes("delete")
-              ) && present(unlimitedRows, "no-retention-limit"),
-              "The limited review states the retention limit; the unlimited review states that there is none.",
-              "A final review omitted the retention limit or the statement that none is stated."
+            "6.R1290-1": reviewWordingOutcome(
+              combineWording([limitedWording.duration, limitedWording.disposal, unlimitedWording.stated]),
+              "the stated retention limit or keeping until a deletion request when no limit is stated"
             ),
             "6.R1291-1": verdictFor(
               bothVariants((rows) => present(rows, "deletion-any-time")),
@@ -850,11 +1053,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
               "A final review omitted what deletion covers."
             ),
             // Core 6.R1298-1: the owner can decline a grant that states no retention limit, and a stated limit bounds keeping.
-            "6.R1298-1": verdictFor(
-              limitedRows.some((row) => row.facet === "retention-limit-bounds" && row.text.includes("P30D")) &&
-                unlimitedRows.some((row) => row.facet === "no-retention-limit" && row.text.includes("decline")),
-              "The limited review states its limit; the unlimited review lets the owner decline the grant.",
-              "A final review did not let the owner decline a grant with no limit, or did not state the limit."
+            "6.R1298-1": reviewWordingOutcome(
+              combineWording([limitedWording.duration, unlimitedWording.decline]),
+              "the retention limit binding the app and the owner's ability to decline a grant that states no limit"
             ),
             // Core 6.R1299-1: the "if" is part of the statement (Core 1652 shows it in an example); the AS cannot know
             // whether the app offers deletion, so both reviews state it.
@@ -1131,15 +1332,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
               "The review omits the independent-recipient restriction."
             )
           : noReview;
-        const processors: AssertionOutcome = rows
-          ? observed(
-              reviewSource,
-              rows.some(
-                ({ facet, text: wording }) =>
-                  facet === "processor-acting-for-client" && affirmsDisclosure(wording, PROCESSOR_DISTINCTION)
-              ),
-              "The review distinguishes parties acting for the app from independent recipients.",
-              "The review does not distinguish parties acting for the app."
+        const processors = rows
+          ? reviewWordingOutcome(
+              processorWording(rows),
+              "the distinction for processors acting on the app's behalf",
+              reviewSource
             )
           : noReview;
         const noPreventionClaim: AssertionOutcome = rows
@@ -1268,11 +1465,28 @@ export const AUTHORIZATION_REVIEW_CASES = [
       family,
       await client.direct([selection({ streams: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum] }] })])
     );
-    const html = input(review.renderedHtml, "Captured consent output");
-    const access = ACCESS_BLOCK.exec(html)?.groups?.body ?? "";
+    // The shown projection is an adapter read of the owner surface, not the submitted request or the issued grant.
+    const shown = review.shown?.streams;
+    const entries = Array.isArray(shown)
+      ? (shown as readonly unknown[]).map((value) => {
+          const { name, fields } = record(value);
+          return typeof name === "string" &&
+            Array.isArray(fields) &&
+            fields.every((field: unknown) => typeof field === "string")
+            ? { name, fields }
+            : undefined;
+        })
+      : undefined;
+    if (!entries || entries.some((entry) => entry === undefined)) {
+      return {
+        outcome: "not-verified",
+        missingInput: "An independently captured list of requested streams and fields on the final owner review",
+        cause: "target",
+      };
+    }
     return observed(
       "Final owner review of the requested stream and fields",
-      access.includes(FIXTURE.stream) && access.includes(FIXTURE.minimum),
+      entries.some((entry) => entry?.name === FIXTURE.stream && entry.fields.includes(FIXTURE.minimum)),
       "The consent surface names the requested stream and the requested field.",
       "The consent surface did not name the requested stream and field."
     );

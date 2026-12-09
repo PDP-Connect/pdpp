@@ -41,7 +41,7 @@ import { capturedExchanges } from "../harness/http.ts";
 import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
-import type { Evidence } from "../report/result.ts";
+import type { AssertionOutcome, Evidence } from "../report/result.ts";
 
 const NO_STAGING_HOOK =
   "The adapter cannot stage an authorization request short of approval, so the final approval artifact is not observable. This needs a harness hook, not a different assertion.";
@@ -55,6 +55,108 @@ const COMMITMENTS = [
   "No third-party sharing of any record retrieved under this grant.",
 ] as const;
 const REFERENCE_APPROVAL_REVIEW_VERSION = "reference.approval-review.v1";
+
+export type ReviewWording = "affirmative" | "contradiction" | "missing" | "review";
+
+export function classifyReviewWording({
+  affirmative,
+  contradiction,
+  missing,
+}: {
+  readonly affirmative: boolean;
+  readonly contradiction: boolean;
+  readonly missing: boolean;
+}): ReviewWording {
+  if (contradiction) {
+    return "contradiction";
+  }
+  if (affirmative) {
+    return "affirmative";
+  }
+  return missing ? "missing" : "review";
+}
+
+/** Report only bounded facts about the synthetic review, never its rendered prose or markup. */
+export function reviewWordingOutcome(
+  wording: ReviewWording,
+  topic: string,
+  source = "Captured final owner review"
+): AssertionOutcome {
+  if (wording === "review") {
+    return {
+      outcome: "not-verified",
+      cause: "suite",
+      missingInput: `This duty needs review of the captured page: wording about ${topic} was not recognized.`,
+    };
+  }
+  const observation = {
+    affirmative: `The review affirmatively states ${topic}.`,
+    contradiction: `The review explicitly contradicts ${topic}.`,
+    missing: `The observed review section omits ${topic}.`,
+  }[wording];
+  return wording === "affirmative"
+    ? { outcome: "pass", evidence: [{ source, observation }] }
+    : { outcome: "fail", detail: observation, evidence: [{ source, observation }] };
+}
+
+// For this fixture we only need to decode its delimiter characters; decode once to preserve entity-looking input.
+const LABEL_REFERENCE = /&(?:amp|lt|gt|#(?:[0-9]+|x[0-9a-f]+));/giu;
+const INERT_HTML =
+  /<!--[\s\S]*?(?:-->|$)|<(?<inertTag>script|style|template)\b[^>]*>[\s\S]*?(?:<\/\k<inertTag>\s*>|$)/giu;
+const HTML_TOKEN = /<(?<close>\/)?(?<tag>[a-z][\w:-]*)(?<attributes>(?:"[^"]*"|'[^']*'|[^'">])*)>|(?<text>[^<]+|<)/giu;
+const HTML_ATTRIBUTE = /(?<name>[^\s=/'"<>]+)(?:\s*=\s*(?:"(?<quoted>[^"]*)"|'(?<single>[^']*)'|(?<bare>[^\s>]+)))?/gu;
+const DISPLAY_NONE = /(?:^|;)\s*display\s*:\s*none\s*(?:!important\s*)?(?:;|$)/iu;
+const VOID_TAGS = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "param",
+  "source",
+  "track",
+  "wbr",
+]);
+const FIXTURE_ENTITIES: Readonly<Record<string, string>> = { "&amp;": "&", "&lt;": "<", "&gt;": ">" };
+
+function hidesLabel(attributes: string): boolean {
+  return [...attributes.matchAll(HTML_ATTRIBUTE)].some(({ groups }) => {
+    const name = groups?.name?.toLowerCase();
+    const value = groups?.quoted ?? groups?.single ?? groups?.bare ?? "";
+    return name === "hidden" || (name === "style" && DISPLAY_NONE.test(value));
+  });
+}
+
+export function renderedConsentText(html: string): string {
+  const stack: { tag: string; hidden: boolean }[] = [];
+  const visible: string[] = [];
+  for (const { groups } of html.replaceAll(INERT_HTML, "").matchAll(HTML_TOKEN)) {
+    const tag = groups?.tag?.toLowerCase();
+    const hidden = stack.at(-1)?.hidden ?? false;
+    if (!tag) {
+      if (!hidden && groups?.text) {
+        visible.push(groups.text);
+      }
+    } else if (groups?.close) {
+      const parent = stack.findLastIndex((element) => element.tag === tag);
+      if (parent >= 0) {
+        stack.length = parent;
+      }
+    } else if (!VOID_TAGS.has(tag)) {
+      stack.push({ tag, hidden: hidden || hidesLabel(groups?.attributes ?? "") });
+    }
+  }
+  return visible.join("").replaceAll(LABEL_REFERENCE, (entity) => {
+    const name = entity.toLowerCase();
+    const code = name.startsWith("&#x") ? Number.parseInt(name.slice(3, -1), 16) : Number(name.slice(2, -1));
+    return FIXTURE_ENTITIES[name] ?? (code > 0 && code <= 0x10_ff_ff ? String.fromCodePoint(code) : entity);
+  });
+}
 
 function checkReferenceClaimBinding(
   artifact: unknown,

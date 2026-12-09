@@ -56,6 +56,8 @@ export const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
   ],
   // Without ui_locales_supported the AS-authored prose has no locale fallback to show, so the language half is unobservable.
   "6.5-2": ["6.R1057-1/authorization-family-server-access-mode-prose-and-language"],
+  // The empty review of this fault gives the empty-floor case no stream row to read, so it stays Not verified.
+  "S11-data-minimization-2": ["AS-51c/authorization-family-empty-required-floor-is-explicit"],
 };
 
 // A fault that drops the minimum leaves a below-minimum selection accepted, so the case that watches the
@@ -126,6 +128,16 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-29a": ["AS-29a/authorization-family-pairwise-identifiers"],
   // Review-side and grant-side faults that change terms the grant also carries: the cases that compare the
   // review with the issued grant, or the artifact with the review, observe the same disagreement.
+  // The S11-data-minimization-2 fault empties the structured shown streams the review observation returns.
+  // Every case that reads the structured shown streams (wildcard expansion, exact review, retained declaration, resolution,
+  // required-fields review) sees the same empty review.
+  "S11-data-minimization-2": [
+    "AS-4/authorization-family-expanded-wildcard-and-preset",
+    "AS-15a/authorization-family-exact-review-and-stale-approval",
+    "AS-16a/authorization-family-retained-declaration-through-issuance",
+    "AS-30a/authorization-family-field-and-time-minima",
+    "AS-51a/authorization-family-required-fields-in-review-and-results",
+  ],
   // A review that shows the wrong term also fails the resolution record AS-30a, which judges the valid narrowing's final review.
   "7.2-6": [
     "AS-4/authorization-family-expanded-wildcard-and-preset",
