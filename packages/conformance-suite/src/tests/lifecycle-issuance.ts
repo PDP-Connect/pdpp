@@ -186,12 +186,19 @@ const restoredWrite = lifecycleCase(
       return fail("A credential made current only by restoration authenticated a new lifecycle write.");
     }
     // Only a refusal attributable to this duty counts: a grant-matched per-grant
-    // current_authentication_required entry (entry() binds grant_id), or the one
-    // request-level code Core defines for a rejected token, 401 invalid_token.
-    // invalid_client proves client-auth failure, not that the stale token was
-    // refused, and Core defines no 403 for this operation.
+    // current_authentication_required entry (entry() binds grant_id), the one
+    // request-level code Core defines for a rejected token, 401 invalid_token, or
+    // the fail-closed answer Core requires while currency is not established:
+    // 503 temporarily_unavailable with Retry-After (Core 1739, 1820, 1823, 1825;
+    // the D1a row at 2686 names no code). A bare 503, or a 503 without the decoded
+    // error or without Retry-After, decides nothing. invalid_client proves
+    // client-auth failure, not that the stale token was refused, and Core defines
+    // no 403 for this operation.
     const refused =
       (attempt.status === 200 && answer.error === "current_authentication_required") ||
+      (attempt.status === 503 &&
+        object(attempt.json).error === "temporarily_unavailable" &&
+        Boolean(attempt.headers.get("retry-after"))) ||
       (attempt.status === 401 &&
         decodeWireDecision(
           { status: attempt.status, body: attempt.json },

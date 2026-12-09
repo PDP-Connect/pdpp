@@ -142,7 +142,11 @@ it("a package fan-out outage or redirect after the restore is not verified", () 
   ]));
 
 const WRITE = "D1a-restored-token-cannot-authenticate-lifecycle-write";
-type Rewrite = (status: number, text: string, grantId: string | null) => { status: number; text: string };
+type Rewrite = (
+  status: number,
+  text: string,
+  grantId: string | null
+) => { status: number; text: string; headers?: Record<string, string> };
 /** Put a proxy between the case and the fixture's AS so the lifecycle write answer after the restore can be replaced. */
 function targetWithWriteAnswer(rewrite: Rewrite): TargetAdapter {
   return targetWith(async (fixture, afterRestore) => {
@@ -168,8 +172,9 @@ function targetWithWriteAnswer(rewrite: Rewrite): TargetAdapter {
             });
           }
           const grantId = new URLSearchParams(body.toString()).get("grant_id");
-          const answer = req.url === "/lifecycle" && afterRestore() ? rewrite(status, text, grantId) : { status, text };
-          res.writeHead(answer.status, { "content-type": "application/json" });
+          const answer: ReturnType<Rewrite> =
+            req.url === "/lifecycle" && afterRestore() ? rewrite(status, text, grantId) : { status, text };
+          res.writeHead(answer.status, { "content-type": "application/json", ...answer.headers });
           res.end(answer.text);
         } catch {
           // A proxy failure must fail the case, not leave the response open and hang it.
@@ -192,15 +197,25 @@ function targetWithWriteAnswer(rewrite: Rewrite): TargetAdapter {
     };
   });
 }
-const writeRow = (status: number, text: string, expected: string) =>
-  [`${status} ${text}`, issuance(WRITE), targetWithWriteAnswer(() => ({ status, text })), expected] as const;
+const writeRow = (status: number, text: string, expected: string, headers?: Record<string, string>) =>
+  [
+    `${status} ${text}${headers ? ` ${JSON.stringify(headers)}` : ""}`,
+    issuance(WRITE),
+    targetWithWriteAnswer(() => ({ status, text, ...(headers && { headers }) })),
+    expected,
+  ] as const;
+const RETRY_AFTER = { "retry-after": "30" };
 
 it("a lifecycle write answered by an outage or an empty body after the restore is not verified", () =>
   expectOutcomes([
     writeRow(500, "{}", "not-verified"),
     writeRow(500, "", "not-verified"),
     writeRow(500, '{"grants":[{"error":"current_authentication_required"}]}', "not-verified"),
+    // The fail-closed answer needs both the decoded error and Retry-After (Core 1739, 1820, 1823, 1825).
     writeRow(503, '{"error":"temporarily_unavailable"}', "not-verified"),
+    writeRow(503, "{}", "not-verified", RETRY_AFTER),
+    writeRow(503, "", "not-verified", RETRY_AFTER),
+    writeRow(503, '{"error":"server_error"}', "not-verified", RETRY_AFTER),
     writeRow(401, '{"error":" "}', "not-verified"),
     writeRow(502, "bad gateway", "not-verified"),
     writeRow(200, "", "not-verified"),
@@ -229,6 +244,8 @@ it("a lifecycle write refusal not attributable to the stale credential or the gr
 
 it("a lifecycle write refused with a structured answer after the restore still passes", () =>
   expectOutcomes([
+    // Core 1739, 1820, 1823, 1825: while currency is not established the AS fails closed with 503 and Retry-After.
+    writeRow(503, '{"error":"temporarily_unavailable"}', "pass", RETRY_AFTER),
     writeRow(401, '{"error":"invalid_token"}', "pass"),
     [
       "200 grant-matched current_authentication_required",
