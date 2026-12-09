@@ -27,20 +27,27 @@ import {
   observeBlobDelivery,
   rows,
 } from "./resource-family-kit.ts";
-import { active, open, read } from "./resource-family-separated.ts";
+import { active, open, openIfSeparated, openOrIntrospection, read } from "./resource-family-separated.ts";
 
 type Reader = ReturnType<typeof reader>;
 type Captured = Awaited<ReturnType<Reader>>;
 type Context = ReturnType<typeof active>;
 
-function reader(family: ResourcesFamily, facet: ResourceIntrospectionFacet, seen: Observation) {
+/** Without a facet the reads are judged on the wire alone: there is no AS lookup to age or to compare. */
+function reader(family: ResourcesFamily, facet: ResourceIntrospectionFacet | undefined, seen: Observation) {
   return async (token: string, path: string, query: Record<string, string> = {}) => {
-    await facet.advance(61);
+    await facet?.advance(61);
     const exchange = await read(family, facet, seen, token, { path, query });
     seen.cite(describeResourceExchange(exchange.response));
     return exchange;
   };
 }
+
+type OpenFacet = (family: ResourcesFamily) => Promise<ResourceIntrospectionFacet> | undefined;
+
+/** How an owner case reaches the store: a duty Core imposes in every shape reads its own protected URLs when there is no separated fixture. */
+const separatedOnly: OpenFacet = (family) => open(family);
+const anyShape: OpenFacet = (family) => openIfSeparated(family);
 
 function ownerCase(
   id: string,
@@ -48,14 +55,15 @@ function ownerCase(
   sample: string,
   inspect: (probe: {
     family: ResourcesFamily;
-    facet: ResourceIntrospectionFacet;
+    facet: ResourceIntrospectionFacet | undefined;
     seen: Observation;
     get: Reader;
     owner: string;
-  }) => Promise<void>
+  }) => Promise<void>,
+  openFacet: OpenFacet = separatedOnly
 ) {
   return defineCase(slug, [id], async (family) => {
-    const facet = await open(family);
+    const facet = await openFacet(family);
     const owner = needed(
       family.ownerToken,
       reason.control(
@@ -91,6 +99,15 @@ function storeContext(exchange: Captured, identity: OwnerScopeWitness) {
     )
   );
   return context;
+}
+
+/** The AS-side owner context, when a separated fixture captured the lookup; undefined on a wire-only read. */
+function observedContext(
+  facet: ResourceIntrospectionFacet | undefined,
+  exchange: Captured,
+  identity: OwnerScopeWitness
+) {
+  return facet ? storeContext(exchange, identity) : undefined;
 }
 
 function ownerWitnesses(family: ResourcesFamily) {
@@ -133,7 +150,7 @@ const ignoresForeignSubject = ownerCase(
   "8.4-4b",
   "owner-refuses-a-known-foreign-subject-record",
   "A detail request for a record independently read with the other owner's authenticated credential.",
-  async ({ family, owner, get, seen }) => {
+  async ({ family, facet, owner, get, seen }) => {
     const { scope, inside, foreign, other } = ownerWitnesses(family);
     const local = detailPath(scope.stream, scope.inside);
     const remote = detailPath(scope.stream, foreign.id);
@@ -141,9 +158,9 @@ const ignoresForeignSubject = ownerCase(
     const localControl = await get(owner, local, query);
     const remoteControl = await get(foreign.token, remote, query);
     const outside = await get(owner, remote, query);
-    storeContext(localControl, inside);
-    storeContext(remoteControl, other);
-    storeContext(outside, inside);
+    observedContext(facet, localControl, inside);
+    observedContext(facet, remoteControl, other);
+    observedContext(facet, outside, inside);
     established(
       decodedRecordReply(localControl.response, scope.inside) && decodedRecordReply(remoteControl.response, foreign.id),
       reason.fixture(
@@ -158,7 +175,8 @@ const ignoresForeignSubject = ownerCase(
       "The owner detail request for the other subject's known record was refused without data.",
       "The read did not produce a Core refusal for the other subject's known record."
     );
-  }
+  },
+  anyShape
 );
 
 function subjectShift(record: "8.4-4a" | "RS-12a", sync: boolean) {
@@ -174,6 +192,27 @@ function subjectShift(record: "8.4-4a" | "RS-12a", sync: boolean) {
       const path = recordPath(scope.stream);
       const before = await get(owner, path, query);
       const reference = await get(foreign.token, path, query);
+      if (!facet) {
+        // Without a cooperating issuer the subject cannot be changed under one credential. Two independently issued
+        // owners must each see only their own subject's records (Core 2026: reject data outside the subject's scope).
+        established(
+          decodedListReply(before.response) &&
+            decodedListReply(reference.response) &&
+            dataOf(before.response).some(({ id }) => id === scope.inside) &&
+            dataOf(reference.response).some(({ id }) => id === foreign.id),
+          reason.fixture(
+            "successful-reads-locating-attributable-records",
+            "Successful reads locating attributable records in both subject stores"
+          )
+        );
+        seen.expect(
+          dataOf(before.response).every(({ id }) => id !== foreign.id) &&
+            dataOf(reference.response).every(({ id }) => id !== scope.inside),
+          "Each owner's read returned only records attributable to its own authenticated subject.",
+          "An owner read returned a record attributable to another subject."
+        );
+        return;
+      }
       const original = storeContext(before, inside);
       storeContext(reference, other);
       established(
@@ -221,7 +260,8 @@ function subjectShift(record: "8.4-4a" | "RS-12a", sync: boolean) {
         await restore(owner);
         await facet.advance(61);
       }
-    }
+    },
+    record === "8.4-4a" ? anyShape : separatedOnly
   );
 }
 
@@ -257,7 +297,7 @@ const ownerScope = ownerCase(
   async ({ family, facet, owner, get, seen }) => {
     const { scope, inside } = ownerWitnesses(family);
     const detailOnly = needed(
-      facet.ownerDetailOnlyToken,
+      (facet ?? family.introspection)?.ownerDetailOnlyToken,
       reason.control(
         "resources.ownerDetailOnlyToken",
         "An owner bearer scoped to detail instead of list on the same store, using the deployment’s operation vocabulary"
@@ -266,7 +306,7 @@ const ownerScope = ownerCase(
     const path = recordPath(scope.stream);
     const query = { limit: "100" };
     const baseline = await get(owner, path, query);
-    const baselineContext = storeContext(baseline, inside);
+    const baselineContext = observedContext(facet, baseline, inside);
     const axes = ["subject", "source", "connection"] as const;
     const clients = axes.map((axis) => {
       const alternate = needed(
@@ -287,19 +327,20 @@ const ownerScope = ownerCase(
     for (const { alternate, identity } of clients) {
       // biome-ignore lint/performance/noAwaitInLoops: one shared clock and capture associate exactly one request at a time.
       const exchange = await get(alternate.token, path, query);
-      const context = storeContext(exchange, identity);
+      const context = observedContext(facet, exchange, identity);
       choices.push({ response: exchange.response, expected: alternate.id, context });
     }
     const permitted = await get(detailOnly, detailPath(scope.stream, scope.inside), { instance_id: inside.connection });
     const forbidden = await get(detailOnly, path, query);
-    const allowedScope = storeContext(permitted, inside);
-    const refusedScope = storeContext(forbidden, inside);
+    const allowedScope = observedContext(facet, permitted, inside);
+    const refusedScope = observedContext(facet, forbidden, inside);
     established(
-      allowedScope.ownerOperations?.length &&
-        refusedScope.ownerOperations?.length &&
-        isDeepStrictEqual(allowedScope.ownerOperations, refusedScope.ownerOperations) &&
-        !isDeepStrictEqual(baselineContext.ownerOperations, refusedScope.ownerOperations) &&
-        isDeepStrictEqual(baselineContext.bindings, refusedScope.bindings),
+      !(allowedScope && refusedScope && baselineContext) ||
+        (allowedScope.ownerOperations?.length &&
+          refusedScope.ownerOperations?.length &&
+          isDeepStrictEqual(allowedScope.ownerOperations, refusedScope.ownerOperations) &&
+          !isDeepStrictEqual(baselineContext.ownerOperations, refusedScope.ownerOperations) &&
+          isDeepStrictEqual(baselineContext.bindings, refusedScope.bindings)),
       reason.fixture(
         "captured-deployment-defined-operation-restriction",
         "A captured deployment-defined operation restriction with independently equal owner subject and store bindings"
@@ -310,8 +351,9 @@ const ownerScope = ownerCase(
       ...clients.map(({ alternate, identity }) => ({ id: alternate.id, identity })),
     ];
     established(
-      choices.every(({ context, expected }) =>
-        witnesses.every(({ id, identity }) => coversOwnerStore(context, identity) === (id === expected))
+      choices.every(
+        ({ context, expected }) =>
+          !context || witnesses.every(({ id, identity }) => coversOwnerStore(context, identity) === (id === expected))
       ),
       reason.fixture(
         "independent-authenticated-owner-scopes-granting",
@@ -333,7 +375,8 @@ const ownerScope = ownerCase(
       "The protected reads respected each independently authenticated owner scope.",
       "The owner read crossed a subject, source, connection or operation boundary."
     );
-  }
+  },
+  anyShape
 );
 
 const noSyntheticGrant = ownerCase(
@@ -370,7 +413,12 @@ const noSyntheticGrant = ownerCase(
       "The grantless owner listed their streams without requiring or constructing a client grant.",
       "The grantless owner read failed or the authorization path constructed a client grant."
     );
-  }
+  },
+  (family) =>
+    openOrIntrospection(
+      family,
+      "The introspection facet's requests() with the resource server's owner authorization trace: whether the owner read constructed a client grant is not visible on the wire."
+    )
 );
 
 interface Witness {
@@ -393,7 +441,7 @@ function sameNames(value: unknown, expected: readonly string[]): boolean {
   );
 }
 
-function readScope(family: ResourcesFamily, get: Reader, witness: Witness) {
+function readScope(family: ResourcesFamily, get: Reader, witness: Witness, observed: boolean) {
   const { allowed, hidden, first, second, stream, time, bound } = witness;
   const fields = ["id", "title", time, "blob_ref"];
   const both = [first, second];
@@ -421,7 +469,7 @@ function readScope(family: ResourcesFamily, get: Reader, witness: Witness) {
       )
     );
     const blobReply = await get(other.token, `/blobs/${encodeURIComponent(blob.id)}`, { instance_id: first });
-    for (const exchange of [list, sync, detail, hiddenDetail, siblingDetail, blobReply]) {
+    for (const exchange of observed ? [list, sync, detail, hiddenDetail, siblingDetail, blobReply] : []) {
       const call = active(exchange, "client", "the four frozen stream constraints and their instance bindings");
       const resolved = needed(
         call.streamGrants?.map(object).find(({ name }) => name === stream),
@@ -459,7 +507,8 @@ function readScope(family: ResourcesFamily, get: Reader, witness: Witness) {
 }
 
 const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"], async (family) => {
-  const facet = await open(family);
+  // Without a separated fixture the constraints are judged on what the ordinary reads return.
+  const facet = await openIfSeparated(family);
   const seen = new Observation("Authenticated client grant constraints on list, sync, detail and blob reads", true);
   const get = reader(family, facet, seen);
   const { streams, instances, records } = family.fixture.cast;
@@ -479,7 +528,9 @@ const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"
   ]);
   const path = recordPath(streams.primary);
   const baseline = await get(positive.token, path, { limit: "100" });
-  active(baseline, "client", "the independently issued broad witness grant");
+  if (facet) {
+    active(baseline, "client", "the independently issued broad witness grant");
+  }
   const allowed = dataOf(baseline.response).find(
     ({ id, instance_id }) => id === records.shared && instance_id === instances.first
   );
@@ -503,16 +554,21 @@ const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"
       "The broad grant read the two records, both stored instances and the referencing blob"
     )
   );
-  const { axes, check } = readScope(family, get, {
-    allowed: records.shared,
-    hidden: records.blobbed,
-    first: instances.first,
-    second: instances.second,
-    stream: streams.primary,
-    time: time.field,
-    type: time.type,
-    bound: String(bound),
-  });
+  const { axes, check } = readScope(
+    family,
+    get,
+    {
+      allowed: records.shared,
+      hidden: records.blobbed,
+      first: instances.first,
+      second: instances.second,
+      stream: streams.primary,
+      time: time.field,
+      type: time.type,
+      bound: String(bound),
+    },
+    facet !== undefined
+  );
   const restrictedInstance = await check(axes.instances);
   const restrictedTime = await check(axes.time);
   const restrictedFields = await check(axes.fields);

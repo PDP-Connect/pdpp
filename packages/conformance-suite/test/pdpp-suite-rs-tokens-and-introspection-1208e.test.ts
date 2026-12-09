@@ -21,7 +21,12 @@ const CAPTURED_OMISSION = /captured AS answer omitted the tested binding/u;
 const HTTP_REPLY = /HTTP 200/u;
 const LOOKUP = /RS-to-AS introspection/u;
 const PROTECTED_READ = /GET .* → HTTP/u;
-const MISSING_SEPARATED = /Target exposes no separated resource fixture/u;
+const WIRE_DECIDED = /^(?:8\.L2028b|8\.4-4a|8\.4-4b|8\.L1959c)\//u;
+const LOCAL_OR_FACET = /local-equivalent|Separately identified unsupported|source whose selection preset/u;
+const OPERATION_BEARER = /owner bearer scoped to detail/u;
+// A case whose control lives on the introspection facet names the facet member the stand-in lacks.
+const MISSING_SEPARATED =
+  /Target exposes no separated resource fixture|Separately identified unsupported grant schema|source whose selection preset/u;
 
 test("the resource plan judges omitted owner bindings on the list response", () => {
   const plan = buildAssessmentPlan({ roles: ["resource-server"] });
@@ -141,7 +146,12 @@ test("a target without separated controls names the missing input and a known co
   try {
     const { openSeparatedResources: _open, ...absent } = fixture;
     for (const result of await runSeparated(absent)) {
-      assert.equal(result.outcome, "not-verified");
+      if (WIRE_DECIDED.test(result.caseId)) {
+        // A duty Core imposes in every shape is judged on the ordinary reads without the separated fixture.
+        assert.equal(result.outcome, "pass", JSON.stringify(result));
+        continue;
+      }
+      assert.equal(result.outcome, "not-verified", result.caseId);
       assert.match(result.missingInput, MISSING_SEPARATED);
       assert.notEqual(result.cause, "suite");
     }
@@ -152,7 +162,7 @@ test("a target without separated controls names the missing input and a known co
     );
     for (const result of decisions) {
       if (result.outcome === "not-verified") {
-        assert.ok(result.missingInput.includes("local-equivalent"), result.missingInput);
+        assert.match(result.missingInput, LOCAL_OR_FACET);
       }
     }
     const inapplicable = decisions.filter(({ outcome }) => outcome === "not-applicable");
@@ -418,10 +428,14 @@ for (const [id, sibling] of Object.entries(scopeSiblings) as [keyof typeof scope
     assert.equal(other.outcome, "pass", JSON.stringify(other));
     const { openSeparatedResources: _open, ...withoutControl } = clean;
     const missing = await decide(id, withoutControl);
-    assert.equal(missing.outcome, "not-verified");
+    if (id === "8.L1959c" || id === "8.4-4a" || id === "8.4-4b" || id === "8.L1960b") {
+      assert.equal(missing.outcome, "pass", JSON.stringify(missing));
+    } else {
+      assert.equal(missing.outcome, "not-verified");
+    }
     if (missing.outcome === "not-verified") {
       assert.equal(missing.cause, "target");
-      assert.match(missing.missingInput, MISSING_SEPARATED);
+      assert.match(missing.missingInput, id === "8.L1960a" ? OPERATION_BEARER : MISSING_SEPARATED);
     }
   });
 }

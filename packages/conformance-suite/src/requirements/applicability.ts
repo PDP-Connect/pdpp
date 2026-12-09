@@ -58,7 +58,11 @@ export type ApplicabilityDecision =
 export interface ApplicabilityTarget {
   readonly applicability?: ApplicabilityDeclarations;
   readonly capabilities: { readonly separatedDeployment: boolean };
-  /** A hook that can capture the separated boundary. Its presence means separation can be observed. */
+  /**
+   * A hook that can capture the separated boundary. Its presence is not evidence of separation: a co-located
+   * product can supply real introspection captures for shape-independent duties. It stands in for a topology
+   * declaration only when the target made none.
+   */
   readonly separatedIntrospectionFixture?: unknown;
 }
 
@@ -113,7 +117,7 @@ function colocatedDuty(
   if (separatedEvidence) {
     // A manifest cannot remove a duty when the target's own flag and hook say the opposite: the duty runs
     // and the disagreement is recorded.
-    return flagSeparated || target.separatedIntrospectionFixture !== undefined
+    return flagSeparated
       ? { outcome: "not-applicable", condition: cite, evidence: separatedEvidence }
       : {
           outcome: "applies",
@@ -150,8 +154,11 @@ export function topologyDecision(
   const colocatedEvidence =
     declaration?.state === "co-located" ? validTopologyEvidence(declaration.evidence, declaration.state) : undefined;
   const flagSeparated = target.capabilities.separatedDeployment;
+  // Separation is observable from the target's own claim, or from a hook when the target declared no topology.
+  const separationObservable =
+    flagSeparated || (declaration === undefined && target.separatedIntrospectionFixture !== undefined);
   if (declaration?.state === "unknown") {
-    if (condition === "separated-deployment" && (flagSeparated || target.separatedIntrospectionFixture !== undefined)) {
+    if (condition === "separated-deployment" && separationObservable) {
       return {
         outcome: "applies",
         contradiction: "The topology declaration is unknown, but separation is observable.",
@@ -160,7 +167,7 @@ export function topologyDecision(
     return missing(condition, declaration);
   }
   if (condition === "separated-deployment") {
-    if (flagSeparated || target.separatedIntrospectionFixture !== undefined) {
+    if (separationObservable) {
       return colocatedEvidence
         ? {
             outcome: "applies",

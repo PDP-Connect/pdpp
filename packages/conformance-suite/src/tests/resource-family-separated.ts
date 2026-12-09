@@ -68,6 +68,28 @@ export function open(family: ResourcesFamily): Promise<Facet> {
   );
 }
 
+/**
+ * The separated fixture, or undefined when the target defines none. A case for a duty Core imposes in every deployment
+ * shape runs on the target's own protected reads when this is undefined, and keeps its wire verdict; only the checks
+ * that read the AS lookup capture need the facet.
+ */
+export function openIfSeparated(family: ResourcesFamily): Promise<Facet> | undefined {
+  return family.openSeparatedResources ? open(family) : undefined;
+}
+
+/**
+ * The separated fixture, else the target's own introspection facet, else a typed Not run naming that member. For a
+ * duty whose controls (a changed answer, a published preset) live on the facet, not on the separated boundary.
+ */
+export async function openOrIntrospection(family: ResourcesFamily, need: string): Promise<Facet> {
+  return (await openIfSeparated(family)) ?? colocatedNeeds(family.introspection, "resources.introspection", need);
+}
+
+/** Stop with a typed reason naming the adapter member a co-located run needs, when the case has no wire-only route. */
+export function colocatedNeeds<Value>(value: Value | undefined, member: string, text: string): Value {
+  return needed(value, reason.control(member, text));
+}
+
 function detailPath(family: ResourcesFamily): string {
   const { records, streams } = family.fixture.cast;
   return `/streams/${encodeURIComponent(streams.primary)}/records/${encodeURIComponent(records.shared)}`;
@@ -85,8 +107,8 @@ function recordGrant(family: ResourcesFamily, both = false): Promise<ResourceGra
   ]);
 }
 
-function ownerToken(family: ResourcesFamily, facet: Facet): string {
-  established(facet.ownerSelfExport !== false, reason.fixture("self-export", SELF_EXPORT));
+function ownerToken(family: ResourcesFamily, facet: Facet | undefined): string {
+  established((facet ?? family.introspection)?.ownerSelfExport !== false, reason.fixture("self-export", SELF_EXPORT));
   return needed(
     family.ownerToken,
     reason.control("resources.ownerToken", "An issued owner bearer for the separated resource fixture")
@@ -117,7 +139,7 @@ interface Exchange {
 
 export async function read(
   family: ResourcesFamily,
-  facet: Facet,
+  facet: Facet | undefined,
   seen: Observation,
   token: string,
   options: {
@@ -144,17 +166,17 @@ export async function read(
   } else if (unsupportedVersion) {
     version = "9000.1.0";
   }
-  const handle = facet.requests().length;
-  const cursor = facet.calls().length;
+  const handle = facet?.requests().length ?? 0;
+  const cursor = facet?.calls().length ?? 0;
   const response = await seen.get(family, path, {
     ...(!basic && { token }),
     headers: { [VERSION]: version, ...(basic && { Authorization: `Basic ${token}` }) },
     query,
     ...(unsupportedVersion && { observeVersion: true }),
   });
-  const requests = facet.requests().slice(handle);
+  const requests = facet?.requests().slice(handle) ?? [];
   const [protectedRequest] = requests;
-  if (requireTrace) {
+  if (facet && requireTrace) {
     established(
       (!isNonDecision(response.status) || (response.status === 302 && path.startsWith("/blobs/"))) &&
         requests.length === 1 &&
@@ -166,10 +188,7 @@ export async function read(
       )
     );
   }
-  const calls = facet
-    .calls()
-    .slice(cursor)
-    .filter(({ inbound }) => inbound === protectedRequest?.inbound);
+  const calls = (facet?.calls().slice(cursor) ?? []).filter(({ inbound }) => inbound === protectedRequest?.inbound);
   for (const call of calls) {
     seen.cite(describeLookup(call));
   }
@@ -468,15 +487,17 @@ const kinds = defineCase("separated-introspection-selects-token-kind", ["8.L1958
 });
 
 const bearer = defineCase("separated-owner-and-client-use-bearer-format", ["8.L2028b"], async (family) => {
-  const facet = await open(family);
+  const facet = await openIfSeparated(family);
   const probe = (kind: "owner" | "client") => {
     const seen = phase(`RFC 6750 bearer format for the ${kind} token`);
     return observeLeg(seen, async () => {
       const token = kind === "owner" ? ownerToken(family, facet) : (await recordGrant(family)).token;
-      await facet.advance(MAX_AGE + 1);
+      await facet?.advance(MAX_AGE + 1);
       const valid = await read(family, facet, seen, token);
       const other = await read(family, facet, seen, token, { basic: true, requireTrace: false });
-      active(valid, kind, `the active ${kind} context for the Bearer request`);
+      if (facet) {
+        active(valid, kind, `the active ${kind} context for the Bearer request`);
+      }
       check(
         seen,
         family,
@@ -502,7 +523,10 @@ const versions = defineCase(
   "separated-grant-declaration-and-http-versions-are-independent",
   ["7-1469-1"],
   async (family) => {
-    const facet = await open(family);
+    const facet = await openOrIntrospection(
+      family,
+      "The introspection facet (unsupportedVersions, answer, restore): the grant schema major and the declaration revision must change at the issuer, independent of the HTTP contract version, and the resource server's lookup must be captured."
+    );
     const seen = phase("Three independent version inputs on a separated resource read");
     return observeLeg(seen, async () => {
       const unsupported = needed(
@@ -1010,7 +1034,12 @@ function presetContext(
 }
 
 const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change", ["7-1387-5"], async (family) => {
-  const facet = await open(family);
+  const facet = await openOrIntrospection(
+    family,
+    "The introspection facet's publishPreset and grantFromPreset: a disposable source whose selection preset can be revised, and grants issued from it."
+  );
+  // Without a separated fixture the read is judged on the wire; the AS lookup capture is not available to compare.
+  const trace = family.openSeparatedResources ? facet : undefined;
   const publish = needed(
     facet.publishPreset,
     reason.control("resources.publishPreset", "A disposable source whose selection preset can be revised")
@@ -1030,8 +1059,10 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
   await publish(preset, selection(originalFields));
   const original = await issue(preset);
   const originalVersion = issuedPreset(original, preset, name, originalFields);
-  const before = await read(family, facet, seen, original.token);
-  presetContext(before, original, preset, originalVersion, name, originalFields);
+  const before = await read(family, trace, seen, original.token);
+  if (trace) {
+    presetContext(before, original, preset, originalVersion, name, originalFields);
+  }
   const priorData = object(object(before.response.json).data);
   established(
     detail(family, before.response) && priorData.title === titles.sharedFirst && !("body" in priorData),
@@ -1049,8 +1080,10 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
     currentVersion !== originalVersion && current.grantId !== original.grantId,
     reason.fixture("separately-issued-grant-revised-preset", "A separately issued grant from the revised preset")
   );
-  const fresh = await read(family, facet, seen, current.token);
-  presetContext(fresh, current, preset, currentVersion, name, currentFields);
+  const fresh = await read(family, trace, seen, current.token);
+  if (trace) {
+    presetContext(fresh, current, preset, currentVersion, name, currentFields);
+  }
   const currentData = object(object(fresh.response.json).data);
   established(
     detail(family, fresh.response) && typeof currentData.body === "string" && !("title" in currentData),
@@ -1060,8 +1093,10 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
     )
   );
 
-  const after = await read(family, facet, seen, original.token);
-  presetContext(after, original, preset, originalVersion, name, originalFields);
+  const after = await read(family, trace, seen, original.token);
+  if (trace) {
+    presetContext(after, original, preset, originalVersion, name, originalFields);
+  }
   check(
     seen,
     family,

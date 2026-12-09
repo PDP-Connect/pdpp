@@ -36,6 +36,10 @@ const MISSING_FIXTURE = "Requires actual ordinary AS/RS captures from separatedI
  * excused by it.
  */
 function separatedGate(adapter: Parameters<typeof topologyDecision>[1], cite?: CoreCondition): CaseVerdict | undefined {
+  // A duty with no separation condition of its own runs on whatever captures the target supplies, in any topology.
+  if (!cite && adapter.separatedIntrospectionFixture !== undefined) {
+    return;
+  }
   const decision = topologyDecision("separated-deployment", adapter, cite);
   switch (decision.outcome) {
     case "applies":

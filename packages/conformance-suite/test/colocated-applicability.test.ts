@@ -261,12 +261,23 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
     assert.equal(decision.condition.coreLine, 2006);
   });
 
-  it("a manifest cannot suppress a boundary the suite can observe", () => {
+  it("a manifest cannot suppress a boundary the target claims", () => {
     const manifest: ApplicabilityDeclarations = { topology: { state: "co-located", evidence: [MANIFEST] } };
-    for (const witnessed of [target(true, manifest), target(false, manifest, () => Promise.resolve(null))]) {
-      const decision = topologyDecision("separated-deployment", witnessed);
-      assert.ok(decision.outcome === "applies" && decision.contradiction, JSON.stringify(decision));
-    }
+    const decision = topologyDecision("separated-deployment", target(true, manifest));
+    assert.ok(decision.outcome === "applies" && decision.contradiction, JSON.stringify(decision));
+  });
+
+  it("an introspection hook is not proof of separation once a topology is declared", () => {
+    const hook = () => Promise.resolve(null);
+    const manifest: ApplicabilityDeclarations = { topology: { state: "co-located", evidence: [MANIFEST] } };
+    assert.equal(topologyDecision("separated-deployment", target(false, manifest, hook)).outcome, "not-applicable");
+    // With no declaration at all, the hook still starts the duty.
+    assert.equal(topologyDecision("separated-deployment", target(false, undefined, hook)).outcome, "applies");
+    // An unknown declaration is not resolved by a hook.
+    assert.equal(
+      topologyDecision("separated-deployment", target(false, { topology: { state: "unknown" } }, hook)).outcome,
+      "not-run"
+    );
   });
 
   it("a separated flag cannot remove the co-located duty without evidence of separation", () => {
@@ -293,11 +304,11 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
     };
     const decision = topologyDecision("co-located-deployment", target(false, separated));
     assert.ok(decision.outcome === "applies" && decision.contradiction, JSON.stringify(decision));
-    const witnessed = topologyDecision(
+    const withHook = topologyDecision(
       "co-located-deployment",
       target(false, separated, () => Promise.resolve(null))
     );
-    assert.equal(legacyOutcomeName(witnessed.outcome), "not-applicable");
+    assert.ok(withHook.outcome === "applies" && withHook.contradiction, JSON.stringify(withHook));
   });
 
   it("a co-located manifest beside a separated flag records the contradiction on the co-located duty", () => {
