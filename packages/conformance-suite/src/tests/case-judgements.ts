@@ -375,10 +375,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "AS-18a":
       "for a separated AS and RS the bindings come back in the resource server's authenticated introspection response; the suite has no authenticated resource-server introspection call, so that response is not observed",
   },
-  "AS-10/token-family-first-single-use-window": {
-    "7.L1483-1":
-      "the Core duty says the first single_use token's expiration SHOULD be short but gives no numeric bound, so the suite has no threshold to judge the observed lifetime against; the lifetime is measured by this case and the duty is left to the owner's review",
-  },
   "S10-token-security-12/token-family-code-replay-refused": ALL,
   "AS-19a/token-family-concurrent-code-redemption": ALL,
   // Its interruption control, `crashAfterNextRevocation`, stops the AS after every effect. The records that need a stop

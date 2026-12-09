@@ -22,7 +22,7 @@ import { arrange } from "../harness/runner.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
 import type { TestedExample } from "../report/tested-example.ts";
 import { SAMPLED_PASS_NOTE } from "../report/tested-example.ts";
-import { isUndecidedOutcome, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
+import { INPUT, isUndecidedOutcome, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
 
@@ -818,11 +818,28 @@ function capturedSingleUse(known: NonNullable<CapturedTokenIntrospectionLifecycl
   return { disclosure, decision };
 }
 
+/**
+ * 7.L1483-1: the first single-use token's expiration SHOULD be short, and Core gives no bound. The suite measures the
+ * lifetime and leaves the judgement to a person; it never passes or fails the duty on a threshold it invented.
+ */
+function shortExpiryForReview(seconds: number | undefined): AssertionOutcome {
+  if (seconds === undefined || !(seconds > 0) || !Number.isFinite(seconds)) {
+    return unresolved("First single-use token lifetime", "A finite expiry measured from the issued token");
+  }
+  return {
+    outcome: "not-run",
+    reason: reason.input(
+      INPUT.review("single-use-expiry-short"),
+      `The first single-use token's expiration was measured at ${seconds} s. Core says it SHOULD be short and gives no bound, so a person judges the value.`
+    ),
+  };
+}
+
 /** The single-use window decision. `expiry` receives the 8.L2000a observation from the positive introspection. */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep the ordered clock, token and replay observations together so their precedence stays visible.
 async function singleUseWindowDecision(
   supplied: CapturingTokenFamily,
-  expiry: { exp?: AssertionOutcome }
+  expiry: { exp?: AssertionOutcome; lifetimeSeconds?: number }
 ): Promise<AssertionOutcome> {
   const { subject: family, requestExpiry } = expiryFamily(supplied);
   const advance = needed(
@@ -848,6 +865,9 @@ async function singleUseWindowDecision(
     "The positive response for the single-use token omitted exp."
   );
   const opened = epoch(granted.grant.issued_at);
+  if (typeof status.body.exp === "number" && Number.isSafeInteger(status.body.exp) && Number.isFinite(opened)) {
+    expiry.lifetimeSeconds = status.body.exp - opened / WHOLE_SECOND_MS;
+  }
   const grantExpiry = epoch(granted.grant.expires_at);
   established(
     Number.isFinite(grantExpiry),
@@ -900,11 +920,6 @@ async function singleUseWindowDecision(
     readBody !== null &&
     Array.isArray((readBody as { data?: unknown }).data) &&
     (readBody as { data: readonly unknown[] }).data.length > 0;
-  const readRefused =
-    read?.status === 401 &&
-    BEARER_CHALLENGE.test(read.headers.get("WWW-Authenticate") ?? "") &&
-    bearerInvalidToken(read.headers.get("WWW-Authenticate") ?? "") &&
-    object(object(readBody).error).code === "authentication_error";
   const issuanceBody = object(again?.json);
   const replayDetails = rows(issuanceBody.authorization_details);
   const replayGrant = object(object(replayDetails[0]).grant);
@@ -925,16 +940,30 @@ async function singleUseWindowDecision(
   if (read && read.status === 200 && !readServed) {
     return unresolved("Post-expiry single-use Core read", "A decoded Core read decision for the issued grant");
   }
-  if (after.active !== false || !(readRefused || readServed) || !issuanceRefused) {
+  const readDecided = !!read && read.status >= 400 && read.status < 500 && !isNonDecision(read.status);
+  if (after.active !== false || !read || !readDecided || !again || isNonDecision(again.status)) {
+    // An answer that did not arrive or was a transient non-decision: asking again can settle it.
     return unresolved(
       "Single-use token after its deadline",
-      "A decoded inactive status, token refusal and grant-bound invalid_grant issuance refusal"
+      "A decoded inactive status, a decided refusal of the read and a decided answer to the repeated code redemption"
     );
   }
-  return unresolved(
-    "Single-use grant consumption",
-    "An issuance decision independently bound to the consumed grant, plus atomic first-token consumption and refresh-family behavior"
-  );
+  // The token is inactive, the read is refused and the repeated redemption issued nothing. A pass needs more than the
+  // case observes, so the record stays Not run and names what is missing; the answers above are recorded with it.
+  const bound = issuanceRefused ? "and names the consumed grant" : "without naming a grant";
+  return {
+    outcome: "not-run",
+    reason: reason.fixture(
+      "single-use-consumption-evidence",
+      "An issuance decision independently bound to the consumed grant, plus atomic first-token consumption and refresh-family behavior"
+    ),
+    evidence: [
+      {
+        source: "Single-use token after its deadline",
+        observation: `Introspection reported it inactive and the read was refused ${read.status}; the repeated code redemption was answered ${again.status} ${text(issuanceBody.error) ?? "with no error"} ${bound}.`,
+      },
+    ],
+  };
 }
 
 const singleUseWindow = defineCase(
@@ -944,9 +973,15 @@ const singleUseWindow = defineCase(
     const known = (await family.capturedIntrospectionLifecycle?.())?.singleUse;
     if (known) {
       const { disclosure, decision } = capturedSingleUse(known);
-      return { byRecord: { "AS-10": decision, "8.L2000a": disclosure } };
+      return {
+        byRecord: {
+          "AS-10": decision,
+          "8.L2000a": disclosure,
+          "7.L1483-1": shortExpiryForReview(known.reportedExp - known.initial.at / WHOLE_SECOND_MS),
+        },
+      };
     }
-    const expiry: { exp?: AssertionOutcome } = {};
+    const expiry: { exp?: AssertionOutcome; lifetimeSeconds?: number } = {};
     const decision = await singleUseWindowDecision(family, expiry);
     const { capture } = family;
     return {
@@ -961,6 +996,7 @@ const singleUseWindow = defineCase(
           "first-introspection",
           ["Token introspection"]
         ),
+        "7.L1483-1": shortExpiryForReview(expiry.lifetimeSeconds),
       },
     };
   },
