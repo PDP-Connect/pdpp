@@ -17,8 +17,8 @@ const earlierStream: StreamFixture = {
 
 // No server is started. The fixture's unused token slot is just an inert string.
 class InertFixtureAdapter extends SelfTestAdapter {
-  override async ownerToken(): Promise<string> {
-    return "unused-fixture-marker";
+  override ownerToken(): Promise<string> {
+    return Promise.resolve("unused-fixture-marker");
   }
 }
 

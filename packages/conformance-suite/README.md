@@ -470,14 +470,14 @@ The case result identifies the observation. The requirements report records each
 
 Every file the suite writes uses the same six verdicts for a case, a record, a clause and a numbered item. Each verdict that is not Pass carries a typed reason: a code that says who acts, and a line of suite text.
 
-| Verdict          | Meaning                                                                                                          | Blocks a claim |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------- | -------------- |
-| `pass`           | Every tested example passed.                                                                                     | No             |
-| `warning`        | A SHOULD-level departure was observed. It never blocks a claim.                                                  | No             |
-| `fail`           | A MUST-level violation was observed.                                                                             | Yes            |
-| `inconclusive`   | The case ran, but the answer did not decide the predicate. Run it again.                                         | Yes            |
-| `not-run`        | The case needs something first: a control, an input, a fixture or a review. The reason names it.                 | Yes            |
-| `error`          | The suite or the adapter broke, or the suite owes another case for this record.                                  | Yes            |
+| Verdict        | Meaning                                                                                          | Blocks a claim |
+| -------------- | ------------------------------------------------------------------------------------------------ | -------------- |
+| `pass`         | Every tested example passed.                                                                     | No             |
+| `warning`      | A SHOULD-level departure was observed. It never blocks a claim.                                  | No             |
+| `fail`         | A MUST-level violation was observed.                                                             | Yes            |
+| `inconclusive` | The case ran, but the answer did not decide the predicate. Run it again.                         | Yes            |
+| `not-run`      | The case needs something first: a control, an input, a fixture or a review. The reason names it. | Yes            |
+| `error`        | The suite or the adapter broke, or the suite owes another case for this record.                  | Yes            |
 
 Two more words are not verdicts. `not-applicable` means evidence shows the record does not apply to the target, with a capability or role as its basis. `uncovered` means no case in this suite release decides the record; it is a fact about the suite release, and it never reads as a pass. A failing observation against a MAY or a plain statement is an `error` that names the governing MUST, because those records cannot themselves be broken. See [the verdict model](docs/verdict-model.md).
 
