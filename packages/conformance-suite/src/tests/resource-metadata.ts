@@ -6,9 +6,10 @@ import { errorBody, isNonDecision, request, requestCore, VERSION_ASSERTION_RECOR
 import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
 import { rawHeaderFetch } from "../harness/raw-fetch.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, shareObservation } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass, shareObservation } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import type { CoreCondition } from "../requirements/catalog.ts";
 import { matchesFreshnessMembership } from "./freshness-membership.ts";
 import { advertisedGranularity, wholeUnixSecond } from "./freshness-time.ts";
 import { object, rows } from "./record-wire.ts";
@@ -158,17 +159,14 @@ async function captureClientFreshnessWithMetadata(context: CaseContext) {
   }
   const { samples, complete, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
   if (!samples.length) {
-    return {
-      kind: "unavailable" as const,
-      // Freshness is a MAY (Core 2175); the 2195 and 2604 duties begin only once it is attached.
-      // An incomplete capture can still change on a rerun, so only a complete one is decided.
-      verdict: complete
-        ? notRun(
-            reason.input("capability:freshness", "The stream listing, metadata and record page attached no freshness."),
-            evidence
-          )
-        : inconclusive("Requires successful reads of the sampled Core freshness surfaces.", evidence),
-    };
+    // Freshness is a MAY (Core 2175); the 2195 and 2604 duties begin only once it is attached.
+    // An incomplete capture can still change on a rerun, so only a complete one is decided.
+    return complete
+      ? { kind: "absent" as const, evidence }
+      : {
+          kind: "unavailable" as const,
+          verdict: inconclusive("Requires successful reads of the sampled Core freshness surfaces.", evidence),
+        };
   }
   const samplesWithEntries = samples.flatMap(({ body, receivedAt }) =>
     Array.isArray(body.freshness)
@@ -198,9 +196,38 @@ async function captureClientFreshnessWithMetadata(context: CaseContext) {
 type FreshnessObservation = Awaited<ReturnType<typeof captureClientFreshnessWithMetadata>>;
 const observeClientFreshness = shareObservation(captureClientFreshnessWithMetadata);
 
+// Each condition is the linked record's own trigger text (src/requirements/records/sec8.ts 8.5-4, 8.10-5, 8.10-6).
+const CONDITION_8_5_4: CoreCondition = {
+  coreLine: 2040,
+  condition: "when the resource server attaches `freshness` to a client-token response",
+};
+const CONDITION_8_10_5: CoreCondition = {
+  coreLine: 2175,
+  condition:
+    "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
+};
+const CONDITION_8_10_6: CoreCondition = { coreLine: 2195, condition: "In a client-token response" };
+// Tests with no linked record: the RS-25 trigger (Core 2604) that the multi-instance sibling also uses.
+const CONDITION_RS_25: CoreCondition = { coreLine: 2604, condition: "When it attaches `freshness`" };
+
+function freshnessAbsent(condition: CoreCondition, evidence: readonly Evidence[]): CaseVerdict {
+  return notApplicable(
+    "Core 2175 makes freshness optional; the client-token stream listing, stream metadata and record page attach no `freshness` member, so this duty does not arise.",
+    {
+      condition,
+      evidence: evidence.map((exchange) => ({
+        source: `${exchange.request.method} ${exchange.request.url}`,
+        observation: `HTTP ${exchange.response.status}; the decoded body carries no \`freshness\` member.`,
+      })),
+    },
+    evidence
+  );
+}
+
 function freshnessCase(
   slug: string,
   assertion: string,
+  condition: CoreCondition,
   judge: (capture: Extract<FreshnessObservation, { kind: "observed" }>) => CaseVerdict | Promise<CaseVerdict>
 ): ConformanceCase {
   return {
@@ -212,6 +239,9 @@ function freshnessCase(
       if (capture.kind === "unavailable") {
         return capture.verdict;
       }
+      if (capture.kind === "absent") {
+        return freshnessAbsent(condition, capture.evidence);
+      }
       const verdict = await judge(capture);
       // A pass needs every sampled surface; an observed defect on any of them stands without the rest.
       return verdict.outcome === "pass" && !capture.complete
@@ -221,8 +251,13 @@ function freshnessCase(
   };
 }
 
-function freshnessIntervalCase(slug: string, assertion: string, check: "alignment" | "closure"): ConformanceCase {
-  return freshnessCase(slug, assertion, async ({ samplesWithEntries, metadata }) => {
+function freshnessIntervalCase(
+  slug: string,
+  assertion: string,
+  condition: CoreCondition,
+  check: "alignment" | "closure"
+): ConformanceCase {
+  return freshnessCase(slug, assertion, condition, async ({ samplesWithEntries, metadata }) => {
     const { metadata: body, evidence } = await metadata();
     const granularity = advertisedGranularity(body);
     if (granularity === undefined || granularity <= 0) {
@@ -543,6 +578,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
   freshnessCase(
     "client-freshness-granularity-is-advertised",
     "Protected resource metadata declares a granularity when a sampled client response attaches freshness.",
+    CONDITION_8_5_4,
     async (capture) => {
       const { metadata, decisive, evidence } = await capture.metadata();
       const outcome = freshnessDeclarationOutcome(metadata, decisive);
@@ -560,6 +596,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
   freshnessCase(
     "client-freshness-omits-failure-time",
     "Sampled client freshness entries omit last_failure_at.",
+    CONDITION_RS_25,
     ({ samplesWithEntries, evidence }) => {
       if (samplesWithEntries.some(({ entry }) => entry && Object.hasOwn(entry, "last_failure_at"))) {
         return fail("Client freshness disclosed last_failure_at.", evidence);
@@ -572,6 +609,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
   freshnessCase(
     "client-freshness-granularity-is-at-least-an-hour",
     "The advertised client freshness granularity is an integer of at least 3600 seconds.",
+    CONDITION_8_10_5,
     async (capture) => {
       const { metadata, evidence } = await capture.metadata();
       if (!(metadata && Object.hasOwn(metadata, "pdpp_freshness_granularity_seconds"))) {
@@ -590,11 +628,13 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
   freshnessIntervalCase(
     "client-freshness-aligns-with-declared-granularity",
     "Each sampled client freshness timestamp identifies a boundary at the declared granularity.",
+    CONDITION_RS_25,
     "alignment"
   ),
   freshnessIntervalCase(
     "client-freshness-uses-closed-intervals",
     "An aligned client freshness timestamp is visible only after its interval ends.",
+    CONDITION_8_10_6,
     "closure"
   ),
   {
@@ -609,8 +649,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
         return notRun(reason.fixture("seeded-streams", "Requires a seeded stream and a frozen client grant."));
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
-      const instances = grant && frozenInstanceIds(grant, stream.name);
-      if (!(grant && instances)) {
+      if (!grant) {
         return notRun(
           reason.fixture(
             "frozen-issuer-instance-handles",
@@ -619,6 +658,19 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
         );
       }
       const { samples, complete, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
+      // Absence is decided from the observed reads, so it needs no instance handles from the grant.
+      if (complete && samples.length === 0) {
+        return freshnessAbsent(CONDITION_RS_25, evidence);
+      }
+      const instances = frozenInstanceIds(grant, stream.name);
+      if (!instances) {
+        return notRun(
+          reason.fixture(
+            "frozen-issuer-instance-handles",
+            "Requires instance handles from the issued grant for the sampled stream."
+          )
+        );
+      }
       if (samples.some(({ body }) => !matchesFreshnessMembership(body.freshness, instances))) {
         return fail(
           "A client freshness array did not list exactly the frozen grant's instance handles without stream.",
@@ -628,12 +680,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       if (!complete) {
         return inconclusive("Requires successful reads of the sampled Core freshness surfaces.", evidence);
       }
-      return samples.length
-        ? pass(evidence)
-        : notRun(
-            reason.input("capability:freshness", "The stream listing, metadata and record page attached no freshness."),
-            evidence
-          );
+      return pass(evidence);
     },
   },
 ];

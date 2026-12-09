@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { IssuedGrant } from "../src/harness/adapter.ts";
+import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { RESOURCE_METADATA_CASES } from "../src/tests/resource-metadata.ts";
 import { runWire } from "./fixtures/wire-case.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
@@ -107,5 +108,37 @@ describe("RS-25 freshness: an observed defect is judged although a peer surface 
       const result = await run(slug, { listing: [good], metadata: [good], records: [good] });
       assert.equal(legacyOutcomeName(result.outcome), "pass", `${slug}: ${legacyDetail(result)}`);
     }
+  });
+});
+
+describe("RS-25 freshness: a complete capture with no freshness is not applicable", () => {
+  const absent = { listing: undefined, metadata: undefined, records: undefined };
+  // Each linked case carries its own record's trigger; tests with no linked record carry the RS-25 trigger (Core 2604).
+  const linked: readonly (readonly [string, string | undefined])[] = [
+    ["client-freshness-granularity-is-advertised", "8.5-4"],
+    ["client-freshness-granularity-is-at-least-an-hour", "8.10-5"],
+    ["client-freshness-uses-closed-intervals", "8.10-6"],
+    ["client-freshness-aligns-with-declared-granularity", undefined],
+    ["client-freshness-omits-failure-time", undefined],
+    ["client-freshness-matches-frozen-instance-membership", undefined],
+  ];
+
+  it("reports not applicable, with the record's own condition, for each client freshness case", async () => {
+    for (const [slug, recordId] of linked) {
+      // biome-ignore lint/performance/noAwaitInLoops: each case owns a loopback server.
+      const result = await run(slug, absent);
+      assert.equal(result.outcome, "not-applicable", `${slug}: ${legacyDetail(result)}`);
+      const record = recordId === undefined ? undefined : CORE_RECORDS.find(({ id }) => id === recordId);
+      const trigger = record?.trigger as { coreLine: number; condition: string } | undefined;
+      const expected = trigger
+        ? { coreLine: trigger.coreLine, condition: trigger.condition }
+        : { coreLine: 2604, condition: "When it attaches `freshness`" };
+      assert.deepEqual(result.applicability?.condition, expected, slug);
+    }
+  });
+
+  it("stays not verified when a peer surface is unavailable", async () => {
+    const result = await run("client-freshness-omits-failure-time", { listing: undefined, metadata: undefined });
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });
