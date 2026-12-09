@@ -487,6 +487,12 @@ export interface LocalizedConsentReview {
   readonly approveAndReadRetainedDisplay?: () => Promise<readonly ConsentDisplayValue[] | null>;
   /** Read the binding from the target's artifact and revision input, when separately observable. */
   readonly boundDisplay?: readonly ConsentDisplayValue[];
+  /**
+   * Declared by the adapter when the target has no owner language preference to set (Core makes it optional:
+   * "when one exists"). The owner-preference scenario is then not applicable. Leave absent when the target has
+   * one; a target's silence is never read as this declaration.
+   */
+  readonly ownerLanguagePreference?: "unsupported";
   readonly rendered: readonly ConsentDisplayValue[];
   readonly revisionDisplay?: readonly ConsentDisplayValue[];
 }

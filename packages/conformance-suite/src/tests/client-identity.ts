@@ -253,13 +253,15 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           !outcome.accepted &&
           outcome.documentFetched === true &&
           !outcome.policyDenied &&
-          outcome.status >= 400 &&
-          outcome.errorCode === "invalid_client"
+          outcome.status >= 400
         ) {
+          // Core names no error code for a refused identity document (6.1-2, Core 1021-1023), so any 4xx refusal
+          // after the fetch decides. The valid control above was accepted on this host, so the mismatch is the only
+          // difference. RFC 6749 4.1.2.1 puts invalid_request, not invalid_client, on the authorization endpoint.
           return pass(evidence);
         }
         return inconclusive(
-          "An HTTPS identity validation control and an observed refusal specifically for the mismatched client_id.",
+          "An HTTPS identity validation control and an observed client-error refusal of the mismatched client_id after its document was fetched.",
           evidence
         );
       } finally {

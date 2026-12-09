@@ -148,6 +148,29 @@ describe("localized approval oracles use render and retained evidence independen
     });
   }
 
+  it("skips only the owner-preference scenario when the target declares it has no owner preference", async () => {
+    const conformanceCase = ALL_CASES.find(
+      ({ caseId }) => caseId === "AS-34/localized-consent-selects-owner-request-or-default-language"
+    );
+    assert.ok(conformanceCase);
+    const withoutPreference = (declare: boolean) => {
+      const adapter = new SelfTestAdapter() as TargetAdapter;
+      adapter.renderLocalizedConsent = (input) => {
+        const review = consentObservation(input);
+        return Promise.resolve(
+          input.ownerLanguage
+            ? { ...review, rendered: [DISPLAY_BY_LANGUAGE.fr], ...(declare && { ownerLanguagePreference: "unsupported" as const }) }
+            : review
+        );
+      };
+      return adapter;
+    };
+    const declared = await runCase(conformanceCase, makeContext(withoutPreference(true), []));
+    assert.equal(legacyOutcomeName(declared.outcome), "pass", legacyDetail(declared));
+    const silent = await runCase(conformanceCase, makeContext(withoutPreference(false), []));
+    assert.equal(legacyOutcomeName(silent.outcome), "fail", legacyDetail(silent));
+  });
+
   it("fails when a malformed locale is shortened to a supported language", async () => {
     const conformanceCase = ALL_CASES.find(
       ({ caseId }) => caseId === "AS-34/localized-consent-selects-owner-request-or-default-language"

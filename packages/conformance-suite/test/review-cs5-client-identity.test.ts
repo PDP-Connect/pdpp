@@ -121,6 +121,13 @@ it("a trusted HTTPS negative control accepts a decoded identity refusal after fe
   assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(ACCEPT, refused, true))).outcome), "pass");
 });
 
+it("a trusted HTTPS negative control accepts a 400 invalid_request refusal after fetch, since Core names no code", async () => {
+  const refused = { accepted: false, status: 400, errorCode: "invalid_request", documentFetched: true };
+  assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(ACCEPT, refused, true))).outcome), "pass");
+  const noCode = { accepted: false, status: 400, documentFetched: true };
+  assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(ACCEPT, noCode, true))).outcome), "pass");
+});
+
 it("a purported acceptance without evidence of fetching the mismatched document is undecided", async () => {
   const outcome = await run(NEGATIVE, new Scripted(ACCEPT, { accepted: true, status: 200 }, true));
   assert.equal(legacyOutcomeName(outcome.outcome), "not-verified");

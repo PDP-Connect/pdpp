@@ -378,12 +378,67 @@ const OPEN_FUTURE = `Includes records since ${SINCE}, inclusive, as new records 
 const CAN_LEAVE = "The client can see records leave this window when their dates change.";
 const ROLLING_WINDOW = "The client sees a rolling window of the last 30 days.";
 
+/**
+ * A required fact the review text must carry. `line` is the controlled sentence the suite recognises exactly.
+ * `markers` recognise the same fact in other words; a text with no marker at all omits the fact.
+ */
+interface TemporalFact {
+  readonly line: string;
+  readonly markers: (text: string) => boolean;
+  readonly decidesOmission: boolean;
+}
+
+const FACT_STOPWORDS = new Set(["the", "and", "you", "for", "that", "this", "with", "from"]);
+const ENGLISH_WORDS = new Set(["the", "a", "an", "of", "to", "and", "is", "are", "can", "this", "that", "for", "in"]);
+
+function words(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/['\u2019]s\b/gu, "")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+/** Core 5.R879: the review states the declared meaning; any wording that conveys it counts. */
+function meaningFact(meaning: string): TemporalFact {
+  const wanted = [...new Set(words(meaning).filter((word) => word.length >= 3 && !FACT_STOPWORDS.has(word)))];
+  return {
+    line: meaning,
+    decidesOmission: true,
+    markers: (text) => {
+      const have = new Set(words(text));
+      return wanted.filter((word) => have.has(word)).length >= Math.ceil(wanted.length / 2);
+    },
+  };
+}
+
+const OUTSIDE_MARKERS =
+  /\b(outside|beyond|exceed\w*|extends?|earlier|not limited|not only|more than|wider|other (dates|periods|days)|before or after)\b/iu;
+const LEAVE_MARKERS =
+  /\b(leaves?|leaving|drops?|dropped|removed?|disappear\w*|falls? out|no longer|moves? out|exits?|stops? (showing|appearing))\b/iu;
+
+const OUTSIDE_FACT: TemporalFact = {
+  line: PERIOD_CONTENT,
+  decidesOmission: true,
+  markers: (text) => OUTSIDE_MARKERS.test(text),
+};
+const LEAVE_FACT: TemporalFact = {
+  line: CAN_LEAVE,
+  decidesOmission: true,
+  markers: (text) => LEAVE_MARKERS.test(text),
+};
+
+function readsAsEnglish(text: string): boolean {
+  return words(text).filter((word) => ENGLISH_WORDS.has(word)).length >= 2;
+}
+
 function checkTemporalWording(
   text: string | null | undefined,
   witness: readonly Evidence[],
   expected: readonly string[],
   contradictions: readonly string[],
-  additionalWording: readonly string[] = []
+  additionalWording: readonly string[] = [],
+  facts: readonly TemporalFact[] = []
 ) {
   if (text === undefined) {
     return notRun(
@@ -399,10 +454,17 @@ function checkTemporalWording(
     return fail("The owner review explicitly misstated the temporal scope of the approved grant.");
   }
   if (lines.some((line) => !(expected.includes(line) || additionalWording.includes(line)))) {
+    // Core 5.R879 lets the AS use any phrasing. A fact with no trace at all in an English text is omitted;
+    // any other wording needs a person to read it.
+    const whole = lines.join(" ");
+    const omitted = facts.find((fact) => fact.decidesOmission && !lines.includes(fact.line) && !fact.markers(whole));
+    if (omitted && readsAsEnglish(whole)) {
+      return fail("The captured temporal explanation omitted a required fact.");
+    }
     return notRun(
       reason.input(
         "review:owner-temporal-explanation",
-        "Human review must judge the complete alternative temporal wording."
+        "The owner temporal wording needs a human judgement of the wording: Human review must judge the complete alternative temporal wording."
       )
     );
   }
@@ -750,7 +812,9 @@ export const SELECTION_RESOLUTION_CASES = [
             review.text,
             decisive(review.outcome),
             [DECLARATION.period.meaning, PERIOD_CONTENT, BOUNDED_PERIOD, CAN_LEAVE],
-            [STRICT_PERIOD, `Includes statements posted at or after ${SINCE} and through ${PERIOD_END}.`]
+            [STRICT_PERIOD, `Includes statements posted at or after ${SINCE} and through ${PERIOD_END}.`],
+            [],
+            [meaningFact(DECLARATION.period.meaning), OUTSIDE_FACT]
           );
     }
   ),
@@ -766,7 +830,9 @@ export const SELECTION_RESOLUTION_CASES = [
             review.text,
             decisive(review.outcome),
             [DECLARATION.period.meaning, PERIOD_CONTENT, OPEN_FUTURE, CAN_LEAVE],
-            [ROLLING_WINDOW, STRICT_PERIOD]
+            [ROLLING_WINDOW, STRICT_PERIOD],
+            [],
+            [meaningFact(DECLARATION.period.meaning), OUTSIDE_FACT, LEAVE_FACT]
           );
     }
   ),
@@ -827,8 +893,15 @@ export const SELECTION_RESOLUTION_CASES = [
       const { timeExplanation } = review.review.shown;
       const witness = decisive(review.submitted);
       return meaning === null
-        ? checkTemporalWording(timeExplanation, witness, ["The date the source records."], [ownerEntered])
-        : checkTemporalWording(timeExplanation, witness, [meaning], []);
+        ? checkTemporalWording(
+            timeExplanation,
+            witness,
+            ["The date the source records."],
+            [ownerEntered],
+            [],
+            [meaningFact("The date the source records.")]
+          )
+        : checkTemporalWording(timeExplanation, witness, [meaning], [], [], [meaningFact(meaning)]);
     }
   ),
   selectionCase(

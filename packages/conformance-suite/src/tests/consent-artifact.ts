@@ -88,7 +88,7 @@ export function reviewWordingOutcome(
       outcome: "not-run",
       reason: reason.input(
         INPUT.review("owner-review-wording"),
-        `This duty needs review of the captured page: wording about ${topic} was not recognized.`
+        `This duty needs a human judgement of the wording on the captured page: wording about ${topic} was not recognized.`
       ),
     };
   }
@@ -779,6 +779,11 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       for (const scenario of scenarios) {
         // biome-ignore lint/performance/noAwaitInLoops: owner language is target state which the adapter changes between renders.
         const review = await adapter.renderLocalizedConsent({ ...LOCALIZED_LABEL, ...scenario.preferences });
+        // Core 5 (Display language): the owner's own preference leads the list "when one exists". A target that
+        // declares it has none has nothing to set, so this scenario does not apply. Silence does not declare it.
+        if ("ownerLanguage" in scenario.preferences && review?.ownerLanguagePreference === "unsupported") {
+          continue;
+        }
         // The rendered label is read from the adapter's own consent surface, which no request returns,
         // so these verdicts cite no request.
         if (!(review && matchesDisplayLabel(review.rendered, scenario.language))) {

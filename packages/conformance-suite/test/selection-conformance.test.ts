@@ -618,6 +618,16 @@ function instantExplanation(defect?: string): string {
 }
 
 function statementExplanation(bounded: boolean, defect?: string): string {
+  if (defect === "generic-english-wording") {
+    return "Statements dated from 1 April 2026 (the date the source records).";
+  }
+  if (defect === "paraphrased-english-wording") {
+    return [
+      "Each statement is matched by the day it was posted.",
+      "Statements you approve may also hold figures from other periods, beyond the dates chosen.",
+      "Statements that later change their posted day will drop out of what the client sees.",
+    ].join("\n");
+  }
   const lines = [
     ...(defect === "omit-matched-day" ? [] : ["The statement's posted day."]),
     ...(defect === "omit-outside-period"
@@ -1240,6 +1250,10 @@ it("temporal disclosure rejects omitted or contradictory controlled wording and 
     ["continuous-review-explains-fixed-start-and-movement", "omit-future-arrivals", "fail"],
     ["continuous-review-explains-fixed-start-and-movement", "omit-window-exit", "fail"],
     ["continuous-review-explains-fixed-start-and-movement", "alternative-time-wording", "not-verified"],
+    ["period-review-explains-content-beyond-the-bound", "generic-english-wording", "fail"],
+    ["continuous-review-explains-fixed-start-and-movement", "generic-english-wording", "fail"],
+    ["period-review-explains-content-beyond-the-bound", "paraphrased-english-wording", "not-verified"],
+    ["continuous-review-explains-fixed-start-and-movement", "paraphrased-english-wording", "not-verified"],
   ] as const;
   for (const [suffix, defect, expected] of trials) {
     const caseUnderTest = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId.endsWith(suffix));
