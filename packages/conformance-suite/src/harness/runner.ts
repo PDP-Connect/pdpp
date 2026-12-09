@@ -837,6 +837,7 @@ function verdictOfThrown(error: unknown, recordId?: string): CaseVerdict {
   if (error instanceof CaseStop || error instanceof ProductAnswer) {
     return verdictOfStop(error);
   }
+  console.error("[A2-debug] thrown", recordId, error instanceof Error ? error.stack : String(error));
   return suiteError("Harness error: the suite could not decode or complete this probe.");
 }
 
