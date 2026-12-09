@@ -426,12 +426,16 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isAccepted(outcome)) {
-        return fail(
-          `A selection request naming no streams and no preset was accepted (${outcome.status}). There is nothing for the owner to review and nothing for the grant to authorize.`,
+        // Core 1218: the AS MAY validate before owner authentication, so acceptance at entry is not a violation;
+        // only a grant issued from the invalid selection is. The terminal result is not observable through this hook.
+        return notRun(
+          reason.control(
+            "terminalSelectionDecision",
+            "The selection was accepted at entry; Core permits refusal later, and no terminal authorization result is observable."
+          ),
           evidence
         );
-      }
-      if (outcome.errorCode !== SELECTION_ERROR) {
+      }      if (outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -755,12 +759,16 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isAccepted(outcome)) {
-        return fail(
-          `A selection request pairing a wildcard with the named stream '${seeded.name}' was accepted (${outcome.status}). Core Section 6 requires a wildcard entry to be the only entry in \`streams\`: the paired form is ambiguous — the named entry may narrow the wildcard or the wildcard may subsume it — and a server that resolves the ambiguity instead of refusing can expand to every declared stream while the owner reviews the narrower reading.`,
+        // Core 1218: the AS MAY validate before owner authentication, so acceptance at entry is not a violation;
+        // only a grant issued from the invalid selection is. The terminal result is not observable through this hook.
+        return notRun(
+          reason.control(
+            "terminalSelectionDecision",
+            "The selection was accepted at entry; Core permits refusal later, and no terminal authorization result is observable."
+          ),
           evidence
         );
-      }
-      if (outcome.errorCode !== SELECTION_ERROR) {
+      }      if (outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence

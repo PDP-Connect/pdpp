@@ -30,7 +30,9 @@ async function observeReceipt(
     return "missing";
   }
   const deadline = expected === undefined ? undefined : expected + DELETE_BOUND;
-  return row.receipt === expected && row.deletionDate === deadline ? "match" : "conflict";
+  // Core 1654: a deletion date measured from a reported receipt is optional; without a receipt none may be shown.
+  const dateOk = row.deletionDate === deadline || (expected !== undefined && row.deletionDate === undefined);
+  return row.receipt === expected && dateOk ? "match" : "conflict";
 }
 
 async function receiptMatches(fixture: LifecycleFixture, grant: LifecycleGrantFixture, expected?: number) {

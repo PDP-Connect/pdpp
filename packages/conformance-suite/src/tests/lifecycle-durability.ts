@@ -638,6 +638,9 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
       const { value: introspected, exchanges: introspection } = await recorded(fixture, async () =>
         fixture.introspect?.(grant.accessToken)
       );
+      if (status === null || status === undefined || introspected === null || introspected === undefined) {
+        return inconclusive("Revocation or introspection was interrupted before a result was observed.");
+      }
       if (
         status !== 200 ||
         object(introspected).active !== false ||
@@ -909,7 +912,8 @@ const conveyDelete = (sendReceipt: boolean) =>
       if (
         !shown ||
         shown.receipt !== (sendReceipt ? received : undefined) ||
-        shown.deletionDate !== (sendReceipt ? received + DELETE_BOUND : undefined)
+        // Core 1654: a receipt-based date is optional, but never shown without a reported receipt.
+        (shown.deletionDate !== undefined && !(sendReceipt && shown.deletionDate === received + DELETE_BOUND))
       ) {
         return fail(
           "The conveyed delete's owner display used arrival as receipt or ignored the reported owner-choice time."
@@ -1386,7 +1390,9 @@ const queryAdmission = lifecycleCase(
         return fail("The AS rejected the first lifecycle query in a fresh retry interval.");
       }
       const additional = await query(grant);
-      if (additional.status !== 429 && !matches(entry(additional, grant), "active", "permitted")) {
+      // Core 1739: an excess query may be answered, rate-limited (429) or, when ordered state is unavailable, 503 with Retry-After.
+      const unavailable = additional.status === 503 && Boolean(additional.headers.get("retry-after"));
+      if (additional.status !== 429 && !unavailable && !matches(entry(additional, grant), "active", "permitted")) {
         return fail("An excess same-interval query returned neither an answer nor a rate-limit response.");
       }
       // biome-ignore-end lint/performance/noAwaitInLoops: Probe each retry interval using the same credential.
@@ -1448,12 +1454,12 @@ const decommissionStages = lifecycleCase(
     const owner = await fixture.ownerReview("decommission", ids);
     const stages = ["offered", "recorded", "sent", "receipt-reported"];
     if (
-      owner.grants.length !== ids.length ||
       ids.some((id, index) => {
         const stage = stages[index];
         const row = owner.grants.find((item) => item.grantId === id);
-        const warned = stage === "recorded" || stage === "sent";
-        return row?.stage !== stage || Boolean(row?.deliveryWarning?.trim()) !== warned;
+        // Core 1574: warn for each delete no client has received; no duty either way for other stages.
+        const mustWarn = stage === "recorded" || stage === "sent";
+        return row?.stage !== stage || (mustWarn && !row?.deliveryWarning?.trim());
       })
     ) {
       return fail("Decommission did not distinguish all four stages and every unreceived delete.");

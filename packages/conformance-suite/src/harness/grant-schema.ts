@@ -144,14 +144,16 @@ function exactObjectViolation(
   path: string,
   required: readonly string[],
   optional: readonly string[],
-  rule: string
+  rule: string,
+  /** Required keys whose value only has to be a string; Core imposes no format (e.g. `subject.id`, Core line 1378). */
+  anyString: readonly string[] = []
 ): GrantSchemaViolation[] {
   if (!isRecord(value)) {
     return [{ path, message: `${rule}` }];
   }
   const violations: GrantSchemaViolation[] = [];
   for (const key of required) {
-    if (!isNonEmptyString(value[key])) {
+    if (anyString.includes(key) ? typeof value[key] !== "string" : !isNonEmptyString(value[key])) {
       violations.push({
         path: `${path}.${key}`,
         message: `${rule} \`${key}\` is absent or not a non-empty string.`,
@@ -509,7 +511,8 @@ export function grantSchemaViolations(artifact: unknown): readonly GrantSchemaVi
       "subject",
       ["id"],
       [],
-      "Section 7 requires `subject` to be exactly `{ id }`."
+      "Section 7 requires `subject` to be exactly `{ id }`.",
+      ["id"]
     )
   );
   violations.push(

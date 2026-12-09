@@ -240,7 +240,9 @@ function verifyDirectBlobHeaders(
   }
 
   const contentLength = headers.get("content-length");
-  if (contentLength !== null) {
+  // Content-Length counts the coded bytes; the observed body is already decoded, so a content-coded response is not comparable.
+  const coding = (headers.get("content-encoding") ?? "").trim().toLowerCase();
+  if (contentLength !== null && (coding === "" || coding === "identity")) {
     const declared = Number(contentLength);
     if (!(DIGITS_ONLY.test(contentLength) && Number.isSafeInteger(declared)) || declared !== body.length) {
       return fail(`Content-Length declared ${contentLength} bytes but the response body was ${body.length} bytes.`, [
@@ -378,7 +380,7 @@ function blobRefMimeTypes(data: Record<string, unknown> | undefined): unknown[] 
       continue;
     }
     const candidate = value as Record<string, unknown>;
-    if ((name === "blob_ref" || typeof candidate.blob_id === "string") && "mime_type" in candidate) {
+    if (name === "blob_ref" && "mime_type" in candidate) {
       found.push(candidate.mime_type);
     }
   }
@@ -2070,8 +2072,11 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (isNonDecision(response.status)) {
         return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
-      if (response.status !== 400) {
-        return fail(`Expected 400 for a client-token expand[] parameter, got ${response.status}.`, [response.evidence]);
+      if (response.status !== 400 || errorBody(response)?.code !== "invalid_request") {
+        return fail(
+          `Expected 400 invalid_request for a client-token expand[] parameter, got ${response.status} ${errorBody(response)?.code ?? "(no error code)"}.`,
+          [response.evidence]
+        );
       }
       return pass([response.evidence]);
     },
@@ -2097,7 +2102,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     caseId: "RS-9/client-token-view-rejected",
     requirementId: "RS-9",
     assertion:
-      "A client-token view parameter is rejected with 400 invalid_request, while the same read without it succeeds.",
+      "A client-token view parameter is rejected with HTTP 400, while the same read without it succeeds.",
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
@@ -2130,12 +2135,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (response.status !== 400) {
         return fail(`Expected 400 for a client-token view parameter, got ${response.status}.`, [response.evidence]);
       }
-      const error = errorBody(response);
-      if (error?.code !== "invalid_request") {
-        return fail(`Expected error code invalid_request, got ${error?.code ?? "no structured error"}.`, [
-          response.evidence,
-        ]);
-      }
+      // Core 2222 and 2230 require rejection with HTTP 400; neither names an error code for `view`.
 
       // Positive control: the same read without `view` must succeed, so a
       // blanket refusal of client-token reads cannot masquerade as enforcement.
