@@ -248,7 +248,10 @@ const observedRequestUrls = new WeakMap<Evidence, string>();
 const observedResponses = new WeakMap<Evidence, unknown>();
 const observedRequestHeaders = new WeakMap<Evidence, Headers>();
 const observedRequestBodies = new WeakMap<Evidence, string>();
-const responseOnWire = new WeakMap<Evidence, { status: number; text: string; method: string; headers: Headers }>();
+const responseOnWire = new WeakMap<
+  Evidence,
+  { status: number; text: string; body: Buffer; method: string; headers: Headers }
+>();
 
 /** Check an adapter reply against the suite's independent HTTP capture, including projected JSON. */
 export function matchesCapturedResponse(reply: PdppResponse, method?: string): boolean {
@@ -260,6 +263,29 @@ export function matchesCapturedResponse(reply: PdppResponse, method?: string): b
     isDeepStrictEqual([...reply.headers], [...captured.headers]) &&
     isDeepStrictEqual(reply.json, parseJson(captured.text))
   );
+}
+
+/** Reconstruct only from independent capture; a kit-provided decoded object is not evidence. */
+export function capturedWireResponse(reply: PdppResponse, method: string): PdppResponse | undefined {
+  const captured = responseOnWire.get(reply.evidence);
+  if (
+    !captured ||
+    captured.method !== method ||
+    captured.status !== reply.status ||
+    captured.text !== reply.text ||
+    !captured.body.equals(reply.body) ||
+    !isDeepStrictEqual([...captured.headers], [...reply.headers])
+  ) {
+    return;
+  }
+  return {
+    evidence: reply.evidence,
+    status: captured.status,
+    headers: new Headers(captured.headers),
+    body: Buffer.from(captured.body),
+    text: captured.text,
+    json: parseJson(captured.text),
+  };
 }
 
 /** Internal oracle utility; decoded values are not properties of captured Evidence. */
@@ -436,6 +462,7 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
   responseOnWire.set(result.evidence, {
     status: response.status,
     text,
+    body: Buffer.from(body),
     method,
     headers: new Headers(response.headers),
   });

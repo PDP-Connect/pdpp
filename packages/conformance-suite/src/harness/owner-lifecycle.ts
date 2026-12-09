@@ -8,13 +8,26 @@ import type { LifecycleProcessingProfile } from "./processing-lifecycle.ts";
 export type OwnerEndingScope = { readonly grantId: string } | { readonly clientId: string };
 export type OwnerHistoryView = "ending" | "erasure" | "security" | "decommission";
 
+/** Source path, or a field in the unique returned row whose key equals the requested grant ID. */
+export type OwnerCaptureField =
+  | string
+  | { readonly list: string; readonly key: string; readonly field: string };
+
 /**
- * Target-owned JSON capture contracts for the disposable namespace. These fields are a suite
- * projection, not Core wire fields. Supply an actual target surface that exposes them directly,
- * using the harness HTTP request function. A hook that reconstructs JSON from settings, a protocol
- * reply, or the expected answer cannot serve as owner display or storage evidence.
+ * Destination-to-source paths. Paths are dot-delimited property names; destination .0 can
+ * place a selected row in a single-row array. No defaults, conversions, or executable values.
+ */
+export type OwnerCaptureProjection = Readonly<Record<string, OwnerCaptureField>>;
+
+type OwnerCaptureView = "inventory" | "instruction" | "securityEnd" | OwnerHistoryView;
+
+/**
+ * Target-owned capture contracts for the disposable namespace. These fields are a suite projection,
+ * not Core wire fields. Undeclared projections use the observed body unchanged. The suite applies a
+ * declared projection only to its own captured wire response, never to a kit-projected reply.
  */
 export interface OwnerLifecycleCapture {
+  readonly projections?: Readonly<Partial<Record<OwnerCaptureView, OwnerCaptureProjection>>>;
   /** Largest measurement error of the controlled AS clock and timestamp resolution, in ms. */
   readonly clockUncertaintyMs?: number;
   /** Deployment inventory of every reachable ending interface, including MCP and APIs. */
@@ -70,6 +83,7 @@ export interface OwnerLifecycleRow {
 
 export interface OwnerEndingSurface {
   readonly endpoint?: string;
+  readonly projections?: Readonly<Partial<Record<"review" | "submit", OwnerCaptureProjection>>>;
   /** Identity and endpoint matching { interfaces: [{ id, kind }] } in the deployed inventory. */
   readonly id?: string;
   readonly kind: "interactive" | "programmatic";
