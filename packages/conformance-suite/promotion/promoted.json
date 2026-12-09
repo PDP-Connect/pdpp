@@ -26,6 +26,21 @@
     "sourceHashScope": "case"
   },
   {
+    "test": "family:5.3-7/authorization-family-unsupported-selection-parameter",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-muse-01-1209",
+    "coreLines": [
+      792
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "The unwitnessed resources probe is left undecided rather than passed, so the judged time_range half is sound partial coverage.",
+    "partial": true,
+    "unchecked": "resources-selection rejection under owner-scoped declaration acceptance",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "9b1611f196cef2f6e0078eeb676b5a3fc71037a0e68ef24aecf8778483e80bf9",
+    "sourceHashScope": "case"
+  },
+  {
     "test": "family:6.11-4/authorization-family-sole-field-wildcard",
     "reviewer": "muse/dot review job pdpp-conf-promo-p1a-1209",
     "coreLines": [
@@ -381,6 +396,23 @@
     "sourceHashScope": "case"
   },
   {
+    "test": "family:AS-11a/authorization-family-canonical-resource-keys",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-muse-01-1209",
+    "coreLines": [
+      402,
+      1403,
+      2524
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "AS-11b and 7-1403-5 stay error/unobserved without two eligible instances, while the other records are judged per-record.",
+    "partial": true,
+    "unchecked": "resources requested with more than one eligible instance handle",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
+    "sourceHash": "5be24bf7924822e3a468ed0893517a00d04db1cfab32c56b1b7a7482497cd95b",
+    "sourceHashScope": "case"
+  },
+  {
     "test": "family:AS-14a/authorization-family-closed-processing-permissions",
     "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-01-1209",
     "coreLines": [
@@ -407,8 +439,8 @@
     "note": "It soundly judges atomicity by at most one issued token, leaving the losers' error code unchecked.",
     "partial": true,
     "unchecked": "invalid_grant error returned to losing redemptions",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "2ae276af11d7acdb69c663debeb2a99fda7b3b4f1f5e87f2f1f9339c5ac8c9b4",
     "sourceHashScope": "case"
   },
@@ -462,8 +494,8 @@
     "note": "NA on observed co-location and otherwise only the >60s held-answer read/blob variant of 2686 is checked via normal protected requests (control-header setup counts).",
     "partial": true,
     "unchecked": "other D1a restore/issuance paths",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "6401157912c2093b513d4ee3a5f241c65a4e086ceeb19b63c387b27ab96a76c5",
     "sourceHashScope": "case"
   },
@@ -529,8 +561,8 @@
     "note": "Metadata members and challenges judged here are Core-required, with the enumerable-issuer member left unchecked in this case.",
     "partial": true,
     "unchecked": "authorization_servers when the issuer set is enumerable",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "89f610fa144e94c340728cc17abdaab4236d235aadf90f2c04d89e2b06af3f8d",
     "sourceHashScope": "case"
   },
@@ -553,8 +585,8 @@
     "note": "Readable-reference refusals are judged through normal blob fetches, leaving redirect signed-URL expiry unchecked.",
     "partial": true,
     "unchecked": "signed-URL expiry on a 302 redirect",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "1590f224e69e4d97f9eb73b3a7384683ef0ce9958b8e4f7ef8ad972a44b0d345",
     "sourceHashScope": "case"
   },
@@ -597,8 +629,8 @@
     "note": "Sampled order, fields, token-space, stream and grant mismatches are sound partial coverage of context binding.",
     "partial": true,
     "unchecked": "view, expand, filter and version context binding",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "701eee4b12571a77ebc936c3f11125ae8de6b6e7e2b781ec133206459aef8577",
     "sourceHashScope": "case"
   },
@@ -816,8 +848,8 @@
     "note": "Normal owner sync reads (producer setup via normal path) check seeded markers only through standard decodings, a partial sample of Core 294.",
     "partial": true,
     "unchecked": "privately encoded readable positions",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -844,6 +876,22 @@
     "note": "Client rows omit and owner rows include emitted_at as 408 requires.",
     "reviewerFamily": "muse",
     "makerFamily": "claude",
+    "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:4.6-6/invalid-producer-key-cannot-enter-storage",
+    "reviewer": "muse/dot review job pdpp-conf-rejudge-w2-muse-01-1209",
+    "coreLines": [
+      402,
+      404
+    ],
+    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
+    "note": "Producer submission is setup through the normal producer path and empty/numeric/mismatched keys sample Core 402/404 rejection-before-storage.",
+    "partial": true,
+    "unchecked": "compound-key and other invalid-key forms",
+    "makerFamily": "claude",
+    "reviewerFamily": "muse",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -2090,8 +2138,8 @@
     "note": "Core 2212 returns grant-filtered records; test checks only HTTP 200 success on the normal records endpoint, so it is a partial check.",
     "partial": true,
     "unchecked": "returned records and grant filtering of their contents",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "a130c977ec85e3c3d11bebe404016e0d4a51c824774bf310567603e8bc5e276a",
     "sourceHashScope": "case"
   },
@@ -2161,8 +2209,8 @@
     "note": "Core 294 forbids page cursors revealing readable position/time/field value; searching standard decodings of sampled cursors is a partial check, not a wrong verdict on what it checks.",
     "partial": true,
     "unchecked": "privately encoded readable positions and unseeded values",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -2441,8 +2489,8 @@
     "note": "Core 2239 requires 400 invalid_request; checking only the 400 rejection is a partial check under the new rules.",
     "partial": true,
     "unchecked": "invalid_request error code and rejection before metadata lookup",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "0ff8fdd6cb165957e6e0c437f4fac2f78cba158b70136c99d8f1e7021266e47e",
     "sourceHashScope": "case"
   },
