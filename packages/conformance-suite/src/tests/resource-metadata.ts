@@ -382,7 +382,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
     clauseId: "8.5-5",
     assertion:
       "Protected resource metadata advertises the literal 0.1 HTTP contract, which is the default and can be selected at the advertised query base.",
-    async run({ adapter, streams, wellKnownPath }) {
+    async run({ adapter, streams, path, wellKnownPath }) {
       const [stream] = streams;
       if (!stream) {
         return notRun(
@@ -398,28 +398,44 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       const metadata = await request(adapter.baseUrl, wellKnownPath());
       const body = object(metadata.json);
       const evidence = [metadata.evidence];
-      const advertised = body?.pdpp_core_query_base;
-      const base =
-        typeof advertised === "string" && advertised.startsWith("/") && URL.parse(advertised, adapter.baseUrl);
       if (isNonDecision(metadata.status)) {
         return inconclusive(`HTTP ${metadata.status} did not decide this resource-server check.`, [metadata.evidence]);
       }
-      if (
-        metadata.status !== 200 ||
-        !base ||
-        base.origin !== new URL(adapter.baseUrl).origin ||
-        base.search ||
-        base.hash
-      ) {
-        return fail("Metadata did not publish a usable Core query base path at the resource origin.", evidence);
+      if (metadata.status !== 200 || !body) {
+        return fail("The target did not publish a protected resource metadata document.", evidence);
       }
-      if (body?.pdpp_provider_connect_version !== CORE_VERSION) {
+      if (body.pdpp_provider_connect_version !== CORE_VERSION) {
         return fail("The protected resource metadata default contract must be the JSON string 0.1.", evidence);
       }
-      const endpoint = `${base.pathname.replace(TRAILING_SLASH, "")}/streams`;
+      const advertised = body.pdpp_core_query_base;
+      const base = typeof advertised === "string" && advertised.trim() ? URL.parse(advertised, adapter.baseUrl) : null;
+      if (!base) {
+        return fail("Metadata did not publish a usable Core query base.", evidence);
+      }
+      const targetOrigin = new URL(adapter.baseUrl).origin;
+      const scoped =
+        adapter.queryBaseRequired && adapter.queryBase === undefined ? null : URL.parse(path("/streams"), adapter.baseUrl);
+      const endpoint = new URL(base);
+      endpoint.pathname = `${endpoint.pathname.replace(TRAILING_SLASH, "")}/streams`;
+      // The advertisement is not permission to send the grant to another endpoint.
+      if (
+        !scoped ||
+        (endpoint.protocol !== "http:" && endpoint.protocol !== "https:") ||
+        endpoint.origin !== targetOrigin ||
+        endpoint.username ||
+        endpoint.password ||
+        endpoint.search ||
+        endpoint.hash ||
+        endpoint.href !== scoped.href
+      ) {
+        return notRun(
+          reason.control("queryBase", "The advertised streams endpoint is not bound to a scoped same-origin route."),
+          evidence
+        );
+      }
       const token = grant.accessToken;
-      const implicit = await request(adapter.baseUrl, endpoint, { token });
-      const explicit = await request(adapter.baseUrl, endpoint, { token, headers: { [VERSION_HEADER]: CORE_VERSION } });
+      const implicit = await request(adapter.baseUrl, scoped.href, { token });
+      const explicit = await request(adapter.baseUrl, scoped.href, { token, headers: { [VERSION_HEADER]: CORE_VERSION } });
       evidence.push(implicit.evidence, explicit.evidence);
       return [implicit, explicit].every(
         (read) =>
