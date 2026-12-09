@@ -1,0 +1,47 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A requirement linked to a case that judges several requirements takes its own record's result in the per-requirement report.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { buildRequirementsReport, readSpecText } from "../src/report/requirements.ts";
+import type { RecordAssessment } from "../src/report/result.ts";
+import { shareableReport } from "../src/report/shareable.ts";
+import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
+import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+
+const CLAUSE = "8.16-7";
+const FAMILY_CASE = "RS-16a/protected-resource-metadata-and-challenge";
+
+test("a clause linked to a multi-record family case takes its own record's result, not the case's joined verdict", async () => {
+  const clause = CLAUSE_MATRIX.find(({ clauseId }) => clauseId === CLAUSE);
+  assert.ok(clause?.caseIds.includes(FAMILY_CASE), "the matrix links the clause to the family case");
+  const run = await runAssessedSuite(
+    new SelfTestAdapter(undefined, undefined, { families: true }),
+    ALL_CASES,
+    {},
+    true
+  );
+  assert.ok(run.assessment);
+  const report = shareableReport({ ...run.report, suite: { ...run.report.suite, revision: "fixture", dirty: false } });
+  const spec = readSpecText();
+  const clauseRow = (records?: readonly RecordAssessment[]) =>
+    buildRequirementsReport(report, spec, undefined, records).must.find(({ clauseId }) => clauseId === CLAUSE);
+
+  // The legacy run has no finding of its own for the family case, so without the assessment nothing is credited.
+  assert.equal(clauseRow()?.result, "not-verified");
+
+  const own = run.assessment.records.find(({ record }) => record.id === CLAUSE);
+  assert.equal(own?.outcome, "pass");
+  const withRecord = clauseRow(run.assessment.records);
+  assert.equal(withRecord?.result, "pass");
+  assert.equal(withRecord?.cases.find(({ caseId }) => caseId === FAMILY_CASE)?.outcome, "pass");
+
+  // An observed failure of the record still fails the clause.
+  const failing = run.assessment.records.map((row) =>
+    row.record.id === CLAUSE ? { ...row, outcome: "fail" as const } : row
+  );
+  assert.equal(clauseRow(failing)?.result, "fail");
+});
