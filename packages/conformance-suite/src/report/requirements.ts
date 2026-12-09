@@ -31,7 +31,10 @@ import type { ClauseEntry, ClauseRole, ExternalClauseActor, Observable } from ".
 import { CLAUSE_MATRIX, clauseById, clauseSection } from "../requirements/matrix.ts";
 import { makeSpecLocator } from "../requirements/spec-scan.ts";
 import { sourceDeclarationCheckId } from "../source/declaration-evidence.ts";
-import type { CaseObservation, CaseResult, ConformanceReport, Outcome, RecordAssessment } from "./result.ts";
+import type { RecordOutcome } from "./interim-legacy.ts";
+import { interimLegacyRecord } from "./interim-legacy.ts";
+import type { RecordResult } from "./record-result.ts";
+import type { CaseObservation, CaseResult, ConformanceReport, Outcome } from "./result.ts";
 import type { ReportView } from "./shareable.ts";
 import type { SampledPass } from "./tested-example.ts";
 import { recordedExample, sampledPass } from "./tested-example.ts";
@@ -350,6 +353,21 @@ function decidingDetail(
   return undefined;
 }
 
+/** What the clause view reads of an assessed record: its cases and its outcome in the record vocabulary of this report. */
+interface RecordFinding {
+  readonly caseIds: readonly string[];
+  readonly outcome: RecordOutcome;
+  readonly record: { readonly id: string };
+}
+
+/** A record of a role the subject does not claim was never part of this view. */
+const recordFindings = (rows: readonly RecordResult[]): readonly RecordFinding[] =>
+  rows.flatMap((row) =>
+    row.state === "not-applicable" && row.basis.code !== "role:data-holder" && row.basis.code.startsWith("role:")
+      ? []
+      : [{ record: row.record, caseIds: row.caseIds, outcome: interimLegacyRecord(row).outcome }]
+  );
+
 const FINDING_OUTCOMES: ReadonlySet<string> = new Set(["pass", "fail", "not-verified", "not-applicable"]);
 
 /**
@@ -360,7 +378,7 @@ const FINDING_OUTCOMES: ReadonlySet<string> = new Set(["pass", "fail", "not-veri
 function withRecordFindings(
   clause: ClauseEntry,
   results: ReadonlyMap<string, CaseFinding>,
-  records: ReadonlyMap<string, RecordAssessment>
+  records: ReadonlyMap<string, RecordFinding>
 ): ReadonlyMap<string, CaseFinding> {
   const own = records.get(clause.clauseId);
   if (!(own && FINDING_OUTCOMES.has(own.outcome))) {
@@ -381,7 +399,7 @@ function entryFor(
   allResults: ReadonlyMap<string, CaseFinding>,
   scopedRoles: ReadonlySet<Role>,
   reviews: ReviewFindings,
-  records: ReadonlyMap<string, RecordAssessment>
+  records: ReadonlyMap<string, RecordFinding>
 ): RequirementEntry {
   const results = withRecordFindings(clause, allResults, records);
   const section = sectionOf(clause);
@@ -444,9 +462,9 @@ export function buildRequirementsReport(
   specText: string,
   clauses: readonly ClauseEntry[] = CLAUSE_MATRIX,
   /** The assessment's per-record outcomes, when the run made them. Without them a family case has no finding here. */
-  assessedRecords: readonly RecordAssessment[] = []
+  assessedRecords: readonly RecordResult[] = []
 ): RequirementsReport {
-  const records = new Map(assessedRecords.map((assessed) => [assessed.record.id, assessed] as const));
+  const records = new Map(recordFindings(assessedRecords).map((assessed) => [assessed.record.id, assessed] as const));
   const specSha256 = createHash("sha256").update(specText).digest("hex");
   if (report.spec.sha256 !== specSha256) {
     throw new Error("The requirements report requires the same Core snapshot as the run.");

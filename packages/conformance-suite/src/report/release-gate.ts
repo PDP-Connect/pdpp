@@ -6,6 +6,7 @@
 // verdict and changes no result; the report-only command in scripts/release-gate.ts prints the list.
 
 import type { AssessmentReport } from "./result.ts";
+import { INPUT, isUndecidedVerdict, ownerOf } from "./verdict.ts";
 
 /**
  * Why the suite, not the product, owns an undecided record.
@@ -40,24 +41,38 @@ export interface ReleaseGateOptions {
   readonly selfTest: boolean;
 }
 
-/** Every in-scope record of the assessment that is undecided for a reason the suite owns. */
+const STATEMENT_WAITS: ReadonlySet<string> = new Set([
+  `input:${INPUT.statementList}`,
+  `input:${INPUT.statementTrustRoot}`,
+  `input:${INPUT.implementationStatement}`,
+]);
+
+/** Every record of the assessment that is undecided, or uncovered, for a reason the suite owns. */
 export function suiteOwnedGaps(assessment: AssessmentReport, { selfTest }: ReleaseGateOptions): SuiteOwnedGap[] {
   const gaps: SuiteOwnedGap[] = [];
   for (const row of assessment.records) {
     const { id, level } = row.record;
-    const base = { recordId: id, level, outcome: row.outcome };
+    const outcome = row.state === "selected" ? row.verdict : row.state;
+    const base = { recordId: id, level, outcome };
     const pending = PENDING_SUITE_DECISIONS[id];
     if (pending) {
       gaps.push({ ...base, reason: "pending-decision", detail: pending });
       continue;
     }
-    if (row.outcome !== "not-verified") {
+    if (row.state === "uncovered") {
+      // A record the suite has no case for is the suite's gap. A record that states no duty or only a permission is not.
+      if (row.why === "no-case") {
+        gaps.push({ ...base, reason: "suite-gap", detail: row.text });
+      }
       continue;
     }
-    const detail = row.missingInputs.join("; ") || (row.reason ?? "no reason recorded");
-    if (row.cause === "suite" || row.basis === "no-case") {
+    if (row.state !== "selected" || !isUndecidedVerdict(row.verdict)) {
+      continue;
+    }
+    const detail = row.reasons.map(({ text }) => text).join("; ");
+    if (row.reasons.some(({ code }) => ownerOf(code) === "suite")) {
       gaps.push({ ...base, reason: "suite-gap", detail });
-    } else if (selfTest && row.basis !== "signed-statement" && row.basis !== "stale-declaration") {
+    } else if (selfTest && !row.reasons.some(({ code }) => STATEMENT_WAITS.has(code))) {
       gaps.push({ ...base, reason: "suite-fixture", detail });
     }
   }

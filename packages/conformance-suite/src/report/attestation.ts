@@ -14,6 +14,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import type { AssessedAssertion, AssessmentReport, SignedStatement } from "./result.ts";
 import type { SubjectPins } from "./subject.ts";
 import { byCode, readSubjectPins } from "./subject.ts";
+import { isUndecidedOutcome, isUndecidedVerdict } from "./verdict.ts";
 
 export type AttestationLabel = "Attested, not reviewed" | "Attested — reviewed";
 
@@ -395,11 +396,13 @@ function slotRefusal(report: AssessmentReport, requirementId: string): Refusal |
     return {
       reason: "executable-observation-required",
       requirementId,
-      detail: `${requirementId} requires an executable observation. A statement cannot cover it, so it stays Not verified.`,
+      detail: `${requirementId} requires an executable observation. A statement cannot cover it, so it stays undecided.`,
     };
   }
   const open =
-    items.length > 0 ? items.some(({ outcome }) => outcome === "not-verified") : record?.outcome === "not-verified";
+    items.length > 0
+      ? items.some(isUndecidedOutcome)
+      : record?.state === "selected" && isUndecidedVerdict(record.verdict);
   if (!open) {
     return { reason: "slot-not-open", requirementId, detail: `${requirementId} already has an outcome.` };
   }
@@ -441,23 +444,26 @@ function screenOne(
 function closedSlots(report: AssessmentReport, accepted: readonly AcceptedStatement[]): readonly SlotAttestation[] {
   const best = new Map<string, SlotAttestation>();
   for (const { closes, label } of accepted) {
-    for (const { caseId, requirement, outcome } of ALL(report)) {
+    for (const assertion of ALL(report)) {
+      const { caseId, requirement } = assertion;
       const key = `${requirement.id}/${caseId}`;
       const held = best.get(key);
-      const closed = closes.includes(requirement.id) && outcome === "not-verified";
+      const closed = closes.includes(requirement.id) && isUndecidedOutcome(assertion);
       if (closed && (!held || label === "Attested — reviewed")) {
         best.set(key, { requirementId: requirement.id, caseId, label });
       }
     }
     // A planned statement slot has no case: the slot is the record itself.
     const cased = new Set(ALL(report).map(({ requirement }) => requirement.id));
-    for (const { record, outcome } of report.records) {
+    for (const row of report.records) {
+      const { record } = row;
       const key = `${record.id}/${STATEMENT_SLOT_CASE}`;
       const held = best.get(key);
       if (
         !cased.has(record.id) &&
         closes.includes(record.id) &&
-        outcome === "not-verified" &&
+        row.state === "selected" &&
+        isUndecidedVerdict(row.verdict) &&
         (!held || label === "Attested — reviewed")
       ) {
         best.set(key, { requirementId: record.id, caseId: `${STATEMENT_SLOT_CASE}:${record.id}`, label });

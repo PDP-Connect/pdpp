@@ -5,8 +5,10 @@
 // a statement shows only after its signature, scope, subject and freshness check out, and a
 // refused one shows with its reason. A statement never changes an outcome or the exit code.
 
+import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import type { AttestationContext, AttestedStatement } from "./attestation.ts";
 import { ed25519Verifier, screenAttestations } from "./attestation.ts";
+import type { RecordResult, RoleBasis } from "./record-result.ts";
 import type { AssertionEvidence, AssessedAssertion, AssessmentReport } from "./result.ts";
 import type { SubjectPins } from "./subject.ts";
 
@@ -76,10 +78,8 @@ export function screenAssessment(
   context: AttestationContext
 ): AssessmentReport {
   const screened = screenAttestations(report, statements, context);
-  const closed = new Set(screened.slots.map(({ requirementId }) => requirementId));
   return {
     ...screened.report,
-    counts: { ...report.counts, attested: report.records.filter((entry) => closed.has(entry.record.id)).length },
     // A statement accepted for some slots still shows why it could not close the others.
     refused: [
       ...screened.refused,
@@ -119,8 +119,57 @@ export function publicAssessmentReport(report: AssessmentReport): AssessmentRepo
   ): readonly [AssertionEvidence, ...AssertionEvidence[]] => [project(first), ...rest.map(project)];
   const projectEvidence = (item: AssertionEvidence): AssertionEvidence =>
     privateSource(item.source) ? replaceEvidence(item) : item;
-  const projectAssertion = (assertion: AssessedAssertion): AssessedAssertion =>
-    "evidence" in assertion ? { ...assertion, evidence: mapEvidence(assertion.evidence, projectEvidence) } : assertion;
+  const projectAssertion = (assertion: AssessedAssertion): AssessedAssertion => {
+    switch (assertion.outcome) {
+      case "pass":
+      case "fail":
+      case "not-applicable":
+        return { ...assertion, evidence: mapEvidence(assertion.evidence, projectEvidence) };
+      case "inconclusive":
+        return assertion.evidence ? { ...assertion, evidence: assertion.evidence.map(projectEvidence) } : assertion;
+      case "not-run":
+        return "violation" in assertion
+          ? {
+              ...assertion,
+              violation: {
+                ...assertion.violation,
+                evidence: mapEvidence(assertion.violation.evidence, projectEvidence),
+              },
+            }
+          : assertion;
+      default:
+        return assertion;
+    }
+  };
+  const projectDuty = (duty: OtherPartyDuty): OtherPartyDuty =>
+    privateSource(duty.declarationSource) ? { ...duty, declarationSource: notice } : duty;
+  const projectRole = (basis: RoleBasis): RoleBasis =>
+    basis.duty ? { ...basis, duty: projectDuty(basis.duty) } : basis;
+  const projectRecord = (row: RecordResult): RecordResult => {
+    switch (row.state) {
+      case "selected":
+        return {
+          ...row,
+          ...(row.scope && { scope: { ...row.scope, remainder: projectRole(row.scope.remainder) } }),
+          ...(row.violations && {
+            violations: row.violations.map((violation) => ({
+              ...violation,
+              evidence: mapEvidence(violation.evidence, projectEvidence),
+            })),
+          }),
+        };
+      case "not-applicable":
+        return {
+          ...row,
+          basis:
+            "evidence" in row.basis
+              ? { ...row.basis, evidence: mapEvidence(row.basis.evidence, projectEvidence) }
+              : projectRole(row.basis),
+        };
+      default:
+        return row;
+    }
+  };
   return {
     ...report,
     ...(statement && {
@@ -131,19 +180,7 @@ export function publicAssessmentReport(report: AssessmentReport): AssessmentRepo
         ),
       },
     }),
-    records: report.records.map((entry) => ({
-      ...entry,
-      ...(entry.declaredInapplicability && {
-        declaredInapplicability: {
-          ...entry.declaredInapplicability,
-          evidence: mapEvidence(entry.declaredInapplicability.evidence, projectEvidence),
-        },
-      }),
-      ...(entry.otherParty &&
-        privateSource(entry.otherParty.declarationSource) && {
-          otherParty: { ...entry.otherParty, declarationSource: notice },
-        }),
-    })),
+    records: report.records.map(projectRecord),
     required: report.required.map(projectAssertion),
     should: report.should.map(projectAssertion),
     may: report.may.map(projectAssertion),

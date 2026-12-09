@@ -82,7 +82,7 @@ function caseScope(item: AssertionPlanItem, topology: Topology): CaseScope {
   if (
     item.hostedClientOnly ||
     family.unjudged?.[id] !== undefined ||
-    family.targetInputs?.[id] !== undefined ||
+    family.recordNeeds?.[id] !== undefined ||
     family.scopePass ||
     (family.requirements.length > 1 && !family.verdict)
   ) {

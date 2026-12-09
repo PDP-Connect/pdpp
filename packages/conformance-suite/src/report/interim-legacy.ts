@@ -9,19 +9,47 @@
 import { redactCredentials } from "../harness/adapter.ts";
 import type { RecordResult } from "./record-result.ts";
 import type {
+  AssertionPlanItem,
   AssertionResult,
   CaseVerdictForRecord,
-  LegacyAssertionResult,
-  NotVerifiedCause,
-  RecordOutcome,
+  DecidedAssertionOutcome,
   TypedCaseVerdict,
 } from "./result.ts";
 import type { Reason } from "./verdict.ts";
 import { keyOf, kindOf, ownerOf } from "./verdict.ts";
 
+/** Whose action the old report named for a result that decided nothing. The legacy report only. */
+export type LegacyCause = "suite" | "target";
+
+/**
+ * A family-case outcome in the old report vocabulary, which `interimLegacyOutcome` projects to. It is the only place
+ * `not-verified` is still a value as a case outcome, until the legacy report moves (step A8).
+ */
+export type LegacyAssertionOutcome =
+  | DecidedAssertionOutcome
+  | (Pick<DecidedAssertionOutcome, "accountModel" | "configurationDigest" | "provenanceNote" | "wireTraceSource"> & {
+      readonly outcome: "not-verified";
+      readonly missingInput: string;
+      /** The assertion whose failure or absence prevents this one from being judged. */
+      readonly blockedBy?: string;
+      /** Who must act. Absent means `target`. */
+      readonly cause?: LegacyCause;
+    });
+
+export type LegacyAssertionResult = Pick<AssertionPlanItem, "caseId"> & LegacyAssertionOutcome;
+
+/** A record's outcome in the old report vocabulary (the legacy report and `requirements.json` read it). */
+export type RecordOutcome =
+  | "pass"
+  | "fail"
+  | "not-applicable"
+  | "not-verified"
+  | "not-tested"
+  | "optional"
+  | "other-party";
+
 /** Who must act, as the old `cause` says it. The programme's errata and the developer's work both read `target`. */
-export const legacyCauseOf = (code: Reason["code"]): NotVerifiedCause =>
-  ownerOf(code) === "suite" ? "suite" : "target";
+export const legacyCauseOf = (code: Reason["code"]): LegacyCause => (ownerOf(code) === "suite" ? "suite" : "target");
 
 function legacyReasonText({ code, text }: Reason): string {
   const detail = redactCredentials(text);
@@ -31,7 +59,7 @@ function legacyReasonText({ code, text }: Reason): string {
 /** What an undecided reason reads as in the old vocabulary: a missing input, the owner as cause, the blocker. */
 export function legacyUndecided(reason: Reason): {
   readonly blockedBy?: string;
-  readonly cause: NotVerifiedCause;
+  readonly cause: LegacyCause;
   readonly missingInput: string;
 } {
   const { code } = reason;
@@ -73,7 +101,7 @@ export function interimLegacyCaseVerdict(verdict: TypedCaseVerdict): CaseVerdict
 /** The fields of a legacy record that the new record states replace. */
 export interface LegacyRecordOutcome {
   readonly blockedBy?: readonly string[];
-  readonly cause?: NotVerifiedCause;
+  readonly cause?: LegacyCause;
   readonly missingInputs: readonly string[];
   readonly outcome: RecordOutcome;
   /** Human-safe reason a record is not judged, or why it carries a programme note. */

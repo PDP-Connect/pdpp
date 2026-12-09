@@ -2,16 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // schema/assessment-3.schema.json is the contract for readers that do not import the suite. It must agree with the
-// vocabulary in verdict.ts and refuse every old string. The writers do not emit version 3 yet, so these tests validate
-// a hand-built document of each record state.
+// vocabulary in verdict.ts and refuse every old string. The tests validate a hand-built document of each record state,
+// and the reports the suite's own writer builds: a full hosted-client plan and an authorization-server plan with a
+// failure, a missing case and a record of a role the subject does not claim.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import Ajv2020 from "ajv/dist/2020.js";
+import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { UNCOVERED_WHY } from "../src/report/record-result.ts";
+import type { AssertionResult } from "../src/report/result.ts";
 import { EVIDENCE_MODES, parseReasonCode, REASON_KINDS, reason, VERDICTS } from "../src/report/verdict.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
+import { FIXTURE_AUDITED_REVISION, hostedClientFixtureDeclarations } from "./fixtures/hosted-client-target.ts";
 
 const schema = JSON.parse(
   readFileSync(new URL("../schema/assessment-3.schema.json", import.meta.url), "utf8")
@@ -27,7 +31,7 @@ const catalogued = {
   coreLine: as1?.coreLine,
   text: as1?.text,
 };
-const evidence = [{ source: "token response", observation: "authorization_details absent" }];
+const evidence = [{ source: "token response", observation: "authorization_details absent" }] as const;
 const zero = { pass: 0, warning: 0, fail: 0, inconclusive: 0, "not-run": 0, error: 0 };
 
 const document = (records: readonly object[]) => ({
@@ -179,4 +183,35 @@ test("a case assertion in the report needs its reason when it did not pass, and 
   assert.equal(errors({ ...document([]), required: [withoutReason] }).length > 0, true);
   assert.equal(errors({ ...document([]), required: [{ ...assertion, outcome: "not-verified" }] }).length > 0, true);
   assert.equal(errors({ ...document([]), required: [{ ...assertion, missingInput: "x" }] }).length > 0, true);
+});
+
+// ---- the writer's own reports ----
+
+const written = (report: object) => JSON.parse(JSON.stringify(report)) as unknown;
+const builtSubject = { id: "fixture-app", version: "1", limits: [] };
+
+test("a hosted-client report the suite builds, with scoped passes and records another party holds, matches the schema", () => {
+  const declarations = hostedClientFixtureDeclarations(FIXTURE_AUDITED_REVISION);
+  const plan = buildAssessmentPlan({ roles: ["client"], declarations });
+  const pass = ({ caseId }: { caseId: string }): AssertionResult => ({ caseId, outcome: "pass", evidence });
+  const report = assessPlan({ subject: builtSubject, plan, results: plan.cases.map(pass) });
+  assert.ok(report.counts.scopedPass > 0, "the fixture produces a scoped pass");
+  assert.deepEqual(errors(written(report)), []);
+});
+
+test("an authorization-server report with a failure, a missing case and unclaimed roles matches the schema", () => {
+  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
+  const results = plan.cases.map(({ caseId }, index): AssertionResult => {
+    if (index % 5 === 0) {
+      return { caseId, outcome: "fail", detail: "The duty was broken.", evidence };
+    }
+    if (index % 5 === 1) {
+      return { caseId, outcome: "not-run", reason: reason.fixture("seeded-stream", "A seeded stream") };
+    }
+    return { caseId, outcome: "pass", evidence };
+  });
+  const report = assessPlan({ subject: builtSubject, plan, results });
+  assert.ok(report.counts.selected.fail > 0 && report.counts.notApplicable.role > 0);
+  assert.deepEqual(errors(written(report)), []);
+  assert.equal(report.exitCode, 1);
 });

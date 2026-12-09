@@ -56,7 +56,14 @@ export const REASON_KINDS = {
 export type ReasonKind = keyof typeof REASON_KINDS;
 
 /** The kinds whose code carries a key after the first colon. The rest are bare words. */
-const KEYED_KINDS: ReadonlySet<ReasonKind> = new Set(["pending-errata", "blocked-by", "control", "input", "fixture", "product-answered"]);
+const KEYED_KINDS: ReadonlySet<ReasonKind> = new Set([
+  "pending-errata",
+  "blocked-by",
+  "control",
+  "input",
+  "fixture",
+  "product-answered",
+]);
 
 const REASON_KIND_NAMES = Object.keys(REASON_KINDS) as readonly ReasonKind[];
 
@@ -128,6 +135,22 @@ export function worstVerdict(verdicts: readonly [Verdict, ...Verdict[]]): Verdic
   return verdicts.reduce((worst, verdict) => (VERDICT_SEVERITY[verdict] > VERDICT_SEVERITY[worst] ? verdict : worst));
 }
 
+/** The outcomes that decide nothing. A case or record in one of them has no verdict on the product yet. */
+export type UndecidedVerdict = "inconclusive" | "not-run" | "error";
+
+/**
+ * True when an outcome decided nothing: Inconclusive, Not run or Error. Code that combines or forwards outcomes asks
+ * this, never "is it not a pass", so an undecided outcome cannot fall through to Pass.
+ */
+export const isUndecidedOutcome = <T extends { readonly outcome: string }>(
+  outcome: T
+): outcome is Extract<T, { readonly outcome: UndecidedVerdict }> =>
+  outcome.outcome === "inconclusive" || outcome.outcome === "not-run" || outcome.outcome === "error";
+
+/** The verdicts that decide nothing, as a verdict of a record rather than the outcome of a case. */
+export const isUndecidedVerdict = (verdict: Verdict): verdict is UndecidedVerdict =>
+  verdict === "inconclusive" || verdict === "not-run" || verdict === "error";
+
 /** Rule 4: Fail, Inconclusive, Not run and Error block the claim. Pass and Warning do not. */
 export const blocksClaim = (verdict: Verdict): boolean => verdict !== "pass" && verdict !== "warning";
 
@@ -181,7 +204,10 @@ function requireReasonText(text: string): string {
 /** The only way to build a reason. Each constructor returns a code of the right kind. */
 export const reason = {
   violation: (text: string): Reason<"violation"> => ({ code: "violation", text: requireReasonText(text) }),
-  shouldDeparture: (text: string): Reason<"should-departure"> => ({ code: "should-departure", text: requireReasonText(text) }),
+  shouldDeparture: (text: string): Reason<"should-departure"> => ({
+    code: "should-departure",
+    text: requireReasonText(text),
+  }),
   pendingErrata: (issue: string, text: string): Reason<`pending-errata:${string}`> => ({
     code: keyedCode("pending-errata", issue),
     text: requireReasonText(text),
@@ -191,9 +217,18 @@ export const reason = {
     code: keyedCode("blocked-by", recordId),
     text: requireReasonText(text),
   }),
-  control: (op: string, text: string): Reason<`control:${string}`> => ({ code: keyedCode("control", op), text: requireReasonText(text) }),
-  input: (name: string, text: string): Reason<`input:${string}`> => ({ code: keyedCode("input", name), text: requireReasonText(text) }),
-  fixture: (name: string, text: string): Reason<`fixture:${string}`> => ({ code: keyedCode("fixture", name), text: requireReasonText(text) }),
+  control: (op: string, text: string): Reason<`control:${string}`> => ({
+    code: keyedCode("control", op),
+    text: requireReasonText(text),
+  }),
+  input: (name: string, text: string): Reason<`input:${string}`> => ({
+    code: keyedCode("input", name),
+    text: requireReasonText(text),
+  }),
+  fixture: (name: string, text: string): Reason<`fixture:${string}`> => ({
+    code: keyedCode("fixture", name),
+    text: requireReasonText(text),
+  }),
   adapterError: (text: string): Reason<"adapter-error"> => ({ code: "adapter-error", text: requireReasonText(text) }),
   suiteError: (text: string): Reason<"suite-error"> => ({ code: "suite-error", text: requireReasonText(text) }),
   productAnswered: (member: string, text: string): Reason<ProductAnsweredCode> => ({
@@ -212,6 +247,8 @@ export const INPUT = {
   /** Run against the deployed Account, not the suite's model of it. */
   deployedAccount: "deployed-account",
   httpTarget: "http-target",
+  /** The deployment's statement of which duties a hosted client service holds and which belong to the app it serves. */
+  hostedClientDuties: "hosted-client-duties",
   roleManifest: "role-manifest",
   /** A capability answer (Rule 3); step 4 turns it into a deselection. */
   capability: (item: string) => `capability:${item}`,

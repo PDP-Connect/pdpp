@@ -48,7 +48,8 @@ const triggers = [
   },
 ] as const;
 
-type OutcomeEvidence = Pick<CaseResult, "caseId" | "outcome"> & { readonly evidence?: readonly object[] };
+/** A case result from either report. Only pass and fail decide the preview, so the outcome is any string. */
+type OutcomeEvidence = Pick<CaseResult, "caseId"> & { readonly evidence?: readonly object[]; readonly outcome: string };
 
 /** Read-only applicability preview, never a modification of a locked Core verdict. */
 export function candidate490Report(observed: readonly OutcomeEvidence[]) {

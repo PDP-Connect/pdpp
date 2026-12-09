@@ -4,12 +4,11 @@
 // What the report says about one Core record (NORMS v3 Rule 4), in the new vocabulary. A record is in one of three
 // states. `selected` is in the claim and has a verdict, the reasons for it and the way it was decided. `not-applicable`
 // is outside the claim by a capability or a role. `uncovered` is a record this suite release has no eligible case for;
-// that is a fact about the suite release, so it is a state and not a verdict. Nothing here carries `not-verified`,
-// `cause` or `missingInput`.
+// that is a fact about the suite release, so it is a state and not a verdict. Nothing here carries the old report
+// vocabulary.
 //
-// Step 1 adds the types and the interim projection (`interim-legacy.ts`). The report writers move to these types in
-// the record-layer commit, and `AssessmentReportV3` and `AssessmentCountsV3` then take the names `AssessmentReport` and
-// `AssessmentCounts`.
+// `result.ts` builds these from the case outcomes. The legacy report (`report.json`) still reads the old record
+// vocabulary through the interim projection in `interim-legacy.ts` until it moves to these types (step A8).
 
 import type { CoreCondition, RequirementRecord, SPEC_SOURCE } from "../requirements/catalog.ts";
 import type { ImplementationStatement } from "../requirements/declared-outcomes.ts";
@@ -17,8 +16,7 @@ import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import type { RefusedStatement, SlotAttestation } from "./attestation.ts";
 import type {
   AccountModel,
-  AssertionOutcome,
-  AssertionPlanItem,
+  AssessedAssertion,
   AssessmentSubject,
   AssessmentSuite,
   EvidenceOfCondition,
@@ -88,7 +86,7 @@ export type UncoveredRecord = RecordResultBase & {
 
 export type RecordResult = SelectedRecord | NotApplicableRecord | UncoveredRecord;
 
-export interface AssessmentCountsV3 {
+export interface AssessmentCounts {
   /** Selected records by evidence mode, whatever their verdict. */
   readonly byEvidenceMode: Readonly<Record<EvidenceMode, number>>;
   readonly notApplicable: { readonly capability: number; readonly role: number };
@@ -99,22 +97,18 @@ export interface AssessmentCountsV3 {
   readonly uncovered: Readonly<Record<UncoveredWhy, number>>;
 }
 
-/** A case outcome in the new vocabulary only: no `not-verified`. */
-export type AssertionOutcomeV3 = Exclude<AssertionOutcome, { readonly outcome: "not-verified" }>;
-export type AssessedAssertionV3 = AssertionPlanItem & AssertionOutcomeV3;
-
-export interface AssessmentReportV3 {
+export interface AssessmentReport {
   readonly assessmentVersion: "3";
   readonly attestationScreenedAt?: string;
-  readonly counts: AssessmentCountsV3;
+  readonly counts: AssessmentCounts;
   readonly exitCode: 0 | 1 | 2;
   readonly implementationStatement?: ImplementationStatement;
-  readonly may: readonly AssessedAssertionV3[];
+  readonly may: readonly AssessedAssertion[];
   /** One entry per record of the catalogue. A role the subject does not claim is Not applicable `role:<role>`. */
   readonly records: readonly RecordResult[];
   readonly refused?: readonly RefusedStatement[];
-  readonly required: readonly AssessedAssertionV3[];
-  readonly should: readonly AssessedAssertionV3[];
+  readonly required: readonly AssessedAssertion[];
+  readonly should: readonly AssessedAssertion[];
   readonly signedStatements: readonly SignedStatement[];
   readonly slots?: readonly SlotAttestation[];
   readonly spec: typeof SPEC_SOURCE;

@@ -22,7 +22,6 @@ import type { TargetReviewIdentity } from "../harness/adapter.ts";
 import { redactCredentials } from "../harness/adapter.ts";
 import type { CoreCondition, Requirement, RequirementRecord, Role } from "../requirements/catalog.ts";
 import { isCoreRole, REQUIREMENTS, requirementById, SPEC_SOURCE } from "../requirements/catalog.ts";
-import type { ImplementationStatement } from "../requirements/declared-outcomes.ts";
 import type { EvidenceProcedure } from "../requirements/evidence-plans.ts";
 import { evidenceGapNote, evidenceProcedureFor } from "../requirements/evidence-plans.ts";
 import type { PartialCoverage, SpecVersion } from "../requirements/matrix.ts";
@@ -35,14 +34,28 @@ import {
 } from "../requirements/matrix.ts";
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import { CLIENT_RECORD_COMPONENTS } from "../requirements/other-party.ts";
+import { pendingErratumFor } from "../requirements/pending-errata.ts";
+import { CORE_RECORDS } from "../requirements/records/index.ts";
 import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
-import type { RefusedStatement, SlotAttestation } from "./attestation.ts";
 import type { GovernanceReview } from "./governance-review.ts";
 import { assessGovernanceReview } from "./governance-review.ts";
-import { interimLegacyOutcome } from "./interim-legacy.ts";
+import type { LegacyCause } from "./interim-legacy.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
 import { profileClaimReceipt } from "./profile-scope.ts";
+import type {
+  AssessmentCounts,
+  AssessmentReport,
+  CapabilityBasis,
+  NotApplicableRecord,
+  RecordResult,
+  RecordViolation,
+  RoleBasis,
+  SelectedRecord,
+  UncoveredRecord,
+  UncoveredWhy,
+} from "./record-result.ts";
+import { UNCOVERED_WHY } from "./record-result.ts";
 import type { ClauseResult } from "./requirements.ts";
 import { assessClause, caseRole } from "./requirements.ts";
 import type { ReviewEvidence, ReviewEvidenceInput } from "./review-evidence.ts";
@@ -56,7 +69,30 @@ import { buildSection9ScenarioEvidence, section9ScenarioId } from "./section9-sc
 import type { ProductionRelease, SubjectPins } from "./subject.ts";
 import type { SampledPass, TestedExample } from "./tested-example.ts";
 import { sampledPass } from "./tested-example.ts";
-import type { BlockedByCode, ErrorCode, NeedCode, Reason, RerunCode } from "./verdict.ts";
+import type {
+  BlockedByCode,
+  ErrorCode,
+  EvidenceMode,
+  NeedCode,
+  Reason,
+  RerunCode,
+  UndecidedVerdict,
+  Verdict,
+} from "./verdict.ts";
+import {
+  blocksClaim,
+  EVIDENCE_MODES,
+  foldFailForLevel,
+  INPUT,
+  isUndecidedOutcome,
+  keyOf,
+  kindOf,
+  reason,
+  VERDICT_SEVERITY,
+  VERDICTS,
+  verdictOf,
+  worstVerdict,
+} from "./verdict.ts";
 
 /**
  * The outcome of a single conformance case.
@@ -112,26 +148,12 @@ export interface BlockingViolation {
   readonly recordId: string;
 }
 
-/**
- * Today's family-case outcomes. `not-verified` stays until the call sites move to the typed outcomes (NORMS v3 Rule 4)
- * and `interimLegacyOutcome` is deleted.
- */
-export type LegacyAssertionOutcome = ObservationProvenance &
+/** The outcomes a case reaches when it decides: it passed, failed, or its duty does not apply. */
+export type DecidedAssertionOutcome = ObservationProvenance &
   (
     | ({ readonly outcome: "pass"; readonly evidence: EvidenceOfCondition } & Partial<SampledPass>)
     | { readonly outcome: "fail"; readonly detail: string; readonly evidence: EvidenceOfCondition }
     | { readonly outcome: "not-applicable"; readonly condition: CoreCondition; readonly evidence: EvidenceOfCondition }
-    | {
-        readonly outcome: "not-verified";
-        readonly missingInput: string;
-        /** The assertion whose failure or absence prevents this one from being judged. */
-        readonly blockedBy?: string;
-        /**
-         * Who must act. `target`: the subject did not supply an input. `suite`: this suite
-         * lacks a case, or its harness failed. Absent means `target`.
-         */
-        readonly cause?: NotVerifiedCause;
-      }
   );
 
 /** The outcomes a case reaches when it stops without a verdict on the product. Each carries a typed reason. */
@@ -148,9 +170,7 @@ export type StopAssertionOutcome = ObservationProvenance &
   );
 
 /** The assertion contract for family cases. The v2 runner's Outcome is a legacy contract. */
-export type AssertionOutcome = LegacyAssertionOutcome | StopAssertionOutcome;
-
-export type NotVerifiedCause = "suite" | "target";
+export type AssertionOutcome = DecidedAssertionOutcome | StopAssertionOutcome;
 
 export interface AssertionPlanItem {
   /** The observed part of a shared requirement. */
@@ -175,9 +195,8 @@ export interface AssertionPlanItem {
 }
 
 export type AssertionResult = Pick<AssertionPlanItem, "caseId"> & AssertionOutcome;
-/** A vetted result: the report builder projects the typed stop outcomes through `interimLegacyOutcome` first. */
-export type LegacyAssertionResult = Pick<AssertionPlanItem, "caseId"> & LegacyAssertionOutcome;
-export type AssessedAssertion = AssertionPlanItem & LegacyAssertionOutcome;
+/** A case's outcome joined to its plan item: what the report lists under required, should and may. */
+export type AssessedAssertion = AssertionPlanItem & AssertionOutcome;
 
 export type SignedStatement = {
   readonly requirementIds: readonly string[];
@@ -190,88 +209,6 @@ export interface AssessmentSubject {
   readonly id: string;
   readonly limits: readonly string[];
   readonly version: string;
-}
-
-/**
- * `not-tested` is a Core record that states no duty of its own. It is never Pass or Fail, and it is not a
- * suite gap. It still blocks a complete verdict, as Not verified does.
- *
- * `optional` is a MAY record with no case: a permission no target can fail. It is never Pass or Fail, never a suite
- * gap, and never blocks a verdict. The report counts and lists it, so the permission is shown, not hidden.
- *
- * `other-party` is a duty that falls on another party in this deployment: the target declares that it holds no record
- * payload and names who does, and Core places the duty on whoever holds the data. It is never Pass or Fail and it is
- * not Not applicable, which needs a Core condition shown false. It is counted on its own, outside the subject's
- * verdict, and cites the Core lines and the declaration. An observed pass of the service part keeps the app duty.
- */
-export type RecordOutcome =
-  | "pass"
-  | "fail"
-  | "not-applicable"
-  | "not-verified"
-  | "not-tested"
-  | "optional"
-  | "other-party";
-
-/** The one honest outcome of one in-scope Core record. */
-export interface RecordAssessment extends Partial<SampledPass> {
-  /** Account model used by the deciding case; the deployed duty stays open until the Account change ships. */
-  readonly accountModel?: AccountModel;
-  /** The part judged in this assessment, when the app's part remains outside it. */
-  readonly assessedPart?: string;
-  /** How the outcome arose. `no-case` and `external-artifact` are Not verified before any case ran. */
-  readonly basis:
-    | "cases"
-    | "account-model"
-    | "stale-declaration"
-    | "no-case"
-    | "signed-statement"
-    | "aggregate"
-    | "external-artifact"
-    | "not-tested"
-    | "optional"
-    | "other-party"
-    | "declared-inapplicable";
-  /** For Not verified: assertions that block the judgment, such as a failed version assertion. */
-  readonly blockedBy?: readonly string[];
-  readonly caseIds: readonly string[];
-  /** For Not verified: whose action is missing. */
-  readonly cause?: NotVerifiedCause;
-  /** For Not applicable from a target declaration: the Core condition and the evidence it is false. */
-  readonly declaredInapplicability?: {
-    readonly condition: CoreCondition;
-    readonly evidence: readonly [AssertionEvidence, ...AssertionEvidence[]];
-  };
-  /** For Not verified: the inputs that are missing. */
-  readonly missingInputs: readonly string[];
-  /** For Other party: whose duty it is, the Core lines that place it there, and the declaration it rests on. */
-  readonly otherParty?: OtherPartyDuty;
-  readonly outcome: RecordOutcome;
-  /** Why a record is not tested directly or can be settled only by a statement. */
-  readonly reason?: string;
-  readonly record: RequirementRecord;
-  /** For a signed-statement slot: the statement text the maker must sign. */
-  readonly requiredStatement?: string;
-}
-
-export interface AssessmentCounts {
-  /** In-scope records covered by at least one signed statement. Shown beside the outcomes, never scored. */
-  readonly attested: number;
-  readonly fail: number;
-  readonly inScope: number;
-  readonly notApplicable: number;
-  /** In-scope records that state no duty and have a stated reason. Never a suite gap. */
-  readonly notTested: number;
-  readonly notVerified: { readonly suite: number; readonly target: number };
-  /** In-scope MAY records with no case. Shown beside the outcomes; a permission is neither Pass nor a suite gap. */
-  readonly optional: number;
-  /** In-scope records whose duty falls on another party in this deployment. Counted apart, never a Pass. */
-  readonly otherParty: number;
-  readonly outOfScope: number;
-  readonly pass: number;
-  /** Scoped passes among required records, which qualify the subject verdict. */
-  readonly requiredScopedPass: number;
-  readonly scopedPass: number;
 }
 
 /** The suite that produced an assessment, apart from the Core text it assessed (`spec`). */
@@ -293,233 +230,374 @@ export function statementMismatchText({ reviewedRevision, assessedRevision }: Im
   return `Implementation statement reviewed for ${reviewedRevision}, not for ${assessedRevision}`;
 }
 
-export interface AssessmentReport {
-  readonly attestationScreenedAt?: string;
-  readonly counts: AssessmentCounts;
-  readonly exitCode: 0 | 1 | 2;
-  readonly implementationStatement?: ImplementationStatement;
-  readonly may: readonly AssessedAssertion[];
-  /** Records of roles the subject does not claim. Listed, never Not applicable. */
-  readonly outOfScope: readonly RequirementRecord[];
-  /** One entry per in-scope record. */
-  readonly records: readonly RecordAssessment[];
-  /** Statements the screen refused, with each reason. Present only after `screenAssessment`. */
-  readonly refused?: readonly RefusedStatement[];
-  readonly required: readonly AssessedAssertion[];
-  readonly should: readonly AssessedAssertion[];
-  readonly signedStatements: readonly SignedStatement[];
-  /** The slots that accepted statements closed. Present only after `screenAssessment`; absent means unscreened. */
-  readonly slots?: readonly SlotAttestation[];
-  readonly spec: typeof SPEC_SOURCE;
-  readonly statementMismatch?: ImplementationStatementMismatch;
-  readonly subject: AssessmentSubject;
-  /** The suite checkout that ran. Present on every assessment the run path builds. */
-  readonly suite?: AssessmentSuite;
+/**
+ * What one case says about its record: its verdict and, unless it passed, the reason. A case outside its trigger
+ * (`not-applicable`) decides nothing when other cases of the record ran, so it contributes nothing.
+ */
+interface Contribution {
+  readonly reason?: Reason;
+  readonly verdict: Verdict;
 }
 
-const isRequiredLevel = (level: RequirementRecord["level"]) =>
-  !(level === "should" || level === "should-not" || level === "may");
+const PASS: Contribution = { verdict: "pass" };
+
+function contributionOf(result: AssessedAssertion): Contribution | undefined {
+  switch (result.outcome) {
+    case "pass":
+      return PASS;
+    case "fail":
+      return { verdict: "fail", reason: reason.violation(result.detail) };
+    case "not-applicable":
+      return;
+    case "inconclusive":
+    case "not-run":
+    case "error":
+      return { verdict: result.outcome, reason: result.reason };
+    default:
+      throw new Error("Unknown assertion outcome.");
+  }
+}
+
+const suiteFault = (text: string): Contribution => ({ verdict: "error", reason: reason.suiteError(text) });
+
+const REASON_KEY_SEPARATORS = /[^a-z0-9._:/-]+/gu;
+const EDGE_DASHES = /^-+|-+$/gu;
 
 /**
- * Another party's duty is outside the subject's verdict: it neither fails the subject nor completes it. A report whose
- * every required record is another party's is never complete.
+ * The capability item that removes a record from the claim. Until the PICS items are named (step 4) it is the trigger's
+ * capability, written as one token, or `core-<line>` for a condition Core states in prose.
  */
-function assessmentExitCode(subject: AssessmentSubject, records: readonly RecordAssessment[]): 0 | 1 | 2 {
-  const required = records.filter(({ outcome }) => outcome !== "other-party");
-  if (required.some(({ outcome }) => outcome === "fail")) {
-    return 1;
-  }
-  const identified = subject.id.trim() && subject.version.trim();
-  const complete =
-    required.length > 0 && required.every(({ outcome }) => outcome === "pass" || outcome === "not-applicable");
-  return identified && complete ? 0 : 2;
+export function capabilityItemOf({ trigger, coreLine }: Pick<RequirementRecord, "coreLine" | "trigger">): string {
+  const named =
+    trigger.kind === "optional-capability"
+      ? trigger.capability.trim().toLowerCase().replace(REASON_KEY_SEPARATORS, "-").replace(EDGE_DASHES, "")
+      : "";
+  return named || `core-${trigger.kind === "unconditional" ? coreLine : trigger.coreLine}`;
 }
 
-/** A valid failure outranks an unresolved child, which outranks a pass. All-inapplicable is inapplicable. */
-function worstOutcome(outcomes: readonly AssertionOutcome["outcome"][]): RecordOutcome {
-  if (outcomes.includes("fail")) {
-    return "fail";
-  }
-  if (outcomes.length === 0 || outcomes.includes("not-verified")) {
-    return "not-verified";
-  }
-  return outcomes.every((outcome) => outcome === "not-applicable") ? "not-applicable" : "pass";
+/** Each reason once, worst verdict first. A Fail that also needs a control keeps both. */
+function sortedReasons(reasons: readonly Reason[]): readonly Reason[] {
+  const seen = new Set<string>();
+  const unique = reasons.filter(({ code, text }) => {
+    const key = `${code}\u0000${text}`;
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+  return unique.sort((a, b) => VERDICT_SEVERITY[verdictOf(b.code)] - VERDICT_SEVERITY[verdictOf(a.code)]);
 }
 
-const causeOf = (assertion: AssessedAssertion, omitted: ReadonlySet<string>): NotVerifiedCause =>
-  omitted.has(assertion.caseId) || (assertion.outcome === "not-verified" && assertion.cause === "suite")
-    ? "suite"
-    : "target";
+/** The route that decides the record, read from what it still needs (Rule 8): a statement is attested, a review judged. */
+function evidenceModeOf(reasons: readonly Reason[], fallback: EvidenceMode): EvidenceMode {
+  for (const { code } of reasons) {
+    if (kindOf(code) !== "input") {
+      continue;
+    }
+    const key = keyOf(code) ?? "";
+    if (key.startsWith("review:")) {
+      return "judged:maker";
+    }
+    if (key === INPUT.statementList || key === INPUT.statementTrustRoot) {
+      return "attested";
+    }
+  }
+  return fallback;
+}
 
-function unverifiedRecord(
+/** The MUST record a plain statement or a MAY record rests on, when its lead-in names one. */
+const governingMust = ({ leadInLine }: RequirementRecord): string | undefined =>
+  CORE_RECORDS.find(({ coreLine, level }) => coreLine === leadInLine && (level === "must" || level === "must-not"))?.id;
+
+/**
+ * The level fold, in one place. A SHOULD departure and a pending erratum are Warnings and never block the claim. A MAY
+ * or plain-statement record cannot Fail: the observed behaviour is the suite's to re-file under the governing MUST.
+ */
+function foldLevel(
   record: RequirementRecord,
-  basis: RecordAssessment["basis"],
-  cause: NotVerifiedCause,
-  missingInput: string
-): RecordAssessment {
-  return { record, basis, caseIds: [], outcome: "not-verified", cause, missingInputs: [missingInput] };
+  verdict: Verdict,
+  reasons: readonly Reason[]
+): { readonly reasons: readonly Reason[]; readonly verdict: Verdict } {
+  if (verdict !== "fail") {
+    return { verdict, reasons };
+  }
+  const violation = reasons
+    .filter(({ code }) => code === "violation")
+    .map(({ text }) => text)
+    .join("; ");
+  const erratum = pendingErratumFor(record.id);
+  if (erratum) {
+    return { verdict: "warning", reasons: [reason.pendingErrata(erratum.issue, violation)] };
+  }
+  const folded = foldFailForLevel(record.level, violation, governingMust(record));
+  return folded.verdict === "fail" ? { verdict, reasons } : { verdict: folded.verdict, reasons: [folded.reason] };
 }
 
-function notTestedRecord(record: RequirementRecord, reason: string): RecordAssessment {
-  return { record, basis: "not-tested", caseIds: [], outcome: "not-tested", missingInputs: [], reason };
+interface SelectedExtras {
+  readonly accountModel?: AccountModel | undefined;
+  readonly evidenceMode?: EvidenceMode;
+  readonly examples?: readonly TestedExample[];
+  readonly violations?: readonly RecordViolation[];
 }
 
-function optionalRecord(record: RequirementRecord): RecordAssessment {
-  return { record, basis: "optional", caseIds: [], outcome: "optional", missingInputs: [] };
-}
-
-function otherPartyRecord(
+function selectedRecord(
   record: RequirementRecord,
-  duty: OtherPartyDuty,
-  caseIds: readonly string[]
-): RecordAssessment {
-  return { record, basis: "other-party", caseIds, outcome: "other-party", missingInputs: [], otherParty: duty };
-}
-
-function statementSlot(record: RequirementRecord, signedStatements: readonly SignedStatement[]): RecordAssessment {
-  const covering = signedStatements.filter(({ requirementIds }) => requirementIds.includes(record.id));
-  // A statement-only source-declaration duty says why no exchange can settle it; a signed statement still counts as usual.
-  const reason = record.role === "source-declaration" ? sourceDeclarationSlotReason(record.id) : undefined;
-  const withReason = (assessment: RecordAssessment): RecordAssessment =>
-    reason === undefined ? assessment : { ...assessment, reason };
-  if (covering.some(({ kind }) => kind === "reviewed")) {
-    return withReason(
-      unverifiedRecord(
-        record,
-        "signed-statement",
-        "suite",
-        "Verification of the reviewed statement's signature, scope and subject"
-      )
-    );
-  }
-  const input = covering.length > 0 ? "Review of the signed statement" : "Signed statement";
-  return withReason(unverifiedRecord(record, "signed-statement", "target", `${input} for ${record.id}`));
-}
-
-function caseRecord(
-  record: RequirementRecord,
-  cases: readonly AssertionPlanItem[],
-  assessed: ReadonlyMap<string, AssessedAssertion>,
-  omitted: ReadonlySet<string>
-): RecordAssessment {
-  // A planned case with no assessed result is a suite fault, whatever it would have said.
-  const missing = cases.filter(({ caseId }) => !assessed.has(caseId));
-  const results = cases.flatMap(({ caseId }) => assessed.get(caseId) ?? []);
-  // Missing cases are a suite fault, but an observed failure still wins.
-  const outcome = worstOutcome([
-    ...results.map((result) => result.outcome),
-    ...missing.map(() => "not-verified" as const),
-  ]);
-  const base = { record, basis: "cases" as const, caseIds: cases.map(({ caseId }) => caseId), outcome };
-  const unresolved = results.flatMap((result) => (result.outcome === "not-verified" ? [result] : []));
-  const accountModel = results.find((result) => result.accountModel !== undefined)?.accountModel;
-  if (accountModel && !results.some((result) => result.outcome === "fail" && !result.accountModel)) {
-    return {
-      ...base,
-      basis: "account-model",
-      outcome: "not-verified",
-      cause: "target",
-      accountModel,
-      missingInputs: [
-        `Evidence from the deployed Account, observed through an authorizationBroker with no model. This run used the suite's model of Account (${ACCOUNT_MODEL_LABELS[accountModel]}), and a model is not the deployed Account.`,
-        ...unresolved.map(({ missingInput }) => missingInput),
-      ],
-    };
-  }
-  if (outcome !== "not-verified") {
-    const examples =
-      outcome === "pass" ? results.flatMap((result) => (result.outcome === "pass" ? (result.testedOn ?? []) : [])) : [];
-    return { ...base, missingInputs: [], ...sampledPass(examples) };
-  }
-  const blockers = [...new Set(unresolved.flatMap(({ blockedBy }) => blockedBy ?? []))];
+  caseIds: readonly string[],
+  contributions: readonly [Contribution, ...Contribution[]],
+  { accountModel, evidenceMode = "observed", examples = [], violations = [] }: SelectedExtras = {}
+): SelectedRecord {
+  const decided = worstVerdict(contributions.map((contribution) => contribution.verdict) as [Verdict, ...Verdict[]]);
+  const { verdict, reasons } = foldLevel(
+    record,
+    decided,
+    sortedReasons(contributions.flatMap((contribution) => contribution.reason ?? []))
+  );
   return {
-    ...base,
-    missingInputs: [
-      ...unresolved.map(({ missingInput }) => missingInput),
-      ...missing.map(({ caseId }) => `Assessed result for ${caseId}`),
-    ],
-    ...(blockers.length > 0 && { blockedBy: blockers }),
-    cause: missing.length > 0 || unresolved.some((result) => causeOf(result, omitted) === "suite") ? "suite" : "target",
+    state: "selected",
+    record,
+    caseIds,
+    verdict,
+    reasons,
+    evidenceMode: evidenceModeOf(reasons, evidenceMode),
+    ...(verdict === "pass" && sampledPass(examples)),
+    ...(violations.length > 0 && { violations }),
+    ...(accountModel && { accountModel }),
   };
 }
 
-/**
- * A declaration fills in an unobserved outcome or identifies the scope of an observed pass.
- */
+const uncoveredRecord = (record: RequirementRecord, why: UncoveredWhy, text: string): UncoveredRecord => ({
+  state: "uncovered",
+  record,
+  caseIds: [],
+  why,
+  text,
+});
+
+const dataHolderBasis = (duty: OtherPartyDuty): RoleBasis => ({ code: "role:data-holder", role: "data-holder", duty });
+
+const AGGREGATE_GAP =
+  "Complete independent cross-deployment Resource Server operation coverage; sampled atomic checks cannot establish the whole interface.";
+const PERMISSION_TEXT = "A permission (MAY): no target can fail it, so this suite release asks for no case.";
+const HOSTED_DUTIES_UNDECLARED =
+  "A deployment declaration identifying the service's part and the cases that observe it.";
+
+function statementSlot(
+  record: RequirementRecord,
+  signedStatements: readonly SignedStatement[],
+  required?: string
+): SelectedRecord {
+  const covering = signedStatements.filter(({ requirementIds }) => requirementIds.includes(record.id));
+  // A statement-only source-declaration duty says why no exchange can settle it; a signed statement still counts as usual.
+  const note = record.role === "source-declaration" ? sourceDeclarationSlotReason(record.id) : undefined;
+  const reviewed = covering.some(({ kind }) => kind === "reviewed");
+  const base = reviewed
+    ? "Verification of the reviewed statement's signature, scope and subject"
+    : `${covering.length > 0 ? "Review of the signed statement" : "Signed statement"} for ${record.id}`;
+  const text = `${base}${required ? `. Statement to sign: ${required}` : ""}${note ? `. ${note}` : ""}`;
+  const needed = reason.input(reviewed ? INPUT.statementTrustRoot : INPUT.statementList, text);
+  return selectedRecord(record, [], [{ verdict: "not-run", reason: needed }], { evidenceMode: "attested" });
+}
+
+function capabilityRecord(
+  record: RequirementRecord,
+  caseIds: readonly string[],
+  condition: CoreCondition,
+  evidence: EvidenceOfCondition,
+  shownBy: CapabilityBasis["shownBy"]
+): NotApplicableRecord {
+  const item = capabilityItemOf(record);
+  return {
+    state: "not-applicable",
+    record,
+    caseIds,
+    basis: { code: `capability:${item}`, condition, evidence, item, shownBy },
+  };
+}
+
+/** The result of each planned case of one record, and the verdicts they contribute. */
+interface CaseReading {
+  readonly accountModel: AccountModel | undefined;
+  readonly caseIds: readonly string[];
+  readonly contributions: readonly Contribution[];
+  readonly results: readonly AssessedAssertion[];
+}
+
+function readCases(cases: readonly AssertionPlanItem[], assessed: ReadonlyMap<string, AssessedAssertion>): CaseReading {
+  // A planned case with no assessed result is a suite fault, whatever it would have said.
+  const results = cases.flatMap(({ caseId }) => assessed.get(caseId) ?? []);
+  const missing = cases.filter(({ caseId }) => !assessed.has(caseId));
+  return {
+    caseIds: cases.map(({ caseId }) => caseId),
+    results,
+    accountModel: results.find((result) => result.accountModel !== undefined)?.accountModel,
+    contributions: [
+      ...results.flatMap((result) => contributionOf(result) ?? []),
+      ...missing.map(({ caseId }) => suiteFault(`No result for ${caseId}`)),
+    ],
+  };
+}
+
+/** Section 3.1: the worst verdict of the cases, folded by level. `needs` adds what the record still waits for. */
+function recordFromReading(
+  record: RequirementRecord,
+  { accountModel, caseIds, contributions: read, results }: CaseReading,
+  needs: readonly Contribution[] = []
+): RecordResult {
+  const contributions = [...read, ...needs];
+  if (accountModel && !results.some((result) => result.outcome === "fail" && !result.accountModel)) {
+    // A model of Account is not the deployed Account: whatever the model showed, the deployed duty stays open.
+    const undecided = contributions.filter(({ verdict }) => verdict !== "pass" && verdict !== "fail");
+    const needed = reason.input(
+      INPUT.deployedAccount,
+      `Evidence from the deployed Account, observed through an authorizationBroker with no model. This run used the suite's model of Account (${ACCOUNT_MODEL_LABELS[accountModel]}), and a model is not the deployed Account.`
+    );
+    return selectedRecord(record, caseIds, [{ verdict: "not-run", reason: needed }, ...undecided], { accountModel });
+  }
+  const [head, ...tail] = contributions;
+  if (!head) {
+    // Every case stood outside its trigger, or no case ran. An empty set is never Pass.
+    const [first] = results;
+    return first?.outcome === "not-applicable"
+      ? capabilityRecord(record, caseIds, first.condition, first.evidence, "observation")
+      : selectedRecord(record, caseIds, [suiteFault(`No case decided ${record.id}`)]);
+  }
+  const violations = results.flatMap((result) =>
+    result.outcome === "fail" ? [{ caseId: result.caseId, detail: result.detail, evidence: result.evidence }] : []
+  );
+  const examples = results.flatMap((result) => (result.outcome === "pass" ? (result.testedOn ?? []) : []));
+  return selectedRecord(record, caseIds, [head, ...tail], { examples, violations });
+}
+
+interface AssessContext {
+  readonly assessed: ReadonlyMap<string, AssessedAssertion>;
+  readonly signedStatements: readonly SignedStatement[];
+}
+
+/** An observed departure stands over a declaration, even when the level fold filed it as the suite's error. */
+const isDecidedAgainst = (row: RecordResult): boolean =>
+  row.state === "selected" &&
+  (row.verdict === "fail" || row.verdict === "warning" || (row.violations?.length ?? 0) > 0);
+
+const isPass = (row: RecordResult): boolean => row.state === "selected" && row.verdict === "pass";
+
+const isAccountModelRow = (row: RecordResult): boolean =>
+  row.state === "selected" &&
+  row.accountModel !== undefined &&
+  row.reasons.some(({ code }) => code === `input:${INPUT.deployedAccount}`);
+
+function scopedRecord(entry: Extract<PlannedRecord, { readonly kind: "scoped" }>, ctx: AssessContext): RecordResult {
+  const needs = entry.owes ?? (entry.cases.length === 0 ? "An assertion observing the service's part" : undefined);
+  if (entry.cases.length === 0 && (entry.uncoveredCause ?? "suite") === "suite") {
+    // With no assertion planned for the service's part, the suite owes one.
+    return uncoveredRecord(entry.record, "no-case", `${needs}; the rest of this duty is ${entry.appDuty.dataHolder}'s`);
+  }
+  const reading = readCases(entry.cases, ctx.assessed);
+  const owed: Contribution[] =
+    needs && !reading.contributions.some(({ verdict }) => verdict === "fail")
+      ? [{ verdict: "not-run", reason: reason.input(INPUT.hostedClientDuties, needs) }]
+      : [];
+  const row = recordFromReading(entry.record, reading, owed);
+  return row.state === "selected"
+    ? { ...row, scope: { assessedPart: entry.serviceDuty, remainder: dataHolderBasis(entry.appDuty) } }
+    : row;
+}
+
+/** A declaration fills in an unobserved outcome or identifies the scope of an observed pass. */
 function declaredRecord(
   entry: Extract<PlannedRecord, { readonly kind: "declared" }>,
-  assessed: ReadonlyMap<string, AssessedAssertion>,
-  omitted: ReadonlySet<string>,
-  signedStatements: readonly SignedStatement[]
-): RecordAssessment {
-  const [observed] = assessRecords([entry.underlying], assessed, omitted, signedStatements);
+  ctx: AssessContext
+): RecordResult {
+  const observed = assessEntry(entry.underlying, ctx);
   const { declaration, record, statementMismatch } = entry;
-  if (!observed) {
-    return unverifiedRecord(record, "no-case", "suite", `Assessed result for ${record.id}`);
-  }
-  if (observed.outcome === "fail" || observed.outcome === "not-applicable" || observed.basis === "account-model") {
+  if (observed.state === "not-applicable" || isDecidedAgainst(observed) || isAccountModelRow(observed)) {
     return observed;
   }
-  if (observed.outcome === "pass" && declaration.kind !== "other-party") {
+  if (isPass(observed) && declaration.kind !== "other-party") {
     return observed;
   }
+  const { caseIds } = observed;
   if (statementMismatch) {
-    return {
-      ...unverifiedRecord(record, "stale-declaration", "target", statementMismatchText(statementMismatch)),
-      caseIds: observed.caseIds,
-    };
+    const needed = reason.input(INPUT.implementationStatement, statementMismatchText(statementMismatch));
+    return selectedRecord(record, caseIds, [{ verdict: "not-run", reason: needed }], { evidenceMode: "attested" });
   }
   switch (declaration.kind) {
     case "other-party":
-      return observed.outcome === "pass"
-        ? {
-            ...unverifiedRecord(
-              record,
-              "cases",
-              "target",
-              "A deployment declaration identifying the service's part and the cases that observe it."
-            ),
-            caseIds: observed.caseIds,
-            otherParty: declaration.duty,
-          }
-        : otherPartyRecord(record, declaration.duty, observed.caseIds);
+      return isPass(observed)
+        ? selectedRecord(record, caseIds, [
+            { verdict: "not-run", reason: reason.input(INPUT.hostedClientDuties, HOSTED_DUTIES_UNDECLARED) },
+          ])
+        : { state: "not-applicable", record, caseIds, basis: dataHolderBasis(declaration.duty) };
     case "not-applicable":
-      return {
-        record,
-        basis: "declared-inapplicable",
-        caseIds: observed.caseIds,
-        outcome: "not-applicable",
-        missingInputs: [],
-        declaredInapplicability: { condition: declaration.condition, evidence: declaration.evidence },
-      };
+      return capabilityRecord(record, caseIds, declaration.condition, declaration.evidence, "declaration");
     case "statement":
-      return {
-        ...statementSlot(record, signedStatements),
-        caseIds: observed.caseIds,
-        requiredStatement: declaration.statement,
-      };
+      return { ...statementSlot(record, ctx.signedStatements, declaration.statement), caseIds };
     default:
       throw new Error("Unknown declared outcome.");
   }
 }
 
-function checkRecordComponents(rows: readonly RecordAssessment[]): readonly RecordAssessment[] {
+function assessEntry(entry: PlannedRecord, ctx: AssessContext): RecordResult {
+  switch (entry.kind) {
+    case "gap":
+      return entry.cause === "suite"
+        ? uncoveredRecord(entry.record, "no-case", entry.text)
+        : selectedRecord(
+            entry.record,
+            [],
+            [{ verdict: "not-run", reason: reason.input(INPUT.artifact(entry.record.role), entry.text) }]
+          );
+    case "aggregate":
+      return uncoveredRecord(entry.record, "no-case", AGGREGATE_GAP);
+    case "statement-slot":
+      return statementSlot(entry.record, ctx.signedStatements);
+    case "not-tested":
+      return uncoveredRecord(entry.record, "no-duty", entry.reason);
+    case "optional":
+      return uncoveredRecord(entry.record, "permission", PERMISSION_TEXT);
+    case "cases":
+      return recordFromReading(entry.record, readCases(entry.cases, ctx.assessed));
+    case "scoped":
+      return scopedRecord(entry, ctx);
+    case "declared":
+      return declaredRecord(entry, ctx);
+    default:
+      throw new Error("Unknown planned record.");
+  }
+}
+
+/** The part of a record the service observes, and who holds the rest, as the plan states them. */
+function shareOf(entry: PlannedRecord): { readonly dataHolder?: string; readonly part?: string } {
+  if (entry.kind === "scoped") {
+    return { part: entry.serviceDuty, dataHolder: entry.appDuty.dataHolder };
+  }
+  return entry.kind === "declared" && entry.declaration.kind === "other-party"
+    ? { dataHolder: entry.declaration.duty.dataHolder }
+    : {};
+}
+
+const isUnresolved = (row: RecordResult): boolean =>
+  row.state === "selected"
+    ? blocksClaim(row.verdict) && row.verdict !== "fail"
+    : row.state === "uncovered" && row.why === "no-case";
+
+/** A client record passes only with its components. One that is not decided leaves the record waiting on it. */
+function checkRecordComponents(
+  rows: readonly RecordResult[],
+  entries: readonly PlannedRecord[]
+): readonly RecordResult[] {
   const byId = new Map(rows.map((row) => [row.record.id, row]));
+  const shares = new Map(entries.map((entry) => [entry.record.id, shareOf(entry)]));
+  const sameShare = (a: string, b: string) =>
+    shares.get(a)?.part === shares.get(b)?.part && shares.get(a)?.dataHolder === shares.get(b)?.dataHolder;
   return rows.map((row) => {
     const componentIds = CLIENT_RECORD_COMPONENTS[row.record.id];
-    if (!(row.outcome === "pass" && componentIds)) {
+    if (!(row.state === "selected" && row.verdict === "pass" && componentIds)) {
       return row;
     }
     const unresolved = componentIds.flatMap((id) => {
       const component = byId.get(id);
-      if (
-        component?.outcome === "not-verified" &&
-        component.assessedPart === row.assessedPart &&
-        component.otherParty?.dataHolder === row.otherParty?.dataHolder
-      ) {
-        return [component];
-      }
-      return [];
+      return component && isUnresolved(component) && sameShare(id, row.record.id) ? [component] : [];
     });
     if (unresolved.length === 0) {
       return row;
@@ -527,127 +605,173 @@ function checkRecordComponents(rows: readonly RecordAssessment[]): readonly Reco
     const { testedOn: _testedOn, sampleNote: _sampleNote, ...judgment } = row;
     return {
       ...judgment,
-      outcome: "not-verified",
-      cause: unresolved.some(({ cause }) => cause === "suite") ? "suite" : "target",
-      blockedBy: [...new Set([...(row.blockedBy ?? []), ...unresolved.flatMap(({ caseIds }) => caseIds)])],
-      missingInputs: unresolved.flatMap((component) =>
-        component.missingInputs.map((input) => `${component.record.id}: ${input}`)
+      verdict: "not-run",
+      reasons: unresolved.map(({ record }) =>
+        reason.blockedBy(
+          record.id,
+          `${row.record.id} passes only with its component ${record.id}, which is not decided`
+        )
       ),
     };
   });
 }
 
-/** Join planned records to the assessed cases. A record takes the worst outcome of its cases. */
-export function assessRecords(
-  entries: readonly PlannedRecord[],
-  assessed: ReadonlyMap<string, AssessedAssertion>,
-  /** Cases the runner produced no result for: a suite fault, whatever the case would have said. */
-  omitted: ReadonlySet<string>,
-  signedStatements: readonly SignedStatement[]
-): readonly RecordAssessment[] {
-  const rows = entries.map((entry): RecordAssessment => {
-    switch (entry.kind) {
-      case "gap":
-        return unverifiedRecord(
-          entry.record,
-          entry.cause === "suite" ? "no-case" : "external-artifact",
-          entry.cause,
-          entry.missingInput
-        );
-      case "aggregate":
-        return unverifiedRecord(
-          entry.record,
-          "aggregate",
-          "suite",
-          "Complete independent cross-deployment Resource Server operation coverage; sampled atomic checks cannot establish the whole interface."
-        );
-      case "statement-slot":
-        return statementSlot(entry.record, signedStatements);
-      case "not-tested":
-        return notTestedRecord(entry.record, entry.reason);
-      case "optional":
-        return optionalRecord(entry.record);
-      case "cases":
-        return caseRecord(entry.record, entry.cases, assessed, omitted);
-      case "scoped": {
-        const observed = caseRecord(entry.record, entry.cases, assessed, omitted);
-        const needs =
-          entry.missingInput ?? (entry.cases.length === 0 ? "An assertion observing the service's part" : undefined);
-        // With no assertion planned for the service's part, the suite owes one unless it has one the statement omits.
-        const cause = entry.cases.length === 0 ? (entry.uncoveredCause ?? "suite") : (observed.cause ?? "target");
-        return {
-          ...observed,
-          ...(needs &&
-            observed.outcome !== "fail" && {
-              outcome: "not-verified" as const,
-              cause,
-              missingInputs: [...observed.missingInputs, needs],
-            }),
-          assessedPart: entry.serviceDuty,
-          otherParty: entry.appDuty,
-        };
-      }
-      case "declared":
-        return declaredRecord(entry, assessed, omitted, signedStatements);
-      default:
-        throw new Error("Unknown planned record.");
-    }
-  });
-  const checked = checkRecordComponents(rows);
-  // A demonstrated required Section 8 failure contradicts the lead-in. No finite set of sampled
-  // positive responses here establishes complete implementation of the cross-deployment interface.
-  const rsFailures = rows.filter(
-    ({ record, outcome, basis }) =>
+/**
+ * A demonstrated required Section 8 failure contradicts the lead-in. No finite set of sampled positive responses here
+ * establishes complete implementation of the cross-deployment interface.
+ */
+function contradictAggregates(
+  rows: readonly RecordResult[],
+  entries: readonly PlannedRecord[]
+): readonly RecordResult[] {
+  const failing = rows.flatMap((row, at) => {
+    const kind = entries[at]?.kind;
+    const { record } = row;
+    // A required duty observed failing contradicts the aggregate, whether the level fold files it as a Fail or as the
+    // suite's error for a statement the governing MUST should carry. A recommendation or a permission does not.
+    return row.state === "selected" &&
+      (row.verdict === "fail" || (row.violations?.length ?? 0) > 0) &&
+      !(record.level === "should" || record.level === "should-not" || record.level === "may") &&
+      (kind === "cases" || kind === "scoped") &&
       record.id.startsWith("8.") &&
-      record.role === "resource-server" &&
-      isRequiredLevel(record.level) &&
-      outcome === "fail" &&
-      basis === "cases"
+      record.role === "resource-server"
+      ? [record.id]
+      : [];
+  });
+  if (failing.length === 0) {
+    return rows;
+  }
+  return rows.map((row, at) =>
+    entries[at]?.kind === "aggregate"
+      ? selectedRecord(
+          row.record,
+          [],
+          [
+            {
+              verdict: "fail",
+              reason: reason.violation(`Contradicted by observed required Section 8 records: ${failing.join(", ")}.`),
+            },
+          ]
+        )
+      : row
   );
-  return checked.map((row) => {
-    if (row.basis !== "aggregate" || rsFailures.length === 0) {
+}
+
+/**
+ * Section 5.2, without the fold (B2): a `blocked-by:<T>` reason is checked and redirected. T failed: keep. T undecided:
+ * take T's reasons, so the dependent shows what must happen first. T not selected, not in the catalogue or in a cycle:
+ * the suite's fault. T passed: keep, because the fold that turns a violation seen elsewhere into T's Fail ships in B2.
+ */
+function resolveBlockedBy(
+  rows: readonly RecordResult[],
+  /** Records the run does not select (a role it does not claim), so a blocker among them reads as not selected. */
+  unselected: readonly RecordResult[]
+): readonly RecordResult[] {
+  const byId = new Map([...unselected, ...rows].map((row) => [row.record.id, row]));
+  const follow = (blocked: Reason, visited: ReadonlySet<string>): readonly Reason[] => {
+    const target = keyOf(blocked.code) ?? "";
+    const row = byId.get(target);
+    if (!row) {
+      return [reason.suiteError(`Blocks on ${target}, which is not in the catalogue`)];
+    }
+    if (visited.has(target)) {
+      return [reason.suiteError(`Blocks on ${target} through a cycle`)];
+    }
+    if (row.state !== "selected") {
+      return [reason.suiteError(`Blocks on ${target}, which this run does not select`)];
+    }
+    if (!(blocksClaim(row.verdict) && row.verdict !== "fail")) {
+      return [blocked];
+    }
+    return row.reasons.flatMap((inner) =>
+      kindOf(inner.code) === "blocked-by"
+        ? follow(inner, new Set([...visited, target]))
+        : [{ code: inner.code, text: `needs ${target} first: ${inner.text}` }]
+    );
+  };
+  return rows.map((row) => {
+    if (!(row.state === "selected" && row.reasons.some(({ code }) => kindOf(code) === "blocked-by"))) {
       return row;
     }
-    return {
-      record: row.record,
-      basis: "aggregate",
-      caseIds: [],
-      outcome: "fail",
-      missingInputs: [],
-      reason: `Contradicted by observed required Section 8 records: ${rsFailures.map(({ record }) => record.id).join(", ")}.`,
-    };
+    const reasons = sortedReasons(
+      row.reasons.flatMap((each) =>
+        kindOf(each.code) === "blocked-by" ? follow(each, new Set([row.record.id])) : [each]
+      )
+    );
+    const [first, ...rest] = reasons.map(({ code }) => verdictOf(code));
+    return first
+      ? {
+          ...row,
+          reasons,
+          verdict: worstVerdict([first, ...rest]),
+          evidenceMode: evidenceModeOf(reasons, row.evidenceMode),
+        }
+      : row;
   });
 }
 
-export const isScopedPass = (record: RecordAssessment): boolean =>
-  record.outcome === "pass" && record.assessedPart !== undefined && record.otherParty !== undefined;
+/** Join planned records to the assessed cases. A record takes the worst verdict of its cases. */
+export function assessRecords(
+  entries: readonly PlannedRecord[],
+  assessed: ReadonlyMap<string, AssessedAssertion>,
+  signedStatements: readonly SignedStatement[],
+  unselected: readonly RecordResult[] = []
+): readonly RecordResult[] {
+  const ctx = { assessed, signedStatements };
+  const rows = entries.map((entry) => assessEntry(entry, ctx));
+  return resolveBlockedBy(contradictAggregates(checkRecordComponents(rows, entries), entries), unselected);
+}
 
-export function countRecords(
-  records: readonly RecordAssessment[],
-  outOfScope: readonly RequirementRecord[],
-  signedStatements: readonly SignedStatement[]
-): AssessmentCounts {
-  const count = (outcome: RecordOutcome) => records.filter((r) => r.outcome === outcome).length;
-  const unverified = records.filter((r) => r.outcome === "not-verified");
-  const scopedPass = records.filter(isScopedPass).length;
+export const isScopedPass = (record: RecordResult): boolean =>
+  record.state === "selected" && record.verdict === "pass" && record.scope !== undefined;
+
+export function countRecords(records: readonly RecordResult[]): AssessmentCounts {
+  const selected = Object.fromEntries(VERDICTS.map((verdict) => [verdict, 0])) as Record<Verdict, number>;
+  const uncovered = Object.fromEntries(UNCOVERED_WHY.map((why) => [why, 0])) as Record<UncoveredWhy, number>;
+  const byEvidenceMode = Object.fromEntries(EVIDENCE_MODES.map((mode) => [mode, 0])) as Record<EvidenceMode, number>;
+  const notApplicable = { capability: 0, role: 0 };
+  for (const row of records) {
+    switch (row.state) {
+      case "selected":
+        selected[row.verdict] += 1;
+        byEvidenceMode[row.evidenceMode] += 1;
+        break;
+      case "not-applicable":
+        notApplicable[row.basis.code.startsWith("capability:") ? "capability" : "role"] += 1;
+        break;
+      case "uncovered":
+        uncovered[row.why] += 1;
+        break;
+      default:
+        throw new Error("Unknown record state.");
+    }
+  }
   return {
-    inScope: records.length,
-    outOfScope: outOfScope.length,
-    pass: count("pass") - scopedPass,
-    scopedPass,
-    requiredScopedPass: records.filter((entry) => isRequiredLevel(entry.record.level) && isScopedPass(entry)).length,
-    fail: count("fail"),
-    notApplicable: count("not-applicable"),
-    notTested: count("not-tested"),
-    optional: count("optional"),
-    otherParty: count("other-party"),
-    notVerified: {
-      suite: unverified.filter((r) => r.cause === "suite").length,
-      target: unverified.filter((r) => r.cause !== "suite").length,
-    },
-    attested: records.filter((r) => signedStatements.some(({ requirementIds }) => requirementIds.includes(r.record.id)))
-      .length,
+    records: records.length,
+    selected,
+    scopedPass: records.filter(isScopedPass).length,
+    notApplicable,
+    uncovered,
+    byEvidenceMode,
   };
+}
+
+/**
+ * Section 3.2. One selected Fail is exit 1. Exit 0 needs an identified subject, at least one selected record, every
+ * selected verdict a Pass or a Warning, and no stale implementation statement. Anything else is exit 2.
+ */
+function assessmentExitCode(
+  subject: AssessmentSubject,
+  records: readonly RecordResult[],
+  statementMismatch: ImplementationStatementMismatch | undefined
+): 0 | 1 | 2 {
+  const selected = records.flatMap((row) => (row.state === "selected" ? [row] : []));
+  if (selected.some(({ verdict }) => verdict === "fail")) {
+    return 1;
+  }
+  const identified = subject.id.trim() && subject.version.trim();
+  const complete = selected.length > 0 && selected.every(({ verdict }) => !blocksClaim(verdict));
+  return identified && complete && !statementMismatch ? 0 : 2;
 }
 
 function nonblankText(value: unknown): value is string {
@@ -664,51 +788,80 @@ function samePlannedCondition(value: unknown, scheduled: CoreCondition): boolean
   return supplied.coreLine === scheduled.coreLine && supplied.condition === scheduled.condition;
 }
 
-/** A malformed assertion is evidence missing for this case, not a failure to produce the report. */
-function vetPlannedOutcome(item: AssertionPlanItem, reported: AssertionResult): LegacyAssertionResult {
-  const result = interimLegacyOutcome(reported);
-  const problem = plannedOutcomeProblem(item, result);
-  if (problem) {
-    return {
-      ...observationProvenance(result),
-      caseId: result.caseId,
-      outcome: "not-verified",
-      missingInput: problem,
-      cause: "suite",
-    };
-  }
-  if (result.outcome === "not-verified") {
-    return {
-      ...result,
-      missingInput: redactCredentials(result.missingInput),
-      ...(result.blockedBy && { blockedBy: redactCredentials(result.blockedBy) }),
-    };
-  }
-  const [first, ...rest] = (result.evidence ?? [])
+const redactedEvidence = (evidence: readonly AssertionEvidence[] | undefined): readonly AssertionEvidence[] =>
+  (evidence ?? [])
     .filter(({ source, observation }) => nonblankText(source) && nonblankText(observation))
     .map(({ source, observation }) => ({
       source: redactCredentials(source),
       observation: redactCredentials(observation),
     }));
+
+/** A stopped case, with every credential it could carry redacted from its reason and the evidence it quotes. */
+function redactedStop(result: AssertionResult & { readonly outcome: UndecidedVerdict }): AssertionResult {
+  const redacted = { ...result.reason, text: redactCredentials(result.reason.text) };
+  switch (result.outcome) {
+    case "inconclusive":
+      return {
+        ...result,
+        reason: redacted as Reason<RerunCode>,
+        ...(result.evidence && { evidence: redactedEvidence(result.evidence) }),
+      };
+    case "not-run":
+      return "violation" in result
+        ? {
+            ...result,
+            reason: redacted as Reason<BlockedByCode>,
+            violation: {
+              ...result.violation,
+              detail: redactCredentials(result.violation.detail),
+              evidence: redactedViolationEvidence(result.violation.evidence),
+            },
+          }
+        : { ...result, reason: redacted as Reason<NeedCode> };
+    default:
+      return { ...result, reason: redacted as Reason<ErrorCode> };
+  }
+}
+
+function redactedViolationEvidence(evidence: EvidenceOfCondition): EvidenceOfCondition {
+  const [first, ...rest] = redactedEvidence(evidence);
+  return first ? [first, ...rest] : evidence;
+}
+
+/** A malformed assertion is a suite fault for this case, not a failure to produce the report. */
+function vetPlannedOutcome(item: AssertionPlanItem, reported: AssertionResult): AssertionResult {
+  const problem = plannedOutcomeProblem(item, reported);
+  if (problem) {
+    return {
+      ...observationProvenance(reported),
+      caseId: reported.caseId,
+      outcome: "error",
+      reason: reason.suiteError(problem),
+    };
+  }
+  if (isUndecidedOutcome(reported)) {
+    return redactedStop(reported);
+  }
+  const [first, ...rest] = redactedEvidence(reported.evidence);
   if (first) {
     const evidence: EvidenceOfCondition = [first, ...rest];
-    return result.outcome === "fail"
+    return reported.outcome === "fail"
       ? {
-          ...result,
-          detail: nonblankText(result.detail) ? redactCredentials(result.detail) : "Case reported a failure.",
+          ...reported,
+          detail: nonblankText(reported.detail) ? redactCredentials(reported.detail) : "Case reported a failure.",
           evidence,
         }
-      : { ...result, evidence };
+      : { ...reported, evidence };
   }
-  if (result.outcome === "fail" && nonblankText(result.detail)) {
-    const detail = redactCredentials(result.detail.trim());
-    return { ...result, detail, evidence: [{ source: item.caseId, observation: detail }] };
+  if (reported.outcome === "fail" && nonblankText(reported.detail)) {
+    const detail = redactCredentials(reported.detail.trim());
+    return { ...reported, detail, evidence: [{ source: item.caseId, observation: detail }] };
   }
-  const missing = result.outcome === "not-applicable" ? "that the condition does not hold" : "of the observation";
+  const missing = reported.outcome === "not-applicable" ? "that the condition does not hold" : "of the observation";
   return {
-    caseId: result.caseId,
-    outcome: "not-verified",
-    missingInput: `Sourced evidence ${missing} for ${item.caseId}`,
+    caseId: reported.caseId,
+    outcome: "error",
+    reason: reason.suiteError(`Sourced evidence ${missing} for ${item.caseId}`),
   };
 }
 
@@ -740,30 +893,37 @@ function plannedOutcomeProblem(item: AssertionPlanItem, result: AssertionOutcome
       return samePlannedCondition(result.condition, trigger)
         ? undefined
         : `Evidence for the planned Core condition of ${item.caseId}`;
-    case "not-verified":
-      return nonblankText(result.missingInput) ? undefined : `Named missing input for ${item.caseId}`;
+    case "inconclusive":
+    case "not-run":
+    case "error":
+      return nonblankText(result.reason.text) ? undefined : `Named reason for ${item.caseId}`;
     default:
       return `Recognized assertion outcome for ${item.caseId}`;
   }
 }
 
-/** Project case outcomes in the scope the record establishes. */
-function publishedAssertions(records: readonly RecordAssessment[]) {
+/**
+ * Project case outcomes in the scope the record establishes. A declaration that settles a record carries the reason on
+ * the record, so the undecided cases under it are not listed again.
+ */
+function publishedAssertions(entries: readonly PlannedRecord[], records: readonly RecordResult[]) {
   const byCase = new Map(records.flatMap((row) => row.caseIds.map((id) => [id, row] as const)));
+  const declared = new Set(entries.flatMap((entry) => (entry.kind === "declared" ? [entry.record.id] : [])));
+  const settled = (row: RecordResult): boolean =>
+    declared.has(row.record.id) &&
+    (row.state === "not-applicable" ||
+      (row.state === "selected" &&
+        row.reasons.some(
+          ({ code }) => code === `input:${INPUT.statementList}` || code === `input:${INPUT.implementationStatement}`
+        )));
   return (list: readonly AssessedAssertion[]) =>
     list.flatMap((assertion) => {
       const row = byCase.get(assertion.caseId);
-      // The record carries the reason when a declaration settles the duty or needs review.
-      if (
-        assertion.outcome === "not-verified" &&
-        (row?.basis === "other-party" ||
-          row?.basis === "declared-inapplicable" ||
-          row?.basis === "stale-declaration" ||
-          row?.requiredStatement !== undefined)
-      ) {
+      if (row && isUndecidedOutcome(assertion) && settled(row)) {
         return [];
       }
-      return row?.assessedPart === undefined ? [assertion] : [{ ...assertion, assessedPart: row.assessedPart }];
+      const assessedPart = row?.state === "selected" ? row.scope?.assessedPart : undefined;
+      return assessedPart === undefined ? [assertion] : [{ ...assertion, assessedPart }];
     });
 }
 
@@ -792,7 +952,15 @@ function resultsByCaseId(plan: readonly AssertionPlanItem[], results: readonly A
   return byId;
 }
 
-/** Assemble one scoped plan. Omitted results remain visible and block completion. */
+/** A record of a role the subject does not claim: Not applicable by role, listed with every other record (Rule 11). */
+const unclaimedRoleRecord = (record: RequirementRecord): NotApplicableRecord => ({
+  state: "not-applicable",
+  record,
+  caseIds: [],
+  basis: { code: `role:${record.role}`, role: record.role },
+});
+
+/** Assemble one scoped plan. A case with no result is an Error, so an omission is visible and blocks completion. */
 export function buildAssessmentReport({
   subject,
   plan,
@@ -814,18 +982,13 @@ export function buildAssessmentReport({
   const should: AssessedAssertion[] = [];
   const may: AssessedAssertion[] = [];
   const assessed = new Map<string, AssessedAssertion>();
-  const omitted = new Set<string>();
   for (const item of plan) {
     const reported = byId.get(item.caseId);
     const { level } = item.requirement;
-    const result = reported && vetPlannedOutcome(item, reported);
-    const assertion: AssessedAssertion = {
-      ...(result ?? { outcome: "not-verified", missingInput: `Result for ${item.caseId}` }),
-      ...item,
-    };
-    if (!result) {
-      omitted.add(item.caseId);
-    }
+    const result: AssertionResult = reported
+      ? vetPlannedOutcome(item, reported)
+      : { caseId: item.caseId, outcome: "error", reason: reason.suiteError(`Result for ${item.caseId}`) };
+    const assertion: AssessedAssertion = { ...result, ...item };
     assessed.set(item.caseId, assertion);
     if (level === "should" || level === "should-not") {
       should.push(assertion);
@@ -836,10 +999,12 @@ export function buildAssessmentReport({
     }
   }
   const entries = inventory?.entries ?? caseRecordsFromPlan(plan);
-  const outOfScope = inventory?.outOfScope ?? [];
-  const records = assessRecords(entries, assessed, omitted, signedStatements);
-  const reportAssertions = publishedAssertions(records);
+  const unclaimed = (inventory?.outOfScope ?? []).map(unclaimedRoleRecord);
+  const decided = assessRecords(entries, assessed, signedStatements, unclaimed);
+  const records = catalogueOrder([...decided, ...unclaimed]);
+  const reportAssertions = publishedAssertions(entries, decided);
   return {
+    assessmentVersion: "3",
     subject,
     ...(suite && { suite }),
     spec: SPEC_SOURCE,
@@ -850,13 +1015,16 @@ export function buildAssessmentReport({
     may: reportAssertions(may),
     signedStatements,
     records,
-    outOfScope,
-    counts: countRecords(records, outOfScope, signedStatements),
-    exitCode: assessmentExitCode(
-      subject,
-      records.filter(({ record }) => isRequiredLevel(record.level))
-    ),
+    counts: countRecords(records),
+    exitCode: assessmentExitCode(subject, records, inventory?.statementMismatch),
   };
+}
+
+/** Records in Core order, the order the plan lists them. A record outside the catalogue keeps its place at the end. */
+function catalogueOrder(records: readonly RecordResult[]): readonly RecordResult[] {
+  const position = new Map(CORE_RECORDS.map(({ id }, index) => [id, index] as const));
+  const placeOf = (row: RecordResult) => position.get(row.record.id) ?? CORE_RECORDS.length;
+  return [...records].sort((a, b) => placeOf(a) - placeOf(b));
 }
 
 /** Declared probe coverage. Reports carry labels only, never target captures. */
@@ -928,7 +1096,7 @@ export type TypedCaseVerdict = { readonly evidence?: readonly Evidence[] } & (
 export interface CaseVerdictForRecord {
   readonly applicability?: CaseApplicability;
   readonly blockedBy?: string;
-  readonly cause?: NotVerifiedCause;
+  readonly cause?: LegacyCause;
   readonly detail?: string;
   readonly evidence?: readonly Evidence[];
   readonly outcome: Outcome;
@@ -940,7 +1108,7 @@ export type CaseResult = CaseScope & {
   /** For a result that could not be judged: the assertion that blocks it, such as a wrong HTTP version. */
   readonly blockedBy?: string;
   /** For a result that could not be judged: whether the suite or the target must supply what is missing. */
-  readonly cause?: NotVerifiedCause;
+  readonly cause?: LegacyCause;
   /** Stable case identifier, e.g. "RS-2/stream-not-in-grant". */
   readonly caseId: string;
   readonly outcome: Outcome;
@@ -1610,3 +1778,5 @@ export function assertCaseScope(candidate: CaseScope & { readonly caseId: string
   }
   return role;
 }
+
+export type { AssessmentCounts, AssessmentReport, RecordResult } from "./record-result.ts";

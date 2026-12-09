@@ -75,7 +75,7 @@ export type PlannedRecord =
       readonly cases: readonly AssertionPlanItem[];
       readonly appDuty: OtherPartyDuty;
       readonly serviceDuty: string;
-      readonly missingInput?: string;
+      readonly owes?: string;
       /** Who must act when no assertion is planned for the service's part: the suite writes one, or the target cites it. */
       readonly uncoveredCause?: "suite" | "target";
     }
@@ -84,7 +84,7 @@ export type PlannedRecord =
       readonly kind: "gap";
       readonly record: RequirementRecord;
       readonly cause: "suite" | "target";
-      readonly missingInput: string;
+      readonly text: string;
     };
 
 /** A planned record a declaration can sit over: one a case, a slot or a missing suite case would have decided. */
@@ -208,7 +208,7 @@ function uncoveredEntry(record: RequirementRecord, reasons: ReadonlyMap<string, 
     kind: "gap",
     record,
     cause: "suite",
-    missingInput: `Suite case for ${record.id} (${record.evidenceMethod}); no case asserts this record yet`,
+    text: `Suite case for ${record.id} (${record.evidenceMethod}); no case asserts this record yet`,
   };
 }
 
@@ -236,15 +236,15 @@ function scopedEntry(
   ];
   const uncovered = found.length === 0 && uncited.length > 0;
   const citation = `A statement that cites ${uncited.join(", ")}, the registered assertions of the service's part of ${record.id}`;
-  const registered = uncovered ? citation : allocation.missingInput;
-  const missingInput = unregistered.length ? `Registered assertions for ${unregistered.join(", ")}` : registered;
+  const registered = uncovered ? citation : allocation.owes;
+  const owes = unregistered.length ? `Registered assertions for ${unregistered.join(", ")}` : registered;
   return {
     kind: "scoped",
     record,
     cases: found.map((item) => ({ ...item, assessedPart: allocation.basis })),
     appDuty: app.duty,
     serviceDuty: allocation.basis,
-    ...(missingInput === undefined ? {} : { missingInput }),
+    ...(owes === undefined ? {} : { owes }),
     ...(found.length === 0 && { uncoveredCause: uncovered ? ("target" as const) : ("suite" as const) }),
   };
 }
@@ -325,7 +325,7 @@ export function buildAssessmentPlan({
         kind: "gap",
         record,
         cause: "target",
-        missingInput: `Artifact from the ${record.role} for ${record.id}`,
+        text: `Artifact from the ${record.role} for ${record.id}`,
       });
       continue;
     }
@@ -583,14 +583,18 @@ function undecidedOutcome(
   const text = result.detail ?? `A completed observation from ${legacyCaseId}`;
   const base = { caseId, ...provenance };
   if (result.blockedBy) {
-    // An old CaseResult only carries the blocker ID, not its violation. Preserve
-    // that link until the shared runner can hand us the structured violation.
+    // An old CaseResult carries the blocker's record id and the case's own text, not the exchange. The text is the
+    // case's statement of what it observed, so it stands as the evidence of the violation until the runner hands the
+    // structured one over.
     return {
       ...base,
-      outcome: "not-verified",
-      missingInput: text,
-      blockedBy: result.blockedBy,
-      ...(result.cause && { cause: result.cause }),
+      outcome: "not-run",
+      reason: reason.blockedBy(result.blockedBy, text),
+      violation: {
+        recordId: result.blockedBy,
+        detail: text,
+        evidence: [{ source: legacyCaseId, observation: text }],
+      },
     };
   }
   return result.cause === "suite"
