@@ -1,0 +1,375 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { startClientFixture } from "../src/harness/client-adapter.ts";
+import type { OwnerEndingScope, OwnerLifecycleFixture } from "../src/harness/owner-lifecycle.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
+import type { OwnerLifecycleFault } from "../src/harness/standins/owner-lifecycle-faults.ts";
+import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+import { OWNER_DIRECT_READ_CASES } from "../src/tests/owner-direct-reads.ts";
+import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "../src/tests/owner-lifecycle-authority.ts";
+import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
+import { OWNER_INSTRUCTION_CASES } from "../src/tests/owner-lifecycle-instructions.ts";
+import { OWNER_REPORT_CASES } from "../src/tests/owner-lifecycle-reports.ts";
+
+const cases = [
+  ...OWNER_ENDING_CASES,
+  ...OWNER_LIFECYCLE_AUTHORITY_CASES,
+  ...OWNER_DIRECT_READ_CASES,
+  ...OWNER_INSTRUCTION_CASES,
+  ...OWNER_REPORT_CASES,
+];
+const MISSING_OWNER_OPERATION = /owner-ending and erasure-history operation/u;
+
+for (const scenario of cases) {
+  test(`${scenario.caseId} judges the real fixture exchanges and names missing inputs`, async (t) => {
+    const peer = await startClientFixture();
+    t.after(peer.close);
+    assert.ok(FAMILY_CASES.tokens?.includes(scenario));
+    const clean = await runFamilyAssertions(scenario, { families: { tokens: peer.tokenLifecycle } });
+    for (const item of clean) {
+      assert.equal(item.outcome, "pass", JSON.stringify(item));
+    }
+    const { openOwnerLifecycle: _open, ...missing } = peer.tokenLifecycle;
+    const absent = await runFamilyAssertions(scenario, { families: { tokens: missing } });
+    for (const item of absent) {
+      assert.equal(item.outcome, "not-verified");
+      assert.match(item.missingInput, MISSING_OWNER_OPERATION);
+      assert.equal(item.cause, "target");
+    }
+  });
+}
+
+// These are the full non-pass vectors. Several faults affect two requirements
+// that describe the same observable event in Core. All omitted records must pass.
+const mutations: readonly {
+  fault: OwnerLifecycleFault;
+  fails: readonly string[];
+  unverified?: readonly string[];
+}[] = [
+  { fault: "default-missing-disposition", fails: ["7.15-9b", "AS-41a", "P1-2"] },
+  { fault: "default-missing-at-owner-review", fails: ["7.15-9b", "AS-41a"] },
+  { fault: "default-missing-at-owner-api", fails: ["7.15-9b", "AS-41a", "P1-2"] },
+  { fault: "reword-owner-history", fails: [] },
+  { fault: "omit-optional-deletion-date", fails: ["D5-4"] },
+  { fault: "negate-deletion-duty", fails: ["7.15-12", "AS-43a"] },
+  { fault: "extra-history-metadata", fails: [] },
+  { fault: "extra-decommission-grant", fails: ["P9-1"] },
+  { fault: "malformed-owner-review", fails: ["P1-1", "7.15-11", "7.15-12", "AS-41b", "AS-43a"] },
+  { fault: "preselect-disposition", fails: ["P1-1", "AS-41b", "P7-2", "7.15-4b", "P9-1"] },
+  { fault: "omit-single-use", fails: ["P1-1", "7.15-11", "7.15-12", "AS-41b"] },
+  { fault: "omit-retention-limit", fails: ["7.15-11"] },
+  { fault: "omit-delete-scope", fails: ["7.15-12", "AS-43a"] },
+  { fault: "apply-one-choice-to-all", fails: ["7.15-9b", "AS-41a", "P1-2", "P1-3", "AS-41b"], unverified: ["P1-5"] },
+  { fault: "ignore-erasure-after-keep", fails: ["P1-5"] },
+  { fault: "hide-security-reason", fails: ["7.15-4b", "P7-2"] },
+  { fault: "security-ending-erases", fails: ["P7-1", "P7-2", "7.15-4b", "P7-3"] },
+  { fault: "ignore-security-delete", fails: ["P7-3"] },
+  { fault: "omit-decommission-grant", fails: ["P9-1", "P9-2"] },
+  { fault: "omit-decommission-warning", fails: ["P9-2"] },
+  {
+    fault: "immediate-keeps-active",
+    fails: [
+      "AS-41b",
+      "7.15-9b",
+      "AS-41a",
+      "P1-2",
+      "P1-3",
+      "P7-1",
+      "P7-2",
+      "7.15-4b",
+      "P7-3",
+      "AS-42b",
+      "P9-2",
+      "7-1746-2",
+      "7-1746-4",
+      "AS-42a",
+      "7-1652-0",
+      "AS-42d",
+      "AS-43c",
+      "C4-4",
+      "D5-3",
+      "D5-5",
+      "D5-6",
+    ],
+    unverified: ["P1-5", "7-1748-1", "7-1748-2", "AS-43b", "D5-4", "7-1748-3", "AS-42e", "C9-4", "C9-5", "C9-6"],
+  },
+  { fault: "advance-ends-early", fails: ["AS-42c", "7-1746-2"] },
+  { fault: "advance-restarts-clock", fails: ["7-1746-2"] },
+  { fault: "new-wrong-clock", fails: ["P1-5", "P7-3", "AS-42b", "7-1746-4", "AS-42a", "7-1652-0", "AS-42d"] },
+  { fault: "first-return-at-acceptance", fails: ["7-1652-0", "AS-42d"] },
+  { fault: "drop-exception-report", fails: ["AS-42d", "7-1748-3", "AS-42e", "C9-4", "C9-5"] },
+  { fault: "drop-first-completion", fails: ["7-1748-1", "AS-42d", "D5-4"] },
+  { fault: "overwrite-first-report", fails: ["7-1748-2"] },
+  { fault: "overwrite-retained", fails: ["7-1748-3", "C9-5"] },
+  { fault: "display-retained-as-completed", fails: ["AS-42e", "C9-4", "C9-5"] },
+  { fault: "accept-invalid-retained-end", fails: ["7-1748-3", "AS-42e", "C9-5", "C9-6"] },
+  {
+    fault: "arrival-as-receipt",
+    fails: ["P9-2", "7-1748-1", "AS-42d", "AS-43b", "AS-43c", "C4-4", "D5-3", "D5-4", "D5-5", "D5-6"],
+    unverified: ["7.L1808-1"],
+  },
+  {
+    fault: "infer-client-receipt",
+    fails: ["P9-2", "7-1748-1", "AS-42d", "AS-43b", "AS-43c", "C4-4", "D5-3", "D5-4", "D5-6"],
+    unverified: ["7.L1808-1"],
+  },
+  { fault: "deadline-from-acceptance", fails: ["AS-43b", "D5-4", "D5-5"] },
+  { fault: "deadline-from-first-return", fails: ["AS-43b", "D5-5"] },
+  { fault: "deadline-before-receipt", fails: ["C4-4", "AS-43b", "AS-43c", "D5-3", "D5-6"] },
+  { fault: "misreport-sent-stage", fails: ["AS-43c", "D5-3", "P9-2"] },
+  { fault: "ack-failed-write", fails: ["AS-42a"] },
+  { fault: "lose-persisted-instruction", fails: ["AS-42a"] },
+  { fault: "accept-pending-write", fails: [] },
+  { fault: "recovery-deadline-from-issuance", fails: ["7.L1808-1"] },
+  { fault: "distinguish-foreign-lifecycle-token", fails: ["7-1739-2"] },
+  { fault: "share-lifecycle-query-quota", fails: ["7.21-21b"] },
+  { fault: "read-with-lifecycle-recovery", fails: ["7.22-9b"] },
+  { fault: "omit-latest-terminal-event", fails: ["7.23-6b"] },
+  { fault: "skip-direct-history-check", fails: ["7.23-9"] },
+  { fault: "trust-restored-history", fails: ["7.23-14b"] },
+  { fault: "read-with-unknown-history", fails: ["7.23-16b"] },
+];
+
+for (const { fault, fails, unverified = [] } of mutations) {
+  test(`${fault} gives every owner lifecycle record its own expected outcome`, async (t) => {
+    const peer = await startClientFixture();
+    t.after(peer.close);
+    peer.tokenLifecycle.ownerLifecycleFault(fault);
+    const outcomes: Array<readonly [string, string | undefined]> = [];
+    for (const scenario of cases) {
+      // biome-ignore lint/performance/noAwaitInLoops: a seeded fault is shared, but each case has its own namespace.
+      const results = await runFamilyAssertions(scenario, { families: { tokens: peer.tokenLifecycle } });
+      outcomes.push(...scenario.requirements.map(({ id }, index) => [id, results[index]?.outcome] as const));
+    }
+    function expected(id: string) {
+      if (fails.includes(id)) {
+        return "fail";
+      }
+      return unverified.includes(id) ? "not-verified" : "pass";
+    }
+    assert.deepEqual(
+      outcomes,
+      cases.flatMap(({ requirements }) => requirements.map(({ id }) => [id, expected(id)]))
+    );
+  });
+}
+
+async function runWithOwnerFixture(id: string, change: (fixture: OwnerLifecycleFixture) => OwnerLifecycleFixture) {
+  const peer = await startClientFixture();
+  try {
+    const scenario = cases.find(({ requirements }) => requirements.some((record) => record.id === id));
+    const open = peer.tokenLifecycle.openOwnerLifecycle;
+    assert.ok(scenario && open);
+    const outcomes = await runFamilyAssertions(scenario, {
+      families: {
+        tokens: {
+          ...peer.tokenLifecycle,
+          openOwnerLifecycle: async () => change(await open()),
+        },
+      },
+    });
+    return Object.fromEntries(scenario.requirements.map((record, index) => [record.id, outcomes[index]]));
+  } finally {
+    await peer.close();
+  }
+}
+
+test("the owner roster verdict requires the JSON actually captured at the review surface", async () => {
+  const outcomes = await runWithOwnerFixture("P1-1", (fixture) => {
+    const history = fixture.ownerHistory;
+    assert.ok(history);
+    return {
+      ...fixture,
+      ownerHistory: {
+        ...history,
+        endingSurfaces: history.endingSurfaces.map((surface) => ({
+          ...surface,
+          ...(surface.review && {
+            review: async (scope: OwnerEndingScope) => {
+              const reply = await surface.review?.(scope);
+              assert.ok(reply);
+              return { ...reply, json: { grants: [] } };
+            },
+          }),
+        })),
+      },
+    };
+  });
+  assert.equal(outcomes["P1-1"]?.outcome, "not-verified");
+  assert.ok(outcomes["P1-1"].missingInput.includes("capture"));
+});
+
+test("a partial ending-interface inventory cannot pass the every-interface clause", async () => {
+  const outcomes = await runWithOwnerFixture("AS-41a", (fixture) => {
+    const history = fixture.ownerHistory;
+    assert.ok(history);
+    return { ...fixture, ownerHistory: { ...history, endingSurfaces: history.endingSurfaces.slice(0, 1) } };
+  });
+  assert.equal(outcomes["AS-41a"]?.outcome, "not-verified");
+  assert.ok(outcomes["AS-41a"].missingInput.includes("inventory"));
+});
+
+test("failure to end the third grant cannot hide the earlier two-grant owner review", async () => {
+  const outcomes = await runWithOwnerFixture("P1-1", (fixture) => ({
+    ...fixture,
+    ownerEnd: () => Promise.resolve({ acknowledged: false, status: 500 }),
+  }));
+  assert.equal(outcomes["P1-1"]?.outcome, "pass");
+  assert.equal(outcomes["AS-41b"]?.outcome, "fail");
+});
+
+test("a failed erasure setup cannot hide the already observed decommission roster", async () => {
+  const outcomes = await runWithOwnerFixture("P9-1", (fixture) => ({
+    ...fixture,
+    ownerErase: () => Promise.resolve({ acknowledged: false }),
+  }));
+  assert.equal(outcomes["P9-1"]?.outcome, "pass");
+  assert.equal(outcomes["P9-2"]?.outcome, "fail");
+});
+
+test("the sent verdict and timing evidence survive a missing recovery input", async () => {
+  const outcomes = await runWithOwnerFixture("D5-3", (fixture) => {
+    const { recover: _recover, ...withoutRecovery } = fixture;
+    return withoutRecovery;
+  });
+  assert.equal(outcomes["D5-3"]?.outcome, "pass");
+  assert.equal(outcomes["7-1652-0"]?.outcome, "pass");
+  assert.equal(outcomes["C4-4"]?.outcome, "pass");
+  assert.equal(outcomes["D5-4"]?.outcome, "not-verified");
+});
+
+test("duplicate controls cannot stand in for a second ending interface", async () => {
+  const outcomes = await runWithOwnerFixture("AS-41a", (fixture) => {
+    const history = fixture.ownerHistory;
+    const first = history?.endingSurfaces[0];
+    assert.ok(history && first);
+    return { ...fixture, ownerHistory: { ...history, endingSurfaces: [first, first] } };
+  });
+  assert.equal(outcomes["AS-41a"]?.outcome, "not-verified");
+  assert.ok(outcomes["AS-41a"].missingInput.includes("inventory"));
+});
+
+test("an asserted stop time cannot supply the processing witness", async () => {
+  const outcomes = await runWithOwnerFixture("AS-43a", (fixture) => {
+    const history = fixture.ownerHistory;
+    assert.ok(history?.captures);
+    return {
+      ...fixture,
+      ownerHistory: {
+        ...history,
+        issueProcessingControl: () =>
+          Promise.resolve({ grantId: "synthetic-grant", stopUseBy: "2027-01-01T01:00:00Z" }),
+        captures: { ...history.captures, processing: { supported: true, source: "Synthetic adapter claim" } },
+      },
+    };
+  });
+  assert.equal(outcomes["AS-43a"]?.outcome, "not-verified");
+  assert.ok(outcomes["AS-43a"].missingInput.includes("actual overlapping processing grant"));
+});
+
+test("an observed empty processing advertisement is enough for the not-applicable processing subcase", async () => {
+  const outcomes = await runWithOwnerFixture("AS-43a", (fixture) => {
+    const history = fixture.ownerHistory;
+    assert.ok(history?.captures);
+    const { processing: _declared, ...captures } = history.captures;
+    return { ...fixture, ownerHistory: { ...history, captures } };
+  });
+  const outcome = outcomes["AS-43a"];
+  assert.equal(outcome?.outcome, "pass");
+  assert.ok(outcome.evidence.some(({ source }) => source === "Core 1144 and 2660"));
+});
+
+test("stored instruction evidence must identify the grant whose history was requested", async () => {
+  const outcomes = await runWithOwnerFixture("P7-1", (fixture) => {
+    const history = fixture.ownerHistory;
+    assert.ok(history);
+    return {
+      ...fixture,
+      ownerHistory: { ...history, instruction: () => history.instruction("unrelated-synthetic-grant") },
+    };
+  });
+  assert.equal(outcomes["P7-1"]?.outcome, "not-verified");
+  assert.ok(outcomes["P7-1"].missingInput.includes("stored instruction history"));
+});
+
+test("owner keep terms require the actual issued grant as their independent comparison", async () => {
+  const outcomes = await runWithOwnerFixture("7.15-11", (fixture) => ({
+    ...fixture,
+    issue: async (options) => {
+      const grant = await fixture.issue(options);
+      if (!grant) {
+        return null;
+      }
+      return {
+        accessToken: grant.accessToken,
+        clientId: grant.clientId,
+        grantId: grant.grantId,
+        expiresAt: grant.expiresAt,
+        tokenExpiresAt: grant.tokenExpiresAt,
+        issuedGrant: grant.issuedGrant,
+      };
+    },
+  }));
+  assert.equal(outcomes["P1-1"]?.outcome, "pass");
+  assert.equal(outcomes["7.15-11"]?.outcome, "not-verified");
+  assert.ok(outcomes["7.15-11"].missingInput.includes("issued grant"));
+});
+
+test("an adapter cannot supply direct read currency by editing the captured trace", async () => {
+  const outcomes = await runWithOwnerFixture("7.23-9", (fixture) => {
+    const history = fixture.ownerHistory;
+    const open = history?.openDirectReads;
+    assert.ok(history && open);
+    return {
+      ...fixture,
+      ownerHistory: {
+        ...history,
+        openDirectReads: async () => {
+          const direct = await open();
+          return {
+            ...direct,
+            trace: async (id) => {
+              const reply = await direct.trace(id);
+              return { ...reply, json: { ...(reply.json as object), usedPositions: [101] } };
+            },
+          };
+        },
+      },
+    };
+  });
+  assert.equal(outcomes["7.23-9"]?.outcome, "not-verified");
+  assert.ok(outcomes["7.23-9"].missingInput.includes("capture of the enforcement decision"));
+});
+
+test("projected grants cannot establish the two-client lifecycle control without OAuth captures", async () => {
+  const outcomes = await runWithOwnerFixture("7-1739-2", (fixture) => ({
+    ...fixture,
+    issue: async (options) => {
+      const grant = await fixture.issue(options);
+      if (!grant) {
+        return null;
+      }
+      const { issuanceCapture: _capture, ...projected } = grant;
+      return projected;
+    },
+  }));
+  assert.equal(outcomes["7-1739-2"]?.outcome, "not-verified");
+  assert.ok(outcomes["7-1739-2"].missingInput.includes("captured OAuth issue"));
+});
+
+test("inactive recovery introspection must actually submit the issued recovery token", async () => {
+  const outcomes = await runWithOwnerFixture("7.22-9b", (fixture) => {
+    const history = fixture.ownerHistory;
+    const introspect = history?.introspect;
+    assert.ok(history && introspect);
+    return {
+      ...fixture,
+      ownerHistory: { ...history, introspect: () => introspect("unrelated-synthetic-credential") },
+    };
+  });
+  assert.equal(outcomes["7.22-9b"]?.outcome, "not-verified");
+  assert.ok(outcomes["7.22-9b"].missingInput.includes("matching inactive introspection"));
+});

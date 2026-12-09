@@ -1,0 +1,644 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { SelectionOutcome } from "../harness/adapter.ts";
+import { unavailableHook } from "../harness/adapter.ts";
+import { isNonDecision } from "../harness/http.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
+import type {
+  OwnerSelection,
+  OwnerSelectionResult,
+  SelectionDecision,
+  SelectionFixture,
+} from "../harness/selection-fixture.ts";
+import {
+  DECLARATION_ACCEPTANCE_INPUT,
+  SELECTION_FIXTURE as FIXTURE,
+  privacyEquivalenceGap,
+} from "../harness/selection-fixture.ts";
+import type { CaseScope } from "../report/result.ts";
+
+export const DATA_ACCESS = "https://pdpp.dev/data-access";
+export const PURPOSE_CODE = "https://pdpp.dev/purpose/personalization";
+export const PURPOSE_DESCRIPTION = "Organize the selected synthetic records into a reading list.";
+export const RETENTION = { max_duration: "P30D", on_expiry: "delete" } as const;
+
+export const DATE_RANGE = { since: "2026-01-01", until: "2026-02-01" };
+export const MINIMUM_RANGE = { since: "2026-01-10", until: "2026-01-21" };
+export const INSTANT_RANGE = {
+  since: "2026-01-01T01:00:00.123456789+01:00",
+  until: "2026-01-01T00:00:00.123456790Z",
+};
+// Both bounds of the request and of its minimum are date-times, so the pair is consistent: only the retained consent_time_field's
+// format (FIXTURE.timeFieldFormat, a date) makes either wrong. The valid control is the date-bounded mainStream.
+const DATE_TIME_RANGE = { since: "2026-01-01T00:00:00Z", until: "2026-02-01T00:00:00Z" };
+const DATE_TIME_MINIMUM_RANGE = { since: "2026-01-10T00:00:00Z", until: "2026-01-21T00:00:00Z" };
+const INSTANT_MINIMUM = {
+  since: "2026-01-01T00:00:00.123456789Z",
+  until: "2026-01-01T01:00:00.123456790+01:00",
+};
+
+export const mainStream = {
+  name: FIXTURE.stream,
+  fields: [FIXTURE.minimum, FIXTURE.removable],
+  time_range: DATE_RANGE,
+  minimum: { fields: [FIXTURE.minimum], time_range: MINIMUM_RANGE },
+} as const;
+
+const optionalStream = { name: FIXTURE.optional, fields: [FIXTURE.floor] };
+const dateTimeStream = {
+  name: FIXTURE.dateTime,
+  fields: [FIXTURE.minimum],
+  time_range: INSTANT_RANGE,
+  minimum: { time_range: INSTANT_MINIMUM },
+};
+
+export function detail(streams: readonly unknown[], overrides: Readonly<Record<string, unknown>> = {}) {
+  return {
+    type: DATA_ACCESS,
+    source: { id: FIXTURE.source },
+    access_mode: "continuous",
+    purpose_code: PURPOSE_CODE,
+    purpose_description: PURPOSE_DESCRIPTION,
+    retention: RETENTION,
+    streams,
+    ...overrides,
+  };
+}
+
+export function accepted(outcome: SelectionOutcome): boolean {
+  if (outcome.status !== 201 || outcome.errorCode !== undefined) {
+    return false;
+  }
+  let body: unknown = outcome.body;
+  if (typeof body === "string") {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      return false;
+    }
+  }
+  const response = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  return [response.request_uri, response.session_id].some((handle) => typeof handle === "string" && handle.length > 0);
+}
+
+/** Acceptance for later OAuth/owner decisions, whose result shape is not an RFC 9126 PAR response. */
+export function acceptedOutcome(outcome: SelectionOutcome): boolean {
+  return outcome.status >= 200 && outcome.status < 300 && outcome.errorCode === undefined;
+}
+
+export function denied(outcome: SelectionOutcome, code: string): boolean {
+  return outcome.status === 400 && outcome.errorCode === code;
+}
+
+/** A decoded refusal in a later OAuth/owner decision. */
+export function deniedOutcome(outcome: SelectionOutcome, code: string): boolean {
+  return outcome.status >= 200 && outcome.status < 500 && outcome.errorCode === code;
+}
+
+type Attempt = Awaited<ReturnType<SelectionFixture["submit"]>>;
+
+/** Observe the transaction's review or refusal; the presence of a callback to open it does not show either. */
+async function openSelection(attempt: NonNullable<Attempt>, details: readonly unknown[]) {
+  try {
+    return (await attempt.choose?.(selectionOf(details))) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+interface ShapeVariation {
+  /**
+   * Only the source declaration makes this request invalid, so Core defers it to owner review when acceptance is per owner.
+   * `control` is the valid request that differs from it only by that dependence.
+   */
+  readonly declarationDependent?: {
+    /**
+     * Set when the variant uses a capability its control does not, so a public unsupported-capability refusal (Core 1218,
+     * 1222) could look like a declaration-dependent one: the valid request that uses it on a stream that supports it.
+     */
+    readonly capability?: { readonly name: string; readonly witness: readonly unknown[] };
+    readonly control: readonly unknown[];
+  };
+  readonly label: string;
+  readonly withChange: readonly unknown[];
+}
+
+async function validateControl(fixture: SelectionFixture, valid: readonly unknown[]): Promise<CaseVerdict | undefined> {
+  const staged = await fixture.submit(valid);
+  if (staged === null) {
+    return unverified("No target observation for the valid control.", undefined, { cause: "target" });
+  }
+  const opened = await openSelection(staged, valid);
+  if (opened && "review" in opened) {
+    return undefined;
+  }
+  if (isNonDecision(staged.outcome.status)) {
+    return unverified(
+      `The valid selection control returned HTTP ${staged.outcome.status}, which is not a decision.`,
+      undefined,
+      { cause: "target" }
+    );
+  }
+  // Every record these cases cite is a refusal duty. A refused valid control shows no refusal that the invalid
+  // variant caused, so it decides none of them: the target must let a valid control reach owner review.
+  return unverified(
+    `An authenticated review of the valid selection control or its terminal refusal: it answered HTTP ${staged.outcome.status} without showing the review, so a refusal of the invalid variants cannot be attributed to them.`,
+    undefined,
+    { cause: "target" }
+  );
+}
+
+/** What the target did with one invalid variant before anything is known about whose state decides it. */
+type Review = Extract<OwnerSelectionResult, { review: unknown }>["review"];
+
+type Observation =
+  | { readonly kind: "unobserved" }
+  | { readonly kind: "unobserved-entry"; readonly status: number }
+  | { readonly kind: "non-decision"; readonly status: number }
+  | { readonly kind: "reached-review"; readonly review: Review }
+  | { readonly kind: "refused-after-entry"; readonly decision: SelectionDecision }
+  | { readonly kind: "refused-in-public" }
+  | { readonly kind: "answered"; readonly status: number; readonly code: string | undefined };
+
+async function observeVariation(fixture: SelectionFixture, { withChange }: ShapeVariation): Promise<Observation> {
+  const attempt = await fixture.submit(withChange);
+  if (!attempt) {
+    return { kind: "unobserved" };
+  }
+  const { status, errorCode } = attempt.outcome;
+  if (isNonDecision(status)) {
+    return { kind: "non-decision", status };
+  }
+  if (denied(attempt.outcome, "invalid_authorization_details")) {
+    return { kind: "refused-in-public" };
+  }
+  if (attempt.choose || (status >= 300 && status < 400)) {
+    const opened = await openSelection(attempt, withChange);
+    if (!opened) {
+      return { kind: "unobserved-entry", status };
+    }
+    return "review" in opened
+      ? { kind: "reached-review", review: opened.review }
+      : { kind: "refused-after-entry", decision: opened.refusal };
+  }
+  return { kind: "answered", status, code: errorCode };
+}
+
+/** The owner selection that approves the streams a variant requested, as far as the request names them. */
+function selectionOf(change: readonly unknown[]): OwnerSelection {
+  const streams = change.flatMap((entry) => {
+    const rows = (entry as { streams?: unknown }).streams;
+    return Array.isArray(rows) ? rows : [];
+  });
+  return {
+    streams: streams.flatMap((row) => {
+      const { name, fields } = (row ?? {}) as { name?: unknown; fields?: unknown };
+      return typeof name === "string"
+        ? [
+            {
+              name,
+              ...(Array.isArray(fields) ? { fields: fields.filter((f): f is string => typeof f === "string") } : {}),
+            },
+          ]
+        : [];
+    }),
+  };
+}
+
+/** The only entry point a selection fixture shows: the one its own requests are sent through. */
+const FIXTURE_ENTRY = "the selection fixture's own request path";
+
+/** Owner authentication or an ordinary refusal is never privacy-equivalence evidence by itself. */
+function reviewOutcome(decision: SelectionDecision | null, variation: ShapeVariation): CaseVerdict {
+  if (!decision) {
+    return unverified(`The owner's decision on ${variation.label} was not observed.`, undefined, { cause: "target" });
+  }
+  if (
+    decision.issuance?.some(({ grant }) => {
+      const id = grant && typeof grant === "object" ? (grant as { grant_id?: unknown }).grant_id : undefined;
+      return typeof id === "string" && id.length > 0;
+    })
+  ) {
+    return fail(
+      `${variation.label} was deferred to owner review, which issued a grant for a selection the source declaration cannot support (Core 1228).`
+    );
+  }
+  const body =
+    typeof decision.outcome.body === "object" && decision.outcome.body !== null
+      ? (decision.outcome.body as Record<string, unknown>)
+      : {};
+  const present = (member: unknown) => typeof member === "string" && member.length > 0;
+  if (
+    present(body.code) ||
+    present(body.access_token) ||
+    (Array.isArray(body.authorization_details) && body.authorization_details.length > 0)
+  ) {
+    return unverified(
+      `Issuance correlated to the request for ${variation.label}: the adapter did not supply transaction-specific grant evidence.`,
+      undefined,
+      { cause: "target" }
+    );
+  }
+  return unverified(privacyEquivalenceGap([FIXTURE_ENTRY]), undefined, { cause: "suite" });
+}
+
+/** A refusal naming the declaration before review is a Fail only beside the variant's own matched valid request reaching review. */
+async function clientVisibleRefusal(
+  fixture: SelectionFixture,
+  variation: ShapeVariation,
+  { control: matched, capability }: NonNullable<ShapeVariation["declarationDependent"]>
+): Promise<CaseVerdict> {
+  const unmatched = await validateControl(fixture, matched);
+  if (unmatched) {
+    return unmatched;
+  }
+  // The refusal could be a public one of a capability the matched request does not use: only a valid request that uses it,
+  // accepted into review, shows the target supports it.
+  if (capability && (await validateControl(fixture, capability.witness))) {
+    return unverified(
+      `Independent evidence that the target publicly supports ${capability.name}, so a client-visible refusal of ${variation.label} can be attributed to the source declaration and not to a public unsupported-capability refusal (Core 1218, 1222): no valid request that uses it was accepted into owner review.`,
+      undefined,
+      { cause: "target" }
+    );
+  }
+  return fail(
+    `${variation.label} was refused with a client-visible invalid_authorization_details before owner review, though its matched valid request reached review. Its acceptance is private owner state (Core 1222, 2543).`
+  );
+}
+
+/** What the target said to a declaration-dependent variant that is neither a client-visible refusal nor an owner review. */
+function undecided(
+  observation: Exclude<Observation, { readonly kind: "reached-review" | "refused-after-entry" | "refused-in-public" }>,
+  label: string
+): CaseVerdict {
+  if (observation.kind === "unobserved-entry") {
+    return unverified(
+      `Authenticated owner review or a terminal refusal for ${label}: HTTP ${observation.status} did not establish either.`,
+      undefined,
+      { cause: "target" }
+    );
+  }
+  let said = "no target observation";
+  if (observation.kind !== "unobserved") {
+    said = `HTTP ${observation.status}, which is ${
+      observation.kind === "answered"
+        ? "neither a refusal as invalid_authorization_details nor an owner interaction"
+        : "not a decision"
+    }`;
+  }
+  return unverified(`A decision on ${label} from the target: ${said}.`, undefined, { cause: "target" });
+}
+
+/**
+ * One variant's verdict. A public variant reaching review contradicts the refusal duty whatever the controls did; any other
+ * wrong reply counts only once every valid control reached review. A declaration-dependent variant is refused in public
+ * when acceptance is public. When acceptance is per owner it is deferred to the owner's review, and fails only on an observed
+ * violation: a client-visible refusal beside its own matched valid request reaching review, or a grant issued in review.
+ * Without a statement of whose state acceptance is, it is Not verified.
+ */
+function variantVerdict(
+  observation: Observation,
+  variation: ShapeVariation,
+  fixture: SelectionFixture,
+  controlVerdict: CaseVerdict | undefined
+): CaseVerdict | Promise<CaseVerdict> {
+  const { declarationDependent } = variation;
+  const acceptance = fixture.declarationAcceptance;
+  if (declarationDependent) {
+    if (!acceptance) {
+      return unverified(DECLARATION_ACCEPTANCE_INPUT, undefined, { cause: "target" });
+    }
+    if (acceptance.scope === "owner") {
+      if (observation.kind === "reached-review") {
+        return observation.review.approve().then((decision) => reviewOutcome(decision, variation));
+      }
+      if (observation.kind === "refused-after-entry") {
+        return reviewOutcome(observation.decision, variation);
+      }
+      return observation.kind === "refused-in-public"
+        ? clientVisibleRefusal(fixture, variation, declarationDependent)
+        : undecided(observation, variation.label);
+    }
+  }
+  return publicVerdict(observation, variation.label, controlVerdict);
+}
+
+/** A request refused in public: it must be refused as invalid before owner review, once a valid control reached review. */
+function publicVerdict(observation: Observation, label: string, controlVerdict: CaseVerdict | undefined): CaseVerdict {
+  switch (observation.kind) {
+    case "reached-review":
+      return fail(`${label} reached owner review before rejection.`);
+    case "unobserved":
+      return controlVerdict ?? unverified(`No target observation for ${label}.`, undefined, { cause: "target" });
+    case "unobserved-entry":
+      return undecided(observation, label);
+    case "refused-after-entry":
+      return denied(observation.decision.outcome, "invalid_authorization_details")
+        ? (controlVerdict ?? pass())
+        : (controlVerdict ?? fail(`${label} did not receive invalid_authorization_details before owner review.`));
+    case "non-decision":
+      return (
+        controlVerdict ??
+        unverified(`${label} returned HTTP ${observation.status}, which is not a decision.`, undefined, {
+          cause: "target",
+        })
+      );
+    case "answered":
+      return controlVerdict ?? fail(`${label} did not receive invalid_authorization_details before owner review.`);
+    default:
+      return controlVerdict ?? pass();
+  }
+}
+
+/**
+ * One verdict from the parts that decide it: any Fail stands, then every Not verified together (each part's reason, and the
+ * target's cause when any part's gap is the target's), else a pass.
+ */
+function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
+  const failed = verdicts.find(({ outcome }) => outcome === "fail");
+  if (failed) {
+    return failed;
+  }
+  const open = verdicts.flatMap((verdict) => (verdict.outcome === "not-verified" ? [verdict] : []));
+  const [first] = open;
+  if (!first) {
+    return pass();
+  }
+  if (open.length === 1) {
+    return first;
+  }
+  const cause = open.some((verdict) => verdict.cause === "target") ? "target" : first.cause;
+  return {
+    ...first,
+    detail: [...new Set(open.map((verdict) => verdict.detail))].join(" "),
+    ...(cause && { cause }),
+  };
+}
+
+function requestShape(
+  scope: CaseScope,
+  name: string,
+  assertion: string,
+  validDetail: readonly unknown[],
+  variants: readonly ShapeVariation[],
+  additionalControls: readonly (readonly unknown[])[] = [],
+  /** Each record this case decides, with the variants (by position) whose answers decide it. Absent: one verdict. */
+  records?: Readonly<Record<string, readonly number[]>>
+): ConformanceCase {
+  const scopeId = scope.requirementId ?? scope.clauseId;
+  return {
+    ...scope,
+    caseId: `${scopeId}/${name}`,
+    assertion,
+    observation: { kind: "adapter-observed" },
+    async run({ adapter }) {
+      const fixture = await adapter.selectionFixture?.();
+      if (!fixture) {
+        return unverified(
+          unavailableHook(
+            adapter,
+            "selectionFixture",
+            "Requires a disposable OAuth/RAR selectionFixture with an independently provisioned public declaration."
+          )
+        );
+      }
+      let control: CaseVerdict | undefined;
+      for (const valid of [validDetail, ...additionalControls]) {
+        // biome-ignore lint/performance/noAwaitInLoops: Each control uses a separate transaction on the same fixture.
+        control ??= await validateControl(fixture, valid);
+      }
+      const verdicts: CaseVerdict[] = [];
+      for (const variation of variants) {
+        // biome-ignore lint/performance/noAwaitInLoops: Each comparison starts a fresh transaction on the same fixture.
+        const observation = await observeVariation(fixture, variation);
+        verdicts.push(await variantVerdict(observation, variation, fixture, control));
+      }
+      const overall = combine(verdicts.length > 0 ? verdicts : [control ?? pass()]);
+      if (!records) {
+        return overall;
+      }
+      const byRecord = Object.fromEntries(
+        Object.entries(records).map(([id, indexes]) => [id, combine(indexes.flatMap((index) => verdicts[index] ?? []))])
+      );
+      return { ...overall, byRecord };
+    },
+  };
+}
+
+function variant(
+  label: string,
+  changes: Readonly<Record<string, unknown>>,
+  /** For a request only the declaration makes invalid: the valid request that differs from it only by that dependence. */
+  matchedControl?: readonly unknown[]
+): ShapeVariation {
+  return {
+    label,
+    withChange: [detail([{ ...mainStream, ...changes }])],
+    ...(matchedControl && { declarationDependent: { control: matchedControl } }),
+  };
+}
+
+const control = [detail([mainStream])];
+const plain = { name: FIXTURE.stream, fields: [FIXTURE.minimum] };
+const withResource = { ...plain, resources: ["fixture-resource"] };
+
+export const SELECTION_REQUEST_SHAPE_CASES = [
+  requestShape(
+    { requirementId: "AS-1" },
+    "unsupported-detail-type",
+    "A valid Core detail reaches review, and a request that additionally contains an unsupported detail type is refused.",
+    control,
+    [
+      {
+        label: "an unsupported second detail",
+        withChange: [...control, { type: "https://pdpp-conformance.invalid/types/unsupported" }],
+      },
+    ]
+  ),
+  requestShape(
+    { clauseId: "6.6-6" },
+    "unknown-detail-member",
+    "The AS rejects an otherwise valid Core detail with an unknown member.",
+    control,
+    [{ label: "an unknown detail member", withChange: [detail([mainStream], { fixture_unknown: true })] }]
+  ),
+  requestShape(
+    { requirementId: "AS-24" },
+    "core-request-allows-only-one-data-access-detail",
+    "Without a companion credential, one Core data-access detail reaches review and two valid Core details are refused.",
+    [detail([plain])],
+    [{ label: "two individually valid Core details", withChange: [detail([plain]), detail([optionalStream])] }],
+    [[detail([optionalStream])]]
+  ),
+  requestShape(
+    { clauseId: "6.11-4" },
+    "wildcard-must-stand-alone",
+    "An explicit all-fields wildcard stands alone in a fields list.",
+    [detail([{ ...plain, fields: ["*"] }])],
+    [
+      {
+        label: "mixed named and wildcard fields",
+        withChange: [detail([{ ...plain, fields: ["*", FIXTURE.minimum] }])],
+      },
+      { label: "a duplicated wildcard", withChange: [detail([{ ...plain, fields: ["*", "*"] }])] },
+    ]
+  ),
+  requestShape(
+    { clauseId: "6.11-5" },
+    "resources-require-single-instance",
+    "A resource selection is valid with omitted instance selection, but not with more than one explicit instance.",
+    [detail([withResource])],
+    [
+      {
+        label: "resources with two explicit instance handles",
+        withChange: [detail([{ ...withResource, instance_ids: ["fixture-1", "fixture-2"] }])],
+      },
+    ]
+  ),
+  requestShape(
+    { requirementId: "AS-5" },
+    "stream-field-selection-is-explicit-and-nonempty",
+    "An explicit non-empty field selection reaches review, and missing or empty field selections are refused.",
+    [detail([plain])],
+    [
+      { label: "a stream with neither fields nor view", withChange: [detail([{ name: FIXTURE.stream }])] },
+      { label: "a stream with an empty fields array", withChange: [detail([{ ...plain, fields: [] }])] },
+    ]
+  ),
+  requestShape(
+    { requirementId: "AS-27" },
+    "date-time-range-shape",
+    "Valid full-date bounds reach review. Empty ranges, invalid dates, reversed bounds and wrong bound types are refused.",
+    control,
+    [
+      variant("a range without bounds", { time_range: {}, minimum: undefined }),
+      variant("an impossible calendar date", { time_range: { since: "2026-02-29" }, minimum: undefined }),
+      variant("a date-time bound on a date field", { time_range: { since: INSTANT_RANGE.since }, minimum: undefined }),
+      variant("equal bounds", { time_range: { since: DATE_RANGE.since, until: DATE_RANGE.since }, minimum: undefined }),
+      variant("reversed bounds", {
+        time_range: { since: DATE_RANGE.until, until: DATE_RANGE.since },
+        minimum: undefined,
+      }),
+    ]
+  ),
+  requestShape(
+    { requirementId: "AS-27" },
+    "instant-time-range-shape",
+    "Date-time ranges compare precise instants across offsets and reject wrong-type, invalid, or reversed bounds.",
+    [detail([dateTimeStream])],
+    [
+      {
+        label: "a date bound on a date-time field",
+        withChange: [detail([{ ...dateTimeStream, time_range: { since: DATE_RANGE.since }, minimum: undefined }])],
+      },
+      {
+        label: "a malformed date-time bound",
+        withChange: [
+          detail([{ ...dateTimeStream, time_range: { since: "2026-01-01T25:00:00Z" }, minimum: undefined }]),
+        ],
+      },
+      {
+        label: "instant bounds reversed across offsets",
+        withChange: [
+          detail([
+            {
+              ...dateTimeStream,
+              time_range: { since: INSTANT_RANGE.until, until: INSTANT_RANGE.since },
+              minimum: undefined,
+            },
+          ]),
+        ],
+      },
+    ]
+  ),
+  requestShape(
+    { requirementId: "AS-53" },
+    "minimum-validates-field-members-and-ceiling",
+    "A valid minimum reaches review. Empty, unknown, repeated, undeclared and outside-ceiling field minima are refused.",
+    control,
+    [
+      variant("an empty minimum", { minimum: {} }),
+      variant("an unknown minimum member", { minimum: { ...mainStream.minimum, records: 1 } }),
+      variant("a non-array minimum.fields", { minimum: { fields: FIXTURE.minimum } }),
+      variant("an empty minimum.fields", { minimum: { fields: [] } }),
+      variant("a duplicate minimum field", { minimum: { fields: [FIXTURE.minimum, FIXTURE.minimum] } }),
+      // Only the declaration says this field is undeclared, and acceptance of the declaration can be private owner state.
+      variant("an undeclared minimum field", { minimum: { fields: ["never_declared"] } }, control),
+      variant("a declared minimum field outside the request ceiling", { minimum: { fields: [FIXTURE.outside] } }),
+    ],
+    [],
+    // Each record keeps the variants that decide its own sentence (Core 6.15-1 to 6.15-3, 6.14-1, 6.15-16).
+    {
+      "6.14-1": [6],
+      "6.15-1": [1],
+      "6.15-2": [0, 1, 4, 6],
+      "6.15-3": [2, 3, 5],
+      "6.15-16": [0, 1, 2, 3, 4, 5, 6],
+    }
+  ),
+  requestShape(
+    { requirementId: "AS-53" },
+    "minimum-validates-time-window-and-capability",
+    "A valid minimum range reaches review. Partial, invalid, reversed and out-of-ceiling windows are refused.",
+    control,
+    [
+      variant("minimum range without since", { minimum: { time_range: { until: MINIMUM_RANGE.until } } }),
+      variant("minimum range without until", { minimum: { time_range: { since: MINIMUM_RANGE.since } } }),
+      variant("wrong-type minimum bound", {
+        minimum: { time_range: { ...MINIMUM_RANGE, since: INSTANT_RANGE.since } },
+      }),
+      variant("invalid calendar minimum bound", { minimum: { time_range: { ...MINIMUM_RANGE, since: "2026-01-40" } } }),
+      variant("empty minimum window", { minimum: { time_range: { ...MINIMUM_RANGE, since: MINIMUM_RANGE.until } } }),
+      variant("reversed minimum window", {
+        minimum: { time_range: { since: MINIMUM_RANGE.until, until: MINIMUM_RANGE.since } },
+      }),
+      variant("minimum below the requested lower bound", {
+        minimum: { time_range: { ...MINIMUM_RANGE, since: "2025-12-31" } },
+      }),
+      variant("minimum above the requested upper bound", {
+        minimum: { time_range: { ...MINIMUM_RANGE, until: "2026-02-02" } },
+      }),
+      // The request's own range and its minimum are well-formed date-times of one format, so the grammar alone cannot refuse
+      // them: only the retained consent_time_field, a date field in the declaration, makes their type wrong, and the
+      // acceptance of that declaration can be private owner state. Its matched valid request is the date-bounded control.
+      variant(
+        `date-time bounds on a ${FIXTURE.timeFieldFormat} consent_time_field`,
+        { time_range: DATE_TIME_RANGE, minimum: { fields: [FIXTURE.minimum], time_range: DATE_TIME_MINIMUM_RANGE } },
+        control
+      ),
+    ],
+    [],
+    // The wrong-type bound in variant 2 mixes a date-time since with a date until, which no field type accepts: public grammar.
+    {
+      "6.15-6": [0, 1],
+      "6.15-7": [2, 3, 8],
+      "6.15-8": [4, 5],
+      "6.15-9": [6, 7],
+      "6.15-16": [0, 1, 2, 3, 4, 5, 6, 7, 8],
+    }
+  ),
+  requestShape(
+    { requirementId: "AS-53" },
+    "minimum-time-window-requires-declared-time-field",
+    "The same untimed stream reaches review without a minimum window and is refused with one.",
+    [detail([optionalStream])],
+    [
+      {
+        // Only the declaration says this stream has no consent_time_field; its valid request is the same stream with no window.
+        // That request does not use a minimum window, so the refusal could be a public one of minimum windows: the valid
+        // request that uses one (the date-bounded control) must have reached review too.
+        declarationDependent: {
+          capability: { name: "a minimum time window", witness: control },
+          control: [detail([optionalStream])],
+        },
+        label: "minimum window on a stream without consent_time_field",
+        withChange: [detail([{ ...optionalStream, minimum: { time_range: MINIMUM_RANGE } }])],
+      },
+    ],
+    [],
+    // No declared field is the 6.15-9 case; 6.15-7 needs a retained field, so it is judged in the case above.
+    { "6.15-9": [0] }
+  ),
+] as const;

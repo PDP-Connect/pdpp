@@ -20,14 +20,13 @@
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
-
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { PdppResponse } from "../src/harness/http.ts";
 import { request } from "../src/harness/http.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { DEFAULT_FIXTURES, ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { DEFAULT_FIXTURES, SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 
 /** Detail-text patterns the cases below match on, hoisted per useTopLevelRegex. */
@@ -36,6 +35,10 @@ const MISSING_INTROSPECTION_FIELDS = /grant_id, subject_id|subject_id, grant_id/
 
 const AS8_CASE = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-8/revoked-token-introspects-inactive");
 assert.ok(AS8_CASE, "AS-8/revoked-token-introspects-inactive must exist");
+const AS8_DISCLOSURE_CASE = AUTHORIZATION_SERVER_CASES.find(
+  (c) => c.caseId === "AS-8/inactive-introspection-withholds-token-details"
+);
+assert.ok(AS8_DISCLOSURE_CASE, "AS-8/inactive-introspection-withholds-token-details must exist");
 
 const OWNER_TOKEN = "owner-stub-token";
 
@@ -82,19 +85,15 @@ class RevocableIntrospectServer {
         this.handle(req.url ?? "/", req.headers.authorization, body, res);
       });
     });
+    const { port } = await listenLoopback(server);
     this.server = server;
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    this.port = (server.address() as AddressInfo).port;
+    this.port = port;
   }
 
   async stop(): Promise<void> {
-    await new Promise<void>((resolve) => {
-      if (!this.server) {
-        resolve();
-        return;
-      }
-      this.server.close(() => resolve());
-    });
+    if (this.server) {
+      await closeLoopback(this.server);
+    }
   }
 
   private handle(
@@ -135,18 +134,18 @@ class RevocableIntrospectServer {
 }
 
 /**
- * Wraps `ReferenceTargetAdapter` (co-located, no RFC 8414 metadata) with a
+ * Wraps `SelfTestAdapter` (co-located, no RFC 8414 metadata) with a
  * `coLocatedIntrospect` hook backed by a `RevocableIntrospectServer`, and
  * routes `revokeGrant` to the stub so the case observes the stub's own
- * active/inactive transition rather than the reference target's.
+ * active/inactive transition rather than the self-test target's.
  */
 class StubbedAdapter implements TargetAdapter {
-  private readonly inner: ReferenceTargetAdapter;
+  private readonly inner: SelfTestAdapter;
   private readonly issuedTokens = new Map<string, string>();
   readonly stub: RevocableIntrospectServer;
 
   constructor(deviate?: Deviate) {
-    this.inner = new ReferenceTargetAdapter(DEFAULT_FIXTURES);
+    this.inner = new SelfTestAdapter(DEFAULT_FIXTURES);
     this.stub = new RevocableIntrospectServer(deviate);
   }
 
@@ -219,7 +218,7 @@ describe("AS-8 co-located introspection fallback (coLocatedIntrospect)", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(AS8_CASE, makeContext(adapter, streams));
-      assert.equal(result.outcome, "skip");
+      assert.equal(result.outcome, "not-verified");
     } finally {
       await adapter.teardown();
     }
@@ -241,16 +240,16 @@ describe("AS-8 co-located introspection fallback (coLocatedIntrospect)", () => {
   });
 
   it("still reports skip (missing evidence) when the adapter supplies no coLocatedIntrospect hook", async () => {
-    // The reference adapter now IMPLEMENTS coLocatedIntrospect, so the hook is
+    // The self-test adapter now IMPLEMENTS coLocatedIntrospect, so the hook is
     // removed here to model a target that has none. Deleting it keeps this
     // guard about the fallback's behaviour, which is what it protects: "no
     // hook" must remain skip (missing evidence), never pass or unsupported.
-    const adapter = new ReferenceTargetAdapter(DEFAULT_FIXTURES);
+    const adapter = new SelfTestAdapter(DEFAULT_FIXTURES);
     (adapter as { coLocatedIntrospect?: unknown }).coLocatedIntrospect = undefined;
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(AS8_CASE, makeContext(adapter, streams));
-      assert.equal(result.outcome, "skip");
+      assert.equal(result.outcome, "not-verified");
     } finally {
       await adapter.teardown();
     }
@@ -276,7 +275,10 @@ describe("AS-8 co-located introspection fallback (coLocatedIntrospect)", () => {
     const adapter = new StubbedAdapter("discloses-extra-fields-when-inactive");
     const { streams } = await adapter.setup();
     try {
-      const result = await runCase(AS8_CASE, makeContext(adapter, streams));
+      // The Core MUST (active false) still passes; the disclosure is reported by its own advisory case.
+      const must = await runCase(AS8_CASE, makeContext(adapter, streams));
+      assert.equal(must.outcome, "pass");
+      const result = await runCase(AS8_DISCLOSURE_CASE, makeContext(adapter, streams));
       assert.equal(result.outcome, "advisory");
       assert.match(result.outcome === "advisory" ? (result.detail ?? "") : "", MISSING_INTROSPECTION_FIELDS);
     } finally {

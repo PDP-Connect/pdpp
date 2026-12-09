@@ -25,6 +25,7 @@ import { test } from "node:test";
 import { matrixMarkdownPath, renderMatrixMarkdown } from "../scripts/render-matrix-md.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
 import { buildReport } from "../src/report/result.ts";
+import { evidenceProcedureFor } from "../src/requirements/evidence-plans.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 
 test("the checked-in matrix markdown matches the matrix data", () => {
@@ -36,6 +37,18 @@ test("the checked-in matrix markdown matches the matrix data", () => {
   );
 });
 
+test("an unresolved clause links to the procedure and locked spec", () => {
+  const markdown = renderMatrixMarkdown();
+  assert.ok(markdown.includes("[lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape)"));
+  assert.ok(markdown.includes("### lifecycle-discovery-and-shape"));
+  assert.ok(markdown.includes("packages/conformance-suite/spec/spec-core.md#grant-lifecycle"));
+  const timing = CLAUSE_MATRIX.find((row) => row.clauseId === "7.21-4");
+  assert.ok(timing);
+  const procedure = evidenceProcedureFor(timing);
+  assert.ok(procedure && markdown.includes(procedure.controls));
+  assert.ok(!markdown.includes("No case in this suite version exercises this clause."));
+});
+
 test("a requirement result carries the clauses its item summarizes", () => {
   const report = buildReport({
     suite: { name: "test", version: "0" },
@@ -45,7 +58,7 @@ test("a requirement result carries the clauses its item summarizes", () => {
       baseUrl: "http://127.0.0.1:1",
       roles: ["resource-server"],
     },
-    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", reproducible: true },
+    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", timestampsFixed: true },
     cases: [],
   });
 
@@ -68,7 +81,7 @@ test("an uncovered MUST clause reaches the report with its gap note", () => {
       baseUrl: "http://127.0.0.1:1",
       roles: ["authorization-server"],
     },
-    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", reproducible: true },
+    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", timestampsFixed: true },
     cases: [],
   });
 
@@ -98,7 +111,7 @@ test("the rendered report names uncovered MUST clauses under their requirement",
       baseUrl: "http://127.0.0.1:1",
       roles: ["authorization-server"],
     },
-    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", reproducible: true },
+    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", timestampsFixed: true },
     cases: [],
   });
   const markdown = renderMarkdown(report);
@@ -133,7 +146,7 @@ test("the JSON report keeps its existing requirement fields", () => {
       baseUrl: "http://127.0.0.1:1",
       roles: ["resource-server"],
     },
-    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", reproducible: true },
+    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", timestampsFixed: true },
     cases: [],
   });
   const [first] = report.requirements;

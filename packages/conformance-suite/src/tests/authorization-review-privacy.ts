@@ -1,0 +1,394 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isDeepStrictEqual } from "node:util";
+import type {
+  AuthorizationPrivacyArchive,
+  AuthorizationPrivacyTranscript,
+  AuthorizationReviewEvent,
+  PrivateSelectionVariant,
+} from "../harness/adapter.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
+
+import {
+  normalizeDenial,
+  PRIVACY_CORRELATION_INPUT,
+  privacyHeaders,
+  privacyValues,
+  usedAdapterCorrelation,
+} from "./consent-artifact.ts";
+
+const PRIVATE_VARIANTS: readonly PrivateSelectionVariant[] = [
+  "declaration-acceptance",
+  "temporal-capability",
+  "view-availability",
+];
+const CONTEXT_DIGEST = /^[a-f0-9]{64}$/u;
+
+function matchedVariants(capture: AuthorizationPrivacyArchive["observations"][number] | undefined) {
+  if (!(capture?.decline.channelsComplete && CONTEXT_DIGEST.test(capture.decline.publicContextSha256))) {
+    return [];
+  }
+  return PRIVATE_VARIANTS.filter((key) => {
+    const trial = capture.variants[key];
+    return trial?.channelsComplete && trial.publicContextSha256 === capture.decline.publicContextSha256;
+  });
+}
+
+function leaksMarker(capture: AuthorizationPrivacyArchive["observations"][number]): boolean {
+  const markers = capture.unapprovedDiagnostics.filter((marker) => marker.trim());
+  return PRIVATE_VARIANTS.some((variant) => {
+    const response = capture.variants[variant]?.response;
+    const bytes = response === undefined ? "" : JSON.stringify(response);
+    return markers.some((marker) => bytes.includes(marker) || bytes.includes(encodeURIComponent(marker)));
+  });
+}
+
+function checkInventory(archive: AuthorizationPrivacyArchive) {
+  const { supportedEntryPoints, published, observations } = archive;
+  if (
+    !supportedEntryPoints.length ||
+    supportedEntryPoints.some((path) => !path.trim()) ||
+    new Set(supportedEntryPoints).size !== supportedEntryPoints.length
+  ) {
+    return unverified("Requires an independent inventory of supported authorization entry points.");
+  }
+  if (
+    published.length !== supportedEntryPoints.length ||
+    published.some((row) => !supportedEntryPoints.includes(row.entryPoint))
+  ) {
+    return fail("The published inventory differs from the supported entry points.");
+  }
+  for (const path of supportedEntryPoints) {
+    const rows = published.filter((entry) => entry.entryPoint === path);
+    const captures = observations.filter((capture) => capture.entryPoint === path);
+    const [row] = rows;
+    if (!(row && rows.length === 1 && row.timingMethod.trim() && row.observationLimits.trim())) {
+      return fail("A supported entry point lacks a unique finding, timing method, or observation limits.");
+    }
+    if (captures.length > 1) {
+      return unverified("Multiple capture sets for an entry point require a single identified comparison.");
+    }
+    const variants = matchedVariants(captures[0]);
+    if (
+      row.variants.length !== variants.length ||
+      !variants.every((v) => row.variants.includes(v)) ||
+      row.status !== (variants.length === PRIVATE_VARIANTS.length ? "exercised" : "unverified")
+    ) {
+      return fail("The published finding or variant inventory overstates or omits the captured comparisons.");
+    }
+  }
+  return pass();
+}
+
+function preAuthentication(events: readonly AuthorizationReviewEvent[]) {
+  const authenticated = events.findIndex((event) => event.kind === "owner-authenticated");
+  return events.slice(0, authenticated).flatMap((event) => (event.kind === "client" ? [event.transcript] : []));
+}
+
+function clientOutcome(transcript: AuthorizationPrivacyTranscript) {
+  const body = transcript.body as { error?: unknown; code?: unknown; access_token?: unknown } | null;
+  const { location } = privacyHeaders(transcript);
+  const redirect = location ? new URL(location, "https://fixture.invalid").searchParams : undefined;
+  return {
+    error: transcript.callback?.error ?? redirect?.get("error") ?? body?.error,
+    credential: transcript.callback?.code ?? redirect?.get("code") ?? body?.code ?? body?.access_token,
+  };
+}
+
+function ordered(events: readonly AuthorizationReviewEvent[]) {
+  const authenticated = events.findIndex((event) => event.kind === "owner-authenticated");
+  const completed = events.findIndex((event) => event.kind === "owner-interaction-completed");
+  if (authenticated < 0 || completed <= authenticated) {
+    return false;
+  }
+  if (
+    events.some(
+      (event, index) => event.kind === "owner-eligibility-explained" && (index <= authenticated || index >= completed)
+    )
+  ) {
+    return false;
+  }
+  const observations = events.flatMap((event, index) =>
+    event.kind === "client" ? [{ index, ...clientOutcome(event.transcript), status: event.transcript.status }] : []
+  );
+  return (
+    observations.some(({ index, error }) => index > completed && error === "access_denied") &&
+    observations.every(
+      ({ index, error, credential, status }) =>
+        credential === undefined &&
+        (index > completed ? error === undefined || error === "access_denied" : error === undefined && status < 400)
+    )
+  );
+}
+
+function comparable(transcript: AuthorizationPrivacyTranscript, body = transcript.body) {
+  return {
+    status: transcript.status,
+    headers: privacyHeaders(transcript),
+    ...privacyValues(transcript, {
+      body,
+      callback: transcript.callback,
+      transactionStates: transcript.transactionStates,
+    }),
+  };
+}
+
+function pushedReceipt(transcript: AuthorizationPrivacyTranscript) {
+  const body = transcript.body as Readonly<Record<string, unknown>> | null;
+  const issuedUri = body?.request_uri;
+  const lifetime = body?.expires_in;
+  const { error, credential } = clientOutcome(transcript);
+  if (
+    transcript.status !== 201 ||
+    typeof issuedUri !== "string" ||
+    !issuedUri ||
+    typeof lifetime !== "number" ||
+    !Number.isSafeInteger(lifetime) ||
+    lifetime <= 0 ||
+    error !== undefined ||
+    credential !== undefined ||
+    transcript.callback
+  ) {
+    return;
+  }
+  return {
+    issuedUri,
+    otherObservables: comparable(transcript, { ...body, request_uri: "<issued request URI>" }),
+  };
+}
+
+function missingOwnerInteraction(transcript: AuthorizationPrivacyTranscript) {
+  const { error, credential } = clientOutcome(transcript);
+  return (
+    transcript.status >= 200 &&
+    transcript.status < 500 &&
+    credential === undefined &&
+    (error === "login_required" ||
+      error === "interaction_required" ||
+      error === "consent_required" ||
+      error === "account_selection_required")
+  );
+}
+
+const MATCHED_CAPTURE_INPUT = "A supported entry point lacks one or more matched, complete captures.";
+
+function archivedComparison(capture: AuthorizationPrivacyArchive["observations"][number]): CaseVerdict {
+  // A private marker is a leak even when the baseline refusal is missing.
+  if (leaksMarker(capture)) {
+    return fail("A matched private selection variant changed the client-visible refusal.");
+  }
+  const baseline = normalizeDenial(capture.decline.response);
+  if (
+    !(baseline && capture.unapprovedDiagnostics.length) ||
+    capture.unapprovedDiagnostics.some((value) => !value.trim())
+  ) {
+    return unverified(MATCHED_CAPTURE_INPUT);
+  }
+  const variants = matchedVariants(capture);
+  let usedCorrelation = usedAdapterCorrelation(capture.decline.response);
+  for (const variant of variants) {
+    const trial = capture.variants[variant];
+    if (trial) {
+      if (!isDeepStrictEqual(baseline, normalizeDenial(trial.response))) {
+        return fail("A matched private selection variant changed the client-visible refusal.");
+      }
+      usedCorrelation ||= usedAdapterCorrelation(trial.response);
+    }
+  }
+  if (usedCorrelation) {
+    return unverified(PRIVACY_CORRELATION_INPUT);
+  }
+  return variants.length === PRIVATE_VARIANTS.length ? pass() : unverified(MATCHED_CAPTURE_INPUT);
+}
+
+export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "AS-55/published-privacy-inventory-identifies-unobserved-paths",
+    requirementId: "AS-55",
+    assertion:
+      "The published privacy report identifies each supported entry point, its observed variants, timing method and limits.",
+    observation: { kind: "adapter-observed" },
+    async run({ adapter }) {
+      const archive = (await adapter.authorizationPrivacyFixture?.())?.archive;
+      return archive
+        ? checkInventory(archive)
+        : unverified("Requires the published test inventory and independent archived observations.");
+    },
+  },
+  {
+    caseId: "AS-57/matched-refusal-for-each-private-selection-variant",
+    requirementId: "AS-57",
+    assertion:
+      "Captured changes to private declaration acceptance, temporal capability and view availability preserve the owner-refusal outcome.",
+    observation: { kind: "adapter-observed" },
+    async run({ adapter }) {
+      const archive = (await adapter.authorizationPrivacyFixture?.())?.archive;
+      if (!archive?.supportedEntryPoints.length) {
+        return unverified("Requires a declared entry-point inventory and matched archived transactions.");
+      }
+      let pending: CaseVerdict | undefined;
+      for (const path of new Set(archive.supportedEntryPoints)) {
+        const captures = archive.observations.filter((entry) => entry.entryPoint === path);
+        const [capture] = captures;
+        if (!capture || captures.length !== 1) {
+          pending ??= unverified(MATCHED_CAPTURE_INPUT);
+          continue;
+        }
+        const verdict = archivedComparison(capture);
+        if (verdict.outcome === "fail") {
+          return verdict;
+        }
+        if (verdict.outcome === "not-verified") {
+          pending ??= verdict;
+        }
+      }
+      return pending ?? pass();
+    },
+  },
+  {
+    requirementId: "AS-52",
+    caseId: "AS-52/private-review-finishes-before-client-denial",
+    assertion:
+      "Private ineligibility and ordinary decline expose equivalent responses before authentication and after the owner's interaction ends.",
+    observation: { kind: "adapter-observed" },
+    async run({ adapter }) {
+      const fixture = await adapter.authorizationPrivacyFixture?.();
+      const boundary = fixture?.reviewBoundary;
+      if (!boundary) {
+        return unverified(
+          "Requires paired chronological owner and client captures from ordinary synthetic interactive authorization."
+        );
+      }
+      const { declined, ineligible } = boundary;
+      if (!(ordered(declined) && ordered(ineligible))) {
+        return fail(
+          "The observed termination or private eligibility review occurred outside its authenticated interaction boundary."
+        );
+      }
+      const diagnostics = ineligible.flatMap((event) =>
+        event.kind === "owner-eligibility-explained" && event.text?.trim() ? [event.text] : []
+      );
+      if (
+        [...declined, ...ineligible].some(
+          (event) =>
+            event.kind === "client" &&
+            diagnostics.some(
+              (text) =>
+                JSON.stringify(event.transcript).includes(JSON.stringify(text).slice(1, -1)) ||
+                JSON.stringify(event.transcript.headers).includes(encodeURIComponent(text))
+            )
+        )
+      ) {
+        return fail("The owner-facing eligibility explanation also appeared in the client transcript.");
+      }
+      const declineBefore = preAuthentication(declined);
+      const ineligibleBefore = preAuthentication(ineligible);
+      if (!(declineBefore.length && ineligibleBefore.length)) {
+        return unverified("Neither paired flow may omit the client observation before owner authentication.");
+      }
+      if (
+        !isDeepStrictEqual(
+          declineBefore.map((item) => comparable(item)),
+          ineligibleBefore.map((item) => comparable(item))
+        )
+      ) {
+        return fail(
+          "Observable status, headers, redirects, body, or transaction state changed before owner authentication."
+        );
+      }
+      const denials = (events: readonly AuthorizationReviewEvent[]) =>
+        events
+          .slice(events.findIndex(({ kind }) => kind === "owner-interaction-completed") + 1)
+          .flatMap((event) =>
+            event.kind === "client"
+              ? [
+                  clientOutcome(event.transcript).error === "access_denied"
+                    ? normalizeDenial(event.transcript)
+                    : comparable(event.transcript),
+                ]
+              : []
+          );
+      const declinedResults = denials(declined);
+      const ineligibleResults = denials(ineligible);
+      if (declinedResults.includes(null) || ineligibleResults.includes(null)) {
+        return unverified("A decoded post-review denial and its observed callback correlation.");
+      }
+      if (!isDeepStrictEqual(declinedResults, ineligibleResults)) {
+        return fail("Status, headers, redirects, body or transaction state differed after the owner's interaction.");
+      }
+      return [...declined, ...ineligible].some(
+        (event) => event.kind === "client" && usedAdapterCorrelation(event.transcript)
+      )
+        ? unverified(PRIVACY_CORRELATION_INPUT)
+        : pass();
+    },
+  },
+  {
+    requirementId: "AS-52",
+    caseId: "AS-52/pushed-request-captures-are-owner-independent",
+    assertion: "Paired normal PAR receipts do not encode private fixture eligibility or owner-interaction results.",
+    observation: { kind: "adapter-observed" },
+    async run({ adapter }) {
+      const pushed = (await adapter.authorizationPrivacyFixture?.())?.pushed;
+      if (!pushed) {
+        return unverified("Requires paired ordinary PAR captures from a disposable authorized fixture.");
+      }
+      const eligible = pushedReceipt(pushed.eligible);
+      const ineligible = pushedReceipt(pushed.ineligible);
+      if (!(eligible && ineligible && isDeepStrictEqual(eligible.otherObservables, ineligible.otherObservables))) {
+        return fail("The ordinary PAR responses did not both carry equivalent pre-owner binding receipts.");
+      }
+      if ([pushed.eligible, pushed.ineligible].some(usedAdapterCorrelation)) {
+        return unverified(PRIVACY_CORRELATION_INPUT);
+      }
+      return eligible.issuedUri === ineligible.issuedUri
+        ? pass()
+        : unverified(
+            "Independent evidence the different PAR request URI values are unpredictable and owner-independent."
+          );
+    },
+  },
+  {
+    requirementId: "AS-52",
+    caseId: "AS-52/noninteractive-captures-require-owner-interaction",
+    assertion:
+      "Normal OIDC noninteractive requests without an owner session return a binding interaction error independent of eligibility or an identity hint.",
+    observation: { kind: "adapter-observed" },
+    async run({ adapter }) {
+      const captures = (await adapter.authorizationPrivacyFixture?.())?.noninteractive;
+      if (!captures) {
+        return unverified(
+          "Requires ordinary OIDC prompt=none captures with and without an authenticated fixture owner."
+        );
+      }
+      const { authenticatedControl, eligible, ineligible, withHint } = captures;
+      // A credential response contradicts the requirement on its own; judge it before the authenticated control.
+      if ([eligible, ineligible, withHint].some((capture) => clientOutcome(capture).credential !== undefined)) {
+        return fail("A noninteractive request without an owner session returned an authorization credential.");
+      }
+      const control = clientOutcome(authenticatedControl);
+      if (
+        authenticatedControl.status < 200 ||
+        authenticatedControl.status >= 400 ||
+        typeof control.credential !== "string" ||
+        !control.credential ||
+        control.error !== undefined
+      ) {
+        return unverified(
+          "The authenticated owner control did not demonstrate a successful noninteractive authorization."
+        );
+      }
+      const errors = [eligible, ineligible, withHint].every(missingOwnerInteraction);
+      if (!(errors && isDeepStrictEqual(comparable(eligible), comparable(ineligible)))) {
+        return fail(
+          "A noninteractive result omitted the owner-interaction error, treated an identity hint as authentication, or depended on private eligibility."
+        );
+      }
+      return [eligible, ineligible, withHint].some(usedAdapterCorrelation)
+        ? unverified(PRIVACY_CORRELATION_INPUT)
+        : pass();
+    },
+  },
+];

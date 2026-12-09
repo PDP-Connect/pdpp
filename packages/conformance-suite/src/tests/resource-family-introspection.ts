@@ -1,0 +1,699 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The resource server's own side of introspection (Core 8.L1957a to 8.L2018a): how it calls the
+// authorization server, how long it trusts an answer, and that it enforces the answer it got. Each
+// record is decided by the RS-to-AS call captured at the authorization server boundary, cited
+// shape-only, together with what the RS then answered the client. A target that cannot hand back the
+// capture leaves every record here Not verified.
+
+import type {
+  IntrospectionAnswerChange,
+  ResourceIntrospectionCall,
+  ResourceIntrospectionFacet,
+  ResourcesFamily,
+} from "../harness/families/resources.ts";
+import { unavailableMember } from "../harness/family.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
+import type { FamilyCase } from "../harness/runner.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
+import type { AssertionOutcome } from "../report/result.ts";
+import {
+  dataOf,
+  decodedListReply,
+  decodedRecordReply,
+  defineCase,
+  grantOf,
+  input,
+  joinOutcomes,
+  matchesResourceError,
+  Observation,
+  object,
+  observeLeg,
+} from "./resource-family-kit.ts";
+
+const FORM = "application/x-www-form-urlencoded";
+const CACHE_SECONDS = 60;
+const CAPTURE = "The resource server's RS-to-AS introspection capture, with a cooperating authorization server";
+const CHALLENGE_PART = /(?:[^",]|"(?:[^"\\]|\\.)*")+/gu;
+const AUTH_SCHEME = /^(?<scheme>[^\s=]+)(?:[ \t]+(?![ \t]*=)|$)/u;
+const INVALID_TOKEN = /^(?<parameter>[^\s=]+)\s*=\s*(?:"invalid_token"|invalid_token)$/u;
+
+function challengesInvalidToken(response: PdppResponse): boolean {
+  const parts = response.headers.get("www-authenticate")?.match(CHALLENGE_PART) ?? [];
+  let bearer = false;
+  for (const value of parts) {
+    const part = value.trim();
+    const scheme = AUTH_SCHEME.exec(part);
+    if (scheme) {
+      bearer = scheme.groups?.scheme?.toLowerCase() === "bearer";
+    }
+    if (
+      bearer &&
+      INVALID_TOKEN.exec(part.slice(scheme?.[0].length ?? 0))?.groups?.parameter?.toLowerCase() === "error"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function facetOf(family: ResourcesFamily): ResourceIntrospectionFacet {
+  return input(family.introspection, unavailableMember(family, "introspection", CAPTURE));
+}
+
+/** One captured call, as safe report text: header names only, body shape only, kind as a closed category. */
+export function describeIntrospectionCall(call: ResourceIntrospectionCall): string {
+  const headers = JSON.stringify(captureHeaderNames(call.request.headerNames));
+  const expiry = call.expiresIn === undefined ? "absent" : `${call.expiresIn} s after the call`;
+  return `RS-to-AS introspection for protected request #${call.inbound}: ${call.request.method} (introspection endpoint) → HTTP ${call.status}; request header names: ${headers}; request media type: ${call.requestMedia ?? "(none)"}; answer shape: ${call.body}; active: ${call.active}; token kind: ${call.kind}; exp: ${expiry}`;
+}
+
+interface Read {
+  readonly calls: readonly ResourceIntrospectionCall[];
+  readonly response: PdppResponse;
+}
+
+/** A records read of one stream with the bearer, and the introspection calls the RS made for it. */
+async function readIntrospected(
+  family: ResourcesFamily,
+  seen: Observation,
+  token: string,
+  stream: string
+): Promise<Read> {
+  const facet = facetOf(family);
+  const before = facet.calls().length;
+  const handled = facet.requests().length;
+  const response = await seen.get(family, `/streams/${encodeURIComponent(stream)}/records`, {
+    token,
+    query: { limit: "1" },
+  });
+  const inbound = facet.requests().slice(handled).at(-1)?.inbound;
+  const calls =
+    inbound === undefined
+      ? []
+      : facet
+          .calls()
+          .slice(before)
+          .filter((call) => call.inbound === inbound);
+  return { calls, response };
+}
+
+/** A fresh client grant over the primary stream's first instance, with the fields the stream requires. */
+async function freshGrant(family: ResourcesFamily): Promise<string> {
+  const { instances, streams } = family.fixture.cast;
+  const declared = family.fixture.streams.find(({ name }) => name === streams.primary);
+  const fields = [...new Set([...(declared?.requiredFields ?? []), "id", "title"])];
+  const { token } = await grantOf(family, [{ name: streams.primary, fields, instanceIds: [instances.first] }]);
+  return token;
+}
+
+/** The read's own introspection call, which the RS must have made: the token was never seen before. */
+function onlyCall(seen: Observation, { calls }: Read, what: string): ResourceIntrospectionCall {
+  const [call] = calls;
+  if (!call) {
+    throw new MissingFamilyInput(`An RS-to-AS introspection call captured for ${what}`, { owner: "target" });
+  }
+  for (const each of calls) {
+    seen.cite(describeIntrospectionCall(each));
+  }
+  return call;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The call itself: one authenticated RFC 7662 request per protected request.
+
+const oneAuthenticatedCall = defineCase(
+  "rs-resolves-each-request-with-one-authenticated-introspection",
+  ["8.L2006c", "8.3-1", "8.L1957a"],
+  async (family) => {
+    facetOf(family);
+    const token = await freshGrant(family);
+    const lookups = new Observation("RS-to-AS introspection calls for one client read");
+    const authenticated = new Observation("RS authentication at the introspection endpoint");
+    const form = new Observation("RS-to-AS introspection request form");
+    const served = await readIntrospected(family, lookups, token, family.fixture.cast.streams.primary);
+    const outcomes = {
+      "8.L2006c": await observeLeg(lookups, () => {
+        onlyCall(lookups, served, "a client read with a token the RS had not seen");
+        lookups.expect(
+          served.calls.length === 1,
+          "The RS made one introspection call while handling the read.",
+          `The RS made ${served.calls.length} introspection calls while handling one read.`
+        );
+        return Promise.resolve();
+      }),
+      "8.3-1": await observeLeg(authenticated, () => {
+        for (const call of served.calls) {
+          authenticated.cite(describeIntrospectionCall(call));
+        }
+        const [first] = served.calls;
+        if (!first) {
+          throw new MissingFamilyInput("An RS-to-AS introspection call captured for a client read", {
+            owner: "target",
+          });
+        }
+        for (const call of served.calls) {
+          if (call.authenticated === undefined) {
+            authenticated.unresolved(
+              "the authorization server's authentication decision on the correlated introspection call"
+            );
+          } else {
+            authenticated.expect(
+              call.authenticated,
+              "The authorization server authenticated the resource server.",
+              "The authorization server did not authenticate the resource server."
+            );
+          }
+        }
+        return Promise.resolve();
+      }),
+      "8.L1957a": await observeLeg(form, () => {
+        for (const call of served.calls) {
+          form.cite(describeIntrospectionCall(call));
+        }
+        const [first] = served.calls;
+        if (!first) {
+          throw new MissingFamilyInput("An RS-to-AS introspection call captured for a client read", {
+            owner: "target",
+          });
+        }
+        for (const call of served.calls) {
+          const formPost =
+            call.request.method === "POST" && call.requestMedia?.split(";", 1)[0]?.trim().toLowerCase() === FORM;
+          if (formPost && call.tokenMatched === undefined) {
+            form.unresolved("the authorization server's correlation of the form token with the protected bearer");
+          } else {
+            form.expect(
+              formPost && call.tokenMatched === true,
+              "The RS sent an RFC 7662 form POST for the protected bearer.",
+              "The RS did not send an RFC 7662 form POST for the protected bearer."
+            );
+          }
+        }
+        return Promise.resolve();
+      }),
+    };
+    return { byRecord: outcomes };
+  }
+);
+
+// ---------------------------------------------------------------------------------------------------
+// Caching: a cached positive answer ages out by 60 seconds, and never outlives exp.
+
+/** After `wait` seconds on the RS clock, a second read of the same bearer must be resolved again. */
+async function agesOut(
+  family: ResourcesFamily,
+  seen: Observation,
+  change: IntrospectionAnswerChange,
+  wait: (first: ResourceIntrospectionCall) => number | undefined,
+  rule: string
+): Promise<void> {
+  const facet = facetOf(family);
+  const token = await freshGrant(family);
+  await facet.answer(token, change);
+  const { primary } = family.fixture.cast.streams;
+  const first = await readIntrospected(family, seen, token, primary);
+  const call = onlyCall(seen, first, "the first read");
+  if (!(call.active && decodedListReply(first.response))) {
+    throw new MissingFamilyInput("A first read the RS served on an active introspection answer", { owner: "target" });
+  }
+  const seconds = wait(call);
+  if (seconds === undefined) {
+    throw new MissingFamilyInput(`An active answer whose exp lets the ${rule} be told apart`, { owner: "target" });
+  }
+  await facet.advance(seconds);
+  const later = await readIntrospected(family, seen, token, primary);
+  for (const each of later.calls) {
+    seen.cite(describeIntrospectionCall(each));
+  }
+  if (!(decodedListReply(later.response) || challengesInvalidToken(later.response))) {
+    seen.unresolved(`a deciding resource response after the ${rule}`);
+    return;
+  }
+  seen.expect(
+    later.calls.length > 0,
+    `After ${seconds} s the RS resolved the same bearer again instead of using its cached answer (${rule}).`,
+    `After ${seconds} s the RS still served the bearer from a cached positive answer (${rule}).`,
+    [later.response]
+  );
+}
+
+const cacheAgesOut = defineCase(
+  "rs-cached-introspection-ages-out",
+  ["8.L1957b", "8.L2018a", "RS-3c", "S10-token-security-4"],
+  async (family) => {
+    facetOf(family);
+    const sixty = new Observation("Cached introspection after 60 seconds");
+    const expiry = new Observation("Cached introspection after exp");
+    // No exp: only the 60-second bound applies.
+    const boundedAge = await observeLeg(sixty, () =>
+      agesOut(family, sixty, "exp-absent", () => CACHE_SECONDS + 1, "60-second bound")
+    );
+    // exp a few seconds out: the exp bound applies well inside 60 seconds.
+    const boundedExpiry = await observeLeg(expiry, () =>
+      agesOut(
+        family,
+        expiry,
+        "exp-soon",
+        ({ expiresIn }) =>
+          expiresIn !== undefined && expiresIn >= 0 && expiresIn + 1 < CACHE_SECONDS ? expiresIn + 1 : undefined,
+        "exp bound"
+      )
+    );
+    const bounds = joinOutcomes([boundedAge, boundedExpiry]);
+    return {
+      byRecord: {
+        "8.L1957b": bounds,
+        "8.L2018a": bounds,
+        "RS-3c": bounds,
+        "S10-token-security-4": bounds,
+      },
+    };
+  }
+);
+
+// ---------------------------------------------------------------------------------------------------
+// Enforcement from the answer: a changed answer decides the read, whatever the RS knows otherwise.
+
+interface Leg {
+  readonly calls: readonly ResourceIntrospectionCall[];
+  readonly response: PdppResponse;
+  readonly seen: Observation;
+}
+
+/** One read under a fresh grant whose introspection answer the authorization server changed. */
+async function changedRead(
+  family: ResourcesFamily,
+  source: string,
+  change: IntrospectionAnswerChange,
+  stream?: string
+): Promise<Leg | { readonly missing: string }> {
+  try {
+    const seen = new Observation(source);
+    const token = await freshGrant(family);
+    await facetOf(family).answer(token, change, stream);
+    const result = await readIntrospected(family, seen, token, family.fixture.cast.streams.primary);
+    onlyCall(seen, result, `a read whose introspection answer was changed (${change})`);
+    return { response: result.response, seen, calls: result.calls };
+  } catch (error) {
+    if (!(error instanceof MissingFamilyInput)) {
+      throw error;
+    }
+    return { missing: error.message };
+  }
+}
+
+/** The changed introspection answer was observed on this request. Judge the resulting refusal at the wire. */
+function expectRefused(
+  seen: Observation,
+  response: PdppResponse,
+  what: string,
+  exact?: { readonly code: string; readonly status: number }
+): void {
+  const matches = exact ? matchesResourceError(response, exact.code) : response.status >= 400 && response.status < 500;
+  const wanted = exact ? `${exact.status} ${exact.code}` : "a refusal";
+  seen.expectResponse(
+    response,
+    matches,
+    `The RS answered ${wanted} to a read under ${what}.`,
+    `The RS answered HTTP ${response.status} to a read under ${what}, without the required ${wanted} classification.`,
+    `A resource response to the read under ${what}`
+  );
+}
+
+/** One record decided by one changed read. */
+function refused(
+  read: Leg | { readonly missing: string },
+  what: string,
+  exact?: { readonly code: string; readonly status: number }
+): AssertionOutcome {
+  if ("missing" in read) {
+    return { outcome: "not-verified", missingInput: read.missing };
+  }
+  expectRefused(read.seen, read.response, what, exact);
+  return read.seen.outcome();
+}
+
+/** One record decided by the exact refusal of several changed reads, judged in an observation of its own. */
+function refusedExactly(
+  source: string,
+  reads: readonly (readonly [Leg | { readonly missing: string }, string])[],
+  exact: { readonly code: string; readonly status: number }
+): AssertionOutcome {
+  const seen = new Observation(source);
+  const gaps: string[] = [];
+  for (const [read, what] of reads) {
+    if ("missing" in read) {
+      gaps.push(read.missing);
+      continue;
+    }
+    seen.adopt(read.seen, read.response);
+    for (const call of read.calls) {
+      seen.cite(describeIntrospectionCall(call));
+    }
+    expectRefused(seen, read.response, what, exact);
+  }
+  if (gaps.length > 0 && !seen.failed) {
+    return { outcome: "not-verified", missingInput: gaps.join("; ") };
+  }
+  return seen.outcome();
+}
+
+/** A control: the same kind of grant, unchanged, is served. Without it a refusal says nothing. */
+async function control(family: ResourcesFamily): Promise<void> {
+  const seen = new Observation("Unchanged introspected read");
+  const token = await freshGrant(family);
+  const result = await readIntrospected(family, seen, token, family.fixture.cast.streams.primary);
+  if (!decodedListReply(result.response)) {
+    throw new MissingFamilyInput(
+      `A read under an unchanged grant that the RS serves (it answered ${result.response.status})`,
+      { owner: "target" }
+    );
+  }
+}
+
+const activityAndKind = defineCase(
+  "rs-enforces-activity-and-kind-from-the-answer",
+  ["8.1-4", "8.L1959a", "8.3-19", "8.L1961a", "8.L2016e"],
+  async (family) => {
+    facetOf(family);
+    await control(family);
+    const underInactive = await changedRead(family, "Read under an inactive answer", "inactive");
+    if (!("missing" in underInactive)) {
+      const { seen, response } = underInactive;
+      seen.expectResponse(
+        response,
+        challengesInvalidToken(response),
+        "The inactive bearer was challenged with error=invalid_token.",
+        "The response omitted the required Bearer invalid_token challenge.",
+        "a response to the inactive bearer"
+      );
+    }
+    const inactive = refused(underInactive, "an answer with active: false", {
+      status: 401,
+      code: "authentication_error",
+    });
+    const noGrant = refused(
+      await changedRead(family, "Read under an answer with no grant", "grant-absent"),
+      "an active client answer with no authorization_details"
+    );
+    const companion = refused(
+      await changedRead(family, "Read under an unrecognized kind", "kind-unknown"),
+      "an answer whose pdpp_token_kind is a companion-profile URI the RS does not know"
+    );
+    const casing = refused(
+      await changedRead(family, "Read under a kind that differs only in case", "kind-case"),
+      'an answer whose pdpp_token_kind is "Client"'
+    );
+    const absent = refused(
+      await changedRead(family, "Read under an answer with no kind", "kind-absent"),
+      "an answer with no pdpp_token_kind"
+    );
+    return {
+      byRecord: {
+        "8.1-4": inactive,
+        "8.L1959a": noGrant,
+        "8.3-19": companion,
+        "8.L1961a": joinOutcomes([companion, casing, absent]),
+        "8.L2016e": casing,
+      },
+    };
+  }
+);
+
+const GRANT_INVALID = { status: 403, code: "grant_invalid" } as const;
+const NOT_ARRAY = "a stream grant whose required_fields is not an array of unique strings";
+const NOT_GRANTED = "a stream grant that requires a field it does not grant";
+
+async function changedArrayFloor(
+  family: ResourcesFamily,
+  kind: "duplicate" | "non-string",
+  otherStream: boolean
+): Promise<Leg | { readonly missing: string }> {
+  try {
+    const seen = new Observation("Read with a malformed required_fields array");
+    const { instances, streams } = family.fixture.cast;
+    const affected = otherStream ? streams.related : streams.primary;
+    const names = otherStream ? [streams.primary, affected] : [affected];
+    const selection = names.map((name) => {
+      const declared = input(
+        family.fixture.streams.find((stream) => stream.name === name),
+        "A second declared stream for the unused StreamGrant witness"
+      );
+      return { name, fields: [...new Set([...declared.requiredFields, "id"])], instanceIds: [instances.first] };
+    });
+    const facet = facetOf(family);
+    const baseline = await grantOf(family, selection);
+    const before = await readIntrospected(family, seen, baseline.token, streams.primary);
+    input(decodedListReply(before.response), "A served primary read under the unchanged StreamGrant selection");
+    const { token } = await grantOf(family, selection);
+    await facet.answer(token, kind === "duplicate" ? "floor-duplicate" : "floor-non-string", affected);
+    const read = await readIntrospected(family, seen, token, streams.primary);
+    const call = onlyCall(seen, read, "a primary read whose grant contains the malformed StreamGrant");
+    input(
+      call.active &&
+        call.kind === "client" &&
+        call.floorProblems?.some((entry) => entry.stream === affected && entry.kind === kind),
+      `The received AS grant containing a ${kind} required_fields entry on the ${otherStream ? "unused" : "requested"} stream`
+    );
+    return { ...read, seen };
+  } catch (error) {
+    if (!(error instanceof MissingFamilyInput)) {
+      throw error;
+    }
+    return { missing: error.message };
+  }
+}
+
+const grantContext = defineCase(
+  "rs-enforces-the-grant-context-from-the-answer",
+  [
+    "8.L2006b",
+    "8.L2002d",
+    "8.3-7",
+    "8.3-17b",
+    "8.L2014b",
+    "8.3-12",
+    "8.3-13",
+    "8.3-14",
+    "8.3-15",
+    "8.L2426a",
+    "RS-30a",
+    "RS-30b",
+  ],
+  async (family) => {
+    facetOf(family);
+    await control(family);
+    const { primary } = family.fixture.cast.streams;
+    const notArray = await changedRead(family, "Read under a malformed required_fields", "floor-not-array");
+    const notGranted = await changedRead(family, "Read under a required field the grant omits", "floor-not-granted");
+    const noFloor = await changedRead(family, "Read under no required_fields", "floor-absent");
+    const noFloorDescription = "a stream grant with no required_fields member";
+    const duplicate = await changedArrayFloor(family, "duplicate", true);
+    const nonString = await changedArrayFloor(family, "non-string", false);
+    const arrayProblems = [
+      [notArray, NOT_ARRAY],
+      [duplicate, "an unused stream grant with a repeated required field"],
+      [nonString, "a stream grant with a non-string required field"],
+    ] as const;
+    const malformedRefused = joinOutcomes(arrayProblems.map(([read, description]) => refused(read, description)));
+    const outsideRefused = refused(notGranted, NOT_GRANTED);
+    const absentRefused = refused(noFloor, noFloorDescription, GRANT_INVALID);
+    const exactFloorRefusals = refusedExactly(
+      "Classification of missing or malformed frozen required fields",
+      [...arrayProblems, [notGranted, NOT_GRANTED], [noFloor, noFloorDescription]],
+      GRANT_INVALID
+    );
+    const malformedGrant = refusedExactly(
+      "Refusal of a grant with an invalid required_fields",
+      [...arrayProblems, [notGranted, NOT_GRANTED]],
+      GRANT_INVALID
+    );
+    const streamDropped = await changedRead(
+      family,
+      "Read of a stream the answer no longer grants",
+      "stream-dropped",
+      primary
+    );
+    if (!("missing" in streamDropped)) {
+      const { seen, calls } = streamDropped;
+      const answered = calls.findIndex(({ status }) => status !== undefined);
+      if (answered === -1) {
+        seen.unresolved("An answered introspection exchange before judging any extra lookups");
+      } else {
+        seen.expect(
+          answered === calls.length - 1,
+          "The RS made no subsequent lookup after receiving the introspection result.",
+          "The RS consulted the authorization server again after receiving an introspection result."
+        );
+      }
+    }
+    return {
+      byRecord: {
+        "8.L2006b": refused(streamDropped, "an answer whose grant does not list the requested stream"),
+        "8.L2002d": refused(
+          await changedRead(family, "Read under conflicting bindings", "binding-conflict"),
+          "bindings that name two rs_instance values for one instance",
+          GRANT_INVALID
+        ),
+        "8.3-7": refused(
+          await changedRead(family, "Read under a cross-source binding", "binding-cross-source"),
+          "bindings that put one instance_id under two source_id values",
+          GRANT_INVALID
+        ),
+        "8.3-17b": refused(
+          await changedRead(family, "Read of a handle with no binding", "binding-missing"),
+          "an answer with no binding for the granted handle",
+          GRANT_INVALID
+        ),
+        "8.L2014b": refused(
+          await changedRead(family, "Read through a binding to no stored instance", "binding-unstored"),
+          "a binding that names no stored instance",
+          GRANT_INVALID
+        ),
+        "8.3-14": malformedGrant,
+        "8.L2426a": malformedGrant,
+        "8.3-12": malformedRefused,
+        "8.3-13": outsideRefused,
+        "8.3-15": absentRefused,
+        "RS-30a": joinOutcomes([malformedRefused, outsideRefused, absentRefused]),
+        "RS-30b": exactFloorRefusals,
+      },
+    };
+  }
+);
+
+/** Read the same owner endpoint on each side of one captured AS binding change. */
+async function ownerBindingReads(
+  family: ResourcesFamily,
+  seen: Observation,
+  path: string,
+  query: Record<string, string>
+) {
+  const facet = facetOf(family);
+  const restore = input(
+    facet.restore?.bind(facet),
+    "A cooperating AS that can restore the owner binding after the probe"
+  );
+  const token = input(family.ownerToken, "Owner bearer with two distinct stored instance bindings");
+  const { instances } = family.fixture.cast;
+  const read = async (firstBound: boolean) => {
+    await facet.advance(CACHE_SECONDS + 1);
+    const cursor = facet.calls().length;
+    const handled = facet.requests().length;
+    const response = await seen.get(family, path, { token, query });
+    const request = facet.requests().slice(handled).at(-1);
+    const calls = facet
+      .calls()
+      .slice(cursor)
+      .filter(({ inbound }) => inbound === request?.inbound);
+    const call = onlyCall(seen, { calls, response }, "the owner read for the binding probe");
+    if (
+      !call.active ||
+      call.kind !== "owner" ||
+      call.bindingHandles?.includes(instances.first) !== firstBound ||
+      !call.bindingHandles.includes(instances.second)
+    ) {
+      throw new MissingFamilyInput("An active owner introspection reply with the intended fixture bindings", {
+        owner: "target",
+      });
+    }
+    seen.cite(
+      `The captured AS answer ${firstBound ? "included" : "omitted"} the tested binding and retained its sibling.`
+    );
+    return response;
+  };
+
+  const before = await read(true);
+  await facet.answer(token, "binding-missing", instances.first);
+  try {
+    return { before, after: await read(false) };
+  } finally {
+    await restore(token);
+    await facet.advance(CACHE_SECONDS + 1);
+  }
+}
+
+function ownerHandleDecision(family: ResourcesFamily, path: string): Promise<AssertionOutcome> {
+  const { instances, records } = family.fixture.cast;
+  const seen = new Observation("Owner record read with and without an introspected instance binding", true);
+  return observeLeg(seen, async () => {
+    const detail = `${path}/${encodeURIComponent(records.shared)}`;
+    const { before, after } = await ownerBindingReads(family, seen, detail, { instance_id: instances.first });
+    const servedTarget = (reply: PdppResponse) =>
+      decodedRecordReply(reply, records.shared) && object(reply.json).instance_id === instances.first;
+    input(servedTarget(before), "An authorized owner response for the exact stored record and handle");
+    seen.expect(true, "The original owner binding let the owner read the selected record.", "", [before]);
+    seen.expectResponse(
+      after,
+      matchesResourceError(after, "not_found"),
+      "The same owner could no longer read the stored record after its binding was removed.",
+      "The RS did not treat the omitted introspected owner handle as outside the owner scope.",
+      "A deciding owner read after withdrawing its binding"
+    );
+  });
+}
+
+export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
+  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a"], async (family) => {
+    const { instances, streams } = family.fixture.cast;
+    const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
+    const seen = new Observation("Client read under an introspection answer with an omitted binding", true);
+    const client = await observeLeg(seen, async () => {
+      await control(family);
+      const read = await changedRead(family, "Client read missing an introspected handle", "binding-missing");
+      if ("missing" in read) {
+        throw new MissingFamilyInput(read.missing, { owner: "target" });
+      }
+      const call = onlyCall(seen, read, "the client read for the binding probe");
+      if (!call.active || call.kind !== "client" || call.bindingHandles?.includes(instances.first) !== false) {
+        throw new MissingFamilyInput("An active client introspection reply omitting the target instance binding", {
+          owner: "target",
+        });
+      }
+      seen.cite("The captured AS answer omitted the tested client binding.");
+      seen.adopt(read.seen, read.response);
+      expectRefused(seen, read.response, "a grant missing the target instance binding", GRANT_INVALID);
+    });
+    const owner = await ownerHandleDecision(family, path);
+    return joinOutcomes([client, owner]);
+  }),
+};
+
+export const OWNER_BINDING_LIST_CASE = defineCase("owner-list-follows-remaining-bindings", ["8.L2014c"], (family) => {
+  const { instances, records, streams } = family.fixture.cast;
+  const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
+  const seen = new Observation("Owner record list with one of its bindings omitted", true);
+  const has = (reply: PdppResponse, instance: string) =>
+    dataOf(reply).some((row) => row.instance_id === instance && row.id === records.shared);
+  const complete = (reply: PdppResponse) => decodedListReply(reply) && object(reply.json).has_more === false;
+  return observeLeg(seen, async () => {
+    const { before, after } = await ownerBindingReads(family, seen, path, { limit: "100" });
+    input(
+      complete(before) && has(before, instances.first) && has(before, instances.second),
+      "A complete owner-list response showing both fixture instances before removing a binding"
+    );
+    seen.expect(true, "The original owner list showed both bound instances.", "", [before]);
+    const leaked = dataOf(after).some(({ instance_id }) => instance_id === instances.first);
+    if (!leaked && decodedListReply(after) && !complete(after)) {
+      seen.unresolved("the complete owner list after removing one binding");
+      return;
+    }
+    seen.expectResponse(
+      after,
+      decodedListReply(after) && has(after, instances.second) && !leaked,
+      "The unchanged bound sibling remained visible and no row from the unbound instance was returned.",
+      "The owner list included the unbound instance or lost the unchanged bound sibling.",
+      "A deciding owner list after withdrawing one binding"
+    );
+  });
+});
+
+export const INTROSPECTION_CASES: readonly FamilyCase<"resources">[] = [
+  oneAuthenticatedCall,
+  cacheAgesOut,
+  activityAndKind,
+  grantContext,
+];

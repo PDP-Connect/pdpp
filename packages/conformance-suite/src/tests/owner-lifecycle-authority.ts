@@ -1,0 +1,183 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { PdppResponse } from "../harness/http.ts";
+import type { OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
+import {
+  body,
+  capturedRecovery,
+  decodedAnswer,
+  issue,
+  issuedArtifact,
+  list,
+  need,
+  object,
+  observed,
+  ownerCase,
+  refusedRead,
+  status,
+  successfulRead,
+  unboundCapture,
+} from "./owner-lifecycle-kit.ts";
+
+async function registeredClientGrants(fixture: OwnerHistoryFixture) {
+  const [first, second] = need(fixture.ownerHistory.clients, "Two separate registered clients at the lifecycle issuer");
+  need(first !== second, "Distinct client registrations at the lifecycle issuer");
+  const a = await issue(fixture, { client: first });
+  const b = await issue(fixture, { client: second });
+  const issuance = [
+    need(issuedArtifact(fixture, a), "A captured OAuth issue for the first grant and client"),
+    need(issuedArtifact(fixture, b), "A captured OAuth issue for the second grant and client"),
+  ];
+  need(
+    a.clientId === first && b.clientId === second && a.accessToken !== b.accessToken && a.grantId !== b.grantId,
+    "Separate captured OAuth grants and issued client bindings for both lifecycle clients"
+  );
+  return { a, b, issuance: issuance.map(({ reply }) => reply) };
+}
+
+const invalidToken = ownerCase("lifecycle-refuses-each-invalid-token", ["7-1739-2"], async (fixture, query) => {
+  const disable = need(fixture.ownerHistory.disableLifecycle, "The issuer's lifecycle-only token disablement control");
+  const unissued = need(fixture.ownerHistory.unknownToken, "An unissued token matching the issuer's credential syntax");
+  const { a, b, issuance } = await registeredClientGrants(fixture);
+  const aControl = await query(a);
+  const bControl = await query(b);
+  need(
+    status(aControl, a.grantId, "active", "permitted") && status(bControl, b.grantId, "active", "permitted"),
+    "A successful lifecycle query under each token's proper client registration before the refusal probes"
+  );
+  const unknown = await query(b, {}, await unissued());
+  const malformed = await query(b, {}, "\u0000");
+  const foreign = await query(b, {}, a.accessToken);
+  await disable(b.accessToken);
+  const disabled = await query(b);
+  const sibling = await query(a);
+  const refusals = [unknown, malformed, foreign, disabled];
+  return {
+    "7-1739-2": observed(
+      refusals.every((reply) => reply.status === 401 && body(reply).error === "invalid_token") &&
+        status(sibling, a.grantId, "active", "permitted"),
+      "An unknown, malformed, other-client, or disabled token receives HTTP 401 invalid_token, while the unaffected client still queries its own grant",
+      [...issuance, aControl, bControl, ...refusals, sibling],
+      refusals.every(decodedAnswer) && decodedAnswer(sibling)
+    ),
+  };
+});
+
+const DELTA_SECONDS = /^\d+$/u;
+
+function advertisedInterval(reply: PdppResponse, now: number): number {
+  const value = reply.headers.get("retry-after")?.trim() ?? "";
+  return DELTA_SECONDS.test(value) ? Number(value) * 1000 : Date.parse(value) - now;
+}
+
+const queryQuota = ownerCase(
+  "lifecycle-query-quota-admits-one-per-client-and-grant",
+  ["7.21-21b"],
+  async (fixture, query) => {
+    const enable = need(fixture.ownerHistory.enableQueryLimit, "A clocked quota on the target's lifecycle operation");
+    const { a, b, issuance } = await registeredClientGrants(fixture);
+    const anotherA = await issue(fixture, { client: a.clientId });
+    const anotherB = await issue(fixture, { client: b.clientId });
+    const otherIssues = [
+      need(issuedArtifact(fixture, anotherA), "A second captured OAuth issue for the first client"),
+      need(issuedArtifact(fixture, anotherB), "A second captured OAuth issue for the second client"),
+    ];
+    need(
+      new Set([a.grantId, b.grantId, anotherA.grantId, anotherB.grantId]).size === 4 &&
+        anotherA.clientId === a.clientId &&
+        anotherB.clientId === b.clientId,
+      "Two independently issued grants bound to each of two clients"
+    );
+    const aBefore = await query(a);
+    const bBefore = await query(b);
+    const anotherABefore = await query(anotherA);
+    const anotherBBefore = await query(anotherB);
+    need(
+      status(aBefore, a.grantId, "active", "permitted") &&
+        status(bBefore, b.grantId, "active", "permitted") &&
+        status(anotherABefore, anotherA.grantId, "active", "permitted") &&
+        status(anotherBBefore, anotherB.grantId, "active", "permitted"),
+      "A successful query for every client and grant before applying the quota"
+    );
+    await enable();
+    const start = fixture.now();
+    const aFirst = await query(a);
+    const aLimited = await query(a);
+    const interval = advertisedInterval(aLimited, start);
+    need(
+      aLimited.evidence && aLimited.status === 429 && Number.isFinite(interval) && interval >= 1000,
+      "An observed HTTP 429 declaring a positive lifecycle retry interval"
+    );
+    const bFirst = await query(b);
+    const anotherAFirst = await query(anotherA);
+    const anotherBFirst = await query(anotherB);
+    const bLimited = await query(b);
+    need(fixture.now() < start + interval, "First queries on the other grants within the original retry interval");
+    await fixture.advanceTo(start + interval + 1);
+    const aNext = await query(a);
+    const bNext = await query(b);
+    const anotherANext = await query(anotherA);
+    const anotherBNext = await query(anotherB);
+
+    const admitted = [
+      [aFirst, a],
+      [anotherAFirst, anotherA],
+      [bFirst, b],
+      [anotherBFirst, anotherB],
+      [aNext, a],
+      [anotherANext, anotherA],
+      [bNext, b],
+      [anotherBNext, anotherB],
+    ] as const;
+    return {
+      "7.21-21b": observed(
+        admitted.every(([reply, grant]) => status(reply, grant.grantId, "active", "permitted")),
+        "After an observed HTTP 429, each client can still query its other grants within the retry interval and can query each grant again in the next interval",
+        [
+          ...issuance,
+          ...otherIssues.map(({ reply }) => reply),
+          aLimited,
+          bLimited,
+          ...admitted.map(([reply]) => reply),
+        ],
+        admitted.every(([reply]) => reply.status === 429 || decodedAnswer(reply))
+      ),
+    };
+  }
+);
+
+const recoveryRead = ownerCase("inactive-recovery-credential-cannot-read", ["7.22-9b"], async (fixture) => {
+  const capture = need(
+    fixture.ownerHistory.introspect,
+    "A captured introspection decision for the issued recovery bearer"
+  );
+  const grant = await issue(fixture, { clientAuthentication: "public" });
+  const issuance = need(issuedArtifact(fixture, grant), "The captured OAuth issue of the ordinary control");
+  const control = await fixture.ownerHistory.read(grant);
+  need(
+    successfulRead(control) && list(body(control).data).length > 0,
+    "An ordinary Core read that discloses a record under the original grant"
+  );
+  const { capture: approval, token } = await capturedRecovery(fixture, grant.clientId, [grant.grantId]);
+  need(token !== grant.accessToken, "A distinct recovery bearer for the ordinary grant");
+  const introspection = await capture(token);
+  need(
+    !unboundCapture(introspection) && introspection.status === 200 && body(introspection).active === false,
+    "A matching inactive introspection reply for the issued recovery bearer"
+  );
+  const recoveredRead = await fixture.ownerHistory.read({ ...grant, accessToken: token });
+  const unchanged = await fixture.ownerHistory.read(grant);
+  return {
+    "7.22-9b": observed(
+      refusedRead(recoveredRead) &&
+        object(body(recoveredRead).error).code === "authentication_error" &&
+        successfulRead(unchanged),
+      "The resource read refused the exact recovery credential reported inactive by introspection, and the ordinary credential still read records",
+      [issuance.reply, control, approval, introspection, recoveredRead, unchanged],
+      (refusedRead(recoveredRead) || successfulRead(recoveredRead)) && successfulRead(unchanged)
+    ),
+  };
+});
+
+export const OWNER_LIFECYCLE_AUTHORITY_CASES = [invalidToken, queryQuota, recoveryRead];

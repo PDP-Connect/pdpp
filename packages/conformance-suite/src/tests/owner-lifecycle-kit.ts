@@ -1,0 +1,482 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
+import { unavailableMember } from "../harness/family.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import {
+  isNonDecision,
+  matchesCapturedResponse,
+  request,
+  requestFieldOnWire,
+  requestHeaderOnWire,
+  requestUrlOnWire,
+} from "../harness/http.ts";
+import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type {
+  OwnerHistoryFixture,
+  OwnerLifecycleFixture,
+  OwnerLifecycleGrant,
+  OwnerLifecycleHistory,
+} from "../harness/owner-lifecycle.ts";
+import type { FamilyCase } from "../harness/runner.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
+import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
+import { requirementRecords } from "../requirements/records/index.ts";
+import { lifecycleEndpoint, object } from "./lifecycle-case.ts";
+
+export { iso, object, time } from "./lifecycle-case.ts";
+export const DAY = 86_400_000;
+export const MINUTE = 60_000;
+export const list = (raw: unknown) => (Array.isArray(raw) ? raw.map(object) : []);
+export const body = (reply: PdppResponse) => object(reply.json);
+export const ownerRow = (reply: PdppResponse, id: string) =>
+  list(body(reply).grants).find(({ grantId }) => grantId === id) ?? {};
+export const answer = (reply: PdppResponse, id: string) =>
+  list(body(reply).grants).find(({ grant_id }) => grant_id === id) ?? {};
+export const instruction = (reply: PdppResponse, id: string) => object(answer(reply, id).erasure);
+export const hasChoices = (row: Readonly<Record<string, unknown>>) =>
+  Array.isArray(row.choices) &&
+  row.choices.length === 2 &&
+  row.choices.includes("keep") &&
+  row.choices.includes("delete") &&
+  (row.selected === undefined || row.selected === null);
+export const status = (reply: PdppResponse, id: string, read: string, held: string) =>
+  reply.status === 200 && answer(reply, id).read_state === read && answer(reply, id).held_data === held;
+
+export function need<T>(value: T | false | null | undefined, name: string): T {
+  if (value === undefined || value === false || value === null) {
+    throw new MissingFamilyInput(name, { owner: "target" });
+  }
+  return value;
+}
+
+export const available = (reply: PdppResponse) => !isNonDecision(reply.status) && reply.status < 500;
+export const successfulRead = (reply: PdppResponse) =>
+  reply.status === 200 && reply.headers.get("pdpp-version") === "0.1" && Array.isArray(body(reply).data);
+export const refusedRead = (reply: PdppResponse) => reply.status === 401 && !!reply.headers.get("www-authenticate");
+export const decodedOwner = (reply: PdppResponse) => reply.status === 200 && Array.isArray(body(reply).grants);
+export const decodedAnswer = (reply: PdppResponse) =>
+  available(reply) && (Array.isArray(body(reply).grants) || typeof body(reply).error === "string");
+
+const ownerSources = new WeakMap<PdppResponse, { label: string; bound: boolean }>();
+
+function matchesEndpoint(reply: PdppResponse, endpoint: string | undefined) {
+  const actual = URL.parse(requestUrlOnWire(reply.evidence) ?? "");
+  const expected = URL.parse(endpoint ?? "");
+  return !!actual && !!expected && actual.origin === expected.origin && actual.pathname === expected.pathname;
+}
+
+export function issuedArtifact(fixture: OwnerHistoryFixture, grant: OwnerLifecycleGrant) {
+  const reply = grant.issuanceCapture;
+  if (
+    !(
+      reply?.status === 200 &&
+      matchesEndpoint(reply, fixture.ownerHistory.captures?.endpoints.issuance) &&
+      matchesCapturedResponse(reply, "POST") &&
+      body(reply).access_token === grant.accessToken
+    )
+  ) {
+    return;
+  }
+  const artifact = list(body(reply).authorization_details)
+    .map((detail) => object(detail.grant))
+    .find((entry) => entry.grant_id === grant.grantId && object(entry.client).client_id === grant.clientId);
+  return artifact ? { artifact, reply } : undefined;
+}
+
+function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory {
+  const { captures } = history;
+  const endpoints = captures?.endpoints;
+  const used = new WeakSet<PdppResponse["evidence"]>();
+  async function captured(
+    action: Promise<PdppResponse>,
+    endpoint: string | undefined,
+    method: string,
+    label: string,
+    binding?: { bearer?: string; grantId?: string; matches?: (reply: PdppResponse) => boolean }
+  ) {
+    const reply = await action;
+    const bound =
+      matchesEndpoint(reply, endpoint) &&
+      !used.has(reply.evidence) &&
+      matchesCapturedResponse(reply, method) &&
+      (binding?.bearer === undefined ||
+        requestHeaderOnWire(reply.evidence, "authorization") === `Bearer ${binding.bearer}`) &&
+      (binding?.grantId === undefined || reply.status !== 200 || body(reply).grantId === binding.grantId) &&
+      (binding?.matches?.(reply) ?? true);
+    if (reply.evidence) {
+      used.add(reply.evidence);
+    }
+    const snapshot = { ...reply, json: structuredClone(reply.json) };
+    ownerSources.set(snapshot, { label, bound });
+    return snapshot;
+  }
+  const inventory = captures?.endingInventory;
+  const { introspect, openDirectReads } = history;
+  return {
+    ...history,
+    ...(captures && {
+      captures: {
+        ...captures,
+        ...(inventory && {
+          endingInventory: () => captured(inventory(), endpoints?.inventory, "GET", "ending interface inventory"),
+        }),
+      },
+    }),
+    ...(introspect && {
+      introspect: (token) =>
+        captured(introspect(token), endpoints?.introspection, "POST", "recovery introspection", {
+          matches: (reply) => requestFieldOnWire(reply.evidence, "token") === token,
+        }),
+    }),
+    ...(openDirectReads && {
+      async openDirectReads() {
+        const direct = await openDirectReads();
+        const { durability } = direct;
+        return {
+          ...direct,
+          inventory: () =>
+            captured(direct.inventory(), direct.endpoints.inventory, "GET", "direct read path inventory"),
+          ledger: () => captured(direct.ledger(), direct.endpoints.ledger, "GET", "acknowledged terminal ledger"),
+          ...(durability && {
+            durability: () =>
+              captured(durability(), direct.endpoints.durability, "GET", "direct-read durability statement"),
+          }),
+          trace: (requestId) =>
+            captured(direct.trace(requestId), direct.endpoints.trace, "GET", "direct read decision trace", {
+              matches: (reply) =>
+                body(reply).requestId === requestId &&
+                URL.parse(requestUrlOnWire(reply.evidence) ?? "")?.searchParams.get("request_id") === requestId,
+            }),
+          paths: direct.paths.map((path) => ({
+            ...path,
+            read: (grant) =>
+              captured(path.read(grant), path.endpoint, "GET", "ordinary direct read", {
+                bearer: grant.accessToken,
+              }),
+          })),
+        };
+      },
+    }),
+    endingSurfaces: history.endingSurfaces.map((surface) => {
+      const { review } = surface;
+      return {
+        ...surface,
+        ...(review && { review: (scope) => captured(review(scope), surface.endpoint, "GET", "owner ending review") }),
+        submit: (scope, choices) =>
+          captured(surface.submit(scope, choices), surface.endpoint, "POST", "owner ending action"),
+      };
+    }),
+    read: (grant) =>
+      captured(history.read(grant), endpoints?.read, "GET", "ordinary protected read", { bearer: grant.accessToken }),
+    view: (view) => captured(history.view(view), endpoints?.[view], "GET", `owner ${view} display`),
+    instruction: (id) =>
+      captured(history.instruction(id), endpoints?.instruction, "GET", "independent stored instruction history", {
+        grantId: id,
+      }),
+    securityEnd: (id, reason) =>
+      captured(history.securityEnd(id, reason), endpoints?.securityEnd, "POST", "security ending"),
+  };
+}
+
+export function unboundCapture(reply: PdppResponse): string | undefined {
+  const source = ownerSources.get(reply);
+  return source && !source.bound ? source.label : undefined;
+}
+
+export function stage(value: unknown): string | undefined {
+  switch (value) {
+    case "requested":
+      return "recorded";
+    case "receipt reported":
+      return "receipt-reported";
+    case "completion reported":
+      return "completed";
+    case "exception reported":
+      return "retained";
+    case "offered":
+    case "recorded":
+    case "sent":
+    case "receipt-reported":
+    case "completed":
+    case "retained":
+    case "pending":
+      return value;
+    default:
+      return undefined;
+  }
+}
+
+const dateFields = [
+  "receipt",
+  "deletionDate",
+  "processingStopsBy",
+  "firstReturnedAt",
+  "accepted_at",
+  "effective_at",
+  "stop_use_by",
+  "reported_at",
+  "recorded_at",
+] as const;
+
+function capturedValues(reply: PdppResponse): string {
+  const data = body(reply);
+  const rows = list(data.grants);
+  const details = [
+    data,
+    object(data.instruction),
+    ...rows,
+    ...rows.map((row) => object(row.erasure)),
+    ...list(data.reports),
+  ];
+  const dates = dateFields.flatMap((name) =>
+    details.flatMap((row) =>
+      typeof row[name] === "string" && Number.isFinite(Date.parse(row[name]))
+        ? [`${name}=${new Date(row[name]).toISOString()}`]
+        : []
+    )
+  );
+  const stages = rows.flatMap((row) => stage(row.stage) ?? []);
+  const shape = [`HTTP ${reply.status}`];
+  if (Array.isArray(data.grants)) {
+    shape.push(`${rows.length} grant rows`);
+  }
+  if (stages.length) {
+    shape.push(`stages: ${stages.join(", ")}`);
+  }
+  if (Array.isArray(data.reports)) {
+    shape.push(`${data.reports.length} stored reports`);
+  }
+  if (Array.isArray(data.events)) {
+    shape.push(`${data.events.length} acknowledged terminal positions`);
+  }
+  if (Array.isArray(data.usedPositions) && ["current", "unknown", "unchecked"].includes(String(data.currency))) {
+    shape.push(`history currency ${data.currency}, ${data.usedPositions.length} positions used`);
+  }
+  const choices = rows.filter(hasChoices).length;
+  if (rows.some((row) => row.choices !== undefined)) {
+    shape.push(`${choices} rows offer both unselected choices`);
+  }
+  const retention = rows.flatMap(({ retainedUntil }) => {
+    if (retainedUntil === "unknown") {
+      return ["unknown"];
+    }
+    if (typeof retainedUntil !== "string") {
+      return [];
+    }
+    if (retainedUntil.startsWith("event:")) {
+      return ["event"];
+    }
+    return Number.isFinite(Date.parse(retainedUntil)) ? ["date-time"] : ["unrecognized"];
+  });
+  if (retention.length) {
+    shape.push(`retention end forms: ${retention.join(", ")}`);
+  }
+  if (dates.length) {
+    shape.push(dates.join(", "));
+  }
+  return shape.join("; ");
+}
+
+export function sameInstruction(a: Readonly<Record<string, unknown>>, b: Readonly<Record<string, unknown>>) {
+  return (
+    typeof a.instruction_id === "string" &&
+    a.instruction_id === b.instruction_id &&
+    ["accepted_at", "effective_at", "stop_use_by"].every(
+      (field) =>
+        typeof a[field] === "string" &&
+        typeof b[field] === "string" &&
+        Number.isFinite(Date.parse(a[field])) &&
+        Date.parse(a[field]) === Date.parse(b[field])
+    )
+  );
+}
+
+export function matchesClock(fixture: OwnerLifecycleFixture, value: unknown, expected: number): boolean {
+  return (
+    typeof value === "string" &&
+    Math.abs(Date.parse(value) - expected) <= (fixture.ownerHistory?.captures?.clockUncertaintyMs ?? 0)
+  );
+}
+
+export function immediateClocks(fixture: OwnerLifecycleFixture, entry: Readonly<Record<string, unknown>>, at: number) {
+  const effective = typeof entry.effective_at === "string" ? Date.parse(entry.effective_at) : Number.NaN;
+  return (
+    typeof entry.instruction_id === "string" &&
+    entry.instruction_id.length > 0 &&
+    matchesClock(fixture, entry.accepted_at, at) &&
+    matchesClock(fixture, entry.effective_at, at) &&
+    matchesClock(fixture, entry.stop_use_by, effective + 48 * 60 * MINUTE)
+  );
+}
+
+export function observed(
+  predicate: boolean,
+  description: string,
+  replies: readonly PdppResponse[],
+  decoded = replies.every(available)
+): AssertionOutcome {
+  for (const reply of replies) {
+    const unbound = unboundCapture(reply);
+    if (unbound || !matchesCapturedResponse(reply)) {
+      return {
+        outcome: "not-verified",
+        missingInput: `A matching HTTP capture of ${unbound ?? "the target exchange"} for ${description}.`,
+      };
+    }
+  }
+  const evidence: [AssertionEvidence, ...AssertionEvidence[]] = [
+    {
+      source: replies.some((reply) => ownerSources.has(reply))
+        ? "Adapter-observed owner lifecycle"
+        : "Protocol-visible lifecycle",
+      observation: description,
+    },
+    ...replies.map((reply) => ({
+      source: ownerSources.get(reply)?.label ?? reply.evidence.request?.url ?? "Lifecycle exchange",
+      observation: capturedValues(reply),
+    })),
+  ];
+  return predicate && decoded ? { outcome: "pass", evidence } : { outcome: "fail", detail: description, evidence };
+}
+
+export async function lifecycle(fixture: OwnerLifecycleFixture) {
+  const discovery = await request(fixture.metadataUrl, fixture.metadataUrl);
+  const endpoint = need(
+    discovery.status === 200 && lifecycleEndpoint(body(discovery).pdpp_grant_lifecycle_endpoint),
+    "A discovered Core lifecycle endpoint for owner-history queries and reports"
+  );
+
+  return async (
+    grant: LifecycleGrantFixture,
+    fields: Readonly<Record<string, string>> = {},
+    token = grant.accessToken
+  ) => {
+    const auth = await grant.lifecycleAuthentication?.(endpoint.href, token);
+    return request(fixture.metadataUrl, endpoint.href, {
+      method: "POST",
+      redirect: "manual",
+      headers: { ...auth?.headers, "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ ...auth?.fields, grant_id: grant.grantId, token, ...fields }).toString(),
+    });
+  };
+}
+
+export type Query = Awaited<ReturnType<typeof lifecycle>>;
+
+export const issue = async (
+  fixture: OwnerLifecycleFixture,
+  options: Parameters<OwnerLifecycleFixture["issue"]>[0] = {}
+) => need(await fixture.issue(options), "An ordinarily issued disposable OAuth grant for the owner lifecycle");
+
+export async function recordedEnding(
+  fixture: OwnerHistoryFixture,
+  grant: LifecycleGrantFixture,
+  choice: "keep" | "delete"
+) {
+  const surface = need(
+    fixture.ownerHistory.endingSurfaces.find(({ kind }) => kind === "interactive"),
+    "The owner operation that acknowledges a recorded terminal event"
+  );
+  const reply = await surface.submit({ grantId: grant.grantId }, { [grant.grantId]: choice });
+  return need(
+    !unboundCapture(reply) &&
+      reply.status === 200 &&
+      body(reply).complete === true &&
+      stage(ownerRow(reply, grant.grantId).stage) === "recorded" &&
+      reply,
+    "A matching capture of the owner's acknowledgement for the tested grant"
+  );
+}
+
+export function noSeparateClientAuthentication(reply: PdppResponse) {
+  return (
+    requestHeaderOnWire(reply.evidence, "authorization") === null &&
+    requestFieldOnWire(reply.evidence, "client_secret") === undefined &&
+    requestFieldOnWire(reply.evidence, "client_assertion") === undefined
+  );
+}
+
+export async function capturedRecovery(fixture: OwnerHistoryFixture, clientId: string, grantIds: readonly string[]) {
+  const reply = await need(fixture.recoverWithCapture, "A captured OAuth exchange for lifecycle recovery")(
+    clientId,
+    grantIds
+  );
+  need(
+    reply &&
+      matchesEndpoint(reply, fixture.ownerHistory.captures?.endpoints.issuance) &&
+      matchesCapturedResponse(reply, "POST") &&
+      requestFieldOnWire(reply.evidence, "client_id") === clientId &&
+      noSeparateClientAuthentication(reply),
+    "A matching HTTP capture from the configured recovery token endpoint for the requesting client"
+  );
+  const capture = need(reply, "A recovery token response");
+  const response = body(capture);
+  const details = list(response.authorization_details);
+  const [detail] = details;
+  const ids = detail?.grant_ids;
+  const token = need(
+    capture.status === 200 &&
+      details.length === 1 &&
+      detail?.type === LIFECYCLE_RECOVERY &&
+      Array.isArray(ids) &&
+      ids.length === grantIds.length &&
+      grantIds.every((id) => ids.includes(id)) &&
+      typeof response.access_token === "string" &&
+      response.access_token &&
+      response.refresh_token === undefined &&
+      response.access_token,
+    "A captured lifecycle-only token issued for exactly the approved grant set"
+  );
+  return { capture, token };
+}
+
+export async function recover(fixture: OwnerLifecycleFixture, grant: LifecycleGrantFixture) {
+  const reply = await fixture.recover?.(grant.clientId, [grant.grantId]);
+  const token = object(reply?.body).access_token;
+  return reply?.status === 200 && typeof token === "string" && token ? token : undefined;
+}
+
+export function ownerCase(
+  slug: string,
+  records: readonly [string, ...string[]],
+  run: (fixture: OwnerHistoryFixture, query: Query) => Promise<Readonly<Record<string, AssertionOutcome>>>
+): FamilyCase<"tokens"> {
+  return ownerFixtureCase(slug, records, (fixture, query) => {
+    const ownerHistory = need(
+      fixture.ownerHistory,
+      "Owner action, disclosure and stored instruction readback on the target"
+    );
+    return run({ ...fixture, ownerHistory: bindOwnerCapture(ownerHistory) }, query);
+  });
+}
+
+export function ownerFixtureCase(
+  slug: string,
+  records: readonly [string, ...string[]],
+  run: (fixture: OwnerLifecycleFixture, query: Query) => Promise<Readonly<Record<string, AssertionOutcome>>>
+): FamilyCase<"tokens"> {
+  return {
+    caseId: `${records[0]}/${slug}`,
+    family: "tokens",
+    requirements: requirementRecords(records),
+    verdict: "per-record",
+    async run(family) {
+      const open = need(
+        family.openOwnerLifecycle,
+        unavailableMember(
+          family,
+          "openOwnerLifecycle",
+          "The target exposes no owner-ending and erasure-history operation."
+        )
+      );
+      const fixture = await open();
+      try {
+        return { byRecord: await run(fixture, await lifecycle(fixture)) };
+      } finally {
+        await fixture.close();
+      }
+    },
+  };
+}

@@ -1,0 +1,141 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Test helper (not a test file): what the clean authorization stand-in's issued grant is expected to judge.
+// authorization-family.test.ts and authorization-no-par.test.ts both read it, so the PAR and no-PAR journeys
+// are held to one set of expectations.
+
+import { PROCESSING_ABSENCE_RECORDS } from "../src/tests/authorization-profile-absence.ts";
+
+// Conditional records the stand-in's issued grant shows absent their Core condition: not applicable on that grant.
+// The processing-authority duties need a registered profile; none is registered, so they are Not applicable (Core 2660).
+export const NOT_APPLICABLE_ON_STAND_IN = [
+  "7-1389-5",
+  "7-1391-6",
+  ...PROCESSING_ABSENCE_RECORDS,
+  "AS-37c",
+  "AS-37d",
+  "C7-3",
+  "C7-4",
+  "C7-7",
+] as const;
+
+export const isNotApplicableOnStandIn = (caseId: string) =>
+  NOT_APPLICABLE_ON_STAND_IN.some((record) => caseId.endsWith(`@${record}`));
+
+/**
+ * The one result that stands for a case whose records are stated apart: any failure first, then any record that is
+ * neither a pass nor not applicable, then a pass. A not-applicable record neither passes nor fails the case, so a
+ * case that passes its other records passes.
+ */
+export function chooseCaseResult<Result extends { outcome: string }>(results: readonly Result[]): Result | undefined {
+  return (
+    results.find(({ outcome }) => outcome === "fail") ??
+    results.find(({ outcome }) => outcome !== "pass" && outcome !== "not-applicable") ??
+    results.find(({ outcome }) => outcome === "pass") ??
+    results[0]
+  );
+}
+
+// Cases that cite a record but read another surface than the fault changes, so the fault leaves them passing: the record
+// is judged by more than one case, and the report fails it when either case fails (see pdpp-suite-r2-integration.test.ts).
+// AS-3a reads the client_display and policy_uri of the issued grant; the consent faults change the retained consent artifact.
+export const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> = {
+  "AS-6a": ["AS-6a/authorization-family-extension-purpose"],
+  "7-1379-5": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "7-1379-7": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+};
+
+// AS-3a judges the issued grant for a purpose code outside Appendix A (7-1383-5). Under AS-6a the server issues no such
+// grant to inspect. A refusal alone also does not reveal whether the cause was local policy or registry membership.
+export const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
+  "AS-6a": [
+    "AS-3a/authorization-family-complete-grant-and-protected-delivery",
+    "AS-6a/authorization-family-extension-purpose",
+  ],
+  // Without ui_locales_supported the AS-authored prose has no locale fallback to show, so the language half is unobservable.
+  "6.5-2": ["6.R1057-1/authorization-family-server-access-mode-prose-and-language"],
+};
+
+// A fault that drops the minimum leaves a below-minimum selection accepted, so the case that watches the
+// refusal of such a selection also sees the wrong decision. Other shared observations are listed below.
+export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
+  // The binding-neutral AS-5a record stays unjudged; AS-5b and AS-5c observe its OAuth refusal (Core 2518).
+  "AS-5a": ["AS-5a/authorization-family-one-selection-form"],
+  "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
+  // The AS-27b fault accepts a publicly invalid time bound, which is the probe AS-27c refuses, so AS-27c also sees it.
+  // It also stores the time_range on a stream with no consent_time_field, the time half of 5.3-7.
+  "AS-27b": [
+    "AS-27c/authorization-family-public-validation-error-only-for-public-invalidity",
+    "5.3-7/authorization-family-unsupported-selection-parameter",
+  ],
+  // Answering the owner-dependent request with the public error is also a client-visible reason for the owner's private state.
+  "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
+  // The AS-3a fault puts the reviewed claims into the grant, which the 7.2-16 case searches for.
+  "AS-3a": ["7.2-16/authorization-family-claims-and-bound-display-text-stay-outside-the-grant"],
+  // A grant issued without its expiry is also the incomplete grant the AS-3a case measures.
+  "7.3-4": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  // The fixture's historical AS-46a switch removes the narrowing disposition disclosure
+  // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
+  "AS-46a": [
+    "AS-46a/authorization-family-narrowing-by-revoke-and-reissue",
+    "7.12-2/authorization-family-narrowing-explains-delete",
+    "P3-1/authorization-family-prefinal-narrowing-disposition-effects",
+  ],
+  "P3-1": [
+    "AS-46a/authorization-family-narrowing-by-revoke-and-reissue",
+    "7.12-3/authorization-family-narrowing-explains-keep",
+  ],
+  "7.12-1": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
+  "7.12-2": [
+    "AS-46a/authorization-family-narrowing-by-revoke-and-reissue",
+    "P3-1/authorization-family-prefinal-narrowing-disposition-effects",
+  ],
+  "7.12-3": [
+    "AS-46a/authorization-family-narrowing-by-revoke-and-reissue",
+    "P3-1/authorization-family-prefinal-narrowing-disposition-effects",
+  ],
+  "7.15-10": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
+  // The AS-14a fault accepts an unsupported permission, which the AS-33 metadata case refuses (Core 6.9).
+  // AS-56d states the same closed rules as an independent-recipient permission request, which the fault accepts.
+  "AS-14a": [
+    "AS-33/authorization-family-detail-metadata",
+    "AS-56a/authorization-family-independent-recipient-disclosure",
+  ],
+  // Core 6.R1091-2: a review that omits the purpose description also loses the purpose text the inert-sink case reads.
+  // It also changes the reviewed description: the exact-review case sees the review change between approval and retention, and
+  // the commitments case sees a recipient commitment missing from the review.
+  "6.R1091-2": [
+    "5.10-8/authorization-family-inert-client-review-text",
+    "AS-15a/authorization-family-exact-review-and-stale-approval",
+    "AS-31a/authorization-family-request-commitments-and-retention-shape",
+  ],
+  // Core 7-1379-5: a retained client_display that differs from the reviewed one also breaks the exact-review case.
+  "7-1379-5": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
+  "O7-2": ["AS-14a/authorization-family-closed-processing-permissions"],
+  // The 6.9-7 fault advertises and accepts the reserved identifier, which the AS-14a processing case also observes.
+  "6.9-7": ["AS-14a/authorization-family-closed-processing-permissions"],
+  // The AS-29a record is unjudged for its pass, but a shared identifier between clients still fails it (fail wins).
+  "AS-29a": ["AS-29a/authorization-family-pairwise-identifiers"],
+  // Review-side and grant-side faults that change terms the grant also carries: the cases that compare the
+  // review with the issued grant, or the artifact with the review, observe the same disagreement.
+  "7.2-6": [
+    "AS-4/authorization-family-expanded-wildcard-and-preset",
+    "AS-16a/authorization-family-retained-declaration-through-issuance",
+  ],
+  "6.16-11": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
+  "6.16-21": [
+    "AS-3a/authorization-family-complete-grant-and-protected-delivery",
+    "7.3-4/authorization-family-issued-result-carries-every-listed-term",
+  ],
+  // The issued result must carry exactly the permissions requested, and the grant expiry the owner chose (Core 7.3-4).
+  "AS-36d": ["7.3-4/authorization-family-issued-result-carries-every-listed-term"],
+  "6.8-24a": ["7.3-4/authorization-family-issued-result-carries-every-listed-term"],
+  "7.2-8": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
+  "7.2-9": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "7.2-12": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
+  // AS-5c sends a stream with neither fields nor view, the same invalid shape the 6.R1210-1 fault accepts (Core 6.R1210-1).
+  "6.R1210-1": ["AS-5a/authorization-family-one-selection-form"],
+  // Core 6.R1034-2 renders the client's logo in consent; the trust case judges that logo as Core 6.R1034-1 does.
+  "6.R1034-2": ["6.R1032-1/authorization-family-trust-signal-and-logo-rendering"],
+};

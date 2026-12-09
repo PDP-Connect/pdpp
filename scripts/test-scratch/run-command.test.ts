@@ -30,7 +30,7 @@ import {
   recoverStaleScratch,
   scratchCandidateSafetyReason,
 } from "./ownership.ts";
-import { runScratchCommand } from "./run-command.ts";
+import { runScratchCommand, sandboxCpuLimits } from "./run-command.ts";
 
 const child = new URL("./fixtures/child.ts", import.meta.url).pathname;
 const CHILD_SIGINT_OUTPUT = /child-signal:SIGINT/;
@@ -97,6 +97,24 @@ const FRESH_SANDBOX_CONTEXT = {
 // (stock macOS bash 3.2); tests of its contract only mean something with bash 5.
 const sandboxBashMajor = Number(spawnSync("bash", ["-c", "echo $BASH_VERSINFO"], { encoding: "utf8" }).stdout.trim());
 const sandboxContract = { skip: sandboxBashMajor >= 5 ? false : "test-sandbox needs bash 5 to enforce its contract" };
+
+test("only a GitHub-hosted runner lets the sandbox use every CPU, and set limits stay", () => {
+  const hosted = { GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted" };
+  assert.deepEqual(sandboxCpuLimits(hosted, 4), { ...hosted, TEST_SANDBOX_CPU: "400", TEST_SANDBOX_SLICE_CPU: "400" });
+  assert.deepEqual(sandboxCpuLimits({ ...hosted, TEST_SANDBOX_SLICE_CPU: "150" }, 4), {
+    ...hosted,
+    TEST_SANDBOX_CPU: "400",
+    TEST_SANDBOX_SLICE_CPU: "150",
+  });
+  // A shared machine keeps the sandbox's own shares, even when a command there sets CI to imitate a CI job.
+  for (const shared of [
+    { CI: "true" },
+    { CI: "true", GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "self-hosted" },
+    {},
+  ]) {
+    assert.deepEqual(sandboxCpuLimits(shared, 24), shared);
+  }
+});
 
 test("owner routes children through the sandbox unless explicitly disabled", sandboxContract, async (t) => {
   const fx = await lifecycleFixture(t);

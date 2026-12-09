@@ -1,0 +1,374 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { AssertionEvidence, AssertionOutcome } from "../../report/result.ts";
+import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
+import type { LifecycleFixture } from "../lifecycle-deployment.ts";
+import type { OwnerLifecycleFixture } from "../owner-lifecycle.ts";
+
+export type TokenRoute =
+  | "GET AS metadata"
+  | "POST PAR endpoint"
+  | "GET authorization endpoint"
+  | "POST token endpoint (authorization code)"
+  | "POST token endpoint (repeated authorization code)"
+  | "POST token endpoint (refresh)"
+  | "POST revocation endpoint"
+  | "POST lifecycle endpoint"
+  | "RS ordinary read"
+  | "Token introspection"
+  | "Owner approval callback"
+  | "Owner erasure confirmation";
+
+interface Capture {
+  readonly decoded: boolean;
+  readonly observation: string;
+  readonly route: TokenRoute;
+}
+
+const fields = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Readonly<Record<string, unknown>>)
+    : undefined;
+
+const present = (condition: boolean): string => (condition ? "present" : "absent");
+
+/** One run owns its capture buffer. Evidence projects onto fixed route names and wire shape only. */
+export class TokenFamilyCapture {
+  private readonly exchanges: Capture[] = [];
+
+  response<T extends { readonly status: number; readonly headers: Headers; readonly json: unknown }>(
+    route: TokenRoute,
+    response: T
+  ): T {
+    this.record(route, response.status, response.json, response.headers);
+    return response;
+  }
+
+  introspection(value: unknown): unknown {
+    const raw = fields(value);
+    if (raw) {
+      const status = typeof raw.status === "number" && "body" in raw ? raw.status : undefined;
+      this.record("Token introspection", status, status === undefined ? raw : raw.body);
+    }
+    return value;
+  }
+
+  async readBody(response: Response | undefined): Promise<unknown> {
+    if (!response) {
+      return undefined;
+    }
+    const body: unknown = await response
+      .clone()
+      .json()
+      .catch(() => undefined);
+    this.record("RS ordinary read", response.status, body, response.headers);
+    return body;
+  }
+
+  approval(hasCode: boolean, matchesRedirect: boolean, hasExpectedState: boolean): void {
+    this.exchanges.push({
+      route: "Owner approval callback",
+      decoded: true,
+      observation:
+        `Redirect endpoint matched=${matchesRedirect}; ` +
+        `state matched=${hasExpectedState}; code=${present(hasCode)}.`,
+    });
+  }
+
+  ownerErasureConfirmation(capture: OwnerErasureConfirmation): void {
+    this.exchanges.push({
+      route: "Owner erasure confirmation",
+      decoded: true,
+      observation:
+        `Conforming-client duties shown=${capture.clientDutiesShown}; ` +
+        `remote deletion described as unproven=${capture.remoteDeletionUnproven}.`,
+    });
+  }
+
+  unacknowledgedRevocation(): void {
+    this.exchanges.push({
+      route: "POST revocation endpoint",
+      decoded: false,
+      observation: "No reply captured before the exchange was interrupted.",
+    });
+  }
+
+  /** Excludes setup exchanges when a particular record judges only lifecycle answers. */
+  attach(
+    outcome: AssertionOutcome,
+    scope: "case" | "lifecycle" | "late-lifecycle" = "case",
+    decisiveRoutes: readonly TokenRoute[] = []
+  ): AssertionOutcome {
+    if (outcome.outcome !== "pass" && outcome.outcome !== "fail") {
+      return outcome;
+    }
+    const captured =
+      scope === "case" ? this.exchanges : this.exchanges.filter(({ route }) => route === "POST lifecycle endpoint");
+    const selected = scope === "late-lifecycle" ? captured.slice(-1) : captured;
+    const scoped = selected.filter(({ route }) => !SETUP_ROUTES.has(route));
+    const final = new Map(scoped.map((item) => [item.route, item]));
+    const required = scope === "case" ? decisiveRoutes : ["POST lifecycle endpoint" as const];
+    if (
+      outcome.outcome === "pass" &&
+      (required.length === 0 || !required.every((route) => final.get(route)?.decoded))
+    ) {
+      return { outcome: "not-verified", missingInput: "A captured, decoded token-family reply for this assertion." };
+    }
+    const evidence: AssertionEvidence[] = scoped.map(({ route, observation }) => ({ source: route, observation }));
+    return { ...outcome, evidence: [...outcome.evidence, ...evidence] };
+  }
+
+  private record(route: TokenRoute, status: number | undefined, body: unknown, headers?: Headers): void {
+    const payload = fields(body);
+    const parts = [
+      status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599
+        ? `HTTP ${status}`
+        : "No HTTP status captured",
+      payload ? "Decoded object reply" : "No decoded object reply",
+    ];
+    if (headers) {
+      if (route === "GET authorization endpoint" || headers.has("location")) {
+        parts.push(`redirect location=${present(headers.has("location"))}`);
+      }
+      if (route === "RS ordinary read") {
+        parts.push(`challenge header=${present(headers.has("www-authenticate"))}`);
+      }
+    }
+    if (payload) {
+      for (const key of SAFE_FIELDS) {
+        if (key in payload || (route.startsWith("POST token endpoint") && key.endsWith("_token"))) {
+          parts.push(`${key}=${present(key in payload)}`);
+        }
+      }
+    }
+    this.exchanges.push({
+      route,
+      decoded: decisiveReply(route, status, payload),
+      observation: `${parts.join("; ")}.`,
+    });
+  }
+}
+
+function decisiveReply(route: TokenRoute, status: number | undefined, payload: ReturnType<typeof fields>): boolean {
+  if (route === "POST revocation endpoint" && status === 200) {
+    return true;
+  }
+  if (
+    status !== undefined &&
+    (status < 200 || (status >= 300 && status < 400) || status === 408 || status === 429 || status >= 500)
+  ) {
+    return false;
+  }
+  if (route === "Token introspection") {
+    return typeof payload?.active === "boolean";
+  }
+  return status !== undefined && payload !== undefined;
+}
+
+const SETUP_ROUTES: ReadonlySet<TokenRoute> = new Set([
+  "GET AS metadata",
+  "POST PAR endpoint",
+  "GET authorization endpoint",
+  "Owner approval callback",
+]);
+
+const SAFE_FIELDS = [
+  "access_token",
+  "refresh_token",
+  "id_token",
+  "authorization_details",
+  "expires_in",
+  "exp",
+  "request_uri",
+  "active",
+  "grants",
+  "error",
+  "data",
+] as const;
+
+export interface TokenLifecycleControls extends FamilyControls {
+  /** Interrupt the next accepted RFC 7009 request after applying it and before responding. */
+  crashAfterNextRevocation: () => Promise<void>;
+  /** Disable one issued token for lifecycle use, as the AS does after a client-side disablement. */
+  disableLifecycleToken: (token: string) => Promise<void>;
+  /** Arrange an owner ending for a synthetic grant. */
+  endGrant: (grantId: string, disposition: "keep" | "delete") => Promise<void>;
+}
+
+/** What the owner decides when approving a token case's authorization request. */
+export interface TokenOwnerChoice {
+  /** The fixture owner affirmatively selects the separate processing detail. */
+  readonly approveProcessing?: true;
+  /** The grant expiry the owner sets at review, as an ISO 8601 date-time. */
+  readonly expiresAt?: string;
+}
+
+/** Boolean projection of the displayed confirmation; not a client report or a database assertion. */
+export interface OwnerErasureConfirmation {
+  readonly clientDutiesShown: boolean;
+  readonly remoteDeletionUnproven: boolean;
+}
+
+export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenLifecycleControls> {
+  /**
+   * The owner's approval of a pending authorization request. It receives the authorization URL
+   * the client would send the owner to and returns the callback URL the AS redirects to after the
+   * owner approves, or null when the owner interaction was not reachable. A target that approves
+   * without an interactive owner omits it; a case that needs an owner choice then reads Not
+   * verified, naming this input.
+   */
+  readonly approve?: (authorizationUrl: string, choice?: TokenOwnerChoice) => Promise<string | null>;
+  /** How to start the setup exchange for token probes. Defaults to using PAR when advertised. */
+  readonly authorizationEntry?: "direct";
+  readonly client: {
+    readonly id: string;
+    readonly redirectUri: string;
+    readonly authentication: "public" | "confidential";
+    readonly headers?: Readonly<Record<string, string>>;
+  };
+  /** RFC 7662 result or the actual co-located equivalent used by the RS. */
+  introspect: (token: string) => Promise<unknown>;
+  /**
+   * The AS's answer when the client itself asks about its token: the introspection endpoint presented with
+   * the client's own credential (a public client sends its `client_id`), or the deployment's client-facing
+   * equivalent. A refusal is an answer. `introspect` is the resource server's channel, where Core 2002 puts
+   * `pdpp_instance_bindings`, so it cannot show what a client receives (AS-18b). Absent when the adapter has
+   * no client channel to call; AS-18b then reads Not verified naming it.
+   */
+  readonly introspectAsClient?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
+  /** Identify the issued grant from a deployment's extra token response fields for setup only. */
+  readonly legacyGrantIdForSetup?: (body: Readonly<Record<string, unknown>>) => string | undefined;
+  readonly metadataUrl: string;
+  /** Capture the owner's displayed confirmation for the selected synthetic grant after an owner delete. */
+  readonly observeOwnerErasureConfirmation?: (grantId: string) => Promise<OwnerErasureConfirmation | null>;
+  /** Open real owner actions, OAuth grants and independently captured history in a disposable namespace. */
+  readonly openOwnerLifecycle?: () => Promise<OwnerLifecycleFixture>;
+  /** Open an extended access profile fixture without requiring owner display or history readback. */
+  readonly openPackageLifecycle?: () => Promise<LifecycleFixture & { readonly now: () => number }>;
+  /** A synthetic selection the adapter can arrange through normal OAuth. */
+  readonly ordinaryDetail: Readonly<Record<string, unknown>>;
+  /** Ordinary read with the token under the selected 0.1 contract. */
+  read: (token: string) => Promise<Response>;
+}
+
+export type TokenLifecycleFault =
+  | "AS-8"
+  | "AS-9"
+  | "AS-10"
+  | "AS-19a"
+  | "AS-20"
+  | "AS-25"
+  | "AS-32"
+  | "AS-35"
+  | "AS-39"
+  | "AS-40"
+  | "AS-47"
+  | "AS-44c"
+  | "AS-44i"
+  | "7.18-29"
+  | "RS-19"
+  | "S10-token-security-6"
+  | "S10-token-security-7"
+  | "S10-token-security-8"
+  | "S10-token-security-9"
+  | "S10-token-security-10"
+  | "S10-token-security-12"
+  | "S10-token-security-13"
+  | "S10-token-security-15"
+  | "S10-token-security-16"
+  | "S10-token-security-17"
+  | "7-1714-3"
+  | "7-1720-0"
+  | "7-1720-1"
+  | "7-1731-0"
+  | "7-1739-0"
+  | "7-1739-1"
+  | "D3-1"
+  | "7-1717-0"
+  | "D3-2"
+  | "D3-3"
+  | "7-1748-6"
+  | "8.L1995a"
+  | "8.L1996a"
+  | "8.L1998a"
+  | "8.L2001a"
+  | "8.L2028a"
+  | "AS-18b"
+  | "S10-token-security-3"
+  | "P4-5"
+  | "P5-2"
+  | "P5-4"
+  | "P8-2"
+  | "P8-3"
+  | "S10-revocation-4"
+  | "S10-revocation-5"
+  | "S10-revocation-6"
+  | "S10-revocation-9"
+  | "S10-revocation-10"
+  | "S10-revocation-12a"
+  | "S10-revocation-12b"
+  | "S10-revocation-13";
+export type TokenLifecycleStandIn = StandInFamily<TokenLifecycleFamily, TokenLifecycleControls, TokenLifecycleFault>;
+
+export const TOKEN_LIFECYCLE_FAULTS = [
+  "AS-8",
+  "AS-9",
+  "AS-10",
+  "AS-19a",
+  "AS-20",
+  "AS-25",
+  "AS-32",
+  "AS-35",
+  "AS-39",
+  "AS-40",
+  "AS-47",
+  "AS-44c",
+  "AS-44i",
+  "7.18-29",
+  "RS-19",
+  "S10-token-security-6",
+  "S10-token-security-7",
+  "S10-token-security-8",
+  "S10-token-security-9",
+  "S10-token-security-10",
+  "S10-token-security-12",
+  "S10-token-security-13",
+  "S10-token-security-15",
+  "S10-token-security-16",
+  "S10-token-security-17",
+  "7-1714-3",
+  "7-1720-0",
+  "7-1720-1",
+  "7-1731-0",
+  "7-1739-0",
+  "7-1739-1",
+  "D3-1",
+  "7-1717-0",
+  "D3-2",
+  "D3-3",
+  "7-1748-6",
+  "8.L1995a",
+  "8.L1996a",
+  "8.L1998a",
+  "8.L2001a",
+  "8.L2028a",
+  "AS-18b",
+  "S10-token-security-3",
+  "P4-5",
+  "P5-2",
+  "P5-4",
+  "P8-2",
+  "P8-3",
+  "S10-revocation-4",
+  "S10-revocation-5",
+  "S10-revocation-6",
+  "S10-revocation-9",
+  "S10-revocation-10",
+  "S10-revocation-12a",
+  "S10-revocation-12b",
+  "S10-revocation-13",
+] as const satisfies readonly TokenLifecycleFault[];
+
+export const TOKEN_LIFECYCLE_MEMORY_LIMIT =
+  "Grant state lives in memory. Listener restart and response interruption preserve it only within the same process. No durable-storage, process-crash, restore, or failover evidence.";

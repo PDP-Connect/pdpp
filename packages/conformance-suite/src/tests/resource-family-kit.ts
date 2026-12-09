@@ -1,0 +1,497 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Resource Server family cases. Each case cites the inventory records it observes; the stand-in's fault for that id changes the behavior the case observes.
+
+import type { ResourceGrant, ResourceStreamSelection, ResourcesFamily } from "../harness/families/resources.ts";
+import { describeResourceExchange } from "../harness/families/resources.ts";
+import type { PdppResponse, RequestOptions } from "../harness/http.ts";
+import { isNonDecision, request, requestCore, resolveResponseLink } from "../harness/http.ts";
+import type { FamilyCase } from "../harness/runner.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
+import { decodeWireDecision, recordDecodedFailure } from "../harness/verdict-policy.ts";
+import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
+import { recordedExample, sampledPass } from "../report/tested-example.ts";
+import { requirementRecords } from "../requirements/records/index.ts";
+
+export const object = (value: unknown): Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+export const rows = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+
+const decodedReplies = new WeakMap<object, object>();
+
+/** Binds protocol decisions to safe metadata of the responses actually used for the assertion. */
+export class Observation {
+  private readonly captured = new WeakMap<object, string>();
+  private readonly deciding = new Map<object, string>();
+  private readonly problems: string[] = [];
+  private readonly observed: string[] = [];
+  private readonly unresolvedLegs: string[] = [];
+
+  private readonly source: string;
+  private readonly requireCapture: boolean;
+
+  constructor(source: string, requireCapture = false) {
+    this.source = source;
+    this.requireCapture = requireCapture;
+  }
+
+  async get(
+    family: ResourcesFamily,
+    path: string,
+    options: RequestOptions & {
+      readonly observeVersion?: true;
+      readonly query?: Record<string, string | undefined>;
+    } = {}
+  ): Promise<PdppResponse> {
+    const { observeVersion, ...requestOptions } = options;
+    const send = family.requireCoreVersion && !observeVersion ? requestCore : request;
+    const response = await send(family.queryBase, `${family.queryBase}${path}`, {
+      ...requestOptions,
+      advertisedEvidenceQueryBase: family.queryBase,
+    });
+    if (!isNonDecision(response.status)) {
+      this.captured.set(response, describeResourceExchange(response));
+    }
+    return response;
+  }
+
+  /** An exchange against any URL, for metadata and challenges. */
+  async raw(family: ResourcesFamily, url: string, options: RequestOptions = {}): Promise<PdppResponse> {
+    const response = await request(family.queryBase, url, options);
+    if (!isNonDecision(response.status) || response.status === 302) {
+      this.captured.set(response, describeResourceExchange(response));
+    }
+    return response;
+  }
+
+  /** Use the evidence another observation captured for a response it fetched, when this one judges that response too. */
+  adopt(from: Observation, response: PdppResponse): void {
+    const captured = from.captured.get(response);
+    if (captured !== undefined) {
+      this.captured.set(response, captured);
+    }
+  }
+
+  /** Cite a shape-only capture the target handed back (not a response this observation fetched) as deciding evidence. */
+  cite(capture: string): void {
+    this.deciding.set({}, capture);
+  }
+
+  expect(matches: boolean, success: string, failure: string, replies: readonly object[] = []): void {
+    for (const response of replies) {
+      const captured = this.captured.get(response);
+      if (captured !== undefined) {
+        this.deciding.set(response, captured);
+      }
+    }
+    if (matches) {
+      this.observed.push(success);
+    } else {
+      this.problems.push(failure);
+    }
+  }
+
+  /** A control is judged only after its operation-specific decoder returns an actual decision. */
+  expectDecision(
+    value:
+      | { readonly decision: "decoded"; readonly matches: boolean; readonly reply?: PdppResponse }
+      | { readonly decision: "missing" | "non-decision"; readonly missingInput: string },
+    success: string,
+    failure: string
+  ): void {
+    if (value.decision !== "decoded") {
+      this.unresolved(value.missingInput);
+      return;
+    }
+    const reply = value.reply ?? decodedReplies.get(value);
+    if (!value.matches) {
+      recordDecodedFailure(this.source, failure, reply === undefined ? undefined : this.captured.get(reply));
+    }
+    this.expect(value.matches, success, failure, reply === undefined ? [] : [reply]);
+  }
+
+  /** Judge a response's status; use expectDecision for controls requiring decoded evidence. */
+  expectResponse(
+    response: PdppResponse,
+    matches: boolean,
+    success: string,
+    failure: string,
+    missingInput: string
+  ): void {
+    if (isNonDecision(response.status)) {
+      this.unresolved(missingInput);
+      return;
+    }
+    this.expect(matches, success, failure, [response]);
+  }
+
+  /** Record a needed leg whose response did not decide the protocol question. */
+  unresolved(missingInput: string): void {
+    this.unresolvedLegs.push(missingInput);
+  }
+
+  /** True once any expectation has failed. */
+  get failed(): boolean {
+    return this.problems.length > 0;
+  }
+
+  /**
+   * The case cannot go on for want of an input. A failure already observed still decides it; with
+   * none, the case is Not verified for that input. A missing input never hides what was seen.
+   */
+  unobservable(missingInput: string): AssertionOutcome {
+    if (this.failed) {
+      return this.outcome();
+    }
+    throw new MissingFamilyInput(missingInput, { owner: "target" });
+  }
+
+  sampledOutcome(caseId: string, assertion: string): AssertionOutcome {
+    const outcome = this.outcome();
+    if (outcome.outcome !== "pass") {
+      return outcome;
+    }
+    const evidence = [...this.deciding.keys()].flatMap((reply) =>
+      "evidence" in reply ? [(reply as PdppResponse).evidence] : []
+    );
+    const example = recordedExample({ caseId, assertion, evidence });
+    return example ? { ...outcome, ...sampledPass([example]) } : outcome;
+  }
+
+  outcome(): AssertionOutcome {
+    let observation = this.observed.join(" ") || "Observed.";
+    if (this.unresolvedLegs.length > 0) {
+      observation = `Unresolved: ${this.unresolvedLegs.join("; ")}`;
+    }
+    if (this.problems.length > 0) {
+      observation = this.problems.join(" ");
+    }
+    const evidence: [AssertionEvidence, ...AssertionEvidence[]] = [
+      {
+        source: this.source,
+        observation,
+      },
+      ...[...this.deciding.values()].map((exchange) => ({ source: this.source, observation: exchange })),
+    ];
+    if (this.problems.length > 0) {
+      return { outcome: "fail", detail: this.problems.join(" "), evidence };
+    }
+    if (this.unresolvedLegs.length > 0) {
+      return { outcome: "not-verified", missingInput: `A protocol decision for ${this.unresolvedLegs.join("; ")}` };
+    }
+    if (this.observed.length === 0) {
+      return { outcome: "not-verified", missingInput: `An observed protocol decision for ${this.source}` };
+    }
+    if (this.requireCapture && this.deciding.size === 0) {
+      return { outcome: "not-verified", missingInput: `A captured deciding response for ${this.source}` };
+    }
+    return { outcome: "pass", evidence };
+  }
+}
+
+/** Drain every request before a failed arm lets the caller close its disposable fixture. */
+export async function settleResourceRequests<const Runs extends readonly unknown[]>(
+  pending: Runs
+): Promise<{ -readonly [Index in keyof Runs]: Awaited<Runs[Index]> }> {
+  const settled = await Promise.allSettled(pending);
+  return settled.map((result) => {
+    if (result.status === "rejected") {
+      throw result.reason;
+    }
+    return result.value;
+  }) as { -readonly [Index in keyof Runs]: Awaited<Runs[Index]> };
+}
+
+/**
+ * One outcome for a record that several observations decide: a failure in any of them wins, then a
+ * record not verified in any of them, else the first pass.
+ */
+export function worst(...outcomes: readonly AssertionOutcome[]): AssertionOutcome {
+  return (
+    outcomes.find(({ outcome }) => outcome === "fail") ??
+    outcomes.find(({ outcome }) => outcome === "not-verified") ??
+    (outcomes[0] as AssertionOutcome)
+  );
+}
+
+export function input<T>(value: T | undefined | null | false, name: string): T {
+  if (value === undefined || value === null || value === false) {
+    throw new MissingFamilyInput(name, { owner: "target" });
+  }
+  return value;
+}
+
+export function decodedStreamListReply(reply: Pick<PdppResponse, "status" | "json">): boolean {
+  const { object: kind, data } = object(reply.json);
+  return reply.status === 200 && kind === "list" && Array.isArray(data);
+}
+
+export function decodedListReply(reply: Pick<PdppResponse, "status" | "json">): boolean {
+  const { object: kind, data, has_more: hasMore } = object(reply.json);
+  return reply.status === 200 && kind === "list" && Array.isArray(data) && typeof hasMore === "boolean";
+}
+
+export function decodedRecordReply(reply: Pick<PdppResponse, "status" | "json">, id: string): boolean {
+  const { object: kind, id: actual, data } = object(reply.json);
+  return (
+    reply.status === 200 &&
+    kind === "record" &&
+    actual === id &&
+    typeof data === "object" &&
+    data !== null &&
+    !Array.isArray(data)
+  );
+}
+
+// Core's resource error table fixes both the status and the type for each code.
+const CORE_RESOURCE_REFUSALS = new Map<string, number>([
+  ["invalid_cursor", 400],
+  ["invalid_request", 400],
+  ["invalid_expand", 400],
+  ["unknown_field", 400],
+  ["unsupported_version", 400],
+  ["authentication_error", 401],
+  ["authorization_state.unsupported_legacy_shape", 401],
+  ["field_not_granted", 403],
+  ["insufficient_scope", 403],
+  ["grant_stream_not_allowed", 403],
+  ["grant_time_range_exceeded", 403],
+  ["grant_expired", 401],
+  ["grant_revoked", 401],
+  ["grant_invalid", 403],
+  ["disclosure_unavailable", 403],
+  ["blob_not_found", 404],
+  ["not_found", 404],
+  ["cursor_expired", 410],
+  ["rate_limit_exceeded", 429],
+  ["api_error", 500],
+]);
+
+const CORE_RESOURCE_ERROR_TYPES = new Map<number, string>([
+  [400, "invalid_request_error"],
+  [401, "authentication_error"],
+  [403, "permission_error"],
+  [404, "not_found_error"],
+  [410, "gone_error"],
+  [429, "rate_limit_error"],
+  [500, "api_error"],
+]);
+
+function coreResourceErrorCode(response: Pick<PdppResponse, "status" | "json">): string | undefined {
+  const { code, type } = object(object(response.json).error);
+  return typeof code === "string" &&
+    CORE_RESOURCE_REFUSALS.get(code) === response.status &&
+    CORE_RESOURCE_ERROR_TYPES.get(response.status) === type
+    ? code
+    : undefined;
+}
+
+/** Judge a named Core error on a probe whose arrangement is already established. */
+export function matchesResourceError(response: PdppResponse, expected = coreResourceErrorCode(response)): boolean {
+  const { message, request_id: requestId } = errorOf(response);
+  return (
+    expected !== undefined &&
+    coreResourceErrorCode(response) === expected &&
+    typeof message === "string" &&
+    typeof requestId === "string"
+  );
+}
+
+/** Admit only a decoded protocol refusal or an operation-specific decoded success. */
+export function resourceDecision(
+  reply: Pick<PdppResponse, "status" | "json">,
+  matches: () => boolean,
+  missingInput: string,
+  decodedSuccess = false
+) {
+  const decoded = decodeWireDecision(
+    { status: reply.status, body: reply.json },
+    {
+      accepted: () => (decodedSuccess ? true : undefined),
+      refused: ({ body, status }) => coreResourceErrorCode({ status, json: body }),
+    },
+    missingInput
+  );
+  if (decoded.decision === "accepted" || decoded.decision === "refused") {
+    const outcome = { decision: "decoded", matches: matches() } as const;
+    decodedReplies.set(outcome, reply);
+    return outcome;
+  }
+  return { decision: decoded.decision === "non-decision" ? "non-decision" : "missing", missingInput } as const;
+}
+export const dataOf = (response: PdppResponse): readonly Record<string, unknown>[] =>
+  rows(object(response.json).data).map(object);
+export const idsOf = (response: PdppResponse): readonly string[] =>
+  dataOf(response).map((row) => `${row.instance_id}/${row.id}`);
+
+/** A 302 is a blob delivery response under Core. This checks the handoff, without dereferencing Location. */
+export function observeBlobDelivery(seen: Observation, reply: PdppResponse, known: Uint8Array | undefined): void {
+  if (reply.status === 302) {
+    const location = reply.headers.get("location")?.trim();
+    const resolved = location ? URL.parse(resolveResponseLink(reply, location) ?? "") : null;
+    const directives = reply.headers
+      .get("cache-control")
+      ?.toLowerCase()
+      .split(",")
+      .map((part) => part.trim());
+    seen.expectDecision(
+      {
+        decision: "decoded",
+        reply,
+        matches:
+          resolved !== null &&
+          ["http:", "https:"].includes(resolved.protocol) &&
+          directives?.includes("no-store") === true,
+      },
+      "The blob response handed off delivery with Location and Cache-Control: no-store. Signing and expiry require separate evidence.",
+      "The blob's 302 lacked an HTTP Location or Cache-Control: no-store."
+    );
+    return;
+  }
+  if (reply.status === 200 && known === undefined) {
+    seen.unresolved("The fixture blob bytes to compare with the direct response");
+    return;
+  }
+  seen.expectResponse(
+    reply,
+    reply.status === 200 && known !== undefined && Buffer.from(reply.body).equals(Buffer.from(known)),
+    "The direct response returned the stored blob bytes.",
+    `The blob fetch returned HTTP ${reply.status} and did not deliver the expected blob.`,
+    "A resource response delivering the blob"
+  );
+}
+
+/** On a blob fetch, Core assigns success semantics to 302 even before the Location is followed. */
+export function expectBlobRefusal(
+  seen: Observation,
+  reply: PdppResponse,
+  matches: boolean,
+  success: string,
+  failure: string
+): void {
+  if (reply.status === 302) {
+    seen.expectDecision({ decision: "decoded", reply, matches: false }, success, failure);
+    return;
+  }
+  seen.expectResponse(reply, matches, success, failure, "A resource response to the blob fetch");
+}
+
+/**
+ * The `instance_id` query for a single-record read or delete (Core 2336, 2345). Core requires it when the query
+ * context covers more than one instance of the stream and makes it OPTIONAL otherwise. When the store holds one
+ * instance, no query context can cover more, so a case that is not about `instance_id` leaves it out and a target
+ * that does not take the optional parameter is judged on the case's own subject. A store that holds several
+ * instances gets it, as before. The cases for the parameter itself always send it.
+ */
+export function instanceQuery(
+  family: ResourcesFamily,
+  instance: string
+): { readonly instance_id: string } | Record<string, never> {
+  const { cast, storedInstances = [cast.instances.first, cast.instances.second] } = family.fixture;
+  return storedInstances.length > 1 ? { instance_id: instance } : {};
+}
+
+/**
+ * The absolute URL of a `blob_ref.fetch_url`. Core types it as a string (2918), so a relative reference is
+ * resolved against the URL of the response that carried it (RFC 3986 Section 5).
+ */
+export function fetchUrlOf(response: PdppResponse): string | undefined {
+  const value = object(object(object(response.json).data).blob_ref).fetch_url;
+  return typeof value === "string" ? resolveResponseLink(response, value) : undefined;
+}
+
+export function resolveFetchUrl(reference: string, responseUrl: string): string | undefined {
+  return URL.parse(reference, responseUrl)?.href;
+}
+
+export const errorOf = (response: PdppResponse) => object(object(response.json).error);
+
+/**
+ * What an exchange the server expired with 410 `cursor_expired` leaves unobserved. Core 321 and 2599 let a server expire
+ * change history and fail the session with 410 cursor_expired, with no minimum retention period. That answer is
+ * allowed, so the duty the exchange would have judged is unobserved, not failed. The caller tests `isCursorExpired`.
+ */
+export const expiredGap = (what: string) =>
+  `${what}; the server expired it with 410 cursor_expired, which Core allows (lines 321, 2599), so it was not observed`;
+
+/**
+ * The instance handle a grant's client is served for a cast instance: the grant's handle (Core 439, 2183),
+ * which is the cast's own handle unless the target serves clients pairwise handles (Core 1429).
+ */
+export function servedHandle(grant: Pick<ResourceGrant, "handles">, instance: string): string {
+  return grant.handles?.[instance] ?? instance;
+}
+
+/** The grant a case needs, or the named missing input. */
+export async function grantOf(family: ResourcesFamily, streams: readonly ResourceStreamSelection[]) {
+  try {
+    return await family.grant(streams);
+  } catch (error) {
+    // The adapter's named reason, when it gives one, is the input the case lacks.
+    const reason = error instanceof MissingFamilyInput ? `: ${error.message}` : "";
+    throw new MissingFamilyInput(`An approved client grant for the case's synthetic selection${reason}`, {
+      cause: error,
+      owner: error instanceof MissingFamilyInput ? error.owner : "target",
+    });
+  }
+}
+
+/** A case over the inventory records it observes. The first id keys the case and its fault. */
+export function defineCase(
+  slug: string,
+  ids: readonly [string, ...string[]],
+  run: FamilyCase<"resources">["run"]
+): FamilyCase<"resources"> {
+  return { caseId: `${ids[0]}/${slug}`, family: "resources", requirements: requirementRecords(ids), run };
+}
+
+/**
+ * One outcome for the observations that together decide one record. A failure in any of them fails the record;
+ * a needed input missing from any of them, with no failure, leaves the record Not verified.
+ */
+export function joinOutcomes(parts: readonly AssertionOutcome[]): AssertionOutcome {
+  const failed = parts.filter(
+    (part): part is Extract<AssertionOutcome, { outcome: "fail" }> => part.outcome === "fail"
+  );
+  if (failed.length > 0) {
+    return {
+      outcome: "fail",
+      detail: failed.map(({ detail }) => detail).join(" "),
+      evidence: nonEmptyEvidence(failed.flatMap(({ evidence }) => evidence)),
+    };
+  }
+  const gaps = parts.flatMap((part) => (part.outcome === "not-verified" ? [part.missingInput] : []));
+  if (gaps.length > 0) {
+    return { outcome: "not-verified", missingInput: gaps.join("; ") };
+  }
+  return {
+    outcome: "pass",
+    evidence: nonEmptyEvidence(parts.flatMap((part) => (part.outcome === "pass" ? part.evidence : []))),
+    ...sampledPass(parts.flatMap((part) => (part.outcome === "pass" ? (part.testedOn ?? []) : []))),
+  };
+}
+
+function nonEmptyEvidence(list: readonly AssertionEvidence[]): [AssertionEvidence, ...AssertionEvidence[]] {
+  const [first, ...rest] = list;
+  if (first === undefined) {
+    throw new Error("A decided outcome carries evidence.");
+  }
+  return [first, ...rest];
+}
+
+/**
+ * Runs one leg of a record's observations. A needed input the leg lacks is recorded as unresolved in that
+ * observation only, so the other records it does not decide are not held back by it.
+ */
+export async function observeLeg(seen: Observation, step: () => Promise<void>): Promise<AssertionOutcome> {
+  try {
+    await step();
+  } catch (error) {
+    if (!(error instanceof MissingFamilyInput)) {
+      throw error;
+    }
+    seen.unresolved(error.message);
+  }
+  return seen.outcome();
+}

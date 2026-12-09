@@ -12,10 +12,12 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { it } from "node:test";
 import { ALL_CASES } from "../src/suite.ts";
+import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import {
   BESPOKE_PROOFS,
   CLIENT_DISCRIMINATION_MATRIX,
   HOOKED_DISCRIMINATION_MATRIX,
+  SOURCE_ARTIFACT_PLATFORM_PROOFS,
   TARGET_DISCRIMINATION_MATRIX,
 } from "./fixtures/proof-registry.ts";
 
@@ -45,6 +47,15 @@ it("every proof entry names a registered case", () => {
     .map((row) => row.caseId)
     .filter((id) => !registered.has(id));
   assert.deepEqual(stray, [], `Proof entries for unregistered cases: ${stray.join(", ")}`);
+});
+
+it("every source-platform proof points to registered family cases and a test file", () => {
+  const registered = new Set(FAMILY_CASES.sourceArtifacts?.map(({ caseId }) => caseId));
+  for (const { caseId, proof, unaffected } of SOURCE_ARTIFACT_PLATFORM_PROOFS) {
+    assert.ok(registered.has(caseId), caseId);
+    assert.ok(registered.has(unaffected), unaffected);
+    assert.ok(existsSync(new URL(`./${proof}`, import.meta.url)), proof);
+  }
 });
 
 it("every bespoke proof names a test file that exists", () => {

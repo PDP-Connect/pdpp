@@ -1,0 +1,1141 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+import type { ResourceFault, ResourcesFamily } from "../src/harness/families/resources.ts";
+import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { startResourceStandIn } from "../src/harness/standins/resources.ts";
+import { DEFAULT_NAMES } from "../src/harness/standins/resources-data.ts";
+import { requirementRecordProblems } from "../src/requirements/record-check.ts";
+import { requirementRecord } from "../src/requirements/records/index.ts";
+import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
+import { collapsedFamilyCase } from "./family-collapse.ts";
+import {
+  ALSO_FAILS,
+  LEGACY_RESOURCE_FAULTS,
+  RENAMED,
+  RESOURCE_FAULT_SHARDS,
+  runOnStandIn,
+  through,
+} from "./fixtures/resource-fault-matrix.ts";
+import { behind, json, parsed as parseAnswer, rowsOf } from "./fixtures/resource-front.ts";
+
+const FAULT_SHARD_FILE = /^resource-family-faults-.*\.test\.ts$/u;
+
+test("resource case records match Core and cite the inventory", () => {
+  const spec = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8");
+  for (const { requirements } of RESOURCE_CASES) {
+    for (const record of requirements) {
+      assert.deepEqual(requirementRecordProblems(spec, record), []);
+      assert.equal(record, requirementRecord(record.id));
+    }
+  }
+  assert.equal(new Set(RESOURCE_CASES.map(({ caseId }) => caseId)).size, RESOURCE_CASES.length);
+});
+
+test("every fault keys a case and every case cites a fault", () => {
+  const cited = new Set(RESOURCE_CASES.flatMap(({ requirements }) => requirements.map(({ id }) => id)));
+  for (const fault of LEGACY_RESOURCE_FAULTS) {
+    assert.ok(cited.has(fault) || ALSO_FAILS[fault]?.some((record) => cited.has(record)), fault);
+  }
+  for (const { caseId, requirements } of RESOURCE_CASES) {
+    assert.ok(
+      requirements.some(({ id }) =>
+        LEGACY_RESOURCE_FAULTS.some((fault) => fault === id || ALSO_FAILS[fault]?.includes(id))
+      ),
+      caseId
+    );
+  }
+});
+
+test("every shard of the fault matrix has its test file", () => {
+  // A missing shard file would drop its faults from the run without a failure.
+  const shards = readdirSync(new URL(".", import.meta.url)).filter((name) => FAULT_SHARD_FILE.test(name));
+  const expected = Array.from(
+    { length: RESOURCE_FAULT_SHARDS },
+    (_, index) => `resource-family-faults-${index + 1}.test.ts`
+  );
+  assert.deepEqual(new Set(shards), new Set(expected));
+});
+
+test("each resource case passes on the clean stand-in", async () => {
+  const results = await Promise.all(RESOURCE_CASES.map((testCase) => runOnStandIn(testCase)));
+  for (const result of results) {
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  }
+});
+
+test("the cases take every identity from the family's fixture", async () => {
+  const results = await Promise.all(RESOURCE_CASES.map((testCase) => runOnStandIn(testCase, undefined, RENAMED)));
+  for (const result of results) {
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  }
+});
+
+test("new metadata, version, provenance, freshness and action probes name absent deployment inputs", async () => {
+  const standIn = await startResourceStandIn();
+  try {
+    const family: ResourcesFamily = {
+      kind: standIn.kind,
+      limits: standIn.limits,
+      queryBase: standIn.queryBase,
+      resource: standIn.resource,
+      protectedUrl: standIn.protectedUrl,
+      fixture: standIn.fixture,
+      grant: standIn.grant,
+    };
+    const cases = [
+      ["8.L2038b", "operator inventory of multiple"],
+      ["8.L2056a", "complete inventory"],
+      ["8.L2060c", "complete inventory"],
+      ["8.L2060d", "complete inventory"],
+      ["S12-extensions-1", "complete inventory"],
+      ["S12-extensions-2", "complete inventory"],
+      ["8.17-8", "control enabling another HTTP contract"],
+      ["RS-11b", "control enabling another HTTP contract"],
+      ["RS-17", "known-provenance RS decision"],
+      ["RS-25b", "collection producer and independently controllable clock"],
+      ["RS-25c", "collection producer and independently controllable clock"],
+      ["RS-27a", "independently issued action permission and data grant"],
+      ["RS-27b", "independently issued action permission and data grant"],
+    ] as const;
+    for (const [record, missing] of cases) {
+      const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === record));
+      assert.ok(probe, record);
+      // biome-ignore lint/performance/noAwaitInLoops: verify the requirement-specific reason on each case.
+      const [result] = await runFamilyAssertions(probe, { families: { resources: family } });
+      assert.ok(result?.outcome === "not-verified", JSON.stringify(result));
+      assert.equal(result.cause, "target", record);
+      assert.ok(result.missingInput.includes(missing), `${record}: ${result.missingInput}`);
+    }
+    const freshness = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-25e/"));
+    assert.ok(freshness);
+    await behind(
+      {
+        edit: (_exchange, reply) => {
+          const { freshness: _freshness, ...body } = parseAnswer(reply);
+          const data = Array.isArray(body.data) ? body.data.map(({ freshness: _entry, ...row }) => row) : body.data;
+          return reply.status === 200 ? json(reply, { ...body, ...(data !== undefined && { data }) }) : reply;
+        },
+      },
+      async (withoutFreshness) => {
+        const [result] = await runFamilyAssertions(freshness, { families: { resources: withoutFreshness } });
+        assert.ok(result?.outcome === "not-verified", JSON.stringify(result));
+        assert.equal(result.cause, "target");
+        assert.ok(result.missingInput.includes("optional freshness array"));
+      }
+    );
+  } finally {
+    await standIn.close();
+  }
+});
+
+test("an omitted family adapter yields a named unverified assertion", async () => {
+  const [testCase] = RESOURCE_CASES;
+  assert.ok(testCase);
+  assert.deepEqual(await runFamilyCase(testCase, {}), {
+    caseId: testCase.caseId,
+    outcome: "not-verified",
+    missingInput: "Family adapter: resources",
+  });
+});
+
+// ---- Targets that differ from the stand-in's shape: what the cases may and may not demand of them.
+
+const RECORD_PATH = /\/records\/[^/]+$/u;
+const TITLE_MEMBER = /"title":\s*"[^"]*"/u;
+
+const byId = (id: string) => {
+  const found = RESOURCE_CASES.find(({ requirements }) => requirements[0]?.id === id);
+  assert.ok(found, id);
+  return found;
+};
+
+const failingRecords = (results: readonly { caseId: string; outcome: string }[]) =>
+  results
+    .filter(({ outcome }) => outcome === "fail")
+    .map(({ caseId }) => caseId.slice(caseId.lastIndexOf("@") + 1))
+    .sort();
+
+test("a different refusal on the outside-stream read leaves the metadata version verdict intact", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ url }, answer) =>
+        url.pathname.endsWith(`/streams/${peer.fixture.cast.streams.unrelated}`) && answer.status === 403
+          ? { ...answer, status: 404 }
+          : answer,
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-11a"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2047a"))?.outcome, "pass");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-11a"))?.outcome, "fail");
+    }
+  );
+});
+
+test("RS-2a rejects one resource returned twice in place of the two granted resources", async () => {
+  await behind(
+    {
+      edit: ({ url }, answer) => {
+        const body = parseAnswer(answer);
+        const records = rowsOf(body);
+        return url.pathname.endsWith("/records") && records.length === 2
+          ? json(answer, { ...body, data: [records[0], records[0]] })
+          : answer;
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-2a"), { families: { resources: family } });
+      assert.deepEqual(failingRecords(results), ["8.L1962a", "RS-2a"]);
+    }
+  );
+});
+
+test("a transient reply to a malformed request leaves its structured-error row unverified", async () => {
+  await behind(
+    {
+      edit: ({ url }, answer) =>
+        url.searchParams.get("limit") === "0" || url.searchParams.get("limit") === "not-an-integer"
+          ? { ...answer, status: 503, body: "{}" }
+          : answer,
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-6"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2414a"))?.outcome, "not-verified");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2418a"))?.outcome, "pass");
+    }
+  );
+});
+
+test("a successful Core resource read needs a Request-Id too", async () => {
+  await behind(
+    {
+      edit: (_exchange, answer) => {
+        if (answer.status !== 200) {
+          return answer;
+        }
+        const { "request-id": _omitted, ...headers } = answer.headers;
+        return { ...answer, headers };
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-6"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2500a"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2384a"))?.outcome, "pass");
+    }
+  );
+});
+
+test("a client DELETE may return another structured 4xx refusal", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ method, headers }, answer) =>
+        method === "DELETE" && headers.authorization !== `Bearer ${peer.ownerToken}`
+          ? json(
+              { ...answer, status: 400 },
+              {
+                error: {
+                  code: "invalid_request",
+                  type: "invalid_request_error",
+                  message: "Operation not allowed",
+                  request_id: "probe",
+                },
+              }
+            )
+          : answer,
+    }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-1"), { families: { resources: family } });
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    }
+  );
+});
+
+test("a successful reply for a grant-excluded record fails even without a record envelope", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ url }, answer) =>
+        url.pathname.endsWith(`/records/${peer.fixture.cast.records.deletable}`)
+          ? json({ ...answer, status: 200 }, { result: "fixture" })
+          : answer,
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-2a"), { families: { resources: family } });
+      assert.deepEqual(failingRecords(results), ["8.L1962a", "RS-2a"], JSON.stringify(results));
+    }
+  );
+});
+
+test("a malformed version refusal cannot carry a protected record under an extension member", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ headers }, answer) =>
+        headers["pdpp-version"] === '"0.1"' && answer.status === 400
+          ? json(answer, {
+              ...parseAnswer(answer),
+              extension: { record: { object: "record", id: peer.fixture.cast.records.shared } },
+            })
+          : answer,
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-11a"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2484c"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2442e"))?.outcome, "pass");
+    }
+  );
+});
+
+for (const member of ["data", "extension", "message"] as const) {
+  test(`a malformed version refusal cannot disclose a protected fixture title in ${member}`, async () => {
+    await behind(
+      (peer) => ({
+        edit: ({ headers }, answer) => {
+          if (headers["pdpp-version"] !== '"0.1"' || answer.status !== 400) {
+            return answer;
+          }
+          const body = parseAnswer(answer);
+          const title = peer.fixture.cast.titles.sharedFirst;
+          return json(answer, {
+            ...body,
+            ...(member === "data" && { data: [{ title }] }),
+            ...(member === "extension" && { extension: { title } }),
+            ...(member === "message" && {
+              error: { ...(body.error as object), message: `Refused while reading ${title}` },
+            }),
+          });
+        },
+      }),
+      async (family) => {
+        const results = await runFamilyAssertions(byId("RS-11a"), { families: { resources: family } });
+        assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2484c"))?.outcome, "fail");
+        assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2442e"))?.outcome, "pass");
+      }
+    );
+  });
+}
+
+test("RS-2b rejects a record member granted only to the other client token", async () => {
+  await behind(
+    {
+      edit: ({ url }, answer) => {
+        const body = parseAnswer(answer);
+        const records = rowsOf(body);
+        if (!url.pathname.endsWith("/records") || answer.status !== 200) {
+          return answer;
+        }
+        return json(answer, {
+          ...body,
+          data: records.map((row) => ({
+            ...row,
+            data: { ...(row.data as object), title: "fixture", body: "fixture" },
+          })),
+        });
+      },
+    },
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-2b"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail");
+    }
+  );
+});
+
+const PREDICATE_REPLIES = [
+  ["wrong typed refusal", { error: { code: "invalid_request", type: "api_error" } }, 400, "fail"],
+  ["decoded acceptance", { data: [{ id: "fixture-row" }], has_more: false }, 201, "fail"],
+  ["acceptance without a list envelope", {}, 200, "fail"],
+  ["bare refusal", {}, 400, "fail"],
+] as const;
+
+for (const [label, body, status, expected] of PREDICATE_REPLIES) {
+  test(`RS-5b fails a ${label} on a request that must return a Core error`, async () => {
+    const peer = await startResourceStandIn();
+    const front = await through(peer, {
+      request: (url) =>
+        url.pathname.endsWith("/records") &&
+        (url.searchParams.has("filter[title]") || url.searchParams.has("filter[created_at][gte]"))
+          ? Response.json(body, { status })
+          : undefined,
+    });
+    try {
+      const result = await runFamilyCase(byId("RS-5b"), { families: { resources: front.family } });
+      assert.equal(result.outcome, expected);
+    } finally {
+      await front.close();
+      await peer.close();
+    }
+  });
+}
+
+test("RS-10 accepts an HTTP 400 for an unknown parameter or unsupported view without requiring a particular code", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      url.pathname.endsWith("/records") && (url.searchParams.has("bogus") || url.searchParams.has("view"))
+        ? Response.json(
+            { error: { type: "invalid_request_error", code: "other", message: "Unsupported", request_id: "fixture" } },
+            { status: 400 }
+          )
+        : undefined,
+  });
+  try {
+    const results = await runFamilyAssertions(byId("RS-10"), { families: { resources: front.family } });
+    assert.equal(results.find(({ caseId }) => caseId.includes("@8.L2230b"))?.outcome, "pass");
+    assert.equal(results.find(({ caseId }) => caseId.includes("@8.L2222a"))?.outcome, "not-verified");
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("RS-13 verifies only the records arranged for this owner bearer", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    const { cast } = peer.fixture;
+    const write = peer.controls?.write;
+    assert.ok(write);
+    for (const id of [cast.records.shared, cast.records.secondOnly]) {
+      // biome-ignore lint/performance/noAwaitInLoops: removals run in order
+      await write({ kind: "remove", stream: cast.streams.primary, instanceId: cast.instances.second, id });
+    }
+    const single = {
+      ...peer,
+      fixture: { ...peer.fixture, ownerExportRecords: { [cast.streams.primary]: [cast.records.blobbed] } },
+    };
+    const result = await runFamilyCase(byId("RS-13"), { families: { resources: single } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+    const missing = await runFamilyCase(byId("RS-13"), { families: { resources: peer } });
+    assert.equal(missing.outcome, "fail", "an independently authorized record must be listed");
+  } finally {
+    await peer.close();
+  }
+});
+
+test("a server that refuses the optional instance_id on a record read is judged on RS-6 and RS-22c, not on that parameter", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      url.searchParams.has("instance_id") && RECORD_PATH.test(url.pathname)
+        ? Response.json(
+            {
+              error: { type: "invalid_request_error", code: "invalid_request", message: "Unsupported query parameter" },
+            },
+            { status: 400 }
+          )
+        : undefined,
+  });
+  try {
+    const single = {
+      ...front.family,
+      fixture: { ...peer.fixture, storedInstances: [peer.fixture.cast.instances.first] },
+    };
+    for (const id of ["RS-6", "RS-22c"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: one case at a time
+      const result = await collapsedFamilyCase(byId(id), { families: { resources: single } });
+      assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
+    }
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("a bare 404 fails the time and instance exclusion probes with issued grants", async () => {
+  const peer = await startResourceStandIn();
+  const { cast } = peer.fixture;
+  const invalid = new Set(cast.time.constrained.flatMap((entry) => entry.invalid.map(({ id }) => id)));
+  const front = await through(peer, {
+    request: (url) => {
+      const id = url.pathname.split("/").at(-1) ?? "";
+      return RECORD_PATH.test(url.pathname) &&
+        (invalid.has(id) || url.searchParams.get("instance_id") === cast.instances.absent)
+        ? new Response(null, { status: 404 })
+        : undefined;
+    },
+  });
+  try {
+    for (const id of ["RS-22c", "RS-23a"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: exercise each negative oracle in sequence.
+      const result = await collapsedFamilyCase(byId(id), { families: { resources: front.family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("continuation without a structured changed-context refusal is not verified", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      url.searchParams.get("order") === "asc" && url.searchParams.has("cursor")
+        ? new Response(null, { status: 400 })
+        : undefined,
+  });
+  try {
+    const outcome = await runFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
+    assert.equal(outcome.outcome, "not-verified", JSON.stringify(outcome));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("a missing-instance blob response without a structured error cannot verify refusal", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      url.pathname.includes("/blobs/") && !url.searchParams.has("instance_id")
+        ? new Response(null, { status: 400 })
+        : undefined,
+  });
+  try {
+    const outcome = await runFamilyCase(byId("RS-23e"), { families: { resources: front.family } });
+    assert.equal(outcome.outcome, "not-verified", JSON.stringify(outcome));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("an unstructured session expansion 400 fails the required refusal body", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      url.searchParams.has("changes_since") && url.searchParams.has("expand[]")
+        ? new Response(null, { status: 400 })
+        : undefined,
+  });
+  try {
+    const outcome = await collapsedFamilyCase(byId("RS-21b"), { families: { resources: front.family } });
+    assert.equal(outcome.outcome, "fail", JSON.stringify(outcome));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("a bare resumed sync 200 contradicts the change session contract after a valid opening", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) => {
+      const since = url.searchParams.get("changes_since");
+      return since && since !== "beginning" ? new Response(null, { status: 200 }) : undefined;
+    },
+  });
+  try {
+    const candidate = RESOURCE_CASES.find(({ caseId }) =>
+      caseId.endsWith("/session-returns-only-changes-in-the-projection")
+    );
+    assert.ok(candidate);
+    const outcomes = await runFamilyAssertions(candidate, { families: { resources: front.family } });
+    assert.equal(outcomes.find(({ caseId }) => caseId.endsWith("@RS-7b"))?.outcome, "fail", JSON.stringify(outcomes));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+const CURSOR_MEMBER = /"(?<name>next_changes_since|next_cursor)":"[^"]+"/gu;
+
+/** The stand-in behind a front that replaces every continuation token with the one given. */
+async function withTokens(
+  token: string,
+  judge: (family: Awaited<ReturnType<typeof through>>["family"]) => Promise<void>
+) {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    reply: (body) => body.replace(CURSOR_MEMBER, `"$<name>":"${token}"`),
+  });
+  try {
+    await judge(front.family);
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+}
+
+test("an opaque continuation token that holds the digits 2026 by chance is not a disclosure", async () => {
+  await withTokens("4c2026f1-9ab3-4e0d-8b7a-0d5e6f7a8b9c", async (family) => {
+    const result = await collapsedFamilyCase(byId("RS-21b"), { families: { resources: family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  });
+});
+
+test("a continuation token that carries a stored timestamp fails opacity, raw or encoded", async () => {
+  for (const token of [
+    "pos-2026-01-10T00:00:00Z",
+    Buffer.from("2026-02-10T00:00:00Z").toString("base64url"),
+    Buffer.from("2026-03-10T00:00:00Z").toString("hex"),
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one front at a time
+    await withTokens(token, async (family) => {
+      const results = await runFamilyAssertions(byId("RS-21b"), { families: { resources: family } });
+      const result = results.find(({ caseId }) => caseId.endsWith("@4.4-1"));
+      assert.equal(result?.outcome, "fail", `${token}: ${JSON.stringify(result)}`);
+    });
+  }
+});
+
+test("a relative blob fetch_url is resolved against the response that carried it", async () => {
+  assert.equal(
+    resolveFetchUrl("/v1/blobs/b1?instance_id=i1", "http://rs.test/v1/streams/s/records/r?x=1"),
+    "http://rs.test/v1/blobs/b1?instance_id=i1"
+  );
+  assert.equal(
+    resolveFetchUrl("../../../blobs/b1?instance_id=i1", "http://rs.test/v1/streams/s/records/r"),
+    "http://rs.test/v1/blobs/b1?instance_id=i1"
+  );
+  assert.equal(resolveFetchUrl("http://cdn.test/b1", "http://rs.test/v1/x"), "http://cdn.test/b1");
+  for (const id of ["RS-23e", "RS-18a", "RS-1"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: a fresh store per case, one at a time
+    const peer = await startResourceStandIn();
+    const front = await through(peer, {
+      reply: (body) => body.replace(/"fetch_url":"https?:\/\/[^/"]+(?<path>[^"]*)"/gu, '"fetch_url":"$<path>"'),
+    });
+    try {
+      const result = await collapsedFamilyCase(byId(id), { families: { resources: front.family } });
+      assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
+    } finally {
+      await front.close();
+      await peer.close();
+    }
+  }
+});
+
+test("RS-13 lists owner records and reuses their owner-scoped handles in the detail read", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    url: (url) => {
+      const request = new URL(url);
+      const ownerHandle = request.searchParams.get("instance_id");
+      if (ownerHandle?.startsWith("owner-")) {
+        request.searchParams.set("instance_id", ownerHandle.slice("owner-".length));
+      }
+      return request;
+    },
+    reply: (body) => body.replace(/"instance_id":"(?<handle>[^"]+)"/gu, '"instance_id":"owner-$<handle>"'),
+  });
+  try {
+    const result = await runFamilyCase(byId("RS-13"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+// ---- A refusal or an empty body is not an observation of the surface a privacy case judges.
+
+const LIST_PATH = /\/streams\/[^/]+\/records$/u;
+const unavailable = () => Response.json({ error: "unavailable" }, { status: 503 });
+
+test("RS-12b does not pass when the record list was never served", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, { request: (url) => (LIST_PATH.test(url.pathname) ? unavailable() : undefined) });
+  try {
+    const result = await runFamilyCase(byId("RS-12b"), { families: { resources: front.family } });
+    assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("RS-12b does not pass on an empty record list", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) => (LIST_PATH.test(url.pathname) ? Response.json({ object: "list", data: [] }) : undefined),
+  });
+  try {
+    const result = await runFamilyCase(byId("RS-12b"), { families: { resources: front.family } });
+    assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("8.3-2b does not pass when the present record read is an empty 200", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) => {
+      const isRecordRead = RECORD_PATH.test(url.pathname);
+      const isAbsent = url.pathname.endsWith(`/${peer.fixture.cast.records.absent}`);
+      return isRecordRead ? Response.json({}, { status: isAbsent ? 404 : 200 }) : undefined;
+    },
+  });
+  try {
+    const result = await runFamilyCase(byId("8.3-2b"), { families: { resources: front.family } });
+    assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+// ---- RS-1: a blob URL that answers 200 must serve the known bytes.
+
+const BLOB_TEXT = "PDPP resource blob\n";
+const BYTES_WITNESS = /bytes/u;
+const OWNER_WITNESS = /Owner token/u;
+
+for (const served of ["wrong bytes\n", ""]) {
+  test(`RS-1 fails a blob URL that returns 200 with ${served === "" ? "no" : "different"} bytes`, async () => {
+    const peer = await startResourceStandIn();
+    const front = await through(peer, { reply: (body) => (body === BLOB_TEXT ? served : body) });
+    try {
+      const result = await collapsedFamilyCase(byId("RS-1"), { families: { resources: front.family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    } finally {
+      await front.close();
+      await peer.close();
+    }
+  });
+}
+
+test("RS-1 is not verified when the fixture holds no known bytes to compare, and names that witness", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {});
+  try {
+    const blind = {
+      ...front.family,
+      fixture: { ...peer.fixture, blobs: peer.fixture.blobs.map(({ bytes: _bytes, ...rest }) => rest) },
+    };
+    const result = await collapsedFamilyCase(byId("RS-1"), { families: { resources: blind } });
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    assert.match(JSON.stringify(result), BYTES_WITNESS);
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("RS-1 keeps a recorded failure when the blob read has no declared bytes to compare", async () => {
+  const peer = await startResourceStandIn();
+  const metadata = new RegExp(`/streams/${peer.fixture.cast.streams.primary}$`, "u");
+  const front = await through(peer, {
+    request: (url) => (metadata.test(url.pathname) ? Response.json({}, { status: 404 }) : undefined),
+  });
+  try {
+    const blind = {
+      ...front.family,
+      fixture: { ...peer.fixture, blobs: peer.fixture.blobs.map(({ bytes: _bytes, ...rest }) => rest) },
+    };
+    const result = await collapsedFamilyCase(byId("RS-1"), { families: { resources: blind } });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("RS-1 fetches the blob of the seeded record, not the first row that carries a blob_ref", async () => {
+  const peer = await startResourceStandIn();
+  const { blobbed } = peer.fixture.cast.records;
+  const front = await through(peer, {
+    reply: (body) => {
+      const parsed: unknown = URL.canParse(body) ? undefined : JSON.parse(body.startsWith("{") ? body : "{}");
+      const list = parsed as { data?: { id?: string }[] };
+      const seeded = Array.isArray(list.data) ? list.data.find((row) => row.id === blobbed) : undefined;
+      if (!(list.data && seeded)) {
+        return body;
+      }
+      const blobId = peer.fixture.blobs[0]?.id ?? "";
+      const decoy = JSON.parse(JSON.stringify(seeded).replaceAll(blobId, "decoy-blob"));
+      decoy.id = "decoy-record";
+      decoy.data.id = "decoy-record";
+      return JSON.stringify({ ...list, data: [decoy, ...list.data] });
+    },
+  });
+  try {
+    const result = await collapsedFamilyCase(byId("RS-1"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+// ---- 8.3-2b: non-disclosure is judged without demanding the optional selector, and on the protected property.
+
+test("8.3-2b is judged on a target that rejects a supplied instance_id selector", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      RECORD_PATH.test(url.pathname) && url.searchParams.has("instance_id")
+        ? Response.json({ error: { code: "invalid_request" } }, { status: 400 })
+        : undefined,
+  });
+  try {
+    const result = await runFamilyCase(byId("8.3-2b"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+// ---- RS-1: a failure observed before the owner token is checked must still be reported.
+
+test("RS-1 keeps a recorded failure when the adapter has no owner token", async () => {
+  const peer = await startResourceStandIn();
+  const metadata = new RegExp(`/streams/${peer.fixture.cast.streams.primary}$`, "u");
+  const front = await through(peer, {
+    request: (url) => (metadata.test(url.pathname) ? Response.json({}, { status: 404 }) : undefined),
+  });
+  try {
+    const { ownerToken: _ownerToken, ...withoutOwner } = front.family;
+    const result = await collapsedFamilyCase(byId("RS-1"), { families: { resources: withoutOwner } });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("8.3-2b does not fail ordinary field text that mentions subject_id", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    reply: (body) => body.replace(TITLE_MEMBER, '"title":"how subject_id is described in prose"'),
+  });
+  try {
+    const result = await runFamilyCase(byId("8.3-2b"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("RS-1 is not verified, naming the owner token, when nothing failed and the adapter has no owner token", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {});
+  try {
+    const { ownerToken: _ownerToken, ...withoutOwner } = front.family;
+    const result = await collapsedFamilyCase(byId("RS-1"), { families: { resources: withoutOwner } });
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    assert.match(JSON.stringify(result), OWNER_WITNESS);
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+// ---- RS-23a: every served record and tombstone carries the grant's handle, not just some handle.
+
+type Rewrite = (row: Record<string, unknown>) => Record<string, unknown>;
+
+/** The stand-in behind a front that rewrites each JSON list row it serves. */
+async function withRows(
+  rewrite: Rewrite,
+  judge: (family: Awaited<ReturnType<typeof through>>["family"]) => Promise<void>
+) {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    reply: (body) => {
+      try {
+        const parsed = JSON.parse(body) as { data?: unknown };
+        return Array.isArray(parsed.data)
+          ? JSON.stringify({ ...parsed, data: parsed.data.map((row) => rewrite(row as Record<string, unknown>)) })
+          : body;
+      } catch {
+        return body;
+      }
+    },
+  });
+  try {
+    await judge(front.family);
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+}
+
+test("RS-23a fails a record served with a handle the grant does not list", async () => {
+  await withRows(
+    (row) => (row.deleted === true ? row : { ...row, instance_id: "someone-elses-handle" }),
+    async (family) => {
+      const result = await collapsedFamilyCase(byId("RS-23a"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-23a fails a record served under the other listed instance's handle", async () => {
+  const { first, second } = DEFAULT_NAMES.instances;
+  await withRows(
+    (row) => (row.deleted === true ? row : { ...row, instance_id: row.instance_id === first ? second : first }),
+    async (family) => {
+      const result = await collapsedFamilyCase(byId("RS-23a"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-23a fails a tombstone served with another handle, and a tombstone with none", async () => {
+  for (const handle of ["someone-elses-handle", undefined]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one front at a time
+    await withRows(
+      (row) => {
+        if (row.deleted !== true) {
+          return row;
+        }
+        const { instance_id: _handle, ...rest } = row;
+        return handle === undefined ? rest : { ...rest, instance_id: handle };
+      },
+      async (family) => {
+        const result = await collapsedFamilyCase(byId("RS-23a"), { families: { resources: family } });
+        assert.equal(result.outcome, "fail", `${String(handle)}: ${JSON.stringify(result)}`);
+      }
+    );
+  }
+});
+
+// ---- RS-20c beside RS-20d: the client's tombstone and the owner's are judged apart.
+
+const outcomes = async (family: { readonly resources: ResourcesFamily }) => {
+  const results = await runFamilyAssertions(byId("RS-20d"), { families: family });
+  return Object.fromEntries(results.map((result) => [result.caseId.split("@")[1], result.outcome]));
+};
+
+test("the owner-tombstone case judges a clean store's client tombstone and owner tombstone as passes", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    assert.deepEqual(await outcomes({ resources: peer }), { "RS-20d": "pass", "RS-20c": "pass" });
+  } finally {
+    await peer.close();
+  }
+});
+
+test("a client tombstone that carries an owner-only member fails RS-20c and leaves RS-20d standing", async () => {
+  await withRows(
+    (row) => (row.deleted === true && !("removal" in row) ? { ...row, removal: "deleted" } : row),
+    async (family) => {
+      assert.deepEqual(await outcomes({ resources: family }), { "RS-20d": "pass", "RS-20c": "fail" });
+    }
+  );
+});
+
+test("an owner tombstone without its reason fails RS-20d and leaves the client's RS-20c standing", async () => {
+  await withRows(
+    (row) => {
+      const { removal: _removal, ...rest } = row;
+      return row.deleted === true ? rest : row;
+    },
+    async (family) => {
+      assert.deepEqual(await outcomes({ resources: family }), { "RS-20d": "fail", "RS-20c": "pass" });
+    }
+  );
+});
+
+// ---- RS-21a: one binding dimension at a time, beside a control that the same context continues.
+
+const rejectsEveryContinuation = (url: URL) =>
+  url.searchParams.has("cursor") || (url.searchParams.get("changes_since") ?? "beginning") !== "beginning"
+    ? Response.json(
+        { error: { type: "invalid_request_error", code: "invalid_cursor", message: "no" } },
+        { status: 400 }
+      )
+    : undefined;
+
+test("RS-21a needs a working continuation to judge context mismatch", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, { request: (url) => rejectsEveryContinuation(url) });
+  try {
+    const result = await collapsedFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+for (const dimension of ["fields"]) {
+  test(`RS-21a fails a server that does not bind a page cursor to its ${dimension}`, async () => {
+    const peer = await startResourceStandIn();
+    const front = await through(peer, {
+      url: (url) => {
+        const edited = new URL(url);
+        if (edited.searchParams.has("cursor")) {
+          edited.searchParams.delete(dimension);
+        }
+        return edited;
+      },
+    });
+    try {
+      const result = await collapsedFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    } finally {
+      await front.close();
+      await peer.close();
+    }
+  });
+}
+
+// ---- The blob cases judge each record on the observation that decides it, not on one verdict for all of them.
+
+async function perRecordResults(caseId: string, fault?: ResourceFault) {
+  const testCase = RESOURCE_CASES.find((candidate) => candidate.caseId === caseId);
+  assert.ok(testCase, caseId);
+  const peer = await startResourceStandIn();
+  try {
+    peer.fault(fault);
+    const results = await runFamilyAssertions(testCase, { families: { resources: peer } });
+    return new Map(results.map((result) => [result.caseId, result]));
+  } finally {
+    await peer.close();
+  }
+}
+
+const BLOB_INSTANCE = "RS-23e/blob-fetch-requires-instance-id";
+const BLOB_READABLE = "RS-18a/blob-served-only-through-a-readable-reference";
+
+test("both blob cases pass every record they decide on the clean stand-in", async () => {
+  for (const caseId of [BLOB_INSTANCE, BLOB_READABLE]) {
+    for (const [id, result] of await perRecordResults(caseId)) {
+      assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
+    }
+  }
+});
+
+test("the instance-selector fault fails the records its bare blob refusal decides, and only those", async () => {
+  const results = await perRecordResults(BLOB_INSTANCE, "RS-23e");
+  const failing = [...results].filter(([, result]) => result.outcome === "fail").map(([id]) => id);
+  assert.deepEqual(
+    failing.sort((a, b) => a.localeCompare(b)),
+    [`${BLOB_INSTANCE}@8.15-1`, `${BLOB_INSTANCE}@8.15-2`, `${BLOB_INSTANCE}@RS-23e`]
+  );
+});
+
+test("the readable-reference fault fails each blob record that a served refusal violates", async () => {
+  const results = await perRecordResults(BLOB_READABLE, "RS-18a");
+  const failing = [...results].filter(([, result]) => result.outcome === "fail").map(([id]) => id);
+  assert.deepEqual(
+    failing.sort((a, b) => a.localeCompare(b)),
+    [
+      `${BLOB_READABLE}@8.15-4`,
+      `${BLOB_READABLE}@8.L2358a`,
+      `${BLOB_READABLE}@8.L2360a`,
+      `${BLOB_READABLE}@8.L2364a`,
+      `${BLOB_READABLE}@8.L2364b`,
+      `${BLOB_READABLE}@8.L2428a`,
+      `${BLOB_READABLE}@RS-18a`,
+      `${BLOB_READABLE}@RS-18b`,
+    ]
+  );
+});
+
+test("a fault in one blob exchange leaves the other blob case's records passing", async () => {
+  for (const [id, result] of await perRecordResults(BLOB_INSTANCE, "RS-18a")) {
+    assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
+  }
+});
+
+test("client DELETE rejects an error with an invalid Core status and type pair", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ method, headers }, answer) =>
+        method === "DELETE" && headers.authorization !== `Bearer ${peer.ownerToken}`
+          ? json(
+              { ...answer, status: 400 },
+              {
+                error: {
+                  code: "not_found",
+                  type: "permission_error",
+                  message: "Refused",
+                  request_id: "probe",
+                },
+              }
+            )
+          : answer,
+    }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-1"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("a grant-excluded record needs a structured not_found error", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ url }, answer) =>
+        answer.status === 404 && url.pathname.endsWith(`/records/${peer.fixture.cast.records.deletable}`)
+          ? json(answer, {
+              error: { code: "not_found", type: "permission_error", message: "Not found", request_id: "probe" },
+            })
+          : answer,
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-2a"), { families: { resources: family } });
+      assert.deepEqual(failingRecords(results), ["8.L1962a", "RS-2a"], JSON.stringify(results));
+    }
+  );
+});
+
+test("an owner read rejects a wrongly typed unknown-field error after the title control succeeds", async () => {
+  await behind(
+    {
+      edit: ({ url }, answer) =>
+        answer.status === 400 && url.searchParams.get("fields")?.startsWith("title,")
+          ? json(answer, {
+              error: { code: "unknown_field", type: "permission_error", message: "Unknown", request_id: "probe" },
+            })
+          : answer,
+    },
+    async (family) => {
+      const candidate = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/owner-current-field-error"));
+      assert.ok(candidate);
+      const result = await runFamilyCase(candidate, { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-2b accepts a projected field frozen by the issued grant's required floor", async () => {
+  await behind({}, async (family) => {
+    const resources = {
+      ...family,
+      grant: (selection: Parameters<typeof family.grant>[0]) =>
+        family.grant(
+          selection.map((row) => ({
+            ...row,
+            fields: [...new Set([...row.fields, "created_at"])],
+          }))
+        ),
+    };
+    const results = await runFamilyAssertions(byId("RS-2b"), { families: { resources } });
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-2b"))?.outcome, "pass");
+  });
+});
+
+// Core Errors: every 4xx with a body "returns a structured error" of { type, code, message, param?, request_id }.
+test("the bundled stand-in refuses a client DELETE with a complete structured error", async () => {
+  await behind({}, async (family) => {
+    const result = await runFamilyCase(byId("RS-1"), { families: { resources: family } });
+    assert.equal(result.outcome, "pass");
+  });
+});
+
+test("a client DELETE refusal fails RS-1 when its structured error omits request_id", async () => {
+  await behind(
+    {
+      edit: ({ method }, answer) => {
+        if (method !== "DELETE" || answer.status !== 403) {
+          return answer;
+        }
+        const { request_id: _omitted, ...error } = parseAnswer(answer).error as Record<string, unknown>;
+        return json(answer, { error });
+      },
+    },
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-1"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail");
+      assert.ok(result.detail.includes("client DELETE"));
+    }
+  );
+});

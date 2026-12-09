@@ -16,9 +16,10 @@ import type { Server } from "node:http";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { PdppResponse } from "../src/harness/http.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 
 const AS20 =
   ALL_CASES.find((c) => c.caseId === "AS-20/refresh-reuse-revokes-the-family") ??
@@ -50,7 +51,7 @@ class ScriptedAuthorizationServer {
   }
 
   async start(): Promise<void> {
-    this.server = createServer((req, res) => {
+    const server = createServer((req, res) => {
       res.setHeader("content-type", "application/json");
       if (req.url === "/.well-known/oauth-authorization-server") {
         const endpoint = this.answer === "no-endpoint" ? {} : { introspection_endpoint: `${this.baseUrl}/introspect` };
@@ -65,13 +66,15 @@ class ScriptedAuthorizationServer {
       res.statusCode = 404;
       res.end("{}");
     });
-    await new Promise<void>((resolve) => this.server?.listen(0, "127.0.0.1", resolve));
-    const address = this.server?.address();
-    this.port = address && typeof address === "object" ? address.port : 0;
+    const { port } = await listenLoopback(server);
+    this.server = server;
+    this.port = port;
   }
 
   async stop(): Promise<void> {
-    await new Promise<void>((resolve) => this.server?.close(() => resolve()));
+    if (this.server) {
+      await closeLoopback(this.server);
+    }
   }
 }
 
@@ -80,8 +83,8 @@ class ScriptedAuthorizationServer {
  * the scripted one. Its co-located introspection is removed, so the scripted
  * endpoint is the only introspection the case can reach.
  */
-class ScriptedIntrospectionAdapter extends ReferenceTargetAdapter {
-  override readonly capabilities = { ...new ReferenceTargetAdapter().capabilities, refreshTokens: true };
+class ScriptedIntrospectionAdapter extends SelfTestAdapter {
+  override readonly capabilities = { ...new SelfTestAdapter().capabilities, refreshTokens: true };
   private readonly asUrl: string;
 
   constructor(asUrl: string) {
@@ -116,7 +119,7 @@ const json = (body: unknown): Answer => ({ status: 200, body: JSON.stringify(bod
 describe("AS-20 requires an observed inactive state from introspection", () => {
   it("passes when introspection reports the family-linked token inactive", async () => {
     const result = await runWithIntrospection(json({ active: false }));
-    assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
   });
 
   it("fails when introspection still reports the family-linked token active", async () => {
@@ -144,25 +147,25 @@ describe("AS-20 requires an observed inactive state from introspection", () => {
 
   it("skips when the endpoint refuses the suite's credentials and no other route answers", async () => {
     const result = await runWithIntrospection({ status: 401, body: '{"error":"invalid_client"}' });
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     assert.match(result.detail ?? "", PATTERN_NO_ROUTE);
   });
 
   it("skips when the metadata publishes no introspection endpoint", async () => {
     const result = await runWithIntrospection("no-endpoint");
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     assert.match(result.detail ?? "", PATTERN_NO_ROUTE);
   });
 
   it("skips when the endpoint answers 404, which means there is no route at all", async () => {
     const result = await runWithIntrospection({ status: 404, body: "{}" });
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     assert.match(result.detail ?? "", PATTERN_ENDPOINT_404);
   });
 
   it("skips when the endpoint answers 500, which is not an answer about the token", async () => {
     const result = await runWithIntrospection({ status: 500, body: "{}" });
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     assert.match(result.detail ?? "", PATTERN_ENDPOINT_500);
   });
 });

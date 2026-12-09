@@ -47,6 +47,10 @@ Public source identity is normatively
 call `source.id` a `provider_id` (native providers) or `connector_id` (polyfill
 connectors).
 
+## Test an implementation
+
+The Core v0.1.0 suite reports evidence for sources, clients, authorization servers and resource servers. Choose a role to run against your implementation, compare the results with the clause inventory, and submit the deployment evidence required for that role. [Run the suite](packages/conformance-suite/README.md) · [Test a source](packages/conformance-suite/SOURCE.md) · [Review the clause inventory](docs/reference/conformance-normative-matrix.md)
+
 ## Reference implementation
 
 The reference implementation is one runnable implementation of the protocol — a

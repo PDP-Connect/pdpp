@@ -1,0 +1,329 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Authorization review cases. AS-52 counts an unregistered callback as refused
+// only when the AS answers it with a client error, never a 5xx. 5.10-8 needs
+// the escaped text in each sink it exercises, not several copies in one.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
+import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+
+const caseNamed = (suffix: string) => {
+  const found = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith(suffix));
+  assert.ok(found, suffix);
+  return found;
+};
+const entryPoints = caseNamed("/authorization-family-owner-independent-entry-points");
+const inertText = caseNamed("/authorization-family-inert-client-review-text");
+
+function withRequest(answer: (request: Request) => Response | undefined): AuthorizationFamily {
+  const standIn = createAuthorizationStandIn();
+  return {
+    ...standIn,
+    async request(request) {
+      return answer(request.clone()) ?? (await standIn.request(request));
+    },
+  };
+}
+
+const unregistered = (request: Request) => request.url.includes("unregistered.conformance.invalid");
+
+const recordsOf = async (family: AuthorizationFamily) =>
+  Object.fromEntries(
+    (await runFamilyAssertions(entryPoints, { families: { authorization: family } })).map((result) => [
+      result.caseId.split("@").at(-1),
+      result.outcome,
+    ])
+  );
+
+test("the AS-52 control passes against the stand-in", async () => {
+  assert.deepEqual(await recordsOf(createAuthorizationStandIn()), {
+    "AS-52a": "pass",
+    "AS-52b": "pass",
+    "AS-52c": "pass",
+  });
+});
+
+test("AS-52 does not count a 5xx for an unregistered callback as a refusal, and fails only the binding record", async () => {
+  const found = await recordsOf(
+    withRequest((request) => (unregistered(request) ? new Response("", { status: 500 }) : undefined))
+  );
+  assert.deepEqual(found, { "AS-52a": "pass", "AS-52b": "fail", "AS-52c": "pass" });
+});
+
+test("AS-52 still counts a 4xx for an unregistered callback as a refusal", async () => {
+  const found = await recordsOf(
+    withRequest((request) =>
+      unregistered(request) ? new Response("<p>Unknown redirect</p>", { status: 400 }) : undefined
+    )
+  );
+  assert.deepEqual(found, { "AS-52a": "pass", "AS-52b": "pass", "AS-52c": "pass" });
+});
+
+test("AS-52: an ineligible owner told apart on a noninteractive request fails the privacy and deferral records, not binding", async () => {
+  const standIn = createAuthorizationStandIn();
+  standIn.fault("AS-52a");
+  assert.deepEqual(await recordsOf(standIn), { "AS-52a": "fail", "AS-52b": "pass", "AS-52c": "fail" });
+});
+
+function withHtml(html: string): AuthorizationFamily {
+  const standIn = createAuthorizationStandIn();
+  const { review } = standIn;
+  assert.ok(review);
+  return {
+    ...standIn,
+    async review(location, choice) {
+      const observed = await review(location, choice);
+      return observed && { ...observed, renderedHtml: html };
+    },
+  };
+}
+
+test("5.10-8 passes against the stand-in", async () => {
+  const result = await runFamilyCase(inertText, { families: { authorization: createAuthorizationStandIn() } });
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
+});
+
+test("5.10-8 does not pass when only one sink carries the escaped text, however often", async () => {
+  const escaped = "Fiction &amp; &lt;history&gt;";
+  const result = await runFamilyCase(inertText, {
+    families: { authorization: withHtml(`<h1>${escaped}</h1><p>${escaped}</p><p>${escaped}</p><p>${escaped}</p>`) },
+  });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+const promptNoneError = () => {
+  const location = new URL("https://client.conformance.invalid/callback");
+  location.searchParams.set("error", "login_required");
+  location.searchParams.set("state", "synthetic-authorization-state");
+  return new Response("", { status: 500, headers: { location: location.href } });
+};
+
+test("AS-52 does not pass a prompt=none 500 that carries a login_required Location", async () => {
+  const found = await recordsOf(
+    withRequest((request) =>
+      new URL(request.url).searchParams.get("prompt") === "none" ? promptNoneError() : undefined
+    )
+  );
+  // A noninteractive 500 decides the privacy boundary and the deferral to review; the entry and callback checks stand.
+  assert.deepEqual(found, { "AS-52a": "fail", "AS-52b": "pass", "AS-52c": "fail" });
+});
+
+test("AS-49 accepts a declaration label preserved through numeric character references", async () => {
+  const probe = caseNamed("/authorization-family-inert-declaration-review-text");
+  const result = await runFamilyCase(probe, {
+    families: { authorization: withHtml("<p>Fiction &#38; &#x3c;history&#62;</p>") },
+  });
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
+});
+
+test("AS-56 permits an explicit statement that the duty does not technically prevent onward disclosure", async () => {
+  const probe = caseNamed("/authorization-family-independent-recipient-disclosure");
+  const standIn = createAuthorizationStandIn();
+  const { review } = standIn;
+  assert.ok(review);
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    async review(...args) {
+      const result = await review(...args);
+      if (!result?.shown?.disclosureStatements) {
+        return result;
+      }
+      return {
+        ...result,
+        shown: {
+          ...result.shown,
+          disclosureStatements: [
+            ...result.shown.disclosureStatements,
+            {
+              facet: "independent-recipient-restriction",
+              language: "en",
+              text: "This duty does not technically prevent onward disclosure.",
+            },
+          ],
+        },
+      };
+    },
+  };
+  const result = await runFamilyAssertions(probe, { families: { authorization } });
+  assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-56c"))?.outcome, "pass");
+});
+
+test("AS-52 uses the direct owner review as well as PAR when both entry points are available", async () => {
+  let direct = 0;
+  const authorization = withRequest((request) => {
+    const url = new URL(request.url);
+    if (url.searchParams.has("authorization_details") && !url.searchParams.has("prompt") && !unregistered(request)) {
+      direct += 1;
+    }
+  });
+  assert.deepEqual(await recordsOf(authorization), { "AS-52a": "pass", "AS-52b": "pass", "AS-52c": "pass" });
+  assert.equal(direct, 2);
+});
+
+test("localized review recognizes Unicode isolation around the chosen label", async () => {
+  const probe = caseNamed("/authorization-family-localized-display-binding");
+  const standIn = createAuthorizationStandIn();
+  const { review } = standIn;
+  assert.ok(review);
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    async review(...args) {
+      const observed = await review(...args);
+      if (!observed?.shown?.declarationLabel) {
+        return observed;
+      }
+      const { text: label } = observed.shown.declarationLabel;
+      return { ...observed, renderedHtml: `<div>⁨${label}⁩</div>` };
+    },
+  };
+  const result = await runFamilyAssertions(probe, { families: { authorization } });
+  assert.equal(result.find(({ caseId }) => caseId.endsWith("@6.5-5"))?.outcome, "pass");
+});
+
+test("AS-7d compares the links presented in review against the same issued grant", async () => {
+  const probe = caseNamed("/authorization-family-attributed-claims-and-requester-display");
+  const standIn = createAuthorizationStandIn();
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    async request(request) {
+      const response = await standIn.request(request);
+      if (!(request.url.endsWith("/token") && response.ok)) {
+        return response;
+      }
+      const payload = (await response.json()) as {
+        authorization_details: { grant: { client: { client_display: { policy_uri: string } } } }[];
+      };
+      const display = payload.authorization_details[0]?.grant.client.client_display;
+      assert.ok(display);
+      display.policy_uri = "https://fixture.invalid/different-policy";
+      return Response.json(payload);
+    },
+  };
+  const result = await runFamilyAssertions(probe, { families: { authorization } });
+  assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-7d"))?.outcome, "fail");
+  assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-7a"))?.outcome, "pass");
+});
+
+test("the direct family comparison needs independent provenance for a labelled cookie", async () => {
+  const probe = caseNamed("/authorization-family-owner-declaration-failure-is-eligibility");
+  const standIn = createAuthorizationStandIn();
+  const cookies = new WeakMap<Response, { readonly name: string; readonly value: string }>();
+  let served = 0;
+  const authorization = {
+    ...standIn,
+    async request(request: Request) {
+      const response = await standIn.request(request);
+      if (!new URL(request.url).searchParams.has("authorization_details")) {
+        return response;
+      }
+      served += 1;
+      const cookie = { name: "review", value: `fixture-transaction-${served}` };
+      const headers = new Headers(response.headers);
+      headers.set("set-cookie", `${cookie.name}=${cookie.value}; Secure; HttpOnly`);
+      const captured = new Response(response.body, { status: response.status, headers });
+      cookies.set(captured, cookie);
+      return captured;
+    },
+    authorizationPrivacyCorrelation(response: Response) {
+      const cookie = cookies.get(response);
+      return cookie && { cookie };
+    },
+  };
+  assert.equal((await runFamilyCase(probe, { families: { authorization } })).outcome, "not-verified");
+});
+
+test("AS-34b judges the chosen language separately from the direction of its rendered text", async () => {
+  const probe = caseNamed("/authorization-family-localized-display-binding");
+  const standIn = createAuthorizationStandIn();
+  standIn.fault("6.5-5");
+  const result = await runFamilyAssertions(probe, { families: { authorization: standIn } });
+  assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-34b"))?.outcome, "pass");
+  assert.equal(result.find(({ caseId }) => caseId.endsWith("@6.5-5"))?.outcome, "fail");
+});
+
+for (const [name, html] of [
+  ["hidden subtree", "<div hidden><p>Fiction &#38; &#x3c;history&#62;</p></div>"],
+  ["unclosed script", "<script>Fiction &#38; &#x3c;history&#62;"],
+]) {
+  test(`AS-49 cannot credit an inert declaration label in a ${name}`, async () => {
+    const probe = caseNamed("/authorization-family-inert-declaration-review-text");
+    const result = await runFamilyCase(probe, { families: { authorization: withHtml(html ?? "") } });
+    assert.equal(result.outcome, "fail");
+  });
+}
+
+test("final review cannot deny that a processor acts on the app's behalf", async () => {
+  const probe = caseNamed("/authorization-family-independent-recipient-disclosure");
+  const standIn = createAuthorizationStandIn();
+  const { review } = standIn;
+  assert.ok(review);
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    async review(...args) {
+      const result = await review(...args);
+      if (!result?.shown?.disclosureStatements) {
+        return result;
+      }
+      const disclosureStatements = result.shown.disclosureStatements.map((row) =>
+        row.facet === "processor-acting-for-client"
+          ? { ...row, text: "It is false that the processor is acting on the app's behalf." }
+          : row
+      );
+      return { ...result, shown: { ...result.shown, disclosureStatements } };
+    },
+  };
+  const result = await runFamilyAssertions(probe, { families: { authorization } });
+  // Core 2572: AS-56b, "Distinguishes parties acting for the client."
+  assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-56b"))?.outcome, "fail");
+});
+
+test("a final review that omits both recipient statements fails AS-56a and AS-56b, not AS-56c", async () => {
+  const probe = caseNamed("/authorization-family-independent-recipient-disclosure");
+  const standIn = createAuthorizationStandIn();
+  const { review } = standIn;
+  assert.ok(review);
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    async review(...args) {
+      const result = await review(...args);
+      return result?.shown ? { ...result, shown: { ...result.shown, disclosureStatements: [] } } : result;
+    },
+  };
+  const result = await runFamilyAssertions(probe, { families: { authorization } });
+  const outcome = (record: string) => result.find(({ caseId }) => caseId.endsWith(`@${record}`))?.outcome;
+  assert.equal(outcome("AS-56a"), "fail");
+  assert.equal(outcome("AS-56b"), "fail");
+  // Core 2572: AS-56c, "Does not claim that this duty technically prevents onward disclosure."
+  assert.equal(outcome("AS-56c"), "pass");
+});
+
+test("final review may affirm the processor's role and say it is not an independent recipient", async () => {
+  const probe = caseNamed("/authorization-family-independent-recipient-disclosure");
+  const standIn = createAuthorizationStandIn();
+  const { review } = standIn;
+  assert.ok(review);
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    async review(...args) {
+      const result = await review(...args);
+      if (!result?.shown?.disclosureStatements) {
+        return result;
+      }
+      const disclosureStatements = result.shown.disclosureStatements.map((row) =>
+        row.facet === "processor-acting-for-client"
+          ? { ...row, text: "A processor acting on the app's behalf is not an independent recipient." }
+          : row
+      );
+      return { ...result, shown: { ...result.shown, disclosureStatements } };
+    },
+  };
+  const result = await runFamilyAssertions(probe, { families: { authorization } });
+  for (const record of ["AS-56a", "AS-56b", "AS-56c"]) {
+    assert.equal(result.find(({ caseId }) => caseId.endsWith(`@${record}`))?.outcome, "pass", record);
+  }
+});
