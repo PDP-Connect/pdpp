@@ -23,7 +23,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { GrantRequest, TargetAdapter } from "../harness/adapter.ts";
 import { stop } from "../harness/case-stop.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
-import { grantSchemaViolations } from "../harness/grant-schema.ts";
+import { grantSchemaViolations, REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
 import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, evidenceOf, isNonDecision, request } from "../harness/http.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
@@ -37,6 +37,7 @@ import {
   stopVerdict,
   warning,
 } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 import { reachedReview } from "./selection-validation.ts";
@@ -985,6 +986,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
   // whether `source_declaration.version` names the snapshot actually consented
   // to. Those need provenance the wire does not carry.
   //
+  // The artifact is read from the approval response, else from the token response element (Core 1415).
   // No artifact means SKIP (missing evidence), never pass: an adapter that
   // cannot read the grant back must not be scored as if the grant conformed.
   // Adapters do not synthesize one, because a body rebuilt from `GrantRequest`
@@ -993,7 +995,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     caseId: "AS-3/issued-grant-artifact-matches-section-7-schema",
     requirementId: "AS-3",
     assertion:
-      "The returned issued grant passes the implemented Section 7 structural checks. URI and temporal syntax, canonical resource keys, nested requester metadata and derivation provenance remain unverified.",
+      "The issued grant artifact, as the approval response or the token response's { type, grant } element carries it, passes the implemented Section 7 structural checks. URI and temporal syntax, canonical resource keys, nested requester metadata and derivation provenance remain unverified.",
     async run({ adapter, streams }) {
       const [stream] = streams;
       if (!stream) {
@@ -1003,23 +1005,58 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return notRun(reason.control("issueGrant", "The target issued no grant, so there is no artifact to validate."));
       }
-      if (grant.rawGrant === undefined) {
-        return notRun(
-          reason.control(
-            "issueGrant.rawGrant",
-            "The target's approval response carried no grant artifact, so Section 7's full field tables are unobserved. The suite will not synthesize a grant body from its own request to stand in for one."
-          )
-        );
+      // The artifact comes from the approval response when the adapter passed one through. Otherwise
+      // it comes from the route Core 1415 names: the one `{ type, grant }` element of the successful
+      // token response, matched to the issued grant's id. Nothing is rebuilt from the suite's request.
+      let artifact: unknown = grant.rawGrant;
+      let evidence: readonly Evidence[] | undefined;
+      if (artifact === undefined) {
+        const details = (grant.tokenResponseBody as { authorization_details?: unknown } | null | undefined)
+          ?.authorization_details;
+        if (!(grant.tokenRequest && grant.tokenResponseStatus !== undefined && details !== undefined)) {
+          return notRun(
+            reason.control(
+              "issueGrant.rawGrant",
+              "Neither the approval response nor the token response was passed through with a grant artifact, so Section 7's full field tables are unobserved. The suite will not synthesize a grant body from its own request to stand in for one."
+            )
+          );
+        }
+        artifact = dataAccessGrant(details);
+        if (artifact === undefined || (artifact as { grant_id?: unknown }).grant_id !== grant.grantId) {
+          // Core 1415 (the token response carries the complete grant) is judged by
+          // AS-32/token-response-carries-granted-authorization-details; AS-3 judges the artifact's shape.
+          return notRun(
+            reason.control(
+              "issueGrant.rawGrant",
+              "The token response did not carry one { type, grant } element for the issued grant, so Section 7's full field tables are unobserved here. Whether the token response must carry it is judged by AS-32/token-response-carries-granted-authorization-details."
+            )
+          );
+        }
+        if ((artifact as { version?: unknown }).version !== REQUIRED_GRANT_VERSION) {
+          return notRun(
+            reason.fixture(
+              "grant-revision-0.1.0",
+              "The token response grant is of a different revision than the Section 7 field tables this case checks, so it is not judged against them."
+            )
+          );
+        }
+        // Record only the result's shape. The response also carries credentials.
+        evidence = capturedExchanges({
+          request: grant.tokenRequest,
+          status: grant.tokenResponseStatus,
+          body: { authorizationDetailsGrantPresent: true },
+        });
       }
-      const violations = grantSchemaViolations(grant.rawGrant);
+      const violations = grantSchemaViolations(artifact);
       if (violations.length > 0) {
         return fail(
           `The issued grant artifact violates Section 7's field tables: ${violations
             .map((v) => `${v.path || "<root>"}: ${v.message}`)
-            .join(" ")}`
+            .join(" ")}`,
+          evidence
         );
       }
-      return pass();
+      return pass(evidence);
     },
   },
 

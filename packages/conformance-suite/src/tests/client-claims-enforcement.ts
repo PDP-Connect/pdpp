@@ -43,6 +43,26 @@ function enforcementContext(grant: GrantArtifact) {
   return context;
 }
 
+function differingMembers(left: object, right: object): readonly string[] {
+  const [a, b] = [left, right] as [Record<string, unknown>, Record<string, unknown>];
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])]
+    .filter((key) => !isDeepStrictEqual(a[key], b[key]))
+    .sort(byText);
+}
+
+/** Why the two token-response grants are not equivalent: a missing element, or the member NAMES that differ (never values). */
+function unequalGrants(plain: GrantArtifact, claimed: GrantArtifact | undefined): CaseVerdict {
+  const why = claimed
+    ? `The two token-response grants differ in: ${differingMembers(enforcementContext(plain), enforcementContext(claimed)).join(", ")}.`
+    : "The token response for the request carrying claims held no { type, grant } element for its grant.";
+  return notRun(
+    reason.fixture(
+      "equivalent-issued-grants",
+      `Two observed, equivalent issued grants for the control and the request carrying claims. ${why}`
+    )
+  );
+}
+
 function projection(grant: GrantArtifact, name: string): readonly string[] | undefined {
   const stream = grant.streams?.find((candidate) => candidate.name === name);
   return Array.isArray(stream?.fields) && Array.isArray(stream.required_fields)
@@ -240,12 +260,7 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
       }
       const claimedGrant = observedGrant(claimed);
       if (!(claimedGrant && isDeepStrictEqual(enforcementContext(plainGrant), enforcementContext(claimedGrant)))) {
-        return notRun(
-          reason.fixture(
-            "equivalent-issued-grants",
-            "Two observed, equivalent issued grants for the control and the request carrying claims."
-          )
-        );
+        return unequalGrants(plainGrant, claimedGrant);
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const observe = async (token: string) => ({

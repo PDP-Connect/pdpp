@@ -514,8 +514,12 @@ describe("AS-3 consumes the returned artifact", () => {
       const issueGrant = adapter.issueGrant.bind(adapter);
       adapter.issueGrant = async (request) => {
         const issued = await issueGrant(request);
-        if (!issued || variant === "absent") {
+        if (!issued) {
           return issued;
+        }
+        if (variant === "absent") {
+          // Neither the approval response nor the token response carries the artifact.
+          return { ...issued, rawGrant: undefined, tokenResponseBody: undefined };
         }
         const rawGrant = conformingGrant();
         if (variant === "missing-version") {
@@ -534,6 +538,59 @@ describe("AS-3 consumes the returned artifact", () => {
         if (variant === "missing-version") {
           assert.match(legacyDetail(result), VERSION_MENTIONED);
         }
+      } finally {
+        await adapter.teardown();
+      }
+    });
+  }
+});
+
+describe("AS-3 reads the token response element when the approval response carries no grant", () => {
+  const DETAIL_TYPE = "https://pdpp.dev/data-access";
+  for (const [variant, expected] of [
+    ["token-valid", "pass"],
+    ["token-invalid", "fail"],
+    ["token-lossy-projection", "not-verified"],
+    ["token-other-revision", "not-verified"],
+    ["token-other-grant-id", "not-verified"],
+  ] as const) {
+    it(`${variant} produces ${expected}`, async () => {
+      const adapter = new SelfTestAdapter();
+      const issueGrant = adapter.issueGrant.bind(adapter);
+      adapter.issueGrant = async (request) => {
+        const issued = await issueGrant(request);
+        if (!issued) {
+          return issued;
+        }
+        const grant: Record<string, unknown> = { ...conformingGrant(), grant_id: issued.grantId };
+        if (variant === "token-invalid") {
+          grant.purpose_code = undefined;
+        }
+        if (variant === "token-other-revision") {
+          grant.version = "0.2.0";
+        }
+        if (variant === "token-other-grant-id") {
+          grant.grant_id = "another-grant";
+        }
+        const detail =
+          variant === "token-lossy-projection" ? { type: DETAIL_TYPE, source: {} } : { type: DETAIL_TYPE, grant };
+        return {
+          ...issued,
+          rawGrant: undefined,
+          tokenRequest: { method: "POST", url: "http://target.invalid/token", headerNames: ["content-type"] },
+          tokenResponseStatus: 200,
+          tokenResponseBody: { access_token: "secret", authorization_details: [detail] },
+        };
+      };
+      const { streams } = await adapter.setup();
+      try {
+        const testCase = AUTHORIZATION_SERVER_CASES.find(
+          (c) => c.caseId === "AS-3/issued-grant-artifact-matches-section-7-schema"
+        );
+        assert.ok(testCase);
+        const result = await runCase(testCase, makeContext(adapter, streams));
+        assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
+        assert.ok(!JSON.stringify(result).includes("secret"));
       } finally {
         await adapter.teardown();
       }
