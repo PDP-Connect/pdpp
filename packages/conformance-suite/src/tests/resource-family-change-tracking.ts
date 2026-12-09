@@ -333,10 +333,12 @@ const blobLength = defineCase("direct-blob-replies-name-known-byte-length", ["8.
       continue;
     }
     const length = reply.headers.get("content-length");
+    // A GET body must itself hold the stated size, so a truncated or padded body cannot pass on a matching header.
+    const bodyMatches = method === "HEAD" || reply.body.length === size;
     seen.expect(
-      length !== null && DECIMAL.test(length) && Number(length) === size,
+      length !== null && DECIMAL.test(length) && Number(length) === size && bodyMatches,
       "The direct response counted the bytes the server reported on its same-grant record.",
-      "A direct response omitted or misstated the known blob size.",
+      "A direct response omitted or misstated the known blob size, or its GET body did not hold that many bytes.",
       [witness, reply]
     );
   }
