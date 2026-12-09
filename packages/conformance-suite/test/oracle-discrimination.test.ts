@@ -3194,6 +3194,59 @@ describe("ordinary disposable Section 4 operator cases", () => {
     }
   });
 
+  it("decides the amount-without-unit refusal only on the refusal itself", async () => {
+    const one = { accessToken: "client-whole-amount", instanceId: instance };
+    const two = { accessToken: "client-restricted-amount", instanceId: instance };
+    const fixture = { stream, recordId: "row", whole: one, restricted: two };
+    const row = (data: Record<string, unknown>) => ({
+      object: "list",
+      has_more: false,
+      data: [{ object: "record", id: "row", instance_id: instance, data }],
+    });
+    type Reply = (status: number, body: unknown) => void;
+    const cases = [
+      [
+        "rate-limited refusal",
+        "not-verified",
+        (reply: Reply) => reply(429, { error: { code: "rate_limit_exceeded" } }),
+      ],
+      [
+        "refusal with an extra top-level member",
+        "pass",
+        (reply: Reply) => reply(403, { error: { code: "disclosure_unavailable" }, data: null, note: "x" }),
+      ],
+      [
+        "refusal with an opaque data member",
+        "not-verified",
+        (reply: Reply) => reply(403, { error: { code: "disclosure_unavailable" }, data: "opaque" }),
+      ],
+      [
+        "refusal with an unrecognized data object",
+        "not-verified",
+        (reply: Reply) => reply(403, { error: { code: "disclosure_unavailable" }, data: { note: 1 } }),
+      ],
+      [
+        "refusal that still carries the amount",
+        "fail",
+        (reply: Reply) => reply(403, { error: { code: "disclosure_unavailable" }, data: { amount: 12 } }),
+      ],
+    ] as const;
+    for (const [label, expected, answer] of cases) {
+      // biome-ignore lint/performance/noAwaitInLoops: each synthetic outcome has its own loopback fixture.
+      const result = await runWireFixture(
+        "RS-26/refuses-projection-whose-meaning-needs-withheld-unit",
+        (url, bearer, reply) => {
+          if (bearer === "Bearer client-whole-amount") {
+            return row({ id: "row", amount: 12, unit: "synthetic-unit" });
+          }
+          return url.searchParams.get("fields") === "id" ? row({ id: "row" }) : answer(reply);
+        },
+        { projectionMeaningFixture: () => Promise.resolve(fixture) }
+      );
+      assert.equal(legacyOutcomeName(result.outcome), expected, `${label}: ${legacyDetail(result)}`);
+    }
+  });
+
   it("checks owner reference access with independent target-read controls", async () => {
     const owner = {
       allowed: { accessToken: "owner-target-allowed", referringInstanceId: instance },

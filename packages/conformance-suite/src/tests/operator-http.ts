@@ -5,7 +5,14 @@ import { isDeepStrictEqual } from "node:util";
 import { approvedTermsProblem, grantTermDifferences } from "../harness/approved-grant-terms.ts";
 import { frozenWindowMatches } from "../harness/grant-readback.ts";
 import { grantSchemaViolations, REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
-import { CORE_HTTP_VERSION, capturedExchanges, PDPP_VERSION_HEADER, request, requestCore } from "../harness/http.ts";
+import {
+  CORE_HTTP_VERSION,
+  capturedExchanges,
+  isNonDecision,
+  PDPP_VERSION_HEADER,
+  request,
+  requestCore,
+} from "../harness/http.ts";
 import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
 import type { OperatorHttpFixture, OperatorRead } from "../harness/operator-http.ts";
 import { OWNER_LIST_SORT_WITNESSES, RECORD_LIST_TIME_WINDOW } from "../harness/operator-http.ts";
@@ -1581,11 +1588,62 @@ export const OPERATOR_HTTP_CASES = [
           )
         );
       }
-      return original.version === REQUIRED_GRANT_VERSION &&
-        confirmed(read) &&
-        isDeepStrictEqual(recordEnvelope(read)?.data, retainedGrant.rows)
-        ? pass([...readEvidence(read)])
-        : fail("The HTTP contract or new declaration version changed enforcement of the recognized retained grant.");
+      const evidence = [...readEvidence(read)];
+      if (isNonDecision(read.response.status)) {
+        return inconclusive(
+          `HTTP ${read.response.status} did not decide whether the retained grant is still enforced.`,
+          evidence
+        );
+      }
+      // Core 2486 lets a client ignore members it does not know. Each expected row must name its identity (`id`,
+      // `instance_id`) and its granted `data`, so the body-level check cannot be waived by a thin expectation.
+      const expectedRows = retainedGrant.rows.map(object);
+      if (
+        !expectedRows.every(
+          (want) => want && typeof want.id === "string" && typeof want.instance_id === "string" && object(want.data)
+        )
+      ) {
+        return notRun(
+          reason.fixture(
+            "retained-grant-and-declaration-captures",
+            "Each independently seeded row needs its id, instance_id and complete granted data."
+          )
+        );
+      }
+      // One-to-one: a served row is consumed by the expected row it matches on its whole stated identity, and a
+      // duplicate or ambiguous identity is never credited. `data` is compared exactly.
+      const served = recordEnvelope(read)?.data;
+      const pool = Array.isArray(served) ? served.map(object) : [];
+      let matches = Array.isArray(served) && pool.length === expectedRows.length;
+      for (const want of expectedRows) {
+        if (!(matches && want)) {
+          matches = false;
+          break;
+        }
+        const candidates = pool.filter(
+          (row) =>
+            row !== undefined &&
+            row.id === want.id &&
+            row.instance_id === want.instance_id &&
+            (want.stream === undefined || row.stream === want.stream)
+        );
+        const [only] = candidates;
+        if (
+          candidates.length !== 1 ||
+          !only ||
+          !Object.entries(want).every(([key, value]) => isDeepStrictEqual(only[key], value))
+        ) {
+          matches = false;
+          break;
+        }
+        pool.splice(pool.indexOf(only), 1);
+      }
+      return original.version === REQUIRED_GRANT_VERSION && confirmed(read) && matches
+        ? pass(evidence)
+        : fail(
+            "The HTTP contract or new declaration version changed enforcement of the recognized retained grant.",
+            evidence
+          );
     }
   ),
 ] as const;

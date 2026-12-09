@@ -385,6 +385,51 @@ for (const [slug, breakFixture] of Object.entries(FAULTS)) {
   });
 }
 
+it("retained-grant read decides on enforcement, not on transient answers or members Core lets a client ignore", async () => {
+  const testCase = caseFor("recognized-retained-grant-schema-survives-current-declaration-change");
+  const run = async (read: OperatorRead) => {
+    const initial = fixture();
+    assert.ok(initial.retainedGrant);
+    const data = { ...initial, retainedGrant: { ...initial.retainedGrant, read } };
+    return legacyOutcomeName((await runCase(testCase, makeContext(adapterWith(data), []))).outcome);
+  };
+  const limited: OperatorRead = {
+    ...observed(LIST, "0.1"),
+    response: {
+      status: 429,
+      headers: [["Retry-After", "1"]],
+      trailers: [],
+      body: { error: { code: "rate_limit_exceeded" } },
+    },
+  };
+  assert.equal(await run(limited), "not-verified");
+  const extra = observed({ ...LIST, data: ROWS.map((row) => ({ ...row, emitted_at: "2026-01-01T00:00:00Z" })) }, "0.1");
+  assert.equal(await run(extra), "pass");
+  const widened = observed(
+    { ...LIST, data: [{ ...ROWS[0], data: { title: "Permitted", withheld: "secret" } }] },
+    "0.1"
+  );
+  assert.equal(await run(widened), "fail");
+  assert.equal(await run(observed({ ...LIST, data: [] }, "0.1")), "fail");
+  // An ambiguous local id served twice is not credited twice, and a row of another instance is not the expected row.
+  const twice = observed({ ...LIST, data: [ROWS[0], ROWS[0]] }, "0.1");
+  const initial = fixture();
+  assert.ok(initial.retainedGrant);
+  const two = { ...initial, retainedGrant: { ...initial.retainedGrant, rows: [ROWS[0], ROWS[0]], read: twice } };
+  assert.equal(legacyOutcomeName((await runCase(testCase, makeContext(adapterWith(two), []))).outcome), "fail");
+  const other = observed({ ...LIST, data: [{ ...ROWS[0], instance_id: "instance-b" }] }, "0.1");
+  assert.equal(await run(other), "fail");
+  // An expectation without granted data cannot waive the body-level check.
+  const thin = {
+    ...initial,
+    retainedGrant: { ...initial.retainedGrant, rows: [{ id: "row", instance_id: "instance-a" }] },
+  };
+  assert.equal(
+    legacyOutcomeName((await runCase(testCase, makeContext(adapterWith(thin), []))).outcome),
+    "not-verified"
+  );
+});
+
 it("contract and freshness records follow only their own captured legs", async () => {
   const clean = fixture();
   const continuation = caseFor("continuation-is-bound-to-the-selected-contract");

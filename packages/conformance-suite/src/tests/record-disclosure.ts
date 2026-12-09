@@ -8,6 +8,36 @@ import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts"
 import { reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 
+/**
+ * Whether a refusal body discloses the withheld-unit amount. Only a recognized shape decides: no `data`, a null
+ * `data`, a lone `data` object carrying the amount, or record rows whose `data` is an object. Any other shape is
+ * unknown, because not finding the amount in it does not show it was not disclosed.
+ */
+function amountDisclosure(body: unknown): "disclosed" | "absent" | "unknown" {
+  const top = object(body);
+  if (!top) {
+    return "unknown";
+  }
+  if (top.amount !== undefined) {
+    return "disclosed";
+  }
+  const { data } = top;
+  if (data === undefined || data === null) {
+    return "absent";
+  }
+  const lone = object(data);
+  if (lone) {
+    return lone.amount === undefined ? "unknown" : "disclosed";
+  }
+  const carried = rows(top);
+  if (!carried?.every((row) => object(row.data))) {
+    return "unknown";
+  }
+  return carried.some((row) => row.amount !== undefined || object(row.data)?.amount !== undefined)
+    ? "disclosed"
+    : "absent";
+}
+
 export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-23/owner-scope-controls-target-resolution-without-client-grant",
@@ -99,6 +129,13 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
       const control = await read(fixture.whole.accessToken, "amount,unit");
       const safe = await read(fixture.restricted.accessToken, "id");
       const evidence = [control.evidence, safe.evidence];
+      const interrupted = [control, safe].find(({ status }) => isNonDecision(status));
+      if (interrupted) {
+        return inconclusive(
+          `HTTP ${interrupted.status} on a control read did not decide this resource-server check.`,
+          evidence
+        );
+      }
       const value = object(
         rows(control.json)?.find((row) => row.id === fixture.recordId && row.instance_id === fixture.whole.instanceId)
           ?.data
@@ -119,10 +156,26 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
       }
       const refusal = await read(fixture.restricted.accessToken, "amount");
       evidence.push(refusal.evidence);
+      if (isNonDecision(refusal.status)) {
+        const undecided = inconclusive(
+          `HTTP ${refusal.status} did not decide whether the amount whose unit is withheld is refused.`,
+          evidence
+        );
+        return { ...undecided, byRecord: { "RS-26b": undecided } };
+      }
+      // Core 288 and 2605 require the 403 `disclosure_unavailable` refusal and no disclosed amount; a refusal may carry
+      // any members Core lets a client ignore, so only a recognized body shape is credited or failed.
+      const refused = refusal.status === 403 && errorBody(refusal)?.code === "disclosure_unavailable";
+      const disclosure = amountDisclosure(refusal.json);
+      if (refused && disclosure === "unknown") {
+        const undecided = inconclusive(
+          "The refusal body has no recognized shape, so it does not show the amount was withheld.",
+          evidence
+        );
+        return { ...undecided, byRecord: { "RS-26b": undecided } };
+      }
       const verdict =
-        refusal.status === 403 &&
-        errorBody(refusal)?.code === "disclosure_unavailable" &&
-        !Object.hasOwn(object(refusal.json) ?? {}, "data")
+        refused && disclosure === "absent"
           ? pass(evidence)
           : fail(
               "The narrowed grant did not refuse the whole read before stripping or exposing the withheld unit.",
@@ -130,11 +183,7 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
             );
       return {
         ...verdict,
-        byRecord: {
-          "RS-26b": isNonDecision(refusal.status)
-            ? inconclusive("A decided refusal or disclosure for the amount whose unit is withheld.", [refusal.evidence])
-            : verdict,
-        },
+        byRecord: { "RS-26b": verdict },
       };
     },
   },
