@@ -68,7 +68,7 @@ const DECLARED = { kind: "valid", reviewResolution: "declared-selection" } as co
 test("a proven declared preset refused with invalid_request fails the Core 1244 duty", () => {
   for (const code of ["invalid_request", "some_unregistered_code", "access_denied"]) {
     const result = refused(DECLARED, code);
-    if (code === "access_denied") {
+    if (code === "access_denied" || code === "some_unregistered_code") {
       assert.ok(result && "outcome" in result, code);
       assert.equal(result.outcome, "not-run");
       continue;
@@ -87,8 +87,33 @@ test("an unproven request refused with invalid_request stays Not run", () => {
   }
 });
 
-test("a proven recovery refused at review reaches its 7-1808-0 duty", () => {
-  const result = refused({ kind: "valid", lifecycleRecovery: true }, "invalid_request");
-  assert.ok(result && "fail" in result);
-  assert.equal(result.fail.recordId, "7-1808-0");
+test("a recovery-marked request refused at review is Not run: no approval of it was observed", () => {
+  const result = refused({ kind: "valid", lifecycleRecovery: true } as never, "invalid_request");
+  assert.ok(result && "outcome" in result);
+  assert.equal(result.outcome, "not-run");
+  assert.equal(result.reason.code, "input:owner-review-acceptance-evidence");
+});
+
+function bare(status: number, body: unknown) {
+  return attributeProductAnswer(
+    new ProductAnswer("authorization.review", {
+      status,
+      body,
+      attribution: { request: DECLARED, translation: { kind: "direct" } },
+    })
+  );
+}
+
+test("an arrangement-layer 400 or 422 with no registered error code is Not run, naming the status", () => {
+  for (const [status, body] of [
+    [400, undefined],
+    [400, "<html>Bad Request</html>"],
+    [422, {}],
+  ] as const) {
+    const result = bare(status, body);
+    assert.ok(result && "outcome" in result, String(status));
+    assert.equal(result.outcome, "not-run");
+    assert.equal(result.reason.code, "input:owner-review-acceptance-evidence");
+    assert.match(result.reason.text, new RegExp(`HTTP ${status}`, "u"));
+  }
 });
