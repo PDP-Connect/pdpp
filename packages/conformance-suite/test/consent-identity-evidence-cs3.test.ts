@@ -151,17 +151,19 @@ function activity(
 
 const quiet = { accepted: [ACCEPTED_SOURCE], retrievals: [] };
 
-test("AS-52: a request naming an unaccepted source that reaches owner review fails without the after snapshot", async () => {
+// Core 1224 forbids retrieving or accepting the named authority, not reaching review; without the after snapshot or the
+// accepted-source control no offence is observed and nothing is passed.
+test("AS-52: a request naming an unaccepted source that reaches owner review is Not verified without the after snapshot", async () => {
   assert.equal(
     await outcome(UNACCEPTED, { submit: submitting(true, true), declarationActivity: activity(null) }),
-    "fail"
+    "not-verified"
   );
 });
 
-test("AS-52: a request naming an unaccepted source that reaches owner review fails when the control did not", async () => {
+test("AS-52: a request naming an unaccepted source that reaches owner review is Not verified when the control did not", async () => {
   assert.equal(
     await outcome(UNACCEPTED, { submit: submitting(false, true), declarationActivity: activity(quiet) }),
-    "fail"
+    "not-verified"
   );
 });
 

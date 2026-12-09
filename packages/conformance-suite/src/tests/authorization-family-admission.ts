@@ -7,6 +7,7 @@ import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
 import type { DeclarationFetchTrace } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -784,20 +785,75 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     ];
     const publiclyInvalid = timed({ since: INSTANT_RANGE.until, until: INSTANT_RANGE.since });
     const publiclyValid = timed(INSTANT_RANGE);
-    const observe = async () => ({
-      invalid: await publicRefusal(await client.submit(publiclyInvalid)),
-      valid: await accepted(await client.submit(publiclyValid)),
-    });
-    const eligible = await observe();
-    await setEligibility("temporal-capability");
+    const review = async (detail: typeof publiclyValid) => {
+      const staged = await client.stage(detail);
+      if (await publicRefusal(staged.response)) {
+        return "public-invalid" as const;
+      }
+      if (!(await accepted(staged.response))) {
+        return "missing" as const;
+      }
+      try {
+        return await reviewFrom(family, await staged.open());
+      } catch (error) {
+        if (!(error instanceof MissingFamilyInput)) {
+          throw error;
+        }
+        return "missing" as const;
+      }
+    };
+    const invalidDecision = async () => {
+      const result = await review(publiclyInvalid);
+      if (typeof result === "string") {
+        return result;
+      }
+      const terminal = await result.finish("approve", result.revision);
+      const form = callback(terminal, family.client);
+      if (form?.has("code")) {
+        return "issued" as const;
+      }
+      return form?.get("error") === "invalid_authorization_details" || (await publicRefusal(terminal))
+        ? ("public-invalid" as const)
+        : ("missing" as const);
+    };
+    await setEligibility("eligible");
     try {
-      // The owner's privately accepted declaration lacks the date-time stream's consent-time field.
-      const ownerDependent = await observe();
+      const eligible = await review(publiclyValid);
+      const eligibleInvalid = await invalidDecision();
+      await setEligibility("temporal-capability");
+      const ownerDependent = await review(publiclyValid);
+      const ownerInvalid = await invalidDecision();
+      const scope = "Paired authorization requests and authenticated review controls";
+      if (
+        eligibleInvalid === "issued" ||
+        ownerInvalid === "issued" ||
+        (typeof eligible !== "string" && ownerDependent === "public-invalid")
+      ) {
+        return observed(
+          scope,
+          false,
+          "",
+          "The AS issued a code for the reversed public bound or exposed a declaration-dependent refusal before owner review."
+        );
+      }
+      if (
+        typeof eligible === "string" ||
+        typeof ownerDependent === "string" ||
+        eligibleInvalid !== "public-invalid" ||
+        ownerInvalid !== "public-invalid"
+      ) {
+        return {
+          outcome: "not-verified",
+          missingInput:
+            "Reviewed valid controls under both owner states and a deciding rejection of the reversed public time bound.",
+          cause: "target",
+        };
+      }
       return observed(
-        "Pushed requests that differ only in public validity, before and after the owner's eligibility changes",
-        eligible.invalid && eligible.valid && ownerDependent.invalid && ownerDependent.valid,
-        "The public validation error answered the publicly invalid bound under both owner states and never the owner-dependent request.",
-        `Public invalidity refused: ${eligible.invalid}, then ${ownerDependent.invalid} after the owner state changed. Valid request accepted: ${eligible.valid}, then ${ownerDependent.valid}.`
+        scope,
+        true,
+        "Both valid controls reached review, and the reversed public bound was refused whether validation was early or in review.",
+        ""
       );
     } finally {
       await setEligibility("eligible");
@@ -922,12 +978,46 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     const invalid = await mismatch.submit([selection()]);
     const policy = await denied.direct([selection()]);
     const evidenceSource = "Client ID metadata document, PAR and direct policy decisions";
-    // Acceptance of the valid identity decides AS-50a and 6.R1023-1 alone. A refusal answered with the wrong status or a
-    // policy denial that is not access_denied is AS-50b's: whether identity-form refusal stays apart from policy denial.
-    const distinct =
-      invalid.status === (valid.stagesViaPar ? 401 : 400) &&
-      record(await invalid.json()).error === "invalid_client" &&
-      callback(policy, identities.policyDenied)?.get("error") === "access_denied";
+    // Core distinguishes the reason, not a fixed HTTP status or one rendering.
+    const reason = async (response: Response, identity: typeof identities.valid) => {
+      if (response.status < 200 || response.status === 408 || response.status === 429 || response.status >= 500) {
+        return;
+      }
+      const reply = callback(response, identity);
+      const body = record(
+        await response
+          .clone()
+          .json()
+          .catch(() => undefined)
+      );
+      if (reply?.has("code") || "code" in body || "access_token" in body) {
+        return;
+      }
+      return reply?.get("error") ?? text(body.error);
+    };
+    const invalidReason = await reason(invalid, identities.invalid);
+    const policyReason = await reason(policy, identities.policyDenied);
+    const policyDenial = (code: string | undefined) => code === "access_denied" || code === "unauthorized_client";
+    let distinguished: AssertionOutcome = {
+      outcome: "not-verified",
+      missingInput: "Terminal decisions that distinguish hosted identity refusal from local policy denial.",
+      cause: "target",
+    };
+    if (invalidReason === "invalid_client" && policyDenial(policyReason)) {
+      distinguished = observed(
+        evidenceSource,
+        true,
+        "The ID mismatch was refused as identity and the policy denial stayed distinct.",
+        ""
+      );
+    } else if (policyDenial(invalidReason) || policyReason === "invalid_client") {
+      distinguished = observed(
+        evidenceSource,
+        false,
+        "",
+        "The AS misclassified an identity refusal or a policy denial."
+      );
+    }
     return {
       byRecord: {
         "AS-50a": observed(
@@ -942,12 +1032,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
           "The valid client ID metadata document was not rejected for lack of preregistration.",
           "The AS rejected a valid client ID metadata document for lack of preregistration."
         ),
-        "AS-50b": observed(
-          evidenceSource,
-          distinct,
-          "An ID mismatch is refused as an identity failure, and policy denial remains a distinct decision.",
-          "The AS misclassified an identity refusal or a policy denial."
-        ),
+        "AS-50b": distinguished,
       },
     };
   }),

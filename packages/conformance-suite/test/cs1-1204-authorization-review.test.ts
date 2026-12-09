@@ -1,8 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Authorization review cases. AS-52 counts an unregistered callback as refused
-// only when the AS answers it with a client error, never a 5xx. 5.10-8 needs
+// Authorization review cases. AS-52 never treats a 5xx as an observed callback refusal. 5.10-8 needs
 // the escaped text in each sink it exercises, not several copies in one.
 
 import assert from "node:assert/strict";
@@ -48,11 +47,11 @@ test("the AS-52 control passes against the stand-in", async () => {
   });
 });
 
-test("AS-52 does not count a 5xx for an unregistered callback as a refusal, and fails only the binding record", async () => {
+test("AS-52 does not count a 5xx for an unregistered callback as a refusal, and leaves only the binding record Not verified", async () => {
   const found = await recordsOf(
     withRequest((request) => (unregistered(request) ? new Response("", { status: 500 }) : undefined))
   );
-  assert.deepEqual(found, { "AS-52a": "pass", "AS-52b": "fail", "AS-52c": "pass" });
+  assert.deepEqual(found, { "AS-52a": "pass", "AS-52b": "not-verified", "AS-52c": "pass" });
 });
 
 test("AS-52 still counts a 4xx for an unregistered callback as a refusal", async () => {
@@ -109,8 +108,8 @@ test("AS-52 does not pass a prompt=none 500 that carries a login_required Locati
       new URL(request.url).searchParams.get("prompt") === "none" ? promptNoneError() : undefined
     )
   );
-  // A noninteractive 500 decides the privacy boundary and the deferral to review; the entry and callback checks stand.
-  assert.deepEqual(found, { "AS-52a": "fail", "AS-52b": "pass", "AS-52c": "fail" });
+  // A noninteractive 500 cannot decide the optional mode; the entry and callback checks stand.
+  assert.deepEqual(found, { "AS-52a": "not-verified", "AS-52b": "pass", "AS-52c": "not-verified" });
 });
 
 test("AS-49 accepts a declaration label preserved through numeric character references", async () => {

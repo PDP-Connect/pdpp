@@ -17,6 +17,7 @@ import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
+import { compareConsentTimes } from "../source/consent-time.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
 import {
   affirmsDisclosure,
@@ -47,6 +48,21 @@ import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
 const optional = { name: FIXTURE.optional, fields: ["*"] };
 const required = { ...plain, necessity: "required" };
 const continuous = { access_mode: "continuous" };
+const sameInstant = (actual: unknown, expected: string) => compareConsentTimes(actual, expected, "date-time") === 0;
+const appendixPurposeDescription = (grant: Detail) =>
+  grant.purpose_description === undefined || grant.purpose_description === PURPOSE_DESCRIPTION;
+const retainedDisplayMatches = (actual: unknown, shown: Detail | undefined) =>
+  shown === undefined || Object.entries(record(actual)).every(([key, value]) => isDeepStrictEqual(value, shown[key]));
+/** Presented policy links must be preserved even when ordinary display members are omitted. */
+function reviewedDisplayMatches(actual: unknown, shown: Detail | undefined): boolean {
+  const display = record(actual);
+  return (
+    shown === undefined ||
+    (retainedDisplayMatches(display, shown) &&
+      display.policy_uri === shown.policy_uri &&
+      display.tos_uri === shown.tos_uri)
+  );
+}
 
 /** Rendered consent text with its HTML entities decoded, so a declared meaning the surface escapes still matches. */
 const decodeEntities = (html: string) =>
@@ -727,7 +743,7 @@ function conditionalGrantRows(
 function sectionSevenRows(
   grant: Detail,
   detail: Detail,
-  shown: Detail,
+  shown: Detail | undefined,
   streams: readonly Detail[],
   shapeRow: (matches: boolean, success: string, failure: string) => AssertionOutcome
 ): Record<string, AssertionOutcome> {
@@ -742,16 +758,30 @@ function sectionSevenRows(
       "The issued client is { client_id } or { client_id, client_display }.",
       "The issued client has a member beyond client_id and client_display."
     ),
-    "7-1379-5": shapeRow(
-      isDeepStrictEqual(record(grant.client).client_display, shown),
-      "The retained client_display is the requester metadata shown in consent.",
-      "The retained client_display differs from the requester metadata shown in consent."
-    ),
-    "7-1379-7": shapeRow(
-      record(record(grant.client).client_display).policy_uri === shown.policy_uri,
-      "The displayed policy_uri is retained as the exact URI shown.",
-      "The retained policy_uri is not the exact URI shown in consent."
-    ),
+    "7-1379-5":
+      shown === undefined
+        ? {
+            outcome: "not-verified",
+            missingInput: "Requester metadata actually shown in the matched consent review.",
+            cause: "target",
+          }
+        : shapeRow(
+            retainedDisplayMatches(record(grant.client).client_display, shown),
+            "Any retained client_display members match requester metadata presented in consent.",
+            "The retained client_display has a member not presented in consent, or differs from it."
+          ),
+    "7-1379-7":
+      shown === undefined
+        ? {
+            outcome: "not-verified",
+            missingInput: "Whether the matched consent review presented a policy_uri.",
+            cause: "target",
+          }
+        : shapeRow(
+            record(record(grant.client).client_display).policy_uri === shown.policy_uri,
+            "The grant retains an exact presented policy_uri or omits it when not presented.",
+            "The grant changes or adds a policy_uri, or omits one presented during consent."
+          ),
     "7-1380-4": shapeRow(
       exactKeys(grant.source, ["kind", "id"]) &&
         text(record(grant.source).kind) !== undefined &&
@@ -901,11 +931,11 @@ export const AUTHORIZATION_GRANT_CASES = [
       }),
       "recipient commitments":
         grant.purpose_code === detail.purpose_code &&
-        grant.purpose_description === PURPOSE_DESCRIPTION &&
+        appendixPurposeDescription(grant) &&
         isDeepStrictEqual(grant.retention, RETENTION),
       "access mode": grant.access_mode === "continuous",
       "processing permissions": isDeepStrictEqual(grant.processing_permissions, [permission]),
-      "grant expiry": grant.expires_at === expiration,
+      "grant expiry": sameInstant(grant.expires_at, expiration),
     };
     const missing = Object.entries(terms)
       .filter(([, present]) => !present)
@@ -1016,10 +1046,10 @@ export const AUTHORIZATION_GRANT_CASES = [
             control.response?.status === 200 &&
               grantSchemaViolations(grant).length === 0 &&
               !JSON.stringify(grant).includes(description) &&
-              grant.expires_at === expiration &&
-              grant.purpose_description === PURPOSE_DESCRIPTION &&
+              sameInstant(grant.expires_at, expiration) &&
+              appendixPurposeDescription(grant) &&
               isDeepStrictEqual(grant.retention, RETENTION) &&
-              isDeepStrictEqual(record(grant.client).client_display, shown) &&
+              reviewedDisplayMatches(record(grant.client).client_display, control.review.shown?.clientDisplay) &&
               record(grant.client).client_id === family.client.id &&
               isDeepStrictEqual(record(grant.source).id, record(detail.source).id) &&
               resolvesRequestedSelection(grant) &&
@@ -1108,7 +1138,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             "Every row the grant definition requires is present; only optional rows were omitted.",
             "The issued grant omits a row that the grant definition makes required."
           ),
-          ...sectionSevenRows(grant, detail, shown, streams, shapeRow),
+          ...sectionSevenRows(grant, detail, control.review.shown?.clientDisplay, streams, shapeRow),
         },
       };
     }

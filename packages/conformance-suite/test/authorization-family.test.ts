@@ -639,7 +639,9 @@ test("AS-27c fails a target that answers the owner-dependent request with the pu
   assert.equal((await runFamilyCase(PUBLIC_ERROR, { families: { authorization } })).outcome, "fail");
 });
 
-test("AS-27c fails a target that accepts a publicly invalid bound once the owner state differs", async () => {
+// Core 1218: early validation is optional, so accepting the push alone is not a Fail. A push receipt that never opens to
+// a review decides nothing; the AS-27c fault (a code issued for the reversed bound) is the Fail path.
+test("AS-27c leaves a push accepted without a reachable review Not verified once the owner state differs", async () => {
   const stand = createAuthorizationStandIn();
   const state: { owner: boolean } = { owner: false };
   const authorization = {
@@ -659,7 +661,7 @@ test("AS-27c fails a target that accepts a publicly invalid bound once the owner
       },
     },
   };
-  assert.equal((await runFamilyCase(PUBLIC_ERROR, { families: { authorization } })).outcome, "fail");
+  assert.equal((await runFamilyCase(PUBLIC_ERROR, { families: { authorization } })).outcome, "not-verified");
 });
 
 test("AS-27f fails a grant whose date field carries the date-time type", async () => {

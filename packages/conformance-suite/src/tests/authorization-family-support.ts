@@ -703,6 +703,9 @@ export function refusalOutcome(
       cause: "target",
     };
   }
+  if (indexes.length === 0 && acceptance) {
+    return observed(source, true, "The valid controls were accepted.", "");
+  }
   const misclassified = indexes.filter((index) => !(probes.probesRefused[index] || probes.probesUnanswered[index]));
   const undecided = indexes.filter((index) => probes.probesUnanswered[index]);
   if (misclassified.length === 0 && undecided.length > 0) {

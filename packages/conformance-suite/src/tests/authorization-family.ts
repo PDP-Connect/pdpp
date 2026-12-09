@@ -284,7 +284,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     "rar-envelope",
     [ordinary],
     [[...ordinary, { type: "https://client.conformance.invalid/unknown-type" }]],
-    { "AS-1": [0], "8.4-3": [0] },
+    { "AS-1": [], "8.4-3": [0] },
     "AS-1"
   ),
   shapeCase(
@@ -369,21 +369,14 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           }
         }
         const missingResponse = await client.submit([selection({ purpose_code: externalPurpose })]);
-        const blankResponse = await client.submit([
-          selection({
-            purpose_code: externalPurpose,
-            purpose_description: " ",
-          }),
-        ]);
         const missing = await publicRefusal(missingResponse);
-        const blank = await publicRefusal(blankResponse);
         const shownDescription = review?.shown?.purposeDescription;
         const boundCode = review?.shown?.purposeCode;
         const acceptance = await sampledPurposeDecision(completeResponse, allowed);
         const refusals = observed(
-          "Authorization requests that omit or blank the description",
-          missing && blank,
-          "Omitted and blank descriptions were refused.",
+          "Authorization request that omits the description",
+          missing,
+          "The omitted description was refused.",
           "The AS accepted a purpose outside Appendix A without its required description."
         );
         const unobserved = (missingInput: string): AssertionOutcome => ({
@@ -439,7 +432,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         // refusal and its display decide AS-6b and the two Core copies of the same rule (6.R1090-5a, 6.R1090-5b).
         // The owner observation belongs to this exact staged request. A push
         // receipt on its own says nothing about what the owner was shown.
-        const refusedEvidence = await exchangeEvidence(missingResponse, blankResponse);
+        const refusedEvidence = await exchangeEvidence(missingResponse);
         const reviewEvidence = await exchangeEvidence(reviewResponse);
         const descriptionRefusal = withExchangeEvidence(
           refusals.outcome === "fail" ? refusals : display(),

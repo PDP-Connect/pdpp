@@ -91,7 +91,12 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       const outsideSchema = declaredViews.flatMap((view) => {
         const seeded = streams.find((stream) => stream.name === view.stream);
         return view.fields
-          .filter((field) => !seeded?.fields.includes(field))
+          .filter(
+            (field) =>
+              !(seeded?.expectedOwnerMetadata?.schemaFieldTypes
+                ? Object.hasOwn(seeded.expectedOwnerMetadata.schemaFieldTypes, field)
+                : seeded?.fields.includes(field))
+          )
           .map((field) => `${view.stream}/${view.view}.${field}`);
       });
       if (outsideSchema.length > 0) {
@@ -119,6 +124,9 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         return unverified(NO_SELECTION_HOOK);
       }
       evidence.push(...capturedExchanges(outcome));
+      if (outcome.status === 429 || outcome.status >= 500) {
+        return unverified(`HTTP ${outcome.status} did not decide the valid view selection.`, evidence);
+      }
       // The terminal authorization outcome decides, not the status class: a 302
       // can carry the error this request is about, or no outcome at all.
       if (outcome.status >= 300 && outcome.status < 400) {

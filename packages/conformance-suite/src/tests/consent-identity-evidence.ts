@@ -260,9 +260,7 @@ function unacceptedAuthorityCase(): ConformanceCase {
         return unverified("No target observation for the request naming an unaccepted source.");
       }
       // Offences first: a failure already observed is not discarded by a missing control or snapshot.
-      if (named.choose) {
-        return fail("A request naming an unaccepted source reached owner review.");
-      }
+      // A neutral/authenticated review hop is permitted; only the audit can establish retrieval or acceptance.
       const after = await arrange("declaration activity after", activity);
       const offence = after && namedAuthorityOffence(before, after);
       if (offence) {
