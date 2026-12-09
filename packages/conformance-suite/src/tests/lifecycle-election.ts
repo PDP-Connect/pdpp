@@ -8,6 +8,7 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import { entry, lifecycleCase, lifecycleControlGap, matches, object, time } from "./lifecycle-case.ts";
+import { credentialsOf, renewedCredentials } from "./lifecycle-live-token.ts";
 
 function hasLifecycleAnswer(response: PdppResponse, grant: LifecycleGrantFixture): boolean {
   const answer = entry(response, grant);
@@ -33,7 +34,8 @@ function matchesInstruction(
 
 async function elect(fixture: LifecycleFixture) {
   const expiresAt = T0 + 5 * DAY;
-  const grant = await fixture.issue({ expiresAt, tokenExpiresAt: expiresAt });
+  // Core fixes the grant's ending, not the access token's lifetime (spec-core.md:1578): ask only for the ending.
+  const grant = await fixture.issue({ expiresAt, refresh: true });
   if (!grant || grant.expiresAt !== expiresAt) {
     return null;
   }
@@ -75,7 +77,15 @@ const survivesRestore = lifecycleCase(
     if (beforeExpiry.status !== 200 || !hasLifecycleAnswer(beforeExpiry, grant)) {
       return inconclusive(`Restored lifecycle query returned no answer (${beforeExpiry.status}).`);
     }
-    const readBeforeExpiry = await fixture.read(grant.accessToken);
+    // The token issued at T0 has run out by now; a client reads with one it renews (spec-core.md:1578 binds the grant, not a token).
+    const renewed = await renewedCredentials(fixture, credentialsOf(grant));
+    if (!(renewed || matches(entry(beforeExpiry, grant), "active", "permitted"))) {
+      return fail("The restored advance election ended reads or held-data permission before expiry.");
+    }
+    if (!renewed) {
+      return inconclusive("No access token could be renewed after the restore to read before the expiry.");
+    }
+    const readBeforeExpiry = await fixture.read(renewed.accessToken);
     if (isNonDecision(readBeforeExpiry)) {
       return inconclusive(`Restored read returned non-decision status ${readBeforeExpiry}.`);
     }

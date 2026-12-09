@@ -6,7 +6,11 @@ import { isDeepStrictEqual } from "node:util";
 import { stopOutcomeOf } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
-import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
+import type {
+  LifecycleFixture,
+  LifecycleGrantFixture,
+  LifecyclePackageFixture,
+} from "../harness/lifecycle-deployment.ts";
 import { ObservedConformanceFailure } from "../harness/observed-conformance-failure.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
@@ -29,6 +33,8 @@ import {
   time,
 } from "./lifecycle-case.ts";
 import { refusedByStatus, tokenDecision } from "./lifecycle-issuance.ts";
+import type { HeldCredentials } from "./lifecycle-live-token.ts";
+import { credentialsOf, renewedAt } from "./lifecycle-live-token.ts";
 
 const served = (status: number): boolean => status >= 200 && status < 300;
 
@@ -180,6 +186,49 @@ const withdrawThenErase = lifecycleCase(
   }
 );
 
+/**
+ * Renew the held token at `at`, then ask whether the grant is still open: it answers active with held data permitted
+ * and, when a token was renewed, a read with it is served. A grant the product has already ended is a failure however
+ * the renewal went; a renewal that failed on a grant that still answers open leaves nothing to read with, so the
+ * case could not arrange its read.
+ */
+async function renewedWhileOpen(
+  fixture: LifecycleFixture,
+  query: LifecycleClient,
+  grant: LifecycleGrantFixture,
+  held: HeldCredentials,
+  at: number,
+  readToo: boolean
+): Promise<{ readonly verdict: CaseVerdict } | { readonly held: HeldCredentials }> {
+  const renewed = await renewedAt(fixture, held, at);
+  const answersOpen = matches(entry(await query(grant), grant), "active", "permitted");
+  const readServed = renewed && readToo ? (await fixture.read?.(renewed.accessToken)) === 200 : true;
+  if (!(answersOpen && readServed)) {
+    return { verdict: fail("Expiry or an advance election ended reads before the reviewed expiry.") };
+  }
+  return renewed
+    ? { held: renewed }
+    : {
+        verdict: notRun(
+          reason.fixture("renewable-access-token", "No access token could be renewed for a read near the expiry.")
+        ),
+      };
+}
+
+/**
+ * A client renews its token when it needs one: two hours before the ending for the early read, and just before the
+ * ending for the read after it. Returns the token held just before the ending, or the verdict that stopped the case.
+ */
+async function heldBeforeEnding(
+  fixture: LifecycleFixture,
+  query: LifecycleClient,
+  grant: LifecycleGrantFixture,
+  deadline: number
+): Promise<{ readonly verdict: CaseVerdict } | { readonly held: HeldCredentials }> {
+  const early = await renewedWhileOpen(fixture, query, grant, credentialsOf(grant), deadline - 2 * HOUR, true);
+  return "verdict" in early ? early : renewedWhileOpen(fixture, query, grant, early.held, deadline - HOUR / 2, false);
+}
+
 const expiry = (advanceElection: boolean) =>
   lifecycleCase(
     "AS-42",
@@ -195,31 +244,26 @@ const expiry = (advanceElection: boolean) =>
         );
       }
       const deadline = T0 + DAY;
-      const grant = await fixture.issue({ expiresAt: deadline, tokenExpiresAt: deadline });
-      if (
-        !grant ||
-        grant.expiresAt !== deadline ||
-        grant.tokenExpiresAt < deadline ||
-        (await fixture.read(grant.accessToken)) !== 200
-      ) {
+      // Core fixes the grant's ending, not the access token's lifetime (spec-core.md:1571). Ask only for the ending
+      // and renew the token a real client would hold by then.
+      const grant = await fixture.issue({ expiresAt: deadline, refresh: true });
+      if (!grant || grant.expiresAt !== deadline || (await fixture.read(grant.accessToken)) !== 200) {
         return notRun(reason.fixture("successful-pre-expiry-read", "No working read before grant expiry."));
       }
       if (advanceElection && !(await fixture.ownerErase(grant.grantId, "at-end")).acknowledged) {
         return fail("The AS did not acknowledge the advance election.");
       }
-      await fixture.advanceTo(deadline - 2 * HOUR);
-      if (
-        !matches(entry(await query(grant), grant), "active", "permitted") ||
-        (await fixture.read(grant.accessToken)) !== 200
-      ) {
-        return fail("Expiry or an advance election ended reads before the reviewed expiry.");
+      const arranged = await heldBeforeEnding(fixture, query, grant, deadline);
+      if ("verdict" in arranged) {
+        return arranged.verdict;
       }
+      const heldAtEnding = arranged.held;
       await fixture.advanceTo(deadline);
       const afterResponse = await query(grant);
       const after = entry(afterResponse, grant);
       const { value: expiredRead, exchanges: expiredExchange } = await recorded(
         fixture,
-        async () => (await fixture.read?.(grant.accessToken)) ?? 0
+        async () => (await fixture.read?.(heldAtEnding.accessToken)) ?? 0
       );
       if (
         !matches(after, "expired", advanceElection ? "erase" : "permitted", deadline) ||
@@ -1499,7 +1543,9 @@ const heldDataAtExpiry = (elected: boolean) =>
     "protocol-visible",
     async (fixture, query) => {
       const deadline = T0 + DAY;
-      const grant = await fixture.issue({ expiresAt: deadline, tokenExpiresAt: deadline });
+      // This case asks the lifecycle operation only, and that accepts an expired token (spec-core.md:2555), so it
+      // needs a grant ending and no access-token lifetime.
+      const grant = await fixture.issue({ expiresAt: deadline });
       if (!grant || grant.expiresAt !== deadline || !matches(entry(await query(grant), grant), "active", "permitted")) {
         return notRun(
           reason.fixture("active-grant-with-controlled-expiry", "No observable active grant with a controlled expiry.")
