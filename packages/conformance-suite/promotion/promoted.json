@@ -1,18 +1,5 @@
 [
   {
-    "test": "family:4.6-5b/record-keys-used-exactly-as-stored",
-    "reviewer": "muse/dot review job pdpp-conf-promo-t0-02-1209",
-    "coreLines": [
-      402
-    ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "Directly probes Core 402 no Unicode/case normalization.",
-    "reviewerFamily": "muse",
-    "makerFamily": "claude",
-    "sourceHash": "37dd7af78b1ff976fc5e191673c530a1357ea190600c3cbe0e894bbbc38f919a",
-    "sourceHashScope": "case"
-  },
-  {
     "test": "family:4.7-14a/explicit-fields-syntax-before-stream",
     "reviewer": "muse/dot review job pdpp-conf-promo-p1a-1209",
     "coreLines": [
@@ -162,6 +149,21 @@
     "sourceHashScope": "case"
   },
   {
+    "test": "family:7.18-29/token-family-owner-erasure-confirmation",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i5t1-01-1209",
+    "coreLines": [
+      1652
+    ],
+    "commit": "54b6cbab3e90fc1d5698a14a1633540d6fffe72f",
+    "note": "Promote the disclaimer slice, not an unverified attribution of the capture to the product. | kit check pdpp-conf-kitcheck-i5t1-1-1209: conformance/src/vana-ps-owner-ending.ts:92",
+    "partial": true,
+    "unchecked": "Scope, exceptions, delivery limits and dates in the confirmation.",
+    "makerFamily": "claude",
+    "reviewerFamily": "dot",
+    "sourceHash": "90da783564525459d4391cf37ca98308f59230c40bd2421ae7c949092b251cc3",
+    "sourceHashScope": "case"
+  },
+  {
     "test": "family:7.24-3/authorization-family-retention-duration-is-whole-days",
     "reviewer": "muse/dot review job pdpp-conf-promo-t2-02-1209",
     "coreLines": [
@@ -186,8 +188,8 @@
     "note": "Advertised kinds and self-export flag match served client/owner reads; refused direction stays unresolved. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/src/vana-ps-resource-probes.ts:55",
     "partial": true,
     "unchecked": "self-export flag when owner read is refused, and unprobed profile kinds",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "7b6793776cb6656cbb82ee7960f4510922a0e62ca8c9a905e38115d532a82a70",
     "sourceHashScope": "case"
   },
@@ -478,8 +480,8 @@
     "note": "Issuer list and query base are held against kit inventory and a live stream listing. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/src/vana-ps-resource-probes.ts:46",
     "partial": true,
     "unchecked": "401 WWW-Authenticate challenge",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "333f796f94a964b07079067792de4d6ab9544d1aeb749ea93eea6d0481c0ec35",
     "sourceHashScope": "case"
   },
@@ -709,8 +711,8 @@
     "note": "Pass requires the rendered review to identify the record, explain the identifier remains when its field is withheld, and issue the restricted stream on acceptance. | kit check pdpp-conf-kitcheck-i3t1-1-1209: conformance/src/vana-ps-page.ts:802",
     "partial": true,
     "unchecked": "omitting an optional stream or refusing a required stream when envelope disclosure is unacceptable",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "b13d2487427ae4e748cf35c0943806cd573f5853853aac027357222d248d7867",
     "sourceHashScope": "case"
   },
@@ -748,8 +750,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Root required naming a nested-only field is refused, Core 800. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/scripts/vana-target.sh:646",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -763,8 +765,8 @@
     "note": "Display metadata keyed by a nested-only field is refused, Core 817. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/scripts/vana-target.sh:646",
     "partial": true,
     "unchecked": "optional label/meaning handling for declared keys",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -778,8 +780,8 @@
     "note": "A lone wildcard control reaches review while mixed and duplicated wildcard variants must terminally refuse as invalid_authorization_details.",
     "partial": true,
     "unchecked": "wildcard requesting all permitted fields, required_fields freezing, and view exclusivity",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -915,20 +917,6 @@
     "sourceHashScope": "case"
   },
   {
-    "test": "legacy:AS-14/reserved-ai-training-permission-refused",
-    "reviewer": "muse/dot review job pdpp-conf-promo-t0-01-1209",
-    "coreLines": [
-      1124,
-      2527
-    ],
-    "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
-    "note": "No record in input; Core 1124 reserves the permission and 2527 requires invalid_authorization_details refusal, with ordinary control.",
-    "reviewerFamily": "muse",
-    "makerFamily": "claude",
-    "sourceHash": "ca0209e4d83cc1ad544c6de9466f06eee58f1146f599a2d09e697beb950af355",
-    "sourceHashScope": "case"
-  },
-  {
     "test": "legacy:AS-14/unregistered-permission-not-advertised",
     "reviewer": "muse/dot review job pdpp-conf-rejudge-w1-dot-03-1209",
     "coreLines": [
@@ -953,8 +941,8 @@
     "note": "A never-issued revision must yield no grant/token and a decoded revision refusal, with a genuine-revision control succeeding; other refusal shapes are inconclusive, not fail.",
     "partial": true,
     "unchecked": "binding exact instances/decision fields and stale approval after eligibility or revision changes",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "01fca77c3400df69898f40845251bfa25802484d0239f9c0ae8abb184cc04cce",
     "sourceHashScope": "case"
   },
@@ -967,8 +955,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Control preset accepted and duplicate-stream preset refused, matching Core 1318-1319. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/src/vana-ps-adapter.ts:955",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "d93fde361320fd6e2908dd300b2177f4f01ddb9b8f3455833c81fd1148903c65",
     "sourceHashScope": "case"
   },
@@ -982,8 +970,8 @@
     "note": "Only cursor_field is probed; primary_key half of Core 787 is unchecked. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/src/vana-ps-adapter.ts:955",
     "partial": true,
     "unchecked": "primary_key referencing an undeclared field",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "09d0588e5d797c1364936404967c7ac562d3c74f31f1a9070766d97b2e9a93bf",
     "sourceHashScope": "case"
   },
@@ -1056,8 +1044,8 @@
     "note": "Rotation, invalid_grant on replay, inactive introspection, and RS refusal of both family access tokens are all required, with pre-replay serving controls.",
     "partial": true,
     "unchecked": "refresh issuance only for continuous grants, single_use windows, and fresh authorization after reuse",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "a7d6e2f23e89c4eb1479861fa3c5e60dc319b9567ed37cb3ea7a3a4efaba35c3",
     "sourceHashScope": "case"
   },
@@ -1071,8 +1059,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "Each structural/language-tag rule is probed at each localizable position with valid controls. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/scripts/vana-target.sh:646",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "34b510c9228b7e1f5f0f563b66637bc59bbe4bbf0d023190771898948bb773a2",
     "sourceHashScope": "case"
   },
@@ -1086,8 +1074,8 @@
     "note": "Unregistered source kind refused against accepted connector baseline, Core 1112. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/scripts/vana-target.sh:646",
     "partial": true,
     "unchecked": "RS/client interpretation of unrecognized grant source.kind",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "3a0472e67700d30a8228083eb2d581f04b2aa6d45656b8084fa4e6abff406140",
     "sourceHashScope": "case"
   },
@@ -1101,9 +1089,24 @@
     "note": "Baseline with mutable_state/append_only accepted; snapshot refused per Core 278. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/scripts/vana-target.sh:646",
     "partial": true,
     "unchecked": "RS interpretation of unrecognized semantics",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:AS-22/untagged-declaration-label",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i5t1-01-1209",
+    "coreLines": [
+      858
+    ],
+    "commit": "54b6cbab3e90fc1d5698a14a1633540d6fffe72f",
+    "note": "Promote this rendered-label oracle and credit a product run only with an authentic owner-surface capture. | kit check pdpp-conf-kitcheck-i5t1-1-1209: conformance/src/vana-ps-declare.ts:188",
+    "partial": true,
+    "unchecked": "Other declaration admission and language-map duties.",
+    "makerFamily": "claude",
+    "reviewerFamily": "dot",
+    "sourceHash": "ccf57ce34701abe3a095b118a75968fd57f5b21e4c8aef97792dd39749dd556d",
     "sourceHashScope": "case"
   },
   {
@@ -1197,8 +1200,8 @@
     ],
     "commit": "4a3e5215390446b7f8e3ab3663f94eac18b9b66f",
     "note": "String flag refused against boolean baseline, Core 791. | kit check pdpp-conf-kitcheck-i3t1-2-1209: conformance/scripts/vana-target.sh:646",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -1213,6 +1216,21 @@
     "reviewerFamily": "muse",
     "makerFamily": "claude",
     "sourceHash": "5d2845ee692f07dc1876d05cadd1b43bb2f08b6e61ee77aa78247eea4b6210fe",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:AS-31/retention-selection-rejects-non-day-duration",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i5t1-03-1209",
+    "coreLines": [
+      1847
+    ],
+    "commit": "54b6cbab3e90fc1d5698a14a1633540d6fffe72f",
+    "note": "The valid-duration control and sampled decoded OAuth refusals decide the AS-side grammar on the exercised entry point, subject to source attribution of both answers.",
+    "partial": true,
+    "unchecked": "client-side disposal; unsampled duration grammar and other entry points",
+    "makerFamily": "claude",
+    "reviewerFamily": "dot",
+    "sourceHash": "d5fd45d79974cf8c9eb2955f6bdae78322608028f58a75f44ce94b7da4fcc04e",
     "sourceHashScope": "case"
   },
   {
@@ -1284,8 +1302,8 @@
     "note": "The token-response grant for the issued grant_id must carry exactly the reviewed unnarrowed wildcard field set. | kit check pdpp-conf-kitcheck-i3t1-1-1209: conformance/vana-personal-server.target.json:226",
     "partial": true,
     "unchecked": "other complete-grant terms, one element per covered grant, and refresh responses",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "901f2f64157c894d2f7e985bc456bfb1b4daee5e7becf2baafeaa68f62279c3c",
     "sourceHashScope": "case"
   },
@@ -1535,8 +1553,8 @@
     "note": "A complete unregistered-purpose detail must be accepted and the same detail without a description refused; a refusal not attributed to registry membership is inconclusive because local policy may reject.",
     "partial": true,
     "unchecked": "displaying the purpose description and final issuance",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "5ea9c5a99491fdeec16458bb67ddc1de2f84a12f6774c7b8a68ed9523b889be4",
     "sourceHashScope": "case"
   },
@@ -1593,8 +1611,8 @@
     "note": "Direct blob GETs prove either no range support or a 206 with exact bytes plus Accept-Ranges: bytes. | kit check pdpp-conf-kitcheck-i3t1-1-1209: conformance/src/vana-ps-adapter.ts:1635",
     "partial": true,
     "unchecked": "other direct-response headers and range semantics beyond the first bytes",
-    "makerFamily": "claude",
     "reviewerFamily": "muse",
+    "makerFamily": "claude",
     "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
     "sourceHashScope": "case"
   },
@@ -1627,6 +1645,23 @@
     "reviewerFamily": "muse",
     "makerFamily": "claude",
     "sourceHash": "83c1470ece4abd42be0108dc72c2ac02a039656f41bb44e45b345ec26a382d8d",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:RS-1/recorded-owner-delete-endpoint",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i5t1-03-1209",
+    "coreLines": [
+      2339,
+      2343,
+      2579
+    ],
+    "commit": "54b6cbab3e90fc1d5698a14a1633540d6fffe72f",
+    "note": "With independently sourced authority and archive, the evaluator verifies the ordinary route's acknowledged deletion response, not the persistence of the deletion.",
+    "partial": true,
+    "unchecked": "post-delete absence and other authorization/deletion paths",
+    "makerFamily": "claude",
+    "reviewerFamily": "dot",
+    "sourceHash": "5f0a42ea6b2f96ad5e8ac143e803049fdd8c6f97d516f3e1a74ea637272e68aa",
     "sourceHashScope": "case"
   },
   {
@@ -2164,6 +2199,24 @@
     "sourceHashScope": "case"
   },
   {
+    "test": "legacy:RS-7/consent-time-update-outside-window-emits-tombstone",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i5t1-01-1209",
+    "coreLines": [
+      313,
+      325,
+      337,
+      1516
+    ],
+    "commit": "54b6cbab3e90fc1d5698a14a1633540d6fffe72f",
+    "note": "One mutable consent-time exit is covered, not overall sync conformance. | kit check pdpp-conf-kitcheck-i5t1-1-1209: conformance/src/vana-ps-blobhttp.ts:604",
+    "partial": true,
+    "unchecked": "Other sync horizons, expiry and pagination cases.",
+    "makerFamily": "claude",
+    "reviewerFamily": "dot",
+    "sourceHash": "cf5ad5d9c1f23c2701e0ff214e92a57e13efc4a81bd786f720f7b6de2811e943",
+    "sourceHashScope": "case"
+  },
+  {
     "test": "legacy:RS-7/deletion-surfaces-as-a-tombstone",
     "reviewer": "muse/dot review job pdpp-conf-promo-t1-03-1209",
     "coreLines": [
@@ -2241,6 +2294,23 @@
     "reviewerFamily": "muse",
     "makerFamily": "claude",
     "sourceHash": "e5a85844414404c02efe76d38aa214d9612d0699a03d04add5194434f71c7e70",
+    "sourceHashScope": "case"
+  },
+  {
+    "test": "legacy:RS-9/owner-view-and-fields-are-mutually-exclusive",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i5t1-03-1209",
+    "coreLines": [
+      2222,
+      2223,
+      2412
+    ],
+    "commit": "54b6cbab3e90fc1d5698a14a1633540d6fffe72f",
+    "note": "Two independently successful single-selector owner requests support attributing the structured rejection of the combined request to the list mutex.",
+    "partial": true,
+    "unchecked": "client-token view rules and owner detail reads",
+    "makerFamily": "claude",
+    "reviewerFamily": "dot",
+    "sourceHash": "4a2782921b30f36c57e0ce355015fbff964834c20e9d9acd565d27d49bf7c975",
     "sourceHashScope": "case"
   }
 ]
