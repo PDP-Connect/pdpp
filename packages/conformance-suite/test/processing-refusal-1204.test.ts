@@ -129,7 +129,7 @@ for (const nested of [
   { data: { access_token: "synthetic" } },
   { id_token: "synthetic" },
   { device_code: "synthetic" },
-  { details: [{ grant_id: "g1" }] },
+  { details: [{ token: "synthetic" }] },
 ]) {
   test(`AS-14 fails a refusal that carries a credential as ${JSON.stringify(nested)}`, async () => {
     const result = await judge((permissions) =>
@@ -138,6 +138,18 @@ for (const nested of [
     assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }
+
+test("AS-14 does not fail a refusal whose diagnostic only names a grant or holds an empty token", async () => {
+  const result = await judge((permissions) =>
+    permissions === unknown
+      ? {
+          status: 400,
+          body: { error: "invalid_authorization_details", details: [{ grant_id: "g1", token: null }], grant: "none" },
+        }
+      : undefined
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
 
 test("AS-14 does not fail a refusal whose structured error names a code", async () => {
   const result = await judge((permissions) =>

@@ -25,17 +25,12 @@ const MALFORMED_PERMISSIONS: readonly unknown[] = [
   [unknown, "https://pdpp.dev/processing/ai_training"],
 ];
 
-/** Credential members are named recursively; `code` is sensitive only at the response level. */
-const CREDENTIAL_MEMBERS = new Set([
-  "access_token",
-  "refresh_token",
-  "id_token",
-  "device_code",
-  "authorization_details",
-  "grant_id",
-  "grant",
-  "token",
-]);
+/**
+ * Members whose non-empty string value is an issued credential, wherever the answer nests it (Core 1126: no ordinary
+ * grant in place of the detail). A member that only names a grant, or holds a null or object placeholder, is a
+ * diagnostic and not issuance.
+ */
+const CREDENTIAL_MEMBERS = new Set(["access_token", "refresh_token", "id_token", "device_code", "token"]);
 const carriesCredential = (value: unknown): boolean => {
   if (Array.isArray(value)) {
     return value.some(carriesCredential);
@@ -43,15 +38,10 @@ const carriesCredential = (value: unknown): boolean => {
   if (typeof value !== "object" || value === null) {
     return false;
   }
-  return Object.entries(value).some(([name, member]) => {
-    if (name === "authorization_details") {
-      return false;
-    }
-    const credentialValue =
-      (typeof member === "string" && member.length > 0) ||
-      (typeof member === "object" && member !== null && (!Array.isArray(member) || member.length > 0));
-    return (CREDENTIAL_MEMBERS.has(name) && credentialValue) || carriesCredential(member);
-  });
+  return Object.entries(value).some(
+    ([name, member]) =>
+      (CREDENTIAL_MEMBERS.has(name) && typeof member === "string" && member.length > 0) || carriesCredential(member)
+  );
 };
 const issuesCredential = (reply: { readonly body: unknown }) => {
   if (typeof reply.body === "string") {

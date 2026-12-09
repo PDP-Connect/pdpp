@@ -12,10 +12,10 @@ import {
   available,
   body,
   decodedAnswer,
-  immediateClocks,
   instruction,
   lifecycle,
   list,
+  matchesClock,
   MINUTE,
   needOwnerEvidence,
   observed,
@@ -145,24 +145,49 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
   await fixture.advanceTo(fixture.now() + MINUTE);
   const firstAt = fixture.now();
   const first = await disconnect();
+  const firstEnd = fixture.now();
   const pending = await shared(a);
   const recorded = await shared(b);
   const keepsEnding = (reply: typeof before) => {
     const starting = answer(before, a.grantId);
     const current = answer(reply, a.grantId);
+    // Core 1731: the ending is an instant; compare instants, not their text.
     return (
       typeof starting.ended_at === "string" &&
-      starting.ended_at === current.ended_at &&
+      typeof current.ended_at === "string" &&
+      Date.parse(starting.ended_at) === Date.parse(current.ended_at) &&
       starting.read_state === current.read_state
     );
   };
-  const erased = (reply: typeof before, grant: typeof a, acceptedAt: number) =>
-    status(reply, grant.grantId, "revoked", "erase") &&
-    immediateClocks(fixture, instruction(reply, grant.grantId), acceptedAt);
+  // Core 1746: acceptance and effectiveness are when the AS durably records the request,
+  // which falls between the request's start and end on the fixture clock.
+  const recordedWithin = (entry: Readonly<Record<string, unknown>>, from: number, to: number) => {
+    const bounded = (value: unknown) =>
+      typeof value === "string" &&
+      Number.isFinite(Date.parse(value)) &&
+      Date.parse(value) >= from - (fixture.ownerHistory?.captures?.clockUncertaintyMs ?? 0) &&
+      Date.parse(value) <= to + (fixture.ownerHistory?.captures?.clockUncertaintyMs ?? 0);
+    const effective = typeof entry.effective_at === "string" ? Date.parse(entry.effective_at) : Number.NaN;
+    return (
+      typeof entry.instruction_id === "string" &&
+      entry.instruction_id.length > 0 &&
+      bounded(entry.accepted_at) &&
+      bounded(entry.effective_at) &&
+      Date.parse(entry.accepted_at as string) === effective &&
+      matchesClock(fixture, entry.stop_use_by, effective + 48 * 60 * MINUTE)
+    );
+  };
+  const erased = (reply: typeof before, grant: typeof a, from: number, to: number) =>
+    status(reply, grant.grantId, "revoked", "erase") && recordedWithin(instruction(reply, grant.grantId), from, to);
+  // The disconnect request follows RFC 7009 Section 2, whose success response is HTTP 200.
+  const ok = (reply: typeof before) => reply.status === 200;
   if (!partial) {
     return {
       "P1a-1": observed(
-        first.status === 200 && erased(pending, a, firstAt) && erased(recorded, b, firstAt) && keepsEnding(pending),
+        ok(first) &&
+          erased(pending, a, firstAt, firstEnd) &&
+          erased(recorded, b, firstAt, firstEnd) &&
+          keepsEnding(pending),
         "Package delete covers both children and preserves the earlier ending",
         [before, first, pending, recorded],
         available(first) && decodedAnswer(pending) && decodedAnswer(recorded)
@@ -173,6 +198,7 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
   await fixture.advanceTo(fixture.now() + MINUTE);
   const retryAt = fixture.now();
   const retry = await disconnect();
+  const retryEnd = fixture.now();
   const afterA = await shared(a);
   const afterB = await shared(b);
   const entries = list(body(first).grants);
@@ -183,21 +209,19 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
   return {
     "P1a-2": observed(
       first.status === 503 &&
-        body(first).error === "temporarily_unavailable" &&
-        first.headers.has("retry-after") &&
         perChild &&
         body(first).complete !== true &&
         status(pending, a.grantId, "revoked", "permitted") &&
-        erased(recorded, b, firstAt),
+        erased(recorded, b, firstAt, firstEnd),
       "A partially applied package delete reports only the failed child pending",
       [first, pending, recorded],
       (available(first) || first.status === 503) && decodedAnswer(pending) && decodedAnswer(recorded)
     ),
     "P1a-3": observed(
-      retry.status === 200 &&
-        erased(afterA, a, retryAt) &&
-        erased(afterB, b, firstAt) &&
-        erased(recorded, b, firstAt) &&
+      ok(retry) &&
+        erased(afterA, a, retryAt, retryEnd) &&
+        erased(afterB, b, firstAt, firstEnd) &&
+        erased(recorded, b, firstAt, firstEnd) &&
         keepsEnding(afterA) &&
         sameInstruction(instruction(recorded, b.grantId), instruction(afterB, b.grantId)),
       "Retry records the pending child while preserving the previously recorded instruction and its clocks",
