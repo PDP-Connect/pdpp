@@ -983,6 +983,23 @@ export function createAuthorizationStandIn(
     },
   };
 
+  async function retainedDeclaration(sourceId: string, revision: string) {
+    const retained = await declarations.read?.(sourceId, revision);
+    if (retained !== undefined || sourceId !== currentDeclaration.id || revision !== currentDeclaration.version) {
+      return retained;
+    }
+    // The preinstalled synthetic selection fixture is retained independently of the declaration-admission probes.
+    return structuredClone({
+      source: { id: currentDeclaration.id, kind: currentDeclaration.kind },
+      declaration_version: currentDeclaration.version,
+      streams: currentDeclaration.streams.map(({ name, views }) => ({
+        name,
+        views: Object.entries(views ?? {}).map(([id, fields]) => ({ id, fields })),
+      })),
+      selection_presets: Object.entries(currentDeclaration.presets ?? {}).map(([id, streams]) => ({ id, streams })),
+    });
+  }
+
   const family: AuthorizationStandIn = {
     companionAuthorization,
     kind: "authorization",
@@ -999,22 +1016,8 @@ export function createAuthorizationStandIn(
       ),
     declarations: {
       ...declarations,
-      async read(sourceId, revision) {
-        const retained = await declarations.read(sourceId, revision);
-        if (retained !== undefined || sourceId !== currentDeclaration.id || revision !== currentDeclaration.version) {
-          return retained;
-        }
-        // The preinstalled synthetic selection fixture is retained independently of the declaration-admission probes.
-        return structuredClone({
-          source: { id: currentDeclaration.id, kind: currentDeclaration.kind },
-          declaration_version: currentDeclaration.version,
-          streams: currentDeclaration.streams.map(({ name, views }) => ({
-            name,
-            views: Object.entries(views ?? {}).map(([id, fields]) => ({ id, fields })),
-          })),
-          selection_presets: Object.entries(currentDeclaration.presets ?? {}).map(([id, streams]) => ({ id, streams })),
-        });
-      },
+      input: retainedDeclaration,
+      read: retainedDeclaration,
     },
     representativeSessions: {
       ...REPRESENTATIVE_SESSIONS,

@@ -190,7 +190,17 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   readonly declarationAcceptance?: DeclarationAcceptance;
   readonly declarations?: {
     readonly admit: (document: unknown, protectedResource?: string) => Promise<"accepted" | "rejected" | "violation">;
-    readonly read: (source: string, revision: string) => Promise<unknown>;
+    /**
+     * The declaration the suite takes as an input to build its requests (names of presets and views): the publisher's
+     * own copy, not an answer of the product. A target that cannot read back what the product retains supplies only
+     * this. Without it the suite uses `read`, as before.
+     */
+    readonly input?: (source: string, revision: string) => Promise<unknown>;
+    /**
+     * What the product serves back for an accepted declaration revision. Tests that judge retention (AS-12 view
+     * membership, 5.10-4 equivocation) require it and are Not run without it. It never stands in for an input.
+     */
+    readonly read?: (source: string, revision: string) => Promise<unknown>;
     readonly fetch: (scenario: DeclarationFetchScenario) => Promise<DeclarationFetchTrace | null>;
   };
   /**

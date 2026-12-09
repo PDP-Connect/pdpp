@@ -63,6 +63,14 @@ const declaration = {
 };
 
 const [books] = declaration.streams;
+
+/** What the product serves back for an accepted revision. A target that supplies only the declaration as input has none: the test is Not run. */
+function readBack(registry: NonNullable<AuthorizationFamily["declarations"]>) {
+  return requiredObservation(
+    registry.read,
+    reason.control("declarations.read", "What the product serves back for an accepted declaration revision")
+  );
+}
 const REPRESENTATIVE_LABEL = /on behalf of the data subject.+legal representative/u;
 /** An absolute URI (RFC 3986 section 4.3): a scheme and no fragment-only or relative reference. */
 const isAbsoluteUri = (value: unknown): boolean => typeof value === "string" && URL.canParse(value);
@@ -426,16 +434,14 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       family.declarations,
       reason.control("declarations", "Operator declaration admission control")
     );
+    const read = readBack(registry);
     const withView = (field: string) => ({
       ...declaration,
       streams: [{ ...books, views: [{ id: "overview", label: "Overview", fields: [field] }] }],
     });
     const valid = await registry.admit(withView("title"));
     const outside = await registry.admit({ ...withView("outside"), declaration_version: "independent-view" });
-    const retained = isDeepStrictEqual(
-      await registry.read(source.id, declaration.declaration_version),
-      withView("title")
-    );
+    const retained = isDeepStrictEqual(await read(source.id, declaration.declaration_version), withView("title"));
     // AS-12 is a refusal duty: an admitted out-of-schema view breaks it whatever the control did. A valid view that
     // is not admitted and read back unchanged shows no refusal that the missing field caused.
     if (outside === "accepted") {
@@ -1047,6 +1053,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       family.declarations,
       reason.control("declarations", "Accepted declaration revision readback")
     );
+    const read = readBack(registry);
     const equivocated = { ...declaration, display: { name: "Changed at the same key" } };
     // 'r1' sorts before the retained 'r9', so admitting it tests whether declaration_version is read as an order.
     const opaque = { ...equivocated, declaration_version: "r1" };
@@ -1054,10 +1061,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       (await registry.admit(declaration)) === "accepted" &&
       (await registry.admit(structuredClone(declaration))) === "accepted" &&
       (await registry.admit(equivocated)) === "rejected" &&
-      isDeepStrictEqual(await registry.read(source.id, declaration.declaration_version), declaration);
+      isDeepStrictEqual(await read(source.id, declaration.declaration_version), declaration);
     const unordered =
       (await registry.admit(opaque)) === "accepted" &&
-      isDeepStrictEqual(await registry.read(source.id, opaque.declaration_version), opaque);
+      isDeepStrictEqual(await read(source.id, opaque.declaration_version), opaque);
     return {
       byRecord: {
         "5.10-4": observed(

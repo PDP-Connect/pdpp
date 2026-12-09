@@ -14,8 +14,15 @@ import { stop } from "../harness/stop.ts";
 
 type DeclarationReader = Pick<AuthorizationFamily, "declarations">;
 
+/** The declaration as an input to a request. `input` is the publisher's copy; `read` is only the fallback of a target that has no `input`. */
+function declarationInput(family: DeclarationReader): Promise<unknown> | undefined {
+  const { declarations } = family;
+  const reader = declarations?.input ?? declarations?.read;
+  return reader?.(FIXTURE.source, FIXTURE.revision);
+}
+
 async function selectionDeclaration(family: DeclarationReader): Promise<unknown> {
-  const declaration = await family.declarations?.read(FIXTURE.source, FIXTURE.revision);
+  const declaration = await declarationInput(family);
   if (!isRetainedDeclaration(declaration, FIXTURE.source, FIXTURE.revision)) {
     throw stop.fixture(
       "retained-selection-declaration",
@@ -66,7 +73,7 @@ export async function declaredSelectionRequest(
   request: unknown,
   fieldWildcardCounts = false
 ): Promise<Extract<SentRequest, { kind: "valid" }> | undefined> {
-  const declaration = await family.declarations?.read(FIXTURE.source, FIXTURE.revision).catch(() => undefined);
+  const declaration = await declarationInput(family)?.catch(() => undefined);
   return isRetainedDeclaration(declaration, FIXTURE.source, FIXTURE.revision) &&
     namesOnlyDeclaredSelections(declaration, request, fieldWildcardCounts)
     ? { kind: "valid", reviewResolution: "declared-selection" }
