@@ -331,6 +331,14 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   readonly ordinaryDetail: Readonly<Record<string, unknown>>;
   /** Ordinary read with the token under the selected 0.1 contract. */
   read: (token: string) => Promise<Response>;
+  /**
+   * For a target whose grant expiry comes only from operator policy, not from an owner choice at approval: a second
+   * client the operator configured with a short grant lifetime, with the same members as this family and an
+   * `advanceTo` that returns once the product's own clock has passed the instant. The grant-expiry cases then ask for
+   * no expiry and judge against the expiry the product states for the issued grant. Omit when the owner can choose
+   * the expiry; the cases then request one through `approve`.
+   */
+  readonly shortLived?: TokenLifecycleFamily;
 }
 
 export type TokenLifecycleFault =
