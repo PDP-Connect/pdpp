@@ -16,6 +16,7 @@ import { PROFILE_EVIDENCE_CASE } from "../src/tests/resource-family-evidence-pro
 import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
 
 const OLD_CLAIM = /No evidence was delivered\./u;
+const EMPTY_INVENTORY = /Complete empty evidence-type inventory/u;
 const SECOND_INSTANCE = /second stored instance/u;
 const MANIFEST = /role-manifest: boot file/u;
 
@@ -110,7 +111,18 @@ test("without an evidence profile the item duties are Not verified and the condi
       };
     };
     const without = await run(rest as ResourcesFamily);
-    for (const id of ["4.7-28.1", "4.7-28.2a", "4.7-28.2b", "4.7-28.3", "4.7-28.4", "RS-28a", "4.7-8a", "4.7-8b", "4.7-29a", "RS-28b"]) {
+    for (const id of [
+      "4.7-28.1",
+      "4.7-28.2a",
+      "4.7-28.2b",
+      "4.7-28.3",
+      "4.7-28.4",
+      "RS-28a",
+      "4.7-8a",
+      "4.7-8b",
+      "4.7-29a",
+      "RS-28b",
+    ]) {
       assert.equal(without(id).outcome, "not-verified", id);
     }
     const inventory = { types: [], source: "Independent evidence-type inventory", sha256: "b".repeat(64) } as const;
@@ -122,7 +134,7 @@ test("without an evidence profile the item duties are Not verified and the condi
       const applicability = empty(id);
       assert.equal(applicability.outcome, "not-applicable", id);
       const text = JSON.stringify(applicability);
-      assert.match(text, /Complete empty evidence-type inventory/u, id);
+      assert.match(text, EMPTY_INVENTORY, id);
       assert.doesNotMatch(text, OLD_CLAIM, id);
     }
     for (const id of ["4.7-28.1", "RS-28a"]) {

@@ -526,7 +526,8 @@ const declarations = {
 // The app's own pass must be on a duty the declaration leaves with the app: a pass on a duty the service holds
 // names no part the suite assessed, so it is not the app's own pass.
 const OWN_RECORD = CORE_RECORDS.find(
-  (r) => r.role === "client" && r.level === "must" && r.evidenceMethod === "exchange" && !declarationFor(r, declarations)
+  (r) =>
+    r.role === "client" && r.level === "must" && r.evidenceMethod === "exchange" && !declarationFor(r, declarations)
 );
 assert.ok(OWN_RECORD);
 const ownRequired = { caseId: "executed", requirement: OWN_RECORD };
