@@ -2048,7 +2048,7 @@ export function judgeRefusals(
         withAcceptanceScope(refusalOutcome(decisions, declared, source, acceptanceDuty, controlDuty), acceptance)
       );
     } else if (publicOnly) {
-      parts.push({ outcome: "error" as const, reason: reason.suiteError(NO_PUBLIC_PROBE) });
+      parts.push({ outcome: "not-run" as const, reason: reason.fixture("public-capability-probe", NO_PUBLIC_PROBE) });
     } else {
       parts.push(
         deferralOutcome(
