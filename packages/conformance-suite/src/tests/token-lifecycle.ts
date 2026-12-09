@@ -101,6 +101,13 @@ const expiry = deploymentCase(
     if (!Number.isSafeInteger(wireExpiresAt)) {
       return fail("The positive introspection expiry was not a Unix timestamp.", introspection);
     }
+    // An active answer whose expiry is already past does not show a working token's finite expiry.
+    if (Number(wireExpiresAt) * 1000 <= T0) {
+      return inconclusive(
+        "The active introspection answer carried an expiry that was not in the future.",
+        introspection
+      );
+    }
     return Number(wireExpiresAt) * 1000 <= time(grant.expires_at)
       ? pass(introspection)
       : fail("The first token's introspection expiry outlasted its single-use grant.", introspection);

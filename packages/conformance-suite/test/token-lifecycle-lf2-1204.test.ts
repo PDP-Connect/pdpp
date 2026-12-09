@@ -197,6 +197,22 @@ it("AS-10 rejects a wire expiry beyond the grant despite a bounded local deadlin
   assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
+it("AS-10 does not pass an active answer whose exp is already past", async () => {
+  const result = await run(
+    "first-single-use-token-has-bounded-expiry",
+    target(undefined, (fixture) => ({
+      introspect: async (token) => {
+        const status = await fixture.introspect?.(token);
+        return {
+          ...(typeof status === "object" && status !== null ? (status as Record<string, unknown>) : {}),
+          exp: 1,
+        };
+      },
+    }))
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});
+
 it("AS-10 keeps an observed inactive decision when the inside-window read is unavailable", async () => {
   const result = await run(
     "first-single-use-read-window-closes-at-expiry",
