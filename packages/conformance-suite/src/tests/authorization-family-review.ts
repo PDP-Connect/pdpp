@@ -213,27 +213,40 @@ function statusContainsDiagnostic(samples: readonly unknown[] | undefined, expla
   );
 }
 
+/**
+ * What one channel showed across the matched trials. Only a released owner diagnostic is decisive: other differences
+ * may be owner-independent per-attempt values that Core 1236 lets differ, which the suite cannot yet separate.
+ */
 function checkStatusChannel(
   name: string,
   trials: readonly MatchedStatusTrials[]
-): "different" | "missing" | "equivalent" {
+): "leaked" | "different" | "missing" | "equivalent" {
   let missing = false;
+  let different = false;
   for (const [decline, variant] of trials) {
     for (const phase of ["statusBefore", "statusAfter"] as const) {
       const control = decline[phase]?.get(name);
       const observedVariant = variant[phase]?.get(name);
       if (
         statusContainsDiagnostic(control, variant.ownerExplanation) ||
-        statusContainsDiagnostic(observedVariant, variant.ownerExplanation) ||
-        (control !== undefined && observedVariant !== undefined && !isDeepStrictEqual(control, observedVariant))
+        statusContainsDiagnostic(observedVariant, variant.ownerExplanation)
       ) {
-        return "different";
+        return "leaked";
       }
+      different ||=
+        control !== undefined && observedVariant !== undefined && !isDeepStrictEqual(control, observedVariant);
       missing ||= control === undefined || observedVariant === undefined;
     }
   }
+  if (different) {
+    return "different";
+  }
   return missing ? "missing" : "equivalent";
 }
+
+/** Why matched status samples never pass AS-57b on their own (Core 1228, 1230, 1236, 2573). */
+const STATUS_SAMPLING_GAP =
+  "Transaction-status observations taken while the owner review is open, compared on owner-dependent values only: the suite samples each channel before review starts and after it ends (Core 1228, 1230, 2573) and cannot yet tell owner-independent per-attempt values, which Core 1236 lets differ, from owner state";
 
 function statusChannelVerdict(
   inventory: AuthorizationPrivacyStatusInventory | undefined,
@@ -250,8 +263,8 @@ function statusChannelVerdict(
   const missing: (typeof inventory.channels)[number][] = [];
   for (const channel of inventory.channels) {
     const result = checkStatusChannel(channel.name, trials);
-    if (result === "different") {
-      const failure = `Transaction-status channel "${channel.name}" differed or released an unapproved diagnostic.`;
+    if (result === "leaked") {
+      const failure = `Transaction-status channel "${channel.name}" released the owner's unapproved diagnostic.`;
       return observed("Client transaction-status observation", false, "", failure);
     }
     if (result === "missing") {
@@ -267,11 +280,11 @@ function statusChannelVerdict(
       cause: missing.some(({ missingObservationOwner }) => missingObservationOwner === "target") ? "target" : "suite",
     };
   }
-  const list = names.map((name) => `"${name}"`).join(", ");
-  const observation = list
-    ? `Matched observations on all inventoried channels: ${list}.`
-    : "The independent inventory lists no additional channels.";
-  return observed("Client transaction-status observation and independent channel inventory", true, observation, "");
+  if (names.length === 0) {
+    const none = "The independent inventory lists no additional channels.";
+    return observed("Client transaction-status observation and independent channel inventory", true, none, "");
+  }
+  return { outcome: "not-verified", missingInput: STATUS_SAMPLING_GAP, cause: "suite" };
 }
 
 function withStatusChannelVerdict(exchanges: AssertionOutcome, status: AssertionOutcome): AssertionOutcome {
