@@ -17,6 +17,7 @@ import { TokenFamilyCapture } from "../harness/families/tokens.ts";
 import { unavailableMember } from "../harness/family.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision, request } from "../harness/http.ts";
+import { ProductAnswer } from "../harness/product-answer.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { arrange } from "../harness/runner.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
@@ -245,6 +246,12 @@ function tokenRoute(grantType: string | undefined, replay: boolean) {
   return grantType === "refresh_token" ? "POST token endpoint (refresh)" : routes.token_endpoint;
 }
 
+/** What a request accepted at the first step came to: a refusal or other answer, a token issuance, or an unreachable step. */
+type FollowedRequest =
+  | { readonly kind: "answer"; readonly status: number; readonly error: string | undefined }
+  | { readonly kind: "issued"; readonly coreDetails: number }
+  | { readonly kind: "unreached" };
+
 interface CapturingTokenFamily extends TokenLifecycleFamily {
   readonly capture: TokenFamilyCapture;
 }
@@ -378,8 +385,107 @@ async function oauth(family: CapturingTokenFamily) {
     const redirected = location ? URL.parse(location, client.redirectUri)?.searchParams.get("error") : undefined;
     return { status: response.status, error: text(object(response.json).error) ?? redirected ?? undefined };
   }
+  /** The owner's callback to a followed request: its refusal, or the token its code buys. */
+  async function redeemCallback(
+    location: string | null | undefined,
+    state: string,
+    verifier: string
+  ): Promise<FollowedRequest> {
+    const callback = location ? URL.parse(location, client.redirectUri) : null;
+    if (!callback || callback.searchParams.get("state") !== state) {
+      return { kind: "unreached" };
+    }
+    const refused = callback.searchParams.get("error");
+    if (refused) {
+      return { kind: "answer", status: 302, error: refused };
+    }
+    const code = callback.searchParams.get("code");
+    if (!code) {
+      return { kind: "unreached" };
+    }
+    const exchanged = await post("token_endpoint", {
+      grant_type: "authorization_code",
+      client_id: client.id,
+      redirect_uri: client.redirectUri,
+      code,
+      code_verifier: verifier,
+    });
+    if (exchanged.status !== 200) {
+      return { kind: "answer", status: exchanged.status, error: text(object(exchanged.json).error) };
+    }
+    const issued = rows(object(exchanged.json).authorization_details).filter(
+      (detail) => object(detail).type === "https://pdpp.dev/data-access"
+    );
+    return { kind: "issued", coreDetails: issued.length };
+  }
+  /** The owner's approval of a followed request: where it redirected, or the product's decoded refusal at that step. */
+  async function ownerStep(
+    query: Record<string, string>
+  ): Promise<{ readonly location: string | null | undefined } | FollowedRequest> {
+    let location: string | null | undefined;
+    if (family.approve) {
+      const owner = new URL(endpoint("authorization_endpoint"));
+      for (const [name, value] of Object.entries(query)) {
+        owner.searchParams.set(name, value);
+      }
+      try {
+        location = await family.approve(owner.href);
+      } catch (error) {
+        if (
+          error instanceof ProductAnswer &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          ![401, 403, 408, 429].includes(error.status)
+        ) {
+          return { kind: "answer", status: error.status, error: error.errorCode };
+        }
+        throw error;
+      }
+    } else {
+      const response = capture.response(
+        "GET authorization endpoint",
+        await request(family.metadataUrl, endpoint("authorization_endpoint"), { query, redirect: "manual" })
+      );
+      if (response.status !== 302) {
+        return { kind: "answer", status: response.status, error: text(object(response.json).error) };
+      }
+      location = response.headers.get("location");
+    }
+    return { location };
+  }
+  /**
+   * What the AS does with a request it accepted at the first step: the ordinary next steps the other cases drive (owner
+   * review and approval, then the token exchange). An answer is the first refusal or the token issuance; "unreached" is an
+   * owner step or member the target did not supply. A step the product refuses with a decoded 4xx is its answer; any other
+   * failure is thrown for the case to stop on.
+   */
+  async function followThrough(details: readonly unknown[]): Promise<FollowedRequest> {
+    const verifier = randomBytes(32).toString("base64url");
+    const state = randomBytes(16).toString("base64url");
+    const parameters: Record<string, string> = {
+      client_id: client.id,
+      redirect_uri: client.redirectUri,
+      response_type: "code",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256",
+      state,
+      authorization_details: JSON.stringify(details),
+    };
+    let query = parameters;
+    if (family.authorizationEntry !== "direct" && text(document.pushed_authorization_request_endpoint)) {
+      const pushed = await post("pushed_authorization_request_endpoint", parameters);
+      const uri = text(object(pushed.json).request_uri);
+      if (pushed.status !== 201 || !uri) {
+        return { kind: "answer", status: pushed.status, error: text(object(pushed.json).error) };
+      }
+      query = { client_id: client.id, request_uri: uri };
+    }
+    const approved = await ownerStep(query);
+    return "location" in approved ? redeemCallback(approved.location, state, verifier) : approved;
+  }
   return {
     firstAnswer,
+    followThrough,
     /** Redeem the last authorization code again: a second issuance attempt against the same grant. */
     redeemAgain: () =>
       post(
@@ -723,43 +829,59 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
   // for more than one detail, and a conforming product gives it with or without a companion binding (a companion that covers
   // several grants is handled above). Binding alone never passes: the record also owes this refusal.
   const noCompanion = companion?.kind === "known-absent" && companion.inventoryObserved;
-  const answer = await as.firstAnswer([family.ordinaryDetail, family.ordinaryDetail]).catch(() => undefined);
+  return judgeTwoDetails(as, [family.ordinaryDetail, family.ordinaryDetail], noCompanion);
+});
+
+const TWO_DETAILS = "A request with two Core data-access details";
+const TWO_DETAILS_REFUSED =
+  "Both tokens were bound to their own grant, and two data-access details were refused as invalid_authorization_details";
+
+/** Credit the refusal; fail anything else only when an observed inventory says no companion binding could excuse it. */
+function twoDetailsNotRefused(noCompanion: boolean, answered: string): AssertionOutcome {
+  return noCompanion
+    ? observed(
+        `${TWO_DETAILS}, with no companion binding`,
+        false,
+        "",
+        `Two data-access details were ${answered}, not refused as invalid_authorization_details.`
+      )
+    : unresolved(
+        TWO_DETAILS,
+        "An independently observed binding inventory declaring no companion binding, so an acceptance or another refusal can be judged"
+      );
+}
+
+async function judgeTwoDetails(
+  as: OAuth,
+  details: readonly unknown[],
+  noCompanion: boolean
+): Promise<AssertionOutcome> {
+  const answer = await as.firstAnswer(details).catch(() => undefined);
   if (!answer || isNonDecision(answer.status)) {
-    return unresolved(
-      "A request with two Core data-access details",
-      "A decoded answer to a request with more than one data-access detail"
-    );
+    return unresolved(TWO_DETAILS, "A decoded answer to a request with more than one data-access detail");
   }
   if (answer.error === "invalid_authorization_details") {
-    return observed(
-      "A request with two Core data-access details",
-      true,
-      "Both tokens were bound to their own grant, and two data-access details were refused as invalid_authorization_details.",
-      ""
-    );
+    return observed(TWO_DETAILS, true, `${TWO_DETAILS_REFUSED}.`, "");
   }
-  if (answer.error === undefined) {
-    // Accepted into its next step with no error named: a refusal could still come later, and is not observed here.
-    return unresolved(
-      "A request with two Core data-access details",
-      "An answer that names a refusal; the target accepted the request into its next step"
-    );
+  if (answer.error !== undefined) {
+    return twoDetailsNotRefused(noCompanion, `answered ${answer.status} ${answer.error}`);
   }
-  if (!noCompanion) {
-    // Another refusal is a failure only when no companion binding could excuse it. Without an observed binding
-    // inventory the answer is neither credited nor failed.
-    return unresolved(
-      "A request with two Core data-access details",
-      "An independently observed binding inventory declaring no companion binding, so a refusal other than invalid_authorization_details can be judged"
-    );
+  // Accepted at the first step: a refusal can still come at owner review or at the token exchange. Follow the request through
+  // those ordinary steps; the second detail is still the copy of the valid one, so what comes back is its answer.
+  const followed = await as.followThrough(details);
+  if (followed.kind === "unreached") {
+    return unresolved(TWO_DETAILS, "An owner approval of the two-detail request that ends in a refusal or a token");
   }
-  return observed(
-    "A request with two Core data-access details, with no companion binding",
-    false,
-    "",
-    `Two data-access details were answered ${answer.status} ${answer.error}, not refused as invalid_authorization_details.`
+  if (followed.kind === "answer" && followed.error === "invalid_authorization_details") {
+    return observed(TWO_DETAILS, true, `${TWO_DETAILS_REFUSED} after the first step.`, "");
+  }
+  return twoDetailsNotRefused(
+    noCompanion,
+    followed.kind === "issued"
+      ? `carried on to a token covering ${followed.coreDetails} Core data-access details`
+      : `answered ${followed.status} ${followed.error ?? "with no error named"}`
   );
-});
+}
 
 const WHOLE_SECOND_MS = 1000;
 
