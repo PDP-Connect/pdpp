@@ -348,7 +348,10 @@ const publicRegistration = defineAuthorizationCase(
     );
     const modes = document.pdpp_registration_modes_supported;
     if (
-      (modes === undefined || (Array.isArray(modes) && !modes.includes("pre_registered_public"))) &&
+      (modes === undefined ||
+        (Array.isArray(modes) &&
+          modes.every((mode) => typeof mode === "string" && mode.length > 0) &&
+          !modes.includes("pre_registered_public"))) &&
       document.pdpp_pre_registered_public_clients === undefined
     ) {
       // Core 1039-1041 bind only entries of the published field, which the reference publishes when the metadata

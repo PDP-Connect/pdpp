@@ -202,6 +202,11 @@ test("metadata that does not advertise the public pre-registration mode and publ
   assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "not-applicable");
   published = { pdpp_registration_modes_supported: ["dynamic"] };
   assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "not-applicable");
+  // A malformed modes declaration is not evidence of absence.
+  published = { pdpp_registration_modes_supported: [1, { x: true }] };
+  assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "not-verified");
+  published = { pdpp_registration_modes_supported: "pre_registered_public" };
+  assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "not-verified");
   // An entry published without the mode is not Not applicable: the duty may bind it, so the case stays Not verified.
   published = { pdpp_pre_registered_public_clients: [{}] };
   assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "not-verified");

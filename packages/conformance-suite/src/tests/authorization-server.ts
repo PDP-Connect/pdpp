@@ -1298,7 +1298,10 @@ function publicRegistrationAbsent(modes: unknown, entries: unknown, evidence: Ev
   if (
     !(
       trigger.kind === "core-condition" &&
-      (modes === undefined || (Array.isArray(modes) && !modes.includes("pre_registered_public"))) &&
+      (modes === undefined ||
+        (Array.isArray(modes) &&
+          modes.every((mode) => typeof mode === "string" && mode.length > 0) &&
+          !modes.includes("pre_registered_public"))) &&
       entries === undefined
     )
   ) {

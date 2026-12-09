@@ -627,11 +627,12 @@ function chosenBindingCase(): ConformanceCase {
       if (!election) {
         return notRun(reason.control("selectionFixture.identifierElection", MISSING));
       }
-      if ((await arrange("begin chosen identifier", () => election.begin("chosen"))) !== "chosen") {
+      const began = await arrange("begin chosen identifier", () => election.begin("chosen"));
+      if (began !== "chosen") {
         return notRun(
           reason.control(
             "selectionFixture.identifierElection",
-            "The fixture could not begin an owner-chosen identifier election. A deployment with no such election declares 7.4-4 inapplicable with its source; the fixture's refusal alone is not evidence."
+            `${began === null ? "The fixture offers no owner-chosen identifier election" : `The deployment answered the chosen election with the ${began} election`}, so no chosen identifier was issued to bind. A deployment with no such election declares 7.4-4 inapplicable with its source; the fixture's refusal alone is not evidence.`
           )
         );
       }
@@ -672,16 +673,19 @@ function stableIdentifierCase(): ConformanceCase {
       if (!election) {
         return notRun(reason.control("selectionFixture.identifierElection", MISSING));
       }
+      const unavailable: string[] = [];
       for (const first of ELECTIONS) {
         const other = ELECTIONS.find((value) => value !== first) ?? first;
         // biome-ignore lint/performance/noAwaitInLoops: each order starts from a fresh synthetic subject and client.
-        if ((await arrange(`begin ${first} identifier`, () => election.begin(first))) !== first) {
-          return notRun(
-            reason.control(
-              "selectionFixture.identifierElection",
-              `The fixture could not begin the ${first} identifier election. A deployment with no identifier election declares 7.4-5 inapplicable with its source; the fixture's refusal alone is not evidence.`
-            )
+        const began = await arrange(`begin ${first} identifier`, () => election.begin(first));
+        if (began !== first) {
+          // An order that cannot start proves nothing about it, but must not hide the other order's verdict.
+          unavailable.push(
+            began === null
+              ? `${first}: the fixture offers no such election`
+              : `${first}: the deployment answered with the ${began} election`
           );
+          continue;
         }
         const original = await approvedSubject(fixture);
         if ("verdict" in original) {
@@ -698,6 +702,14 @@ function stableIdentifierCase(): ConformanceCase {
         if (later.subject !== original.subject) {
           return fail(`A later grant changed subject.id after the election moved from ${first} to ${other}.`);
         }
+      }
+      if (unavailable.length > 0) {
+        return notRun(
+          reason.control(
+            "selectionFixture.identifierElection",
+            `Only some election orders could be exercised (${unavailable.join("; ")}); the exercised orders showed no change of subject.id. A deployment with no identifier election declares 7.4-5 inapplicable with its source; the fixture's refusal alone is not evidence.`
+          )
+        );
       }
       return pass();
     }
