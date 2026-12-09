@@ -116,3 +116,29 @@ test("6.R1041-1 is Not applicable when issuer metadata advertises no public pre-
   const [result] = await runLegacyFamilyAssertions(scenario, { families: { authorization: stripped } });
   assert.equal(result?.outcome, "not-applicable", JSON.stringify(result));
 });
+
+test("an empty pre-registered public client list is the same absence: 6.R1041-1 is Not applicable when issuer metadata advertises no public pre-registration and publishes no entry", async () => {
+  const scenario = AUTHORIZATION_CASES.find(({ requirements }) =>
+    requirements.some((requirement) => requirement.id === "6.R1041-1")
+  );
+  assert.ok(scenario);
+  const peer = createAuthorizationStandIn();
+  const { publicRegistrationInventory: _inventory, ...bare } = peer;
+  const stripped = {
+    ...bare,
+    request: async (request: Request) => {
+      const response = await peer.request(request);
+      if (request.url !== peer.metadataUrl) {
+        return response;
+      }
+      const {
+        pdpp_registration_modes_supported: _modes,
+        pdpp_pre_registered_public_clients: _entries,
+        ...rest
+      } = (await response.json()) as Record<string, unknown>;
+      return Response.json({ ...rest, pdpp_pre_registered_public_clients: [] }, { status: response.status });
+    },
+  };
+  const [result] = await runLegacyFamilyAssertions(scenario, { families: { authorization: stripped } });
+  assert.equal(result?.outcome, "not-applicable", JSON.stringify(result));
+});

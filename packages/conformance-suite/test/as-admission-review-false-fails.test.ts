@@ -190,7 +190,7 @@ test("an omitted reference advertisement is Not verified but published malformed
   assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "fail");
 });
 
-test("metadata that does not advertise the public pre-registration mode and publishes no entry is Not applicable", async (t) => {
+test("AS-7 never returns Not applicable: its identity-rendering duty is unconditional, so absent public registration stays not run", async (t) => {
   const find = AUTHORIZATION_SERVER_CASES.find(({ caseId }) =>
     caseId.endsWith("/pre-registered-public-clients-carry-no-private-state")
   );
@@ -199,9 +199,9 @@ test("metadata that does not advertise the public pre-registration mode and publ
   const target = Object.defineProperty(new SelfTestAdapter(), "authorizationServerUrl", { value: issuer });
   let published: object = {};
   t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json({ issuer, ...published })));
-  assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "not-applicable");
+  assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "not-verified");
   published = { pdpp_registration_modes_supported: ["dynamic"] };
-  assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "not-applicable");
+  assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "not-verified");
   // A malformed modes declaration is not evidence of absence.
   published = { pdpp_registration_modes_supported: [1, { x: true }] };
   assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "not-verified");

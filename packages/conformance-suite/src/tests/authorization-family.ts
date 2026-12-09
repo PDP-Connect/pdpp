@@ -352,7 +352,9 @@ const publicRegistration = defineAuthorizationCase(
         (Array.isArray(modes) &&
           modes.every((mode) => typeof mode === "string" && mode.length > 0) &&
           !modes.includes("pre_registered_public"))) &&
-      document.pdpp_pre_registered_public_clients === undefined
+      (document.pdpp_pre_registered_public_clients === undefined ||
+        (Array.isArray(document.pdpp_pre_registered_public_clients) &&
+          document.pdpp_pre_registered_public_clients.length === 0))
     ) {
       // Core 1039-1041 bind only entries of the published field, which the reference publishes when the metadata
       // advertises the mode. The issuer-bound metadata does not advertise it and publishes no entry, so the duty

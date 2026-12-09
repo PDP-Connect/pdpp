@@ -704,10 +704,14 @@ function stableIdentifierCase(): ConformanceCase {
         }
       }
       if (unavailable.length > 0) {
+        const noneRan = unavailable.length === ELECTIONS.length;
+        const exercised = noneRan
+          ? "No election order could be exercised"
+          : "Only some election orders could be exercised";
         return notRun(
           reason.control(
             "selectionFixture.identifierElection",
-            `Only some election orders could be exercised (${unavailable.join("; ")}); the exercised orders showed no change of subject.id. A deployment with no identifier election declares 7.4-5 inapplicable with its source; the fixture's refusal alone is not evidence.`
+            `${exercised} (${unavailable.join("; ")});${noneRan ? "" : " the exercised orders showed no change of subject.id."} A deployment with no identifier election declares 7.4-5 inapplicable with its source; the fixture's refusal alone is not evidence.`
           )
         );
       }
