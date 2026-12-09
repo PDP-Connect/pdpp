@@ -2993,8 +2993,10 @@ const recoveryOpenAfterDisable = defineCase(
     );
     const as = await oauth(family);
     const granted = await issue(family, as);
-    await end(granted.id, "keep");
+    // The owner's disable route finds the grant and client by introspecting the token, which answers inactive once
+    // the grant has ended; disable first, then end the grant so the recovery request names an ended grant.
     await disable(granted.token);
+    await end(granted.id, "keep");
     const recoveryReply = await as.exchange([{ type: RECOVERY, grant_ids: [granted.id] }]);
     const recovered = text(object(recoveryReply.json).access_token);
     if (recoveryReply.status >= 500 || recoveryReply.status === 429) {
@@ -3217,13 +3219,21 @@ const lifecycleAnswerAndFirstEnding = defineCase(
       first.id !== second.id,
       reason.fixture("two-independently-issued-grant-identifiers", "Two independently issued grant identifiers")
     );
-    // A public client authenticates a query with `token` (Core 1712). The first grant's token covers the first grant only;
-    // the answer still carries one entry per requested grant, in request order, with the other grant's entry an error.
-    const ordered = await as.lifecycleForm([
-      ["grant_id", second.id],
-      ["grant_id", first.id],
-      ...(family.client.authentication === "public" ? ([["token", first.token]] as [string, string][]) : []),
-    ]);
+    // Core 1698: a confidential client MAY repeat grant_id; a public client MUST send it once, so a request with two
+    // grant_ids from a public client is itself malformed and its refusal says nothing about the answer shape.
+    // A public client authenticates with `token` (Core 1712) and is asked about the one grant that token covers.
+    const isPublic = family.client.authentication === "public";
+    const ordered = await as.lifecycleForm(
+      isPublic
+        ? [
+            ["grant_id", first.id],
+            ["token", first.token],
+          ]
+        : [
+            ["grant_id", second.id],
+            ["grant_id", first.id],
+          ]
+    );
     const body = object(ordered.json);
     const entries = rows(body.grants).map(object);
     const onSuccess = (holds: boolean): Decision => {
@@ -3247,21 +3257,28 @@ const lifecycleAnswerAndFirstEnding = defineCase(
       ),
       "lifecycle"
     );
-    const order = capture.attach(
-      judgement(
-        "Lifecycle answer body for two requested grants",
-        onSuccess(
-          Object.keys(body).join(",") === "grants" &&
-            entries.length === 2 &&
-            entries[0]?.grant_id === second.id &&
-            entries[1]?.grant_id === first.id
-        ),
-        "The body had one grants member with one entry per requested grant, in request order.",
-        "The successful body's grants entries did not follow the request order or its member set.",
-        "A successful lifecycle answer for two grants"
-      ),
-      "lifecycle"
-    );
+    const order = isPublic
+      ? stoppedOutcome(
+          stop.fixture(
+            "confidential-client-for-several-grant-ids",
+            "A confidential client, because a public client sends grant_id once and cannot ask about two grants in one query"
+          )
+        )
+      : capture.attach(
+          judgement(
+            "Lifecycle answer body for two requested grants",
+            onSuccess(
+              Object.keys(body).join(",") === "grants" &&
+                entries.length === 2 &&
+                entries[0]?.grant_id === second.id &&
+                entries[1]?.grant_id === first.id
+            ),
+            "The body had one grants member with one entry per requested grant, in request order.",
+            "The successful body's grants entries did not follow the request order or its member set.",
+            "A successful lifecycle answer for two grants"
+          ),
+          "lifecycle"
+        );
     return { byRecord: { "7-1720-0": shape, "7-1720-1": order, ...(await observeLaterEnding(family, as, first)) } };
   },
   ["7-1720-1", "7-1731-0", "7-1731-3", "7-1748-6"],
@@ -3816,10 +3833,14 @@ const sharedCredentialEnding = defineCase(
 const receiptTimeView = defineCase(
   "P4-3",
   "token-family-receipt-time-view",
-  async () =>
-    needsInput(
+  async () => {
+    // No adapter member reads an ordinary owner route showing receipt time and the implied deletion date; the kit
+    // needs such a member before this can decide. Until then the run reads Not run, not a suite error.
+    throw stop.input(
+      "owner-receipt-view",
       "An owner receipt view showing the receipt time recorded for an erasure instruction and the deletion date it implies"
-    ),
+    );
+  },
   ["P4-4", "S10-revocation-15"],
   "every-record"
 );
@@ -3894,11 +3915,14 @@ const historyCompaction = defineCase("7.23-36b", "token-history-compaction", asy
   )
 );
 
-const processingStopTime = defineCase("7-1822-0", "token-family-processing-stop-time", async () =>
-  needsInput(
+const processingStopTime = defineCase("7-1822-0", "token-family-processing-stop-time", async () => {
+  // No adapter member reads the processing stop time an owner was shown on an ordinary owner route; the kit needs one
+  // before this can decide. Until then the run reads Not run, not a suite error.
+  throw stop.input(
+    "owner-shown-processing-stop-time",
     "A processing stop time the owner was shown, and processing authority the AS returned before or after that time"
-  )
-);
+  );
+});
 
 export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   revocationStatus,
