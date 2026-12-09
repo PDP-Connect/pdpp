@@ -382,9 +382,7 @@ export function attributeAnswer(input: AttributionInput): Attribution {
     }
   } else if (
     duty?.mustAccept &&
-    (answer.kind !== "refused-in-review" ||
-      stage === "after-approval" ||
-      requestClass === "owner-review-resolution")
+    (answer.kind !== "refused-in-review" || stage === "after-approval" || requestClass === "owner-review-resolution")
   ) {
     const detail =
       answer.kind === "malformed"
@@ -396,27 +394,26 @@ export function attributeAnswer(input: AttributionInput): Attribution {
 }
 
 /** An observed review refusal alone does not establish a duty to accept it. */
-function reviewEvidenceMissing(status: number): StopOutcome {
+function reviewEvidenceMissing(): StopOutcome {
   return stop.input(
     "owner-review-acceptance-evidence",
-    `The owner review answered HTTP ${status}. Establish the retained declaration, request validity and policy or fixture before attributing this refusal.`
+    "The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
   ).outcome;
 }
-
-/** The owner review refuses a request with a 4xx answer; the others (401, 403, 404) are arrangement faults, not decisions. */
-const isReviewRefusalStatus = (status: number): boolean => status === 400 || status === 422;
 
 function reviewRefusalClass(request: SentRequest, answer: DecodedAnswer): RequestClass {
   // Owner-dependent denials reuse the existing authenticated authorization acceptance table.
   if (request.kind === "owner-dependent") {
     return "authorization-request";
   }
-  // Core 1244 applies to a request the suite proved valid, whatever error code the refusal uses.
-  // `access_denied` stays outside: Core 1228 lets the product refuse on owner eligibility, which this proof does not cover.
-  if (request.kind === "valid" && answer.kind === "refused-in-review" && answer.code !== "access_denied") {
-    if (request.reviewResolution === "declared-selection") {
-      return "owner-review-resolution";
-    }
+  // Core 1244 applies to a proved resolution step, not every owner's review request.
+  if (
+    request.kind === "valid" &&
+    request.reviewResolution === "declared-selection" &&
+    answer.kind === "refused-in-review" &&
+    answer.code === "invalid_authorization_details"
+  ) {
+    return "owner-review-resolution";
   }
   return "owner-review";
 }
@@ -439,9 +436,9 @@ export function attributeProductAnswer(answer: ProductAnswer): Attribution | und
       },
     });
   }
-  const ownerReview = member?.requestClass === "owner-review" && isReviewRefusalStatus(answer.status);
+  const ownerReview = member?.requestClass === "owner-review" && answer.status === 400;
   if (!(member && attribution)) {
-    return ownerReview ? reviewEvidenceMissing(answer.status) : undefined;
+    return ownerReview ? reviewEvidenceMissing() : undefined;
   }
   const interaction = ownerReview ? "after" : attribution.interaction;
   const decoded = decodeAnswer(
@@ -454,7 +451,6 @@ export function attributeProductAnswer(answer: ProductAnswer): Attribution | und
       ...(member.requestClass === "authorization-request" ? { authorizationResponseRequired: true as const } : {}),
       accepts: () => false,
       refusal: ({ reportedErrorCode }) =>
-        // A refusal needs the registered-shape error code the product's own body carried; a bare 4xx may come from the arrangement.
         reportedErrorCode === undefined
           ? undefined
           : { code: reportedErrorCode, ...(attribution.refusalForm && { form: attribution.refusalForm }) },
@@ -468,7 +464,7 @@ export function attributeProductAnswer(answer: ProductAnswer): Attribution | und
     attribution.translation.kind !== "mismatch" &&
     attribution.translation.kind !== "unreported"
   ) {
-    return reviewEvidenceMissing(answer.status);
+    return reviewEvidenceMissing();
   }
   return attributeAnswer({
     requestClass,
