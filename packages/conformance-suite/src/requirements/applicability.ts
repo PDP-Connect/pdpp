@@ -5,9 +5,11 @@
 // target claims; it can start a case, never remove a duty. A duty leaves the assessment
 // as Not applicable only when evidence the design names shows the Core condition is false
 // (conformance-report-model §1, §2): a role manifest or verified metadata. Everything
-// else is Not verified with the evidence that would settle it, named.
+// else is Not run, naming the evidence that would settle it.
 
 import type { AssertionEvidence } from "../report/result.ts";
+import type { NeedCode, Reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import type { CoreCondition } from "./catalog.ts";
 
 /** Evidence the design accepts for a topology condition. A bare flag or an operator's say-so is not on the list. */
@@ -50,7 +52,7 @@ export type ApplicabilityDecision =
       readonly condition: CoreCondition;
       readonly evidence: readonly [AssertionEvidence, ...AssertionEvidence[]];
     }
-  | { readonly outcome: "not-verified"; readonly missingInput: string };
+  | { readonly outcome: "not-run"; readonly reason: Reason<NeedCode> };
 
 /** The part of a target that applicability reads. */
 export interface ApplicabilityTarget {
@@ -89,8 +91,11 @@ function missing(condition: TopologyCondition, declaration: TopologyDeclaration 
       ? "The declared evidence does not include a matching observed state and document SHA-256."
       : "A topology flag alone cannot remove this duty.";
   return {
-    outcome: "not-verified",
-    missingInput: `${why} Supply a role manifest or verified metadata showing the deployment is ${state}.`,
+    outcome: "not-run",
+    reason: reason.input(
+      INPUT.roleManifest,
+      `${why} Supply a role manifest or verified metadata showing the deployment is ${state}.`
+    ),
   };
 }
 

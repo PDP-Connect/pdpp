@@ -13,7 +13,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import type { Evidence } from "../report/result.ts";
-import { PreconditionFailed } from "./adapter.ts";
 import {
   CORE_QUERY_ROUTES,
   isEvidenceQueryName,
@@ -22,14 +21,14 @@ import {
 } from "./evidence-routes.ts";
 import type { CapturedExchange, CapturedRequest } from "./http-evidence-shape.ts";
 import { captureBodyShape, captureHeaderNames, captureHeaders } from "./http-evidence-shape.ts";
-import { IncompleteExchange } from "./incomplete-exchange.ts";
+import { CaseStop, stop } from "./stop.ts";
 
 export const CORE_HTTP_VERSION = "0.1";
 /**
- * The assertion that an RS selects Core 0.1 on a read. A read that finds another version cannot judge
- * its own behavior, so it is Not verified and cites this assertion, which carries the failure.
+ * The record that holds the duty that an RS selects Core 0.1 on a read. A read that finds another version cannot judge
+ * its own behavior, so its case is Not run and names this record, which carries the failure.
  */
-export const VERSION_ASSERTION_CASE_ID = "RS-11/http-contract-confirmation-on-read";
+export const VERSION_ASSERTION_RECORD_ID = "8.17-12";
 export const PDPP_VERSION_HEADER = "PDPP-Version";
 
 /**
@@ -332,7 +331,7 @@ async function readBody(response: Response): Promise<Buffer> {
     for await (const chunk of response.body) {
       size += chunk.byteLength;
       if (size > MAX_RESPONSE_BYTES) {
-        throw new PreconditionFailed("The response exceeded the runner's 16 MiB observation limit.");
+        throw stop.suiteError("The response exceeded the runner's 16 MiB observation limit.");
       }
       chunks.push(chunk);
     }
@@ -340,15 +339,13 @@ async function readBody(response: Response): Promise<Buffer> {
   return Buffer.concat(chunks, size);
 }
 
-function exchangeFailure(cause: unknown, partial: Evidence | undefined): PreconditionFailed {
-  const message =
-    cause instanceof PreconditionFailed
-      ? cause.message
-      : "The runner could not finish the HTTP exchange within its observation limits.";
-  if (partial) {
-    return new IncompleteExchange(message, partial, { cause });
+/** An exchange that broke off is Inconclusive: it decided nothing, so the case runs again. The runner's own limit is the suite's. */
+function exchangeFailure(cause: unknown, partial: Evidence | undefined): CaseStop {
+  if (cause instanceof CaseStop) {
+    return cause;
   }
-  return cause instanceof PreconditionFailed ? cause : new PreconditionFailed(message, { cause });
+  const message = "The runner could not finish the HTTP exchange within its observation limits.";
+  return partial ? stop.incomplete(message, partial, cause) : stop.rerun(message, undefined, cause);
 }
 
 async function readExchange(baseUrl: string, path: string, options: RequestOptions) {
@@ -490,19 +487,22 @@ export async function requestBytes(
   return result;
 }
 
-/** A different or unconfirmed contract cannot supply evidence for another Core behavior. */
-export class CoreContractUnavailable extends PreconditionFailed {
-  readonly blockedBy = VERSION_ASSERTION_CASE_ID;
-  readonly evidence: Evidence;
-
-  constructor(response: Pick<PdppResponse, "status" | "headers" | "evidence">) {
-    const selected = response.headers.get(PDPP_VERSION_HEADER);
-    super(
-      `Core HTTP ${CORE_HTTP_VERSION} was not confirmed on HTTP ${response.status} (${selected === null ? "missing" : "different or invalid"} PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.`
-    );
-    this.name = "CoreContractUnavailable";
-    this.evidence = response.evidence;
-  }
+/**
+ * A different or unconfirmed contract cannot supply evidence for another Core behavior. The read stops, Not run,
+ * blocked by the record that holds the version duty.
+ */
+export function coreContractUnavailable(response: Pick<PdppResponse, "status" | "headers" | "evidence">): CaseStop {
+  const selected = response.headers.get(PDPP_VERSION_HEADER);
+  const detail = `Core HTTP ${CORE_HTTP_VERSION} was not confirmed on HTTP ${response.status} (${selected === null ? "missing" : "different or invalid"} PDPP-Version).`;
+  return stop.blockedBy(
+    {
+      recordId: VERSION_ASSERTION_RECORD_ID,
+      detail,
+      evidence: [{ source: "HTTP exchange", observation: detail }],
+    },
+    `${detail} The version duty (${VERSION_ASSERTION_RECORD_ID}) assesses the contract.`,
+    response.evidence
+  );
 }
 
 function requireCoreContract(response: Pick<PdppResponse, "status" | "headers" | "evidence">): void {
@@ -513,7 +513,7 @@ function requireCoreContract(response: Pick<PdppResponse, "status" | "headers" |
   }
   // Headers.get combines repeated lines with commas. Only the exact token is valid.
   if (selected !== CORE_HTTP_VERSION) {
-    throw new CoreContractUnavailable(response);
+    throw coreContractUnavailable(response);
   }
 }
 

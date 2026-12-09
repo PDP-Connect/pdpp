@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { legacyUndecided } from "../../report/interim-legacy.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../../report/result.ts";
 import { reason } from "../../report/verdict.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
@@ -123,9 +122,10 @@ export class TokenFamilyCapture {
       (required.length === 0 || !required.every((route) => final.get(route)?.decoded))
     ) {
       return {
-        outcome: "not-verified",
-        ...legacyUndecided(
-          reason.fixture("decoded-token-family-reply", "A captured, decoded token-family reply for this assertion.")
+        outcome: "not-run",
+        reason: reason.fixture(
+          "decoded-token-family-reply",
+          "A captured, decoded token-family reply for this assertion."
         ),
       };
     }

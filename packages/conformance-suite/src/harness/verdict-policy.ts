@@ -19,7 +19,7 @@ interface DecisionContract<T> {
 export type WireDecision<T> =
   | { readonly decision: "accepted"; readonly value: T }
   | { readonly decision: "refused"; readonly code: string }
-  | { readonly decision: "non-decision" | "undecodable"; readonly missingInput: string };
+  | { readonly decision: "non-decision" | "undecodable"; readonly lacks: string };
 
 /** Transfer status that cannot independently decide a protocol duty. */
 export const cannotDecideFromWire = (status: number): boolean =>
@@ -34,9 +34,9 @@ export const cannotDecideFromWire = (status: number): boolean =>
 export function decodeWireDecision<T>(
   response: DecisionInput,
   contract: DecisionContract<T>,
-  missingInput: string
+  lacks: string
 ): WireDecision<T> {
-  if (!missingInput.trim()) {
+  if (!lacks.trim()) {
     throw new TypeError("A wire decision must name its missing input.");
   }
   const { status } = response;
@@ -47,7 +47,7 @@ export function decodeWireDecision<T>(
     }
   }
   if (cannotDecideFromWire(status)) {
-    return { decision: "non-decision", missingInput };
+    return { decision: "non-decision", lacks };
   }
   if (status < 300) {
     const value = contract.accepted(response);
@@ -60,7 +60,7 @@ export function decodeWireDecision<T>(
       return { decision: "refused", code };
     }
   }
-  return { decision: "undecodable", missingInput };
+  return { decision: "undecodable", lacks };
 }
 
 interface RecordedFailure {

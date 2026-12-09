@@ -8,50 +8,24 @@
 // missing input: it throws `ProductAnswer` (or goes through `adapterStep`) and the suite decides what the answer means.
 // Only the suite knows whether Core required the product to accept the request (NORMS v3 Rule 5).
 
-import type { AssertionEvidence, AssertionOutcome, BlockingViolation } from "../report/result.ts";
-import type { NeedCode, Reason } from "../report/verdict.ts";
+import type { Evidence } from "../report/result.ts";
 import { parseReasonCode, reason } from "../report/verdict.ts";
 import type { SentParameters } from "./product-answer.ts";
 import { isProductAnswerNonDecision, ProductAnswer, validProductMember } from "./product-answer.ts";
+import type { StopOutcome } from "./stop.ts";
+import { CaseStop, stop } from "./stop.ts";
 
-/** The outcomes a case reaches when it stops. */
-export type StopOutcome = Extract<AssertionOutcome, { outcome: "not-run" | "inconclusive" | "error" }>;
+export type { StopOutcome } from "./stop.ts";
+export { CaseStop, established, needed, stop } from "./stop.ts";
 
-/** Thrown by a case, a kit helper or an adapter when the case cannot reach a verdict. Carries its typed outcome. */
-export class CaseStop extends Error {
-  readonly outcome: StopOutcome;
-
-  constructor(outcome: StopOutcome, options?: ErrorOptions) {
-    super(outcome.reason.text, options);
-    this.name = "CaseStop";
-    this.outcome = outcome;
-  }
+/** A stop the suite already knows how to classify: a typed stop, or a product's answer to a setup step. */
+export function isStop(error: unknown): error is CaseStop | ProductAnswer {
+  return error instanceof CaseStop || error instanceof ProductAnswer;
 }
 
-/** The one way to build a stop. `throw stop.control("owner-review.approve", "...")`. */
-export const stop = {
-  control: (op: string, text: string) => new CaseStop({ outcome: "not-run", reason: reason.control(op, text) }),
-  input: (name: string, text: string) => new CaseStop({ outcome: "not-run", reason: reason.input(name, text) }),
-  fixture: (name: string, text: string) => new CaseStop({ outcome: "not-run", reason: reason.fixture(name, text) }),
-  rerun: (text: string, evidence?: readonly AssertionEvidence[]) =>
-    new CaseStop({ outcome: "inconclusive", reason: reason.rerun(text), ...(evidence && { evidence }) }),
-  /** The case set up a precondition another record owns, and observed that duty violated. */
-  blockedBy: (violation: BlockingViolation, text: string) =>
-    parseReasonCode(`blocked-by:${violation.recordId}`)
-      ? new CaseStop({ outcome: "not-run", reason: reason.blockedBy(violation.recordId, text), violation })
-      : new CaseStop({ outcome: "error", reason: reason.suiteError("The blocking record ID is malformed.") }),
-  adapterError: (text: string, cause?: unknown) =>
-    new CaseStop({ outcome: "error", reason: reason.adapterError(text) }, cause === undefined ? undefined : { cause }),
-  suiteError: (text: string, cause?: unknown) =>
-    new CaseStop({ outcome: "error", reason: reason.suiteError(text) }, cause === undefined ? undefined : { cause }),
-};
-
-/** A value the case needs. Absent means the adapter has not bound the operation, or the run lacks the input. */
-export function needed<T>(value: T | null | undefined, need: Reason<NeedCode>): T {
-  if (value === null || value === undefined) {
-    throw new CaseStop({ outcome: "not-run", reason: need });
-  }
-  return value;
+/** The exchange a stop kept, as an evidence list. */
+export function stopEvidence(error: CaseStop | ProductAnswer): readonly Evidence[] {
+  return error.exchange ? [error.exchange] : [];
 }
 
 export interface AdapterStepOptions {

@@ -42,10 +42,10 @@ export type {
 // imports the suite from a pinned revision through this entry point only (docs/targets/README.md). Each name below
 // is something such a module, or its own tests, uses: the client fixture and its stand-in peers, the held-data
 // family contract, wire-trace evidence, declarations, and the case lists its tests run.
-export { describeRefusedStep, PreconditionFailed, redactCredentials } from "./harness/adapter.ts";
+export { redactCredentials } from "./harness/adapter.ts";
 // ---- Stopping a case, and passing a product's answer through (NORMS v3 Rules 4 and 5) ----------------------------
 export type { AdapterStepOptions, StopOutcome } from "./harness/case-stop.ts";
-export { adapterStep, CaseStop, needed, stop } from "./harness/case-stop.ts";
+export { adapterStep, CaseStop, established, needed, stop } from "./harness/case-stop.ts";
 export type {
   AuthorizationBrokerExchange,
   ClientActionResult,
@@ -258,7 +258,6 @@ export {
   fail,
   familyPlanItems,
   inconclusive,
-  MissingFamilyInput,
   makeContext,
   notApplicable,
   notRun,
@@ -267,7 +266,6 @@ export {
   runFamilyAssertions,
   runFamilyCase,
   suiteError,
-  unverified,
 } from "./harness/runner.ts";
 export type {
   DisclosureStatement,
@@ -311,10 +309,6 @@ export type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
 export { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "./report/plan.ts";
 export { buildAttestationContext, readStatements, screenAssessment } from "./report/publish.ts";
 export type {
-  AssertionOutcomeV3,
-  AssessedAssertionV3,
-  AssessmentCountsV3,
-  AssessmentReportV3,
   CapabilityBasis,
   NotApplicableRecord,
   RecordResult,
@@ -351,8 +345,6 @@ export type {
   DeploymentObservation,
   Evidence,
   Outcome,
-  RecordAssessment,
-  RecordOutcome,
   RequirementResult,
   RoleCoverage,
   RoleEvidenceReadiness,

@@ -73,7 +73,7 @@ export interface IsolatedRecordReader {
  * through the application's normal token ingestion; send all RS calls to the
  * fixture's /v1 base. Report decisions from application output. The fullSchema
  * and allowSourceKinds options configure the client's ordinary schema and policy
- * inputs. Throw PreconditionFailed when the requested setup cannot be arranged.
+ * inputs. Throw `stop.control` when the requested setup cannot be arranged.
  * Grant refusals are observable through readPage, including refusals at ingestion.
  */
 export interface AuthorizationResultSource {
@@ -98,7 +98,7 @@ export type OpenRecordReader = (setup: {
  * starts with empty credential and metadata caches, ingests the loopback POST
  * `${resourceUrl}/token` response, discovers the Core query base from the RFC 9728
  * document at the origin's well-known path, and sends every record read to that base.
- * Throw PreconditionFailed when the application cannot be started this way. Because the
+ * Throw `stop.control` when the application cannot be started this way. Because the
  * reader is not told the base, a read that reaches the fixture's default `/v1` base
  * without discovery cannot be mistaken for use of the metadata.
  */

@@ -175,7 +175,7 @@ export interface OwnerLifecycleHistory {
  * Open a disposable owner/client namespace against the deployed issuer. Drive real OAuth,
  * ordinary reads and owner operations, with a controllable test clock. Supply independent
  * owner and history readbacks. Populate replies from observed exchanges or captured owner
- * content and preserve missing or unexpected fields. Use PreconditionFailed for unavailable inputs.
+ * content and preserve missing or unexpected fields. Throw `stop.control` or `stop.fixture` for unavailable inputs.
  */
 export type OwnerLifecycleGrant = LifecycleGrantFixture & {
   /** Captured ordinary OAuth token response carrying the immutable issued grant. */

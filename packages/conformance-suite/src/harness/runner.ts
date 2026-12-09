@@ -6,7 +6,7 @@
 //
 // A case is a value, not a function call with side effects, so the suite can
 // enumerate what it WOULD run without running it. That is what makes the
-// `not-verified` denominator honest: `listCases()` answers "which requirements
+// undecided denominator honest: `listCases()` answers "which requirements
 // does this suite version cover" without a target present.
 //
 // Outcome discipline is enforced here rather than trusted to each case:
@@ -27,24 +27,23 @@ import type {
   CaseScope,
   CaseVerdictForRecord,
   Evidence,
-  NotVerifiedCause,
   TypedCaseVerdict,
 } from "../report/result.ts";
 import { assertCaseScope } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, isUndecidedOutcome, reason } from "../report/verdict.ts";
 import type { ApplicabilityDecision, TopologyCondition } from "../requirements/applicability.ts";
 import { topologyDecision } from "../requirements/applicability.ts";
 import type { RequirementRecord } from "../requirements/catalog.ts";
 import { declarationFor } from "../requirements/declared-outcomes.ts";
 import type { SeededStream, TargetAdapter } from "./adapter.ts";
-import { PreconditionFailed, redactCredentials } from "./adapter.ts";
-import { CaseStop, stopOutcomeOf } from "./case-stop.ts";
+import { redactCredentials } from "./adapter.ts";
+import type { StopOutcome } from "./case-stop.ts";
+import { CaseStop, isStop, stop, stopEvidence, stopOutcomeOf } from "./case-stop.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
 import { CORE_QUERY_BASE, CORE_QUERY_ROUTES, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
 import type { FamilyAdapters } from "./family.ts";
-import { CoreContractUnavailable, withEvidenceRoutes } from "./http.ts";
-import { IncompleteExchange } from "./incomplete-exchange.ts";
+import { withEvidenceRoutes } from "./http.ts";
 import { ObservedConformanceFailure } from "./observed-conformance-failure.ts";
 import { ProductAnswer } from "./product-answer.ts";
 import { withSingleAssertionRecorder } from "./verdict-policy.ts";
@@ -62,6 +61,12 @@ export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
 export interface FamilyCase<Kind extends keyof FamilyAdapters> {
   readonly caseId: string;
   readonly family: Kind;
+  /**
+   * Records in `unjudged` that stay Not run until the TARGET exposes an input the suite cannot supply itself (a
+   * fixture, a trace, a second subject), each with the typed need that says what to supply. A record only in
+   * `unjudged` is one this suite could still observe and has not: that is a suite error.
+   */
+  readonly recordNeeds?: Readonly<Record<string, Reason<NeedCode>>>;
   readonly requirements: CaseRecords;
   run: (family: FamilyAdapters[Kind], context?: FamilyRunContext) => Promise<AssertionOutcome | PerRecordOutcomes>;
   /** Bound the credit a successful oracle earns for an individual record. */
@@ -70,18 +75,12 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
     outcome: Extract<AssertionOutcome, { outcome: "pass" }>,
     sharedPart: boolean
   ) => AssertionOutcome;
-  /**
-   * Records in `unjudged` that stay Not verified until the TARGET exposes an input the suite cannot supply itself (a
-   * fixture, a trace, a second subject), each naming that input. The report attributes them to the target. A record
-   * only in `unjudged` is one this suite could still observe and has not: it is the suite's.
-   */
-  readonly targetInputs?: Readonly<Record<string, string>>;
   /** Cited records the case's verdict does not judge, each with what the case leaves unobserved. */
   readonly unjudged?: Readonly<Record<string, string>>;
   /**
    * A case that cites several records says how its verdict reaches them. `every-record` declares
-   * that one verdict judges each cited record, except those named in `unjudged`, which stay Not
-   * verified with the reason the case does not observe them. `per-record` declares that the case
+   * that one verdict judges each cited record, except those named in `unjudged`, which stay undecided
+   * with the reason the case does not observe them. `per-record` declares that the case
    * returns `byRecord`, one outcome for each record it observes. A multi-record case that does
    * neither is a suite error.
    */
@@ -111,31 +110,27 @@ export function familyPlanItems(
   return testCase.requirements.map((requirement) => ({ caseId: assertionId(testCase, requirement), requirement }));
 }
 
-interface LeftUnobserved {
-  readonly cause: "suite" | "target";
-  readonly reason: string;
-}
-
-/** What a case leaves unobserved for a record, and who must act: the target when it names an input only the target holds. */
+/**
+ * What a case leaves unobserved for a record. A need the target can meet is Not run with that need. A record the case
+ * only leaves unjudged is the suite's gap: an Error.
+ */
 function leftUnobserved(
-  testCase: Pick<FamilyCase<keyof FamilyAdapters>, "targetInputs" | "unjudged">,
+  testCase: Pick<FamilyCase<keyof FamilyAdapters>, "recordNeeds" | "unjudged">,
   recordId: string
-): LeftUnobserved | undefined {
-  const input = testCase.targetInputs?.[recordId];
-  if (input !== undefined) {
-    return { reason: input, cause: "target" };
+): StopOutcome | undefined {
+  const need = testCase.recordNeeds?.[recordId];
+  if (need !== undefined) {
+    return { outcome: "not-run", reason: need };
   }
   const left = testCase.unjudged?.[recordId];
-  return left === undefined ? undefined : { reason: left, cause: "suite" };
+  return left === undefined ? undefined : stop.suiteError(`Observation of ${recordId}: ${left}`).outcome;
 }
 
-const isMissingObservation = (error: unknown) =>
-  error instanceof CaseStop ||
-  error instanceof ProductAnswer ||
-  error instanceof MissingFamilyInput ||
-  error instanceof PreconditionFailed ||
-  error instanceof IncompleteExchange ||
-  error instanceof CoreContractUnavailable;
+/** The suite's own gap on one result: the case cannot decide, and no product action would help. */
+const suiteGap = (caseId: string, text: string): AssertionResult => ({
+  caseId,
+  ...stop.suiteError(text).outcome,
+});
 
 const hasNamedObservation = (outcome: AssertionOutcome): boolean =>
   "evidence" in outcome &&
@@ -171,9 +166,9 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
   adapter: Pick<TargetAdapter, "families" | "applicability">
 ): Promise<AssertionResult> {
   const { caseId } = testCase;
-  const family = adapter.families?.[testCase.family];
+  const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
   if (!family) {
-    return { caseId, outcome: "not-verified", missingInput: `Family adapter: ${testCase.family}` };
+    return { caseId, ...familyAdapterAbsent(testCase.family) };
   }
   try {
     const outcome = await runRecordedFamilyCase(testCase, family, adapter);
@@ -187,30 +182,18 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
       const unobserved = testCase.requirements.filter(({ id }) => testCase.unjudged?.[id] !== undefined);
       if (unobserved.length > 0 || testCase.verdict !== "every-record") {
         const missing = unobserved.length ? unobserved.map(({ id }) => id).join(", ") : "all cited records";
-        return {
-          caseId,
-          outcome: "not-verified",
-          missingInput: `Per-record observations for ${missing} in ${caseId}`,
-          cause: "suite",
-        };
+        return suiteGap(caseId, `Per-record observations for ${missing} in ${caseId}`);
       }
     }
     const [record] = testCase.requirements;
     if (testCase.requirements.length === 1 && record) {
       const unobserved = leftUnobserved(testCase, record.id);
-      return unobserved === undefined
-        ? recordOutcome(record, caseId, outcome)
-        : {
-            caseId,
-            outcome: "not-verified",
-            missingInput: `Observation of ${record.id}: ${unobserved.reason}`,
-            cause: unobserved.cause,
-          };
+      return unobserved === undefined ? recordOutcome(record, caseId, outcome) : { caseId, ...unobserved };
     }
     // A multi-record case has one result: a not-applicable outcome must hold for every record it cites.
     const refused = testCase.requirements
       .map((cited) => recordOutcome(cited, caseId, outcome))
-      .find((result) => result.outcome === "not-verified" && outcome.outcome === "not-applicable");
+      .find((result) => isUndecidedOutcome(result) && outcome.outcome === "not-applicable");
     return refused ?? checkPassEvidence(caseId, outcome);
   } catch (error) {
     if (error instanceof ObservedConformanceFailure) {
@@ -234,18 +217,17 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
 /**
  * Run a case once and state its outcome for every record it cites. A not-applicable outcome
  * carries one Core condition, so it holds only for a record whose trigger is that condition; any
- * other record the case cites stays Not verified, naming the condition it still needs.
+ * other record the case cites is a suite error, naming the condition it still needs.
  */
 export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability">
 ): Promise<readonly AssertionResult[]> {
-  const family = adapter.families?.[testCase.family];
+  const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
   if (!family) {
     return testCase.requirements.map((record) => ({
       caseId: assertionId(testCase, record),
-      outcome: "not-verified",
-      missingInput: `Family adapter: ${testCase.family}`,
+      ...familyAdapterAbsent(testCase.family),
     }));
   }
   let outcome: AssertionOutcome | PerRecordOutcomes;
@@ -299,20 +281,13 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
       };
     }
     if (unobserved !== undefined) {
-      return {
-        caseId,
-        outcome: "not-verified",
-        missingInput: `Observation of ${record.id}: ${unobserved.reason}`,
-        cause: unobserved.cause,
-      };
+      return { caseId, ...unobserved };
     }
     if (testCase.requirements.length > 1 && testCase.verdict !== "every-record") {
-      return {
+      return suiteGap(
         caseId,
-        outcome: "not-verified",
-        missingInput: `Per-record outcome of ${record.id}: ${testCase.caseId} cites ${testCase.requirements.length} records and returned one verdict that does not say which it judges.`,
-        cause: "suite",
-      };
+        `Per-record outcome of ${record.id}: ${testCase.caseId} cites ${testCase.requirements.length} records and returned one verdict that does not say which it judges.`
+      );
     }
     if (outcome.outcome === "pass" && testCase.scopePass) {
       const { declarations } = adapter;
@@ -327,36 +302,33 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
 
 /**
  * Not applicable carries one Core condition, so it holds only for a record whose trigger is that
- * condition; any other record stays Not verified, naming the condition it still needs.
+ * condition; any other record is a suite error, naming the condition it still needs.
  */
 function perRecordAssertion(
   record: RequirementRecord,
   caseId: string,
   own: AssertionOutcome | undefined,
-  unobserved: LeftUnobserved | undefined,
+  unobserved: StopOutcome | undefined,
   familyCaseId: string
 ): AssertionResult {
   if (own && isSourcedFailure(own)) {
     return recordOutcome(record, caseId, own);
   }
-  if (unobserved !== undefined || own === undefined) {
-    const left = unobserved?.reason ?? `${familyCaseId} returned no outcome for it`;
-    return {
-      caseId,
-      outcome: "not-verified",
-      missingInput: `Observation of ${record.id}: ${left}`,
-      cause: unobserved?.cause ?? "suite",
-    };
+  if (unobserved !== undefined) {
+    return { caseId, ...unobserved };
+  }
+  if (own === undefined) {
+    return suiteGap(caseId, `Observation of ${record.id}: ${familyCaseId} returned no outcome for it`);
   }
   if (own.outcome === "fail" && !hasNamedObservation(own)) {
-    return { caseId, outcome: "not-verified", missingInput: `Named failure observation for ${caseId}`, cause: "suite" };
+    return suiteGap(caseId, `Named failure observation for ${caseId}`);
   }
   return recordOutcome(record, caseId, own);
 }
 
 function checkPassEvidence(caseId: string, outcome: AssertionOutcome): AssertionResult {
   return outcome.outcome === "pass" && !hasNamedObservation(outcome)
-    ? { caseId, outcome: "not-verified", missingInput: `Named observation for ${caseId}`, cause: "suite" }
+    ? suiteGap(caseId, `Named observation for ${caseId}`)
     : { ...outcome, caseId };
 }
 
@@ -371,81 +343,33 @@ function recordOutcome(record: RequirementRecord, caseId: string, outcome: Asser
     trigger.condition === outcome.condition.condition;
   return matches
     ? { ...outcome, caseId }
-    : {
+    : suiteGap(
         caseId,
-        outcome: "not-verified",
-        missingInput: `Evidence that the Core condition of ${record.id} is absent (the case observed: ${outcome.condition.condition})`,
-        cause: "suite",
-      };
+        `Evidence that the Core condition of ${record.id} is absent (the case observed: ${outcome.condition.condition})`
+      );
 }
 
 /**
- * A case that threw did not judge the target. A named missing input is the target's to supply; a
- * wrong HTTP version blocks the case until the version assertion is settled; any other exception is
- * a harness error, the suite's to fix. None of them is a pass or a fail.
+ * A case that threw did not judge the target. A stop carries its own typed outcome: a named missing input is the
+ * target's to supply, a wrong HTTP version blocks the case until the version duty is settled, an exchange that broke
+ * off is a rerun, and an adapter member that threw is the adapter's. Any other exception is a harness error, the
+ * suite's to fix. None of them is a pass or a fail.
  */
 function unjudged(caseId: string, error: unknown): AssertionResult {
   const stopped = stopOutcomeOf(error);
   if (stopped) {
-    return { caseId, ...stopped };
+    return { caseId, ...redactedStop(stopped) };
   }
-  if (error instanceof MissingFamilyInput) {
-    return { caseId, outcome: "not-verified", missingInput: redactCredentials(error.message), cause: error.owner };
-  }
-  if (error instanceof CoreContractUnavailable) {
-    return {
-      caseId,
-      outcome: "not-verified",
-      missingInput: `Core HTTP 0.1 confirmed on the read. See ${error.blockedBy}.`,
-      blockedBy: error.blockedBy,
-      cause: "target",
-    };
-  }
-  if (error instanceof IncompleteExchange) {
-    return {
-      caseId,
-      outcome: "not-verified",
-      missingInput: redactCredentials(error.message),
-      cause: "target",
-    };
-  }
-  if (error instanceof PreconditionFailed) {
-    return {
-      caseId,
-      outcome: "not-verified",
-      missingInput: redactCredentials(error.message),
-      cause: "target",
-    };
-  }
-  return {
-    caseId,
-    outcome: "not-verified",
-    missingInput: `Completed observation for ${caseId}: the harness could not decode or complete this probe.`,
-    cause: "suite",
-  };
+  return suiteGap(caseId, `Completed observation for ${caseId}: the harness could not decode or complete this probe.`);
 }
 
-/** Who must act on a missing input: the target (an adapter member or a target reply) or the suite (its own state). */
-export type MissingInputOwner = "target" | "suite";
-
-/**
- * A case can name the input it could not obtain without reporting a target failure. The owner is part of the type,
- * not read from the message, and every thrower states it: `"target"` when the input is an adapter member or a reply
- * the target can supply, `"suite"` when it names no adapter member (the suite's own state, or a member the suite has
- * not defined yet), so no target can supply it.
- */
-export class MissingFamilyInput extends Error {
-  readonly owner: MissingInputOwner;
-
-  constructor(message: string, options: ErrorOptions & { readonly owner: MissingInputOwner }) {
-    super(message, options);
-    // The types make every suite thrower state the owner. A target module is plain code loaded at run time, and one written
-    // before the owner existed passes none: it names an input only the target can supply, so a missing owner is the target's.
-    // Reading `options.owner` there threw a TypeError out of the target's own throw, which the runner reported as a harness
-    // error and hid the input the target named.
-    this.owner = (options as { readonly owner?: MissingInputOwner } | undefined)?.owner ?? "target";
-  }
+/** A stop's text can quote what a target said; keep credentials out of the result. */
+function redactedStop(stopped: StopOutcome): StopOutcome {
+  return { ...stopped, reason: { ...stopped.reason, text: redactCredentials(stopped.reason.text) } } as StopOutcome;
 }
+
+const familyAdapterAbsent = (kind: string): StopOutcome =>
+  stop.control(`families.${kind}`, `The target supplies no ${kind} family adapter.`).outcome;
 
 /** Strips one trailing slash so a declared base and a suffix do not double up. */
 const TRAILING_SLASH = /\/$/u;
@@ -473,34 +397,20 @@ export interface CaseContext {
 }
 
 /**
- * The verdict a case body returns.
- *
- * `not-verified` and `not-applicable` both require a reason: an absence of evidence that
- * does not say why is indistinguishable from a bug in the suite.
+ * The verdict a case body returns. A case that cannot decide returns a typed stop (Not run, Inconclusive or Error),
+ * each with a reason code that names who acts. `not-applicable` requires a Core condition and the evidence for it: an
+ * absence of evidence that does not say why is indistinguishable from a bug in the suite.
  */
 export type CaseVerdict = {
   readonly observation?: CaseObservation;
-  /** Per-record verdicts. Typed outcomes are projected to the legacy strings by `runCase`. */
-  readonly byRecord?: Readonly<Record<string, CaseVerdictForRecord | TypedCaseVerdict>>;
+  /** Per-record verdicts. `runCase` projects them for the legacy report. */
+  readonly byRecord?: Readonly<Record<string, TypedCaseVerdict | CaseVerdictForRecord>>;
 } & (
   | { readonly outcome: "pass"; readonly evidence?: readonly Evidence[] }
-  | {
-      readonly outcome: "advisory";
-      readonly detail: string;
-      readonly evidence?: readonly Evidence[];
-    }
   | {
       readonly outcome: "fail";
       readonly detail: string;
       readonly evidence?: readonly Evidence[];
-    }
-  | {
-      readonly outcome: "not-verified";
-      /** The input whose absence stopped the case from being judged. */
-      readonly detail: string;
-      readonly evidence?: readonly Evidence[];
-      readonly blockedBy?: string;
-      readonly cause?: NotVerifiedCause;
     }
   | {
       readonly outcome: "not-applicable";
@@ -515,7 +425,7 @@ export type CaseVerdict = {
 export type ConformanceCase = CaseScope & {
   /**
    * Gate on declared capability, seeded stream inventory, or both. When false
-   * the body does not run and the case is `not-verified`: a declaration cannot remove a
+   * the body does not run and the case is Not run: a declaration cannot remove a
    * duty, only a role manifest or verified metadata can (use `topology` for that).
    * Absent means the case always applies.
    *
@@ -530,7 +440,7 @@ export type ConformanceCase = CaseScope & {
   readonly assertion: string;
   /**
    * The deployment topology this duty is conditioned on. A flag cannot remove the duty: without a role
-   * manifest or verified metadata the case is `not-verified` naming that input, never `not-applicable`.
+   * manifest or verified metadata the case is Not run naming that input, never `not-applicable`.
    */
   readonly topology?: TopologyCondition;
   /** Stable identifier, conventionally "<requirementId>/<slug>". */
@@ -551,22 +461,12 @@ export const fail = (detail: string, evidence?: readonly Evidence[]): CaseVerdic
  *
  * Reporting a SHOULD as `fail` would overstate the finding: a reader acting on it
  * would call a conforming implementation non-conformant. Reporting it as `pass`
- * would discard a real observation. This is the third thing.
+ * would discard a real observation. A Warning is the third thing, and it never blocks a claim.
  */
-export const advisory = (detail: string, evidence?: readonly Evidence[]): CaseVerdict =>
-  evidence ? { outcome: "advisory", detail, evidence } : { outcome: "advisory", detail };
-
-/** The case could not be judged. Say which input is missing and, if known, who must supply it. */
-export const unverified = (
-  detail: string,
-  evidence?: readonly Evidence[],
-  options?: { readonly blockedBy?: string; readonly cause?: NotVerifiedCause }
-): CaseVerdict => ({
-  outcome: "not-verified",
-  detail,
+export const warning = (text: string, evidence?: readonly Evidence[]): CaseVerdict => ({
+  outcome: "warning",
+  reason: reason.shouldDeparture(text),
   ...(evidence && { evidence }),
-  ...(options?.blockedBy && { blockedBy: options.blockedBy }),
-  ...(options?.cause && { cause: options.cause }),
 });
 
 /** The case ran and could not decide: the answer decided nothing, so run it again. Not a verdict on the target. */
@@ -590,30 +490,6 @@ export const suiteError = (text: string, evidence?: readonly Evidence[]): CaseVe
   ...(evidence && { evidence }),
 });
 
-/** The outcomes that decide nothing: the legacy `not-verified` and every typed stop. */
-export type UndecidedOutcome = "not-verified" | "inconclusive" | "not-run" | "error";
-
-/**
- * True when a verdict decided nothing, whether it is the legacy `not-verified` or a typed stop. Code that combines or
- * forwards case verdicts asks this, so a call site that moved to a typed outcome keeps its old meaning. Temporary: it is
- * deleted with `not-verified` (step A7).
- */
-export const isUndecided = <T extends { readonly outcome: string }>(
-  verdict: T
-): verdict is Extract<T, { readonly outcome: UndecidedOutcome }> =>
-  verdict.outcome === "not-verified" ||
-  verdict.outcome === "inconclusive" ||
-  verdict.outcome === "not-run" ||
-  verdict.outcome === "error";
-
-/** A verdict's outcome as the old report names it: every typed stop reads `not-verified`. Temporary: deleted with it (step A7). */
-export const legacyOutcomeName = (outcome: string): string => (isUndecided({ outcome }) ? "not-verified" : outcome);
-
-/** What an undecided verdict says is missing: the legacy `detail` or `missingInput`, or the typed reason's text. */
-export function undecidedText(verdict: Extract<CaseVerdict, { readonly outcome: UndecidedOutcome }>): string {
-  return verdict.outcome === "not-verified" ? verdict.detail : verdict.reason.text;
-}
-
 /** The duty's trigger is absent. Needs the Core condition and the evidence that it is absent. */
 export const notApplicable = (
   detail: string,
@@ -623,7 +499,7 @@ export const notApplicable = (
 
 /**
  * The verdict a topology-conditioned duty gets when it does not apply, or undefined when it runs.
- * Not applicable carries the Core condition and the evidence for it; anything less is `not-verified` naming
+ * Not applicable carries the Core condition and the evidence for it; anything less is Not run naming
  * the evidence that would settle it.
  */
 export function topologyGate(adapter: TargetAdapter, condition: TopologyCondition): CaseVerdict | undefined {
@@ -640,8 +516,8 @@ function verdictFor(decision: ApplicabilityDecision): CaseVerdict | undefined {
         detail: `Core line ${decision.condition.coreLine}: ${decision.condition.condition}. Not applicable on this evidence.`,
         applicability: { condition: decision.condition, evidence: decision.evidence },
       };
-    case "not-verified":
-      return { outcome: "not-verified", detail: `Missing input: ${decision.missingInput}`, cause: "target" };
+    case "not-run":
+      return { outcome: "not-run", reason: decision.reason };
     default:
       throw new Error("Unknown applicability decision.");
   }
@@ -652,7 +528,7 @@ function verdictFor(decision: ApplicabilityDecision): CaseVerdict | undefined {
  * revoke a grant, seed a fixture). They are not the oracle: a case judges what
  * the target does in answer to the request it sends, not whether the harness
  * could set the scene. A transport or decoding error thrown from one of these
- * means the precondition did not exist, so it must read as `not-verified`, not `fail`.
+ * means the precondition did not exist, so it must read as an adapter error, not `fail`.
  *
  * Hooks that report the target's own decision (`submitSelection`,
  * `submitDeclaration`, `reissueAgainstConsumedGrant`, `grantWithSchemaVersion`,
@@ -698,8 +574,8 @@ const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
 /**
  * Run one ARRANGEMENT step -- a call whose only purpose is to set the scene for
  * the oracle (approving a staged request to read its grant, minting a token,
- * reading a prerequisite introspection). A non-`PreconditionFailed` throw means
- * the precondition did not exist, so it becomes one and the case reads `not-verified`, except when the throw already preserves a decoded contradiction.
+ * reading a prerequisite introspection). A throw that is not a stop means
+ * the precondition did not exist, so it becomes an adapter error and the case is Error, except when the throw already preserves a decoded contradiction.
  *
  * Use this for methods on objects an arrangement hook RETURNS (the hook proxy
  * below cannot see those) and for prerequisite oracle-adjacent reads. Never wrap
@@ -709,14 +585,14 @@ export async function arrange<T>(label: string, step: () => Promise<T>): Promise
   try {
     return await step();
   } catch (error) {
-    if (isMissingObservation(error) || error instanceof ObservedConformanceFailure) {
+    if (isStop(error) || error instanceof ObservedConformanceFailure) {
       throw error;
     }
-    throw new PreconditionFailed(`${label} failed while arranging the case.`, { cause: error });
+    throw stop.adapterError(`${label} failed while arranging the case.`, error);
   }
 }
 
-/** Wrap an adapter so a non-`PreconditionFailed` throw from an arrangement hook becomes one. */
+/** Wrap an adapter so a throw from an arrangement hook that is not a stop becomes an adapter error. */
 export function guardArrangement(adapter: TargetAdapter): TargetAdapter {
   return new Proxy(adapter, {
     get(target, property) {
@@ -730,6 +606,47 @@ export function guardArrangement(adapter: TargetAdapter): TargetAdapter {
   });
 }
 
+/** A throw from a family adapter member that is not already a stop, a product answer or an observed failure. */
+function adapterThrew(member: string, error: unknown): unknown {
+  if (isStop(error) || error instanceof ObservedConformanceFailure) {
+    return error;
+  }
+  const said = error instanceof Error ? error.message : String(error);
+  return stop.adapterError(`${member} threw: ${redactCredentials(said)}`, error);
+}
+
+/**
+ * Wrap each top-level function member of a family adapter, so an error the adapter's own code throws reads as the
+ * adapter's (Error, adapter-error). Members reached through objects a member returns are not wrapped: an error from one
+ * of them reads as a suite error, which is wrong but conservative.
+ */
+function guardFamily<Family extends object>(family: Family | undefined): Family | undefined {
+  if (family === undefined) {
+    return;
+  }
+  return new Proxy(family, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target) as unknown;
+      if (typeof value !== "function") {
+        return value;
+      }
+      const member = String(property);
+      return (...args: unknown[]) => {
+        try {
+          const result = (value as (...a: unknown[]) => unknown).apply(target, args);
+          return result instanceof Promise
+            ? result.catch((error: unknown) => {
+                throw adapterThrew(member, error);
+              })
+            : result;
+        } catch (error) {
+          throw adapterThrew(member, error);
+        }
+      };
+    },
+  });
+}
+
 function caseApplies(conformanceCase: ConformanceCase, context: CaseContext): boolean {
   try {
     const applies = conformanceCase.appliesWhen ? conformanceCase.appliesWhen(context.adapter, context.streams) : true;
@@ -738,10 +655,10 @@ function caseApplies(conformanceCase: ConformanceCase, context: CaseContext): bo
     }
     return applies;
   } catch (error) {
-    if (isMissingObservation(error) || error instanceof ObservedConformanceFailure) {
+    if (isStop(error) || error instanceof ObservedConformanceFailure) {
       throw error;
     }
-    throw new PreconditionFailed("Applicability could not be determined while arranging the case.", { cause: error });
+    throw stop.suiteError("Applicability could not be determined while arranging the case.", error);
   }
 }
 
@@ -776,10 +693,14 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
     if (!caseApplies(conformanceCase, context)) {
       return {
         ...base,
-        outcome: "not-verified",
-        detail:
-          "Missing input: a role manifest or verified metadata showing the capability this requirement is conditional on. A capability declaration alone does not remove the duty.",
-        cause: "target",
+        ...resultOf(
+          notRun(
+            reason.input(
+              INPUT.capability(conformanceCase.caseId),
+              "A role manifest or verified metadata showing the capability this requirement is conditional on. A capability declaration alone does not remove the duty."
+            )
+          )
+        ),
         durationMs: Date.now() - startedAt,
       };
     }
@@ -815,10 +736,9 @@ function legacyByRecord(byRecord: NonNullable<CaseVerdict["byRecord"]>): NonNull
 }
 
 /**
- * What a case's thrown error means. A step that could not arrange the case's precondition is missing evidence, not a
- * verdict on the target. Any other error is a harness error: it says nothing about the target, so it is neither a
- * failure nor a pass but Not verified, and the suite's to fix. An explicit `fail()` the case returns is the only way a
- * case blames the target.
+ * What a case's thrown error means. A stop carries its own typed outcome. Any other error is a harness error: it says
+ * nothing about the target, so it is neither a failure nor a pass but an Error, and the suite's to fix. An explicit
+ * `fail()` the case returns is the only way a case blames the target.
  */
 function verdictOfThrown(error: unknown): CaseVerdict {
   if (error instanceof ObservedConformanceFailure) {
@@ -827,44 +747,12 @@ function verdictOfThrown(error: unknown): CaseVerdict {
   if (error instanceof CaseStop || error instanceof ProductAnswer) {
     return verdictOfStop(error);
   }
-  if (error instanceof CoreContractUnavailable) {
-    return {
-      outcome: "not-verified",
-      detail: error.message,
-      evidence: [error.evidence],
-      blockedBy: error.blockedBy,
-      cause: "target",
-    };
-  }
-  if (error instanceof MissingFamilyInput) {
-    return { outcome: "not-verified", detail: redactCredentials(error.message), cause: error.owner };
-  }
-  if (error instanceof IncompleteExchange) {
-    return {
-      outcome: "not-verified",
-      detail: `Precondition not arranged: ${redactCredentials(error.message)}`,
-      evidence: [error.evidence],
-      cause: "target",
-    };
-  }
-  if (error instanceof PreconditionFailed) {
-    return {
-      outcome: "not-verified",
-      detail: `Precondition not arranged: ${redactCredentials(error.message)}`,
-      cause: "target",
-    };
-  }
-  return {
-    outcome: "not-verified",
-    detail: "Harness error: the suite could not decode or complete this probe.",
-    cause: "suite",
-  };
+  return suiteError("Harness error: the suite could not decode or complete this probe.");
 }
 
-/** A stop or a product answer thrown out of a legacy case, as the verdict it reaches. */
-function verdictOfStop(thrown: CaseStop | ProductAnswer): CaseVerdict {
-  const stopped = stopOutcomeOf(thrown);
-  const exchange = thrown instanceof ProductAnswer ? { evidence: [thrown.exchange] } : {};
+/** A stopped outcome as the verdict a legacy case returns, with the HTTP exchanges it kept. */
+export function stopVerdict(stopped: StopOutcome, evidence?: readonly Evidence[]): CaseVerdict {
+  const exchange = evidence?.length ? { evidence } : {};
   switch (stopped.outcome) {
     case "inconclusive":
       return { outcome: "inconclusive", reason: stopped.reason, ...exchange };
@@ -875,6 +763,11 @@ function verdictOfStop(thrown: CaseStop | ProductAnswer): CaseVerdict {
         ? { outcome: "not-run", reason: stopped.reason, violation: stopped.violation, ...exchange }
         : { outcome: "not-run", reason: stopped.reason, ...exchange };
   }
+}
+
+/** A stop or a product answer thrown out of a legacy case, as the verdict it reaches. */
+function verdictOfStop(thrown: CaseStop | ProductAnswer): CaseVerdict {
+  return stopVerdict(redactedStop(stopOutcomeOf(thrown)), stopEvidence(thrown));
 }
 
 function resultOf(verdict: CaseVerdict) {
@@ -888,8 +781,6 @@ function resultOf(verdict: CaseVerdict) {
         detail: verdict.detail,
         ...("evidence" in verdict && verdict.evidence ? { evidence: verdict.evidence } : {}),
         ...("applicability" in verdict && verdict.applicability ? { applicability: verdict.applicability } : {}),
-        ...("blockedBy" in verdict && verdict.blockedBy ? { blockedBy: verdict.blockedBy } : {}),
-        ...("cause" in verdict && verdict.cause ? { cause: verdict.cause } : {}),
       };
 }
 
@@ -941,9 +832,7 @@ export function makeContext(adapter: TargetAdapter, streams: readonly SeededStre
         (route) => suffix === route || suffix.startsWith(`${route}/`)
       );
       if (queryEndpoint && adapter.queryBaseRequired && adapter.queryBase === undefined) {
-        throw new MissingFamilyInput("The target metadata did not provide a valid pdpp_core_query_base.", {
-          owner: "target",
-        });
+        throw stop.input("core-query-base", "The target metadata did not provide a valid pdpp_core_query_base.");
       }
       return `${base}${suffix.startsWith("/") ? suffix : `/${suffix}`}`;
     },

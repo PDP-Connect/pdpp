@@ -42,7 +42,7 @@ export interface HostedClientDuty {
   readonly service?: {
     readonly basis: string;
     readonly caseIds: readonly string[];
-    readonly missingInput?: string;
+    readonly owes?: string;
   };
 }
 
@@ -318,10 +318,10 @@ export const sharedDuty = (
   basis: string,
   assessedPart: string,
   caseIds: readonly string[],
-  missingInput?: string
+  owes?: string
 ): HostedClientDuty => ({
   ...appDuty(coreLine, basis),
-  service: { basis: assessedPart, caseIds, ...(missingInput === undefined ? {} : { missingInput }) },
+  service: { basis: assessedPart, caseIds, ...(owes === undefined ? {} : { owes }) },
 });
 
 /**

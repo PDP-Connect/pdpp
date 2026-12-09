@@ -4,8 +4,7 @@
 
 import type { AssertionOutcome } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
-import { reason } from "../report/verdict.ts";
-import { isUndecided } from "./runner.ts";
+import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 
 /**
  * Already captured, scoped observations from an independently instrumented adapter.
@@ -302,7 +301,7 @@ export function withReviewReceipt(existing: AssertionOutcome, receipt: Assertion
   if (existing.outcome === "fail" || existing.outcome === "not-applicable") {
     return existing;
   }
-  if (receipt.outcome === "fail" || (receipt.outcome === "pass" && isUndecided(existing))) {
+  if (receipt.outcome === "fail" || (receipt.outcome === "pass" && isUndecidedOutcome(existing))) {
     return receipt;
   }
   return existing;

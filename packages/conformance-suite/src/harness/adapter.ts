@@ -79,25 +79,6 @@ export interface PassiveOperatorEvidence {
   };
 }
 
-/**
- * Thrown by an adapter (or a shared harness step) that could not ARRANGE the
- * precondition a case needs: a revoke that was refused, an owner token that
- * could not be minted, a grant the target declined to issue.
- *
- * The runner reports it as Not verified naming the failed step. Letting the case
- * carry on as if the step had succeeded would turn a harness problem into a
- * verdict about the target -- a false `fail` ("revoked token still active"
- * when the revoke was never accepted) or a false `pass`.
- */
-export class PreconditionFailed extends Error {
-  constructor(message: string, options?: { readonly cause?: unknown }) {
-    super(message, options);
-    this.name = "PreconditionFailed";
-  }
-}
-
-/** Longest body excerpt quoted in a failed-step message. */
-
 /** `Bearer <value>`, and `<name>[": =]<value>` for any name that mentions a token, secret, password or key. */
 const BEARER_VALUE = /\bBearer\s+[^\s"',;]+/giu;
 const AUTHORIZATION_VALUE = /\bAuthorization\s*:\s*(?:Basic\s+[A-Za-z0-9+/=]+|Bearer\s+[^\s"',;]+|[^\s"',;]+)/giu;
@@ -195,12 +176,6 @@ export function redactCredentials(text: string): string {
   } catch {
     return redactText(text);
   }
-}
-
-/** Name the refused fixture step without putting target text into a case verdict. */
-export async function describeRefusedStep(step: string, response: Response): Promise<string> {
-  await response.body?.cancel().catch(() => undefined);
-  return `${step} was refused: HTTP ${response.status}`;
 }
 
 /**
@@ -1620,7 +1595,7 @@ export interface TargetAdapter {
 
   /**
    * Revoke a previously issued grant, for the revocation negative oracles.
-   * MUST throw `PreconditionFailed` when the target does not accept the
+   * Throw the product's answer (`adapterStep`, or `ProductAnswer`) when the target does not accept the
    * revocation; returning normally asserts the grant is revoked.
    */
   revokeGrant: (grantId: string) => Promise<void>;

@@ -303,5 +303,5 @@ export interface IssuerBoundClient {
   restart?: () => Promise<void>;
 }
 
-/** Start an application with empty grant storage. Throw PreconditionFailed when it cannot be arranged. */
+/** Start an application with empty grant storage. Throw `stop.control` when it cannot be arranged. */
 export type OpenIssuerBoundClient = () => Promise<IssuerBoundClient>;
