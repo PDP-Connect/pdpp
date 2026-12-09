@@ -287,9 +287,14 @@ async function agesOut(
     return;
   }
   if (!decision && later.calls.length > 0) {
-    // The RS asked again, got "inactive" and still served: it ignored a fresh answer. That is the activity duty
-    // (8.1-4), not a cached answer that outlived its bound, so the cache duty has no observation here.
-    seen.unresolved(`a read served from a cached answer, not from a fresh inactive answer, after the ${rule}`);
+    // The RS asked again after the bound, so the cached answer did not outlive it. Serving after a fresh inactive
+    // answer breaks the activity duty (8.1-4), which has its own case; it is not a cache-age failure.
+    seen.expect(
+      true,
+      `After ${seconds} s the RS resolved the same bearer again instead of using its cached answer (${rule}).`,
+      "",
+      [later.response]
+    );
     return;
   }
   seen.expect(
