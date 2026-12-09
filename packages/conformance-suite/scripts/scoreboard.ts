@@ -11,6 +11,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
+import { hashCases } from "./test-source-hash.ts";
 
 type Reason = { code?: string; text?: string };
 
@@ -72,7 +73,15 @@ type Promotion = {
   partial: boolean;
   unchecked: string;
   coreLines: unknown;
+  reviewerFamily: string | undefined;
+  makerFamily: string | undefined;
+  sourceHash: string | undefined;
+  sourceHashScope: string | undefined;
 };
+
+type RefusedPromotion = { test: string; reason: string };
+
+type StalePromotion = { test: string; recorded: string; current: string | null };
 
 type UncheckedPart = { test: string; coreLines: unknown; unchecked: string };
 
@@ -84,6 +93,8 @@ type Report = {
   partialReasons: string[];
   numbers: Numbers | null;
   uncheckedParts: UncheckedPart[];
+  refusedPromotions: RefusedPromotion[];
+  stalePromotions: StalePromotion[];
   outcomeColumns: string[];
   styles: StyleRow[];
   open: OpenGroup[];
@@ -98,6 +109,7 @@ type Options = {
   resultsDir: string;
   json: boolean;
   promotions: string;
+  suite: string;
   expected: string | undefined;
   writeExpected: string | undefined;
   lanes: string | undefined;
@@ -123,10 +135,13 @@ const OUTCOME_ORDER = [
 const STYLE_ORDER = ["legacy", "family"];
 const DEFAULT_PROMOTIONS = join(import.meta.dirname, "..", "promotion", "promoted.json");
 
+const DEFAULT_SUITE = join(import.meta.dirname, "..");
+
 const USAGE = `usage: node --import tsx scripts/scoreboard.ts <results-dir> [options]
 
   --json                  print the same content as JSON
   --promotions FILE       promotion record (default: promotion/promoted.json in this package)
+  --suite DIR             suite tree to hash promoted tests against (default: this package)
   --expected FILE         check outcomes against an expected-results file; exit 1 on any flag
   --write-expected FILE   write an expected-results file from this run (keeps reviewed comments)
   --lanes FILE            write the open tests grouped by reason as JSON
@@ -142,6 +157,7 @@ function parseArgs(argv: string[]): Options {
     resultsDir: "",
     json: false,
     promotions: DEFAULT_PROMOTIONS,
+    suite: DEFAULT_SUITE,
     expected: undefined,
     writeExpected: undefined,
     lanes: undefined,
@@ -163,6 +179,8 @@ function parseArgs(argv: string[]): Options {
       opts.json = true;
     } else if (arg === "--promotions") {
       opts.promotions = takeValue(arg);
+    } else if (arg === "--suite") {
+      opts.suite = takeValue(arg);
     } else if (arg === "--expected") {
       opts.expected = takeValue(arg);
     } else if (arg === "--write-expected") {
@@ -212,13 +230,64 @@ function readExpectedFile(path: string): ExpectedEntry[] {
   return entries as ExpectedEntry[];
 }
 
+function stringOrUndefined(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+// Maker is not the judge: a row counts only when both families are recorded and differ.
+function refusal(p: Promotion): string | null {
+  if (p.reviewerFamily === undefined || p.makerFamily === undefined) {
+    const missing = [p.reviewerFamily === undefined ? "reviewerFamily" : "", p.makerFamily === undefined ? "makerFamily" : ""];
+    return `missing ${missing.filter((m) => m !== "").join(" and ")}`;
+  }
+  return p.reviewerFamily === p.makerFamily
+    ? `reviewer and maker are both ${p.reviewerFamily}`
+    : null;
+}
+
+// A promotion is for the test as reviewed: drop rows whose source hash is missing or no longer matches.
+function splitPromotions(
+  list: Promotion[],
+  suite: string,
+): { valid: Promotion[]; refused: RefusedPromotion[]; stale: StalePromotion[] } {
+  const refused: RefusedPromotion[] = [];
+  const family = list.filter((p) => {
+    const reason = refusal(p);
+    if (reason !== null) {
+      refused.push({ test: p.test, reason });
+    }
+    return reason === null;
+  });
+  const current = family.length === 0 ? {} : hashCases(suite, family.map((p) => p.test));
+  const valid: Promotion[] = [];
+  const stale: StalePromotion[] = [];
+  for (const p of family) {
+    const now = current[p.test]?.hash ?? null;
+    if (p.sourceHash !== undefined && p.sourceHash === now) {
+      valid.push(p);
+    } else {
+      stale.push({ test: p.test, recorded: p.sourceHash ?? "(none)", current: now });
+    }
+  }
+  return { valid, refused, stale };
+}
+
 function readPromotions(path: string): Promotion[] {
   const entries = readJson<unknown>(path);
   if (!Array.isArray(entries) || !entries.every((e) => hasStringField(e, "test"))) {
     throw new CliError(`${path} must be a JSON array of {"test", ...} objects`);
   }
   return entries.map((e) => {
-    const entry = e as { test: string; partial?: unknown; unchecked?: unknown; coreLines?: unknown };
+    const entry = e as {
+      test: string;
+      partial?: unknown;
+      unchecked?: unknown;
+      coreLines?: unknown;
+      reviewerFamily?: unknown;
+      makerFamily?: unknown;
+      sourceHash?: unknown;
+      sourceHashScope?: unknown;
+    };
     const partial = entry.partial === true;
     if (partial && !isNonEmpty(entry.unchecked)) {
       throw new CliError(`${path}: partial test ${entry.test} needs an "unchecked" phrase`);
@@ -228,6 +297,10 @@ function readPromotions(path: string): Promotion[] {
       partial,
       unchecked: typeof entry.unchecked === "string" ? entry.unchecked : "",
       coreLines: entry.coreLines ?? [],
+      reviewerFamily: stringOrUndefined(entry.reviewerFamily),
+      makerFamily: stringOrUndefined(entry.makerFamily),
+      sourceHash: stringOrUndefined(entry.sourceHash),
+      sourceHashScope: stringOrUndefined(entry.sourceHashScope),
     };
   });
 }
@@ -494,6 +567,24 @@ function renderText(r: Report): string[] {
     );
   }
 
+  if (r.refusedPromotions.length > 0) {
+    lines.push("");
+    lines.push(`Refused promotions (maker is not the judge): ${r.refusedPromotions.length}`);
+    lines.push(
+      ...renderTable(["test", "reason"], r.refusedPromotions.map((x) => [x.test, x.reason])),
+    );
+  }
+  if (r.stalePromotions.length > 0) {
+    lines.push("");
+    lines.push(`Stale promotions (back to review): ${r.stalePromotions.length}`);
+    lines.push(
+      ...renderTable(
+        ["test", "recorded hash", "current hash"],
+        r.stalePromotions.map((x) => [x.test, x.recorded.slice(0, 12), x.current?.slice(0, 12) ?? "(test not found)"]),
+      ),
+    );
+  }
+
   lines.push("");
   lines.push("Tests by style and outcome");
   lines.push(
@@ -564,7 +655,9 @@ function run(argv: string[]): number {
   const assessment = readJson<AssessmentFile>(join(dir, "assessment.json"));
   const manifest = readJson<ManifestFile>(join(dir, "evidence", "manifest.json"));
   const results = readJson<ResultsFile>(join(dir, "evidence", "private", "results.json"));
-  const promotionList = readPromotions(opts.promotions);
+  const recordedPromotions = readPromotions(opts.promotions);
+  const { valid: promotionList, refused: refusedPromotions, stale: stalePromotions } =
+    splitPromotions(recordedPromotions, opts.suite);
   const promoted = new Set(promotionList.map((p) => p.test));
   const promotionByBareId = new Map(promotionList.map((p) => [bareTestId(p.test), p]));
   const expected =
@@ -664,6 +757,8 @@ function run(argv: string[]): number {
     partialReasons,
     numbers,
     uncheckedParts,
+    refusedPromotions,
+    stalePromotions,
     outcomeColumns: columns,
     styles,
     open: groups,
