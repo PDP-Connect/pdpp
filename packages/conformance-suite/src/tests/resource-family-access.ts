@@ -40,6 +40,7 @@ import {
   resourceDecision,
   rows,
   servedHandle,
+  worst,
 } from "./resource-family-kit.ts";
 
 const TRAILING_SLASH = /\/$/u;
@@ -389,7 +390,7 @@ function issuedFields(stream: ReturnType<typeof issuedStream>, requested: readon
   return Array.isArray(fields) && fields.every((field) => typeof field === "string") ? fields : requested;
 }
 
-const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"], async (family) => {
+const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Two grants for one client over one stream", true);
   const titles = await grantOf(family, [
@@ -812,6 +813,39 @@ const unknownParameters = defineCase(
         "A resource response to the unsupported parameter"
       );
     }
+    // 8.L2222a: a view the owner's own metadata publishes for this stream, read on the client route. The unknown name
+    // above shows nothing about a valid view, so it is a separate observation that names the target's own view.
+    const published = new Observation("Client record list naming a view the owner metadata publishes", true);
+    const owner = family.ownerToken;
+    if (owner === undefined) {
+      published.lacks(
+        reason.control("resources.ownerToken", "An owner token, to read the view names the stream publishes")
+      );
+    } else {
+      const metadata = await published.get(family, `/streams/${encodeURIComponent(names.primary)}`, { token: owner });
+      const views = decodedMetadataViews(metadata);
+      if (isNonDecision(metadata.status)) {
+        published.unresolved("The owner stream metadata that lists the published views");
+      } else if (views?.[0] === undefined) {
+        published.lacks(
+          reason.fixture(
+            "named-view-on-primary-stream",
+            "A named view that owner stream metadata publishes on the primary stream, to name in a client records read"
+          )
+        );
+      } else {
+        published.adopt(control, ordinary);
+        published.expect(true, "The same grant returned an ordinary populated list before the probe.", "", [ordinary]);
+        const response = await published.get(family, path, { token, query: { view: views[0] } });
+        published.expectResponse(
+          response,
+          response.status === 400,
+          "A view the owner metadata publishes was rejected on a client read with the required 400.",
+          `A published view returned ${response.status} on a client read without the required refusal.`,
+          "A resource response to the published view parameter"
+        );
+      }
+    }
     const viewOutcome = viewProbe.outcome();
     const caseId = "RS-10/unknown-parameters-and-shapes-rejected";
     const whole = joinOutcomes([
@@ -820,19 +854,35 @@ const unknownParameters = defineCase(
       expandLimitProbe.sampledOutcome(caseId, "A client list specifying expand_limit[relation]"),
       viewProbe.sampledOutcome(caseId, "A client list naming a view"),
     ]);
-    // 8.L2222a is left out of the outcomes when the view is refused (it stays Not verified, with its reason in
-    // case-judgements.ts); an accepted view is a failure of it.
+    // 8.L2222a is decided by the published view alone; a refused unknown name decides nothing for it, but an
+    // accepted or otherwise unrefused one still fails it (worst: a failure wins, a stop never becomes a pass).
     return {
       byRecord: {
         "RS-10": whole,
         "8.L2230b": whole,
         "8.L2224a": expandProbe.outcome(),
         "8.L2225a": expandLimitProbe.outcome(),
-        ...(viewOutcome.outcome === "fail" ? { "8.L2222a": viewOutcome } : {}),
+        "8.L2222a": worst(
+          ...(viewOutcome.outcome === "fail" ? [viewOutcome] : []),
+          published.sampledOutcome(caseId, "A client list naming a view the owner metadata publishes")
+        ),
       },
     };
   }
 );
+
+/** The names in an owner stream metadata reply's `views` list, or undefined when the reply carries no such list. */
+function decodedMetadataViews(reply: PdppResponse): readonly string[] | undefined {
+  const body = object(reply.json);
+  if (reply.status !== 200 || body.object !== "stream_metadata" || !Array.isArray(body.views)) {
+    return;
+  }
+  return body.views.flatMap((view) => {
+    const { id, name } = object(view);
+    const label = typeof id === "string" ? id : name;
+    return typeof label === "string" && label ? [label] : [];
+  });
+}
 
 function containsProtectedRecordData(value: unknown, fixtureTitles: readonly string[]): boolean {
   const remaining = [value];
