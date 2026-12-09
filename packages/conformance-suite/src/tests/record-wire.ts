@@ -184,6 +184,52 @@ function blobBytesMatch(body: Uint8Array, fixture: BlobFixture): boolean {
   );
 }
 
+const MIN_SEARCHED_BYTES = 8;
+const HEX_STRING = /^(?:[0-9a-f]{2})+$/iu;
+
+/** Every string value in a decoded JSON body, however deep. */
+function stringValues(json: unknown): string[] {
+  if (typeof json === "string") {
+    return [json];
+  }
+  return json !== null && typeof json === "object" ? Object.values(json).flatMap(stringValues) : [];
+}
+
+/**
+ * Whether a refusal body carries the stored blob: as the whole body, as a string member read as text, base64,
+ * base64url or hex, or (for stored bytes long enough not to occur by chance) anywhere in the body bytes or text
+ * in one of those encodings. Judged on the response bytes, whether the fixture holds the bytes or only a digest.
+ */
+function refusalCarriesBlob(body: Uint8Array, json: unknown, fixture: BlobFixture): boolean {
+  if (body.length > 0 && blobBytesMatch(body, fixture)) {
+    return true;
+  }
+  const values = stringValues(json);
+  const decoded = values.flatMap((value) => [
+    Buffer.from(value, "utf8"),
+    Buffer.from(value, "base64"),
+    Buffer.from(value, "base64url"),
+    ...(HEX_STRING.test(value) ? [Buffer.from(value, "hex")] : []),
+  ]);
+  if (decoded.some((bytes) => bytes.length > 0 && blobBytesMatch(bytes, fixture))) {
+    return true;
+  }
+  const raw = fixture.rawBytes ? Buffer.from(fixture.rawBytes) : undefined;
+  if (!raw || raw.length < MIN_SEARCHED_BYTES) {
+    return false;
+  }
+  const text = Buffer.from(body).toString("latin1");
+  return (
+    Buffer.from(body).includes(raw) ||
+    [
+      raw.toString("base64"),
+      raw.toString("base64url"),
+      raw.toString("hex"),
+      JSON.stringify(raw.toString("utf8")).slice(1, -1),
+    ].some((encoded) => text.includes(encoded) || values.some((value) => value.includes(encoded)))
+  );
+}
+
 export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-30/missing-frozen-field-remains-absent-and-stored-null-remains-null",
@@ -574,9 +620,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       evidence.push(without.evidence);
       const refused = errorBody(without);
       // Core 2354 requires the rejection, not an error-only body; the stored content must still not ride along.
-      const leaked =
-        fixture.rawBytes !== undefined &&
-        JSON.stringify(without.json ?? "").includes(Buffer.from(fixture.rawBytes).toString());
+      const leaked = refusalCarriesBlob(without.body, without.json, fixture);
       if (!(without.status === 400 && refused?.code === "invalid_request") || leaked) {
         return fail("Omitting instance_id did not produce 400 invalid_request without the blob content.", evidence);
       }

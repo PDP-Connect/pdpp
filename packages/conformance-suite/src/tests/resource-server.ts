@@ -17,6 +17,7 @@
 
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { validateListEnvelope } from "@pdpp/list-envelope";
 import type { BlobFixture, SeededStream, TargetAdapter } from "../harness/adapter.ts";
 import { REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -63,20 +64,145 @@ interface ListBody {
 // PDPP's own strengthening in Core Section 8, not something RFC 6750 mandates.
 /** A Content-Length header must be digits only, hoisted per useTopLevelRegex. */
 const DIGITS_ONLY = /^[0-9]+$/u;
-const BEARER_SCHEME = /^Bearer\b/iu;
-/** The auth-params of a Bearer challenge (RFC 7235), read in sequence so a quoted value cannot pose as a parameter. */
-function challengeParams(challenge: string): Map<string, string> {
-  const params = new Map<string, string>();
-  const pattern = /([A-Za-z0-9_-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,"]+))/gu;
-  for (const match of challenge.replace(BEARER_SCHEME, "").matchAll(pattern)) {
-    const [, name = "", quoted, token] = match;
-    const key = name.toLowerCase();
-    if (!params.has(key)) {
-      params.set(key, (quoted ?? token ?? "").replace(/\\(.)/gu, "$1"));
-    }
+/** A list row that is a record or a tombstone (Core Section 8): an object of kind "record" with a string id and its data or deletion mark. */
+function isListedRecord(row: unknown): boolean {
+  if (typeof row !== "object" || row === null || Array.isArray(row)) {
+    return false;
   }
-  return params;
+  const record = row as { object?: unknown; id?: unknown; data?: unknown; deleted?: unknown };
+  const { data } = record;
+  return (
+    record.object === "record" &&
+    typeof record.id === "string" &&
+    (record.deleted === true || (typeof data === "object" && data !== null && !Array.isArray(data)))
+  );
 }
+
+/** An HTTP authentication challenge (RFC 9110 Section 11.6.1): a scheme and its auth-params in order. */
+export interface AuthChallenge {
+  readonly params: readonly (readonly [name: string, value: string])[];
+  readonly scheme: string;
+}
+
+const TOKEN_CHAR = /[!#$%&'*+.^_`|~0-9A-Za-z-]/u;
+const TOKEN68_CHAR = /[A-Za-z0-9._~+/-]/u;
+
+class InvalidChallenge extends Error {}
+
+/**
+ * Reads a WWW-Authenticate field value as a challenge list (RFC 9110 Section 11.6.1, RFC 6750 Section 3).
+ * Each auth-param belongs to the challenge before it; values are tokens or quoted-strings. Returns undefined
+ * when the value is not a valid list, so a quoted value cannot pose as a parameter of another challenge.
+ */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one scanner reads the whole RFC 9110 challenge grammar; splitting it would hide the shared cursor.
+export function parseAuthChallenges(header: string): readonly AuthChallenge[] | undefined {
+  const challenges: { scheme: string; params: [string, string][] }[] = [];
+  const n = header.length;
+  let i = 0;
+  const skipSpace = () => {
+    while (i < n && (header[i] === " " || header[i] === "\t")) {
+      i += 1;
+    }
+  };
+  const skipSeparators = () => {
+    while (i < n && (header[i] === " " || header[i] === "\t" || header[i] === ",")) {
+      i += 1;
+    }
+    return i;
+  };
+  const readToken = () => {
+    const start = i;
+    while (i < n && TOKEN_CHAR.test(header[i] ?? "")) {
+      i += 1;
+    }
+    return header.slice(start, i);
+  };
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the param grammar (token or quoted-string, escapes) reads on one cursor.
+  const readParam = (): [string, string] | undefined => {
+    const save = i;
+    const name = readToken();
+    skipSpace();
+    if (name === "" || header[i] !== "=" || header[i + 1] === "=") {
+      i = save;
+      return undefined;
+    }
+    i += 1;
+    skipSpace();
+    if (header[i] === '"') {
+      i += 1;
+      let value = "";
+      while (i < n && header[i] !== '"') {
+        if (header[i] === "\\") {
+          i += 1;
+        }
+        if (i >= n) {
+          throw new InvalidChallenge();
+        }
+        value += header[i];
+        i += 1;
+      }
+      if (i >= n) {
+        throw new InvalidChallenge();
+      }
+      i += 1;
+      return [name, value];
+    }
+    const value = readToken();
+    if (value === "") {
+      i = save;
+      return undefined;
+    }
+    return [name, value];
+  };
+  try {
+    let current: { scheme: string; params: [string, string][] } | undefined;
+    while (skipSeparators() < n) {
+      const param = current ? readParam() : undefined;
+      if (current && param) {
+        current.params.push(param);
+        continue;
+      }
+      const scheme = readToken();
+      if (scheme === "") {
+        throw new InvalidChallenge();
+      }
+      current = { scheme, params: [] };
+      challenges.push(current);
+      skipSpace();
+      const first = readParam();
+      if (first) {
+        current.params.push(first);
+      } else {
+        while (i < n && TOKEN68_CHAR.test(header[i] ?? "")) {
+          i += 1;
+        }
+        while (header[i] === "=") {
+          i += 1;
+        }
+      }
+    }
+  } catch (error) {
+    if (error instanceof InvalidChallenge) {
+      return undefined;
+    }
+    throw error;
+  }
+  return challenges;
+}
+
+/** The value of an auth-param named exactly once (case-insensitive) in a challenge, else undefined. */
+export function challengeParamOnce(challenge: AuthChallenge, name: string): string | undefined {
+  const values = challenge.params.filter(([key]) => key.toLowerCase() === name);
+  return values.length === 1 ? values[0]?.[1] : undefined;
+}
+
+/** The RFC 9728 members and the four PDPP members Core requires a protected resource metadata document to carry. */
+const REQUIRED_PRM_MEMBERS = [
+  "pdpp_core_query_base",
+  "pdpp_token_kinds_supported",
+  "pdpp_self_export_supported",
+  "pdpp_provider_connect_version",
+] as const;
 const SIGNATURE_FIELD = /^(?:signature|sig|x-amz-signature|x-goog-signature)$/u;
 const SIGNING_FIELD =
   /^(?:signature|sig|token|expires?|se|sp|sv|sr|st|skoid|sktid|skt|ske|sks|skv|x-amz-[a-z-]+|x-goog-[a-z-]+)$/u;
@@ -2910,10 +3036,15 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           [response.evidence]
         );
       }
-      // Core 2046/2592: the owner reads through the record-list endpoint. A bare 200 is not that response.
-      const body = response.json as { object?: unknown; data?: unknown } | undefined;
-      if (body?.object !== "list" || !Array.isArray(body.data)) {
-        return fail("The owner-token read returned 200 without a record-list body.", [response.evidence]);
+      // Core 2046/2592: the owner reads through the record-list endpoint, so the 200 must carry its list envelope
+      // of record objects. A genuinely empty list is a valid answer; nothing here claims a seeded record was read.
+      const envelope = validateListEnvelope<unknown>(
+        (response.json ?? {}) as { object?: unknown; data?: unknown; has_more?: unknown; next_cursor?: unknown }
+      );
+      if (envelope.kind !== "valid" || !envelope.data.every(isListedRecord)) {
+        return fail("The owner-token read returned 200 without a record-list body of record objects.", [
+          response.evidence,
+        ]);
       }
       return pass([response.evidence]);
     },
@@ -3190,13 +3321,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!body || typeof body.resource !== "string") {
         return fail("The metadata document is missing the RFC 9728 `resource` member.", [response.evidence]);
       }
-      const required = [
-        "pdpp_core_query_base",
-        "pdpp_token_kinds_supported",
-        "pdpp_self_export_supported",
-        "pdpp_provider_connect_version",
-      ];
-      const missing = required.filter((member) => !(member in body));
+      const missing = REQUIRED_PRM_MEMBERS.filter((member) => !(member in body));
       if (missing.length > 0) {
         return fail(`The metadata document is missing PDPP members: ${missing.join(", ")}.`, [response.evidence]);
       }
@@ -3207,6 +3332,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     caseId: "RS-16/401-carries-resource-metadata-challenge",
     requirementId: "RS-16",
     assertion: "A 401 carries a WWW-Authenticate: Bearer challenge with the resource_metadata parameter.",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the challenge, its parameters and the fetched document are judged in one order so each failure names its own step.
     async run({ adapter, streams, path, wellKnownPath }) {
       const [stream] = streams;
       if (!stream) {
@@ -3228,36 +3354,93 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           [response.evidence]
         );
       }
-      if (!BEARER_SCHEME.test(challenge)) {
-        return fail(`Expected a Bearer challenge, got "${challenge}".`, [response.evidence]);
-      }
-      const params = challengeParams(challenge);
-      const advertised = params.get("resource_metadata");
-      if (advertised === undefined) {
-        return fail(`The Bearer challenge omits the RFC 9728 resource_metadata parameter: "${challenge}".`, [
+      const challenges = parseAuthChallenges(challenge);
+      if (!challenges) {
+        return fail("The WWW-Authenticate value is not a valid challenge list (RFC 9110 Section 11.6.1).", [
           response.evidence,
         ]);
       }
-      const expectedUrl = new URL(wellKnownPath(), adapter.baseUrl).href;
-      let advertisedUrl: string | undefined;
-      try {
-        advertisedUrl = new URL(advertised, adapter.baseUrl).href;
-      } catch {
-        advertisedUrl = undefined;
+      const bearers = challenges.filter(({ scheme }) => scheme.toLowerCase() === "bearer");
+      if (bearers.length === 0) {
+        return fail("The WWW-Authenticate challenge list carries no Bearer challenge.", [response.evidence]);
       }
-      if (advertisedUrl !== expectedUrl) {
+      // Both parameters must be stated exactly once in one and the same Bearer challenge.
+      const same = bearers.find(
+        (entry) =>
+          challengeParamOnce(entry, "resource_metadata") !== undefined &&
+          challengeParamOnce(entry, "error") !== undefined
+      );
+      const advertised = same ? challengeParamOnce(same, "resource_metadata") : undefined;
+      if (!same || advertised === undefined) {
+        const anyMetadata = bearers.some((entry) => challengeParamOnce(entry, "resource_metadata") !== undefined);
         return fail(
-          `The challenge's resource_metadata is "${advertised}", not the URL of the published protected resource metadata (${expectedUrl}).`,
+          anyMetadata
+            ? 'No single Bearer challenge states both resource_metadata and error="invalid_token", each exactly once. Core Section 8 "Protected resource metadata" states the resource server "MUST set error="invalid_token" when a token was presented and rejected".'
+            : "No Bearer challenge carries the RFC 9728 resource_metadata parameter exactly once.",
           [response.evidence]
         );
       }
-      if (params.get("error") !== "invalid_token") {
+      if (challengeParamOnce(same, "error") !== "invalid_token") {
         return fail(
-          `A token was presented and rejected, so the challenge must set error="invalid_token": "${challenge}". Core Section 8 "Protected resource metadata" states the resource server "MUST set error="invalid_token" when a token was presented and rejected".`,
+          'A token was presented and rejected, so the challenge must set error="invalid_token". Core Section 8 "Protected resource metadata" states the resource server "MUST set error="invalid_token" when a token was presented and rejected".',
           [response.evidence]
         );
       }
-      return pass([response.evidence]);
+      // Core 2036: the parameter carries the URL of the metadata document. Bind that to what the target serves
+      // there, rather than to a prediction of the path.
+      const advertisedUrl = URL.parse(advertised, adapter.baseUrl);
+      if (!advertisedUrl || (advertisedUrl.protocol !== "https:" && advertisedUrl.protocol !== "http:")) {
+        return fail(
+          "The challenge's resource_metadata is not an absolute HTTP(S) URL or a URL reference resolving to one.",
+          [response.evidence]
+        );
+      }
+      if (advertisedUrl.origin !== new URL(adapter.baseUrl).origin) {
+        return inconclusive(
+          "The advertised resource_metadata URL is on another origin than the assessed target, so it was not fetched.",
+          [response.evidence]
+        );
+      }
+      const fetched = await request(adapter.baseUrl, advertisedUrl.href);
+      if (isNonDecision(fetched.status)) {
+        return inconclusive(`HTTP ${fetched.status} did not decide this resource-server check.`, [
+          response.evidence,
+          fetched.evidence,
+        ]);
+      }
+      const document = fetched.json as Record<string, unknown> | undefined;
+      const advertisedResource = document?.resource;
+      if (
+        fetched.status !== 200 ||
+        !document ||
+        typeof advertisedResource !== "string" ||
+        advertisedResource.length === 0 ||
+        REQUIRED_PRM_MEMBERS.some((member) => !(member in document))
+      ) {
+        return fail(
+          "The URL in the challenge's resource_metadata did not resolve to a protected resource metadata document carrying `resource` and the required pdpp_ members.",
+          [response.evidence, fetched.evidence]
+        );
+      }
+      const publishedUrl = new URL(wellKnownPath(), adapter.baseUrl).href;
+      if (advertisedUrl.href === publishedUrl) {
+        return pass([response.evidence, fetched.evidence]);
+      }
+      const published = await request(adapter.baseUrl, publishedUrl);
+      if (isNonDecision(published.status) || published.status !== 200) {
+        return inconclusive(
+          "The target's own metadata location did not answer with a document to compare the advertised document with.",
+          [response.evidence, fetched.evidence, published.evidence]
+        );
+      }
+      const publishedResource = (published.json as { resource?: unknown } | undefined)?.resource;
+      if (publishedResource !== advertisedResource) {
+        return fail(
+          "The advertised resource_metadata document names a different `resource` than the metadata the target publishes at its own location.",
+          [response.evidence, fetched.evidence, published.evidence]
+        );
+      }
+      return pass([response.evidence, fetched.evidence, published.evidence]);
     },
   },
 ];

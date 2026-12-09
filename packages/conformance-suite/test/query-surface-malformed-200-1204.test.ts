@@ -34,7 +34,7 @@ describe("a 200 that is no list envelope", () => {
   });
   it("fails the compound-key read instead of reporting no record to derive a key from", async () => {
     const result = await drive("RS-1/compound-primary-key-canonically-encoded", () => NOT_A_LIST, {
-      streams: [stream({ primaryKey: ["a", "b"] })],
+      streams: [stream({ primaryKey: ["a", "b"], expectedCompoundKey: ["x", "y"] })],
     });
     assert.equal(legacyOutcomeName(result.outcome), "fail", JSON.stringify(result));
   });
