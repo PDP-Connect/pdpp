@@ -62,14 +62,33 @@ function coverText(value: string): string {
   return JSON.parse(redactCredentials(JSON.stringify(value))) as string;
 }
 
-function safeJson(value: object): string {
+// Public views may retain closed protocol codes, never arbitrary challenge parameters.
+// Do not infer whether a bare token= assignment was prose. Unknown and malformed
+// strings still go through the same credential scrubber as the private pack.
+const PUBLIC_CREDENTIAL_FIELD = /^(?:authorization[-_]?code|client[-_]?assertion|signed[-_]?assertion)$/iu;
+const PUBLIC_BEARER_CHALLENGE =
+  /^(?:(WWW-Authenticate):[ \t]*)?Bearer[ \t]+error="(invalid_request|invalid_token|insufficient_scope)"(,[ \t]+error_description="[^"\\\r\n]*")?$/u;
+
+function coverPublicText(value: string): string {
+  const challenge = PUBLIC_BEARER_CHALLENGE.exec(value);
+  if (challenge === null || challenge[0] !== value || challenge[2] === undefined) {
+    return coverText(value);
+  }
+  const prefix = challenge[1] === undefined ? "" : "WWW-Authenticate: ";
+  // Error descriptions come from another party and may echo a credential.
+  const description = challenge[3] ? ', error_description="[redacted]"' : "";
+  return `${prefix}Bearer error="${challenge[2]}"${description}`;
+}
+
+function safeJson(value: object, view: "public" | "private" = "private"): string {
+  const cover = view === "public" ? coverPublicText : coverText;
   return `${JSON.stringify(
     value,
     (key, member: unknown) => {
-      if (CREDENTIAL_FIELD.test(key)) {
+      if (CREDENTIAL_FIELD.test(key) || (view === "public" && PUBLIC_CREDENTIAL_FIELD.test(key))) {
         return "[redacted]";
       }
-      return typeof member === "string" ? coverText(member) : member;
+      return typeof member === "string" ? cover(member) : member;
     },
     2
   )}\n`;
@@ -114,10 +133,10 @@ export function writeEvidencePack(
   privateParts: EvidencePackPrivate
 ): void {
   const files: readonly (readonly [string, string])[] = [
-    ["public/report.json", safeJson(views.report)],
-    ["public/report.md", coverText(views.markdown)],
-    ["public/assessment.json", safeJson(views.assessment)],
-    ["public/requirements.json", safeJson(views.requirements)],
+    ["public/report.json", safeJson(views.report, "public")],
+    ["public/report.md", coverPublicText(views.markdown)],
+    ["public/assessment.json", safeJson(views.assessment, "public")],
+    ["public/requirements.json", safeJson(views.requirements, "public")],
     ["private/results.json", safeJson(privateParts.results)],
     ["private/assessment.json", safeJson(privateParts.assessment)],
     ["private/exchanges.json", safeJson(privateParts.exchanges)],
