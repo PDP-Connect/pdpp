@@ -151,10 +151,9 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "7-1717-0": ["7-1717-0"],
   "D3-2": ["D3-2"],
   "7-1748-6": ["7-1748-6"],
-  // These fixtures omit a persisted refresh-family lifetime (Core 2736). The expiry recommendation and
-  // same-grant renewal are asserted separately in the fault-isolation test (Core 1484 and 2551).
-  "S10-token-security-6": ["S10-token-security-6"],
-  "AS-35": ["S10-token-security-6"],
+  "S10-token-security-6": ["AS-35", "AS-35b", "7-1484-4", "7-1484-4b", "S10-token-security-6"],
+  // Without an expiration a continuous token is a SHOULD fail (Core 1484). The refresh-issued token is the S10-token-security-6 record.
+  "AS-35": ["AS-35", "AS-35b", "7-1484-4", "7-1484-4b", "S10-token-security-6"],
   "AS-10": ["8.L2000a"],
   // Omitting grant_id from introspection is a shape defect the member records decide; it is not a token bound to another grant, so the AS-9 binding case stays Not verified (Core 2028, 2522).
   "AS-9": ["8.L1999a", "8.L2028a"],

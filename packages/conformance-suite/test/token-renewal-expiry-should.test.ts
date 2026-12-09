@@ -78,22 +78,24 @@ async function verdicts(t: TestContext, kind: Fixture) {
   return outcome.byRecord;
 }
 
+// Core 1484 and 2551 give the expiry and the refresh-family renewal in one sentence. The renewal half is decided only by a
+// successor token the suite saw; a refused or rate-limited renewal is no decision. The initial token's own finite expiry
+// still decides the expiry record for the token the suite saw.
 for (const status of [410, 429, 503] as const) {
-  test(`HTTP ${status} supplies no successor and does not pass either recommendation`, async (t) => {
+  test(`HTTP ${status} supplies no successor: renewal is not passed, the observed initial expiry still decides its record`, async (t) => {
     const observed = await verdicts(t, status);
-    assert.equal(observed["AS-35"]?.outcome, "not-verified");
+    assert.equal(observed["AS-35"]?.outcome, "pass");
+    assert.equal(observed["7-1484-4"]?.outcome, "pass");
     assert.equal(observed["AS-35b"]?.outcome, "not-verified");
-    assert.equal(observed["7-1484-4"]?.outcome, "not-verified");
+    assert.equal(observed["7-1484-4b"]?.outcome, "not-verified");
   });
 }
 
-test("A same-grant successor with no observed expiry does not fail the SHOULD or erase proof of renewal", async (t) => {
+// Core 2736: a compliant AS omits expires_in and exp only for a token with no expiration, which Core 1484 and 2551 recommend against.
+test("A same-grant successor with no expiry at all fails the SHOULD sentence and still keeps its own MUST verdicts", async (t) => {
   const observed = await verdicts(t, "unreported-expiry");
-  const expiry = observed["AS-35"];
-  assert.equal(expiry?.outcome, "not-verified", "the pinned per-record model cannot emit a Warning");
-  assert.equal(expiry.cause, "suite");
-  assert.match(expiry.missingInput, /Warning under Core 1484 and 2551/u);
-  assert.equal(observed["AS-35b"]?.outcome, "pass");
+  assert.equal(observed["AS-35"]?.outcome, "fail");
+  assert.equal(observed["AS-35b"]?.outcome, "fail");
   assert.equal(observed["S10-token-security-7"]?.outcome, "pass", "the initial claimed lifetime was consistent");
 });
 
