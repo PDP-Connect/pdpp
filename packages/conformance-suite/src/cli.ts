@@ -37,6 +37,8 @@ import {
   renderMigratedMarkdown,
   renderMigratedText,
 } from "./report/legacy-import.ts";
+import type { ParsedGroup } from "./cli/group-selection.ts";
+import { readGroupIds, selectGroup } from "./cli/group-selection.ts";
 import { checkDestinations, ReportPathError, writePrivateReport } from "./report/local-files.ts";
 import { renderMarkdown } from "./report/markdown.ts";
 import { publicAssessmentReport } from "./report/publish.ts";
@@ -75,6 +77,7 @@ import {
 } from "./requirements/statements.ts";
 import type { RerunSelection, SuiteObservations } from "./suite.ts";
 import { ALL_CASES, runAssessedSuite, SUITE } from "./suite.ts";
+import { registeredFamilyCaseList } from "./tests/family-registry.ts";
 import { SUITE_SHA256 } from "./suite-identity.ts";
 import type { HttpTargetConfig } from "./targets/http-target.ts";
 import { httpTargetFromConfig } from "./targets/http-target.ts";
@@ -97,6 +100,11 @@ Options:
                      Validate local target configuration and role before running cases.
                      Requires --target. A module factory can start resources when loaded.
   --case <id>        Run one case against the selected target. Other evidence stays incomplete.
+  --cases <list>     Run only these tests, named as an evidence pack's receipts name them: legacy:<caseId> or
+                     family:<caseId>. Comma separated, or @path to a file with one id per line (blank lines
+                     and # comments ignored). With --evidence-pack, --json or --assessment-json the run is
+                     saved in the usual layout, marked partial (commandMode "group"); a requirement none of
+                     the tests touch is not judged.
   --pics <path>      Read capability answers; defaults to pics.yaml when present.
   --pixit <path>     Read deployment checks; defaults to pixit.yaml when present.
   --core-candidate 490
@@ -436,6 +444,35 @@ function selectCase(caseId: string | undefined, reviewEvidencePath: string | und
   return selectedCase;
 }
 
+/** `--cases`: the tests one group run executes. An id the suite does not know is a usage error naming it. */
+function selectGroupFromOptions(values: ReturnType<typeof parseCli>["values"]): ParsedGroup | undefined {
+  if (values.cases === undefined) {
+    return;
+  }
+  if (values.case !== undefined || values["review-evidence"] !== undefined) {
+    throw new CliError("Use --cases on its own, not with --case or --review-evidence.");
+  }
+  let ids: readonly string[];
+  try {
+    ids = readGroupIds(values.cases);
+  } catch (cause) {
+    throw new CliError("The --cases list file is not readable.", { cause });
+  }
+  const { group, unknown } = selectGroup(ids, {
+    legacy: new Set(ALL_CASES.map(({ caseId }) => caseId)),
+    family: new Set(registeredFamilyCaseList().map(({ caseId }) => caseId)),
+  });
+  if (ids.length === 0) {
+    throw new CliError("--cases names no tests. Use legacy:<caseId> or family:<caseId>.");
+  }
+  if (unknown.length > 0) {
+    throw new CliError(
+      `Unknown tests in --cases: ${unknown.join(", ")}. Name each as legacy:<caseId> or family:<caseId>, as the pack receipts do.`
+    );
+  }
+  return group;
+}
+
 /** `--case capability-consistency` runs only the worksheet diagnostic: no Core case, no assessment. */
 function runScope(values: ReturnType<typeof parseCli>["values"]) {
   if (values.case === CAPABILITY_CONSISTENCY.id) {
@@ -445,14 +482,17 @@ function runScope(values: ReturnType<typeof parseCli>["values"]) {
     return {
       cases: [] as typeof ALL_CASES,
       diagnosticOnly: true,
+      group: undefined,
       selectedCase: undefined,
       selectedCaseId: CAPABILITY_CONSISTENCY.id as string,
     };
   }
+  const group = selectGroupFromOptions(values);
   const selectedCase = selectCase(values.case, values["review-evidence"]);
   return {
-    cases: selectedCase ? [selectedCase] : ALL_CASES,
+    cases: selectedCase ? [selectedCase] : group ? ALL_CASES.filter(({ caseId }) => group.legacy.has(caseId)) : ALL_CASES,
     diagnosticOnly: false,
+    group,
     selectedCase,
     selectedCaseId: selectedCase?.caseId,
   };
@@ -486,6 +526,7 @@ function parseCli() {
       pics: { type: "string" },
       pixit: { type: "string" },
       case: { type: "string" },
+      cases: { type: "string" },
       "core-candidate": { type: "string" },
       "match-report": { type: "string" },
       plan: { type: "string" },
@@ -608,6 +649,9 @@ function checkRerunOptions(values: RunValues): void {
   if (values["rerun-failed"] === undefined) {
     return;
   }
+  if (values.cases !== undefined) {
+    throw new CliError("Use --rerun-failed on its own, not with --cases.");
+  }
   if (values.case !== undefined || values["review-evidence"] !== undefined || values["match-report"] !== undefined) {
     throw new CliError(
       "Use --rerun-failed with --target and --evidence-pack, not with --case, --review-evidence or --match-report."
@@ -626,6 +670,9 @@ function loadRerunSource(directory: string): RerunSource {
   } catch (cause) {
     throw new CliError(cause instanceof Error ? cause.message : "The pack results are not readable.", { cause });
   }
+  if (results.group) {
+    throw new CliError("This pack is a partial group run, which a rerun cannot continue. Run the whole suite again.");
+  }
   if (results.reviewEvidence) {
     throw new CliError(
       "This pack includes review evidence, which a rerun cannot reproduce. Run the whole suite again."
@@ -636,6 +683,7 @@ function loadRerunSource(directory: string): RerunSource {
 
 /** Everything the pack writer needs beyond the report: how the run was configured, and the pack it continues. */
 interface PackInput {
+  readonly group?: readonly string[];
   readonly identity: RecordedRerunIdentity;
   readonly observations: SuiteObservations;
   readonly parent?: RerunSource;
@@ -705,7 +753,7 @@ function clientTargetOption(adapter: TargetAdapter, targetPath: string) {
 
 async function runTarget(values: ReturnType<typeof parseCli>["values"] & { target: string }): Promise<number> {
   checkRerunOptions(values);
-  const { cases, diagnosticOnly, selectedCase, selectedCaseId } = runScope(values);
+  const { cases, diagnosticOnly, group, selectedCase, selectedCaseId } = runScope(values);
   if (values["evidence-pack"] !== undefined && (selectedCaseId !== undefined || diagnosticOnly)) {
     throw new CliError("Use a full run to write an evidence pack.");
   }
@@ -765,6 +813,7 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
     cases,
     {
       ...(parent && { rerun: rerunSelection(parent) }),
+      ...(group && { group }),
       ...(selectedCaseId && { selectedCaseId }),
       ...(capabilityAnswers && { capabilityAnswers }),
       ...(reviewEvidence ? { reviewEvidence } : {}),
@@ -790,6 +839,7 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
     {
       identity,
       observations,
+      ...(group && { group: group.ids }),
       ...(parent && { parent }),
       unscreenedAssessment: answered,
     }
@@ -883,7 +933,7 @@ function writePack(
   heading: string,
   input: PackInput
 ): void {
-  const { identity, observations, parent, unscreenedAssessment } = input;
+  const { group, identity, observations, parent, unscreenedAssessment } = input;
   const runId = randomUUID();
   let receipts: PackResults["receipts"];
   try {
@@ -903,6 +953,7 @@ function writePack(
     identity,
     legacy: observations.legacy,
     family: privateFamilyResults(observations.family),
+    ...(group && { group }),
     receipts,
     reviewEvidence: report.reviewEvidence.length > 0,
     runs: [
@@ -918,7 +969,8 @@ function writePack(
   writeEvidencePack(
     directory,
     {
-      mode: parent ? "rerun-failed" : "full-suite",
+      mode: parent ? "rerun-failed" : group ? "group" : "full-suite",
+      ...(group && { group }),
       suite: { name: report.suite.name, version: report.suite.version, sha256: report.suite.sha256 },
       spec: { sha256: report.spec.sha256, version: report.specVersion },
       run: { startedAt: report.run.startedAt, finishedAt: report.run.finishedAt },

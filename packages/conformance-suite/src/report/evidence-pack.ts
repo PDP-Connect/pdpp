@@ -22,7 +22,9 @@ export interface EvidencePackIdentity {
   readonly capabilityAnswers?: object;
   /** Over the target configuration, pics.yaml and pixit.yaml, with secrets removed first. */
   readonly configurationSha256: string;
-  readonly mode: "full-suite" | "rerun-failed";
+  /** A partial run of the tests named in `group`, as `legacy:<id>` or `family:<id>`. */
+  readonly group?: readonly string[];
+  readonly mode: "full-suite" | "rerun-failed" | "group";
   /** For a rerun pack: the manifest.json hash of the pack it was rerun from. */
   readonly parent?: { readonly manifestSha256: string };
   readonly run: { readonly startedAt: string; readonly finishedAt: string };

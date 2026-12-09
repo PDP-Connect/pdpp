@@ -10,8 +10,15 @@ import type { FamilyAdapters } from "./harness/family.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
 import { assertionId, makeContext, notRun, runCases, runFamilyAssertions } from "./harness/runner.ts";
 import { isMultiInstanceCondition, withMultiInstanceDeclaration } from "./report/multi-instance-applicability.ts";
+import type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
 import { assessPlan, buildAssessmentPlan, legacyAssertionResults, legacyLinkedRecords } from "./report/plan.ts";
-import type { AssertionResult, AssessmentReport, CaseResult, ConformanceReport } from "./report/result.ts";
+import type {
+  AssertionPlanItem,
+  AssertionResult,
+  AssessmentReport,
+  CaseResult,
+  ConformanceReport,
+} from "./report/result.ts";
 import { assertCaseScope, buildReport, validateTargetRoles, withAssessedRecords } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { readTargetReviewIdentity } from "./report/review-evidence.ts";
@@ -259,6 +266,48 @@ function isolateAccessorCases(
   });
 }
 
+/** A group run is never a whole run: the report names it so no summary reads it as complete. */
+const groupLabel = (group: GroupSelection) => `group of ${group.legacy.size + group.family.size} tests`;
+
+/** The tests one group run executes, by kind, as `--cases` named them. */
+export interface GroupSelection {
+  readonly family: ReadonlySet<string>;
+  readonly legacy: ReadonlySet<string>;
+}
+
+/**
+ * The plan reduced to a group's tests. A record keeps only the assertions the group runs, and a record none of the
+ * group's tests touch leaves the plan, so it is not judged.
+ */
+function restrictToGroup(plan: AssessmentPlan, group: GroupSelection): AssessmentPlan {
+  const familyOf = new Map(
+    registeredFamilyCaseList().flatMap((testCase) =>
+      testCase.requirements.map((record) => [assertionId(testCase, record), testCase.caseId] as const)
+    )
+  );
+  const inGroup = (item: AssertionPlanItem) =>
+    item.legacy ? group.legacy.has(item.legacy.caseId) : group.family.has(familyOf.get(item.caseId) ?? "");
+  const narrow = (entry: PlannedRecord): PlannedRecord | undefined => {
+    switch (entry.kind) {
+      case "cases":
+      case "scoped": {
+        const cases = entry.cases.filter(inGroup);
+        return cases.length > 0 ? { ...entry, cases } : undefined;
+      }
+      case "declared": {
+        const underlying = narrow(entry.underlying);
+        return underlying && (underlying.kind === "cases" || underlying.kind === "statement-slot" || underlying.kind === "gap")
+          ? { ...entry, underlying }
+          : undefined;
+      }
+      default:
+        return undefined;
+    }
+  };
+  const entries = plan.entries.flatMap((entry) => narrow(entry) ?? []);
+  return { ...plan, entries, cases: plan.cases.filter(inGroup) };
+}
+
 /** Whether a family case judges any assertion the plan holds. */
 export function runsUnderPlan(
   testCase: Pick<FamilyCase<keyof FamilyAdapters>, "caseId" | "requirements">,
@@ -306,17 +355,22 @@ export async function assessFamiliesObserved(
     readonly legacyResults?: readonly CaseResult[];
     readonly capabilityAnswers?: GuidedCapabilityAnswers | undefined;
     readonly capabilityResourceRead?: CapabilityObservations["resourceRead"];
-    readonly rerun?: { readonly caseIds: ReadonlySet<string>; readonly previous: readonly FamilyCaseResults[] };
+    /** Without `previous` (a group run), a case outside `caseIds` is skipped, not carried. */
+    readonly rerun?: { readonly caseIds: ReadonlySet<string>; readonly previous?: readonly FamilyCaseResults[] };
+    /** A group run judges only these tests; see `restrictToGroup`. */
+    readonly group?: GroupSelection;
   } = {}
 ): Promise<{ readonly assessment: AssessmentReport; readonly family: readonly FamilyCaseResults[] }> {
   // A supplied declaration puts the source-declaration records in scope, assessed against it.
   const artifacts = adapter.families?.sourceArtifacts ? (["source-declaration"] as const) : [];
-  const makePlan = (declarations: TargetDeclarations | undefined) =>
-    buildAssessmentPlan({
+  const makePlan = (declarations: TargetDeclarations | undefined) => {
+    const full = buildAssessmentPlan({
       roles: [...roles, ...artifacts],
       artifacts,
       declarations,
     });
+    return options.group ? restrictToGroup(full, options.group) : full;
+  };
   const plan = makePlan(adapter.declarations);
   const deselected = new Map(
     plan.cases.flatMap(({ caseId, requirement }) => {
@@ -326,7 +380,7 @@ export async function assessFamiliesObserved(
     })
   );
   const planned = new Set(plan.cases.filter(({ caseId }) => !deselected.has(caseId)).map(({ caseId }) => caseId));
-  const earlier = new Map(options.rerun?.previous.map((unit) => [unit.caseId, unit.results]));
+  const earlier = new Map(options.rerun?.previous?.map((unit) => [unit.caseId, unit.results]));
   // One case at a time: a target holds one set of retained state (grants, declarations) the cases share.
   const family: FamilyCaseResults[] = [];
   for (const testCase of registeredFamilyCaseList()) {
@@ -334,6 +388,9 @@ export async function assessFamiliesObserved(
       continue;
     }
     if (options.rerun && !options.rerun.caseIds.has(testCase.caseId)) {
+      if (!options.rerun.previous) {
+        continue;
+      }
       const kept = earlier.get(testCase.caseId);
       if (!kept) {
         throw new Error(`The earlier run has no result for ${testCase.caseId}.`);
@@ -416,6 +473,8 @@ export interface RerunSelection {
 export interface SuiteOptions {
   readonly capabilityAnswers?: GuidedCapabilityAnswers;
   readonly createClientTarget?: ClientTargetFactory;
+  /** Run and judge only these tests; the report is partial. Not used with `rerun`. */
+  readonly group?: GroupSelection;
   readonly rerun?: RerunSelection;
   readonly reviewEvidence?: ReviewEvidenceInput;
   readonly selectedCaseId?: string;
@@ -452,7 +511,10 @@ const worksheetHold = (item: GuidedItem) =>
     `PICS answered No for ${item}; this conditional record was not run. A worksheet answer does not prove inapplicability.`
   );
 
-/** Do not skip a shared case when any linked record still needs to run. Unmapped cases remain selected. */
+/**
+ * A case is applicable when any record that lists it, in a claimed role, is selected for the capability answers.
+ * Held back, it gets the Not run outcome and reason a family case gets. A case no record lists stays in the plan.
+ */
 function legacyWorksheetHolds(
   cases: readonly ConformanceCase[],
   roles: ConformanceReport["target"]["roles"],
@@ -463,7 +525,8 @@ function legacyWorksheetHolds(
   return new Map(
     cases.flatMap((entry) => {
       const direct = records.get(entry.requirementId ?? entry.clauseId);
-      const scoped = [...(linked.get(entry.caseId) ?? []), ...(direct ? [direct] : [])];
+      // A record of a role the product does not claim is not selected, so it cannot keep a case in the plan.
+      const scoped = [...(linked.get(entry.caseId) ?? []), ...(direct && (roles as readonly string[]).includes(direct.role) ? [direct] : [])];
       const items = scoped.map((record) => guidedDeselection(record, answers));
       const [first] = items;
       return first && items.every((item) => item && item !== "multi-instance") ? [[entry.caseId, first] as const] : [];
@@ -555,6 +618,7 @@ async function assembleRun({
     run: {
       startedAt: rerun?.startedAt ?? startedAt,
       ...(options.selectedCaseId ? { selectedCaseId: options.selectedCaseId } : {}),
+      ...(options.group && { selectedCaseId: groupLabel(options.group) }),
       finishedAt,
       timestampsFixed: fixedTime !== undefined,
     },
@@ -566,12 +630,17 @@ async function assembleRun({
         capabilityAnswers: options.capabilityAnswers,
         capabilityResourceRead,
         ...(rerun && { rerun: { caseIds: rerun.caseIds.family, previous: rerun.previous.family } }),
+        ...(options.group && {
+          rerun: { caseIds: options.group.family },
+          group: options.group,
+        }),
       })
     : undefined;
   const assessment = observed?.assessment;
   const assessedReport = withAssessedRecords(report, assessment);
   const family = observed?.family ?? [];
-  const ranFamily = family.filter(({ caseId }) => !rerun || rerun.caseIds.family.has(caseId));
+  const selected = rerun?.caseIds ?? options.group;
+  const ranFamily = family.filter(({ caseId }) => !selected || selected.family.has(caseId));
   return {
     report: capabilityConsistency ? { ...assessedReport, capabilityConsistency } : assessedReport,
     ...(assessment && { assessment }),
@@ -604,9 +673,9 @@ export async function runAssessedSuite(
   readonly report: ConformanceReport;
 }> {
   const roles = [...validateTargetRoles(adapter.roles)];
-  const { rerun } = options;
+  const selected = options.rerun?.caseIds ?? options.group;
   const scopedCases = cases.filter(
-    (testCase) => roles.includes(assertCaseScope(testCase)) && (!rerun || rerun.caseIds.legacy.has(testCase.caseId))
+    (testCase) => roles.includes(assertCaseScope(testCase)) && (!selected || selected.legacy.has(testCase.caseId))
   );
   const sourceDateEpoch = process.env.SOURCE_DATE_EPOCH;
   const fixedTime = sourceDateEpoch ? new Date(Number(sourceDateEpoch) * 1000).toISOString() : undefined;

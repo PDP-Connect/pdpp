@@ -48,6 +48,8 @@ export interface PackRun {
 export interface PackResults {
   readonly family: readonly FamilyCaseResults[];
   readonly format: typeof RESULTS_FORMAT;
+  /** Set for a group run: the only tests this file holds results for. A group pack cannot be rerun from. */
+  readonly group?: readonly string[];
   /** The product, release and configuration every result in this file came from. Never public. */
   readonly identity: RecordedRerunIdentity;
   readonly legacy: readonly CaseResult[];
@@ -233,6 +235,7 @@ export function readPackResults(value: unknown): PackResults {
     value.format !== RESULTS_FORMAT ||
     !identityShape(value.identity) ||
     typeof value.reviewEvidence !== "boolean" ||
+    (value.group !== undefined && !(Array.isArray(value.group) && value.group.every(nonempty))) ||
     !Array.isArray(value.legacy) ||
     !Array.isArray(value.family) ||
     !Array.isArray(value.receipts) ||
