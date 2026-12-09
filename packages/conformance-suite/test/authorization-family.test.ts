@@ -44,6 +44,8 @@ const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   "AS-21a/authorization-family-invalid-persisted-state-fails-closed": ["7-1477-1"],
   // Core 1403: the fixture holds one eligible instance, so no request pairs resources with several handles (AS-11b, 7-1403-5).
   "AS-11a/authorization-family-canonical-resource-keys": ["7-1403-5", "AS-11b"],
+  // Core 1376: AS-24a/AS-24b judge approvals and declines of separate details inside one companion request; two separate single-detail requests do not observe that, and the stand-in offers no companion package request.
+  "AS-24a/authorization-family-independent-grant-identities": ["AS-24a", "AS-24b"],
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": ["AS-28b"],
   // Core 2545: grantors[].id and the ID Token sub are not observed by this exchange (AS-29a); AS-29b's reversal clause is not probed.
   "AS-29a/authorization-family-pairwise-identifiers": ["7-1398-5", "7.4-2b", "AS-29a", "AS-29b", "AS-29c", "AS-29d"],
@@ -355,16 +357,16 @@ for (const [fault, failing, passing] of [
 // minimum) decides several records. Each seeded fault below fails the record it breaks. AS-30a..c still share one
 // combined observation, so any fault in this exchange also fails those three; that sharing is recorded here, not hidden.
 const MINIMA_EXCHANGE = "AS-30a/authorization-family-field-and-time-minima";
-const COMBINED = ["AS-30a", "AS-30b", "AS-30c"] as const;
+// AS-30a, AS-30b and AS-30c are separate predicates: each fault fails only the records whose own sentence it breaks.
 for (const [fault, failing] of [
-  ["6.11-1a", ["6.11-1a", "6.11-1b", "4.3-6a", ...COMBINED]],
-  ["6.11-1b", ["6.11-1a", "6.11-1b", "4.3-6a", ...COMBINED]],
+  ["6.11-1a", ["6.11-1a", "6.11-1b", "4.3-6a", "AS-30a"]],
+  ["6.11-1b", ["6.11-1a", "6.11-1b", "4.3-6a", "AS-30a"]],
   ["6.11-2", ["6.11-2"]],
   ["6.11-9", ["6.11-9"]],
-  ["6.14-5", ["6.14-5", ...COMBINED]],
-  ["6.15-4", ["6.15-4", ...COMBINED]],
-  ["6.15-10", ["6.15-10", ...COMBINED]],
-  ["AS-30a", ["6.15-11", ...COMBINED]],
+  ["6.14-5", ["6.14-5", "AS-30c"]],
+  ["6.15-4", ["6.15-4", "AS-30b", "AS-30c"]],
+  ["6.15-10", ["6.15-10", "AS-30c"]],
+  ["AS-30a", ["6.15-11", "AS-30c"]],
 ] as const) {
   test(`the ${fault} fault fails exactly ${failing.join(", ")} in the minimum exchange`, async () => {
     const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === MINIMA_EXCHANGE);
@@ -643,7 +645,9 @@ test("AS-27c fails a target that answers the owner-dependent request with the pu
   assert.equal((await runFamilyCase(PUBLIC_ERROR, { families: { authorization } })).outcome, "fail");
 });
 
-test("AS-27c fails a target that accepts a publicly invalid bound once the owner state differs", async () => {
+// Core 1218: early validation is optional, so accepting the push alone is not a Fail. A push receipt that never opens to
+// a review decides nothing; the AS-27c fault (a code issued for the reversed bound) is the Fail path.
+test("AS-27c leaves a push accepted without a reachable review Not verified once the owner state differs", async () => {
   const stand = createAuthorizationStandIn();
   const state: { owner: boolean } = { owner: false };
   const authorization = {
@@ -663,7 +667,7 @@ test("AS-27c fails a target that accepts a publicly invalid bound once the owner
       },
     },
   };
-  assert.equal((await runFamilyCase(PUBLIC_ERROR, { families: { authorization } })).outcome, "fail");
+  assert.equal((await runFamilyCase(PUBLIC_ERROR, { families: { authorization } })).outcome, "not-verified");
 });
 
 test("AS-27f fails a grant whose date field carries the date-time type", async () => {

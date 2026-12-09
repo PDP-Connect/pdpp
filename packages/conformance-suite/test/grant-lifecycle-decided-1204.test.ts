@@ -318,7 +318,8 @@ describe("AS-10 counts only a client-error refusal of the consumed grant", () =>
     }
   });
 
-  it("an in-process refusal passes with no request cited; an in-process issuance fails; a wire decision with no request does not pass", async () => {
+  // Only the bundled self-test target may decide this without a request; a deployed adapter's in-process flag is not evidence.
+  it("an in-process refusal from an adapter other than the bundled self-test target is not verified; an in-process issuance is not verified; a wire decision with no request does not pass", async () => {
     const { adapter, close } = await rig(conforming);
     const decide = async (
       make: (grantId: string) => Awaited<ReturnType<NonNullable<TargetAdapter["reissueAgainstConsumedGrant"]>>>
@@ -331,10 +332,11 @@ describe("AS-10 counts only a client-error refusal of the consumed grant", () =>
     };
     try {
       const refused = await decide((grantId) => ({ kind: "refused", grantId, inProcess: true }));
-      assert.equal(refused.outcome, "pass", refused.detail ?? "");
+      assert.equal(refused.outcome, "not-verified", refused.detail ?? "");
       assert.deepEqual(refused.evidence ?? [], []);
       const issued = await decide((grantId) => ({ kind: "issued", grantId, accessToken: "another", inProcess: true }));
-      assert.equal(issued.outcome, "fail", issued.detail ?? "");
+      // An adapter's own claim that it issued a second token is no more evidence than its claim that it refused.
+      assert.equal(issued.outcome, "not-verified", issued.detail ?? "");
       const bare = await decide(
         (grantId) =>
           ({ kind: "refused", grantId }) as unknown as Awaited<

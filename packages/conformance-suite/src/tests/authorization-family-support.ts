@@ -657,6 +657,15 @@ function bodyErrorForm(
         detail: "The registered redirect destination of the authorization request was not verified.",
       };
     }
+    if (code === "invalid_request_uri") {
+      // RFC 6749 §4.1.2.1: an AS that cannot establish the redirect destination must not redirect. A reference that does not
+      // open establishes none, so the error body is not a delivery defect and the answer decides nothing about the request.
+      return {
+        kind: "unverified",
+        detail:
+          "The request_uri did not open at the authorization endpoint, so no registered destination was established.",
+      };
+    }
     return wrongForm(
       "the authorization endpoint returned an error body instead of redirecting to the verified client destination (RFC 6749 §4.1.2.1)"
     );
@@ -739,6 +748,11 @@ function observedCallbackAnswer(params: URLSearchParams, state: string, initialP
     return { kind: "issued", artifact: "authorization code", ...(form && { form }) };
   }
   return observedCallbackError(codes, errors, wrongCallback);
+}
+
+/** A push accepted with a request_uri, whose authorization request the AS then answers with that reference not opening. */
+function acceptedPush(sent: Sent): boolean {
+  return sent.entry.viaPar && sent.response.status === 201;
 }
 
 function observedPublicAnswer(family: AuthorizationFamily, sent: Sent, evidence: Early): Promise<PublicRefusalAnswer> {
@@ -844,9 +858,9 @@ export async function decideSentRefusals(
       ({ answer, evidence }) =>
         isAcceptedControl(answer) || (privatelyDeclined(answer, evidence) && !wronglyDeclined(answer))
     ),
-    controlsUnanswered: witnesses.map(({ answer, evidence }) => {
+    controlsUnanswered: witnesses.map(({ sent, answer, evidence }) => {
       if (answer.kind === "pending") {
-        return answer.detail;
+        return answeredWithoutOpening(sent, evidence) ? undefined : answer.detail;
       }
       if (answer.kind === "issued" && !isAcceptedControl(answer)) {
         return "the valid control did not produce a well-formed, correlated authorization code";
@@ -864,6 +878,22 @@ export async function decideSentRefusals(
     controlResponses: witnesses.flatMap(({ evidence }) => evidence.responses),
     probeResponses: probeDecisions.map((row) => row.flatMap(({ responses }) => responses)),
   };
+}
+
+/**
+ * A direct entry that answered a valid control with a complete HTTP refusal of its own (not a redirect, a review, or a
+ * non-decision such as 408, 429 or 503) did not accept the control: that is a refusal, not a missing observation.
+ */
+function answeredWithoutOpening(sent: Sent, evidence: Early): boolean {
+  const last = evidence.responses.at(-1);
+  return (
+    evidence.hop === "other" &&
+    last !== undefined &&
+    last.status >= 400 &&
+    last.status < 500 &&
+    !nonDecision(last) &&
+    !acceptedPush(sent)
+  );
 }
 
 /** What one request finally got: the terminal answer after the owner approved it, its decision, and what was exchanged. */
@@ -1081,7 +1111,8 @@ export function refusalOutcome(
       `The AS did not deliver the terminal authorization error in the required form: ${wrongForms.join("; ")}.`
     );
   }
-  if (decisions.controlsAccepted.length === 0 || indexes.length === 0) {
+  // A record whose own duty is to accept the controls has no invalid request to judge, so its Pass is the controls' own.
+  if (decisions.controlsAccepted.length === 0 || (indexes.length === 0 && !acceptance)) {
     return {
       outcome: "not-verified",
       missingInput: "An observed valid control and at least one selected invalid request.",
@@ -1095,6 +1126,9 @@ export function refusalOutcome(
   const controls = refusalControlBarrier(decisions, source, acceptance);
   if (controls) {
     return controls;
+  }
+  if (indexes.length === 0) {
+    return observed(source, true, "The valid controls were accepted.", "");
   }
   const selectedProbeIsMissing = (index: number) =>
     probes.probesAccepted[index] === undefined &&

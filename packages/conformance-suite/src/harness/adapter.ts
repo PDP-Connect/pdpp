@@ -1248,14 +1248,23 @@ export interface TargetAdapter {
    * observed Pass, Fail or Not applicable always stands.
    */
   readonly declarations?: TargetDeclarations;
+
+  /**
+   * The complete retained declaration's streams and the permitted field set for an unnarrowed wildcard on each stream,
+   * including schema-required fields. The staged handle identifies the retained snapshot. Read this from independent
+   * fixture/declaration setup, never from the resolved review or issued grant being judged. A source can declare streams
+   * the run did not seed. Null means that the adapter cannot establish this input for the staged request.
+   */
+  declaredStreamFields?: (
+    handle: string
+  ) => Promise<readonly { readonly name: string; readonly fields: readonly string[] }[] | null>;
   /**
    * The names of every stream the retained declaration of the source under test declares (Core "Request resolution":
    * the AS expands wildcards against the retained declaration). It is the adapter's own record of what it declared, never
    * read back from the review or the grant it is compared with, and it is complete: a source can declare streams that
    * the run did not seed, so the seeded streams are a subset of it.
    *
-   * Optional: without it a wildcard expansion that names a stream beyond the seeded ones cannot be compared with the
-   * declaration, and the case reports Not verified naming this hook.
+   * Optional names-only hook. Use declaredStreamFields to independently establish the wildcard field sets.
    */
   declaredStreams?: () => Promise<readonly string[] | null>;
 

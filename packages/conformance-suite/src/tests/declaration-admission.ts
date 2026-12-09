@@ -156,7 +156,14 @@ function controlFailure(outcome: DeclarationOutcome | null, description: string)
   if (!hasDecision(outcome)) {
     return unverified(`Could not observe a declaration admission decision for ${description}.`);
   }
-  return outcome.accepted ? null : fail(`The target refused the valid declaration with ${description}.`);
+  if (outcome.accepted) {
+    return null;
+  }
+  return description === "the baseline fixture"
+    ? unverified(
+        "The valid baseline declaration was refused, so the invalid probes cannot be attributed to their changes."
+      )
+    : fail(`The target refused the valid declaration with ${description}.`);
 }
 
 function rejectsDeclaration(

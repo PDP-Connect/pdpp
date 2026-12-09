@@ -396,7 +396,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     "rar-envelope",
     [ordinary],
     [[...ordinary, { type: "https://client.conformance.invalid/unknown-type" }]],
-    { "AS-1": [0], "8.4-3": [0] },
+    { "AS-1": [], "8.4-3": [0] },
     "AS-1"
   ),
   shapeCase(
@@ -468,7 +468,6 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           selection({ purpose_code: externalPurpose, purpose_description: PURPOSE_DESCRIPTION }),
         ]);
         const sentMissing = await sendEach([selection({ purpose_code: externalPurpose })]);
-        const sentBlank = await sendEach([selection({ purpose_code: externalPurpose, purpose_description: " " })]);
         // The complete purpose is judged by its final answer: the owner approves it and the AS issues a code, or does not.
         const accepting = await acceptanceOutcome(
           family,
@@ -484,8 +483,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const opened = primary ? await openedOf(family, primary) : undefined;
         const review = opened?.review;
         const reviewMissing = `Authenticated owner review of the complete request${opened ? `: ${opened.said}` : ""}`;
-        const { decisions, probeResponses } = await decideSentRefusals(family, sentComplete, [sentMissing, sentBlank]);
-        const refusals = refusalOutcome(decisions, [0, 1], "Authorization requests that omit or blank the description");
+        const { decisions, probeResponses } = await decideSentRefusals(family, sentComplete, [sentMissing]);
+        const refusals = refusalOutcome(decisions, [0], "Authorization request that omits the description");
         const shownDescription = review?.shown?.purposeDescription;
         const boundCode = review?.shown?.purposeCode;
         const unobserved = (missingInput: string): AssertionOutcome => ({

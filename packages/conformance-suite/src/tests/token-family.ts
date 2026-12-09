@@ -3,12 +3,14 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { PreconditionFailed } from "../harness/adapter.ts";
 import type { TokenLifecycleFamily, TokenOwnerChoice, TokenRoute } from "../harness/families/tokens.ts";
 import { TokenFamilyCapture } from "../harness/families/tokens.ts";
 import { unavailableMember } from "../harness/family.ts";
+import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
+import { arrange, MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
 import type { TestedExample } from "../report/tested-example.ts";
 import { SAMPLED_PASS_NOTE } from "../report/tested-example.ts";
@@ -163,23 +165,44 @@ function completeGrantDetails(value: unknown, mode?: "continuous" | "single_use"
   );
 }
 
+function compareCoreStrings(left: string, right: string): number {
+  if (left === right) {
+    return 0;
+  }
+  return left < right ? -1 : 1;
+}
+
+/** Canonicalize only Core sets; do not sort arrays in extension/profile data. */
+function normalizedSet(value: unknown): unknown {
+  return Array.isArray(value) && value.every((member) => typeof member === "string")
+    ? [...value].sort(compareCoreStrings)
+    : value;
+}
+
 function normalizedDetails(value: unknown): readonly unknown[] {
   return rows(value).map((raw) => {
     const detail = object(raw);
     const grant = object(detail.grant);
+    const streams = rows(grant.streams).map((rawStream) => {
+      const stream = object(rawStream);
+      return {
+        ...stream,
+        fields: normalizedSet(stream.fields),
+        required_fields: normalizedSet(stream.required_fields),
+        instance_ids: normalizedSet(stream.instance_ids),
+        ...("resources" in stream && { resources: normalizedSet(stream.resources) }),
+      };
+    });
     return {
       ...detail,
       grant: {
         ...grant,
-        streams: rows(grant.streams).map((rawStream) => {
-          const stream = object(rawStream);
-          return {
-            ...stream,
-            ...(Array.isArray(stream.required_fields) && {
-              required_fields: [...stream.required_fields].sort((a, b) => String(a).localeCompare(String(b))),
-            }),
-          };
+        ...("processing_permissions" in grant && {
+          processing_permissions: normalizedSet(grant.processing_permissions),
         }),
+        streams: streams.sort((left, right) =>
+          compareCoreStrings(String(object(left).name ?? ""), String(object(right).name ?? ""))
+        ),
       },
     };
   });
@@ -473,80 +496,60 @@ const revocationStatus = defineCase(
   ["S10-revocation-20"]
 );
 
+function bindingMismatch(status: ReturnType<typeof tokenObservation>, id: string, clientId: string): boolean {
+  if (status.active !== true) {
+    return false;
+  }
+  const { body } = status;
+  const wrong = (actual: unknown, expected: string) => text(actual) !== undefined && actual !== expected;
+  return (
+    wrong(body.grant_id, id) ||
+    wrong(body.client_id, clientId) ||
+    wrong(body.pdpp_token_kind, "client") ||
+    rows(body.authorization_details).some((value) => {
+      const detail = object(value);
+      const grant = object(detail.grant);
+      return (
+        detail.type === "https://pdpp.dev/data-access" &&
+        (wrong(grant.grant_id, id) || wrong(object(grant.client).client_id, clientId))
+      );
+    })
+  );
+}
+
 const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async (family) => {
   const as = await oauth(family);
   const first = await issue(family, as);
   const second = await issue(family, as);
+  const source = "Two independent Core token exchanges and introspection for each token";
   if (first.id !== second.id && first.token === second.token) {
-    return observed(
-      "Two independent Core token exchanges and introspection for each token",
-      false,
-      "",
-      "Independent grants reused one access-token identity."
-    );
+    return observed(source, false, "", "Independent grants reused one access-token identity.");
   }
-  const [statusRaw, secondStatusRaw] = await Promise.all([
-    family.introspect(first.token).catch(() => undefined),
-    family.introspect(second.token).catch(() => undefined),
-  ]);
-  const status = tokenObservation(statusRaw);
-  const secondStatus = tokenObservation(secondStatusRaw);
+  const pairs = await Promise.all(
+    [first, second].map(async ({ token, id }) => ({
+      id,
+      status: tokenObservation(await family.introspect(token).catch(() => undefined)),
+    }))
+  );
+  if (pairs.some(({ status, id }) => bindingMismatch(status, id, family.client.id))) {
+    return observed(source, false, "", "A token positively resolved to a different client, token kind, or grant.");
+  }
+  // Omitted or malformed fields are decided by the specific introspection shape assertions, not as a wrong binding.
   if (
-    status.active === true &&
-    (status.body.pdpp_token_kind !== "client" ||
-      status.body.client_id !== family.client.id ||
-      status.body.grant_id !== first.id)
+    first.id === second.id ||
+    pairs.some(
+      ({ status, id }) =>
+        status.active !== true ||
+        status.body.client_id !== family.client.id ||
+        status.body.grant_id !== id ||
+        status.body.pdpp_token_kind !== "client"
+    )
   ) {
-    return observed(
-      "Two independent Core token exchanges and introspection for each token",
-      false,
-      "",
-      "The first token resolved to a different client or grant."
-    );
+    return unresolved(source, "Two distinguishable grants and decoded active bindings for both issued tokens");
   }
-  if (
-    secondStatus.active === true &&
-    (secondStatus.body.client_id !== family.client.id || secondStatus.body.grant_id !== second.id)
-  ) {
-    return observed(
-      "Two independent Core token exchanges and introspection for each token",
-      false,
-      "",
-      "The second token resolved to a different grant."
-    );
-  }
-  if (status.active === undefined || secondStatus.active === undefined) {
-    return unresolved(
-      "Token introspection for both independent exchanges",
-      "Decoded token decisions for both issued tokens"
-    );
-  }
-  if (
-    first.id !== second.id &&
-    first.token !== second.token &&
-    status.active === true &&
-    secondStatus.active === true &&
-    status.body.pdpp_token_kind === "client" &&
-    status.body.client_id === family.client.id &&
-    status.body.grant_id === first.id &&
-    secondStatus.body.client_id === family.client.id &&
-    secondStatus.body.grant_id === second.id &&
-    first.details.length === 1 &&
-    completeGrantDetails(first.details) &&
-    completeGrantDetails(second.details) &&
-    sameGrantDetails(status.body.authorization_details, first.details) &&
-    sameGrantDetails(secondStatus.body.authorization_details, second.details)
-  ) {
-    return unresolved(
-      "Core token binding",
-      "A multi-data-access-detail request refused with invalid_authorization_details when no companion binding is declared"
-    );
-  }
-  return observed(
-    "Two independent Core token exchanges and introspection for each token",
-    false,
-    "",
-    "The introspection context did not identify exactly the grant covered by each client token."
+  return unresolved(
+    "Each observed token was bound to its own grant",
+    "A separately evidenced multi-data-access-detail refusal with invalid_authorization_details, under a verified absence of a companion binding"
   );
 });
 
@@ -967,6 +970,17 @@ function lifetimeWithinGrant(grant: Readonly<Record<string, unknown>>, rotated: 
   };
 }
 
+/** Authorization already matched the redirect and state and issued an access token. This record
+ * depends on the issued grant's identity and access mode, not its full resolved schema. */
+function witnessedGrantMode(granted: Awaited<ReturnType<typeof issue>>, mode: "single_use" | "continuous"): boolean {
+  return (
+    granted.details.length === 1 &&
+    object(granted.details[0]).type === DATA_ACCESS_DETAIL_TYPE &&
+    granted.grant.grant_id === granted.id &&
+    granted.grant.access_mode === mode
+  );
+}
+
 const refreshEligibility = defineCase(
   "AS-20",
   "token-family-no-single-use-refresh-token",
@@ -978,14 +992,15 @@ const refreshEligibility = defineCase(
     const continuous = await issue(family, as).catch(() => undefined);
     const candidateHasRefresh = !!text(single.body.refresh_token);
     // S10-18 needs only the single-use response: a data-access response covering only single-use grants carries no refresh credential.
-    const noRefresh = completeGrantDetails(single.details, "single_use")
+    const singleUseObserved = witnessedGrantMode(single, "single_use");
+    const noRefresh = singleUseObserved
       ? observed(
           "Single-use token response",
           !candidateHasRefresh,
           "The response for a single-use-only grant carried no refresh credential.",
           "The response for a single-use-only grant included a refresh credential."
         )
-      : unresolved("Single-use token response", "Complete decoded single-use grant details");
+      : unresolved("Single-use token response", "One decoded grant bound to the token and identified as single-use");
     const replies: Headers[] = [single.headers];
     let reuse = unresolved(
       "Superseded refresh replay and successor refresh",
@@ -1045,36 +1060,19 @@ const refreshEligibility = defineCase(
         "P8-3": capture.attach(supersededAuthenticates, "case", ["POST lifecycle endpoint"]),
       },
     });
-    if (!continuous) {
-      return finish(
-        candidateHasRefresh
-          ? observed(
-              "Single-use token response",
-              false,
-              "",
-              "The response for a single-use-only grant included a refresh credential."
-            )
-          : unresolved("Continuous token candidate", "An independently decoded continuous-grant token response")
-      );
+    if (continuous) {
+      replies.push(continuous.headers);
     }
-    replies.push(continuous.headers);
+    if (singleUseObserved && candidateHasRefresh) {
+      return finish(noRefresh);
+    }
     if (
-      !(completeGrantDetails(continuous.details, "continuous") && completeGrantDetails(single.details, "single_use"))
+      !(continuous && singleUseObserved && witnessedGrantMode(continuous, "continuous") && single.id !== continuous.id)
     ) {
       return finish(
         unresolved(
           "Continuous and single-use Core token responses",
-          "Complete decoded grants confirming the independent continuous and single-use candidates"
-        )
-      );
-    }
-    if (candidateHasRefresh) {
-      return finish(
-        observed(
-          "Continuous and single-use Core token responses",
-          false,
-          "",
-          "The response for a single-use-only grant included a refresh credential."
+          "Independent successful token responses with grant identifiers and observed continuous and single-use modes"
         )
       );
     }
@@ -1092,9 +1090,6 @@ const refreshEligibility = defineCase(
     }
     rotates = successorRefresh !== originalRefresh;
     const lifetime = lifetimeWithinGrant(continuous.grant, object(rotated.json));
-    if (!lifetime.known) {
-      return finish(unresolved("Continuous grant expiration", "A decoded grant expires_at"));
-    }
     if (successorRefresh === originalRefresh) {
       return finish(
         observed(
@@ -1125,15 +1120,17 @@ const refreshEligibility = defineCase(
     const { successorRefused, accessInactive } = await familyAfterReplay(family, as, successor.refresh, accessTokens);
     const reuseDecision = allDecided([replayRefused, successorRefused, accessInactive]);
     familyEnds = reuseDecision;
-    linkedShortLived = decided(
-      "Refresh-issued access token expiration and family linkage",
-      accessInactive && lifetime.within,
-      "The refresh-issued access token ended with a finite lifetime no later than the grant, and the family's access tokens were inactive after reuse.",
-      lifetime.within
-        ? "A family-linked access token stayed active after the superseded refresh token was replayed."
-        : "The refresh-issued access token had no finite lifetime ending no later than the grant.",
-      "Token-response expires_in against the grant expiration, and decoded inactive decisions for the family's access tokens"
-    );
+    if (lifetime.known) {
+      linkedShortLived = decided(
+        "Refresh-issued access token expiration and family linkage",
+        accessInactive && lifetime.within,
+        "The refresh-issued access token ended with a finite lifetime no later than the grant, and the family's access tokens were inactive after reuse.",
+        lifetime.within
+          ? "A family-linked access token stayed active after the superseded refresh token was replayed."
+          : "The refresh-issued access token had no finite lifetime ending no later than the grant.",
+        "Token-response expires_in against the grant expiration, and decoded inactive decisions for the family's access tokens"
+      );
+    }
     supersede =
       successor.live === undefined
         ? unresolved(
@@ -1418,38 +1415,55 @@ export function finiteWireDeadline(seconds: unknown, offsetMs: number, afterMs: 
 const EXPIRY_TOLERANCE_MS = 2000;
 const EXPIRY_CONDITION = { coreLine: 2736, condition: "when the access token has no expiration" } as const;
 
-/**
- * S10-token-security-7: expires_in is the lifetime that the introspection exp states, both measured from the grant's
- * issuance on the server's clock, so a server whose clock differs from the suite's is judged on its own terms.
- */
+/** A token-specific issuance observation: a measured issuer event, RFC 7662 iat, or the fresh response's Date. */
+async function observedIssuanceTime(
+  family: TokenLifecycleFamily,
+  issued: Pick<Awaited<ReturnType<typeof issue>>, "headers" | "token">,
+  introspection: ReturnType<typeof tokenObservation>
+): Promise<number | undefined> {
+  const observedAt = await family.observeTokenIssuedAt?.(issued.token).catch(() => undefined);
+  if (typeof observedAt === "number" && Number.isFinite(observedAt)) {
+    return observedAt;
+  }
+  const { iat } = introspection.body;
+  if (introspection.active === true && typeof iat === "number" && Number.isSafeInteger(iat) && iat > 0) {
+    return iat * 1000;
+  }
+  const sentAt = epoch(issued.headers.get("date"));
+  return Number.isFinite(sentAt) ? sentAt : undefined;
+}
+
+/** S10-token-security-7 compares remaining access-token lifetime with the same token's expiration. */
 function expiresInAgreesWithExp(
   response: Readonly<Record<string, unknown>>,
   introspection: ReturnType<typeof tokenObservation>,
-  issuedAt: number
+  issuedAt: number | undefined
 ): AssertionOutcome {
   const source = "Token response expires_in against introspection exp";
   if (introspection.active !== true || !("exp" in introspection.body)) {
     return unresolved(source, "A decoded active introspection response with exp for the same token");
   }
-  if (!("expires_in" in response)) {
+  const { exp } = introspection.body;
+  const { expires_in: lifetime } = response;
+  if (
+    !(typeof lifetime === "number" && finitePositive(lifetime) && typeof exp === "number" && Number.isSafeInteger(exp))
+  ) {
     return observed(
       source,
       false,
       "",
-      "The token response omitted expires_in although the introspection gives the token an expiration."
+      "The exp and expires_in values did not describe a finite positive token lifetime."
     );
   }
-  const { expires_in: lifetime } = response;
-  const { exp } = introspection.body;
-  const agrees =
-    typeof lifetime === "number" &&
-    typeof exp === "number" &&
-    Math.abs(lifetime * 1000 - (exp * 1000 - issuedAt)) <= EXPIRY_TOLERANCE_MS;
+  if (issuedAt === undefined) {
+    return unresolved(source, "An observed issuance time for the access token itself, not the grant's timestamp");
+  }
+  const agrees = Math.abs(issuedAt + lifetime * 1000 - exp * 1000) <= EXPIRY_TOLERANCE_MS;
   return observed(
     source,
     agrees,
-    "The token response's expires_in matched the introspection exp within two seconds.",
-    "The token response's expires_in did not match the introspection exp within two seconds."
+    "The token response's expires_in matched the same token's exp and observed issuance within two seconds.",
+    "The token response's expires_in did not match the same token's exp and observed issuance within two seconds."
   );
 }
 
@@ -1511,6 +1525,68 @@ function noExpiresInOmitsExp(
   );
 }
 
+function finiteExpiry(
+  source: string,
+  payload: Readonly<Record<string, unknown>>,
+  status: ReturnType<typeof tokenObservation>,
+  issuedAt: number | undefined
+): AssertionOutcome {
+  if (finitePositive(payload.expires_in)) {
+    return observed(source, true, "An issued access token had a finite lifetime.", "");
+  }
+  if (status.active !== true) {
+    return unresolved(source, "An observed token lifetime or decoded positive introspection");
+  }
+  const { exp } = status.body;
+  if (typeof exp === "number" && Number.isSafeInteger(exp) && exp > 0) {
+    if (issuedAt === undefined) {
+      return unresolved(source, "The observed issuance time of the access token with an absolute expiration");
+    }
+    return observed(
+      source,
+      exp * 1000 > issuedAt,
+      "The access token's absolute expiration was after its observed issuance.",
+      "The access token's absolute expiration was not after its observed issuance."
+    );
+  }
+  return observed(source, false, "", "An observed active access token did not show finite expiry.");
+}
+
+const INITIAL_EXPIRY_ROUTES = ["POST token endpoint (authorization code)", "Token introspection"] as const;
+
+async function continuousRenewal(
+  family: CapturingTokenFamily,
+  as: OAuth,
+  first: Awaited<ReturnType<typeof issue>>
+): Promise<{ renewal: AssertionOutcome; successorExpiry?: AssertionOutcome }> {
+  const source = "Continuous token refresh-family renewal";
+  const unknown = unresolved(source, "A decoded response that renews the same grant with a successor access token");
+  if (!first.refresh) {
+    return { renewal: unknown };
+  }
+  const next = await as.refresh(first.refresh).catch(() => undefined);
+  const body = object(next?.json);
+  const bearer = text(body.access_token);
+  if (next?.status !== 200 || !bearer) {
+    return { renewal: unknown };
+  }
+  const status = tokenObservation(await family.introspect(bearer).catch(() => undefined));
+  const grant = object(object(rows(body.authorization_details)[0]).grant);
+  const id = text(grant.grant_id) ?? text(status.body.grant_id);
+  const contradicted = bindingMismatch(status, first.id, family.client.id) || (id !== undefined && id !== first.id);
+  const renewal =
+    contradicted || id === first.id
+      ? observed(
+          source,
+          !contradicted,
+          "Refresh issued an access token for the same grant without renewed consent.",
+          "Refresh issued a token bound to a different grant or client."
+        )
+      : unknown;
+  const issuedAt = await observedIssuanceTime(family, { token: bearer, headers: next.headers }, status);
+  return { renewal, successorExpiry: finiteExpiry("Renewed continuous token expiry", body, status, issuedAt) };
+}
+
 const finiteExpiration = defineCase(
   "AS-35",
   "token-family-continuous-token-finite-expiration",
@@ -1519,97 +1595,43 @@ const finiteExpiration = defineCase(
     const as = await oauth(family);
     const first = await issue(family, as);
     const status = tokenObservation(await family.introspect(first.token).catch(() => undefined));
-    const issuedAt = epoch(first.grant.issued_at);
-    input(Number.isFinite(issuedAt), "Issuance time of the continuous grant");
-    const hasExpiryEvidence = (
-      response: Readonly<Record<string, unknown>>,
-      introspection: ReturnType<typeof tokenObservation>
-    ) => "expires_in" in response || (introspection.active === true && "exp" in introspection.body);
-    const finiteDeadline = (
-      response: Readonly<Record<string, unknown>>,
-      introspection: ReturnType<typeof tokenObservation>,
-      at: number
-    ) =>
-      (typeof response.expires_in === "number" && finitePositive(response.expires_in)) ||
-      (introspection.active === true &&
-        typeof introspection.body.exp === "number" &&
-        finitePositive(introspection.body.exp) &&
-        introspection.body.exp * 1000 > at);
-    // Core 1484 SHOULD: a continuous token with no expiration is a SHOULD fail. Undecoded evidence stays unresolved.
-    const noExpiration = (source: string) =>
-      status.active === true
-        ? observed(
-            source,
-            false,
-            "",
-            "The continuous access token has no expiration: its token response omits expires_in and its introspection omits exp."
-          )
-        : unresolved(source, "Token-response expires_in or introspection exp evidence");
-    const expiry = (outcome: AssertionOutcome) => {
-      const expiryRoutes = ["POST token endpoint (authorization code)", "Token introspection"] as const;
-      return {
-        byRecord: {
-          "AS-35": capture.attach(outcome, "case", PASS_ROUTES["AS-35"]),
-          "AS-35b": capture.attach(outcome, "case", PASS_ROUTES["AS-35"]),
-          "7-1484-4": capture.attach(outcome, "case", PASS_ROUTES["AS-35"]),
-          "7-1484-4b": capture.attach(outcome, "case", PASS_ROUTES["AS-35"]),
-          "S10-token-security-7": capture.attach(
-            expiresInAgreesWithExp(first.body, status, issuedAt),
-            "case",
-            expiryRoutes
-          ),
-          "S10-token-security-8": capture.attach(noExpiryOmitsExpiresIn(first.body, status), "case", expiryRoutes),
-          "S10-token-security-9": capture.attach(noExpiresInOmitsExp(first.body, status), "case", expiryRoutes),
-        },
-      };
-    };
-    if (!hasExpiryEvidence(first.body, status)) {
-      return expiry(noExpiration("Continuous token expiry"));
-    }
-    let hasRefreshFamily = !!first.refresh;
-    let successorHasExpiry = true;
-    if (first.refresh) {
-      const next = await as.refresh(first.refresh).catch(() => undefined);
-      if (next?.status !== 200 || !text(object(next.json).access_token)) {
-        return expiry(
-          unresolved("Continuous token renewal", "A decoded refresh response that issues a successor access token")
-        );
-      }
-      const nextBody = object(next.json);
-      const successor = await family.introspect(text(nextBody.access_token) as string).catch(() => undefined);
-      const successorStatus = tokenObservation(successor);
-      if (!hasExpiryEvidence(nextBody, successorStatus)) {
-        return expiry(
-          successorStatus.active === true
-            ? observed(
-                "Renewed continuous token expiry",
-                false,
-                "",
-                "The refresh successor has no expiration: its token response omits expires_in and its introspection omits exp."
-              )
-            : unresolved("Renewed continuous token expiry", "Expiry evidence for the refresh successor")
-        );
-      }
-      successorHasExpiry = finiteDeadline(nextBody, successorStatus, Date.now());
-    } else {
-      hasRefreshFamily = false;
-    }
-    const initialHasExpiry = finiteDeadline(first.body, status, issuedAt);
-    return expiry(
-      initialHasExpiry && successorHasExpiry && hasRefreshFamily
-        ? observed(
-            "Continuous token response and active introspection",
-            true,
-            "The token and its refresh successor showed finite expiry.",
-            "The continuous access token showed no finite expiry."
-          )
-        : observed(
-            "Continuous token and refresh observations",
-            false,
-            "The continuous token and its renewal showed finite expiry.",
-            "The observed continuous-token result missed the Core SHOULD for finite expiry or refresh-family renewal."
-          )
+    const at = await observedIssuanceTime(family, first, status);
+    const initial = finiteExpiry("Initial continuous token expiry", first.body, status, at);
+    const finite = capture.attach(
+      initial,
+      "case",
+      finitePositive(first.body.expires_in) ? ["POST token endpoint (authorization code)"] : INITIAL_EXPIRY_ROUTES
     );
+    const expiryFields = {
+      "S10-token-security-7": capture.attach(
+        expiresInAgreesWithExp(first.body, status, at),
+        "case",
+        INITIAL_EXPIRY_ROUTES
+      ),
+      "S10-token-security-8": capture.attach(noExpiryOmitsExpiresIn(first.body, status), "case", INITIAL_EXPIRY_ROUTES),
+      "S10-token-security-9": capture.attach(noExpiresInOmitsExp(first.body, status), "case", INITIAL_EXPIRY_ROUTES),
+    };
+    const { renewal, successorExpiry } = await continuousRenewal(family, as, first);
+    const expiry =
+      successorExpiry?.outcome === "fail"
+        ? capture.attach(successorExpiry, "case", ["POST token endpoint (refresh)", "Token introspection"])
+        : finite;
+    const renewed = capture.attach(renewal, "case", ["POST token endpoint (refresh)"]);
+    // Core 1484 and 2551 give the finite expiration and the refresh-family renewal in one sentence: a token with no
+    // expiration fails both halves, and an unobserved renewal leaves the sentence Not verified, never Passed.
+    const sentence =
+      [expiry, renewed].find(({ outcome }) => outcome === "fail") ??
+      [expiry, renewed].find(({ outcome }) => outcome !== "pass") ??
+      renewed;
+    return {
+      byRecord: {
+        "AS-35": expiry,
+        "7-1484-4": expiry,
+        "AS-35b": sentence,
+        "7-1484-4b": sentence,
+        ...expiryFields,
+      },
+    };
   },
   [
     "AS-35b",
@@ -2436,7 +2458,7 @@ const recoveryTokenScope = defineCase(
       ["token", recovered],
     ]);
     const entries = rows(object(queried.json).grants).map(object);
-    // Entries are matched by grant id: the response order is a separate record (7-1720-0).
+    // Entries are matched by grant id: the response order is a separate record (7-1720-1).
     const ownEntry = entries.find((entry) => entry.grant_id === approved.id);
     const otherEntry = entries.find((entry) => entry.grant_id === foreign.id);
     const queryDecision = replyDecision(
@@ -2492,45 +2514,27 @@ const recoveryTokenScope = defineCase(
   "per-record"
 );
 
-/** Lifecycle answers keep the request's order, carry the no-cache headers, and keep the first ending. */
-const lifecycleAnswerAndFirstEnding = defineCase(
-  "7-1720-0",
-  "token-family-lifecycle-answer-shape-and-first-ending",
-  async (family) => {
-    const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
-    const advance = input(family.controls?.advanceTo, "Controlled clock for the later ending attempts");
-    const as = await oauth(family);
-    const first = await issue(family, as);
-    const second = await issue(family, as);
-    await end(first.id, "keep");
-    const { capture } = family;
+/** These later attempts need both the owner and a synthetic clock; answer shape and order do not. */
+async function observeLaterEnding(family: CapturingTokenFamily, as: OAuth, first: Awaited<ReturnType<typeof issue>>) {
+  const { capture } = family;
+  const end = family.controls?.endGrant;
+  const advance = family.controls?.advanceTo;
+  const missing = (needed: string) => ({
+    "7-1731-0": unresolved("First ending time", needed),
+    "7-1731-3": unresolved("Later revocation and disposition", needed),
+    "7-1748-6": unresolved("Disposition write's returned answer", needed),
+  });
+  if (!(end && advance)) {
+    return missing("Owner revocation and a controlled clock for the later ending attempts");
+  }
+  try {
+    await arrange("Owner revocation control", () => end(first.id, "keep"));
     const before = lifecycleObservation(await as.lifecycle(first.id), first.id);
-    input(
-      before.decoded && before.bound && before.answer?.read_state === "revoked",
-      "Ended grant's first lifecycle answer"
-    );
     const endedAt = epoch(before.answer?.ended_at);
-    const ordered = await as.lifecycleForm([
-      ["grant_id", second.id],
-      ["grant_id", first.id],
-    ]);
-    const entries = rows(object(ordered.json).grants).map(object);
-    const shapeDecision = replyDecision(
-      ordered,
-      ordered.status === 200 &&
-        JSON_CONTENT.test(ordered.headers.get("Content-Type") ?? "") &&
-        NO_STORE.test(ordered.headers.get("Cache-Control") ?? "") &&
-        ordered.headers.get("Pragma")?.trim() === "no-cache"
-    );
-    const orderDecision = replyDecision(
-      ordered,
-      ordered.status === 200 &&
-        Object.keys(object(ordered.json)).join(",") === "grants" &&
-        entries.length === 2 &&
-        entries[0]?.grant_id === second.id &&
-        entries[1]?.grant_id === first.id
-    );
-    await advance(endedAt + 60_000);
+    if (!(before.decoded && before.bound && before.answer?.read_state === "revoked" && Number.isFinite(endedAt))) {
+      return missing("A grant-matched first revoked answer with a decoded ending time");
+    }
+    await arrange("Controlled later time", () => advance(endedAt + 60_000));
     await as.revoke(first.token, { token_type_hint: "access_token" });
     const writeReply = await as.lifecycle(first.id, undefined, { pdpp_disposition: "delete" });
     const write = lifecycleObservation(writeReply, first.id);
@@ -2542,65 +2546,104 @@ const lifecycleAnswerAndFirstEnding = defineCase(
       );
     const instructionAfter = instructionIdOf(after);
     return {
-      byRecord: {
-        "7-1720-0": capture.attach(
-          judgement(
-            "Lifecycle answer response headers",
-            shapeDecision,
-            "The answer carried application/json, Cache-Control no-store and Pragma no-cache.",
-            "The answer's content type or no-cache headers were missing.",
-            "A decoded lifecycle answer and its headers"
-          ),
-          "lifecycle"
+      "7-1731-0": capture.attach(
+        judgement(
+          "Ended grant's first ending after later attempts",
+          answerDecision(after, (answer) => epoch(answer.ended_at) === endedAt),
+          "The grant kept the ending time recorded first.",
+          "A later attempt changed the grant's first ending time.",
+          "A decoded lifecycle answer after the later attempts"
         ),
-        "7-1720-1": capture.attach(
-          judgement(
-            "Lifecycle answer body for two requested grants",
-            orderDecision,
-            "The body had one grants member with one entry per requested grant, in request order.",
-            "The body's grants entries did not follow the request order or its member set.",
-            "A decoded lifecycle answer for two grants"
-          ),
-          "lifecycle"
+        "lifecycle"
+      ),
+      "7-1731-3": capture.attach(
+        judgement(
+          "Later revocation, disposition and lifecycle attempts",
+          decide(laterAttempts(write), laterAttempts(after)),
+          "The later revocation, disposition write and query left read_state and ended_at unchanged.",
+          "A later revocation or disposition write changed read_state or ended_at.",
+          "Decoded lifecycle answers after the later attempts"
         ),
-        "7-1731-0": capture.attach(
-          judgement(
-            "Ended grant's first ending after later attempts",
-            answerDecision(after, (answer) => epoch(answer.ended_at) === endedAt),
-            "The grant kept the ending time recorded first.",
-            "A later attempt changed the grant's first ending time.",
-            "A decoded lifecycle answer after the later attempts"
+        "lifecycle"
+      ),
+      "7-1748-6": capture.attach(
+        judgement(
+          "Entry returned for the disposition write",
+          answerDecision(
+            write,
+            (answer) =>
+              answer.held_data === "erase" &&
+              instructionAfter !== undefined &&
+              instructionIdOf(write) === instructionAfter
           ),
-          "lifecycle"
+          "The write's entry was the lifecycle answer after the write: it held the erasure instruction.",
+          "The write's entry did not reflect the erasure the write recorded.",
+          "A decoded entry for the disposition write"
         ),
-        "7-1731-3": capture.attach(
-          judgement(
-            "Later revocation, disposition and lifecycle attempts",
-            decide(laterAttempts(write), laterAttempts(after)),
-            "The later revocation, disposition write and query left read_state and ended_at unchanged.",
-            "A later revocation or disposition write changed read_state or ended_at.",
-            "Decoded lifecycle answers after the later attempts"
-          ),
-          "lifecycle"
-        ),
-        "7-1748-6": capture.attach(
-          judgement(
-            "Entry returned for the disposition write",
-            answerDecision(
-              write,
-              (answer) =>
-                answer.held_data === "erase" &&
-                instructionAfter !== undefined &&
-                instructionIdOf(write) === instructionAfter
-            ),
-            "The write's entry was the lifecycle answer after the write: it held the erasure instruction.",
-            "The write's entry did not reflect the erasure the write recorded.",
-            "A decoded entry for the disposition write"
-          ),
-          "lifecycle"
-        ),
-      },
+        "lifecycle"
+      ),
     };
+  } catch (error) {
+    if (!(error instanceof MissingFamilyInput || error instanceof PreconditionFailed)) {
+      throw error;
+    }
+    return missing("Completed, independently decoded responses to the first and later ending attempts");
+  }
+}
+
+/** An ordinary query decides the successful answer's JSON/cache shape and requested ordering. */
+const lifecycleAnswerAndFirstEnding = defineCase(
+  "7-1720-0",
+  "token-family-lifecycle-answer-shape-and-first-ending",
+  async (family) => {
+    const { capture } = family;
+    const as = await oauth(family);
+    const first = await issue(family, as);
+    const second = await issue(family, as);
+    input(first.id !== second.id, "Two independently issued grant identifiers");
+    const ordered = await as.lifecycleForm([
+      ["grant_id", second.id],
+      ["grant_id", first.id],
+    ]);
+    const body = object(ordered.json);
+    const entries = rows(body.grants).map(object);
+    const onSuccess = (holds: boolean): Decision => {
+      if (ordered.status !== 200) {
+        return "not-verified";
+      }
+      return holds ? "pass" : "fail";
+    };
+    const shape = capture.attach(
+      judgement(
+        "Lifecycle answer response headers and JSON",
+        onSuccess(
+          ordered.json !== undefined &&
+            JSON_CONTENT.test(ordered.headers.get("Content-Type") ?? "") &&
+            NO_STORE.test(ordered.headers.get("Cache-Control") ?? "") &&
+            ordered.headers.get("Pragma")?.trim() === "no-cache"
+        ),
+        "The answer was JSON and carried application/json, Cache-Control no-store and Pragma no-cache.",
+        "The successful answer was not JSON or omitted its required no-cache headers.",
+        "A successful lifecycle answer and its headers"
+      ),
+      "lifecycle"
+    );
+    const order = capture.attach(
+      judgement(
+        "Lifecycle answer body for two requested grants",
+        onSuccess(
+          Object.keys(body).join(",") === "grants" &&
+            entries.length === 2 &&
+            entries[0]?.grant_id === second.id &&
+            entries[1]?.grant_id === first.id
+        ),
+        "The body had one grants member with one entry per requested grant, in request order.",
+        "The successful body's grants entries did not follow the request order or its member set.",
+        "A successful lifecycle answer for two grants"
+      ),
+      "lifecycle"
+    );
+    return { byRecord: { "7-1720-0": shape, "7-1720-1": order, ...(await observeLaterEnding(family, as, first)) } };
   },
   ["7-1720-1", "7-1731-0", "7-1731-3", "7-1748-6"],
   "per-record"
@@ -2673,10 +2716,6 @@ const SELF_CONTAINED_CONDITION = {
   coreLine: 2730,
   condition: "Self-contained JWTs are allowed as an optimization",
 } as const;
-const isGrantElement = (value: unknown) => {
-  const element = object(value);
-  return text(element.type) !== undefined && typeof element.grant === "object" && element.grant !== null;
-};
 
 /**
  * S10-token-security-3: an opaque token is not a self-contained JWT, so the clause does not apply. A self-contained
@@ -2817,9 +2856,11 @@ const introspectionMembers = defineCase(
         ),
         "8.L2001a": capture.attach(
           member(
-            details.length > 0 && details.every(isGrantElement),
-            "Each authorization_details element carried a type and a grant object.",
-            "An authorization_details element lacked a type or a grant object."
+            details.length === 1 &&
+              object(details[0]).type === "https://pdpp.dev/data-access" &&
+              grantSchemaViolations(object(details[0]).grant).length === 0,
+            "The Core token's one authorization_details element carried its complete client-visible grant schema.",
+            "The Core token's authorization_details did not carry one complete client-visible Core grant."
           ),
           "case",
           ROUTE

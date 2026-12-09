@@ -44,6 +44,7 @@ export const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> 
   "AS-6a": ["AS-6a/authorization-family-extension-purpose"],
   "7-1379-5": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
   "7-1379-7": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "AS-31a": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
 };
 
 // AS-3a judges the issued grant for a purpose code outside Appendix A (7-1383-5). Under AS-6a the server issues no such
@@ -58,6 +59,8 @@ export const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
   // The fault corrupts every date-time bound, so the valid time-bounded control cannot finish its owner review. A refusal of
   // the invalid bounds cannot then be attributed to what makes them invalid (a valid control that never issues).
   "6.R1202-5": ["AS-27b/authorization-family-typed-time-bounds"],
+  // The empty review of this fault gives the empty-floor case no stream row to read, so it stays Not verified.
+  "S11-data-minimization-2": ["AS-51c/authorization-family-empty-required-floor-is-explicit"],
 };
 
 // A server that offers no pushed requests has no pushed endpoint whose answers the 6.12-25 case could judge (Core 1232).
@@ -71,6 +74,12 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   // The binding-neutral AS-5a record stays unjudged; AS-5b and AS-5c observe its OAuth refusal (Core 2518).
   "AS-5a": ["AS-5a/authorization-family-one-selection-form"],
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
+  // The AS-24a fault reuses one grant_id for two approvals. AS-24a and AS-24b stay unjudged (they need a companion
+  // request), so the identity records AS-24c and 7-1376-4 in the same case observe the shared identifier.
+  "AS-24a": ["AS-24a/authorization-family-independent-grant-identities"],
+  // The AS-31a fault ignores a retention duration of P1M. The grammar case owns that probe (AS-31b, 7.24-2, 7.24-3);
+  // the commitments case no longer sends it, so the fault no longer fails that case (Core 7.24).
+  "AS-31a": ["7.24-3/authorization-family-retention-duration-is-whole-days"],
   // The AS-27b fault accepts a publicly invalid time bound, which is the probe AS-27c refuses, so AS-27c also sees it.
   // It also stores the time_range on a stream with no consent_time_field, the time half of 5.3-7.
   "AS-27b": [
@@ -127,9 +136,21 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-29a": ["AS-29a/authorization-family-pairwise-identifiers"],
   // Review-side and grant-side faults that change terms the grant also carries: the cases that compare the
   // review with the issued grant, or the artifact with the review, observe the same disagreement.
+  // The S11-data-minimization-2 fault empties the structured shown streams the review observation returns.
+  // Every case that reads the structured shown streams (wildcard expansion, exact review, retained declaration, resolution,
+  // required-fields review) sees the same empty review.
+  "S11-data-minimization-2": [
+    "AS-4/authorization-family-expanded-wildcard-and-preset",
+    "AS-15a/authorization-family-exact-review-and-stale-approval",
+    "AS-16a/authorization-family-retained-declaration-through-issuance",
+    "AS-30a/authorization-family-field-and-time-minima",
+    "AS-51a/authorization-family-required-fields-in-review-and-results",
+  ],
+  // A review that shows the wrong term also fails the resolution record AS-30a, which judges the valid narrowing's final review.
   "7.2-6": [
     "AS-4/authorization-family-expanded-wildcard-and-preset",
     "AS-16a/authorization-family-retained-declaration-through-issuance",
+    "AS-30a/authorization-family-field-and-time-minima",
   ],
   "6.16-11": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
   "6.16-21": [

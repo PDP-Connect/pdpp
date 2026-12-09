@@ -199,7 +199,7 @@ test("AS-24: a declined approval whose callback still carries a code fails", asy
 
 // P1-6 (AS-30a-c): an error that is no decision (server_error, temporarily_unavailable) is not a refusal.
 for (const error of ["server_error", "temporarily_unavailable"]) {
-  test(`AS-30a: refusals that end in error=${error} are not passed as refused`, async () => {
+  test(`AS-30b and AS-30c: refusals that end in error=${error} are not passed as refused`, async () => {
     const family = reviewing((review) => ({
       ...review,
       finish: async (decision, revision) => {
@@ -212,7 +212,12 @@ for (const error of ["server_error", "temporarily_unavailable"]) {
           : response;
       },
     }));
-    assert.equal(await outcome("AS-30a", family), "fail");
+    // Core 2546: each of these records is decided by the refusal of its own violation, and an error that is no decision
+    // refuses nothing, so the ceiling, floor and minimum records are not passed. They stay Not verified (no refusal observed).
+    for (const record of ["AS-30b", "AS-30c"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: Each record reads its own fixture run.
+      assert.equal(await outcome("AS-30a", family, record), "not-verified", record);
+    }
   });
 }
 
@@ -440,7 +445,8 @@ test("AS-31a rejects changed issued retention independently from retention gramm
     return Response.json(body);
   });
   assert.equal(await outcome("AS-31a", family), "fail");
-  assert.equal(await outcome("AS-31a", family, "AS-31b"), "pass");
+  // The retention grammar (AS-31b) is the nine-form case's record, and a changed grant does not touch it.
+  assert.equal(await outcome("7.24-3", family, "AS-31b"), "pass");
 });
 
 test("AS-4 accepts a reordered explicit wildcard expansion", async () => {

@@ -41,7 +41,7 @@ import { capturedExchanges } from "../harness/http.ts";
 import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
-import type { Evidence } from "../report/result.ts";
+import type { AssertionOutcome, Evidence } from "../report/result.ts";
 
 const NO_STAGING_HOOK =
   "The adapter cannot stage an authorization request short of approval, so the final approval artifact is not observable. This needs a harness hook, not a different assertion.";
@@ -55,6 +55,108 @@ const COMMITMENTS = [
   "No third-party sharing of any record retrieved under this grant.",
 ] as const;
 const REFERENCE_APPROVAL_REVIEW_VERSION = "reference.approval-review.v1";
+
+export type ReviewWording = "affirmative" | "contradiction" | "missing" | "review";
+
+export function classifyReviewWording({
+  affirmative,
+  contradiction,
+  missing,
+}: {
+  readonly affirmative: boolean;
+  readonly contradiction: boolean;
+  readonly missing: boolean;
+}): ReviewWording {
+  if (contradiction) {
+    return "contradiction";
+  }
+  if (affirmative) {
+    return "affirmative";
+  }
+  return missing ? "missing" : "review";
+}
+
+/** Report only bounded facts about the synthetic review, never its rendered prose or markup. */
+export function reviewWordingOutcome(
+  wording: ReviewWording,
+  topic: string,
+  source = "Captured final owner review"
+): AssertionOutcome {
+  if (wording === "review") {
+    return {
+      outcome: "not-verified",
+      cause: "suite",
+      missingInput: `This duty needs review of the captured page: wording about ${topic} was not recognized.`,
+    };
+  }
+  const observation = {
+    affirmative: `The review affirmatively states ${topic}.`,
+    contradiction: `The review explicitly contradicts ${topic}.`,
+    missing: `The observed review section omits ${topic}.`,
+  }[wording];
+  return wording === "affirmative"
+    ? { outcome: "pass", evidence: [{ source, observation }] }
+    : { outcome: "fail", detail: observation, evidence: [{ source, observation }] };
+}
+
+// For this fixture we only need to decode its delimiter characters; decode once to preserve entity-looking input.
+const LABEL_REFERENCE = /&(?:amp|lt|gt|#(?:[0-9]+|x[0-9a-f]+));/giu;
+const INERT_HTML =
+  /<!--[\s\S]*?(?:-->|$)|<(?<inertTag>script|style|template)\b[^>]*>[\s\S]*?(?:<\/\k<inertTag>\s*>|$)/giu;
+const HTML_TOKEN = /<(?<close>\/)?(?<tag>[a-z][\w:-]*)(?<attributes>(?:"[^"]*"|'[^']*'|[^'">])*)>|(?<text>[^<]+|<)/giu;
+const HTML_ATTRIBUTE = /(?<name>[^\s=/'"<>]+)(?:\s*=\s*(?:"(?<quoted>[^"]*)"|'(?<single>[^']*)'|(?<bare>[^\s>]+)))?/gu;
+const DISPLAY_NONE = /(?:^|;)\s*display\s*:\s*none\s*(?:!important\s*)?(?:;|$)/iu;
+const VOID_TAGS = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "param",
+  "source",
+  "track",
+  "wbr",
+]);
+const FIXTURE_ENTITIES: Readonly<Record<string, string>> = { "&amp;": "&", "&lt;": "<", "&gt;": ">" };
+
+function hidesLabel(attributes: string): boolean {
+  return [...attributes.matchAll(HTML_ATTRIBUTE)].some(({ groups }) => {
+    const name = groups?.name?.toLowerCase();
+    const value = groups?.quoted ?? groups?.single ?? groups?.bare ?? "";
+    return name === "hidden" || (name === "style" && DISPLAY_NONE.test(value));
+  });
+}
+
+export function renderedConsentText(html: string): string {
+  const stack: { tag: string; hidden: boolean }[] = [];
+  const visible: string[] = [];
+  for (const { groups } of html.replaceAll(INERT_HTML, "").matchAll(HTML_TOKEN)) {
+    const tag = groups?.tag?.toLowerCase();
+    const hidden = stack.at(-1)?.hidden ?? false;
+    if (!tag) {
+      if (!hidden && groups?.text) {
+        visible.push(groups.text);
+      }
+    } else if (groups?.close) {
+      const parent = stack.findLastIndex((element) => element.tag === tag);
+      if (parent >= 0) {
+        stack.length = parent;
+      }
+    } else if (!VOID_TAGS.has(tag)) {
+      stack.push({ tag, hidden: hidden || hidesLabel(groups?.attributes ?? "") });
+    }
+  }
+  return visible.join("").replaceAll(LABEL_REFERENCE, (entity) => {
+    const name = entity.toLowerCase();
+    const code = name.startsWith("&#x") ? Number.parseInt(name.slice(3, -1), 16) : Number(name.slice(2, -1));
+    return FIXTURE_ENTITIES[name] ?? (code > 0 && code <= 0x10_ff_ff ? String.fromCodePoint(code) : entity);
+  });
+}
 
 function checkReferenceClaimBinding(
   artifact: unknown,
@@ -416,8 +518,8 @@ function stringsAt(value: unknown): string[] {
  * So the case never looks for a member NAME; it looks for the VALUES the
  * authorization resolved to, wherever the artifact puts them.
  *
- * Values come from two places. What the request chose (stream, fields,
- * retention, temporal field, since) is known to the case. What the AS chose
+ * Values come from two places. What the request chose (stream and fields)
+ * is known to the case. What the AS chose
  * (instance ids, client identity, purpose, expiry) is read from the grant the
  * same request resolves to, whose shape Core DOES define (Section 7 "Grant
  * fields"). When the target exposes no grant body, those facts cannot be
@@ -425,10 +527,7 @@ function stringsAt(value: unknown): string[] {
  * the case makes.
  */
 function resolvedFacts(
-  seeded: { readonly name: string; readonly fields: readonly string[]; readonly consentTimeField?: string },
-  retention: { maxDuration: string; onExpiry: string },
-  since: string,
-  until: string,
+  seeded: { readonly name: string; readonly fields: readonly string[] },
   grant: unknown
 ): ResolvedFact[] {
   const root = (typeof grant === "object" && grant !== null ? grant : null) as Record<string, unknown> | null;
@@ -444,16 +543,12 @@ function resolvedFacts(
   const facts: ResolvedFact[] = [
     { label: "stream names", values: [seeded.name] },
     { label: "fields", values: [...seeded.fields] },
-    { label: "retention", values: [retention.maxDuration, retention.onExpiry] },
     { label: "instance ids", values: instanceIds, fallbackNames: ["instance_ids"] },
     { label: "purpose", values: purpose, fallbackNames: ["purpose", "purpose_code"] },
     { label: "client identity", values: clientId, fallbackNames: ["client", "client_id", "requester"] },
   ];
   if (resources.length > 0) {
     facts.push({ label: "resources", values: resources });
-  }
-  if (seeded.consentTimeField !== undefined) {
-    facts.push({ label: "temporal field, since and until", values: [seeded.consentTimeField, since, until] });
   }
   // Grant expiry. Core Section 7: `expires_at` "Absent means no expiry", so an
   // artifact for a grant that has none states that fact fully by carrying no
@@ -475,6 +570,87 @@ function missingArtifactFacts(artifact: unknown, facts: readonly ResolvedFact[])
         : !statesFact(artifact, fact.fallbackNames ?? [])
     )
     .map((fact) => fact.label);
+}
+
+function reviewObject(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Readonly<Record<string, unknown>>)
+    : undefined;
+}
+
+/** Calendar dates have no timezone; timestamp renderings may normalize equivalent instants. */
+function sameTemporalBound(actual: unknown, expected: string): boolean {
+  if (typeof actual !== "string") {
+    return false;
+  }
+  if (actual === expected) {
+    return true;
+  }
+  const expectedEpoch = ISO_TIMESTAMP.test(expected) ? epochOf(expected) : null;
+  return expectedEpoch !== null && ISO_TIMESTAMP.test(actual) && epochOf(actual) === expectedEpoch;
+}
+
+/** Compare retention and temporal bounds as named semantic fields, never as words anywhere in the artifact. */
+function reviewLifecycleTerms(
+  artifact: unknown,
+  staged: StagedApproval,
+  streamName: string,
+  retention: { readonly maxDuration: string; readonly onExpiry: string },
+  time: { readonly field: string; readonly from: string; readonly to: string } | undefined,
+  evidence: readonly Evidence[]
+): CaseVerdict | undefined {
+  const root = reviewObject(artifact);
+  const synthetic = staged.approvalArtifactFormat === "synthetic-approval-review";
+  const reference = staged.approvalArtifactFormat === "reference-approval-review-v1";
+  const review = reference ? reviewObject(root?.approval_review) : root;
+  const unobserved =
+    "A semantically decoded final approval artifact to compare retention and named time bounds; unmatched renderings are not evidence that the terms were omitted.";
+  if (
+    !(
+      review &&
+      (synthetic ||
+        (reference &&
+          review.version === REFERENCE_APPROVAL_REVIEW_VERSION &&
+          root?.batch === false &&
+          root.request_uri === staged.handle))
+    )
+  ) {
+    return unverified(unobserved, evidence);
+  }
+  const heldRetention = reviewObject(review.retention);
+  const heldDuration = heldRetention?.max_duration ?? heldRetention?.maxDuration;
+  const heldExpiry = heldRetention?.on_expiry ?? heldRetention?.onExpiry;
+  const row = Array.isArray(review.streams)
+    ? review.streams.map(reviewObject).find((candidate) => candidate?.name === streamName)
+    : undefined;
+  const constraint = reviewObject(row?.time_constraint) ?? reviewObject(row?.timeConstraint) ?? row;
+  const field = constraint?.field ?? constraint?.temporal_field;
+  const since = constraint?.since;
+  const until = constraint?.until;
+  if (
+    !synthetic &&
+    (typeof heldDuration !== "string" ||
+      typeof heldExpiry !== "string" ||
+      (time !== undefined && !(typeof field === "string" && typeof since === "string" && typeof until === "string")))
+  ) {
+    return unverified(unobserved, evidence);
+  }
+  if (heldDuration !== retention.maxDuration || heldExpiry !== retention.onExpiry) {
+    return fail(
+      "The decoded final approval artifact's retention duration or disposition differs from the approved terms.",
+      evidence
+    );
+  }
+  if (
+    time !== undefined &&
+    (field !== time.field || !sameTemporalBound(since, time.from) || !sameTemporalBound(until, time.to))
+  ) {
+    return fail(
+      "The decoded final approval artifact omitted or changed the temporal field, inclusive since, or exclusive until.",
+      evidence
+    );
+  }
+  return undefined;
 }
 
 export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
@@ -626,18 +802,21 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         return unverified("No seeded stream, so there is no selection to review.");
       }
       const retention = { maxDuration: "P30D", onExpiry: "delete" } as const;
-      const since = "2026-01-01T00:00:00Z";
-      const until = "2026-09-01T00:00:00Z";
+      if (seeded.consentTimeField && !seeded.consentTimeFieldFormat) {
+        return unverified("The independently declared consent-time field's date or date-time format.");
+      }
+      const isDate = seeded.consentTimeFieldFormat === "date";
+      const timeConstraint = seeded.consentTimeField
+        ? {
+            field: seeded.consentTimeField,
+            from: isDate ? "2026-01-01" : "2026-01-01T00:00:00Z",
+            to: isDate ? "2026-09-01" : "2026-09-01T00:00:00Z",
+          }
+        : undefined;
       const request = {
         streams: [{ name: seeded.name, fields: [...seeded.fields] }],
-        // Retention is REQUESTED, never invented by the AS, so the request has
-        // to carry one for the artifact to be able to state it. Without this
-        // the case reports "the artifact omits retention" against a server that
-        // was never asked for any -- a loud false finding.
         retention,
-        ...(seeded.consentTimeField
-          ? { timeConstraint: { field: seeded.consentTimeField, from: since, to: until } }
-          : {}),
+        ...(timeConstraint && { timeConstraint }),
       };
       const staged = await stagedArtifact(adapter, request);
       if ("reason" in staged) {
@@ -653,16 +832,25 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       // approval yields no grant body the AS-chosen facts fall back to the
       // member-name check inside resolvedFacts.
       const resolvedGrant = (await arrange("staged.approve", () => staged.staged.approve()))?.rawGrant;
-      const facts = resolvedFacts(seeded, retention, since, until, resolvedGrant);
+      const lifecycle = reviewLifecycleTerms(
+        staged.artifact,
+        staged.staged,
+        seeded.name,
+        retention,
+        timeConstraint,
+        evidence
+      );
+      if (lifecycle) {
+        return lifecycle;
+      }
+      const facts = resolvedFacts(seeded, resolvedGrant);
 
       // Section 7.2 names these facts individually, so they are checked
-      // individually: an artifact carrying the streams but not the retention is
-      // the realistic defect, and a case asserting only "an artifact exists"
-      // would pass against it.
+      // individually so an artifact carrying only a subset does not earn Pass.
       const missing = missingArtifactFacts(staged.artifact, facts);
       if (missing.length > 0) {
         return fail(
-          `The final approval artifact does not state the resolved ${missing.join(", ")}. Core Section 7.2: the artifact MUST include the exact resolved instance_ids, stream names, fields, resources, temporal field, since, until, purpose, retention, client identity and grant expiry. What is missing is what the owner was not shown before approving. (Core does not define the artifact's member names, so each fact is looked for by VALUE at any depth, not by key.)`,
+          `The final approval artifact does not state the resolved ${missing.join(", ")}. Core Section 7.2: the artifact MUST include the exact resolved instance_ids, stream names, fields, resources, purpose, client identity and grant expiry. What is missing is what the owner was not shown before approving. (Core does not define the artifact's member names, so each fact is looked for by VALUE at any depth, not by key.)`,
           evidence
         );
       }
@@ -690,16 +878,6 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         )
       ) {
         return fail("The final approval artifact omitted or changed the stream's exact required_fields set.", evidence);
-      }
-
-      // Present is not the same as correct: the artifact must describe THIS
-      // authorization. An artifact naming a different stream would satisfy
-      // every presence check above while describing another request.
-      if (!containsText(staged.artifact, seeded.name)) {
-        return fail(
-          `The artifact never names stream "${seeded.name}", which the staged request selected, so it does not describe the authorization under review.`,
-          evidence
-        );
       }
 
       return pass(evidence);

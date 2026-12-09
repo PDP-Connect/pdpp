@@ -11,7 +11,13 @@
 // declaration says" silently widens when the declaration changes, and the owner
 // approved the narrower thing.
 
-import type { IssuedGrant, RefreshableGrant, RefreshRefusal, StagedApproval } from "../harness/adapter.ts";
+import type {
+  IssuedGrant,
+  RefreshableGrant,
+  RefreshRefusal,
+  StagedApproval,
+  TargetAdapter,
+} from "../harness/adapter.ts";
 import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, evidenceOf, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
@@ -53,6 +59,81 @@ function wildcardFieldMismatch(surface: string, actual: unknown, expected: reado
     return;
   }
   return `The ${surface} wildcard expansion differs from the permitted fields in the retained declaration. Missing: ${JSON.stringify(missing)}. Unexpected: ${JSON.stringify(extra)}. Expected ${expected.length} unique fields and received ${fields.length} entries.`;
+}
+
+function explicitWildcardFields(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    new Set(value).size === value.length &&
+    value.every((field) => typeof field === "string" && field !== "*")
+  );
+}
+
+async function retainedWildcardInventory(adapter: TargetAdapter, handle: string) {
+  let names: readonly string[] | null | undefined;
+  try {
+    names = await adapter.declaredStreams?.();
+  } catch {
+    return { reason: "The declaredStreams adapter hook could not read the retained declaration." } as const;
+  }
+
+  let snapshots: Awaited<ReturnType<NonNullable<TargetAdapter["declaredStreamFields"]>>> | undefined;
+  try {
+    snapshots = await adapter.declaredStreamFields?.(handle);
+  } catch {
+    return {
+      names,
+      fields: new Map<string, readonly string[]>(),
+      fieldGap: "The declaredStreamFields adapter hook could not read the retained field sets.",
+    };
+  }
+
+  const snapshotNames = snapshots?.map(({ name }) => name);
+  if (
+    (names && new Set(names).size !== names.length) ||
+    (snapshotNames && new Set(snapshotNames).size !== snapshotNames.length) ||
+    (names &&
+      snapshotNames &&
+      (names.length !== snapshotNames.length || names.some((name) => !snapshotNames.includes(name))))
+  ) {
+    return {
+      reason: "The adapter did not supply one consistent retained stream inventory for the staged wildcard.",
+    } as const;
+  }
+  return {
+    names: names ?? snapshotNames,
+    fields: new Map(snapshots?.map(({ name, fields }) => [name, fields])),
+  };
+}
+
+function assessWildcardReviewFields(
+  reviewed: NonNullable<Awaited<ReturnType<NonNullable<TargetAdapter["reviewedStreams"]>>>>,
+  expected: ReadonlyMap<string, readonly string[]>,
+  fallback: ReadonlyMap<string, readonly string[] | undefined>,
+  evidence: readonly Evidence[],
+  fieldGap?: string
+) {
+  const unknown: string[] = [];
+  for (const row of reviewed) {
+    const fields = expected.get(row.name) ?? fallback.get(row.name);
+    if (!explicitWildcardFields(fields)) {
+      unknown.push(row.name);
+      continue;
+    }
+    const mismatch = wildcardFieldMismatch(`owner review for stream "${row.name}"`, row.fields, fields);
+    if (mismatch) {
+      return fail(mismatch, evidence);
+    }
+  }
+  if (unknown.length > 0) {
+    return unverified(
+      `The review named concrete streams, but the independently declared wildcard fields are missing for ${JSON.stringify(unknown)}. ${fieldGap ?? "Supply declaredStreamFields for the retained snapshot."}`,
+      evidence,
+      { cause: "target" }
+    );
+  }
+  return pass(evidence);
 }
 
 async function stageWildcardFields({ adapter, streams }: CaseContext) {
@@ -357,15 +438,13 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
   // bookkeeping rather than target behaviour. The review body is the target's
   // output, so a literal `"*"` appearing there is the target's doing.
   //
-  // A staged wildcard must resolve into concrete declared streams: every stream the retained declaration declares, once
-  // each (Core "Request resolution"). The declaration can hold streams the run did not seed, so the comparison is with the
-  // adapter's `declaredStreams`; without it only a review that names nothing beyond the seeded streams is judged.
-  // An arrangement that cannot reach review leaves the expansion unobserved.
+  // Core "Request resolution" requires both the explicit stream names and their wildcard field sets
+  // to come from the retained declaration. Seeded field evidence can cover seeded streams only.
   {
     caseId: "AS-4/wildcard-stream-name-expanded-before-issuance",
     requirementId: "AS-4",
     assertion:
-      'A selection request naming the wildcard stream "*" is resolved into concrete declared stream names before the grant is reviewed.',
+      'A selection request naming the wildcard stream "*" resolves to retained stream names and their permitted fields before approval.',
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
@@ -403,8 +482,18 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           evidence()
         );
       }
-      // Core "Request resolution": the wildcard expands against the retained declaration, which can declare streams the run did not seed.
-      const declared = (await adapter.declaredStreams?.()) ?? undefined;
+      const implicit = reviewed.find(({ fields }) => !explicitWildcardFields(fields));
+      if (implicit) {
+        return fail(
+          `The reviewed wildcard stream "${implicit.name}" does not contain a nonempty, unique, concrete field set.`,
+          evidence()
+        );
+      }
+      const inventory = await retainedWildcardInventory(adapter, staged.handle);
+      if ("reason" in inventory) {
+        return unverified(inventory.reason, evidence(), { cause: "target" });
+      }
+      const declared = inventory.names ?? undefined;
       const expected = declared ?? streams.map((stream) => stream.name);
       const beyond = reviewedNames.filter((name) => !expected.includes(name));
       if (declared === undefined && beyond.length > 0) {
@@ -427,7 +516,13 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           evidence()
         );
       }
-      return pass(evidence());
+      return assessWildcardReviewFields(
+        reviewed,
+        inventory.fields,
+        new Map(streams.map(({ name, expectedUnnarrowedWildcardFields }) => [name, expectedUnnarrowedWildcardFields])),
+        evidence(),
+        inventory.fieldGap
+      );
     },
   },
 

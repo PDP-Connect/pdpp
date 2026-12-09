@@ -1040,12 +1040,21 @@ async function startFixture(
   const accessToken = randomBytes(24).toString("base64url");
   let controlledTime: number | undefined;
   const clock = () => controlledTime ?? (options.clock ?? Date.now)();
-  const authorize = createFixtureAuthorization(registration, { ...options, clock });
+  const observedTokenIssuance = new Map<string, number>();
+  const tokenKey = (token: string) => createHash("sha256").update(token).digest("hex");
+  const onTokenIssued: NonNullable<ClientFixtureAuthorizationOptions["onTokenIssued"]> = (issued) => {
+    const token = issued.response.access_token;
+    if (typeof token === "string") {
+      observedTokenIssuance.set(tokenKey(token), issued.issuedAt);
+    }
+    options.onTokenIssued?.(issued);
+  };
+  const authorize = createFixtureAuthorization(registration, { ...options, clock, onTokenIssued });
   const { ownerHistory, secondLifecycleClient } = options;
   const secondAuthorization = secondLifecycleClient
     ? createFixtureAuthorization(
         secondLifecycleClient,
-        { ...options, clock },
+        { ...options, clock, onTokenIssued },
         {
           lifecyclePath: FIXTURE_AS_PATHS.lifecycle,
           sharedGrants: authorize.grants,
@@ -1443,6 +1452,7 @@ async function startFixture(
         return response.status === 302 ? response.headers.get("location") : null;
       }),
     introspect: (token) => Promise.resolve(structuredClone(authorize.grants.introspect(token))),
+    observeTokenIssuedAt: (token) => Promise.resolve(observedTokenIssuance.get(tokenKey(token))),
     // The stand-in's introspection takes no caller credential, so a client asking gets the same answer.
     introspectAsClient: (token) =>
       Promise.resolve({ status: 200, body: structuredClone(authorize.grants.introspect(token)) }),

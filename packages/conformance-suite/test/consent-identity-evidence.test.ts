@@ -292,7 +292,9 @@ it("other mutations are rejected where the clause reads them", async () => {
     ["AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved", "unapproved-proxy", "fail"],
     ["AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved", "no-monogram", "advisory"],
     ["AS-52/request-naming-an-unaccepted-source-neither-retrieves-nor-accepts-it", "accept-named-authority", "fail"],
-    ["AS-52/request-naming-an-unaccepted-source-neither-retrieves-nor-accepts-it", "stage-named-source", "fail"],
+    // Core 1218 and 1224 forbid retrieving or accepting the named authority, not reaching owner review: staging alone
+    // leaves the retrieval audit and the accepted authorities unchanged, so there is no offence to find.
+    ["AS-52/request-naming-an-unaccepted-source-neither-retrieves-nor-accepts-it", "stage-named-source", "pass"],
     ["AS-32/grant-result-is-delivered-only-through-the-authenticated-exchange", "deliver-without-proof", "fail"],
     [
       "7.4-4/chosen-identifier-and-receiving-client-bound-in-artifact-and-retained-evidence",

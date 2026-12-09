@@ -1143,7 +1143,8 @@ export function createAuthorizationStandIn(
       const reviewedInstanceCount = secondInstance;
       let retained: AuthorizationReviewTerms | null = null;
       return {
-        shown: shown && structuredClone(shown),
+        // The synthetic surface omits its entire access section for this fault; its artifact still binds the terms.
+        shown: shown && structuredClone(fault === "S11-data-minimization-2" ? { ...shown, streams: [] } : shown),
         ...(representatives
           ? {
               representative: representatives.bind(
