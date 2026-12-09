@@ -17,6 +17,7 @@ import {
 import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type {
   OwnerCaptureProjection,
+  OwnerCaptureView,
   OwnerHistoryFixture,
   OwnerLifecycleFixture,
   OwnerLifecycleGrant,
@@ -35,8 +36,16 @@ export { iso, object, time } from "./lifecycle-case.ts";
 export const DAY = 86_400_000;
 export const MINUTE = 60_000;
 export const list = (raw: unknown) => (Array.isArray(raw) ? raw.map(object) : []);
-const ownerProjections = new WeakMap<PdppResponse, Readonly<Record<string, unknown>>>();
-export const body = (reply: PdppResponse) => ownerProjections.get(reply) ?? object(reply.json);
+const capturedOwnerKey = Symbol("capturedOwner");
+type OwnerReply = PdppResponse & {
+  readonly [capturedOwnerKey]?: {
+    readonly label: string;
+    readonly bound: boolean;
+    readonly projected?: Readonly<Record<string, unknown>> | undefined;
+  };
+};
+const capturedOwner = (reply: OwnerReply) => reply[capturedOwnerKey];
+export const body = (reply: PdppResponse) => capturedOwner(reply)?.projected ?? object(reply.json);
 export const ownerRow = (reply: PdppResponse, id: string) =>
   list(body(reply).grants).find(({ grantId }) => grantId === id) ?? {};
 export const answer = (reply: PdppResponse, id: string) =>
@@ -81,8 +90,6 @@ export const decodedOwner = (reply: PdppResponse) => reply.status === 200 && Arr
 export const decodedAnswer = (reply: PdppResponse) =>
   available(reply) && (Array.isArray(body(reply).grants) || typeof body(reply).error === "string");
 
-const ownerSources = new WeakMap<PdppResponse, { label: string; bound: boolean }>();
-
 function matchesEndpoint(reply: PdppResponse, endpoint: string | undefined) {
   const actual = URL.parse(requestUrlOnWire(reply.evidence) ?? "");
   const expected = URL.parse(endpoint ?? "");
@@ -107,6 +114,22 @@ export function issuedArtifact(fixture: OwnerHistoryFixture, grant: OwnerLifecyc
   return artifact ? { artifact, reply } : undefined;
 }
 
+/** A projected owner answer must name the grant the kit bound, and agree with the selector grant when it names one. */
+function projectedGrantAgrees(
+  projectedGrantId: unknown,
+  projected: boolean,
+  grantId: string | undefined,
+  selectorGrantId: string | undefined
+): boolean {
+  if (!projected) {
+    return true;
+  }
+  if (grantId !== undefined && projectedGrantId !== grantId) {
+    return false;
+  }
+  return selectorGrantId === undefined || projectedGrantId === undefined || projectedGrantId === selectorGrantId;
+}
+
 export function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory {
   const { captures } = history;
   const endpoints = captures?.endpoints;
@@ -120,43 +143,51 @@ export function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycle
       bearer?: string;
       grantId?: string;
       matches?: (reply: PdppResponse) => boolean;
-      projection?: OwnerCaptureProjection | undefined;
+      projection?: { readonly view: OwnerCaptureView; readonly mapping: OwnerCaptureProjection | undefined };
       selectorGrantId?: string | undefined;
     }
   ) {
     const reply = await action;
     const projection = binding?.projection;
-    const wire = projection === undefined ? undefined : capturedWireResponse(reply, method);
+    const mapped = projection?.mapping !== undefined;
+    const source = mapped ? capturedWireResponse(reply, method) : reply;
     const correlated =
-      matchesEndpoint(reply, endpoint) &&
-      !used.has(reply.evidence) &&
-      (projection === undefined ? matchesCapturedResponse(reply, method) : wire !== undefined) &&
+      source !== undefined &&
+      matchesEndpoint(source, endpoint) &&
+      !used.has(source.evidence) &&
+      (mapped || matchesCapturedResponse(source, method)) &&
       (binding?.bearer === undefined ||
-        requestHeaderOnWire(reply.evidence, "authorization") === `Bearer ${binding.bearer}`);
-    if (reply.evidence) {
-      used.add(reply.evidence);
+        requestHeaderOnWire(source.evidence, "authorization") === `Bearer ${binding.bearer}`);
+    if (source?.evidence) {
+      used.add(source.evidence);
     }
-    if (projection !== undefined) {
+    if (projection?.mapping !== undefined) {
       const capture = needOwnerEvidence<PdppResponse>(
-        correlated && wire,
+        correlated && source,
         reason.fixture("correlated-owner-http-capture", `A matching HTTP capture of ${label}.`)
       );
-      const projected = projectOwnerCapture(capture.json, projection, binding?.selectorGrantId ?? binding?.grantId);
+      const projected =
+        capture.status === 200
+          ? projectOwnerCapture(
+              capture.json,
+              projection.mapping,
+              projection.view,
+              binding?.selectorGrantId ?? binding?.grantId
+            )
+          : undefined;
       needOwnerEvidence(
-        (binding?.grantId === undefined || capture.status !== 200 || projected.grantId === binding.grantId) &&
+        projectedGrantAgrees(projected?.grantId, projected !== undefined, binding?.grantId, binding?.selectorGrantId) &&
           (binding?.matches?.(capture) ?? true),
         reason.fixture("correlated-owner-http-capture", `A matching grant and request for ${label}.`)
       );
-      ownerProjections.set(capture, projected);
-      ownerSources.set(capture, { label, bound: true });
-      return capture;
+      const snapshot: OwnerReply = { ...capture, [capturedOwnerKey]: { label, bound: true, projected } };
+      return snapshot;
     }
     const bound =
       correlated &&
-      (binding?.grantId === undefined || reply.status !== 200 || body(reply).grantId === binding.grantId) &&
+      (binding?.grantId === undefined || reply.status !== 200 || object(reply.json).grantId === binding.grantId) &&
       (binding?.matches?.(reply) ?? true);
-    const snapshot = { ...reply, json: structuredClone(reply.json) };
-    ownerSources.set(snapshot, { label, bound });
+    const snapshot: OwnerReply = { ...reply, json: structuredClone(reply.json), [capturedOwnerKey]: { label, bound } };
     return snapshot;
   }
   const inventory = captures?.endingInventory;
@@ -169,7 +200,7 @@ export function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycle
         ...(inventory && {
           endingInventory: () =>
             captured(inventory(), endpoints?.inventory, "GET", "ending interface inventory", {
-              projection: captures.projections?.inventory,
+              projection: { view: "inventory", mapping: captures.projections?.inventory },
             }),
         }),
       },
@@ -216,13 +247,13 @@ export function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycle
         ...(review && {
           review: (scope) =>
             captured(review(scope), surface.endpoint, "GET", "owner ending review", {
-              projection: surface.projections?.review,
+              projection: { view: "review", mapping: surface.projections?.review },
               selectorGrantId: "grantId" in scope ? scope.grantId : undefined,
             }),
         }),
         submit: (scope, choices) =>
           captured(surface.submit(scope, choices), surface.endpoint, "POST", "owner ending action", {
-            projection: surface.projections?.submit,
+            projection: { view: "submit", mapping: surface.projections?.submit },
             selectorGrantId: "grantId" in scope ? scope.grantId : undefined,
           }),
       };
@@ -231,23 +262,23 @@ export function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycle
       captured(history.read(grant), endpoints?.read, "GET", "ordinary protected read", { bearer: grant.accessToken }),
     view: (view) =>
       captured(history.view(view), endpoints?.[view], "GET", `owner ${view} display`, {
-        projection: captures?.projections?.[view],
+        projection: { view, mapping: captures?.projections?.[view] },
       }),
     instruction: (id) =>
       captured(history.instruction(id), endpoints?.instruction, "GET", "independent stored instruction history", {
         grantId: id,
-        projection: captures?.projections?.instruction,
+        projection: { view: "instruction", mapping: captures?.projections?.instruction },
       }),
     securityEnd: (id, why) =>
       captured(history.securityEnd(id, why), endpoints?.securityEnd, "POST", "security ending", {
-        projection: captures?.projections?.securityEnd,
+        projection: { view: "securityEnd", mapping: captures?.projections?.securityEnd },
         selectorGrantId: id,
       }),
   };
 }
 
 export function unboundCapture(reply: PdppResponse): string | undefined {
-  const source = ownerSources.get(reply);
+  const source = capturedOwner(reply);
   return source && !source.bound ? source.label : undefined;
 }
 
@@ -397,13 +428,13 @@ export function observed(
   }
   const evidence: [AssertionEvidence, ...AssertionEvidence[]] = [
     {
-      source: replies.some((reply) => ownerSources.has(reply))
+      source: replies.some((reply) => capturedOwner(reply) !== undefined)
         ? "Adapter-observed owner lifecycle"
         : "Protocol-visible lifecycle",
       observation: description,
     },
     ...replies.map((reply) => ({
-      source: ownerSources.get(reply)?.label ?? reply.evidence.request?.url ?? "Lifecycle exchange",
+      source: capturedOwner(reply)?.label ?? reply.evidence.request?.url ?? "Lifecycle exchange",
       observation: capturedValues(reply),
     })),
   ];

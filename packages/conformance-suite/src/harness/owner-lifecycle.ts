@@ -9,9 +9,7 @@ export type OwnerEndingScope = { readonly grantId: string } | { readonly clientI
 export type OwnerHistoryView = "ending" | "erasure" | "security" | "decommission";
 
 /** Source path, or a field in the unique returned row whose key equals the requested grant ID. */
-export type OwnerCaptureField =
-  | string
-  | { readonly list: string; readonly key: string; readonly field: string };
+export type OwnerCaptureField = string | { readonly list: string; readonly key: string; readonly field: string };
 
 /**
  * Destination-to-source paths. Paths are dot-delimited property names; destination .0 can
@@ -19,7 +17,81 @@ export type OwnerCaptureField =
  */
 export type OwnerCaptureProjection = Readonly<Record<string, OwnerCaptureField>>;
 
-type OwnerCaptureView = "inventory" | "instruction" | "securityEnd" | OwnerHistoryView;
+export type OwnerCaptureView = "inventory" | "instruction" | "securityEnd" | "review" | "submit" | OwnerHistoryView;
+export type OwnerCaptureShape = "text" | "nullable-text" | "flag" | "text-list" | "object" | "rows" | "json";
+
+function ownerRowDestinations(
+  fields: Readonly<Record<string, OwnerCaptureShape>>
+): Readonly<Record<string, OwnerCaptureShape>> {
+  return {
+    grants: "rows",
+    "grants.0.grantId": "text",
+    ...Object.fromEntries(Object.entries(fields).map(([field, shape]) => [`grants.0.${field}`, shape])),
+  };
+}
+
+// Destination names are the canonical fields these suite views actually inspect, not arbitrary aliases.
+export const OWNER_CAPTURE_DESTINATIONS: Readonly<
+  Record<OwnerCaptureView, Readonly<Record<string, OwnerCaptureShape>>>
+> = {
+  inventory: { interfaces: "rows", "interfaces.0.id": "text", "interfaces.0.kind": "text" },
+  instruction: {
+    grantId: "text",
+    instruction: "object",
+    "instruction.instruction_id": "text",
+    "instruction.accepted_at": "text",
+    "instruction.effective_at": "text",
+    "instruction.stop_use_by": "text",
+    firstReturnedAt: "text",
+    reports: "rows",
+    "reports.0.report": "text",
+    "reports.0.reported_at": "text",
+    "reports.0.recorded_at": "text",
+    "reports.0.retained_until": "text",
+    "reports.0.retention_basis": "text",
+    "reports.0.retention_scope": "text",
+  },
+  // The security action is checked by status; there is no bound history capture called "ending".
+  securityEnd: {},
+  ending: {},
+  erasure: ownerRowDestinations({
+    stage: "text",
+    receipt: "nullable-text",
+    deletionDate: "nullable-text",
+    processingStopsBy: "text",
+    retainedUntil: "text",
+  }),
+  security: ownerRowDestinations({
+    choices: "text-list",
+    selected: "nullable-text",
+    stage: "text",
+    readState: "text",
+    reason: "text",
+  }),
+  decommission: ownerRowDestinations({
+    choices: "text-list",
+    selected: "nullable-text",
+    stage: "text",
+    deliveryWarning: "text",
+  }),
+  review: {
+    grantId: "text",
+    ...ownerRowDestinations({
+      choices: "text-list",
+      selected: "nullable-text",
+      effect: "text",
+      readState: "text",
+      keep: "object",
+      "keep.purpose": "text",
+      "keep.allowsNewUse": "flag",
+      "keep.independentRecipientDisclosure": "flag",
+      "keep.ordinarySurvivingUse": "text",
+      "keep.retention": "json",
+      delete: "object",
+    }),
+  },
+  submit: { grantId: "text", complete: "flag", ...ownerRowDestinations({ stage: "text" }) },
+};
 
 /**
  * Target-owned capture contracts for the disposable namespace. These fields are a suite projection,
@@ -27,7 +99,6 @@ type OwnerCaptureView = "inventory" | "instruction" | "securityEnd" | OwnerHisto
  * declared projection only to its own captured wire response, never to a kit-projected reply.
  */
 export interface OwnerLifecycleCapture {
-  readonly projections?: Readonly<Partial<Record<OwnerCaptureView, OwnerCaptureProjection>>>;
   /** Largest measurement error of the controlled AS clock and timestamp resolution, in ms. */
   readonly clockUncertaintyMs?: number;
   /** Deployment inventory of every reachable ending interface, including MCP and APIs. */
@@ -51,6 +122,9 @@ export interface OwnerLifecycleCapture {
   readonly instructionFailureDomains?: readonly string[];
   /** Target's deployment claim, registration, or metadata supporting profile applicability. */
   readonly processing?: { readonly supported: boolean; readonly source: string };
+  readonly projections?: Readonly<
+    Partial<Record<Exclude<OwnerCaptureView, "review" | "submit">, OwnerCaptureProjection>>
+  >;
 }
 
 /**
@@ -83,10 +157,10 @@ export interface OwnerLifecycleRow {
 
 export interface OwnerEndingSurface {
   readonly endpoint?: string;
-  readonly projections?: Readonly<Partial<Record<"review" | "submit", OwnerCaptureProjection>>>;
   /** Identity and endpoint matching { interfaces: [{ id, kind }] } in the deployed inventory. */
   readonly id?: string;
   readonly kind: "interactive" | "programmatic";
+  readonly projections?: Readonly<Partial<Record<"review" | "submit", OwnerCaptureProjection>>>;
   /** Read the actual owner review. The target resolves the affected set from the scope. */
   review?: (scope: OwnerEndingScope) => Promise<PdppResponse>;
   /** Capture the actual confirmation view after the owner selects a disposition. */

@@ -266,26 +266,44 @@ export function matchesCapturedResponse(reply: PdppResponse, method?: string): b
 }
 
 /** Reconstruct only from independent capture; a kit-provided decoded object is not evidence. */
-export function capturedWireResponse(reply: PdppResponse, method: string): PdppResponse | undefined {
-  const captured = responseOnWire.get(reply.evidence);
-  if (
-    !captured ||
-    captured.method !== method ||
-    captured.status !== reply.status ||
-    captured.text !== reply.text ||
-    !captured.body.equals(reply.body) ||
-    !isDeepStrictEqual([...captured.headers], [...reply.headers])
-  ) {
+export function capturedWireResponse(reply: unknown, method: string): PdppResponse | undefined {
+  if (reply === null || typeof reply !== "object") {
     return;
   }
-  return {
-    evidence: reply.evidence,
-    status: captured.status,
-    headers: new Headers(captured.headers),
-    body: Buffer.from(captured.body),
-    text: captured.text,
-    json: parseJson(captured.text),
-  };
+  try {
+    const { body, evidence, headers, status, text } = reply as Partial<PdppResponse>;
+    if (
+      !(body instanceof Uint8Array && headers instanceof Headers) ||
+      evidence === null ||
+      typeof evidence !== "object" ||
+      typeof status !== "number" ||
+      typeof text !== "string"
+    ) {
+      return;
+    }
+    const captured = responseOnWire.get(evidence);
+    if (
+      !captured ||
+      captured.method !== method ||
+      captured.status !== status ||
+      captured.text !== text ||
+      !captured.body.equals(body) ||
+      !isDeepStrictEqual([...captured.headers], [...headers])
+    ) {
+      return;
+    }
+    return {
+      evidence,
+      status: captured.status,
+      headers: new Headers(captured.headers),
+      body: Buffer.from(captured.body),
+      text: captured.text,
+      json: parseJson(captured.text),
+    };
+  } catch {
+    // An adapter reply with malformed fields is not an independently bound capture.
+    return undefined;
+  }
 }
 
 /** Internal oracle utility; decoded values are not properties of captured Evidence. */
