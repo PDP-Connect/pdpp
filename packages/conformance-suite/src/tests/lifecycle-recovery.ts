@@ -175,8 +175,13 @@ const reviewBinding = lifecycleCase(
     ) {
       return fail("Owner review did not present the client, source, purpose and issue date for every requested grant.");
     }
-    const { operations } = staged.review;
-    // A statement that is wrong fails; a missing statement limits credit but cannot hide a contradiction.
+    const { operations, statement } = staged.review;
+    // Core AS-47 requires the review to state the three operations in words. A blank statement is not judged
+    // alone: it fails only when the captured surface also shows no structured operations.
+    const prose = statement !== undefined && statement.trim() !== "";
+    if (statement !== undefined && !prose && !operations) {
+      return fail("Owner review carried an empty statement and no operations, so it states nothing about recovery.");
+    }
     if (operations && !isDeepStrictEqual(sorted(operations), ["erase", "query", "report"])) {
       return fail("Owner review did not distinguish lifecycle-only operations from read and processing authority.");
     }
@@ -190,11 +195,15 @@ const reviewBinding = lifecycleCase(
     if (changed) {
       return fail("The approved revision or retained consent changed the recovery client or granted set.");
     }
-    if (!operations) {
+    if (prose || !operations) {
+      // Free wording is not judged by a pattern here: the statement is kept in the evidence for human review.
+      // Matching structured operations cannot vouch for a prose statement that may say something else.
       return notRun(
         reason.control(
           "lifecycleDeployment.open.recoveryProbe",
-          "This adapter does not capture structured recovery operation statements on the review surface."
+          !prose
+            ? "This adapter does not capture structured recovery operation statements on the review surface."
+            : "The review stated what recovery permits in prose only; whether it names lifecycle queries, erasure reports and client-conveyed erasure requests needs human review."
         )
       );
     }

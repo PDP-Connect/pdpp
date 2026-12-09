@@ -157,6 +157,8 @@ export interface RecoveryReview {
   }[];
   /** Operations stated on the actual review surface, when it exposes structured terms. */
   readonly operations?: readonly string[];
+  /** The review's statement of what recovery permits, exactly as the product served it. */
+  readonly statement?: string;
 }
 
 export interface LifecycleRecoveryProbe {

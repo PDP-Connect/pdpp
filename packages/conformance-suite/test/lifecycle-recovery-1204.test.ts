@@ -204,6 +204,47 @@ it("a changed retained set fails even when the review shows no structured operat
   assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
+const withStatement = (statement: string) =>
+  stagedAs((staged) => {
+    const { review } = staged;
+    return review ? { ...staged, review: { grants: review.grants, statement } } : staged;
+  });
+
+it("a prose-only recovery statement is left for human review, not passed", async () => {
+  const result = await outcome(
+    BINDING,
+    targetWith(withStatement("Approving lets this app run lifecycle queries, erasure reports and erasure requests."))
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});
+
+const withStatementAndOperations = (statement: string | undefined, operations: string[]) =>
+  stagedAs((staged) => {
+    const { review } = staged;
+    return review
+      ? { ...staged, review: { grants: review.grants, operations, ...(statement === undefined ? {} : { statement }) } }
+      : staged;
+  });
+const OPS = ["query", "report", "erase"];
+
+it("an empty statement with no operations fails: the surface states nothing", async () => {
+  const result = await outcome(BINDING, targetWith(withStatement("  ")));
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+});
+
+it("an empty statement alone does not fail when structured operations are present", async () => {
+  const result = await outcome(BINDING, targetWith(withStatementAndOperations("  ", OPS)));
+  assert.notEqual(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+});
+
+it("matching structured operations do not pass beside a prose statement", async () => {
+  const result = await outcome(
+    BINDING,
+    targetWith(withStatementAndOperations("Approving lets this app read all your data.", OPS))
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});
+
 it("a changed approved set fails even when no retained record was observed", async () => {
   const result = await outcome(
     BINDING,
