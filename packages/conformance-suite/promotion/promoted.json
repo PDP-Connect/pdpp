@@ -2349,6 +2349,22 @@
     "sourceHashScope": "case"
   },
   {
+    "test": "legacy:RS-9/client-token-filter-rejected-whether-or-not-declared",
+    "reviewer": "muse/dot review job pdpp-conf-promo-i7t1-01-1209",
+    "coreLines": [
+      2221,
+      2234
+    ],
+    "commit": "940b100fd99371bedb9ac0c6f25a6ef86a0a633f",
+    "note": "This promotes only the sampled client filter refusal; no historical change attribution is confirmed. | kit check pdpp-conf-kitcheck-i7t1-1-1209: conformance/scripts/vana-target.sh:876",
+    "partial": true,
+    "unchecked": "Owner-filter semantics, other client routes and response-equivalence details.",
+    "makerFamily": "claude",
+    "reviewerFamily": "dot",
+    "sourceHash": "e9e301531fa536483e72036fda3888f4d99201e2c38d90921cdbaf94847ea48f",
+    "sourceHashScope": "case"
+  },
+  {
     "test": "legacy:RS-9/owner-view-and-fields-are-mutually-exclusive",
     "reviewer": "muse/dot review job pdpp-conf-promo-i5t1-03-1209",
     "coreLines": [
