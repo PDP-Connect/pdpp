@@ -726,7 +726,10 @@ const unknownParameters = defineCase(
       seen.expect(true, "The same grant returned an ordinary populated list before the probe.", "", [ordinary]);
       // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
       const response = await seen.get(family, path, { token, query });
-      const matches = name === "view" ? response.status === 400 : matchesResourceError(response, "invalid_request");
+      const matches =
+        name === "bogus" || name === "view"
+          ? response.status === 400
+          : matchesResourceError(response, "invalid_request");
       seen.expectResponse(
         response,
         matches,

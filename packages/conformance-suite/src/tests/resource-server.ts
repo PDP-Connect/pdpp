@@ -29,7 +29,6 @@ import { noteCandidate490OwnerViews } from "../report/candidate-490.ts";
 import type { Evidence } from "../report/result.ts";
 import { object, rows } from "./record-wire.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
-import { matchesResourceError } from "./resource-family-kit.ts";
 
 /**
  * The field names a stream's owner-metadata schema declares, or null when the
@@ -2387,9 +2386,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (isNonDecision(response.status)) {
         return unverified(`HTTP ${response.status} did not decide this resource-server check.`, evidence);
       }
-      return matchesResourceError(response, "invalid_request")
+      return response.status === 400
         ? pass(evidence)
-        : fail("An unknown query parameter did not return a structured 400 invalid_request.", evidence);
+        : fail(`Expected 400 for an unknown query parameter, got ${response.status}.`, evidence);
     },
   },
 

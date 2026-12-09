@@ -64,14 +64,22 @@ test("default 25 does not pass the default-and-max record when a large request r
   assert.equal(outcome("8.L2218b"), "fail");
 });
 
-test("bare 400 on an unknown query parameter is not the required structured invalid_request", async () => {
+test("a bare 400 on an unknown query parameter is accepted without a required error code", async () => {
   const outcome = await observe(QUERY, (request, response) =>
     new URL(request.url).searchParams.has("bogus")
       ? new Response("no structured error", { status: 400, headers: { "PDPP-Version": "0.1" } })
       : response
   );
-  assert.equal(outcome("8.L2230b"), "fail");
+  assert.equal(outcome("8.L2230b"), "pass");
   assert.equal(outcome("8.L2224a"), "pass");
+});
+
+test("an unknown query parameter that is served is still a failure once the control list is readable", async () => {
+  const outcome = await observe(QUERY, (request, response) => {
+    const url = new URL(request.url);
+    return url.searchParams.has("bogus") ? Response.json({ object: "list", data: [] }, { status: 200 }) : response;
+  });
+  assert.equal(outcome("8.L2230b"), "fail");
 });
 
 test("unsupported expansion remains unverified when the same granted list cannot be read", async () => {
