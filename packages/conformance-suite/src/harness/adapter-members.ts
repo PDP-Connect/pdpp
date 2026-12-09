@@ -1,0 +1,65 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { AcceptanceDuty, RequestClass } from "../requirements/acceptance-duties.ts";
+
+export const ARRANGEMENT_MEMBERS = [
+  "authorizationPrivacyFixture",
+  "blobFixture",
+  "declaredViews",
+  "envelopeConsentFixture",
+  "evidenceBindingFixture",
+  "evidenceDisclosureFixture",
+  "expireSyncCursor",
+  "fieldRefusalFixture",
+  "expiredGrantToken",
+  "foreignSubjectOwnerToken",
+  "foreignSubjectRecordIds",
+  "issueGrant",
+  "issueMultiInstanceGrant",
+  "issueRefreshableGrant",
+  "openProviderAction",
+  "ownerToken",
+  "passiveOperatorEvidence",
+  "projectionMeaningFixture",
+  "provenancePolicyFixture",
+  "revokeGrant",
+  "recordOperatorFixture",
+  "resourceReferenceFixture",
+  "signedBlobExpiryFixture",
+  "singleInstanceClientReadFixture",
+  "singleInstanceOwnerReadFixture",
+  "selectionFixture",
+  "separatedIntrospectionFixture",
+  "stageApproval",
+  "sparseProjectionFixture",
+  "tokenWithIntrospectedKind",
+  "unrecognizedSemanticsFixture",
+  "widenView",
+  "writeRecordField",
+] as const;
+
+/** Retains the arrangement proxy's exact membership until the caller changes over. */
+export const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set(ARRANGEMENT_MEMBERS);
+
+type ProductMember = {
+  readonly kind: "product";
+  readonly requestClass: RequestClass;
+  readonly stage: AcceptanceDuty["stage"];
+};
+
+export type AdapterMember = { readonly kind: "control" } | ProductMember;
+
+const PRODUCTS: ReadonlyMap<string, ProductMember> = new Map<string, ProductMember>([
+  ["issueGrant", { kind: "product", requestClass: "grant-issuance", stage: "after-approval" }],
+  ["issueMultiInstanceGrant", { kind: "product", requestClass: "grant-issuance", stage: "after-approval" }],
+  ["issueRefreshableGrant", { kind: "product", requestClass: "grant-issuance", stage: "after-approval" }],
+  ["authorization.review", { kind: "product", requestClass: "owner-review", stage: "authenticated" }],
+  ["authorization.approve", { kind: "product", requestClass: "owner-approval", stage: "after-approval" }],
+  ["authorization.submit", { kind: "product", requestClass: "authorization-request", stage: "public" }],
+  ["authorization.exchange", { kind: "product", requestClass: "token-exchange", stage: "after-approval" }],
+]);
+
+export function adapterMember(name: string): AdapterMember | undefined {
+  return PRODUCTS.get(name) ?? (ARRANGEMENT_HOOKS.has(name) ? { kind: "control" } : undefined);
+}
