@@ -50,6 +50,38 @@ function asList(json: unknown): ListBody | undefined {
   return typeof json === "object" && json !== null ? (json as ListBody) : undefined;
 }
 
+/** Scans one instance's list pages for an id, within MAX_SYNC_HOPS pages: present, absent (scan completed) or unproven. */
+async function idAbsentFromInstance(
+  baseUrl: string,
+  recordsPath: string,
+  token: string,
+  instanceId: string,
+  id: string
+): Promise<"present" | "absent" | "unproven"> {
+  let cursor: string | undefined;
+  for (let hop = 0; hop < MAX_SYNC_HOPS; hop++) {
+    const page = await requestCore(baseUrl, recordsPath, {
+      token,
+      query: { limit: "100", instance_id: instanceId, ...(cursor ? { cursor } : {}) },
+    });
+    const body = asList(page.json);
+    if (page.status !== 200 || !Array.isArray(body?.data)) {
+      return "unproven";
+    }
+    if (listIds(page.json).includes(id)) {
+      return "present";
+    }
+    if (body.has_more !== true) {
+      return "absent";
+    }
+    if (typeof body.next_cursor !== "string") {
+      return "unproven";
+    }
+    cursor = body.next_cursor;
+  }
+  return "unproven";
+}
+
 /** The `id` of every record a list body carries. */
 function listIds(json: unknown): string[] {
   const data = asList(json)?.data;
@@ -1184,6 +1216,16 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
           )
         );
       }
+      // Core 402/404: components are used exactly as stored, with no normalization. A key derived only from
+      // the served record cannot show that, since normalizing both the data and the id would agree.
+      if (!stream.expectedCompoundKey) {
+        return notRun(
+          reason.fixture(
+            "expectedCompoundKey",
+            `The adapter supplied no independently seeded key components for '${stream.name}', so a served key cannot be compared with the stored originals.`
+          )
+        );
+      }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
         return notRun(reason.control("issueGrant", `The target issued no grant over '${stream.name}'.`));
@@ -1714,13 +1756,14 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
 
       const item = single.json as
-        | { id?: unknown; instance_id?: unknown; object?: unknown; stream?: unknown }
+        | { id?: unknown; instance_id?: unknown; object?: unknown; stream?: unknown; data?: unknown }
         | undefined;
       if (
         item?.object !== "record" ||
         item.id !== record.id ||
         item.instance_id !== record.instance_id ||
-        item.stream !== got.stream.name
+        item.stream !== got.stream.name ||
+        JSON.stringify(item.data) !== JSON.stringify(record.data)
       ) {
         return fail("The single-record response did not carry the requested record and instance identity.", [
           list.evidence,
@@ -1739,6 +1782,28 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         return inconclusive(`HTTP ${missing.status} did not decide this resource-server check.`, [missing.evidence]);
       }
       if (missing.status !== 404 || errorBody(missing)?.code !== "not_found") {
+        // The id is a guess. It is evidence of a wrong answer only once the instance is shown not to hold it.
+        const absent = await idAbsentFromInstance(
+          adapter.baseUrl,
+          base,
+          got.grant.accessToken,
+          record.instance_id,
+          missingId
+        );
+        if (absent === "present") {
+          return notRun(
+            reason.fixture(
+              "disposable-owner-records",
+              "The probe id for the unknown-record check exists in the seeded stream."
+            )
+          );
+        }
+        if (absent === "unproven") {
+          return inconclusive(
+            `The probe id returned ${missing.status}, and the stream could not be scanned to show it absent.`,
+            [single.evidence, missing.evidence]
+          );
+        }
         return fail(
           `An unknown record id returned ${missing.status}; Section 8's error table maps a missing record to 404 not_found.`,
           [single.evidence, missing.evidence]
@@ -1765,6 +1830,16 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
           reason.fixture(
             "seeded-streams",
             "No seeded stream declares a consent_time_field with a known temporal format."
+          )
+        );
+      }
+      // Core 1508: a record without a valid frozen-field value fails the filter, but nothing requires the
+      // result to disclose that field. The bound can only be read off records when the grant discloses it.
+      if (!stream.fields.includes(field)) {
+        return notRun(
+          reason.fixture(
+            "seeded-streams",
+            `The seeded ${stream.name} field list omits ${field}, so a bounded result cannot be checked against the frozen bound.`
           )
         );
       }

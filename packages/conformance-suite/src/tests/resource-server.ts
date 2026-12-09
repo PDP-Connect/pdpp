@@ -64,7 +64,19 @@ interface ListBody {
 /** A Content-Length header must be digits only, hoisted per useTopLevelRegex. */
 const DIGITS_ONLY = /^[0-9]+$/u;
 const BEARER_SCHEME = /^Bearer\b/iu;
-const INVALID_TOKEN_ERROR = /error="?invalid_token"?/u;
+/** The auth-params of a Bearer challenge (RFC 7235), read in sequence so a quoted value cannot pose as a parameter. */
+function challengeParams(challenge: string): Map<string, string> {
+  const params = new Map<string, string>();
+  const pattern = /([A-Za-z0-9_-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,"]+))/gu;
+  for (const match of challenge.replace(BEARER_SCHEME, "").matchAll(pattern)) {
+    const [, name = "", quoted, token] = match;
+    const key = name.toLowerCase();
+    if (!params.has(key)) {
+      params.set(key, (quoted ?? token ?? "").replace(/\\(.)/gu, "$1"));
+    }
+  }
+  return params;
+}
 const SIGNATURE_FIELD = /^(?:signature|sig|x-amz-signature|x-goog-signature)$/u;
 const SIGNING_FIELD =
   /^(?:signature|sig|token|expires?|se|sp|sv|sr|st|skoid|sktid|skt|ske|sks|skv|x-amz-[a-z-]+|x-goog-[a-z-]+)$/u;
@@ -2898,6 +2910,11 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           [response.evidence]
         );
       }
+      // Core 2046/2592: the owner reads through the record-list endpoint. A bare 200 is not that response.
+      const body = response.json as { object?: unknown; data?: unknown } | undefined;
+      if (body?.object !== "list" || !Array.isArray(body.data)) {
+        return fail("The owner-token read returned 200 without a record-list body.", [response.evidence]);
+      }
       return pass([response.evidence]);
     },
   },
@@ -3190,7 +3207,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     caseId: "RS-16/401-carries-resource-metadata-challenge",
     requirementId: "RS-16",
     assertion: "A 401 carries a WWW-Authenticate: Bearer challenge with the resource_metadata parameter.",
-    async run({ adapter, streams, path }) {
+    async run({ adapter, streams, path, wellKnownPath }) {
       const [stream] = streams;
       if (!stream) {
         return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
@@ -3214,14 +3231,29 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!BEARER_SCHEME.test(challenge)) {
         return fail(`Expected a Bearer challenge, got "${challenge}".`, [response.evidence]);
       }
-      if (!challenge.includes("resource_metadata=")) {
+      const params = challengeParams(challenge);
+      const advertised = params.get("resource_metadata");
+      if (advertised === undefined) {
         return fail(`The Bearer challenge omits the RFC 9728 resource_metadata parameter: "${challenge}".`, [
           response.evidence,
         ]);
       }
-      if (!INVALID_TOKEN_ERROR.test(challenge)) {
+      const expectedUrl = new URL(wellKnownPath(), adapter.baseUrl).href;
+      let advertisedUrl: string | undefined;
+      try {
+        advertisedUrl = new URL(advertised, adapter.baseUrl).href;
+      } catch {
+        advertisedUrl = undefined;
+      }
+      if (advertisedUrl !== expectedUrl) {
         return fail(
-          `A token was presented and rejected, so the challenge must set error="invalid_token": "${challenge}". This is a PDPP requirement, not an inherited one: RFC 6750 Section 3 makes the error attribute optional ("MAY"/"SHOULD" depending on the parameter), while Core Section 8 "Protected resource metadata" states the resource server "MUST set error="invalid_token" when a token was presented and rejected".`,
+          `The challenge's resource_metadata is "${advertised}", not the URL of the published protected resource metadata (${expectedUrl}).`,
+          [response.evidence]
+        );
+      }
+      if (params.get("error") !== "invalid_token") {
+        return fail(
+          `A token was presented and rejected, so the challenge must set error="invalid_token": "${challenge}". Core Section 8 "Protected resource metadata" states the resource server "MUST set error="invalid_token" when a token was presented and rejected".`,
           [response.evidence]
         );
       }

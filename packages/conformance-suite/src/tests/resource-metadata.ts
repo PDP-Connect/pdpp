@@ -416,7 +416,12 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       }
       const token = grant.accessToken;
       const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
-      const padded = await request(adapter.baseUrl, endpoint, { token, headers: { [VERSION_HEADER]: " \t0.1\t " } });
+      // Fetch strips the padding before it reaches the wire, so send it through a transport that writes it verbatim.
+      const padded = await request(adapter.baseUrl, endpoint, {
+        token,
+        headers: { [VERSION_HEADER]: " \t0.1\t " },
+        fetch: rawHeaderFetch,
+      });
       const evidence = [padded.evidence];
       if (isNonDecision(padded.status)) {
         return inconclusive(`HTTP ${padded.status} did not decide this resource-server check.`, [padded.evidence]);
@@ -530,13 +535,19 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
     async (read) => {
       const value = "0.1.0";
       const response = await read(value);
+      if (response.status === 200 && response.headers.get(VERSION_HEADER) === value) {
+        return fail("The unsupported request identifier was echoed as selected.", [response.evidence]);
+      }
       if (response.status !== 400 || errorBody(response)?.code !== "unsupported_version") {
         return inconclusive("A decoded unsupported-version reply to check for an echoed identifier.", [
           response.evidence,
         ]);
       }
-      return response.headers.get(VERSION_HEADER) === value
-        ? fail("The unsupported request identifier was echoed as selected.", [response.evidence])
+      // Core 2486: a refusal that selects no contract omits PDPP-Version, whatever value it would carry.
+      return response.headers.has(VERSION_HEADER)
+        ? fail("The unsupported-version refusal carried a PDPP-Version header though it selected no contract.", [
+            response.evidence,
+          ])
         : pass([response.evidence]);
     }
   ),
