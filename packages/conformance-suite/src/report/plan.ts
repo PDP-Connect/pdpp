@@ -44,6 +44,8 @@ import { recordedExample, sampledPass } from "./tested-example.ts";
 export type PlannedRecord =
   /** Decided by the outcomes of these cases. */
   | { readonly kind: "cases"; readonly record: RequirementRecord; readonly cases: readonly AssertionPlanItem[] }
+  /** The interface lead-in is judged from the atomic duties, never from a signature. */
+  | { readonly kind: "aggregate"; readonly record: RequirementRecord }
   /** A duty only the accountable entity can establish; it waits for a signed statement and its review. */
   | { readonly kind: "statement-slot"; readonly record: RequirementRecord }
   /** A Core record that states no duty of its own. Reported with its reason; never Pass or Fail, never a suite gap. */
@@ -250,6 +252,9 @@ function regularEntry(
   candidates: readonly AssertionPlanItem[],
   reasons: ReadonlyMap<string, string>
 ): PlannedRecord {
+  if (record.evidenceMethod === "aggregate") {
+    return { kind: "aggregate", record };
+  }
   if (record.evidenceMethod === "signed-statement") {
     return { kind: "statement-slot", record };
   }

@@ -1117,7 +1117,7 @@ const versioning = defineCase(
 
 const clientMetadata = defineCase(
   "client-stream-metadata-is-a-grant-projection",
-  ["RS-15a", "8.L2110a", "8.L2110b", "8.L2110c", "8.L2110d", "8.L2110f", "8.L2110g", "RS-15b", "RS-15c"],
+  ["RS-15a", "8.L2110a", "8.L2110b", "8.L2110c", "8.L2110d", "8.L2110f", "RS-15b", "RS-15c"],
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const seen = new Observation("Stream metadata read with a client token", true);

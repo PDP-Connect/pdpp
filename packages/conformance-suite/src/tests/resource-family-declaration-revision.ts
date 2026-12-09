@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isDeepStrictEqual as equal } from "node:util";
 import type { ResourceGrant } from "../harness/families/resources.ts";
 import {
   dataOf,
@@ -35,6 +36,16 @@ function grantTerms(issued: ResourceGrant, name: string) {
   };
 }
 
+function metadataProjection(reply: Parameters<typeof decodedListReply>[0], stream: string) {
+  const { freshness: _freshness, availability: _availability, ...body } = object(reply.json);
+  return reply.status === 200 &&
+    body.object === "stream_metadata" &&
+    body.name === stream &&
+    Object.keys(object(object(body.schema).properties)).length > 0
+    ? body
+    : undefined;
+}
+
 function completeList(reply: Parameters<typeof decodedListReply>[0]) {
   return decodedListReply(reply) && object(reply.json).has_more === false;
 }
@@ -42,7 +53,7 @@ function completeList(reply: Parameters<typeof decodedListReply>[0]) {
 export const DECLARATION_REVISION_CASE = {
   ...defineCase(
     "issued-grant-outlives-source-declaration-update",
-    ["7-1381-5", "8.L1969a", "8.L1969c", "5.10-9-rs"],
+    ["7-1381-5", "8.L1969a", "8.L1969c", "5.10-9-rs", "8.L2110g"],
     async (family) => {
       const publish = input(
         family.publishTimeRevision,
@@ -81,6 +92,12 @@ export const DECLARATION_REVISION_CASE = {
       const detail = new Observation("Old grant detail after a new consent-time declaration", true);
       const roster = new Observation("Resource stream discovery under the old declaration stamp", true);
       const expansion = new Observation("Newly selectable field outside the old grant", true);
+      const frozenMetadata = new Observation(
+        "The same grant's stream metadata before and after a declaration change",
+        true
+      );
+      const metadataPath = `/streams/${encodeURIComponent(stream)}`;
+      const oldMetadata = await frozenMetadata.get(family, metadataPath, { token: old.token });
       const listOptions = { limit: "100" };
       const before = await listing.get(family, path, { token: old.token, query: listOptions });
       input(
@@ -115,6 +132,23 @@ export const DECLARATION_REVISION_CASE = {
           object(dataOf(newList)[0]?.data).body === IN,
         "A changed-date and newly selected field witness under the new grant"
       );
+      const currentMetadata = await frozenMetadata.get(family, metadataPath, { token: current.token });
+      const repeatedMetadata = await frozenMetadata.get(family, metadataPath, { token: old.token });
+      const prior = metadataProjection(oldMetadata, stream);
+      const now = metadataProjection(currentMetadata, stream);
+      const again = metadataProjection(repeatedMetadata, stream);
+      if (prior && now && again && !equal(prior, now)) {
+        frozenMetadata.expect(
+          equal(prior, again),
+          "The old grant's metadata projection stayed stable beside the new grant's different projection.",
+          "The old grant's metadata projection changed after the source declaration changed.",
+          [oldMetadata, currentMetadata, repeatedMetadata]
+        );
+      } else {
+        frozenMetadata.unresolved(
+          "Comparable old metadata before and after revision, beside a different new-grant projection"
+        );
+      }
       const oldList = await listing.get(family, path, { token: old.token, query: listOptions });
       const metadata = await roster.get(family, "/streams", { token: old.token });
       const oldDetail = await detail.get(family, `${path}/${encodeURIComponent(original)}`, {
@@ -185,6 +219,10 @@ export const DECLARATION_REVISION_CASE = {
           "8.L1969a": detail.outcome(),
           "8.L1969c": listing.outcome(),
           "5.10-9-rs": expansion.outcome(),
+          "8.L2110g": frozenMetadata.sampledOutcome(
+            "7-1381-5/issued-grant-outlives-source-declaration-update",
+            "The same old grant's metadata projection before and after a changed consent-time declaration, alongside a distinct current-grant projection."
+          ),
         },
       };
     }

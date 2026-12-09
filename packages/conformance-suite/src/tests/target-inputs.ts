@@ -109,7 +109,6 @@ export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, s
   "RS-9a/filter-rejected-before-declaration": { "RS-9a-lookup-order": LOOKUP_TRACE },
   "RS-10/unknown-parameters-and-shapes-rejected": { "8.L2259a": LOOKUP_TRACE, "8.L2334c": LOOKUP_TRACE },
   "RS-15a/client-stream-metadata-is-a-grant-projection": {
-    "8.L2110g": DECLARATION_CHANGE,
     "RS-15b": DECLARATION_CHANGE,
     "RS-15c": DECLARATION_CHANGE,
   },

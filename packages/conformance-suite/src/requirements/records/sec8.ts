@@ -12,7 +12,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1951,
     level: "must",
     role: "resource-server",
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "aggregate",
     text: "A conformant resource server MUST implement this interface for cross-deployment interoperability.",
     trigger: { kind: "unconditional" },
   },
@@ -210,7 +210,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1975,
     level: "must-not",
     role: "resource-server",
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "exchange",
     text: "A PDPP data grant MUST NOT authorize those actions.",
     trigger: {
       kind: "core-condition",

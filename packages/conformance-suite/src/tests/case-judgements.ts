@@ -317,8 +317,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "the probe shows a client filter on an undeclared field is refused with 400 invalid_request; a refusal made after a declaration check returns the same reply, so the order is not visible on the wire",
   },
   "RS-15a/client-stream-metadata-is-a-grant-projection": {
-    "8.L2110g":
-      "the clause that a source-declaration change after grant issuance is not visible here needs a declaration change between issuance and the read, and the family has no control for one; the probe reads the client metadata of an unchanged declaration",
     "RS-15b":
       "the probe shows the client metadata carries no query, view or relationship capability; the clause that no source-declaration change made after grant issuance reaches the metadata needs a declaration change between issuance and the read, and the family has no control for one",
     "RS-15c":

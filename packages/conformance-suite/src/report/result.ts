@@ -196,6 +196,7 @@ export interface RecordAssessment extends Partial<SampledPass> {
     | "stale-declaration"
     | "no-case"
     | "signed-statement"
+    | "aggregate"
     | "external-artifact"
     | "not-tested"
     | "optional"
@@ -523,6 +524,13 @@ export function assessRecords(
           entry.cause,
           entry.missingInput
         );
+      case "aggregate":
+        return unverifiedRecord(
+          entry.record,
+          "aggregate",
+          "suite",
+          "Complete independent cross-deployment Resource Server operation coverage; sampled atomic checks cannot establish the whole interface."
+        );
       case "statement-slot":
         return statementSlot(entry.record, signedStatements);
       case "not-tested":
@@ -555,7 +563,30 @@ export function assessRecords(
         throw new Error("Unknown planned record.");
     }
   });
-  return checkRecordComponents(rows);
+  const checked = checkRecordComponents(rows);
+  // A demonstrated required Section 8 failure contradicts the lead-in. No finite set of sampled
+  // positive responses here establishes complete implementation of the cross-deployment interface.
+  const rsFailures = rows.filter(
+    ({ record, outcome, basis }) =>
+      record.id.startsWith("8.") &&
+      record.role === "resource-server" &&
+      isRequiredLevel(record.level) &&
+      outcome === "fail" &&
+      basis === "cases"
+  );
+  return checked.map((row) => {
+    if (row.basis !== "aggregate" || rsFailures.length === 0) {
+      return row;
+    }
+    return {
+      record: row.record,
+      basis: "aggregate",
+      caseIds: [],
+      outcome: "fail",
+      missingInputs: [],
+      reason: `Contradicted by observed required Section 8 records: ${rsFailures.map(({ record }) => record.id).join(", ")}.`,
+    };
+  });
 }
 
 export const isScopedPass = (record: RecordAssessment): boolean =>

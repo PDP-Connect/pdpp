@@ -73,7 +73,7 @@ export type RequirementTrigger =
   | (CoreCondition &
       ({ readonly kind: "core-condition" } | { readonly kind: "optional-capability"; readonly capability: string }));
 
-export type EvidenceMethod = "exchange" | "passive" | "isolated-control" | "signed-statement";
+export type EvidenceMethod = "exchange" | "passive" | "isolated-control" | "signed-statement" | "aggregate";
 
 /** One planned assertion from locked Core. A numbered item may yield several records. */
 export interface RequirementRecord {
