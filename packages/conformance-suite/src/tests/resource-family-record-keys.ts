@@ -5,11 +5,11 @@ import { needed } from "../harness/case-stop.ts";
 import { RESOURCE_PROBE_HEADER } from "../harness/families/resources.ts";
 import { reason } from "../report/verdict.ts";
 import {
+  clientInstanceQuery,
   dataOf,
   decodedListReply,
   defineCase,
   grantOf,
-  instanceQuery,
   Observation,
   object,
   resourceDecision,
@@ -39,9 +39,10 @@ export const storedRecordKeys = defineCase("record-keys-used-exactly-as-stored",
       });
       seeded.push(id);
     }
-    const { token } = await grantOf(family, [
+    const grant = await grantOf(family, [
       { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first], resources: KEYS },
     ]);
+    const { token } = grant;
     const list = await seen.get(family, path, { token, headers });
     const matchesStoredKey = (row: Record<string, unknown>, id: string) =>
       row.id === id && object(row.data).id === id && object(row.data).title === id;
@@ -61,7 +62,8 @@ export const storedRecordKeys = defineCase("record-keys-used-exactly-as-stored",
       const reply = await seen.get(family, `${path}/${encodeURIComponent(id)}`, {
         token,
         headers,
-        query: instanceQuery(family, instances.first),
+        // Client queries name the grant's handle (Core 1429), which a pairwise server serves apart from the cast id.
+        query: clientInstanceQuery(family, grant, instances.first),
       });
       const body = object(reply.json);
       seen.expectDecision(
