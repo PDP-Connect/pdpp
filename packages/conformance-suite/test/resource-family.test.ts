@@ -360,8 +360,8 @@ for (const [label, body, status, expected] of PREDICATE_REPLIES) {
           : undefined,
     });
     try {
-      const result = await runFamilyCase(byId("RS-5b"), { families: { resources: front.family } });
-      assert.equal(result.outcome, expected);
+      const results = await runFamilyAssertions(byId("RS-5b"), { families: { resources: front.family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-5b"))?.outcome, expected);
     } finally {
       await front.close();
       await peer.close();

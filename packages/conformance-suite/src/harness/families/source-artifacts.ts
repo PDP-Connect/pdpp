@@ -115,9 +115,9 @@ export type SourceArtifactStandIn = SourceArtifactsFamily & {
 };
 
 /**
- * Faults whose single edit also breaks a second clause because Core states the
- * second clause over the same field. The listed ids fail together with the
- * fault's own id; no other case may fail.
+ * Additional required clauses a single edit breaks. A fault also fails its own
+ * case unless it demonstrates malformed input under a MAY observation rather
+ * than a duty; the nullable-type fault fails only the mandatory type check.
  */
 export const SOURCE_ARTIFACT_ALSO_FAILS: Readonly<
   Partial<Record<SourceArtifactFault, readonly SourceArtifactFault[]>>

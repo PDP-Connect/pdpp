@@ -9,7 +9,7 @@ import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { object, rows } from "../src/tests/resource-family-kit.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
 
-test("client stream metadata follows the sort field the grant actually froze", async () => {
+test("matching omission alone does not exercise a present frozen sort field", async () => {
   const probe = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-15a/"));
   assert.ok(probe);
   await behind(
@@ -41,7 +41,7 @@ test("client stream metadata follows the sort field the grant actually froze", a
         },
       };
       const results = await runFamilyAssertions(probe, { families: { resources } });
-      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2110b"))?.outcome, "pass");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2110b"))?.outcome, "not-verified");
     }
   );
 });

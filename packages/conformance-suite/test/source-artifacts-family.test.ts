@@ -55,6 +55,9 @@ test("each fault id has exactly one case and each case has a fault", () => {
   );
 });
 
+const OPTIONAL_SHAPE_FAULTS: ReadonlySet<SourceArtifactFault> = new Set(["5.4-1", "5.R875-2", "5.8-1"]);
+const shapeFaultOutcome = (fault: SourceArtifactFault) => (OPTIONAL_SHAPE_FAULTS.has(fault) ? "not-verified" : "fail");
+
 for (const fault of SOURCE_ARTIFACT_FAULTS) {
   test(`${fault} is calibrated against the clean declaration and its isolated fault`, async () => {
     const fixture = createSourceArtifactStandIn();
@@ -63,7 +66,10 @@ for (const fault of SOURCE_ARTIFACT_FAULTS) {
     assert.ok((await run()).every((result) => result.outcome === "pass"));
     fixture.fault(fault);
     const results = await run();
-    const expected = [fault, ...(SOURCE_ARTIFACT_ALSO_FAILS[fault] ?? [])];
+    const expected = [
+      ...(OPTIONAL_SHAPE_FAULTS.has(fault) ? [] : [fault]),
+      ...(SOURCE_ARTIFACT_ALSO_FAILS[fault] ?? []),
+    ];
     assert.deepEqual(
       results
         .filter((result) => result.outcome === "fail")
@@ -71,7 +77,10 @@ for (const fault of SOURCE_ARTIFACT_FAULTS) {
         .sort(),
       expected.flatMap((id) => casesFor(id).map((item) => item.caseId)).sort()
     );
-    assert.ok(results.every((result) => result.outcome !== "not-verified"));
+    assert.deepEqual(
+      results.filter((result) => result.outcome === "not-verified").map((result) => result.caseId),
+      OPTIONAL_SHAPE_FAULTS.has(fault) ? casesFor(fault).map((item) => item.caseId) : []
+    );
   });
 }
 
@@ -205,12 +214,12 @@ const alternates: Readonly<Partial<Record<SourceArtifactFault, readonly ((d: Jso
 };
 
 for (const [fault, edits] of Object.entries(alternates) as [SourceArtifactFault, readonly ((d: Json) => void)[]][]) {
-  test(`${fault} fails on other violations of the same clause`, async () => {
+  test(`${fault} gives the same disposition on alternate malformed shapes`, async () => {
     for (const edit of edits) {
       const declaration = cleanSourceDeclaration();
       edit(declaration);
       // biome-ignore lint/performance/noAwaitInLoops: each iteration builds and judges one declaration or stand-in, and assertions must report in fault order.
-      assert.equal((await runOne(fault, declaration)).outcome, "fail");
+      assert.equal((await runOne(fault, declaration)).outcome, shapeFaultOutcome(fault));
     }
   });
 }
@@ -221,7 +230,7 @@ test("an unrelated declaration shape error does not hide a violation", async () 
     fixture.fault(fault);
     const declaration = { ...(fixture.declaration as Json), protocol_version: 123, publisher: "nope", display: 7 };
     // biome-ignore lint/performance/noAwaitInLoops: each iteration builds and judges one declaration or stand-in, and assertions must report in fault order.
-    assert.equal((await runOne(fault, declaration)).outcome, "fail", fault);
+    assert.equal((await runOne(fault, declaration)).outcome, shapeFaultOutcome(fault), fault);
   }
 });
 
@@ -430,8 +439,8 @@ test("an empty stream list or an unreadable declaration is Not verified, never a
   }
 });
 
-// Faults that cannot break one duty without the other because Core states both over the same text.
-// Each coupling is named with the Core line, asserted in both directions, and nothing else may fail.
+// Related observations over the same Core text. The permission for a nullable schema is not a
+// failing duty: its malformed example only fails the mandatory non-null type check.
 const COUPLINGS: readonly {
   fault: SourceArtifactFault;
   alsoFails: SourceArtifactFault;
@@ -481,7 +490,7 @@ test("every coupled fault is named here with its Core line, and the recorded cou
     assert.deepEqual(
       // biome-ignore lint/performance/noAwaitInLoops: each iteration builds and judges one declaration or stand-in, and assertions must report in fault order.
       (await failing(fixture.declaration)).sort(),
-      [fault, alsoFails].sort(byDefaultOrder),
+      (OPTIONAL_SHAPE_FAULTS.has(fault) ? [alsoFails] : [fault, alsoFails]).sort(byDefaultOrder),
       `${fault} is the coupled fault`
     );
   }

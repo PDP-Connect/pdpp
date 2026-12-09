@@ -221,13 +221,26 @@ const unrecognizedKind: ConformanceCase = {
     if (!(client?.fixture.configureSourceKind && client.fixture.issuedAuthorizations)) {
       return unverified("A fixture that issues a grant with an unrecognized source kind and records what it issued");
     }
-    client.fixture.configureSourceKind(UNRECOGNIZED_KIND);
     try {
+      // Rejection is useful evidence only after the same client accepts a matched known-kind grant and read.
+      client.fixture.configureSourceKind("connector");
+      const control = await grantedControl(
+        client,
+        () => client.authorize(givenSelection(client)),
+        () => client.readPage(STREAM)
+      );
+      if (control?.authorization.grant?.source.kind !== "connector") {
+        return unverified("A recognized source kind in a successful matched authorization and record-read control.");
+      }
+      client.fixture.configureSourceKind(UNRECOGNIZED_KIND);
       const issued = client.fixture.issuedAuthorizations().length;
       const authorized = await client.authorize(givenSelection(client)).catch(clientThrew);
       const completed = client.fixture.issuedAuthorizations().slice(issued);
-      if (completed.length === 0) {
-        return unverified("The peer did not complete an authorization that carried the unrecognized source kind.");
+      // The fixture deliberately issues values outside the typed set of recognized grant kinds.
+      if (completed.length !== 1 || String(completed[0]?.grant?.source.kind) !== UNRECOGNIZED_KIND) {
+        return unverified(
+          "The peer did not capture one completed authorization carrying the unrecognized source kind."
+        );
       }
       if ("threw" in authorized || !authorized.ok) {
         // Core lets a client reject a grant whose source kind it does not know.

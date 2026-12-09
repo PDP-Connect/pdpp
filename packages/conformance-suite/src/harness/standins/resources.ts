@@ -1026,7 +1026,14 @@ export async function startResourceStandIn(
       ownerStreams: owned.declarations.map(({ name }) => name),
       ...(attester ? { evidenceProfile: { type: SHAPE_PROFILE } } : {}),
       cast: seeded.cast,
-      streams: seeded.streamFixtures,
+      streams: seeded.streamFixtures.map((stream) => {
+        const configured = owned.declarations.find(({ name }) => name === stream.name);
+        if (!configured) {
+          return stream;
+        }
+        const { query, views, relationships } = configured;
+        return { ...stream, expectedOwnerMetadata: structuredClone({ query, views, relationships }) };
+      }),
       blobs: [
         {
           id: seeded.blob.id,

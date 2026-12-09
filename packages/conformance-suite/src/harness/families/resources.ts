@@ -87,6 +87,12 @@ export interface ResourceGrant {
 export interface ResourceStreamFixture {
   /** Time field and format the stream declares for consent. */
   readonly consentTime?: { readonly field: string; readonly type: "date" | "date-time" };
+  /** Current capabilities arranged independently of the owner stream-metadata reply under test. */
+  readonly expectedOwnerMetadata?: {
+    readonly query: Readonly<Record<string, unknown>>;
+    readonly views: readonly unknown[];
+    readonly relationships: readonly unknown[];
+  };
   readonly fields: readonly string[];
   readonly instanceIds: readonly string[];
   readonly name: string;

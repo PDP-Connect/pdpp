@@ -3,6 +3,7 @@
 //
 // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
 
+import { isDeepStrictEqual } from "node:util";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import {
@@ -14,6 +15,7 @@ import {
 import type { PdppResponse } from "../harness/http.ts";
 import { CoreContractUnavailable, isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
+import { canonicalJson } from "../harness/lifecycle-wire-trace.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
@@ -432,14 +434,39 @@ const predicate = defineCase(
   "client-request-predicates-rejected",
   ["RS-5b", "8.L1967a", "8.L2234a", "8.L2234b", "8.L2221a"],
   async (family) => {
-    const { instances, streams: names } = family.fixture.cast;
-    const seen = new Observation("Client record list with request-time predicates", true);
-    const { token } = await grantOf(family, [
-      { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
-    ]);
+    const { instances, records, streams: names } = family.fixture.cast;
+    const fields = ["id", "title", "created_at"];
+    const path = `/streams/${encodeURIComponent(names.primary)}/records`;
+    const seen = new Observation("Client predicate refusal with a matched unfiltered read", true);
+    const scope = new Observation("Frozen grant projection on the matched unfiltered client read", true);
+    const grant = await grantOf(family, [{ name: names.primary, fields, instanceIds: [instances.first] }]);
+    const { token } = grant;
+    const control = await scope.get(family, path, { token, query: { limit: "100" } });
+    const handle = servedHandle(grant, instances.first);
+    const explicitFields = issuedFields(issuedStream(grant, names.primary), fields);
+    const decodedControl = decodedListReply(control);
+    const matched =
+      decodedControl && dataOf(control).some(({ id, instance_id }) => id === records.shared && instance_id === handle);
+    if (matched) {
+      seen.adopt(scope, control);
+      seen.expect(true, "The same grant read the known fixture record without the predicates.", "", [control]);
+    } else {
+      seen.unresolved("A readable matched unfiltered control under the same grant, with the known fixture record");
+      scope.unresolved("A readable matched unfiltered control with the known granted record");
+    }
+    if (decodedControl) {
+      scope.expect(
+        dataOf(control).every(
+          ({ instance_id, data }) => instance_id === handle && keys(data).every((key) => explicitFields.includes(key))
+        ),
+        "The matched read disclosed only the granted instance and the frozen field projection.",
+        "The matched read disclosed an instance or field outside the frozen grant projection.",
+        [control]
+      );
+    }
     for (const query of [{ "filter[title]": "Alpha" }, { "filter[created_at][gte]": "2026-02-01T00:00:00Z" }]) {
       // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-      const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
+      const response = await seen.get(family, path, { token, query: { limit: "100", ...query } });
       seen.expectResponse(
         response,
         matchesResourceError(response, "invalid_request"),
@@ -448,7 +475,23 @@ const predicate = defineCase(
         "A resource response to the client predicate"
       );
     }
-    return seen.outcome();
+    const caseId = "RS-5b/client-request-predicates-rejected";
+    const refusal = seen.sampledOutcome(
+      caseId,
+      "Exact and range client predicates, compared with the same unfiltered grant."
+    );
+    const combined = joinOutcomes([
+      refusal,
+      scope.sampledOutcome(caseId, "The matched client grant's instance and field projection."),
+    ]);
+    return {
+      byRecord: {
+        "RS-5b": combined,
+        "8.L1967a": combined,
+        "8.L2234b": refusal,
+        "8.L2221a": refusal,
+      },
+    };
   }
 );
 
@@ -1239,6 +1282,8 @@ const clientMetadata = defineCase(
     const unsorted = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
+    let presentSort = false;
+    let absentSort = false;
     for (const [label, grant] of [
       ["with created_at granted", sorted],
       ["without created_at granted", unsorted],
@@ -1270,12 +1315,30 @@ const clientMetadata = defineCase(
         continue;
       }
 
+      const issued = issuedStream(grant, names.primary);
+      const sort = issued?.sort_field;
+      if (issued && sort === undefined) {
+        absentSort = true;
+      } else if (
+        issued &&
+        typeof sort === "string" &&
+        sort.length > 0 &&
+        Array.isArray(issued.fields) &&
+        issued.fields.includes(sort)
+      ) {
+        presentSort = true;
+      } else if (issued) {
+        frozen.unresolved("An interpretable frozen sort_field in the captured issued stream grant");
+      }
       observeMetadataMembers({ read, closed, frozen, cursor, capabilities, freshness }, reply, body, {
         grant,
         label,
         instance: instances.first,
         stream: names.primary,
       });
+    }
+    if (!(presentSort && absentSort)) {
+      frozen.unresolved("A captured issued grant with a frozen sort_field and a comparable issued grant without one");
     }
     const projection = closed.outcome();
     const frozenFacts = frozen.outcome();
@@ -1295,50 +1358,108 @@ const clientMetadata = defineCase(
   }
 );
 
-// The owner reads the whole stream: every declared field, and the query, view and relationship capabilities it holds.
+/** Metadata advertises sets of capabilities; object member order and array order do not change them. */
+function orderedCapabilities(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value
+      .map(orderedCapabilities)
+      .sort((left, right) => compareCodePoints(canonicalJson(left), canonicalJson(right)));
+  }
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, orderedCapabilities(entry)]));
+  }
+  return value;
+}
+
+const matchesOwnerCapabilities = (actual: unknown, expected: unknown) =>
+  isDeepStrictEqual(orderedCapabilities(actual), orderedCapabilities(expected));
+
+// A readable owner scope and the contents of the owner metadata document are separate observations.
 const ownerMetadata = defineCase(
   "owner-stream-metadata-is-whole",
   ["RS-14", "8.L2109a", "8.L2107b"],
   async (family) => {
     const { streams: names } = family.fixture.cast;
-    const seen = new Observation("Stream metadata read with the owner token", true);
+    const scope = new Observation("Owner stream metadata access within the fixture's store", true);
+    const contents = new Observation("Owner stream metadata versus independently arranged current capabilities", true);
     const owner = input(family.ownerToken, "Owner token for the store");
-    const declared = input(
-      family.fixture.streams.find(({ name }) => name === names.primary),
-      "The independently arranged declaration of the primary stream"
+    let populatedQuery = false;
+    for (const name of [names.primary, names.related]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each observation binds its response to its own seeded stream.
+      const response = await scope.get(family, `/streams/${encodeURIComponent(name)}`, { token: owner });
+      const body = object(response.json);
+      const readable = response.status === 200 && body.object === "stream_metadata" && body.name === name;
+      scope.expectResponse(
+        response,
+        readable,
+        "The owner read the metadata of a stream independently seeded in the store.",
+        "The owner could not read the correct metadata of a stream in the fixture store.",
+        "A deciding reply for an owner metadata read"
+      );
+      contents.adopt(scope, response);
+      contents.expectResponse(
+        response,
+        readable &&
+          body.query !== null &&
+          typeof body.query === "object" &&
+          !Array.isArray(body.query) &&
+          Array.isArray(body.views) &&
+          Array.isArray(body.relationships),
+        "The owner response had the expected metadata type and capability containers.",
+        "The owner response did not carry the metadata type or its query, view and relationship containers.",
+        "A deciding reply for the requested owner stream's metadata"
+      );
+      const declared = family.fixture.streams.find((stream) => stream.name === name);
+      if (!declared) {
+        contents.unresolved("An independently seeded stream schema and owner capability inventory");
+        continue;
+      }
+      contents.expectResponse(
+        response,
+        readable &&
+          sameSet(keys(object(body.schema).properties), declared.fields) &&
+          sameSet(rows(object(body.schema).required).map(String), declared.requiredFields),
+        "Owner stream metadata included the independently seeded schema fields and required set.",
+        "Owner stream metadata omitted or changed the independently seeded schema fields or required set.",
+        "A deciding owner metadata reply to compare with the seeded fields"
+      );
+      const expected = declared.expectedOwnerMetadata;
+      if (!expected) {
+        contents.unresolved(
+          "Independently seeded current owner query capabilities, views, and relationships for each sampled stream"
+        );
+        continue;
+      }
+      populatedQuery ||= Object.keys(expected.query).length > 0;
+      contents.expectResponse(
+        response,
+        readable &&
+          matchesOwnerCapabilities(
+            { query: body.query, views: body.views, relationships: body.relationships },
+            expected
+          ),
+        "The response's query, view and relationship capabilities matched the independent current seed.",
+        "The response omitted, changed or added query, view or relationship capabilities relative to the independent current seed.",
+        "A deciding owner metadata reply to compare with the seeded capabilities"
+      );
+    }
+    if (!populatedQuery) {
+      contents.unresolved(
+        "An independent positive seed of current owner query capabilities, rather than empty container shape only"
+      );
+    }
+    const caseId = "RS-14/owner-stream-metadata-is-whole";
+    const full = contents.sampledOutcome(
+      caseId,
+      "Two seeded owner streams: schema fields and required set, and current query, view and relationship capabilities compared with independent fixture evidence."
     );
-    const response = await seen.get(family, `/streams/${names.primary}`, { token: owner });
-    const body = object(response.json);
-    seen.expectResponse(
-      response,
-      response.status === 200 &&
-        body.object === "stream_metadata" &&
-        body.name === declared.name &&
-        sameSet(keys(object(body.schema).properties), declared.fields) &&
-        sameSet(rows(object(body.schema).required).map(String), declared.requiredFields) &&
-        typeof body.query === "object" &&
-        body.query !== null &&
-        Array.isArray(body.views) &&
-        Array.isArray(body.relationships),
-      "Owner stream metadata listed every declared field with its query, view and relationship capabilities.",
-      `Owner stream metadata returned ${response.status} without every declared field, or without its query, view and relationship capabilities.`,
-      "A protocol decision for the owner metadata resource-server reply"
-    );
-    // The owner token is scoped to the whole store, so a second stream of the store is readable too.
-    const related = await seen.get(family, `/streams/${names.related}`, { token: owner });
-    seen.expectResponse(
-      related,
-      related.status === 200 && object(related.json).object === "stream_metadata",
-      "Owner stream metadata read the related stream of the store.",
-      `Owner stream metadata for the related stream returned ${related.status}.`,
-      "A protocol decision for the related owner metadata resource-server reply"
-    );
-    // The stream fixture carries no declared capabilities to compare with, so the capability members are read for
-    // presence and type only, and the pass says so.
-    return seen.sampledOutcome(
-      "RS-14/owner-stream-metadata-is-whole",
-      "Owner metadata of two streams: schema fields and required list compared with the declaration; query, views and relationships checked for presence and type only, not compared with a declaration."
-    );
+    return {
+      byRecord: {
+        "RS-14": full,
+        "8.L2109a": full,
+        "8.L2107b": scope.sampledOutcome(caseId, "Independent owner access to two seeded stream metadata paths."),
+      },
+    };
   }
 );
 

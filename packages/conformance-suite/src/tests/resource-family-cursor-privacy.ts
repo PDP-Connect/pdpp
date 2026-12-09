@@ -36,8 +36,7 @@ function separatesByOrdering(original: readonly Opaque[], changed: readonly Opaq
   );
 }
 
-/** Recognize readable witnesses, not the relative order of unrelated opaque strings. */
-export function exposesSampledPosition(value: string, count: number, lastRecordId: string): boolean {
+function cursorTextForms(value: string): readonly string[] {
   const cleartext = [value];
   if (value.length <= 2048 && BASE64URL_TOKEN.test(value)) {
     const decoded = Buffer.from(value, "base64url");
@@ -45,7 +44,28 @@ export function exposesSampledPosition(value: string, count: number, lastRecordI
       cleartext.push(decoded.toString("utf8"));
     }
   }
-  return cleartext.some((token) => {
+  return cleartext;
+}
+
+/** Unrecognized structured values are readable-looking, not proof of any particular meaning. */
+function hasStructuredCursorShape(value: string): boolean {
+  return cursorTextForms(value).some((form) => {
+    const trimmed = form.trim();
+    if (trimmed.length > 2048 || !(trimmed.startsWith("{") || trimmed.startsWith("["))) {
+      return false;
+    }
+    try {
+      const decoded: unknown = JSON.parse(trimmed);
+      return decoded !== null && typeof decoded === "object";
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** Recognize readable witnesses, not the relative order of unrelated opaque strings. */
+export function exposesSampledPosition(value: string, count: number, lastRecordId: string): boolean {
+  return cursorTextForms(value).some((token) => {
     if (token === String(count) || token === lastRecordId || token.startsWith(`after-${lastRecordId}-`)) {
       return true;
     }
@@ -97,6 +117,18 @@ async function samples(read: Read, query: Record<string, string>, kind: "next_cu
       ),
     };
   });
+}
+
+function cursorVerdict(outcomes: readonly AssertionOutcome[], captured: readonly Opaque[]): AssertionOutcome {
+  const verdict = joinOutcomes(outcomes);
+  if (verdict.outcome === "pass" && captured.some(({ value }) => hasStructuredCursorShape(value))) {
+    return {
+      outcome: "not-verified",
+      missingInput:
+        "Correlated evidence showing whether the readable-looking cursor shape represents a position, time, or field value. The sampled comparisons cannot decide its meaning.",
+    };
+  }
+  return verdict;
 }
 
 export const CURSOR_PRIVACY_CASE = defineCase(
@@ -225,8 +257,7 @@ export const CURSOR_PRIVACY_CASE = defineCase(
     input(
       pagePositions.every(({ original, later }) =>
         (["page", "syncPage"] as const).every((key) => {
-          const [first] = original[key];
-          const originalIds = first ? idsOf(first.reply) : [];
+          const originalIds = original[key].slice(0, 1).flatMap(({ reply }) => idsOf(reply));
           return (
             originalIds.length === 1 &&
             later[key].every(({ reply }) => {
@@ -287,6 +318,14 @@ export const CURSOR_PRIVACY_CASE = defineCase(
         );
       }
     }
-    return joinOutcomes(outcomes);
+    const captured = [
+      ...position.flatMap(({ page, syncPage }) => [...page, ...syncPage]),
+      ...[...baseline, ...hidden, ...outside, ...timed].flatMap(({ page, syncPage, checkpoint }) => [
+        ...page,
+        ...syncPage,
+        ...checkpoint,
+      ]),
+    ];
+    return cursorVerdict(outcomes, captured);
   }
 );

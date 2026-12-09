@@ -327,7 +327,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "the probe shows the client metadata carries no query, view or relationship capability; the clause that no source-declaration change made after grant issuance reaches the metadata needs a declaration change between issuance and the read, and the family has no control for one",
   },
   "RS-13/owner-reads-records-without-a-grant": ALL,
-  "RS-14/owner-stream-metadata-is-whole": ALL,
   "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,
   // AS-20/token-family-no-single-use-refresh-token is per-record (listed in PER_RECORD_CASES): its case decides each
   // record separately and lists here only the records no exchange in the stand-in can show.
@@ -412,6 +411,8 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   // The PDPP-Version exchanges: absent, exact, alias and malformed values are separate observations.
   "RS-11a/version-selection-and-rejection",
   "RS-15a/client-stream-metadata-is-a-grant-projection",
+  "RS-14/owner-stream-metadata-is-whole",
+  "RS-5b/client-request-predicates-rejected",
   // One blob exchange decides the instance selector (8.15-1, 8.15-2) as separate observations.
   "RS-23e/blob-fetch-requires-instance-id",
   // One challenge exchange decides the RFC 9728 pointer, scheme and rejected-token clauses as separate observations.
