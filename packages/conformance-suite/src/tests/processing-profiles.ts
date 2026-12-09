@@ -191,7 +191,7 @@ async function assessAdvertisedProfiles(
     if (verdict.outcome === "fail") {
       contradiction ??= verdict;
     } else if (verdict.outcome !== "pass") {
-      missing.push(verdict.detail);
+      missing.push("detail" in verdict ? verdict.detail : verdict.reason.text);
     }
   }
   if (contradiction) {

@@ -40,6 +40,7 @@ import { SUITE_SHA256 } from "../suite-identity.ts";
 import type { RefusedStatement, SlotAttestation } from "./attestation.ts";
 import type { GovernanceReview } from "./governance-review.ts";
 import { assessGovernanceReview } from "./governance-review.ts";
+import { interimLegacyOutcome } from "./interim-legacy.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
 import { profileClaimReceipt } from "./profile-scope.ts";
 import type { ClauseResult } from "./requirements.ts";
@@ -55,6 +56,7 @@ import { buildSection9ScenarioEvidence, section9ScenarioId } from "./section9-sc
 import type { ProductionRelease, SubjectPins } from "./subject.ts";
 import type { SampledPass, TestedExample } from "./tested-example.ts";
 import { sampledPass } from "./tested-example.ts";
+import type { BlockedByCode, ErrorCode, NeedCode, Reason, RerunCode } from "./verdict.ts";
 
 /**
  * The outcome of a single conformance case.
@@ -101,10 +103,20 @@ export interface AssertionEvidence {
   readonly source: string;
 }
 
-type EvidenceOfCondition = readonly [AssertionEvidence, ...AssertionEvidence[]];
+export type EvidenceOfCondition = readonly [AssertionEvidence, ...AssertionEvidence[]];
 
-/** The assertion contract for family cases. The v2 runner's Outcome is a legacy contract. */
-export type AssertionOutcome = ObservationProvenance &
+/** A precondition duty another record owns, observed violated while this case set up. */
+export interface BlockingViolation {
+  readonly detail: string;
+  readonly evidence: EvidenceOfCondition;
+  readonly recordId: string;
+}
+
+/**
+ * Today's family-case outcomes. `not-verified` stays until the call sites move to the typed outcomes (NORMS v3 Rule 4)
+ * and `interimLegacyOutcome` is deleted.
+ */
+export type LegacyAssertionOutcome = ObservationProvenance &
   (
     | ({ readonly outcome: "pass"; readonly evidence: EvidenceOfCondition } & Partial<SampledPass>)
     | { readonly outcome: "fail"; readonly detail: string; readonly evidence: EvidenceOfCondition }
@@ -121,6 +133,22 @@ export type AssertionOutcome = ObservationProvenance &
         readonly cause?: NotVerifiedCause;
       }
   );
+
+/** The outcomes a case reaches when it stops without a verdict on the product. Each carries a typed reason. */
+export type StopAssertionOutcome = ObservationProvenance &
+  (
+    | {
+        readonly outcome: "inconclusive";
+        readonly reason: Reason<RerunCode>;
+        readonly evidence?: readonly AssertionEvidence[];
+      }
+    | { readonly outcome: "not-run"; readonly reason: Reason<BlockedByCode>; readonly violation: BlockingViolation }
+    | { readonly outcome: "not-run"; readonly reason: Reason<NeedCode> }
+    | { readonly outcome: "error"; readonly reason: Reason<ErrorCode> }
+  );
+
+/** The assertion contract for family cases. The v2 runner's Outcome is a legacy contract. */
+export type AssertionOutcome = LegacyAssertionOutcome | StopAssertionOutcome;
 
 export type NotVerifiedCause = "suite" | "target";
 
@@ -147,7 +175,9 @@ export interface AssertionPlanItem {
 }
 
 export type AssertionResult = Pick<AssertionPlanItem, "caseId"> & AssertionOutcome;
-export type AssessedAssertion = AssertionPlanItem & AssertionOutcome;
+/** A vetted result: the report builder projects the typed stop outcomes through `interimLegacyOutcome` first. */
+export type LegacyAssertionResult = Pick<AssertionPlanItem, "caseId"> & LegacyAssertionOutcome;
+export type AssessedAssertion = AssertionPlanItem & LegacyAssertionOutcome;
 
 export type SignedStatement = {
   readonly requirementIds: readonly string[];
@@ -635,7 +665,8 @@ function samePlannedCondition(value: unknown, scheduled: CoreCondition): boolean
 }
 
 /** A malformed assertion is evidence missing for this case, not a failure to produce the report. */
-function vetPlannedOutcome(item: AssertionPlanItem, result: AssertionResult): AssertionResult {
+function vetPlannedOutcome(item: AssertionPlanItem, reported: AssertionResult): LegacyAssertionResult {
+  const result = interimLegacyOutcome(reported);
   const problem = plannedOutcomeProblem(item, result);
   if (problem) {
     return {
@@ -873,6 +904,18 @@ export interface CaseApplicability {
   readonly contradiction?: string;
   readonly evidence?: readonly AssertionEvidence[];
 }
+
+/**
+ * What a legacy case body can return beside today's verdicts: the typed outcomes of NORMS v3 Rule 4. A Warning is the
+ * case-level SHOULD departure (the old advisory). `interimLegacyCaseVerdict` projects them until the legacy report moves.
+ */
+export type TypedCaseVerdict = { readonly evidence?: readonly Evidence[] } & (
+  | { readonly outcome: "warning"; readonly reason: Reason<"should-departure"> }
+  | { readonly outcome: "inconclusive"; readonly reason: Reason<RerunCode> }
+  | { readonly outcome: "not-run"; readonly reason: Reason<BlockedByCode>; readonly violation: BlockingViolation }
+  | { readonly outcome: "not-run"; readonly reason: Reason<NeedCode> }
+  | { readonly outcome: "error"; readonly reason: Reason<ErrorCode> }
+);
 
 /** A private legacy result for a single duty, apart from the case's aggregate verdict. */
 export interface CaseVerdictForRecord {

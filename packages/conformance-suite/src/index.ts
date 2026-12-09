@@ -43,6 +43,9 @@ export type {
 // is something such a module, or its own tests, uses: the client fixture and its stand-in peers, the held-data
 // family contract, wire-trace evidence, declarations, and the case lists its tests run.
 export { describeRefusedStep, PreconditionFailed, redactCredentials } from "./harness/adapter.ts";
+// ---- Stopping a case, and passing a product's answer through (NORMS v3 Rules 4 and 5) ----------------------------
+export type { AdapterStepOptions, StopOutcome } from "./harness/case-stop.ts";
+export { adapterStep, CaseStop, needed, stop } from "./harness/case-stop.ts";
 export type {
   AuthorizationBrokerExchange,
   ClientActionResult,
@@ -209,6 +212,8 @@ export type {
   ProcessingTrial,
   ProcessingTrialReceipt,
 } from "./harness/processing-profile.ts";
+export type { ProductAnswerDetail, SentParameters } from "./harness/product-answer.ts";
+export { ProductAnswer } from "./harness/product-answer.ts";
 export type {
   OpenProviderAction,
   ProviderActionFixture,
@@ -243,13 +248,16 @@ export type {
 export {
   fail,
   familyPlanItems,
+  inconclusive,
   MissingFamilyInput,
   makeContext,
   notApplicable,
+  notRun,
   pass,
   runCase,
   runFamilyAssertions,
   runFamilyCase,
+  suiteError,
   unverified,
 } from "./harness/runner.ts";
 export type {
@@ -294,6 +302,20 @@ export type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
 export { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "./report/plan.ts";
 export { buildAttestationContext, readStatements, screenAssessment } from "./report/publish.ts";
 export type {
+  AssertionOutcomeV3,
+  AssessedAssertionV3,
+  AssessmentCountsV3,
+  AssessmentReportV3,
+  CapabilityBasis,
+  NotApplicableRecord,
+  RecordResult,
+  RecordViolation,
+  RoleBasis,
+  SelectedRecord,
+  UncoveredRecord,
+  UncoveredWhy,
+} from "./report/record-result.ts";
+export type {
   ClauseCaseEntry,
   ClauseCaseOutcome,
   ClauseResult,
@@ -312,6 +334,7 @@ export type {
   AssessmentCounts,
   AssessmentReport,
   AssessmentSubject,
+  BlockingViolation,
   CaseObservation,
   CaseResult,
   CaseScope,
@@ -332,6 +355,38 @@ export type { ProcessingSupportEvidence, Section9ScenarioEvidence } from "./repo
 export type { ReviewReceipt, ShareableReport } from "./report/shareable.ts";
 export { shareableReport } from "./report/shareable.ts";
 export type { DeploymentScope, ProductionRelease, SubjectPins } from "./report/subject.ts";
+export type {
+  BlockedByCode,
+  DutyLevel,
+  ErrorCode,
+  EvidenceMode,
+  NeedCode,
+  Owner,
+  Reason,
+  ReasonCode,
+  ReasonKind,
+  RerunCode,
+  Verdict,
+  ViolationCode,
+  WarningCode,
+} from "./report/verdict.ts";
+export {
+  blocksClaim,
+  EVIDENCE_MODES,
+  foldFailForLevel,
+  INPUT,
+  keyOf,
+  kindOf,
+  OWNERS,
+  ownerOf,
+  parseReasonCode,
+  REASON_KINDS,
+  reason,
+  VERDICT_SEVERITY,
+  VERDICTS,
+  verdictOf,
+  worstVerdict,
+} from "./report/verdict.ts";
 export type { ApplicabilityDeclarations } from "./requirements/applicability.ts";
 export { parseApplicabilityDeclarations } from "./requirements/applicability.ts";
 export type {

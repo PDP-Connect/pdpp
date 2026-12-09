@@ -194,7 +194,11 @@ const durability = ownerCase(
       ],
       stored.status === 200 && retryStored.status === 200
     );
-    if (durabilityOutcome.outcome !== "not-verified") {
+    if (
+      durabilityOutcome.outcome === "pass" ||
+      durabilityOutcome.outcome === "fail" ||
+      durabilityOutcome.outcome === "not-applicable"
+    ) {
       return {
         "AS-42a": {
           ...durabilityOutcome,

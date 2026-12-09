@@ -1,0 +1,190 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The result vocabulary (NORMS v3 Rule 4): a verdict, a typed reason and an evidence mode are three separate
+// fields. This module is the one place that says which reason belongs to which verdict and who must act on it.
+// It imports nothing from the suite, so a product page can copy it as it is.
+//
+// A reason is a code plus suite-authored text. The code decides the verdict and the actor through `REASON_KINDS`,
+// and `reason.*` is the only way to build one, so a constructor cannot pair a verdict with a reason of the wrong
+// kind. `text` is the suite's own wording. It may quote a status and a registered error code and never product prose.
+
+export const VERDICTS = ["pass", "warning", "fail", "inconclusive", "not-run", "error"] as const;
+export type Verdict = (typeof VERDICTS)[number];
+
+/** How the verdict is reached, or for an undecided record, the route that will decide it. */
+export const EVIDENCE_MODES = ["observed", "judged:maker", "judged:programme", "attested"] as const;
+export type EvidenceMode = (typeof EVIDENCE_MODES)[number];
+
+/** Who acts on a reason: the developer of the product, the suite's maintainers, or the programme that owns the rules. */
+export const OWNERS = ["developer", "suite", "programme"] as const;
+export type Owner = (typeof OWNERS)[number];
+
+export type ViolationCode = "violation";
+export type WarningCode = "should-departure" | `pending-errata:${string}`;
+export type RerunCode = "rerun";
+/** The key is the id of a catalog record whose Fail blocks this case. */
+export type BlockedByCode = `blocked-by:${string}`;
+export type NeedCode = `control:${string}` | `input:${string}` | `fixture:${string}`;
+export type NotRunCode = BlockedByCode | NeedCode;
+export type ErrorCode = "adapter-error" | "suite-error";
+export type ReasonCode = ViolationCode | WarningCode | RerunCode | NotRunCode | ErrorCode;
+
+/** `text` is suite-authored. It may quote a status and a registered OAuth or PDPP error code, never product prose. */
+export interface Reason<C extends ReasonCode = ReasonCode> {
+  readonly code: C;
+  readonly text: string;
+}
+
+/** The single pairing and ownership table. Every derived fact (the verdict of a reason, who acts) reads it. */
+export const REASON_KINDS = {
+  violation: { verdict: "fail", owner: "developer" },
+  "should-departure": { verdict: "warning", owner: "developer" },
+  "pending-errata": { verdict: "warning", owner: "programme" },
+  rerun: { verdict: "inconclusive", owner: "developer" },
+  "blocked-by": { verdict: "not-run", owner: "developer" },
+  control: { verdict: "not-run", owner: "developer" },
+  input: { verdict: "not-run", owner: "developer" },
+  fixture: { verdict: "not-run", owner: "developer" },
+  "adapter-error": { verdict: "error", owner: "developer" },
+  "suite-error": { verdict: "error", owner: "suite" },
+} as const satisfies Record<string, { readonly verdict: Exclude<Verdict, "pass">; readonly owner: Owner }>;
+
+export type ReasonKind = keyof typeof REASON_KINDS;
+
+/** The kinds whose code carries a key after the first colon. The rest are bare words. */
+const KEYED_KINDS: ReadonlySet<ReasonKind> = new Set(["pending-errata", "blocked-by", "control", "input", "fixture"]);
+
+const REASON_KIND_NAMES = Object.keys(REASON_KINDS) as readonly ReasonKind[];
+
+const isReasonKind = (value: string): value is ReasonKind => (REASON_KIND_NAMES as readonly string[]).includes(value);
+
+/**
+ * A key is one token without whitespace. It may hold ':' ('input:capability:owner-narrowing'), '/' and '.' because
+ * catalog record ids ('RS-11/http-contract-confirmation-on-read') and operation names ('owner-review.approve') do.
+ */
+const KEY = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/u;
+
+/** Text before the first ':', or the whole code when it has none. */
+export function kindOf(code: ReasonCode): ReasonKind {
+  const [kind = ""] = code.split(":", 1);
+  if (!isReasonKind(kind)) {
+    throw new Error(`Unknown reason code: ${code}`);
+  }
+  return kind;
+}
+
+/** Text after the first ':', or undefined for a bare code. */
+export function keyOf(code: ReasonCode): string | undefined {
+  const at = code.indexOf(":");
+  return at === -1 ? undefined : code.slice(at + 1);
+}
+
+export const verdictOf = (code: ReasonCode): Exclude<Verdict, "pass"> => REASON_KINDS[kindOf(code)].verdict;
+export const ownerOf = (code: ReasonCode): Owner => REASON_KINDS[kindOf(code)].owner;
+
+/** For a JSON reader or a schema test: the code when `value` is a well-formed reason code, else undefined. */
+export function parseReasonCode(value: unknown): ReasonCode | undefined {
+  if (typeof value !== "string") {
+    return;
+  }
+  const at = value.indexOf(":");
+  const kind = at === -1 ? value : value.slice(0, at);
+  if (!isReasonKind(kind)) {
+    return;
+  }
+  const keyed = KEYED_KINDS.has(kind);
+  if (!keyed) {
+    return at === -1 ? (value as ReasonCode) : undefined;
+  }
+  return at !== -1 && KEY.test(value.slice(at + 1)) ? (value as ReasonCode) : undefined;
+}
+
+/** Fail > error > not-run > inconclusive > warning > pass. A needed control outranks a rerun: a rerun alone cannot decide. */
+export const VERDICT_SEVERITY: Readonly<Record<Verdict, number>> = {
+  pass: 0,
+  warning: 1,
+  inconclusive: 2,
+  "not-run": 3,
+  error: 4,
+  fail: 5,
+};
+
+/** The most severe verdict, or `pass` for none. */
+export function worstVerdict(verdicts: readonly Verdict[]): Verdict {
+  return verdicts.reduce<Verdict>(
+    (worst, verdict) => (VERDICT_SEVERITY[verdict] > VERDICT_SEVERITY[worst] ? verdict : worst),
+    "pass"
+  );
+}
+
+/** Rule 4: Fail, Inconclusive, Not run and Error block the claim. Pass and Warning do not. */
+export const blocksClaim = (verdict: Verdict): boolean => verdict !== "pass" && verdict !== "warning";
+
+/** The levels a Core record carries. Same literals as `RequirementLevel`; a test keeps the two equal. */
+export type DutyLevel = "must" | "must-not" | "should" | "should-not" | "may" | "normative-statement";
+
+/**
+ * What a Fail contribution becomes at the record's level. A SHOULD departure is a Warning: it never blocks the claim.
+ * A MAY is a permission, which no product can violate, so a Fail against one is the suite's mistake: the shape fault
+ * belongs to the MUST record that governs it. Any other level keeps the Fail.
+ */
+export function foldFailForLevel(level: DutyLevel, violationText: string): { verdict: Verdict; reason: Reason } {
+  switch (level) {
+    case "should":
+    case "should-not":
+      return { verdict: "warning", reason: reason.shouldDeparture(violationText) };
+    case "may":
+      return {
+        verdict: "error",
+        reason: reason.suiteError(`A MAY record cannot be violated; a case filed a Fail against it: ${violationText}`),
+      };
+    default:
+      return { verdict: "fail", reason: reason.violation(violationText) };
+  }
+}
+
+function keyedCode<K extends string>(kind: K, key: string): `${K}:${string}` {
+  if (!KEY.test(key)) {
+    throw new Error(`A ${kind} reason needs one token as its key (letters, digits, '.', ':', '/', '-'); got "${key}".`);
+  }
+  return `${kind}:${key}`;
+}
+
+/** The only way to build a reason. Each constructor returns a code of the right kind. */
+export const reason = {
+  violation: (text: string): Reason<"violation"> => ({ code: "violation", text }),
+  shouldDeparture: (text: string): Reason<"should-departure"> => ({ code: "should-departure", text }),
+  pendingErrata: (issue: string, text: string): Reason<`pending-errata:${string}`> => ({
+    code: keyedCode("pending-errata", issue),
+    text,
+  }),
+  rerun: (text: string): Reason<"rerun"> => ({ code: "rerun", text }),
+  blockedBy: (recordId: string, text: string): Reason<BlockedByCode> => ({
+    code: keyedCode("blocked-by", recordId),
+    text,
+  }),
+  control: (op: string, text: string): Reason<`control:${string}`> => ({ code: keyedCode("control", op), text }),
+  input: (name: string, text: string): Reason<`input:${string}`> => ({ code: keyedCode("input", name), text }),
+  fixture: (name: string, text: string): Reason<`fixture:${string}`> => ({ code: keyedCode("fixture", name), text }),
+  adapterError: (text: string): Reason<"adapter-error"> => ({ code: "adapter-error", text }),
+  suiteError: (text: string): Reason<"suite-error"> => ({ code: "suite-error", text }),
+};
+
+/** Input names the suite itself uses. Other input names come from the control list (step 5). */
+export const INPUT = {
+  /** A line of the signed statement list (Rule 8). */
+  statementList: "statement-list",
+  /** The programme trust root that screens a reviewed statement. */
+  statementTrustRoot: "statement-trust-root",
+  implementationStatement: "implementation-statement",
+  /** Run against the deployed Account, not the suite's model of it. */
+  deployedAccount: "deployed-account",
+  httpTarget: "http-target",
+  roleManifest: "role-manifest",
+  /** A capability answer (Rule 3); step 4 turns it into a deselection. */
+  capability: (item: string) => `capability:${item}`,
+  /** A screen judgement (Rule 7). */
+  review: (item: string) => `review:${item}`,
+  artifact: (role: string) => `artifact:${role}`,
+} as const;

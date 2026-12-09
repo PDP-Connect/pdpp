@@ -1,0 +1,91 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A product's answer to an adapter call, passed through unchanged. The adapter never turns an answer into a missing
+// input: it throws this (or goes through `adapterStep`) and the suite decides what the answer means, because only the
+// suite knows whether Core required the product to accept the request (NORMS v3 Rule 5).
+
+import type { Evidence } from "../report/result.ts";
+import { capturedExchangeEvidence } from "./http.ts";
+import { captureBodyShape } from "./http-evidence-shape.ts";
+
+/** The parameters the product received, decoded, for a request an adapter translated from the suite's own. */
+export type SentParameters = Readonly<Record<string, unknown>>;
+
+/** A registered error code has the shape of an OAuth or PDPP code. Anything else is prose and is never reported. */
+const REGISTERED_ERROR_CODE = /^[a-z][a-z0-9_]{0,63}$/u;
+
+function registeredCode(body: unknown): string | undefined {
+  if (typeof body !== "object" || body === null || !("error" in body)) {
+    return;
+  }
+  const { error } = body as { readonly error: unknown };
+  const code = typeof error === "string" ? error : (error as { readonly code?: unknown } | null)?.code;
+  return typeof code === "string" && REGISTERED_ERROR_CODE.test(code) ? code : undefined;
+}
+
+/** What the product answered: the member that asked, the status, the registered code, the exchange. */
+export interface ProductAnswerDetail extends ErrorOptions {
+  /** The decoded JSON body, when the answer had one. Only its shape and a registered error code are kept. */
+  readonly body?: unknown;
+  readonly headers?: Headers;
+  readonly request?: { readonly method: string; readonly url: string };
+  readonly sent?: SentParameters;
+  /** Absent or 0 when no response arrived. */
+  readonly status?: number;
+}
+
+/** A product answer an adapter passes through unchanged. The suite, not the adapter, decides what it means. */
+export class ProductAnswer extends Error {
+  /** The adapter member that made the call, for example "authorization.review". */
+  readonly member: string;
+  /** 0 when no response arrived. */
+  readonly status: number;
+  /** Only a registered-shape code, never prose. */
+  readonly errorCode?: string;
+  /** Request summary and response shape. Header values and body text are never kept. */
+  readonly exchange: Evidence;
+  /** Decoded parameters the product received, for a request an adapter translated. */
+  readonly sent?: SentParameters;
+
+  constructor(member: string, detail: ProductAnswerDetail = {}) {
+    const status = detail.status ?? 0;
+    const errorCode = registeredCode(detail.body);
+    super(
+      `${member} answered ${status === 0 ? "with no response" : `HTTP ${status}`}${errorCode ? ` ${errorCode}` : ""}`,
+      detail.cause === undefined ? undefined : { cause: detail.cause }
+    );
+    this.name = "ProductAnswer";
+    this.member = member;
+    this.status = status;
+    if (errorCode) {
+      this.errorCode = errorCode;
+    }
+    if (detail.sent) {
+      this.sent = detail.sent;
+    }
+    this.exchange = exchangeOf(detail, status);
+  }
+}
+
+function exchangeOf(detail: ProductAnswerDetail, status: number): Evidence {
+  const recorded =
+    status > 0 && detail.request
+      ? capturedExchangeEvidence({
+          request: detail.request,
+          status,
+          headers: [...(detail.headers?.entries() ?? [])],
+          body: detail.body === undefined ? "" : JSON.stringify(detail.body),
+        })
+      : undefined;
+  return (
+    recorded ?? {
+      request: { method: detail.request?.method.toUpperCase() ?? "(not recorded)", url: "<redacted>", headers: {} },
+      response: {
+        status,
+        headers: {},
+        body: status > 0 ? captureBodyShape(detail.body, detail.body !== undefined) : "",
+      },
+    }
+  );
+}
