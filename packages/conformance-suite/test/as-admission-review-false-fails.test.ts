@@ -42,7 +42,8 @@ test("optional noninteractive flow and local callback error page do not create A
       return new Response("This optional prompt mode is not supported", { status: 400 });
     }
     if (query.get("redirect_uri") === "https://unregistered.conformance.invalid/") {
-      return new Response("The callback was refused", { status: 200 });
+      // A 200 page could be the sign-in step that redirects later; only a client-error page is a terminal refusal.
+      return new Response("The callback was refused", { status: 400 });
     }
     return null;
   });

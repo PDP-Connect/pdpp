@@ -841,13 +841,10 @@ async function observeCrossContractTokens(
 // the unsupported aliases, the malformed values, and the refused reply's disclosure. Each class is its own
 // observation, so a record it decides fails only when that class is wrong.
 function servedExactAlternate(response: PdppResponse, alias: string): boolean {
-  const body = object(response.json);
   return (
     response.headers.get("pdpp-version") === alias &&
-    response.status >= 200 &&
-    response.status < 300 &&
-    Object.keys(body).length > 0 &&
-    !Object.hasOwn(body, "error")
+    decodedListReply(response) &&
+    !Object.hasOwn(object(response.json), "error")
   );
 }
 
@@ -920,8 +917,9 @@ const versioning = defineCase(
     const aliasParam = new Observation("PDPP-Version aliases refused with param PDPP-Version", true);
     const aliasFallback = new Observation("PDPP-Version aliases served without a selected contract", true);
     const aliasDisclosure = new Observation("Refused PDPP-Version reply carries no record data", true);
-    let selectedAlternate: string | undefined;
-    for (const alias of ["0.1.0", "v0.1", "2026-04-06"]) {
+    const alternateIdentifiers = ["0.1.0", "v0.1", "2026-04-06"];
+    const selectedAlternates: string[] = [];
+    for (const alias of alternateIdentifiers) {
       // biome-ignore lint/performance/noAwaitInLoops: each alias is one exchange, made in the probe order.
       const response = await aliasCode.get(family, path, {
         token,
@@ -956,14 +954,12 @@ const versioning = defineCase(
         "A protocol decision for the alternate HTTP contract identifier"
       );
       if (exactAlternate) {
-        if (decodedListReply(response)) {
-          selectedAlternate ??= alias;
-        }
+        selectedAlternates.push(alias);
         continue;
       }
       aliasCode.expectResponse(
         response,
-        response.status === 400 && error.code === "unsupported_version",
+        matchesResourceError(response, "unsupported_version"),
         `${alias} was refused as unsupported_version.`,
         `${alias} returned ${response.status} with code ${String(error.code)}, not unsupported_version.`,
         "A protocol decision for the refused resource-server reply"
@@ -992,6 +988,13 @@ const versioning = defineCase(
         `${alias} was not refused or carried protected record data.`,
         "A resource response to the rejected version request"
       );
+    }
+
+    const allAlternatesSelected = selectedAlternates.length === alternateIdentifiers.length;
+    if (allAlternatesSelected) {
+      for (const observation of [aliasCode, aliasParam, aliasFallback, aliasDisclosure]) {
+        observation.unresolved("an unsupported identifier; all sampled alternate operations were served");
+      }
     }
 
     const malformedSeen = new Observation("Malformed PDPP-Version on client reads", true);
@@ -1072,12 +1075,16 @@ const versioning = defineCase(
       "The protected resource metadata document"
     );
 
+    const [selectedAlternate] = selectedAlternates;
     const binding = await observeCrossContractTokens(family, path, token, exact, selectedAlternate);
     const caseId = "RS-11a/version-selection-and-rejection";
     const absentOutcome = absentSeen.outcome();
     const exactOutcome = exactSeen.outcome();
     const aliasOutcomes = joinOutcomes([aliasCode.outcome(), aliasParam.outcome(), aliasFallback.outcome()]);
-    const disclosure = joinOutcomes([aliasDisclosure.outcome(), malformedDisclosure.outcome()]);
+    const disclosure = joinOutcomes([
+      ...(allAlternatesSelected ? [] : [aliasDisclosure.outcome()]),
+      malformedDisclosure.outcome(),
+    ]);
     const malformedOutcome = malformedSeen.outcome();
     const malformedParamOutcome = malformedParam.outcome();
     const malformedOmissionOutcome = malformedOmission.outcome();
@@ -1087,7 +1094,7 @@ const versioning = defineCase(
           absentOutcome,
           exactOutcome,
           alternate.outcome(),
-          aliasOutcomes,
+          ...(allAlternatesSelected ? [] : [aliasOutcomes]),
           malformedOutcome,
           malformedParamOutcome,
           malformedOmissionOutcome,
@@ -1160,7 +1167,7 @@ const clientMetadata = defineCase(
       const scoped =
         body.freshness === undefined ||
         (Array.isArray(body.freshness) &&
-          entries.length === 1 &&
+          entries.length <= 1 &&
           entries.every(({ instance_id: id }) => id === servedHandle(grant, instances.first)) &&
           entries.every((entry) => !Object.hasOwn(entry, "last_failure_at")));
       freshness.expectResponse(
@@ -1454,13 +1461,21 @@ function observeIssuerInventory(family: ResourcesFamily, source: Observation, me
       return issuerUrl !== null && ["http:", "https:"].includes(issuerUrl.protocol) && !issuerUrl.hash;
     }) &&
     new Set(advertisedIssuers).size === advertisedIssuers.length;
-  if (inventory === undefined && advertisedIssuers === undefined) {
+  if (inventory === undefined) {
+    if (advertisedIssuers !== undefined) {
+      issuer.expect(
+        namesIssuers,
+        "The advertised issuer names were well formed.",
+        "The advertised authorization servers were not a well-formed, unique issuer list.",
+        [metadata]
+      );
+    }
     issuer.unresolved("Independent evidence that the resource's authorization server set is enumerable or dynamic");
   } else {
     issuer.expect(
       inventory === "not-enumerable"
         ? advertisedIssuers === undefined
-        : namesIssuers && (inventory === undefined || sameSet(advertisedIssuers, inventory)),
+        : namesIssuers && sameSet(advertisedIssuers, inventory),
       "Issuer discovery followed the observed issuer inventory.",
       "Issuer discovery did not match the configured enumeration or omitted a required issuer.",
       [metadata]
