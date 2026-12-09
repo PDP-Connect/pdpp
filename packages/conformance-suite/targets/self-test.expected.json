@@ -7,7 +7,7 @@
     "roles": "authorization-server,resource-server",
     "specSha256": "176e0a2c1fd6a0e8cd5d13185d11172bb2ed315de256b8bf06505ef9b8bd6297",
     "suiteVersion": "0.2.0",
-    "suiteSha256": "f2508078f1bb63579b66309028c5bcff1d45bcc3a0d9101f388cf79626d4018b",
+    "suiteSha256": "9140adcb2e4225cbe55fd0b124467ab6fbcb5bc100ede933de9367b8dbf185cc",
     "reportVersion": "2",
     "assessmentVersion": "3"
   },
@@ -2904,7 +2904,7 @@
     "8.16-5": "n/a|role:client",
     "8.16-6": "uncovered|permission",
     "8.16-7": "pass|-",
-    "8.16-8": "not-run|fixture:completed-observation",
+    "8.16-8": "pass|-",
     "8.17-1": "pass|-",
     "8.17-10": "pass|-",
     "8.17-11": "pass|-",
