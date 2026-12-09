@@ -25,7 +25,8 @@ export type WarningCode = "should-departure" | `pending-errata:${string}`;
 export type RerunCode = "rerun";
 /** The key is the id of a catalog record whose Fail blocks this case. */
 export type BlockedByCode = `blocked-by:${string}`;
-export type NeedCode = `control:${string}` | `input:${string}` | `fixture:${string}`;
+export type ProductAnsweredCode = `product-answered:${string}`;
+export type NeedCode = `control:${string}` | `input:${string}` | `fixture:${string}` | ProductAnsweredCode;
 export type NotRunCode = BlockedByCode | NeedCode;
 export type ErrorCode = "adapter-error" | "suite-error";
 export type ReasonCode = ViolationCode | WarningCode | RerunCode | NotRunCode | ErrorCode;
@@ -45,7 +46,9 @@ export const REASON_KINDS = {
   "blocked-by": { verdict: "not-run", owner: "developer" },
   control: { verdict: "not-run", owner: "developer" },
   input: { verdict: "not-run", owner: "developer" },
+  // The developer supplies a fixture and also acts when a bound product step must succeed.
   fixture: { verdict: "not-run", owner: "developer" },
+  "product-answered": { verdict: "not-run", owner: "developer" },
   "adapter-error": { verdict: "error", owner: "developer" },
   "suite-error": { verdict: "error", owner: "suite" },
 } as const satisfies Record<string, { readonly verdict: Exclude<Verdict, "pass">; readonly owner: Owner }>;
@@ -53,7 +56,7 @@ export const REASON_KINDS = {
 export type ReasonKind = keyof typeof REASON_KINDS;
 
 /** The kinds whose code carries a key after the first colon. The rest are bare words. */
-const KEYED_KINDS: ReadonlySet<ReasonKind> = new Set(["pending-errata", "blocked-by", "control", "input", "fixture"]);
+const KEYED_KINDS: ReadonlySet<ReasonKind> = new Set(["pending-errata", "blocked-by", "control", "input", "fixture", "product-answered"]);
 
 const REASON_KIND_NAMES = Object.keys(REASON_KINDS) as readonly ReasonKind[];
 
@@ -67,9 +70,12 @@ const KEY = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/u;
 
 /** Text before the first ':', or the whole code when it has none. */
 export function kindOf(code: ReasonCode): ReasonKind {
+  if (!parseReasonCode(code)) {
+    throw new Error("Invalid reason code.");
+  }
   const [kind = ""] = code.split(":", 1);
   if (!isReasonKind(kind)) {
-    throw new Error(`Unknown reason code: ${code}`);
+    throw new Error("Unknown reason kind.");
   }
   return kind;
 }
@@ -81,7 +87,11 @@ export function keyOf(code: ReasonCode): string | undefined {
 }
 
 export const verdictOf = (code: ReasonCode): Exclude<Verdict, "pass"> => REASON_KINDS[kindOf(code)].verdict;
-export const ownerOf = (code: ReasonCode): Owner => REASON_KINDS[kindOf(code)].owner;
+export function ownerOf(code: ReasonCode): Owner {
+  const kind = kindOf(code);
+  // Developers supply run inputs and fixtures; the programme publishes its own trust root.
+  return kind === "input" && keyOf(code) === INPUT.statementTrustRoot ? "programme" : REASON_KINDS[kind].owner;
+}
 
 /** For a JSON reader or a schema test: the code when `value` is a well-formed reason code, else undefined. */
 export function parseReasonCode(value: unknown): ReasonCode | undefined {
@@ -110,12 +120,12 @@ export const VERDICT_SEVERITY: Readonly<Record<Verdict, number>> = {
   fail: 5,
 };
 
-/** The most severe verdict, or `pass` for none. */
-export function worstVerdict(verdicts: readonly Verdict[]): Verdict {
-  return verdicts.reduce<Verdict>(
-    (worst, verdict) => (VERDICT_SEVERITY[verdict] > VERDICT_SEVERITY[worst] ? verdict : worst),
-    "pass"
-  );
+/** A decision only aggregates a non-empty set of observations. */
+export function worstVerdict(verdicts: readonly [Verdict, ...Verdict[]]): Verdict {
+  if (verdicts.length === 0) {
+    throw new Error("A verdict cannot be decided without evidence.");
+  }
+  return verdicts.reduce((worst, verdict) => (VERDICT_SEVERITY[verdict] > VERDICT_SEVERITY[worst] ? verdict : worst));
 }
 
 /** Rule 4: Fail, Inconclusive, Not run and Error block the claim. Pass and Warning do not. */
@@ -126,21 +136,31 @@ export type DutyLevel = "must" | "must-not" | "should" | "should-not" | "may" | 
 
 /**
  * What a Fail contribution becomes at the record's level. A SHOULD departure is a Warning: it never blocks the claim.
- * A MAY is a permission, which no product can violate, so a Fail against one is the suite's mistake: the shape fault
- * belongs to the MUST record that governs it. Any other level keeps the Fail.
+ * A permission or normative statement cannot itself judge the observed product behaviour. A contribution against
+ * either is the suite's work to re-file under the governing MUST, not a product failure.
  */
-export function foldFailForLevel(level: DutyLevel, violationText: string): { verdict: Verdict; reason: Reason } {
+export function foldFailForLevel(
+  level: DutyLevel,
+  violationText: string,
+  governingMust?: string
+): { verdict: Verdict; reason: Reason } {
   switch (level) {
     case "should":
     case "should-not":
       return { verdict: "warning", reason: reason.shouldDeparture(violationText) };
+    case "must":
+    case "must-not":
+      return { verdict: "fail", reason: reason.violation(violationText) };
     case "may":
+    case "normative-statement":
       return {
         verdict: "error",
-        reason: reason.suiteError(`A MAY record cannot be violated; a case filed a Fail against it: ${violationText}`),
+        reason: reason.suiteError(
+          `Product behaviour was observed that this record cannot judge: ${requireReasonText(violationText)}. File it under the governing MUST record${governingMust ? ` (${governingMust})` : ""}.`
+        ),
       };
     default:
-      return { verdict: "fail", reason: reason.violation(violationText) };
+      throw new Error("Unknown Core duty level.");
   }
 }
 
@@ -151,24 +171,35 @@ function keyedCode<K extends string>(kind: K, key: string): `${K}:${string}` {
   return `${kind}:${key}`;
 }
 
+function requireReasonText(text: string): string {
+  if (typeof text !== "string" || !text.trim()) {
+    throw new Error("A reason needs non-empty text.");
+  }
+  return text;
+}
+
 /** The only way to build a reason. Each constructor returns a code of the right kind. */
 export const reason = {
-  violation: (text: string): Reason<"violation"> => ({ code: "violation", text }),
-  shouldDeparture: (text: string): Reason<"should-departure"> => ({ code: "should-departure", text }),
+  violation: (text: string): Reason<"violation"> => ({ code: "violation", text: requireReasonText(text) }),
+  shouldDeparture: (text: string): Reason<"should-departure"> => ({ code: "should-departure", text: requireReasonText(text) }),
   pendingErrata: (issue: string, text: string): Reason<`pending-errata:${string}`> => ({
     code: keyedCode("pending-errata", issue),
-    text,
+    text: requireReasonText(text),
   }),
-  rerun: (text: string): Reason<"rerun"> => ({ code: "rerun", text }),
+  rerun: (text: string): Reason<"rerun"> => ({ code: "rerun", text: requireReasonText(text) }),
   blockedBy: (recordId: string, text: string): Reason<BlockedByCode> => ({
     code: keyedCode("blocked-by", recordId),
-    text,
+    text: requireReasonText(text),
   }),
-  control: (op: string, text: string): Reason<`control:${string}`> => ({ code: keyedCode("control", op), text }),
-  input: (name: string, text: string): Reason<`input:${string}`> => ({ code: keyedCode("input", name), text }),
-  fixture: (name: string, text: string): Reason<`fixture:${string}`> => ({ code: keyedCode("fixture", name), text }),
-  adapterError: (text: string): Reason<"adapter-error"> => ({ code: "adapter-error", text }),
-  suiteError: (text: string): Reason<"suite-error"> => ({ code: "suite-error", text }),
+  control: (op: string, text: string): Reason<`control:${string}`> => ({ code: keyedCode("control", op), text: requireReasonText(text) }),
+  input: (name: string, text: string): Reason<`input:${string}`> => ({ code: keyedCode("input", name), text: requireReasonText(text) }),
+  fixture: (name: string, text: string): Reason<`fixture:${string}`> => ({ code: keyedCode("fixture", name), text: requireReasonText(text) }),
+  adapterError: (text: string): Reason<"adapter-error"> => ({ code: "adapter-error", text: requireReasonText(text) }),
+  suiteError: (text: string): Reason<"suite-error"> => ({ code: "suite-error", text: requireReasonText(text) }),
+  productAnswered: (member: string, text: string): Reason<ProductAnsweredCode> => ({
+    code: keyedCode("product-answered", member),
+    text: requireReasonText(text),
+  }),
 };
 
 /** Input names the suite itself uses. Other input names come from the control list (step 5). */

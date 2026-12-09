@@ -10,10 +10,9 @@
 
 import type { AssertionEvidence, AssertionOutcome, BlockingViolation } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
-import { reason } from "../report/verdict.ts";
-import { isNonDecision } from "./http.ts";
+import { parseReasonCode, reason } from "../report/verdict.ts";
 import type { SentParameters } from "./product-answer.ts";
-import { ProductAnswer } from "./product-answer.ts";
+import { isProductAnswerNonDecision, ProductAnswer, validProductMember } from "./product-answer.ts";
 
 /** The outcomes a case reaches when it stops. */
 export type StopOutcome = Extract<AssertionOutcome, { outcome: "not-run" | "inconclusive" | "error" }>;
@@ -38,11 +37,9 @@ export const stop = {
     new CaseStop({ outcome: "inconclusive", reason: reason.rerun(text), ...(evidence && { evidence }) }),
   /** The case set up a precondition another record owns, and observed that duty violated. */
   blockedBy: (violation: BlockingViolation, text: string) =>
-    new CaseStop({
-      outcome: "not-run",
-      reason: reason.blockedBy(violation.recordId, text),
-      violation,
-    }),
+    parseReasonCode(`blocked-by:${violation.recordId}`)
+      ? new CaseStop({ outcome: "not-run", reason: reason.blockedBy(violation.recordId, text), violation })
+      : new CaseStop({ outcome: "error", reason: reason.suiteError("The blocking record ID is malformed.") }),
   adapterError: (text: string, cause?: unknown) =>
     new CaseStop({ outcome: "error", reason: reason.adapterError(text) }, cause === undefined ? undefined : { cause }),
   suiteError: (text: string, cause?: unknown) =>
@@ -50,8 +47,8 @@ export const stop = {
 };
 
 /** A value the case needs. Absent means the adapter has not bound the operation, or the run lacks the input. */
-export function needed<T>(value: T | null | undefined | false, need: Reason<NeedCode>): T {
-  if (value === null || value === undefined || value === false) {
+export function needed<T>(value: T | null | undefined, need: Reason<NeedCode>): T {
+  if (value === null || value === undefined) {
     throw new CaseStop({ outcome: "not-run", reason: need });
   }
   return value;
@@ -103,23 +100,35 @@ export async function adapterStep(
 
 /**
  * What a thrown stop or product answer reaches, or undefined for any other error. A product answer that decides
- * nothing (no response, 408, 429, 5xx, a redirect) is Inconclusive. Any other answer to an adapter call is Not run
- * for that member, because with no acceptance duty registered the suite cannot say the product was wrong to refuse.
+ * nothing (no response, 408, 429 or 5xx) is Inconclusive. Any other answer, including a redirect, is a product
+ * answer. With no acceptance duty registered the suite cannot say the product was wrong to refuse.
  */
 export function stopOutcomeOf(error: CaseStop | ProductAnswer): StopOutcome;
 export function stopOutcomeOf(error: unknown): StopOutcome | undefined;
 export function stopOutcomeOf(error: unknown): StopOutcome | undefined {
   if (error instanceof CaseStop) {
-    return error.outcome;
+    return parseReasonCode(error.outcome.reason.code)
+      ? error.outcome
+      : stop.suiteError("The case stop reason key is malformed.").outcome;
   }
   if (!(error instanceof ProductAnswer)) {
     return;
   }
-  return isNonDecision(error.status)
-    ? {
-        outcome: "inconclusive",
-        reason: reason.rerun(`${error.message}, which decides nothing; run the case again.`),
-        evidence: [{ source: error.member, observation: error.message }],
-      }
-    : { outcome: "not-run", reason: reason.control(error.member, `${error.message}.`) };
+  if (!validProductMember(error.member)) {
+    return stop.suiteError("The adapter member key is malformed.").outcome;
+  }
+  if (isProductAnswerNonDecision(error.status)) {
+    return {
+      outcome: "inconclusive",
+      reason: reason.rerun(`${error.message}, which decides nothing; run the case again.`),
+      evidence: [{ source: error.member, observation: error.message }],
+    };
+  }
+  return {
+    outcome: "not-run",
+    reason: reason.productAnswered(
+      error.member,
+      `The product answered HTTP ${error.status} to the ${error.member} step. Make that step succeed before running the case again.`
+    ),
+  };
 }

@@ -6,11 +6,19 @@
 // suite knows whether Core required the product to accept the request (NORMS v3 Rule 5).
 
 import type { Evidence } from "../report/result.ts";
+import { parseReasonCode } from "../report/verdict.ts";
 import { capturedExchangeEvidence } from "./http.ts";
 import { captureBodyShape } from "./http-evidence-shape.ts";
 
 /** The parameters the product received, decoded, for a request an adapter translated from the suite's own. */
 export type SentParameters = Readonly<Record<string, unknown>>;
+
+/** An answer with no decision: no response, timeout, throttling or any 5xx. A redirect is a product answer. */
+export const isProductAnswerNonDecision = (status: number): boolean =>
+  status === 0 || status === 408 || status === 429 || (status >= 500 && status < 600);
+
+export const validProductMember = (member: string): boolean =>
+  typeof member === "string" && parseReasonCode(`product-answered:${member}`) !== undefined;
 
 /** A registered error code has the shape of an OAuth or PDPP code. Anything else is prose and is never reported. */
 const REGISTERED_ERROR_CODE = /^[a-z][a-z0-9_]{0,63}$/u;
@@ -51,8 +59,9 @@ export class ProductAnswer extends Error {
   constructor(member: string, detail: ProductAnswerDetail = {}) {
     const status = detail.status ?? 0;
     const errorCode = registeredCode(detail.body);
+    const label = validProductMember(member) ? member : "An unrecognized adapter member";
     super(
-      `${member} answered ${status === 0 ? "with no response" : `HTTP ${status}`}${errorCode ? ` ${errorCode}` : ""}`,
+      `${label} answered ${status === 0 ? "with no response" : `HTTP ${status}`}${errorCode ? ` ${errorCode}` : ""}`,
       detail.cause === undefined ? undefined : { cause: detail.cause }
     );
     this.name = "ProductAnswer";

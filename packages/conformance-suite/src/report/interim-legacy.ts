@@ -23,14 +23,20 @@ import { keyOf, kindOf, ownerOf } from "./verdict.ts";
 export const legacyCauseOf = (code: Reason["code"]): NotVerifiedCause =>
   ownerOf(code) === "suite" ? "suite" : "target";
 
+function legacyReasonText({ code, text }: Reason): string {
+  const detail = redactCredentials(text);
+  return ownerOf(code) === "programme" ? `Programme: errata pending; no product action. ${detail}` : detail;
+}
+
 /** What an undecided reason reads as in the old vocabulary: a missing input, the owner as cause, the blocker. */
-export function legacyUndecided({ code, text }: Reason): {
+export function legacyUndecided(reason: Reason): {
   readonly blockedBy?: string;
   readonly cause: NotVerifiedCause;
   readonly missingInput: string;
 } {
+  const { code } = reason;
   const blocker = kindOf(code) === "blocked-by" ? keyOf(code) : undefined;
-  return { missingInput: text, cause: legacyCauseOf(code), ...(blocker && { blockedBy: blocker }) };
+  return { missingInput: legacyReasonText(reason), cause: legacyCauseOf(code), ...(blocker && { blockedBy: blocker }) };
 }
 
 /** A case result with the typed stop outcomes projected to `not-verified`. Every other outcome passes through. */
@@ -55,7 +61,7 @@ export function interimLegacyOutcome(result: AssertionResult): LegacyAssertionRe
 
 /** A legacy case's typed outcome as the old report reads it: a Warning is an advisory, every undecided outcome not-verified. */
 export function interimLegacyCaseVerdict(verdict: TypedCaseVerdict): CaseVerdictForRecord {
-  const detail = redactCredentials(verdict.reason.text);
+  const detail = legacyReasonText(verdict.reason);
   const evidence = verdict.evidence ? { evidence: verdict.evidence } : {};
   if (verdict.outcome === "warning") {
     return { outcome: "advisory", detail, ...evidence };
@@ -70,7 +76,7 @@ export interface LegacyRecordOutcome {
   readonly cause?: NotVerifiedCause;
   readonly missingInputs: readonly string[];
   readonly outcome: RecordOutcome;
-  /** For `not-tested` and `optional`: why the record is not judged. */
+  /** Human-safe reason a record is not judged, or why it carries a programme note. */
   readonly reason?: string;
 }
 
@@ -85,17 +91,30 @@ export function interimLegacyRecord(result: RecordResult): LegacyRecordOutcome {
       if (result.verdict === "pass") {
         return { outcome: "pass", missingInputs: [] };
       }
+      if (result.reasons.length === 0) {
+        throw new Error("A record without Pass needs at least one reason.");
+      }
+      if (result.verdict === "warning") {
+        const erratum = result.reasons.find(({ code }) => kindOf(code) === "pending-errata");
+        if (erratum) {
+          // The legacy record vocabulary has no warning. Do not turn a programme erratum into a product failure.
+          return { outcome: "optional", missingInputs: [], reason: legacyReasonText(erratum) };
+        }
+      }
       if (result.verdict === "fail" || result.verdict === "warning") {
         return { outcome: "fail", missingInputs: [] };
       }
-      const [first] = result.reasons;
+      // The legacy enum has no programme cause: pick suite, then programme, then developer.
+      const primary = ["suite", "programme", "developer"]
+        .map((owner) => result.reasons.find(({ code }) => ownerOf(code) === owner))
+        .find((relevant) => relevant !== undefined);
       const blockedBy = result.reasons.flatMap(({ code }) =>
         kindOf(code) === "blocked-by" ? (keyOf(code) ?? []) : []
       );
       return {
         outcome: "not-verified",
-        cause: first ? legacyCauseOf(first.code) : "suite",
-        missingInputs: result.reasons.map(({ text }) => text),
+        cause: primary ? legacyCauseOf(primary.code) : "suite",
+        missingInputs: result.reasons.map(legacyReasonText),
         ...(blockedBy.length > 0 && { blockedBy }),
       };
     }
@@ -107,11 +126,11 @@ export function interimLegacyRecord(result: RecordResult): LegacyRecordOutcome {
     case "uncovered":
       switch (result.why) {
         case "no-duty":
-          return { outcome: "not-tested", missingInputs: [], reason: result.text };
+          return { outcome: "not-tested", missingInputs: [], reason: redactCredentials(result.text) };
         case "permission":
-          return { outcome: "optional", missingInputs: [], reason: result.text };
+          return { outcome: "optional", missingInputs: [], reason: redactCredentials(result.text) };
         default:
-          return { outcome: "not-verified", cause: "suite", missingInputs: [result.text] };
+          return { outcome: "not-verified", cause: "suite", missingInputs: [redactCredentials(result.text)] };
       }
     default:
       throw new Error("Unknown record state.");
