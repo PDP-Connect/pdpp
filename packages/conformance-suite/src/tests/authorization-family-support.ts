@@ -556,6 +556,34 @@ function playedMismatch(translation: AnswerAttributionReceipt["translation"], st
   return attribution && "outcome" in attribution ? attribution : undefined;
 }
 
+/**
+ * An owner review that answered HTTP 400 is the product's answer to the request the suite built. Give it that request's
+ * provenance so Core, not the adapter, decides what the refusal means. A request the suite did not build as expected-valid
+ * has no receipt, and its answer is passed through unchanged.
+ */
+export async function attributedReview<T>(call: () => Promise<T>, receipt: AnswerAttributionReceipt | undefined): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    if (
+      receipt &&
+      error instanceof ProductAnswer &&
+      error.member === "authorization.review" &&
+      error.status === 400 &&
+      !error.attribution
+    ) {
+      throw new ProductAnswer(error.member, {
+        status: error.status,
+        exchange: error.exchange,
+        attribution: { ...receipt, ...(error.errorCode && { errorCode: error.errorCode }) },
+        ...(error.sent && { sent: error.sent }),
+        cause: error,
+      });
+    }
+    throw error;
+  }
+}
+
 export async function reviewFrom(
   family: Pick<AuthorizationFamily, "client" | "playedEntry" | "review">,
   response: Response,
@@ -605,7 +633,7 @@ export async function reviewFrom(
   }
   const review = requiredObservation(family.review, reason.control("review", "Authenticated owner review control"));
   const result = requiredObservation(
-    await review(location, choice),
+    await attributedReview(() => review(location, choice), receipt),
     reason.fixture("authenticated-owner-review", "Authenticated owner review observation")
   );
   return {

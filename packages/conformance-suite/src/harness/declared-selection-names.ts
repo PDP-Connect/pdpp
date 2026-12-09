@@ -76,3 +76,28 @@ export function isRetainedDeclaration(declaration: unknown, sourceId: string, re
   const document = object(declaration);
   return object(document?.source)?.id === sourceId && document?.declaration_version === revision;
 }
+
+/**
+ * Whether a request resolves a selection held by the retained declaration: it names a preset, a view or a wildcard, and
+ * every preset and view it names is one the declaration holds. A request naming anything the declaration lacks proves
+ * nothing about resolution, so it is not marked.
+ */
+export function namesOnlyDeclaredSelections(declaration: unknown, request: unknown): boolean {
+  const detail = object(request);
+  if (!detail) return false;
+  const preset = detail.selection_preset;
+  const presets = entries(object(declaration)?.selection_presets).map(object);
+  if (preset !== undefined && !(typeof preset === "string" && presets.some((member) => member?.id === preset))) {
+    return false;
+  }
+  const streams = entries(detail.streams).map(object);
+  const views = streams.filter((stream) => stream?.view !== undefined);
+  const viewsDeclared = views.every(
+    (stream) =>
+      typeof stream?.name === "string" &&
+      typeof stream.view === "string" &&
+      viewOn(declaration, stream.name).some((view) => view?.id === stream.view)
+  );
+  const wildcards = streams.filter((stream) => stream?.name === "*").length;
+  return viewsDeclared && (preset !== undefined || views.length > 0 || wildcards > 0);
+}

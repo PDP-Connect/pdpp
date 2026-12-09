@@ -46,7 +46,7 @@ import {
 } from "./authorization-family-support.ts";
 import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
 import { carriesGrantResult } from "./consent-identity-evidence.ts";
-import { retainedPresetName, retainedViewName } from "./retained-selection-names.ts";
+import { declaredSelectionRequest, retainedPresetName, retainedViewName } from "./retained-selection-names.ts";
 import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
 import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
 
@@ -777,7 +777,7 @@ export async function stage(
   identity = family.client,
   parameters: Readonly<Record<string, string>> = {}
 ) {
-  const client = await oauth(family, identity);
+  const client = await oauth(family, identity, await declaredSelectionRequest(family, detail));
   const response = await client.direct([detail], parameters);
   const review = await reviewFrom(family, response, choice);
   const finish = async (revision = review.revision) => {

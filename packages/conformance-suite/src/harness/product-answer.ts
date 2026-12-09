@@ -49,6 +49,8 @@ export interface ProductAnswerDetail extends ErrorOptions {
   readonly attribution?: AnswerAttributionReceipt;
   /** The decoded JSON body, when the answer had one. Only its shape and a registered error code are kept. */
   readonly body?: unknown;
+  /** An exchange already captured for this answer, kept when the suite re-raises it with its own provenance. */
+  readonly exchange?: Evidence;
   readonly headers?: Headers;
   readonly request?: { readonly method: string; readonly url: string };
   readonly sent?: SentParameters;
@@ -87,7 +89,7 @@ export class ProductAnswer extends Error {
     if (detail.sent) {
       this.sent = detail.sent;
     }
-    this.exchange = exchangeOf(detail, status);
+    this.exchange = detail.exchange ?? exchangeOf(detail, status);
     if (detail.attribution) {
       this.attribution = detail.attribution;
     }

@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { stop } from "../harness/stop.ts";
+import type { SentRequest } from "../harness/answer-attribution.ts";
 import {
   declaredPresetName,
   declaredViewName,
   isRetainedDeclaration,
+  namesOnlyDeclaredSelections,
 } from "../harness/declared-selection-names.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
@@ -38,4 +40,20 @@ export async function retainedPresetName(family: DeclarationReader): Promise<str
     throw stop.fixture("retained-selection-preset", `A declared preset selecting the fixture fields on ${FIXTURE.stream}.`);
   }
   return name;
+}
+
+/**
+ * What the suite knows about a request it is about to send: it resolves a selection held by the retained declaration.
+ * Proof comes from reading that declaration, never from the case's name; a target that does not retain it, or a request
+ * naming anything the declaration lacks, is left unmarked so a later refusal is not attributed to Core 1244.
+ */
+export async function declaredSelectionRequest(
+  family: DeclarationReader,
+  request: unknown
+): Promise<Extract<SentRequest, { kind: "valid" }> | undefined> {
+  const declaration = await family.declarations?.read(FIXTURE.source, FIXTURE.revision).catch(() => undefined);
+  return isRetainedDeclaration(declaration, FIXTURE.source, FIXTURE.revision) &&
+    namesOnlyDeclaredSelections(declaration, request)
+    ? { kind: "valid", reviewResolution: "declared-selection" }
+    : undefined;
 }
