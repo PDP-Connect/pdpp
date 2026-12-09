@@ -119,15 +119,20 @@ export const INVALID_CURSOR_CASE = defineCase("invalid-cursor-refusals", ["8.16-
     ["other fields", { ...original, query: { fields: "id" } }, cursor],
     ...(second ? [["another stream", { ...original, path: listPath(second.name) }, cursor] as const] : []),
   ];
-  // Exact filters are owner-token reads (Core 2221): a client grant cannot carry one, so the filter leg needs the owner.
+  // Core 2247 binds an owner's page cursor to the owner scope and to `order`, so a cursor from the owner's
+  // default order must be refused under `order=asc`. `order` is a base list parameter (Core 2215), not an
+  // optional owner filter, so every owner-token server can be asked this.
   const owner = family.ownerToken;
   if (owner) {
     const ownerRead: Context = { path: original.path, query: {}, token: owner };
-    changed.push([
-      "an owner filter",
-      { ...ownerRead, query: { "filter[title]": cast.titles.sharedFirst } },
-      await issuedCursor(read, ownerRead, "the owner's read"),
-    ]);
+    const ownerCursor = await issuedCursor(read, ownerRead, "the owner's read");
+    changed.push(["another owner order", { ...ownerRead, query: { order: "asc" } }, ownerCursor]);
+    // Exact filters are optional owner reads (Core 2221, 2228). A target that refuses one with a 400 has no filter
+    // context to vary; the order leg above still decides, so the filter leg runs only where the owner serves a filter.
+    const filtered: Context = { ...ownerRead, query: { "filter[title]": cast.titles.sharedFirst } };
+    if ((await read(filtered, { limit: "1" })).status !== 400) {
+      changed.push(["an owner filter", filtered, ownerCursor]);
+    }
   }
   const restarts = await settleResourceRequests(
     changed.map(async ([what, context, issued]) => ({
