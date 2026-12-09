@@ -170,13 +170,15 @@ async function observeVariation(fixture: SelectionFixture, { withChange }: Shape
     return { kind: "unobserved" };
   }
   const { status, errorCode } = attempt.outcome;
-  if (isNonDecision(status)) {
+  // A redirect is not an answer: the owner's sign-in or review may sit behind it, so it is followed, not skipped.
+  const redirected = status >= 300 && status < 400;
+  if (isNonDecision(status) && !redirected) {
     return { kind: "non-decision", status };
   }
   if (denied(attempt.outcome, "invalid_authorization_details")) {
     return { kind: "refused-in-public" };
   }
-  if (attempt.choose || (status >= 300 && status < 400)) {
+  if (attempt.choose || redirected) {
     const opened = await openSelection(attempt, withChange);
     if (!opened) {
       return { kind: "unobserved-entry", status };

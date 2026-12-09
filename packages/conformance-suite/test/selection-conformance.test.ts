@@ -15,7 +15,12 @@ import type {
   TargetAdapter,
 } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import type { SelectionDecision, SelectionFixture, SelectionReviewTerms } from "../src/harness/selection-fixture.ts";
+import type {
+  OwnerSelectionResult,
+  SelectionDecision,
+  SelectionFixture,
+  SelectionReviewTerms,
+} from "../src/harness/selection-fixture.ts";
 import {
   DECLARATION_SELECTION_FIXTURE as DECLARATION,
   SELECTION_FIXTURE as FIXTURE,
@@ -287,13 +292,45 @@ function fixture(defect?: string): SelectionFixture {
               { name: FIXTURE.dateTime, time_constraint: { field: FIXTURE.instantField, type: "date-time", ...time } },
             ];
           }
+          // A request that sets no minimum has none to fall below: the owner's approval of exactly what it asked for
+          // (what the suite's valid controls do) leaves the stream in the grant.
+          const asked = request.streams.find(({ name }) => name === stream.name);
+          if (asked && asked.minimum === undefined && stream.timeRange === undefined) {
+            return [
+              {
+                name: stream.name,
+                fields: stream.fields ?? asked.fields,
+                required_fields: [FIXTURE.floor],
+                instance_ids: [INSTANCE],
+                ...(asked.resources ? { resources: asked.resources } : {}),
+                ...(asked.time_range
+                  ? { time_constraint: { field: FIXTURE.timeField, type: "date", ...asked.time_range } }
+                  : {}),
+              },
+            ];
+          }
           if (!stream.fields?.includes(FIXTURE.minimum)) {
             return defect === "weaken-optional" ? [{ ...row, fields: [FIXTURE.floor, FIXTURE.removable] }] : [];
           }
-          if (stream.timeRange?.since !== MINIMUM_RANGE.since && defect !== "issue-unmet-time") {
+          // An owner who names no window keeps the requested one (the suite's own approval of a valid control names
+          // none); a window that does not start where the minimum starts is refused, as before.
+          const requestedWindow = request.streams.find(({ name }) => name === stream.name)?.time_range as
+            | typeof MINIMUM_RANGE
+            | undefined;
+          if (stream.timeRange) {
+            if (stream.timeRange.since !== MINIMUM_RANGE.since && defect !== "issue-unmet-time") {
+              return [];
+            }
+            return [row];
+          }
+          const keepsMinimum =
+            requestedWindow !== undefined &&
+            requestedWindow.since <= MINIMUM_RANGE.since &&
+            requestedWindow.until >= MINIMUM_RANGE.until;
+          if (!keepsMinimum && defect !== "issue-unmet-time") {
             return [];
           }
-          return [row];
+          return [requestedWindow ? { ...row, time_constraint: { ...row.time_constraint, ...requestedWindow } } : row];
         });
         const retains = (name: unknown) => streams.some((stream) => stream.name === name);
         const requiredMissing = request.streams.some(
@@ -1352,7 +1389,13 @@ it("a 429 on a malformed request-shape leg is not reported as a wrong refusal", 
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
 
-it("an invalid request that reached owner review fails even when the PAR reply redirected", async () => {
+/**
+ * An invalid request whose pushed reply is a redirect (for example to sign-in) is followed through the owner session to the
+ * final answer. Reaching review is not itself a Fail: Core 1218 lets an AS check after sign-in. The answer decides, as Core
+ * 1222 requires: an issued grant is a Fail, a refusal that is not invalid_authorization_details is a wrong refusal, and the
+ * required refusal is a Pass. A redirect that cannot be followed is Not verified.
+ */
+async function redirectedInvalid(choose?: () => Promise<OwnerSelectionResult | null>) {
   const [testCase] = SELECTION_REQUEST_SHAPE_CASES;
   assert.ok(testCase);
   const adapter: TargetAdapter = new SelfTestAdapter();
@@ -1365,12 +1408,47 @@ it("an invalid request that reached owner review fails even when the PAR reply r
       if (attempts === 1) {
         return normal.submit(details, options);
       }
-      return {
-        outcome: { status: 302 },
-        choose: async () => ({ refusal: { outcome: { status: 400, errorCode: "access_denied" } } }),
-      };
+      return { outcome: { status: 302 }, ...(choose && { choose }) };
     },
   });
-  const result = await runCase(testCase, makeContext(adapter, []));
+  return runCase(testCase, makeContext(adapter, []));
+}
+
+const OPENED_REVIEW = (decision: SelectionDecision) => async (): Promise<OwnerSelectionResult> => ({
+  review: {
+    shown: { streams: [], clientId: CLIENT, purposeCode: PURPOSE_CODE, purposeDescription: PURPOSE_DESCRIPTION },
+    approve: async () => decision,
+  } as never,
+});
+
+it("a redirected invalid request fails when the owner's approval issues a grant for it", async () => {
+  const result = await redirectedInvalid(
+    OPENED_REVIEW({
+      outcome: { status: 200, body: { code: "issued" } },
+      issuance: [{ phase: "approved", grant: { grant_id: "issued-for-invalid" } }],
+    })
+  );
   assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.ok(result.detail?.includes("issued a correlated grant"), result.detail);
+});
+
+it("a redirected invalid request passes when the final answer is invalid_authorization_details", async () => {
+  const result = await redirectedInvalid(async () => ({
+    refusal: { outcome: { status: 400, errorCode: "invalid_authorization_details" } },
+  }));
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+it("a redirected invalid request refused with a different error fails as a wrong refusal, not for reaching review", async () => {
+  const result = await redirectedInvalid(async () => ({
+    refusal: { outcome: { status: 400, errorCode: "access_denied" } },
+  }));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.ok(result.detail?.includes("terminal answer was access_denied"), result.detail);
+  assert.ok(!result.detail?.includes("reached owner review"), result.detail);
+});
+
+it("a redirected invalid request that cannot be followed is Not verified", async () => {
+  const result = await redirectedInvalid();
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
