@@ -44,6 +44,12 @@ import {
   privacyValues,
   reviewWordingOutcome,
 } from "./consent-artifact.ts";
+import {
+  requesterLinks,
+  requesterMonograms,
+  requesterNotice,
+  unverifiedIndicator,
+} from "./requester-presentation-evidence.ts";
 import { retainedViewName } from "./retained-selection-names.ts";
 import { observeConsentUiLocale } from "./consent-ui-locale.ts";
 import { DATE_RANGE, displayedRetentionHours, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
@@ -1503,6 +1509,47 @@ export const AUTHORIZATION_REVIEW_CASES = [
       "6.R1033-2":
         "its MUST NOT governs a domain-control status the AS presents, and this stand-in presents none (its only positive signal is registry membership), so no presentation of that status exists to judge",
     },
+  },
+
+  // Each recommendation uses the owner-facing capture and does not infer display from submitted or issued metadata.
+  {
+    ...defineAuthorizationCase(
+      ["6.1-7", "6.1-12", "6.L1032-1", "6.L1034-1"],
+      "observable-requester-presentation",
+      async (family) => {
+        const client = await oauth(family);
+        const setNames = requiredObservation(
+          family.controls?.setClientIdentityNames,
+          reason.control("controls.setClientIdentityNames", "An isolated requester metadata and trust control")
+        );
+        await setNames({}, false);
+        const review = async (display?: Readonly<Record<string, string>>) =>
+          reviewFrom(
+            family,
+            await client.direct([selection()], display ? { client_display: JSON.stringify(display) } : {}),
+            { language: "en" }
+          );
+        const links = {
+          policy_uri: "https://client.conformance.invalid/privacy",
+          tos_uri: "https://client.conformance.invalid/terms",
+        };
+        const [withLinks, fallback, first, second] = await Promise.all([
+          review({ name: "Fixture Reader", ...links }),
+          review(),
+          review({ name: "J" }),
+          review({ name: "M" }),
+        ]);
+        return {
+          byRecord: {
+            "6.1-7": requesterLinks(withLinks, links),
+            "6.1-12": requesterNotice(fallback),
+            "6.L1032-1": unverifiedIndicator(fallback),
+            "6.L1034-1": requesterMonograms([[first, "J"], [second, "M"]]),
+          },
+        };
+      }
+    ),
+    verdict: "per-record" as const,
   },
 
   // Core S11-data-minimization-2: the consent surface displays the specific streams and fields being requested.

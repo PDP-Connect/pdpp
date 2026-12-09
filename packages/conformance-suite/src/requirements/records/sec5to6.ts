@@ -709,7 +709,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 1031,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "passive",
     id: "6.1-7",
     level: "should",
     role: "authorization-server",
@@ -753,7 +753,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 1032,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "passive",
     id: "6.L1032-1",
     level: "should",
     role: "authorization-server",
@@ -816,7 +816,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 1034,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "passive",
     id: "6.L1034-1",
     level: "should",
     role: "authorization-server",
@@ -825,7 +825,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 1035,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "passive",
     id: "6.1-12",
     level: "should",
     role: "authorization-server",
@@ -1128,7 +1128,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 1091,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "exchange",
     id: "6.6-4",
     level: "must",
     role: "client",

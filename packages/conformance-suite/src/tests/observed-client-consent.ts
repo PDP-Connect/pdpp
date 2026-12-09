@@ -15,6 +15,7 @@ const APPENDIX_A = new Set(
     (name) => `https://pdpp.dev/purpose/${name}`
   )
 );
+const AI_TRAINING = "https://pdpp.dev/processing/ai_training";
 const WHOLE_DAYS = /^P0*(?<days>[1-9][0-9]{0,5})D$/u;
 const terminalPeriod = /[.]$/u;
 
@@ -78,6 +79,13 @@ type Decision = "observed" | "violated" | "unreadable" | "irrelevant";
 
 function appendixDescription(detail: Json): Decision {
   if (typeof detail.purpose_code !== "string" || !APPENDIX_A.has(detail.purpose_code)) {
+    return "irrelevant";
+  }
+  return typeof detail.purpose_description === "string" && detail.purpose_description.trim() ? "observed" : "violated";
+}
+
+function trainingDescription(detail: Json): Decision {
+  if (!Array.isArray(detail.processing_permissions) || !detail.processing_permissions.includes(AI_TRAINING)) {
     return "irrelevant";
   }
   return typeof detail.purpose_description === "string" && detail.purpose_description.trim() ? "observed" : "violated";
@@ -188,6 +196,14 @@ export const OBSERVED_CLIENT_CONSENT_CASES = [
     missing: "A completed synthetic client request that actually used an Appendix A purpose code.",
     passed: "The observed Appendix A request included a nonblank purpose_description field.",
     failed: "The observed Appendix A request omitted the recommended nonblank purpose_description.",
+  }),
+  observedSelectionCase({
+    id: "6.6-4",
+    name: "captured-ai-training-permission-has-description",
+    judge: trainingDescription,
+    missing: "A completed synthetic client request that actually carried the AI training processing permission.",
+    passed: "The observed AI-training request carried a nonblank purpose description.",
+    failed: "The observed AI-training request omitted a nonblank purpose description.",
   }),
   observedSelectionCase({
     id: "6.R1057-2",

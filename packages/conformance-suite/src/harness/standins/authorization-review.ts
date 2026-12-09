@@ -332,6 +332,9 @@ export function renderReview(
   const requester = requesterFor(resolvedName, clientId, fault);
   const trustLabel = trusted ? "Trust registry member" : null;
   const links = displayLinks(display);
+  if (fault === "6.1-7") {
+    delete links.tos_uri;
+  }
   const normalized = normalizedCommitments(detail);
   const [claim] = normalized;
   const localized = localizedLabel(options.language, params.get("ui_locales") ?? "", fault);
@@ -409,12 +412,16 @@ function renderReviewHtml(
   const declaration = shown.declarationLabel?.text ?? "";
   const label = fault === "AS-49" ? escapeHtml(escapeHtml(declaration)) : escapeHtml(declaration);
   const attribution = shown.claimPresentation?.attributedTo ? `${literal(requester)} says: ` : "";
+  const nameNotice =
+    fault === "6.1-12" ? "The app provided display metadata." : "The app did not provide a display name.";
+  const unverifiedCopy = fault === "6.L1032-1" && missingName ? "Verified app" : "Unverified app";
+  const monogram = fault === "6.L1034-1" ? "?" : (Array.from(requester)[0] ?? "");
   return [
     `<main lang="${accessModeLanguage.toLowerCase()}">`,
     `<h1${dir}>${literal(requester)}</h1>`,
-    ...(missingName ? ["<p>The app did not provide a display name.</p>"] : []),
-    trustLabel ? `<p data-kind="trust">${escapeHtml(trustLabel)}</p>` : "<p>Unverified app</p>",
-    `<span data-kind="monogram" aria-hidden="true">${literal(Array.from(requester)[0] ?? "")}</span>`,
+    ...(missingName ? [`<p>${nameNotice}</p>`] : []),
+    trustLabel ? `<p data-kind="trust">${escapeHtml(trustLabel)}</p>` : `<p>${unverifiedCopy}</p>`,
+    `<span data-kind="monogram" aria-hidden="true">${literal(monogram)}</span>`,
     ...Object.entries(links).map(([member, target]) => `<a href="${escapeHtml(target)}">${member}</a>`),
     ...(logo === undefined ? [] : [`<img src="${escapeHtml(logo)}" alt="">`]),
     `<p data-kind="declaration"${dir}>${label}</p>`,

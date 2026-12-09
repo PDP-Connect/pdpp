@@ -135,14 +135,16 @@ function hidesLabel(attributes: string): boolean {
   });
 }
 
-export function renderedConsentText(html: string): string {
-  const stack: { tag: string; hidden: boolean }[] = [];
+/** When requested, keep only visible text inside the capture's explicitly identified surface. */
+export function renderedConsentText(html: string, kind?: string): string {
+  const stack: { tag: string; hidden: boolean; included: boolean }[] = [];
   const visible: string[] = [];
   for (const { groups } of html.replaceAll(INERT_HTML, "").matchAll(HTML_TOKEN)) {
     const tag = groups?.tag?.toLowerCase();
     const hidden = stack.at(-1)?.hidden ?? false;
+    const included = stack.at(-1)?.included ?? kind === undefined;
     if (!tag) {
-      if (!hidden && groups?.text) {
+      if (!hidden && included && groups?.text) {
         visible.push(groups.text);
       }
     } else if (groups?.close) {
@@ -151,7 +153,14 @@ export function renderedConsentText(html: string): string {
         stack.length = parent;
       }
     } else if (!VOID_TAGS.has(tag)) {
-      stack.push({ tag, hidden: hidden || hidesLabel(groups?.attributes ?? "") });
+      const attributes = groups?.attributes ?? "";
+      const matchesKind =
+        kind !== undefined &&
+        [...attributes.matchAll(HTML_ATTRIBUTE)].some(({ groups: attribute }) =>
+          attribute?.name?.toLowerCase() === "data-kind" &&
+          (attribute.quoted ?? attribute.single ?? attribute.bare) === kind
+        );
+      stack.push({ tag, hidden: hidden || hidesLabel(attributes), included: included || matchesKind });
     }
   }
   return visible.join("").replaceAll(LABEL_REFERENCE, (entity) => {
