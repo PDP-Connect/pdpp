@@ -109,7 +109,12 @@ async function drainSyncSession(options: {
   limit?: string;
   evidence: Evidence[];
   checkPage?: (body: ListBody, page: number) => string | undefined;
-}): Promise<{ terminalToken: string | undefined } | { fail: string; violatedCheck?: true } | { unavailable: string }> {
+}): Promise<
+  | { terminalToken: string | undefined }
+  | { fail: string; violatedCheck?: true }
+  | { refused: string }
+  | { unavailable: string }
+> {
   const { adapter, recordsPath, token, evidence, limit, checkPage, changesSince } = options;
   const followed = new Set<string>();
   let { cursor } = options;
@@ -138,11 +143,11 @@ async function drainSyncSession(options: {
       return { unavailable: `HTTP ${next.status} did not decide the resumed sync.` };
     }
     if (next.status !== 200) {
-      // The follow-up repeats the first page's context (Core Section 8), so a
-      // stable refusal of it is the product's answer, not a request-shape gap.
+      // The follow-up repeats the first page's context (Core Section 8), so a stable refusal of it is the
+      // product's answer, not a request-shape gap. It is its own outcome, not a failed page assertion: only a case
+      // whose assertion covers continuation may score it, and no page here showed anything about early tokens.
       return {
-        fail: `Following next_cursor within a changes_since session, repeating the changes_since it was issued under, returned ${next.status}.`,
-        violatedCheck: true,
+        refused: `Following next_cursor within a changes_since session, repeating the changes_since it was issued under, returned ${next.status}.`,
       };
     }
     const body = asList(next.json);
@@ -190,6 +195,7 @@ async function walkBeginningSync(
 ): Promise<
   | { paged: boolean; terminalToken: string | undefined }
   | { fail: string; violatedCheck?: true }
+  | { refused: string }
   | { unavailable: string }
 > {
   const { adapter, recordsPath, token, evidence, checkPage } = options;
@@ -277,6 +283,14 @@ async function checkStreamBeginningSync(
   const walk = await walkBeginningSync({ adapter, recordsPath, token, evidence, checkPage });
   if ("unavailable" in walk) {
     return incomplete(walk.unavailable);
+  }
+  if ("refused" in walk) {
+    // RS-7 (record-enumeration) covers a correct continuation being served, so a stable refusal fails it. RS-8
+    // judges early checkpoint issuance, and every delivered page was already checked: none carried one, so the
+    // refusal is reported against the walk and is not an early-token failure.
+    return obligation === "record-enumeration"
+      ? fail(walk.refused, evidence)
+      : incomplete(`${walk.refused} The pages delivered before it carried no early checkpoint.`);
   }
   if ("fail" in walk) {
     return walk.violatedCheck ? fail(walk.fail, evidence) : incomplete(walk.fail);
@@ -1145,6 +1159,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if ("unavailable" in drained) {
         return inconclusive(drained.unavailable, evidence);
       }
+      if ("refused" in drained) {
+        return fail(drained.refused, evidence);
+      }
       if ("fail" in drained) {
         return fail(drained.fail, evidence);
       }
@@ -1471,6 +1488,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         });
         if ("unavailable" in drained) {
           return inconclusive(drained.unavailable, evidence);
+        }
+        if ("refused" in drained) {
+          return fail(drained.refused, evidence);
         }
         if ("fail" in drained) {
           return fail(drained.fail, evidence);

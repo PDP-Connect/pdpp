@@ -143,7 +143,8 @@ it("an empty fixture inventory is missing evidence, not append-only inapplicabil
 // The existing first-page defect cannot detect a walk that misses page two.
 // The continuation requests repeat changes_since=beginning with the cursor
 // (Core §8: a page cursor is bound to the first page's context), and a refused
-// continuation under that full context is the product's answer: fail.
+// continuation under that full context fails RS-7 (serving a correct continuation) but is reported against the
+// RS-8 walk, not scored as early checkpoint issuance, because no delivered page carried one.
 // This loopback server serves the same pages in both runs, with one field
 // added on page two in the defective run. A null value still exposes the field.
 for (const [scenario, pageCount, outcome, observedPages] of [
@@ -157,7 +158,7 @@ for (const [scenario, pageCount, outcome, observedPages] of [
   ["walk exceeds the continuation budget", 52, "not-verified", 51],
   ["no non-terminal page", 1, "not-verified", 1],
   ["terminal page omits the checkpoint", 3, "not-verified", 3],
-  ["continuation is refused", 3, "fail", 2],
+  ["continuation is refused", 3, "not-verified", 2],
 ] as const) {
   it(`RS-8 ordinary sync reports ${scenario}`, async (t) => {
     const stream: SeededStream = {
@@ -293,11 +294,20 @@ for (const [scenario, pageCount, outcome, observedPages] of [
         );
       }
     }
-    if (outcome === "fail") {
-      assert.ok(
-        legacyDetail(result).includes(scenario === "continuation is refused" ? "returned 400" : "page 2"),
-        legacyDetail(result)
+    if (scenario === "continuation is refused") {
+      // No delivered page carried an early checkpoint, so RS-8 does not score the refusal as early issuance. RS-7
+      // covers a correct continuation being served, so the same stable refusal fails it.
+      assert.ok(legacyDetail(result).includes("returned 400"), legacyDetail(result));
+      assert.ok(legacyDetail(result).includes("carried no early checkpoint"), legacyDetail(result));
+      const enumeration = await runCase(
+        caseById("RS-7/beginning-sync-returns-known-visible-records"),
+        makeContext(adapter, [stream])
       );
+      assert.equal(legacyOutcomeName(enumeration.outcome), "fail", legacyDetail(enumeration));
+      assert.ok(legacyDetail(enumeration).includes("returned 400"), legacyDetail(enumeration));
+    }
+    if (outcome === "fail") {
+      assert.ok(legacyDetail(result).includes("page 2"), legacyDetail(result));
       const last = result.evidence?.at(-1);
       assert.ok(last);
       assert.equal(new URL(requestUrlOnWire(last) ?? "").searchParams.get("cursor"), "page-2");
