@@ -16,6 +16,7 @@ import type {
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { PROVIDER_ACTION_CASES } from "../src/tests/provider-action.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const ROW = { title: "Notebook", privateNote: "Unpublished manuscript" };
 const DENIED = { status: "denied" };
@@ -91,7 +92,7 @@ for (const [label, postEffect] of [
 ] as const) {
   it(`disclosure-failure-order fails on ${label}`, async () => {
     const result = await run(ORDER, provider(withPostEffect(postEffect)));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }
 
@@ -100,7 +101,7 @@ it("disclosure-failure-order stays Not verified when the failure boundary is not
     ORDER,
     provider(withPostEffect(() => ({ events: [append("only")], body: { status: "unavailable" } })))
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("action-only-receipt fails when the operation id carries the private note", async () => {
@@ -114,5 +115,5 @@ it("action-only-receipt fails when the operation id carries the private note", a
       return { events: [append(id)], body: { status: "stamped", operation_id: id } };
     })
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });

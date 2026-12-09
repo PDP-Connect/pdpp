@@ -11,6 +11,7 @@ import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import { RECORD_WIRE_CASES } from "../src/tests/record-wire.ts";
 import type { Script, ScriptedReply } from "./fixtures/scripted-target.ts";
 import { jsonReply, runAgainstScript } from "./fixtures/scripted-target.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const scenario = (caseId: string) => {
   const found = RECORD_WIRE_CASES.find((entry) => entry.caseId === caseId);
@@ -51,7 +52,7 @@ for (const [label, ownerRow] of [
       emissionTarget,
       [STREAM]
     );
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }
 
@@ -104,19 +105,19 @@ const served = (path: string) =>
 
 it("a blob fetch passes when the served fetch_url returns the stored bytes and omitting the instance is refused", async () => {
   const result = await blobRun({ fetchUrl: "/v1/blobs/B?instance_id=i1", named: served });
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("a blob fetch does not pass when fetch_url names another host", async () => {
   // Core 566 and 2354 require instance_id on fetch_url, not same-origin delivery. This mock cannot
   // answer the external host, so the suite has no byte evidence and must not fail the target.
   const result = await blobRun({ fetchUrl: "https://other.example/v1/blobs/B?instance_id=i1", named: served });
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("a blob fetch fails when fetch_url names another blob", async () => {
   const result = await blobRun({ fetchUrl: "/v1/blobs/different?instance_id=i1", named: served });
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 for (const status of [429, 503]) {
@@ -125,7 +126,7 @@ for (const status of [429, 503]) {
       fetchUrl: "/v1/blobs/B?instance_id=i1",
       named: () => ({ status, body: JSON.stringify({ error: { code: "rate_limit_exceeded" } }) }),
     });
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 }
 
@@ -134,7 +135,7 @@ it("a blob fetch does not pass when the instance-bearing read returns other byte
     fetchUrl: "/v1/blobs/B?instance_id=i1",
     named: () => ({ status: 200, body: Buffer.from("not the stored bytes") }),
   });
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("a blob fetch does not pass on a bare 302 as its positive control", async () => {
@@ -142,7 +143,7 @@ it("a blob fetch does not pass on a bare 302 as its positive control", async () 
     fetchUrl: "/v1/blobs/B?instance_id=i1",
     named: () => ({ status: 302, headers: { Location: "https://login.example/" } }),
   });
-  assert.notEqual(result.outcome, "pass", result.detail ?? "");
+  assert.notEqual(result.outcome, "pass", legacyDetail(result));
 });
 
 it("a blob fetch fails when omitting the instance returns the blob bytes under another member", async () => {
@@ -151,7 +152,7 @@ it("a blob fetch fails when omitting the instance returns the blob bytes under a
     named: served,
     omitted: { status: 400, body: JSON.stringify({ ...INVALID_REQUEST, content: BYTES.toString() }) },
   });
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 const SPARSE = "RS-30/missing-frozen-field-remains-absent-and-stored-null-remains-null";
@@ -180,10 +181,10 @@ const sparseFixture = () => ({
 
 it("a fixture record beyond the first page of 100 rows is Not verified, not a failure", async () => {
   const result = await runAgainstScript(scenario(SPARSE), sparseRead(true), sparseFixture);
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("a fixture record missing from a complete list is still a failure", async () => {
   const result = await runAgainstScript(scenario(SPARSE), sparseRead(false), sparseFixture);
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });

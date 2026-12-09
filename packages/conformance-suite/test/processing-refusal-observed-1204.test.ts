@@ -11,6 +11,7 @@ import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { PROCESSING_REFUSAL } from "../src/tests/processing-refusal.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 interface Answer {
   readonly body: unknown;
@@ -54,14 +55,14 @@ describe("AS-14 malformed permissions: observed answers decide before a missing 
       (clean) => clean,
       (clean) => clean
     );
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
   it("does not call a redirect that carries no credential an issuance", async () => {
     const result = await run(
       (clean) => clean,
       (clean, index) => (index === 1 ? { status: 302, body: {} } : clean)
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
   it("still fails a credential beside any status", async () => {
     for (const status of [200, 302, 400]) {
@@ -70,7 +71,7 @@ describe("AS-14 malformed permissions: observed answers decide before a missing 
         (clean) => clean,
         (clean, index) => (index === 1 ? { status, body: { access_token: "issued" } } : clean)
       );
-      assert.equal(result.outcome, "fail", `${status}: ${result.detail ?? ""}`);
+      assert.equal(legacyOutcomeName(result.outcome), "fail", `${status}: ${legacyDetail(result)}`);
     }
   });
   it("fails a wrong structured rejection although the ordinary control returned no token", async () => {
@@ -78,20 +79,20 @@ describe("AS-14 malformed permissions: observed answers decide before a missing 
       () => ({ status: 500, body: {} }),
       (clean, index) => (index === 2 ? { status: 400, body: { error: "invalid_request" } } : clean)
     );
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
   it("leaves all-clean refusals unverified when the ordinary control returned no token", async () => {
     const result = await run(
       () => ({ status: 500, body: {} }),
       () => refusal
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
   it("leaves an undecodable 5xx answer unverified, not failed", async () => {
     const result = await run(
       (clean) => clean,
       (clean, index) => (index === 1 ? { status: 500, body: "Internal Server Error" } : clean)
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });

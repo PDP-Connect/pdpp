@@ -1,10 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Import of an assessment made before outcomes were Pass, Fail, Not applicable and Not
-// verified. A legacy file said "skip", "unsupported" or "not-tested". Each row keeps its case
-// and its place; none becomes a pass, and none becomes Not applicable, because a legacy file
-// holds no Core condition and no evidence for one. Only suite-owned text and bounded labels
+// Import of an assessment made before outcomes were the six verdicts of NORMS v3 Rule 4. A legacy
+// file said "skip", "unsupported", "not-verified" or "not-tested". This module is the only place those
+// words are still read, as input. Each row keeps its case and its place; none becomes a pass, and none
+// becomes Not applicable, because a legacy file holds no Core condition and no evidence for one. A legacy
+// advisory becomes a Warning; every other outcome the suite cannot type becomes an Error whose reason says
+// the imported report carries no typed reason. Only suite-owned text and bounded labels
 // leave this module, so nothing the target said can reach a published copy. A case label is
 // published only when this suite registers that exact case; any other label (it may carry a
 // value the target chose) becomes a neutral row label, and the source label stays in a private
@@ -15,6 +17,8 @@ import { ALL_CASES } from "../suite.ts";
 import { markdownFromText } from "./assessment-markdown.ts";
 import { assessmentText } from "./assessment-view.ts";
 import type { AssessmentSubject } from "./result.ts";
+import type { Reason } from "./verdict.ts";
+import { reason } from "./verdict.ts";
 
 export class LegacyImportError extends Error {}
 
@@ -31,7 +35,8 @@ const LEGACY_OUTCOMES = [
 ] as const;
 type LegacyOutcome = (typeof LEGACY_OUTCOMES)[number];
 
-export type MigratedOutcome = "pass" | "fail" | "advisory" | "not-verified";
+/** What a legacy row becomes: Pass and Fail carry over, an advisory is a Warning, anything else cannot be typed. */
+export type MigratedOutcome = "pass" | "fail" | "warning" | "error";
 export type MigratedMethod = "protocol-visible" | "adapter-observed" | "not recorded";
 
 /** Scope label of every row whose source case this suite does not register. */
@@ -48,8 +53,8 @@ export interface MigratedRow {
   readonly legacyOutcome: LegacyOutcome;
   readonly method: MigratedMethod;
   readonly outcome: MigratedOutcome;
-  /** For Not verified: the input a new run must supply. Always present and never empty. */
-  readonly reason?: string;
+  /** For a Warning or an Error: why, as a typed reason. Always present for them, absent for Pass and Fail. */
+  readonly reason?: Reason;
   /** The numbered item or clause the case is filed under, or `unregistered`. */
   readonly scope: string;
   /** The assessed subject this row belongs to: the same public label as the assessment's subject. */
@@ -58,12 +63,13 @@ export interface MigratedRow {
 
 export interface MigratedAssessment {
   readonly counts: {
-    readonly advisory: number;
+    /** Rows with no typed reason: every legacy outcome other than pass, fail and advisory. */
+    readonly error: number;
     readonly fail: number;
     /** A legacy file never carries the evidence a Not applicable needs, so this is always zero. */
     readonly notApplicable: 0;
-    readonly notVerified: number;
     readonly pass: number;
+    readonly warning: number;
   };
   readonly deploymentScope: "test-deployment";
   readonly exitCode: 1 | 2;
@@ -77,7 +83,9 @@ export interface MigratedAssessment {
 
 const CASE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}(?:\/[A-Za-z0-9._-]{1,120})+$/u;
 
-const REASONS: Record<Exclude<LegacyOutcome, "pass" | "fail" | "advisory">, string> = {
+const REASONS: Record<Exclude<LegacyOutcome, "pass" | "fail">, string> = {
+  advisory:
+    "The legacy report recorded an advisory: the target met the MUSTs the case checks but not a SHOULD it also observed.",
   skip: "Original case reason unavailable. The legacy report recorded a skip without its cause; a new run must observe the case or name the missing input.",
   unsupported:
     "A legacy unsupported is not Not applicable. It needs the Core condition and a scoped claim or authoritative metadata that the capability is absent.",
@@ -142,10 +150,7 @@ function migrate(
   const { caseId, registered } = publicLabel(sourceId, ordinal);
   const assertion = suiteCases().get(caseId);
   const statuses = statusesOf(source.httpStatuses);
-  const outcome: MigratedOutcome =
-    legacyOutcome === "pass" || legacyOutcome === "fail" || legacyOutcome === "advisory"
-      ? legacyOutcome
-      : "not-verified";
+  const outcome = migratedOutcome(legacyOutcome);
   return {
     caseId,
     scope: registered ? (caseId.split("/", 1)[0] ?? caseId) : UNREGISTERED_SCOPE,
@@ -156,10 +161,26 @@ function migrate(
     outcome,
     method: methodOf(source.observation),
     ...(statuses && { httpStatuses: statuses }),
-    ...(outcome === "not-verified" && {
-      reason: REASONS[legacyOutcome as keyof typeof REASONS],
-    }),
+    ...(outcome !== "pass" && outcome !== "fail" && { reason: importedReason(outcome, legacyOutcome) }),
   };
+}
+
+function migratedOutcome(legacy: LegacyOutcome): MigratedOutcome {
+  switch (legacy) {
+    case "pass":
+    case "fail":
+      return legacy;
+    case "advisory":
+      return "warning";
+    default:
+      return "error";
+  }
+}
+
+/** The reason a row carries: a SHOULD departure for a Warning, else the suite's statement that the file has no typed reason. */
+function importedReason(outcome: "warning" | "error", legacy: LegacyOutcome): Reason {
+  const text = REASONS[legacy as keyof typeof REASONS];
+  return outcome === "warning" ? reason.shouldDeparture(text) : reason.suiteError(text);
 }
 
 interface ReadRows {
@@ -230,7 +251,7 @@ function readRows(input: unknown): ReadRows {
         const caseId = validId(id);
         add(caseId, (ordinal) => ({
           ...migrate(caseId, ordinal, "not-tested"),
-          reason: "The registered case did not run in the legacy assessment.",
+          reason: reason.suiteError("The registered case did not run in the legacy assessment."),
         }));
       }
     }
@@ -303,9 +324,9 @@ export function importLegacyAssessment(input: unknown, subject: AssessmentSubjec
   const counts = {
     pass: count("pass"),
     fail: count("fail"),
-    advisory: count("advisory"),
+    warning: count("warning"),
     notApplicable: 0 as const,
-    notVerified: count("not-verified"),
+    error: count("error"),
   };
   const exitCode = counts.fail > 0 ? 1 : 2;
   const named = `${publicOf.id} ${publicOf.version}`;
@@ -314,11 +335,11 @@ export function importLegacyAssessment(input: unknown, subject: AssessmentSubjec
     kind: "migrated-legacy-assessment",
     subject: publicOf,
     deploymentScope: "test-deployment",
-    header: `${lead} ${named} migrated from a legacy report: ${counts.pass} of ${rows.length} checks passed, ${counts.fail} failed, ${counts.notVerified} Not verified. This result does not establish complete conformance.`,
+    header: `${lead} ${named} migrated from a legacy report: ${counts.pass} of ${rows.length} checks passed, ${counts.fail} failed, ${counts.error} have no typed reason (Error). This result does not establish complete conformance.`,
     verdict:
       exitCode === 1
         ? "at least one legacy assertion failed"
-        : `assessment incomplete (${counts.notVerified} Not verified; migrated results carry no evidence references)`,
+        : `assessment incomplete (${counts.error} Error: migrated results carry no typed reason or evidence references)`,
     exitCode,
     counts,
     legacyTallies: tallies,
@@ -349,7 +370,7 @@ export function renderMigratedText(migrated: MigratedAssessment): string {
       lines.push(`  Asserts: ${assessmentText(row.assertion)}`);
     }
     if (row.reason) {
-      lines.push(`  Missing input: ${row.reason}`);
+      lines.push(`  Reason: ${row.reason.code} · ${row.reason.text}`);
     }
     if (row.httpStatuses) {
       lines.push(`  HTTP statuses: ${row.httpStatuses.join(", ")}`);

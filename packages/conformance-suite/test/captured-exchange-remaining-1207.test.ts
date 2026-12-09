@@ -19,6 +19,7 @@ import type { CapturedRequest } from "../src/harness/http-evidence-shape.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const SECRET = "tok_live_SECRET_VALUE";
 const LABELS = ["declaration:", "offer:", "artifact", "resolved grant"];
@@ -94,13 +95,13 @@ const CASES = [
 for (const caseId of CASES) {
   test(`${caseId} passes bare when no request was sent, and cites the request that was`, async () => {
     const bare = await run(caseId, new SelfTestAdapter());
-    assert.equal(bare.outcome, "pass");
+    assert.equal(legacyOutcomeName(bare.outcome), "pass");
     assert.deepEqual(bare.evidence ?? [], [], "an in-process decision cites no request");
 
     const sending: TargetAdapter = new SendingAdapter();
     sending.reviewExchange = () => ({ request: sent("/par"), status: 200 });
     const cited = await run(caseId, sending as SelfTestAdapter);
-    assert.equal(cited.outcome, "pass");
+    assert.equal(legacyOutcomeName(cited.outcome), "pass");
     assert.ok(cited.evidence?.length, "the sent request is cited");
     for (const exchange of cited.evidence ?? []) {
       assert.equal(exchange.request.method, "POST");
@@ -177,7 +178,7 @@ for (const [caseId, method] of [
       ]);
       // biome-ignore lint/performance/noAwaitInLoops: each mode owns its adapter
       const result = await runCase(found, context);
-      assert.equal(result.outcome, "pass", caseId);
+      assert.equal(legacyOutcomeName(result.outcome), "pass", caseId);
       if (!recorded) {
         assert.deepEqual(result.evidence ?? [], [], "no recorded request, nothing cited");
         continue;
@@ -196,12 +197,12 @@ for (const [caseId, method] of [
 test("the incomplete reference approval artifact fails with its recorded exchange", async () => {
   const caseId = "AS-15/final-approval-artifact-carries-resolved-terms";
   const bare = await run(caseId, new SelfTestAdapter());
-  assert.equal(bare.outcome, "fail");
+  assert.equal(legacyOutcomeName(bare.outcome), "fail");
   assert.deepEqual(bare.evidence ?? [], []);
   const adapter: TargetAdapter = new SendingAdapter();
   adapter.reviewExchange = () => ({ request: sent("/par"), status: 200 });
   const cited = await run(caseId, adapter as SelfTestAdapter);
-  assert.equal(cited.outcome, "fail");
+  assert.equal(legacyOutcomeName(cited.outcome), "fail");
   assert.ok(cited.evidence?.some(({ request }) => request.method === "POST"));
 });
 
@@ -211,10 +212,10 @@ for (const caseId of [
 ]) {
   test(`${caseId} cites the observed HTTP exchange while requiring an HTTPS fixture`, async () => {
     const bare = await run(caseId, new SelfTestAdapter());
-    assert.equal(bare.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(bare.outcome), "not-verified");
     assert.deepEqual(bare.evidence ?? [], []);
     const cited = await run(caseId, new SendingAdapter());
-    assert.equal(cited.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(cited.outcome), "not-verified");
     assert.ok(cited.evidence?.some(({ request }) => request.method === "POST"));
     assert.ok(cited.evidence?.every(({ request }) => request.url.startsWith("<target-origin>/")));
   });

@@ -10,6 +10,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_METADATA_CASES } from "../src/tests/resource-metadata.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyRecord } from "./legacy-record-kit.ts";
 
 async function runMetadataCase(caseId: string) {
@@ -28,7 +29,7 @@ const VERSION_CASE = "RS-11/exact-version-and-response-confirmation-variants";
 
 it("RS-11 passes on the clean self-test target", async () => {
   const result = await runMetadataCase(VERSION_CASE);
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("a refusal to select Core does not decide whitespace comparison or selected response confirmation", async (t) => {
@@ -73,7 +74,7 @@ it("an unsupported version reply fails if it echoes that identifier as selected"
       : send(input, init);
   });
   const result = await runMetadataCase("RS-11/unsupported-version-is-not-echoed");
-  assert.equal(result.outcome, "fail");
+  assert.equal(legacyOutcomeName(result.outcome), "fail");
 });
 
 it("a working exact-version control cannot cover a refused padded-version trial", async (t) => {
@@ -92,7 +93,7 @@ it("a working exact-version control cannot cover a refused padded-version trial"
   });
   const result = await runMetadataCase("RS-11/padded-version-keeps-identifier");
   assert.equal(padded, 1);
-  assert.equal(result.outcome, "fail");
+  assert.equal(legacyOutcomeName(result.outcome), "fail");
 });
 
 for (const status of [404, 405, 429, 503, 500]) {
@@ -107,7 +108,7 @@ for (const status of [404, 405, 429, 503, 500]) {
       return send(...args);
     });
     const result = await runMetadataCase(VERSION_CASE);
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 }
 
@@ -130,7 +131,7 @@ for (const status of [429, 503]) {
     try {
       const result = await runCase(found, makeContext(adapter, streams));
       assert.equal(interrupted, 1, "the selected-version records leg was intercepted");
-      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     } finally {
       await adapter.teardown();
     }

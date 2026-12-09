@@ -31,6 +31,7 @@ import { clauseById } from "../src/requirements/matrix.ts";
 import { DEFAULT_FIXTURES, SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import type { StreamFixture } from "../src/targets/self-test-server.ts";
 import { QUERY_SURFACE_CASES } from "../src/tests/query-surface.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 function caseById(caseId: string) {
   const found = QUERY_SURFACE_CASES.find((c) => c.caseId === caseId);
@@ -90,10 +91,10 @@ describe("RS-7/RS-8 applicability derives from seeded inventory and the kind of 
       // biome-ignore lint/performance/noAwaitInLoops: each case runs against its own isolated adapter instance.
       const result = await runAgainst(caseId, MUTABLE_PLUS_APPEND_ONLY);
       assert.equal(
-        result.outcome,
+        legacyOutcomeName(result.outcome),
         "pass",
         `${caseId} must pass against the self-test target, which serves a mutable_state stream and implements ` +
-          `changes_since. Got "${result.outcome}": ${result.detail ?? "(no detail)"}`
+          `changes_since. Got "${result.outcome}": ${legacyDetail(result)}`
       );
     }
   });
@@ -112,7 +113,7 @@ describe("RS-7/RS-8 applicability derives from seeded inventory and the kind of 
     // to serving a page cursor as a sync token would fail.
     const result = await runAgainst("RS-6/cursor-not-accepted-as-changes-since", MUTABLE_PLUS_APPEND_ONLY);
     assert.equal(
-      result.outcome,
+      legacyOutcomeName(result.outcome),
       "pass",
       'RS-6/cursor-not-accepted-as-changes-since must report "pass": a real page cursor is now obtainable ' +
         "from the fixture, and offering it as changes_since must be refused rather than served."
@@ -121,9 +122,9 @@ describe("RS-7/RS-8 applicability derives from seeded inventory and the kind of 
 
   it("requires a terminal sync token and a deletion tombstone on append-only streams", async () => {
     const terminal = await runAgainst("RS-8/terminal-page-carries-next-changes-since", APPEND_ONLY_ONLY);
-    assert.equal(terminal.outcome, "pass", terminal.detail ?? "");
+    assert.equal(legacyOutcomeName(terminal.outcome), "pass", legacyDetail(terminal));
     const deletion = await runAgainst("RS-7/deletion-surfaces-as-a-tombstone", APPEND_ONLY_ONLY);
-    assert.equal(deletion.outcome, "pass", deletion.detail ?? "");
+    assert.equal(legacyOutcomeName(deletion.outcome), "pass", legacyDetail(deletion));
   });
 });
 
@@ -133,7 +134,7 @@ it("an empty fixture inventory is missing evidence, not append-only inapplicabil
       "RS-7/deletion-surfaces-as-a-tombstone",
       "RS-8/terminal-page-carries-next-changes-since",
       "RS-6/cursor-not-accepted-as-changes-since",
-    ].map(async (caseId) => (await runAgainst(caseId, [])).outcome)
+    ].map(async (caseId) => legacyOutcomeName((await runAgainst(caseId, [])).outcome))
   );
   assert.deepEqual(outcomes, ["not-verified", "not-verified", "not-verified"]);
 });
@@ -251,12 +252,12 @@ for (const [scenario, pageCount, outcome, observedPages] of [
         }),
     };
     const result = await runCase(caseById("RS-8/no-sync-token-before-terminal-page"), makeContext(adapter, [stream]));
-    assert.equal(result.outcome, outcome, result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
     assert.equal(result.evidence?.length, observedPages);
     const clause = clauseById("4.4-15");
     assert.ok(clause);
     const placementReport = assessClause(clause, new Map([[result.caseId, result]]), new Set(["resource-server"]));
-    assert.equal(placementReport.result, outcome);
+    assert.equal(legacyOutcomeName(placementReport.result), outcome);
     assert.equal(placementReport.testedOn?.[0]?.exchanges.length, outcome === "pass" ? observedPages : undefined);
     if (
       scenario === "complete three-page walk" ||
@@ -269,7 +270,7 @@ for (const [scenario, pageCount, outcome, observedPages] of [
         makeContext(adapter, [stream])
       );
       const complete = scenario === "complete three-page walk";
-      assert.equal(enumeration.outcome, complete ? "pass" : "fail", enumeration.detail ?? "");
+      assert.equal(legacyOutcomeName(enumeration.outcome), complete ? "pass" : "fail", legacyDetail(enumeration));
       assert.equal(enumeration.evidence?.length, observedPages);
       const enumerationClause = clauseById("4.4-17");
       assert.ok(enumerationClause);
@@ -281,15 +282,15 @@ for (const [scenario, pageCount, outcome, observedPages] of [
       assert.equal(enumerationReport.result, complete ? "pass" : "fail");
       assert.equal(enumerationReport.testedOn?.[0]?.exchanges.length, complete ? observedPages : undefined);
       if (!complete) {
-        assert.ok(enumeration.detail?.includes("1 of 3 independently known visible records still missing"));
+        assert.ok(legacyDetail(enumeration).includes("1 of 3 independently known visible records still missing"));
         assert.equal(
-          enumeration.detail?.includes("supplied a checkpoint"),
+          legacyDetail(enumeration).includes("supplied a checkpoint"),
           scenario !== "page two drops a record and omits a checkpoint"
         );
       }
     }
     if (outcome === "fail") {
-      assert.ok(result.detail?.includes("page 2"), result.detail ?? "");
+      assert.ok(legacyDetail(result).includes("page 2"), legacyDetail(result));
       const last = result.evidence?.at(-1);
       assert.ok(last);
       assert.equal(new URL(requestUrlOnWire(last) ?? "").searchParams.get("cursor"), "page-2");
@@ -397,7 +398,7 @@ for (const [order, missing, omitInventory, expected] of [
       caseById("RS-7/beginning-sync-returns-known-visible-records"),
       makeContext(adapter, streams)
     );
-    assert.equal(result.outcome, expected, result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     assert.deepEqual(grants, [...order]);
     assert.deepEqual(
       reads,
@@ -408,15 +409,15 @@ for (const [order, missing, omitInventory, expected] of [
       reads.map((name) => `/v1/streams/${name}/records`)
     );
     if (expected === "fail") {
-      assert.ok(result.detail?.includes(`Stream "${missing}":`), result.detail ?? "");
+      assert.ok(legacyDetail(result).includes(`Stream "${missing}":`), legacyDetail(result));
     }
     if (expected === "not-verified") {
-      assert.ok(result.detail?.includes(`Stream "${omitInventory}":`), result.detail ?? "");
+      assert.ok(legacyDetail(result).includes(`Stream "${omitInventory}":`), legacyDetail(result));
     }
     const clause = clauseById("4.4-17");
     assert.ok(clause);
     const enumerationReport = assessClause(clause, new Map([[result.caseId, result]]), new Set(["resource-server"]));
-    assert.equal(enumerationReport.result, expected);
+    assert.equal(legacyOutcomeName(enumerationReport.result), expected);
     assert.equal(enumerationReport.testedOn?.[0]?.exchanges.length, expected === "pass" ? reads.length : undefined);
     if (expected === "pass") {
       grants.length = 0;
@@ -425,7 +426,11 @@ for (const [order, missing, omitInventory, expected] of [
         caseById("RS-8/no-sync-token-before-terminal-page"),
         makeContext(adapter, streams)
       );
-      assert.equal(placement.outcome, "not-verified", "one terminal page cannot observe early checkpoint placement");
+      assert.equal(
+        legacyOutcomeName(placement.outcome),
+        "not-verified",
+        "one terminal page cannot observe early checkpoint placement"
+      );
       assert.deepEqual(grants, [order[0]]);
       assert.deepEqual(reads, [order[0]]);
     }

@@ -17,6 +17,7 @@ import type {
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CONSENT_IDENTITY_CASES } from "../src/tests/consent-identity-evidence.ts";
 import { DATA_ACCESS } from "../src/tests/selection-request-shape.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const RETRIEVAL = "AS-48/retrieval-audit-shows-https-no-credentials-validated-hops-and-no-remote-schema";
 const ADDRESS = "AS-48/each-connection-uses-an-address-from-its-own-fresh-policy-decision";
@@ -32,7 +33,7 @@ async function outcome(caseId: string, selection: Partial<SelectionFixture>) {
   assert.ok(testCase, caseId);
   const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.selectionFixture = async () => ({ ...bare, ...selection });
-  return (await runCase(testCase, makeContext(adapter, []))).outcome;
+  return legacyOutcomeName((await runCase(testCase, makeContext(adapter, []))).outcome);
 }
 
 function attempt(hop: number, extra: Partial<DeclarationFetchAttempt> = {}): DeclarationFetchAttempt {

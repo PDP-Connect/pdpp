@@ -1,37 +1,59 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// TEMPORARY, with `src/report/interim-legacy.ts`. A case now stops with a typed outcome (not-run, inconclusive,
-// error) that names the action it needs. Every report still reads such an outcome as the string `not-verified`.
-// A test that checks what a report says reads the typed outcome through the same projection the report builders
-// use (`legacyAssertion`, `legacyStop`, or `legacyOutcomeName` for the label alone), so the claim it makes is the one
-// the report carries: the string, the cause and the missing input. A test of the typed reason itself asserts `outcome` and `reason.code` directly.
+// A case stops with a typed outcome (not-run, inconclusive, error) that names the action it needs. Many tests ask only
+// whether a case decided, and what it says it lacks, in the words they were first written with. `legacyAssertion`,
+// `legacyStop` and `legacyOutcomeName` read a typed outcome that way (see `legacy-view.ts`). A test of the typed
+// reason itself asserts `outcome` and `reason.code` directly and does not come through here.
 
 import type { FamilyAdapters } from "../src/harness/family.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
-import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
-import { interimLegacyOutcome } from "../src/report/interim-legacy.ts";
 import type { AssertionOutcome, AssertionResult } from "../src/report/result.ts";
+import type { Reason } from "../src/report/verdict.ts";
+import type { LegacyAssertionResult } from "./legacy-view.ts";
+import { legacyOutcome, legacyReasonText, legacyUndecided } from "./legacy-view.ts";
 
-/** A verdict's outcome as the old report names it: every outcome that decides nothing reads `not-verified`. */
-export const legacyOutcomeName = (outcome: string | undefined): string | undefined =>
-  outcome === "inconclusive" || outcome === "not-run" || outcome === "error" ? "not-verified" : outcome;
+/** A verdict's outcome as the oldest assertions name it: every outcome that decides nothing reads `not-verified`. */
+export function legacyOutcomeName(outcome: string): string;
+export function legacyOutcomeName(outcome: string | undefined): string | undefined;
+export function legacyOutcomeName(outcome: string | undefined): string | undefined {
+  if (outcome === "inconclusive" || outcome === "not-run" || outcome === "error" || outcome === "uncovered") {
+    return "not-verified";
+  }
+  return outcome === "warning" ? "advisory" : outcome;
+}
 
-/** A family-case result as the report builders read it, with its cause and missing input. */
-export const legacyAssertion = (result: AssertionResult): LegacyAssertionResult => interimLegacyOutcome(result);
+/** A result's detail as the oldest assertions read it: its own detail, else the text of its typed reason. */
+export function legacyDetail(result: { readonly detail?: string; readonly reason?: Reason } | undefined): string {
+  return result?.detail ?? (result?.reason ? legacyReasonText(result.reason) : "");
+}
 
-/** What an undecided result says it needs, as the old report words it. Empty for a decided result. */
+/** A family-case result with its owner and what it lacks, as the oldest assertions read it. */
+export const legacyAssertion = (result: AssertionResult): LegacyAssertionResult => legacyOutcome(result);
+
+/** Who owns what a case result lacks and which record blocks it, as the oldest `cause` and `blockedBy` fields say it. */
+export const legacyWhy = (
+  result: { readonly reason?: Reason } | undefined
+): { readonly blockedBy: string | undefined; readonly cause: "suite" | "target" | undefined } => {
+  if (!result?.reason) {
+    return { cause: undefined, blockedBy: undefined };
+  }
+  const { blockedBy, cause } = legacyUndecided(result.reason);
+  return { cause, blockedBy };
+};
+
+/** What an undecided result says it needs. Empty for a decided result. */
 export const missingInputOf = (result: AssertionResult): string => {
   const view = legacyAssertion(result);
   return view.outcome === "not-verified" ? view.missingInput : "";
 };
 
-/** A case outcome that carries no case id, read as the report builders read it. */
+/** A case outcome that carries no case id, read as `legacyAssertion` reads a result. */
 export const legacyStop = (outcome: AssertionOutcome): LegacyAssertionResult =>
   legacyAssertion({ caseId: "fixture", ...outcome });
 
-/** `runFamilyAssertions`, with each result read as the report builders read it. */
+/** `runFamilyAssertions`, with each result read as `legacyAssertion` reads it. */
 export async function runLegacyFamilyAssertions<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   adapter: Parameters<typeof runFamilyAssertions>[1]
@@ -39,7 +61,7 @@ export async function runLegacyFamilyAssertions<Kind extends keyof FamilyAdapter
   return (await runFamilyAssertions(testCase, adapter)).map(legacyAssertion);
 }
 
-/** The typed results a report builder reads, and the same results as the old report names them. */
+/** The typed results, and the same results read as `legacyAssertion` reads them. */
 export async function runFamilyBoth<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   adapter: Parameters<typeof runFamilyAssertions>[1]
@@ -48,7 +70,7 @@ export async function runFamilyBoth<Kind extends keyof FamilyAdapters>(
   return { typed, legacy: typed.map(legacyAssertion) };
 }
 
-/** `runFamilyCase`, with the result read as the report builders read it. */
+/** `runFamilyCase`, with the result read as `legacyAssertion` reads it. */
 export async function runLegacyFamilyCase<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   adapter: Parameters<typeof runFamilyCase>[1]

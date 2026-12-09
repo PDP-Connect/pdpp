@@ -11,6 +11,7 @@ import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const CASE_ID = "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier";
 
@@ -44,15 +45,15 @@ async function run(drop: (view: string) => "keep" | "strip" | "refuse") {
 
 it("a client that drops a later URI-like view after selecting by view fails", async () => {
   const result = await run((view) => (view.startsWith("https://Example.COM") ? "strip" : "keep"));
-  assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("an interrupted later URI-like view is not verified even after selecting by view", async () => {
   const result = await run((view) => (view.startsWith("HTTP://fixture") ? "refuse" : "keep"));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("a client that sends no view for the plain control stays unresolved", async () => {
   const result = await run(() => "strip");
-  assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });

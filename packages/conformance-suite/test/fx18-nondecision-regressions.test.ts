@@ -11,6 +11,7 @@ import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure
 import { LIFECYCLE_ORDERING_CASES } from "../src/tests/lifecycle-ordering.ts";
 import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
 import { json, lifecycleTarget, rewriteGrants, runWithWireEdit } from "./fixtures/lifecycle-target.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const find = (cases: readonly ConformanceCase[], suffix: string) => {
   const scenario = cases.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
@@ -27,7 +28,7 @@ it("keeps an unavailable received-stage report unverified", async () => {
       ? Promise.resolve(outage())
       : forward()
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("keeps an unavailable restored election query unverified", async () => {
@@ -46,7 +47,7 @@ it("keeps an unavailable restored election query unverified", async () => {
   const result = await runWithWireEdit(scenario, target, async (request, forward) =>
     restored && request.url.endsWith("/lifecycle") ? outage() : forward()
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("keeps a non-decision restored read unverified", async () => {
@@ -66,7 +67,7 @@ it("keeps a non-decision restored read unverified", async () => {
     };
   });
   const result = await runWithWireEdit(scenario, target, async (_request, forward) => forward());
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("does not treat a redirect after compaction restore as a readable grant", async () => {
@@ -86,7 +87,7 @@ it("does not treat a redirect after compaction restore as a readable grant", asy
     };
   });
   const result = await runWithWireEdit(scenario, target, async (_request, forward) => forward());
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("keeps an unavailable incomplete owner-disconnect request unverified", async () => {
@@ -101,7 +102,7 @@ it("keeps an unavailable incomplete owner-disconnect request unverified", async 
     };
   });
   const result = await runWithWireEdit(scenario, target, async (_request, forward) => forward());
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("keeps an unavailable disabled-token lifecycle query unverified", async () => {
@@ -120,7 +121,7 @@ it("keeps an unavailable disabled-token lifecycle query unverified", async () =>
   const result = await runWithWireEdit(scenario, target, async (request, forward) =>
     disabled && request.url.endsWith("/lifecycle") ? outage() : forward()
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("keeps an unavailable current-family disposition unverified", async () => {
@@ -136,7 +137,7 @@ it("keeps an unavailable current-family disposition unverified", async () => {
     };
   });
   const result = await runWithWireEdit(scenario, target, async (_request, forward) => forward());
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("keeps an unavailable post-compaction lifecycle query unverified", async () => {
@@ -155,7 +156,7 @@ it("keeps an unavailable post-compaction lifecycle query unverified", async () =
   const result = await runWithWireEdit(scenario, target, async (request, forward) =>
     compacted && request.url.endsWith("/lifecycle") ? outage() : forward()
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("keeps a decoded active lifecycle contradiction when the later control query is unavailable", async () => {
@@ -185,7 +186,7 @@ it("keeps a decoded active lifecycle contradiction when the later control query 
     }
     return json(429, { error: "temporarily_unavailable" });
   });
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("HTTP 501 after acknowledged current-family revocation is missing lifecycle evidence", async () => {
@@ -205,7 +206,7 @@ it("HTTP 501 after acknowledged current-family revocation is missing lifecycle e
   const result = await runWithWireEdit(scenario, target, async (request, forward) =>
     conveyed && request.url.endsWith("/lifecycle") ? json(501, {}) : forward()
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("missing introspection after takeover is not evidence that durable revocation changed", async () => {
@@ -226,5 +227,5 @@ it("missing introspection after takeover is not evidence that durable revocation
     };
   });
   const result = await runWithWireEdit(scenario, target, (_request, forward) => forward());
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });

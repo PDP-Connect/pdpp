@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CaseStop, needed, stop, stopOutcomeOf } from "../src/harness/case-stop.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
-import { interimLegacyCaseVerdict, interimLegacyOutcome, interimLegacyRecord } from "../src/report/interim-legacy.ts";
 import type { Reason } from "../src/report/verdict.ts";
 import {
   blocksClaim,
@@ -19,6 +18,7 @@ import {
 } from "../src/report/verdict.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyCaseVerdict, legacyOutcome, legacyRecordOutcome } from "./legacy-view.ts";
 
 const WITHOUT_EVIDENCE = /without evidence/u;
 const UNKNOWN_CORE_DUTY = /Unknown Core duty level/u;
@@ -112,7 +112,7 @@ test("6: a refusal asks for a successful bound step, not for a control that was 
 });
 
 test("7: a legacy erratum never asks the product developer to act", () => {
-  const input = interimLegacyOutcome({
+  const input = legacyOutcome({
     caseId: "fixture",
     outcome: "not-run",
     reason: reason.input(INPUT.statementTrustRoot, "Programme trust root is pending"),
@@ -128,10 +128,10 @@ test("7: a legacy erratum never asks the product developer to act", () => {
 test("8: every legacy reason text surface removes dummy credentials", () => {
   const dummy = "Authorization: Bearer fixture-token-123456789";
   const reasonText = reason.adapterError(dummy);
-  const caseResult = interimLegacyOutcome({ caseId: "fixture", outcome: "error", reason: reasonText });
-  const recordResult = interimLegacyRecord(selected([reasonText]));
-  const uncovered = interimLegacyRecord({ record, caseIds: [], state: "uncovered", why: "permission", text: dummy });
-  const uncoveredGap = interimLegacyRecord({ record, caseIds: [], state: "uncovered", why: "no-case", text: dummy });
+  const caseResult = legacyOutcome({ caseId: "fixture", outcome: "error", reason: reasonText });
+  const recordResult = legacyRecordOutcome(selected([reasonText]));
+  const uncovered = legacyRecordOutcome({ record, caseIds: [], state: "uncovered", why: "permission", text: dummy });
+  const uncoveredGap = legacyRecordOutcome({ record, caseIds: [], state: "uncovered", why: "no-case", text: dummy });
   assert.doesNotMatch(JSON.stringify([caseResult, recordResult, uncovered, uncoveredGap]), FIXTURE_TOKEN);
   assert.match(JSON.stringify([caseResult, recordResult, uncovered, uncoveredGap]), REDACTED);
 });
@@ -140,12 +140,12 @@ test("9: suite work takes precedence in a legacy record, and an empty undecided 
   const target = reason.fixture("owner", "Does not have actor fixture");
   const programme = reason.input(INPUT.statementTrustRoot, "The trust root was missing");
   const suite = reason.suiteError("Suite could not judge the answer");
-  assert.equal(interimLegacyRecord(selected([target, programme, suite])).cause, "suite");
-  assert.equal(interimLegacyRecord(selected([suite, programme, target])).cause, "suite");
-  const [, programmeReason] = interimLegacyRecord(selected([target, programme])).missingInputs;
+  assert.equal(legacyRecordOutcome(selected([target, programme, suite])).cause, "suite");
+  assert.equal(legacyRecordOutcome(selected([suite, programme, target])).cause, "suite");
+  const [, programmeReason] = legacyRecordOutcome(selected([target, programme])).missingInputs;
   assert.ok(programmeReason, "the programme reason must be retained");
   assert.match(programmeReason, PROGRAMME);
-  assert.throws(() => interimLegacyRecord(selected([])), LEAST_ONE_REASON);
+  assert.throws(() => legacyRecordOutcome(selected([])), LEAST_ONE_REASON);
 });
 
 test("10: malformed codes and blank reasons are refused, but false is observed", () => {
@@ -167,13 +167,13 @@ test("11: a SHOULD departure keeps the established non-blocking legacy case labe
   const folded = foldFailForLevel("should", "Authorization: Bearer fixture-should-123456789");
   assert.equal(folded.verdict, "warning");
   assert.equal(blocksClaim(folded.verdict), false);
-  const legacy = interimLegacyCaseVerdict({
+  const legacy = legacyCaseVerdict({
     outcome: "warning",
     reason: reason.shouldDeparture(folded.reason.text),
   });
   assert.equal(legacy.outcome, "advisory");
-  assert.doesNotMatch(legacy.detail ?? "", FIXTURE_SHOULD);
-  const pending = interimLegacyRecord({
+  assert.doesNotMatch(legacy.detail, FIXTURE_SHOULD);
+  const pending = legacyRecordOutcome({
     ...selected([reason.pendingErrata("E-2", "Programme is clarifying this rule")]),
     verdict: "warning",
   });

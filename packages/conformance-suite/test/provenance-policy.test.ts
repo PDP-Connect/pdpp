@@ -24,7 +24,7 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import type { ProvenancePolicyFixture } from "../src/harness/record-operator-fixture.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { PROVENANCE_POLICY_CASES } from "../src/tests/provenance-policy.ts";
-import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 type Treatment = "as-known" | "as-unknown" | "refuse";
 
@@ -136,34 +136,37 @@ function detailHas(detail: string | undefined, expected: string) {
 describe("6.7-3 against a deployment with a configured known-provenance rule", () => {
   it("fails an RS that routes the unrecognized kind down the known-only path", async () => {
     const result = await run("as-known");
-    assert.equal(result.outcome, "fail");
-    detailHas(result.detail, "routed as a known provenance class");
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
+    detailHas(legacyDetail(result), "routed as a known provenance class");
   });
 
   it("passes an RS that treats the unrecognized kind as unknown", async () => {
-    assert.equal((await run("as-unknown")).outcome, "pass");
+    assert.equal(legacyOutcomeName((await run("as-unknown")).outcome), "pass");
   });
 
   it("passes an RS that refuses the unrecognized kind, though Core does not require it", async () => {
-    assert.equal((await run("refuse")).outcome, "pass");
+    assert.equal(legacyOutcomeName((await run("refuse")).outcome), "pass");
   });
 
   it("uses the separately supplied policy digest when the operator provides one", async () => {
-    assert.equal((await run("as-unknown", { pins: { provenancePolicySha256: sha256(POLICY) } })).outcome, "pass");
+    assert.equal(
+      legacyOutcomeName((await run("as-unknown", { pins: { provenancePolicySha256: sha256(POLICY) } })).outcome),
+      "pass"
+    );
     assert.equal(legacyOutcomeName((await run("as-unknown", { pins: {} })).outcome), "not-verified");
     assert.equal(legacyOutcomeName((await run("as-unknown", { unknownStatus: 503 })).outcome), "not-verified");
     assert.equal(legacyOutcomeName((await run("refuse", { unknownStatus: 503 })).outcome), "not-verified");
     const mismatched = await run("as-known", { pins: { provenancePolicySha256: sha256(Buffer.from("other")) } });
     assert.equal(legacyOutcomeName(mismatched.outcome), "not-verified");
-    detailHas(mismatched.detail, "separately supplied digest");
+    detailHas(legacyDetail(mismatched), "separately supplied digest");
   });
 });
 
 describe("absent or unconvincing evidence leaves 6.7-3 unverified", () => {
   const skipped = async (treatment: Treatment, options: Options, expected: string) => {
     const result = await run(treatment, options);
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
-    detailHas(result.detail, expected);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    detailHas(legacyDetail(result), expected);
   };
 
   it("skips a deployment with no policy, even when the RS would misroute", async () => {
@@ -239,7 +242,7 @@ it("does not count a blank error code and does not echo a routing observation", 
     },
   });
   assert.equal(legacyOutcomeName(unrouted.outcome), "not-verified");
-  assert.equal(unrouted.detail?.includes(unknownRouting), false);
+  assert.equal(legacyDetail(unrouted).includes(unknownRouting), false);
 });
 
 describe("6.7-3 an observed violation is not hidden by a broken control", () => {
@@ -252,8 +255,8 @@ describe("6.7-3 an observed violation is not hidden by a broken control", () => 
     ] satisfies Options[]) {
       // biome-ignore lint/performance/noAwaitInLoops: each option needs a fresh loopback RS.
       const result = await run("as-known", options);
-      assert.equal(result.outcome, "fail", `${JSON.stringify(options)}: ${result.detail ?? ""}`);
-      detailHas(result.detail, "routed as a known provenance class");
+      assert.equal(legacyOutcomeName(result.outcome), "fail", `${JSON.stringify(options)}: ${legacyDetail(result)}`);
+      detailHas(legacyDetail(result), "routed as a known provenance class");
     }
   });
 });
@@ -261,8 +264,8 @@ describe("6.7-3 an observed violation is not hidden by a broken control", () => 
 describe("6.7-3 the sibling grants must differ only in source.kind", () => {
   const skipped = async (treatment: Treatment, options: Options, expected: string) => {
     const result = await run(treatment, options);
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
-    detailHas(result.detail, expected);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    detailHas(legacyDetail(result), expected);
   };
 
   it("skips siblings that name different instances: the refusal may be a missing instance", async () => {
@@ -286,9 +289,9 @@ describe("6.7-3 the sibling grants must differ only in source.kind", () => {
       await skipped("refuse", { refusal }, "did not establish an authorization refusal");
     }
     const invalidToken = await run("refuse", { unknownRefusal: { status: 401, code: "invalid_token" } });
-    assert.equal(legacyOutcomeName(invalidToken.outcome), "not-verified", invalidToken.detail ?? "");
+    assert.equal(legacyOutcomeName(invalidToken.outcome), "not-verified", legacyDetail(invalidToken));
     assert.equal(
-      (await run("refuse", { unknownRefusal: { status: 403, code: "insufficient_scope" } })).outcome,
+      legacyOutcomeName((await run("refuse", { unknownRefusal: { status: 403, code: "insufficient_scope" } })).outcome),
       "pass"
     );
   });

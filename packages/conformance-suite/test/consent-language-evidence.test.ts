@@ -18,6 +18,7 @@ import type {
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CONSENT_LANGUAGE_CASES } from "../src/tests/consent-language-evidence.ts";
 import { PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "../src/tests/selection-request-shape.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 // Representative statements drawn from the locked Core, Recipient commitments and approval.
 const WORDING: Readonly<Record<DisclosureFacet, string>> = {
@@ -376,9 +377,9 @@ const TRIALS: readonly (readonly [string, string | undefined, string, RegExp?])[
 for (const [caseId, defect, expected, detail] of TRIALS) {
   it(`${caseId} ${defect ?? "conforming capture"} is ${expected}`, async () => {
     const result = await outcome(caseId, fixture(defect));
-    assert.equal(result.outcome, expected, result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     if (detail) {
-      assert.match(result.detail ?? "", detail);
+      assert.match(legacyDetail(result), detail);
     }
   });
 }
@@ -389,8 +390,8 @@ for (const facet of Object.keys(WORDING)) {
   }
   it(`held-data review fails when it omits ${facet}`, async () => {
     const result = await outcome(ID.held, fixture(`omit-${facet}`));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
-    assert.equal(result.detail?.split("the display omits ")[1], `${facet}.`);
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+    assert.equal(legacyDetail(result).split("the display omits ")[1], `${facet}.`);
   });
 }
 
@@ -401,6 +402,6 @@ it("cases skip without their hooks", async () => {
     adapter.selectionFixture = async () => bare;
     // biome-ignore lint/performance/noAwaitInLoops: one bare fixture per case.
     const result = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(result.outcome, "not-verified", testCase.caseId);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", testCase.caseId);
   }
 });

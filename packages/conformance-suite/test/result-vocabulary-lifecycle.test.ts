@@ -4,10 +4,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CaseStop, stop } from "../src/harness/case-stop.ts";
-import { interimLegacyCaseVerdict } from "../src/report/interim-legacy.ts";
 import { ownerOf } from "../src/report/verdict.ts";
 import { deploymentCase } from "../src/tests/lifecycle-case.ts";
 import * as ownerLifecycle from "../src/tests/owner-lifecycle-kit.ts";
+import { legacyCaseVerdict } from "./legacy-view.ts";
 
 test("A4b: missing isolated lifecycle controls are a developer action, not suite work", async () => {
   const lifecycle = deploymentCase(
@@ -22,7 +22,7 @@ test("A4b: missing isolated lifecycle controls are a developer action, not suite
   assert.ok("reason" in raw);
   assert.equal(raw.reason.code, "control:lifecycleDeployment");
   assert.equal(ownerOf(raw.reason.code), "developer");
-  const legacy = interimLegacyCaseVerdict(raw);
+  const legacy = legacyCaseVerdict(raw);
   assert.equal(legacy.outcome, "not-verified");
   assert.ok("cause" in legacy);
   assert.equal(legacy.cause, "target");

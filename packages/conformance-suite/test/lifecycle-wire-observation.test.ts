@@ -29,6 +29,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const ISSUER = "https://as.example";
 const ENDPOINT = "https://as.example/lifecycle";
@@ -1291,7 +1292,7 @@ it("observes the stand-in's original recovery construction independently of peer
     const client = await createPdppClientUnderTest(fault ? [fault] : []);
     t.after(() => client.fixture.close());
     const verdict = await runCase(testCase, { ...makeContext(new SelfTestAdapter(), []), client });
-    assert.equal(verdict.outcome, fault ? "fail" : "pass", verdict.detail ?? fault ?? "");
+    assert.equal(legacyOutcomeName(verdict.outcome), fault ? "fail" : "pass", legacyDetail(verdict));
   }
 });
 
@@ -1371,7 +1372,7 @@ const outcomes = (wire: ((origin: string) => LifecycleWireTrace | null) | undefi
     for (const scenario of LIFECYCLE_WIRE_OBSERVATION_CASES) {
       // biome-ignore lint/performance/noAwaitInLoops: Each case opens and closes its own fixture.
       const result = await runCase(scenario, makeContext(targetFor(wire, metadataUrl, origin), []));
-      results[scenario.caseId] = { outcome: result.outcome, detail: result.detail ?? "" };
+      results[scenario.caseId] = { outcome: legacyOutcomeName(result.outcome), detail: legacyDetail(result) };
     }
     return results;
   });
@@ -1431,7 +1432,7 @@ it("never passes a deployment on synthetic fixture records, absent records or a 
       assert.equal(outcome, "not-verified", `${caseId}: ${detail}`);
     }
   }
-  assert.ok(noReader.every((outcome) => outcome === "not-verified"));
+  assert.ok(noReader.every((outcome) => legacyOutcomeName(outcome) === "not-verified"));
 });
 
 it("fails each case when the operator's own records show the departure the case guards", async () => {
@@ -1525,7 +1526,7 @@ it("fails each case when the operator's own records show the departure the case 
       mutate(trace);
       return trace;
     });
-    assert.equal(results[caseId]?.outcome, "fail", `${caseId}: ${results[caseId]?.detail}`);
+    assert.equal(legacyOutcomeName(results[caseId]?.outcome), "fail", `${caseId}: ${results[caseId]?.detail}`);
   }
 });
 

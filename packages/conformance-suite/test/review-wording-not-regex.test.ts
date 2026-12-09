@@ -6,10 +6,10 @@ import { test } from "node:test";
 import type { AuthorizationReview } from "../src/harness/families/authorization.ts";
 import type { DisclosureStatement } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
-import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+import type { LegacyAssertionResult } from "./legacy-view.ts";
 
 const HELD = "AS-45/authorization-family-post-ending-disclosure";
 const PROCESSORS = "AS-56a/authorization-family-independent-recipient-disclosure";

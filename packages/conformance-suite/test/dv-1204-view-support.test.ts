@@ -12,6 +12,7 @@ import { describe, it } from "node:test";
 import type { SeededStream, SelectionOutcome, TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { VIEW_CASES } from "../src/tests/views.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const STREAM = { name: "items", fields: ["id", "title"] } as unknown as SeededStream;
 
@@ -38,15 +39,15 @@ describe("AS-12 selected-view support judges the authorization outcome", () => {
   const run = (outcome: SelectionOutcome) => runCase(viewCase, makeContext(viewAdapter(outcome), [STREAM]));
   it("a 302 carrying invalid_authorization_details fails", async () => {
     const result = await run({ status: 302, errorCode: "invalid_authorization_details" });
-    assert.equal(result.outcome, "fail");
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
   });
   it("a 302 with no terminal outcome is not verified", async () => {
     const result = await run({ status: 302 });
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   });
   it("a 200 acceptance still passes", async () => {
     const result = await run({ status: 200 });
-    assert.equal(result.outcome, "pass");
+    assert.equal(legacyOutcomeName(result.outcome), "pass");
   });
 
   it("fails when a later declared view includes a field outside its stream schema", async () => {
@@ -55,7 +56,7 @@ describe("AS-12 selected-view support judges the authorization outcome", () => {
       { stream: "items", view: "extended", fields: ["private"] },
     ]);
     const result = await runCase(viewCase, makeContext(adapter, [STREAM]));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 });
 
@@ -75,11 +76,11 @@ describe("AS-2 view and fields treats authorization redirects as decisions", () 
 
   it("passes when the invalid combination redirects with the required error", async () => {
     const result = await run([acceptedPar, { status: 302, errorCode: "invalid_authorization_details" }]);
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 
   it("does not fail a redirect with no authorization outcome", async () => {
     const result = await run([acceptedPar, { status: 302 }]);
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });

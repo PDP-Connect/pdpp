@@ -1,23 +1,22 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Tests that predate the typed record results assert a record's outcome, missing inputs and cause in the old report
-// vocabulary, and the old record counts. The legacy report (`report.json`) still speaks that vocabulary until step A8,
-// so these helpers read a typed record through the interim projection the legacy report itself uses. A test that
-// asserts a verdict, a reason or a state of the new model reads the record directly instead.
+// Tests that predate the typed record results assert a record's outcome, missing inputs and cause in the oldest words,
+// and the old record counts. These helpers read a typed record that way (see `legacy-view.ts`). A test that asserts a
+// verdict, a reason or a state of the model reads the record directly instead.
 
 import assert from "node:assert/strict";
-import type { LegacyRecordOutcome } from "../src/report/interim-legacy.ts";
-import { interimLegacyRecord } from "../src/report/interim-legacy.ts";
 import type { RecordResult, SelectedRecord } from "../src/report/record-result.ts";
 import type { AssessmentReport } from "../src/report/result.ts";
 import { isScopedPass } from "../src/report/result.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import type { LegacyRecordOutcome } from "./legacy-view.ts";
+import { legacyRecordOutcome } from "./legacy-view.ts";
 
 /** One record in the old vocabulary. A record the test looks up and does not find is a failure of the test. */
 export function legacyRecord(row: RecordResult | undefined): LegacyRecordOutcome {
   assert.ok(row, "the record is in the report");
-  return interimLegacyRecord(row);
+  return legacyRecordOutcome(row);
 }
 
 /** A record of a role the subject does not claim was outside the old report's records. */
@@ -28,10 +27,10 @@ export const isUnclaimedRole = (row: RecordResult): boolean =>
 export const inScopeRecords = (report: AssessmentReport): readonly RecordResult[] =>
   report.records.filter((row) => !isUnclaimedRole(row));
 
-/** The old `AssessmentCounts`, derived from the typed records through the interim projection. */
+/** The old `AssessmentCounts`, derived from the typed records. */
 export function legacyCounts(report: AssessmentReport) {
   const inScope = inScopeRecords(report);
-  const legacy = inScope.map((row) => ({ row, ...interimLegacyRecord(row) }));
+  const legacy = inScope.map((row) => ({ row, ...legacyRecordOutcome(row) }));
   const count = (outcome: string) => legacy.filter((entry) => entry.outcome === outcome).length;
   const unverified = legacy.filter((entry) => entry.outcome === "not-verified");
   const scopedPass = inScope.filter(isScopedPass).length;

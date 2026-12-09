@@ -16,6 +16,7 @@ import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts
 import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 import type { Patch } from "./fixtures/lifecycle-decided.ts";
 import { expectOutcomes, targetWith } from "./fixtures/lifecycle-decided.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const durability = (suffix: string) => LIFECYCLE_DURABILITY_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
 const row = (suffix: string, label: string, patch: Patch, expected: string, defect?: LifecycleDefect) =>
@@ -325,8 +326,8 @@ it("fresh recipient approval and transfer binding are independently reported", a
         },
       };
     });
-    assert.equal(outcomeForRecord(result, failed)?.outcome, "fail");
-    assert.equal(outcomeForRecord(result, passed)?.outcome, "pass");
+    assert.equal(legacyOutcomeName(outcomeForRecord(result, failed)?.outcome), "fail");
+    assert.equal(legacyOutcomeName(outcomeForRecord(result, passed)?.outcome), "pass");
   }
 });
 
@@ -349,9 +350,9 @@ it("mixed recovery refusal has its own result even if ordinary recovery fails", 
     };
   const mixedFault = await lifecycleRecord(RECOVERY, recoveryFault(true));
   const ordinary = await lifecycleRecord(RECOVERY, recoveryFault(false));
-  assert.equal(outcomeForRecord(mixedFault, "D3-4")?.outcome, "fail");
-  assert.equal(ordinary.outcome, "fail");
-  assert.equal(outcomeForRecord(ordinary, "D3-4")?.outcome, "pass");
+  assert.equal(legacyOutcomeName(outcomeForRecord(mixedFault, "D3-4")?.outcome), "fail");
+  assert.equal(legacyOutcomeName(ordinary.outcome), "fail");
+  assert.equal(legacyOutcomeName(outcomeForRecord(ordinary, "D3-4")?.outcome), "pass");
 });
 
 interface LifecycleBody {
@@ -394,19 +395,19 @@ it("D2 distinguishes expired-token authentication, error handling and category l
   });
   const scenario = "D2-expired-token-and-indistinguishable-grant-errors";
   const write = await lifecycleRecord(scenario);
-  assert.equal(outcomeForRecord(write, "D2-1")?.outcome, "fail");
-  assert.equal(outcomeForRecord(write, "D2-2")?.outcome, "pass");
-  assert.equal(outcomeForRecord(write, "D2-3")?.outcome, "pass");
+  assert.equal(legacyOutcomeName(outcomeForRecord(write, "D2-1")?.outcome), "fail");
+  assert.equal(legacyOutcomeName(outcomeForRecord(write, "D2-2")?.outcome), "pass");
+  assert.equal(legacyOutcomeName(outcomeForRecord(write, "D2-3")?.outcome), "pass");
   fault = "error";
   const error = await lifecycleRecord(scenario);
-  assert.equal(outcomeForRecord(error, "D2-1")?.outcome, "pass");
-  assert.equal(outcomeForRecord(error, "D2-2")?.outcome, "fail");
-  assert.equal(outcomeForRecord(error, "D2-3")?.outcome, "pass");
+  assert.equal(legacyOutcomeName(outcomeForRecord(error, "D2-1")?.outcome), "pass");
+  assert.equal(legacyOutcomeName(outcomeForRecord(error, "D2-2")?.outcome), "fail");
+  assert.equal(legacyOutcomeName(outcomeForRecord(error, "D2-3")?.outcome), "pass");
   fault = "field";
   denied = 0;
   const discriminator = await lifecycleRecord(scenario);
-  assert.equal(outcomeForRecord(discriminator, "D2-3")?.outcome, "fail");
-  assert.equal(outcomeForRecord(discriminator, "D2-1")?.outcome, "pass");
+  assert.equal(legacyOutcomeName(outcomeForRecord(discriminator, "D2-3")?.outcome), "fail");
+  assert.equal(legacyOutcomeName(outcomeForRecord(discriminator, "D2-1")?.outcome), "pass");
 });
 
 it("a later exchange failure keeps a previously observed lifecycle record failure", async (t) => {
@@ -423,10 +424,10 @@ it("a later exchange failure keeps a previously observed lifecycle record failur
     return jsonReply(reply, { grants: [{ ...answer, error: "invalid_request" }] });
   });
   const result = await lifecycleRecord("D2-expired-token-and-indistinguishable-grant-errors");
-  assert.equal(result.outcome, "fail");
-  assert.equal(outcomeForRecord(result, "D2-1")?.outcome, "pass");
-  assert.equal(outcomeForRecord(result, "D2-2")?.outcome, "fail");
-  assert.equal(outcomeForRecord(result, "D2-3")?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.outcome), "fail");
+  assert.equal(legacyOutcomeName(outcomeForRecord(result, "D2-1")?.outcome), "pass");
+  assert.equal(legacyOutcomeName(outcomeForRecord(result, "D2-2")?.outcome), "fail");
+  assert.equal(legacyOutcomeName(outcomeForRecord(result, "D2-3")?.outcome), "not-verified");
 });
 
 it("D5 instruction delivery and temporary history loss are reported independently", async (t) => {
@@ -445,11 +446,11 @@ it("D5 instruction delivery and temporary history loss are reported independentl
   });
   const reports = "D5-deletion-date-only-after-authenticated-receipt";
   const history = "D4-history-loss-pends-owner-action-and-fails-closed";
-  assert.equal(outcomeForRecord(await lifecycleRecord(reports), "D5-1")?.outcome, "fail");
-  assert.equal(outcomeForRecord(await lifecycleRecord(history), "7-1739-3")?.outcome, "pass");
+  assert.equal(legacyOutcomeName(outcomeForRecord(await lifecycleRecord(reports), "D5-1")?.outcome), "fail");
+  assert.equal(legacyOutcomeName(outcomeForRecord(await lifecycleRecord(history), "7-1739-3")?.outcome), "pass");
   fault = "retry";
-  assert.equal(outcomeForRecord(await lifecycleRecord(reports), "D5-1")?.outcome, "pass");
-  assert.equal(outcomeForRecord(await lifecycleRecord(history), "7-1739-3")?.outcome, "fail");
+  assert.equal(legacyOutcomeName(outcomeForRecord(await lifecycleRecord(reports), "D5-1")?.outcome), "pass");
+  assert.equal(legacyOutcomeName(outcomeForRecord(await lifecycleRecord(history), "7-1739-3")?.outcome), "fail");
 });
 
 it("the withdrawn package child and its unaffected sibling have separate outcomes", async (t) => {
@@ -481,10 +482,10 @@ it("the withdrawn package child and its unaffected sibling have separate outcome
     };
   };
   const erased = await lifecycleRecord(SIBLING, patch);
-  assert.equal(outcomeForRecord(erased, "P2-1")?.outcome, "fail");
-  assert.equal(outcomeForRecord(erased, "P2-2")?.outcome, "pass");
+  assert.equal(legacyOutcomeName(outcomeForRecord(erased, "P2-1")?.outcome), "fail");
+  assert.equal(legacyOutcomeName(outcomeForRecord(erased, "P2-2")?.outcome), "pass");
   fault = "sibling";
   const withheld = await lifecycleRecord(SIBLING, patch);
-  assert.equal(outcomeForRecord(withheld, "P2-1")?.outcome, "pass");
-  assert.equal(outcomeForRecord(withheld, "P2-2")?.outcome, "fail");
+  assert.equal(legacyOutcomeName(outcomeForRecord(withheld, "P2-1")?.outcome), "pass");
+  assert.equal(legacyOutcomeName(outcomeForRecord(withheld, "P2-2")?.outcome), "fail");
 });

@@ -13,6 +13,7 @@ import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure-evidence.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const target = (patch: (fixture: LifecycleFixture) => Partial<LifecycleFixture>): TargetAdapter => {
   const deployment = createLifecycleDeployment();
@@ -76,7 +77,7 @@ it("a wrong delete notice fails even when the other notice cannot be captured", 
       };
     })
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("a delete notice that matches on one surface and is missing on the other stays not verified", async () => {
@@ -98,7 +99,7 @@ it("a delete notice that matches on one surface and is missing on the other stay
       };
     })
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("compaction restore does not pass when every read after the restore is a 503 outage", async () => {
@@ -117,8 +118,8 @@ it("compaction restore does not pass when every read after the restore is a 503 
       };
     })
   );
-  assert.notEqual(result.outcome, "pass", result.detail ?? "");
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.notEqual(result.outcome, "pass", legacyDetail(result));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("compaction restore is not verified when no live read works after the durable reopen", async () => {
@@ -142,7 +143,7 @@ it("compaction restore is not verified when no live read works after the durable
       };
     })
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("a terminal record that names only the grant does not stand for the complete terminal state", async () => {
@@ -161,7 +162,7 @@ it("a terminal record that names only the grant does not stand for the complete 
       };
     })
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("a deleted value that the record carries JSON-escaped still fails the terminal record check", async () => {
@@ -184,7 +185,7 @@ it("a deleted value that the record carries JSON-escaped still fails the termina
       };
     })
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("an unescaped-unsafe source value that the record does not carry is not verified", async () => {
@@ -198,7 +199,7 @@ it("an unescaped-unsafe source value that the record does not carry is not verif
       };
     })
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("the proof fixture still passes all three erasure evidence cases", async () => {
@@ -208,7 +209,7 @@ it("the proof fixture still passes all three erasure evidence cases", async () =
       suffix,
       target(() => ({}))
     );
-    assert.equal(result.outcome, "pass", `${suffix}: ${result.detail ?? ""}`);
+    assert.equal(legacyOutcomeName(result.outcome), "pass", `${suffix}: ${legacyDetail(result)}`);
   }
 });
 
@@ -231,7 +232,7 @@ it("a durability notice that claims survival of disk loss fails even when no pen
       };
     })
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("an unavailable post-reopen instruction observation does not prove lost history", async () => {
@@ -243,7 +244,7 @@ it("an unavailable post-reopen instruction observation does not prove lost histo
       return { erasureEvidence: { ...evidence, instruction: () => Promise.resolve(null) } };
     })
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("compaction cannot prove recovery from status-only restore refusals", async () => {
@@ -260,7 +261,7 @@ it("compaction cannot prove recovery from status-only restore refusals", async (
       };
     })
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("a decoded successful non-200 read after restoration still disproves erasure enforcement", async () => {
@@ -278,5 +279,5 @@ it("a decoded successful non-200 read after restoration still disproves erasure 
       };
     })
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });

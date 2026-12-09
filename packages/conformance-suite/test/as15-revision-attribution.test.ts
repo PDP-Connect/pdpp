@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 test("AS-15 distinguishes revision refusal, generic refusal and issued token without a grant record", async () => {
   const scenario = AUTHORIZATION_SERVER_CASES.find(({ caseId }) =>
@@ -39,7 +40,7 @@ test("AS-15 distinguishes revision refusal, generic refusal and issued token wit
     // biome-ignore lint/performance/noAwaitInLoops: each mode uses its own fixture
     const { streams } = await adapter.setup();
     try {
-      assert.equal((await runCase(scenario, makeContext(adapter, streams))).outcome, expected, mode);
+      assert.equal(legacyOutcomeName((await runCase(scenario, makeContext(adapter, streams))).outcome), expected, mode);
     } finally {
       await adapter.teardown();
     }

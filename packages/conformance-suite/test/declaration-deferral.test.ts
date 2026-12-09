@@ -16,7 +16,6 @@ import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import type { SelectionFixture } from "../src/harness/selection-fixture.ts";
 import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
-import { interimLegacyCaseVerdict } from "../src/report/interim-legacy.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { PER_RECORD_LEGACY_CASES } from "../src/tests/case-judgements.ts";
 import { detail, mainStream, SELECTION_REQUEST_SHAPE_CASES } from "../src/tests/selection-request-shape.ts";
@@ -46,6 +45,7 @@ import {
   UNSUPPORTED,
   withoutAcceptance,
 } from "./declaration-deferral-kit.ts";
+import { legacyCaseVerdict } from "./legacy-view.ts";
 
 test("the stand-in states the acceptance it implements: public by default, per owner when asked", () => {
   assert.deepEqual(family().declarationAcceptance?.scope, "public");
@@ -280,11 +280,11 @@ async function legacyRecords(caseId: string, fixture: SelectionFixture) {
   const verdict = await legacyCase(caseId).run({
     adapter: { selectionFixture: () => Promise.resolve(fixture) },
   } as never);
-  // A case run directly returns typed stops; the report reads them through the interim projection.
+  // A case run directly returns typed stops; these tests read them through `legacy-view.ts`.
   const byRecord = Object.fromEntries(
     Object.entries(verdict.byRecord ?? {}).map(([id, record]) => [
       id,
-      "reason" in record ? interimLegacyCaseVerdict(record) : record,
+      "reason" in record ? legacyCaseVerdict(record as Parameters<typeof legacyCaseVerdict>[0]) : record,
     ])
   ) as Readonly<Record<string, { outcome?: string } | undefined>>;
   return { verdict, byRecord };

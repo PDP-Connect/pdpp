@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import type { FieldReadEvent, FieldRefusalFixture, IssuedGrant } from "../src/harness/adapter.ts";
 import { FIELD_REFUSAL_CASES } from "../src/tests/field-refusal.ts";
 import { runWire } from "./fixtures/wire-case.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const traced = FIELD_REFUSAL_CASES.find(({ caseId }) =>
   caseId.endsWith("field-denial-precedes-source-schema-and-record-reads")
@@ -70,26 +71,26 @@ describe("RS-32 field denial order: an observed inversion wins over a missing co
   const inverted: FieldReadEvent[] = ["field-comparison", "syntax", "active-grant", "stream-authorized"];
   it("fails an observed field comparison before its prerequisites when the positive trace has no lookup", async () => {
     const result = await run(["syntax", "active-grant", "stream-authorized", "field-comparison"], inverted);
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
   it("fails the same inversion when the positive trace is unavailable", async () => {
     const result = await run(null, inverted);
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
   it("still leaves a clean denial trace unverified when the positive trace shows no lookup", async () => {
     const result = await run(["syntax"], ["syntax", "active-grant", "stream-authorized", "field-comparison"]);
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
   it("does not call a trace with no field comparison step an inversion", async () => {
     const result = await run(["syntax"], ["syntax", "active-grant"]);
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
   it("passes a correctly ordered trace with a working control", async () => {
     const result = await run(
       ["syntax", "active-grant", "stream-authorized", "field-comparison", "record-data"],
       ["syntax", "active-grant", "stream-authorized", "field-comparison"]
     );
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 });
 
@@ -147,14 +148,14 @@ describe("RS-32a staged-schema case: an observed wrong denial wins over a failed
   const wrong = `Outside the grant: ${denied[0]}.`;
   it("fails a denial that names too few fields although the absent-schema readback is unusable", async () => {
     const result = await runStaged(() => null, wrong);
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
   it("fails a wrong denial although the present-schema readback is unusable", async () => {
     const result = await runStaged((present) => (present ? null : [allowed]), right, wrong);
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
   it("leaves a correct denial with an unusable readback unverified", async () => {
     const result = await runStaged(() => null, right);
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });

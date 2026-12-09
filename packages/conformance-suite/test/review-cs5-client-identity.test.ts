@@ -11,6 +11,7 @@ import type { UrlHostedClientDocument, UrlHostedClientOffer, UrlHostedClientOutc
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_IDENTITY_CASES } from "../src/tests/client-identity.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const POSITIVE = "AS-50/valid-url-hosted-client-identity-accepted";
 const NEGATIVE = "AS-50/malformed-url-hosted-client-identity-refused";
@@ -67,7 +68,7 @@ describe("URL-hosted client identity: only a validating refusal passes", () => {
   for (const [name, impostor, expected] of cases) {
     it(`malformed document: ${name} is ${expected}`, async () => {
       const result = await run(NEGATIVE, new Scripted(ACCEPT, impostor));
-      assert.equal(result.outcome, expected, result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     });
   }
 
@@ -79,54 +80,54 @@ describe("URL-hosted client identity: only a validating refusal passes", () => {
         { accepted: false, status: 400, documentFetched: true }
       )
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("a valid document accepted without ever being fetched is not-verified", async () => {
     const result = await run(POSITIVE, new Scripted({ accepted: true, status: 200, documentFetched: false }, ACCEPT));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
   it("a document fetched over HTTP does not verify the HTTPS duty", async () => {
     const result = await run(POSITIVE, new Scripted(ACCEPT, ACCEPT));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });
 
 it("loopback HTTP refusal leaves the valid HTTPS identity duty unverified", async () => {
   const result = await run(POSITIVE, new Scripted({ accepted: false, status: 400, documentFetched: false }, ACCEPT));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
-  assert.ok(result.detail?.includes("HTTPS"));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  assert.ok(legacyDetail(result).includes("HTTPS"));
 });
 
 it("the negative control still catches acceptance of a fetched document asserting a different identity", async () => {
   const result = await run(NEGATIVE, new Scripted(ACCEPT, ACCEPT));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("a fetched HTTPS identity may not be refused solely for lack of registration", async () => {
   const refused = { accepted: false, status: 400, errorCode: "unregistered_client", documentFetched: true };
-  assert.equal((await run(POSITIVE, new Scripted(ACCEPT, ACCEPT, true))).outcome, "pass");
-  assert.equal((await run(POSITIVE, new Scripted(refused, ACCEPT, true))).outcome, "fail");
+  assert.equal(legacyOutcomeName((await run(POSITIVE, new Scripted(ACCEPT, ACCEPT, true))).outcome), "pass");
+  assert.equal(legacyOutcomeName((await run(POSITIVE, new Scripted(refused, ACCEPT, true))).outcome), "fail");
 });
 
 it("the self-test HTTP probe withholds a pass and still discriminates a fetched identity mismatch", async () => {
-  assert.equal((await run(NEGATIVE, new SelfTestAdapter())).outcome, "not-verified");
+  assert.equal(legacyOutcomeName((await run(NEGATIVE, new SelfTestAdapter())).outcome), "not-verified");
   const mutant = new SelfTestAdapter(undefined, new Set(["accept-unbound-url-hosted-client-document"]));
-  assert.equal((await run(NEGATIVE, mutant)).outcome, "fail");
+  assert.equal(legacyOutcomeName((await run(NEGATIVE, mutant)).outcome), "fail");
 });
 
 it("a trusted HTTPS negative control accepts a decoded identity refusal after fetch", async () => {
   const refused = { accepted: false, status: 401, errorCode: "invalid_client", documentFetched: true };
-  assert.equal((await run(NEGATIVE, new Scripted(ACCEPT, refused, true))).outcome, "pass");
+  assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(ACCEPT, refused, true))).outcome), "pass");
 });
 
 it("a purported acceptance without evidence of fetching the mismatched document is undecided", async () => {
   const outcome = await run(NEGATIVE, new Scripted(ACCEPT, { accepted: true, status: 200 }, true));
-  assert.equal(outcome.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(outcome.outcome), "not-verified");
 });
 
 it("HTTPS acceptance without a fetch observation leaves the valid identity duty unverified", async () => {
   const result = await run(POSITIVE, new Scripted({ accepted: true, status: 200 }, ACCEPT, true));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
-  assert.ok(result.detail?.includes("fetched over HTTPS"));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  assert.ok(legacyDetail(result).includes("fetched over HTTPS"));
 });

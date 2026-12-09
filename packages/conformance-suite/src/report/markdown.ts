@@ -5,15 +5,17 @@
 //
 // The rendering rules exist to make a partial run impossible to mistake for a
 // clean one. Coverage sits next to pass counts in the header, never below the
-// fold. All five outcomes get distinct markers and a legend explaining that
-// three of them are absence of evidence, not a pass. Failures are split by
-// normative level because a failed MUST and a failed SHOULD are different
-// claims. Not-verified requirements are listed by ID so a gap in the run is
+// fold. Every verdict gets a distinct marker and a legend explaining that
+// Inconclusive, Not run and Error are absence of evidence, not a pass, and that a
+// Warning is a SHOULD departure that never blocks a claim. Requirements that decided
+// nothing are listed by ID with the code that says who acts, so a gap in the run is
 // visible rather than implied by omission. This module holds no opinion on
 // conformance status: it states what a `ConformanceReport` already recorded.
 
-import type { Outcome, RequirementResult, RoleCoverage } from "./result.ts";
-import { exitCodeFor } from "./result.ts";
+import type { CaseResult, RequirementResult, RoleCoverage } from "./result.ts";
+import { exitCodeFor, testedCount } from "./result.ts";
+import type { RollUp } from "./roll-up.ts";
+import { isUndecidedRollUp } from "./roll-up.ts";
 import type { ReportView } from "./shareable.ts";
 import {
   describeTestedExample,
@@ -23,12 +25,15 @@ import {
   TESTING_STANDARD_URL,
 } from "./tested-example.ts";
 
-const OUTCOME_MARKER: Record<Outcome, string> = {
-  advisory: "ADVISORY",
+const OUTCOME_MARKER: Record<RollUp, string> = {
   pass: "PASS",
+  warning: "WARNING",
   fail: "FAIL",
+  inconclusive: "INCONCLUSIVE",
+  "not-run": "NOT RUN",
+  error: "ERROR",
   "not-applicable": "NOT APPLICABLE",
-  "not-verified": "NOT VERIFIED",
+  uncovered: "UNCOVERED",
 };
 
 const DISCLAIMER =
@@ -57,9 +62,9 @@ function formatPercent(numerator: number, denominator: number): string {
 
 function renderHeader(report: ReportView): string {
   const totalApplicable = report.coverage.reduce((sum, c) => sum + c.applicable, 0);
-  const totalTested = report.coverage.reduce((sum, c) => sum + c.tested, 0);
-  const totalPassed = report.coverage.reduce((sum, c) => sum + c.passed, 0);
-  const totalFailed = report.coverage.reduce((sum, c) => sum + c.failed, 0);
+  const totalTested = report.coverage.reduce((sum, c) => sum + testedCount(c), 0);
+  const totalPassed = report.coverage.reduce((sum, c) => sum + c.verdicts.pass + c.verdicts.warning, 0);
+  const totalFailed = report.coverage.reduce((sum, c) => sum + c.verdicts.fail, 0);
   const roles = report.target.roles.join(", ");
   const identity = report.target.reviewIdentity;
 
@@ -124,10 +129,13 @@ function renderLegend(): string {
     "| Marker | Meaning |",
     "| --- | --- |",
     `| \`PASS\` | ${SAMPLED_PASS_NOTE} A sampled pass names its examples under Tested on. |`,
-    "| `ADVISORY` | The target met every MUST the case checks, but did not follow a SHOULD-level recommendation. Not a conformance failure; see Advisories below. |",
+    "| `WARNING` | The target met every MUST the case checks, but did not follow a SHOULD-level recommendation. Not a conformance failure and never blocks a claim; see Warnings below. |",
     "| `FAIL` | The target demonstrated a violation. |",
+    "| `INCONCLUSIVE` | The case ran and could not decide. Run it again. |",
+    "| `NOT RUN` | The case needs a control, an input or a fixture the run lacks, or another requirement's duty it depends on was violated. The reason code names which. |",
+    "| `ERROR` | The case, the adapter or the suite broke before a verdict. The reason code says whose. |",
     "| `NOT APPLICABLE` | The Core condition that triggers the duty is absent, shown by evidence such as a role manifest or verified metadata. A capability declaration alone never produces it. |",
-    "| `NOT VERIFIED` | The duty could not be judged: an input is missing, a registered case did not run, the item has no case, or the clause has an open evidence slot. The detail names the input and who must supply it. |",
+    "| `UNCOVERED` | No case in this suite release decides this item. It is a fact about the suite release, not a verdict on the target, and it is never a pass. |",
     "",
     `${TESTING_LIMIT} [${TESTING_STANDARD}](${TESTING_STANDARD_URL})`,
   ];
@@ -138,15 +146,35 @@ function renderCoverageTable(coverage: readonly RoleCoverage[]): string {
   const lines = [
     "## Coverage by role",
     "",
-    "| Role | Total | Applicable | Tested | Passed | Failed | Not applicable | Not verified |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Role | Total | Applicable | Pass | Warning | Fail | Inconclusive | Not run | Error | Uncovered | Not applicable |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
-  for (const c of coverage) {
+  for (const { role, total, applicable, verdicts: v, uncovered, notApplicable } of coverage) {
     lines.push(
-      `| ${c.role} | ${c.total} | ${c.applicable} | ${c.tested} | ${c.passed} | ${c.failed} | ${c.notApplicable} | ${c.notVerified} |`
+      `| ${role} | ${total} | ${applicable} | ${v.pass} | ${v.warning} | ${v.fail} | ${v.inconclusive} | ${v["not-run"]} | ${v.error} | ${uncovered} | ${notApplicable} |`
     );
   }
   return lines.join("\n");
+}
+
+/** The share of records the run decided, by verdict, as `assessment.json` states them. */
+function renderRecords(report: ReportView): string {
+  const { records } = report;
+  if (!records) {
+    return "";
+  }
+  const selected = records.flatMap((row) => (row.state === "selected" ? [row.verdict] : []));
+  const count = (verdict: string) => selected.filter((value) => value === verdict).length;
+  const states = (wanted: string) => records.filter((row) => row.state === wanted).length;
+  return [
+    "## Records",
+    "",
+    "The same result per Core record as `assessment.json`.",
+    "",
+    "| Selected | Pass | Warning | Fail | Inconclusive | Not run | Error | Not applicable | Uncovered |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    `| ${selected.length} | ${count("pass")} | ${count("warning")} | ${count("fail")} | ${count("inconclusive")} | ${count("not-run")} | ${count("error")} | ${states("not-applicable")} | ${states("uncovered")} |`,
+  ].join("\n");
 }
 
 function renderFailureEntry(result: RequirementResult): string {
@@ -171,8 +199,6 @@ function renderFailureEntry(result: RequirementResult): string {
 
 function renderFailures(report: ReportView): string {
   const failed = report.requirements.filter((r) => r.outcome === "fail");
-  const mustFailures = failed.filter((r) => r.requirement.level === "must");
-  const shouldFailures = failed.filter((r) => r.requirement.level === "should");
 
   const lines = ["## Failures", ""];
   if (report.summary.failedMustClauses.length > 0) {
@@ -185,30 +211,16 @@ function renderFailures(report: ReportView): string {
   }
 
   lines.push("### Failed MUSTs", "");
-  if (mustFailures.length === 0) {
-    lines.push("None.", "");
-  } else {
-    for (const r of mustFailures) {
-      lines.push(renderFailureEntry(r));
-    }
+  for (const r of failed) {
+    lines.push(renderFailureEntry(r));
   }
-
-  lines.push("### Failed SHOULDs", "");
-  if (shouldFailures.length === 0) {
-    lines.push("None.", "");
-  } else {
-    for (const r of shouldFailures) {
-      lines.push(renderFailureEntry(r));
-    }
-  }
-
   return lines.join("\n");
 }
 
-function renderAdvisoryEntry(result: RequirementResult): string {
+function renderWarningEntry(result: RequirementResult): string {
   const lines = [`### ${result.requirement.id} (${result.requirement.specAnchor})`, ""];
-  const advisoryCases = result.cases.filter((c) => c.outcome === "advisory");
-  for (const c of advisoryCases) {
+  const warningCases = result.cases.filter((c) => c.outcome === "warning");
+  for (const c of warningCases) {
     lines.push(`- Case \`${markdownText(c.caseId)}\``);
     lines.push(`  - Assertion: ${markdownText(c.assertion)}`);
     if (c.detail) {
@@ -222,45 +234,50 @@ function renderAdvisoryEntry(result: RequirementResult): string {
   return lines.join("\n");
 }
 
-function renderAdvisories(requirements: readonly RequirementResult[]): string {
-  const advisoryRequirements = requirements.filter((r) => r.cases.some((c) => c.outcome === "advisory"));
+function renderWarnings(requirements: readonly RequirementResult[]): string {
+  const warned = requirements.filter((r) => r.outcome === "warning" || r.cases.some((c) => c.outcome === "warning"));
 
   const lines = [
-    "## Advisories",
+    "## Warnings",
     "",
-    "These cases record SHOULD-level observations. Other cases for the same " +
+    "These cases record SHOULD-level departures. A Warning never blocks a claim. Other cases for the same " +
       "requirement may fail; those appear under Failures.",
     "",
   ];
 
-  if (advisoryRequirements.length === 0) {
-    lines.push("No advisory observations in this run.", "");
+  if (warned.length === 0) {
+    lines.push("No warnings in this run.", "");
     return lines.join("\n");
   }
 
-  for (const r of advisoryRequirements) {
-    lines.push(renderAdvisoryEntry(r));
+  for (const r of warned) {
+    lines.push(renderWarningEntry(r));
   }
 
   return lines.join("\n");
 }
 
-function renderNotVerified(requirements: readonly RequirementResult[]): string {
-  const notVerified = requirements.filter((r) => r.outcome === "not-verified");
+/** The requirements no case could decide: still undecided, or with no case in this suite release. */
+function renderUndecided(requirements: readonly RequirementResult[]): string {
+  const undecided = requirements.filter((r) => isUndecidedRollUp(r.outcome));
   const lines = [
-    "## Not verified",
+    "## Not decided",
     "",
-    "These requirements have missing case or clause evidence, or a missing input.",
+    "These requirements are Inconclusive, Not run, Error or Uncovered. Each reason code says who acts.",
     "",
   ];
-  if (notVerified.length === 0) {
-    lines.push("No requirements were marked not verified.");
+  if (undecided.length === 0) {
+    lines.push("Every requirement was decided.");
     return lines.join("\n");
   }
-  lines.push("| Requirement | Role | Level | Spec anchor |", "| --- | --- | --- | --- |");
-  for (const r of notVerified) {
+  lines.push(
+    "| Requirement | Role | Level | Verdict | Reason | Spec anchor |",
+    "| --- | --- | --- | --- | --- | --- |"
+  );
+  for (const r of undecided) {
+    const codes = r.reasons.map(({ code }) => `\`${markdownText(code)}\``).join(", ") || "—";
     lines.push(
-      `| ${r.requirement.id} | ${r.requirement.role} | ${r.requirement.level} | ${r.requirement.specAnchor} |`
+      `| ${r.requirement.id} | ${r.requirement.role} | ${r.requirement.level} | ${OUTCOME_MARKER[r.outcome]} | ${codes} | ${r.requirement.specAnchor} |`
     );
   }
   return lines.join("\n");
@@ -276,12 +293,22 @@ function renderAllResults(requirements: readonly RequirementResult[]): string {
     "| --- | --- | --- | --- | --- | --- |",
   ];
   for (const r of requirements) {
-    const outcome = OUTCOME_MARKER[r.outcome] + (r.reason ? ` — ${markdownText(r.reason)}` : "");
+    const [first] = r.reasons;
+    const outcome = OUTCOME_MARKER[r.outcome] + (first ? ` — \`${markdownText(first.code)}\`` : "");
     lines.push(
       `| ${r.requirement.id} | ${r.requirement.role} | ${r.requirement.level} | ${OUTCOME_MARKER[r.caseOutcome]} | ${outcome} | ${r.requirement.specAnchor} |`
     );
   }
   return lines.join("\n");
+}
+
+/** One case of a clause outside Section 9: its outcome, then the reason it gives and any detail. */
+function clauseCaseLines(result: CaseResult): readonly string[] {
+  return [
+    `- \`${result.caseId}\` (${OUTCOME_MARKER[result.outcome]}) ${markdownText(result.assertion)}`,
+    ...(result.reason ? [`  - ${markdownText(result.reason.text)} (\`${markdownText(result.reason.code)}\`)`] : []),
+    ...(result.detail ? [`  - ${markdownText(result.detail)}`] : []),
+  ];
 }
 
 /** List the clause inventory and the cases omitted from each numbered item's run. */
@@ -320,10 +347,7 @@ function renderClauseInventory(report: ReportView): string {
   if (report.clauseCases.length > 0) {
     lines.push("### Cases for clauses outside Section 9", "");
     for (const result of report.clauseCases) {
-      lines.push(`- \`${result.caseId}\` (${OUTCOME_MARKER[result.outcome]}) ${markdownText(result.assertion)}`);
-      if (result.detail) {
-        lines.push(`  - ${markdownText(result.detail)}`);
-      }
+      lines.push(...clauseCaseLines(result));
     }
     lines.push("");
   }
@@ -432,6 +456,7 @@ function renderSection9Scenarios(report: ReportView): string {
       const findings = assertion.evidenceByRole.map(({ role, outcome }) => `${role}: ${outcome}`).join(", ");
       const detail = [
         assertion.detail,
+        ...assertion.reasons.map(({ code, text }) => `${text} (${code})`),
         assertion.observation?.provenanceNote,
         assertion.observation?.configurationDigest &&
           `Build/configuration digest: ${assertion.observation.configurationDigest}`,
@@ -443,7 +468,7 @@ function renderSection9Scenarios(report: ReportView): string {
         .filter(Boolean)
         .join(". ");
       lines.push(
-        `| ${id} ${markdownText(title)} | ${markdownText(assertion.id)} | ${assertion.kind} | ${assertion.verdict} | ${findings} | ${markdownText(detail)} |`
+        `| ${id} ${markdownText(title)} | ${markdownText(assertion.id)} | ${assertion.kind} | ${OUTCOME_MARKER[assertion.verdict]} | ${findings} | ${markdownText(detail)} |`
       );
     }
   }
@@ -477,9 +502,10 @@ export function renderMarkdown(report: ReportView): string {
     renderDisclaimer(),
     renderLegend(),
     renderCoverageTable(report.coverage),
+    renderRecords(report),
     renderFailures(report),
-    renderAdvisories(report.requirements),
-    renderNotVerified(report.requirements),
+    renderWarnings(report.requirements),
+    renderUndecided(report.requirements),
     renderAllResults(report.requirements),
     renderClauseInventory(report),
     renderSampledPasses(report),

@@ -21,6 +21,7 @@ import {
   refusing,
   withoutAcceptance,
 } from "./declaration-deferral-kit.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const REFUSED_CONTROL = /valid control the target accepts/u;
 const ADVERTISED_RESERVED = /advertised the reserved AI-training identifier/u;
@@ -78,26 +79,26 @@ function recoversOnlyIssuedGrants(base: AuthorizationFamily): AuthorizationFamil
 
 test("AS-33 and 7.22-1: a server that advertises the lifecycle type and recovers a grant it issued passes, though it refuses a grant it never issued (Core 1806)", async () => {
   const records = await recordsOf(METADATA, recoversOnlyIssuedGrants(family()));
-  assert.equal(records["7.22-1"]?.outcome, "pass", reason(records["7.22-1"]));
-  assert.equal(records["AS-33"]?.outcome, "pass", reason(records["AS-33"]));
+  assert.equal(legacyOutcomeName(records["7.22-1"]?.outcome), "pass", reason(records["7.22-1"]));
+  assert.equal(legacyOutcomeName(records["AS-33"]?.outcome), "pass", reason(records["AS-33"]));
 });
 
 test("AS-33 and 7.22-1: a server that refuses a recovery for a grant it issued still fails both", async () => {
   const refusesEveryRecovery = refusing(family(), (details) => details.includes(LIFECYCLE));
   const records = await recordsOf(METADATA, refusesEveryRecovery);
-  assert.equal(records["7.22-1"]?.outcome, "fail", reason(records["7.22-1"]));
-  assert.equal(records["AS-33"]?.outcome, "fail", reason(records["AS-33"]));
+  assert.equal(legacyOutcomeName(records["7.22-1"]?.outcome), "fail", reason(records["7.22-1"]));
+  assert.equal(legacyOutcomeName(records["AS-33"]?.outcome), "fail", reason(records["AS-33"]));
 });
 
 test("AS-33 and 7.22-1: a server that cannot show an issued grant leaves the recovery legs Not verified and the advertisement still decides", async () => {
   // Without the owner's approval no grant is issued, so a recovery for an issued grant cannot be sent.
   const { review: _review, observeReviewEntry: _entry, ...noOwner } = family();
   const records = await recordsOf(METADATA, noOwner);
-  assert.equal(records["7.22-1"]?.outcome, "not-verified", reason(records["7.22-1"]));
-  assert.equal(records["AS-33"]?.outcome, "not-verified", reason(records["AS-33"]));
+  assert.equal(legacyOutcomeName(records["7.22-1"]?.outcome), "not-verified", reason(records["7.22-1"]));
+  assert.equal(legacyOutcomeName(records["AS-33"]?.outcome), "not-verified", reason(records["AS-33"]));
   // The metadata records do not depend on a grant.
-  assert.equal(records["8.4-1"]?.outcome, "pass", reason(records["8.4-1"]));
-  assert.equal(records["7-1692-0"]?.outcome, "pass", reason(records["7-1692-0"]));
+  assert.equal(legacyOutcomeName(records["8.4-1"]?.outcome), "pass", reason(records["8.4-1"]));
+  assert.equal(legacyOutcomeName(records["7-1692-0"]?.outcome), "pass", reason(records["7-1692-0"]));
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -115,7 +116,7 @@ const keysIn = (details: string): string[] =>
 test("AS-11a and AS-11c: an owner-scoped server that checks key arity in review is not failed for it", async () => {
   const records = await recordsOf(KEYS, family(OWNER));
   for (const id of ["AS-11a", "AS-11c"]) {
-    assert.equal(records[id]?.outcome, "not-verified", reason(records[id]));
+    assert.equal(legacyOutcomeName(records[id]?.outcome), "not-verified", reason(records[id]));
     assert.match(reason(records[id]), PRIVACY_EQUIVALENCE);
   }
 });
@@ -123,25 +124,25 @@ test("AS-11a and AS-11c: an owner-scoped server that checks key arity in review 
 test("AS-11a and AS-11c: an owner-scoped server that answers the key arity with a client-visible declaration error before review fails", async () => {
   const leaking = family({ ...OWNER, acceptanceFault: "leaks-error" });
   const records = await recordsOf(KEYS, leaking);
-  assert.equal(records["AS-11a"]?.outcome, "fail", reason(records["AS-11a"]));
+  assert.equal(legacyOutcomeName(records["AS-11a"]?.outcome), "fail", reason(records["AS-11a"]));
 });
 
 test("AS-11a and AS-11c: an owner-scoped server that issues a code for a key of the wrong arity fails", async () => {
   const issuing = acceptingProbes(family(OWNER), (details) => keysIn(details).includes(WRONG_ARITY_KEY));
   const records = await recordsOf(KEYS, issuing);
-  assert.equal(records["AS-11a"]?.outcome, "fail", reason(records["AS-11a"]));
+  assert.equal(legacyOutcomeName(records["AS-11a"]?.outcome), "fail", reason(records["AS-11a"]));
 });
 
 test("AS-11a and AS-11c: a server whose declaration acceptance is public passes when it refuses each bad key", async () => {
   const records = await recordsOf(KEYS, family());
-  assert.equal(records["AS-11a"]?.outcome, "pass", reason(records["AS-11a"]));
-  assert.equal(records["AS-11c"]?.outcome, "pass", reason(records["AS-11c"]));
+  assert.equal(legacyOutcomeName(records["AS-11a"]?.outcome), "pass", reason(records["AS-11a"]));
+  assert.equal(legacyOutcomeName(records["AS-11c"]?.outcome), "pass", reason(records["AS-11c"]));
 });
 
 test("AS-11a and AS-11c: a server that states no declaration acceptance leaves them Not verified, not failed", async () => {
   const records = await recordsOf(KEYS, withoutAcceptance(family()));
   for (const id of ["AS-11a", "AS-11c"]) {
-    assert.equal(records[id]?.outcome, "not-verified", reason(records[id]));
+    assert.equal(legacyOutcomeName(records[id]?.outcome), "not-verified", reason(records[id]));
   }
 });
 
@@ -157,7 +158,7 @@ const refusesEmptySet = (base: AuthorizationFamily) => refusing(base, (details) 
 test("AS-14a, AS-14c, 6.8-1: a server that refuses the empty permission set but refuses every probe correctly is Not verified, not failed", async () => {
   const records = await recordsOf(PERMISSIONS, refusesEmptySet(family()));
   for (const id of ["AS-14a", "AS-14c", "6.8-1"]) {
-    assert.equal(records[id]?.outcome, "not-verified", reason(records[id]));
+    assert.equal(legacyOutcomeName(records[id]?.outcome), "not-verified", reason(records[id]));
     assert.match(reason(records[id]), REFUSED_CONTROL);
     assert.match(reason(records[id]), TARGET_CAUSE);
   }
@@ -166,7 +167,7 @@ test("AS-14a, AS-14c, 6.8-1: a server that refuses the empty permission set but 
 test("6.9-7 and 6.9-7-mn: a server that refuses the empty permission set but refuses the reserved identifier is Not verified, not failed", async () => {
   const records = await recordsOf(DETAIL_METADATA, refusesEmptySet(family()));
   for (const id of ["6.9-7", "6.9-7-mn"]) {
-    assert.equal(records[id]?.outcome, "not-verified", reason(records[id]));
+    assert.equal(legacyOutcomeName(records[id]?.outcome), "not-verified", reason(records[id]));
     assert.match(reason(records[id]), REFUSED_CONTROL);
   }
 });
@@ -177,7 +178,7 @@ test("AS-14a, AS-14c, 6.8-1: a refused control does not excuse an accepted probe
   );
   const records = await recordsOf(PERMISSIONS, acceptsDuplicate);
   for (const id of ["AS-14a", "AS-14c", "6.8-1"]) {
-    assert.equal(records[id]?.outcome, "fail", reason(records[id]));
+    assert.equal(legacyOutcomeName(records[id]?.outcome), "fail", reason(records[id]));
   }
 });
 
@@ -187,7 +188,7 @@ test("6.9-7 and 6.9-7-mn: a refused control does not excuse an accepted request 
   );
   const records = await recordsOf(DETAIL_METADATA, acceptsReserved);
   for (const id of ["6.9-7", "6.9-7-mn"]) {
-    assert.equal(records[id]?.outcome, "fail", reason(records[id]));
+    assert.equal(legacyOutcomeName(records[id]?.outcome), "fail", reason(records[id]));
   }
 });
 
@@ -214,7 +215,7 @@ test("6.9-7 and 6.9-7-mn: advertising the reserved identifier fails, beside an a
   const results = await Promise.all(targets.map((target) => recordsOf(DETAIL_METADATA, target)));
   for (const records of results) {
     for (const id of ["6.9-7", "6.9-7-mn"]) {
-      assert.equal(records[id]?.outcome, "fail", reason(records[id]));
+      assert.equal(legacyOutcomeName(records[id]?.outcome), "fail", reason(records[id]));
       assert.match(reason(records[id]), ADVERTISED_RESERVED);
     }
   }
@@ -223,7 +224,7 @@ test("6.9-7 and 6.9-7-mn: advertising the reserved identifier fails, beside an a
 test("AS-14a, AS-14c, 6.8-1: a server that accepts the control and refuses every probe still passes", async () => {
   const records = await recordsOf(PERMISSIONS, family());
   for (const id of ["AS-14a", "AS-14c", "6.8-1"]) {
-    assert.equal(records[id]?.outcome, "pass", reason(records[id]));
+    assert.equal(legacyOutcomeName(records[id]?.outcome), "pass", reason(records[id]));
   }
 });
 
@@ -265,42 +266,42 @@ test("6.13-1: a wildcard expanded to every stream the retained declaration names
     declaredStreamFields: () => Promise.resolve(declarationFields),
   });
   const result = await wildcardOutcome(adapter);
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 test("6.13-1: a wildcard expanded beyond the seeded streams is Not verified until the adapter states the retained declaration", async () => {
   const result = await wildcardOutcome(expanding(DECLARED));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 test("6.13-1: a wildcard that leaves a declared stream out fails", async () => {
   const result = await wildcardOutcome(expanding(DECLARED.slice(0, 3), DECLARED));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 test("6.13-1: a wildcard expanded to a stream the declaration does not name fails", async () => {
   const result = await wildcardOutcome(expanding([...DECLARED, "invented_stream"], DECLARED));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 test("6.13-1: a wildcard still named in review fails", async () => {
   const result = await wildcardOutcome(expanding(["*"], DECLARED));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 test("6.13-1: a wildcard still named in review fails when the adapter states no declaration", async () => {
   const result = await wildcardOutcome(expanding([...SEEDED.map(({ name }) => name), "*"]));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 test("6.13-1: a review that repeats a declared stream fails", async () => {
   const result = await wildcardOutcome(expanding([...DECLARED, "starred"], DECLARED));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 test("6.13-1: a wildcard expanded to exactly the seeded streams still passes when the adapter states no declaration", async () => {
   // The two seeded declarations each permit the id field independent of the review.
   const seededDeclarations = SEEDED.map((stream) => ({ ...stream, expectedUnnarrowedWildcardFields: ["id"] }));
   const result = await wildcardOutcome(expanding(SEEDED.map(({ name }) => name)), seededDeclarations);
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });

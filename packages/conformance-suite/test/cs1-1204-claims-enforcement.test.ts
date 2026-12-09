@@ -15,6 +15,7 @@ import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { CLIENT_CLAIMS_ENFORCEMENT_CASES } from "../src/tests/client-claims-enforcement.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const STREAM = { name: "notes", fields: ["id", "title"], primaryKey: ["id"] } as unknown as SeededStream;
 const [conformanceCase] = CLIENT_CLAIMS_ENFORCEMENT_CASES;
@@ -71,7 +72,7 @@ async function outcome(t: { after: (fn: () => Promise<void>) => void }, behavior
       }),
   } as unknown as TargetAdapter;
   const result = await runCase(conformanceCase, makeContext(adapter, [STREAM]));
-  return { outcome: result.outcome, detail: result.detail ?? "" };
+  return { outcome: result.outcome, detail: legacyDetail(result) };
 }
 
 it("an omitted field served to the claims grant fails although the claim-free list was a 500", async (t) => {
@@ -81,7 +82,7 @@ it("an omitted field served to the claims grant fails although the claim-free li
     }
     return fieldsRead ? REFUSED : LEAKING;
   });
-  assert.equal(result.outcome, "fail", result.detail);
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("an omitted field served to the claims grant fails although the claim-free list was empty", async (t) => {
@@ -91,35 +92,35 @@ it("an omitted field served to the claims grant fails although the claim-free li
     }
     return fieldsRead ? REFUSED : LEAKING;
   });
-  assert.equal(result.outcome, "fail", result.detail);
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("two grants that both serve the omitted field do not pass because they match", async (t) => {
   const result = await outcome(t, () => LEAKING);
-  assert.equal(result.outcome, "fail", result.detail);
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("two grants whose field read serves the omitted field fail although both lists are narrow", async (t) => {
   const result = await outcome(t, (_grant, fieldsRead) => (fieldsRead ? LEAKING : NARROW));
-  assert.equal(result.outcome, "fail", result.detail);
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("a field read that no decision answered for both grants is Not verified, not a match", async (t) => {
   const result = await outcome(t, (_grant, fieldsRead) => (fieldsRead ? DOWN : NARROW));
-  assert.equal(result.outcome, "not-verified", result.detail);
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("a redirect on the field read for both grants is Not verified, not a match", async (t) => {
   const result = await outcome(t, (_grant, fieldsRead) => (fieldsRead ? { status: 302, body: {} } : NARROW));
-  assert.equal(result.outcome, "not-verified", result.detail);
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("narrow lists and a structured refusal of the omitted field for both grants pass", async (t) => {
   const result = await outcome(t, (_grant, fieldsRead) => (fieldsRead ? REFUSED : NARROW));
-  assert.equal(result.outcome, "pass", result.detail);
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("narrow lists and a 200 field read that serves only granted fields pass", async (t) => {
   const result = await outcome(t, () => NARROW);
-  assert.equal(result.outcome, "pass", result.detail);
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });

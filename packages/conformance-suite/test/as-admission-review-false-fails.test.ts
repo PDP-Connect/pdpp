@@ -12,7 +12,7 @@ import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { DECLARATION_ADMISSION_CASES } from "../src/tests/declaration-admission.ts";
 import { VIEW_CASES } from "../src/tests/views.ts";
-import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+import { legacyDetail, legacyOutcomeName, runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 async function familyCase(
   suffix: string,
@@ -104,7 +104,7 @@ test("a refused baseline declaration does not decide invalid declaration probes"
     submitDeclarationDocument: async () => ({ accepted: false, decisionSource: "in-process-fixture" }),
   } as unknown as TargetAdapter;
   const verdict = await runCase(probe, makeContext(adapter, []));
-  assert.equal(verdict.outcome, "not-verified", verdict.detail ?? verdict.outcome);
+  assert.equal(legacyOutcomeName(verdict.outcome), "not-verified", legacyDetail(verdict));
 });
 
 for (const status of [429, 503]) {
@@ -122,7 +122,7 @@ for (const status of [429, 503]) {
         { name: "books", fields: ["id"], primaryKey: ["id"], semantics: "mutable_state", recordCount: 1 },
       ])
     );
-    assert.equal(verdict.outcome, "not-verified", verdict.detail ?? verdict.outcome);
+    assert.equal(legacyOutcomeName(verdict.outcome), "not-verified", legacyDetail(verdict));
   });
 }
 
@@ -185,7 +185,7 @@ test("an omitted reference advertisement is Not verified but published malformed
       })
     )
   );
-  assert.equal((await runCase(find, makeContext(target, []))).outcome, "not-verified");
+  assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "not-verified");
   published = { pdpp_pre_registered_public_clients: [{}] };
-  assert.equal((await runCase(find, makeContext(target, []))).outcome, "fail");
+  assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "fail");
 });

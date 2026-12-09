@@ -13,7 +13,6 @@ import type {
 import { makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
 import type { IntrospectedRead, TimeReadEvidence } from "../src/harness/separated-introspection.ts";
 import { INTROSPECTION_TIME_VECTORS } from "../src/harness/separated-introspection.ts";
-import { interimLegacyOutcome } from "../src/report/interim-legacy.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import type { CaseResult } from "../src/report/result.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
@@ -23,6 +22,8 @@ import { RECORD_WIRE_CASES } from "../src/tests/record-wire.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyOutcome } from "./legacy-view.ts";
 
 const headers = { "PDPP-Version": "0.1" };
 const STREAM = "fixture-stream";
@@ -76,7 +77,7 @@ function report(result: CaseResult) {
   const fixturePlan = buildAssessmentPlan({ roles: ["resource-server"] });
   return Object.fromEntries(
     legacyAssertionResults(fixturePlan, [result])
-      .map(interimLegacyOutcome)
+      .map(legacyOutcome)
       .filter(({ caseId }) => caseId.startsWith(`${result.caseId}@`))
       .map(({ caseId, outcome }) => [caseId.split("@")[1], outcome])
   );
@@ -118,26 +119,26 @@ test("malformed owner tombstone timestamps do not undo the separate tombstone an
     t,
     Response.json({ object: "list", data: [{ ...ownerTombstone, deleted_at: 17 }], has_more: false }, { headers })
   );
-  assert.equal(result.outcome, "fail", "the envelope remains a genuine negative");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", "the envelope remains a genuine negative");
   ensure(result, { "4.4-4": "pass", "8.14-1": "pass" });
 });
 
 test("a permitted 410 from the resumed owner cursor does not undo the 204 DELETE", async (t) => {
   const result = await sparseOwner(t, Response.json({ error: { code: "cursor_expired" } }, { status: 410, headers }));
-  assert.equal(result.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   ensure(result, { "4.4-4": "not-verified", "8.14-1": "pass" });
 });
 
 test("a throttled resumed read without a contract header still preserves the owner DELETE", async (t) => {
   const result = await sparseOwner(t, Response.json({}, { status: 429 }));
-  assert.equal(result.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   ensure(result, { "4.4-4": "not-verified", "8.14-1": "pass" });
 });
 
 test("the wrong successful DELETE status fails the status clause, not the unobserved resumed horizon", async (t) => {
   const unused = Response.json({ object: "list", data: [], has_more: false }, { headers });
   const result = await sparseOwner(t, unused, 200);
-  assert.equal(result.outcome, "fail");
+  assert.equal(legacyOutcomeName(result.outcome), "fail");
   ensure(result, { "4.4-4": "not-verified", "8.14-1": "fail" });
 });
 
@@ -165,7 +166,7 @@ const claim = {
 
 test("a dangling local evidence reference does not fail the closed envelope or relative identifier rules", async (t) => {
   const result = await evidence(t, [{ ...claim, refs: ["missing-local-id"] }]);
-  assert.equal(result.outcome, "fail");
+  assert.equal(legacyOutcomeName(result.outcome), "fail");
   ensure(result, {
     "4.7-2": "pass",
     "4.7-4": "pass",
@@ -177,7 +178,7 @@ test("a dangling local evidence reference does not fail the closed envelope or r
 
 test("a covered pointer outside the served projection is a real violation, not proof of any verification rule", async (t) => {
   const result = await evidence(t, [{ ...claim, covers: ["/undisclosed"] }]);
-  assert.equal(result.outcome, "fail");
+  assert.equal(legacyOutcomeName(result.outcome), "fail");
   ensure(result, {
     "4.7-2": "pass",
     "4.7-4": "pass",
@@ -193,7 +194,7 @@ test("an unavailable detail exchange cannot erase a list's observed absolute evi
     [{ ...claim, id: "https://fixture.invalid/absolute-id" }],
     Response.json({}, { status: 500 })
   );
-  assert.equal(result.outcome, "fail");
+  assert.equal(legacyOutcomeName(result.outcome), "fail");
   ensure(result, { "4.7-2": "fail", "4.7-4": "pass", "4.7-11": "not-verified", "4.7-28": "not-verified" });
 });
 
@@ -316,19 +317,19 @@ function timeWindow(type: TimeType, selected: readonly TimeSample[], status = 20
 
 test("a separated date read can get calendar boundaries right while mishandling an invalid date", async () => {
   const result = await timeWindow("date", ["atSince", "inside", "invalid"]);
-  assert.equal(result.outcome, "fail", "the invalid disclosed value remains a genuine negative");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", "the invalid disclosed value remains a genuine negative");
   ensure(result, { "7.10-1": "pass", "7.10-2": "fail" });
 });
 
 test("a separated date-time read can misapply a boundary while validating formats", async () => {
   const result = await timeWindow("date-time", ["atSince", "inside", "atUntil"]);
-  assert.equal(result.outcome, "fail", "the exclusive instant is still a genuine negative");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", "the exclusive instant is still a genuine negative");
   ensure(result, { "7.10-1": "fail", "7.10-2": "pass" });
 });
 
 test("a separated dated read with HTTP 500 does not decide either time-constraint duty", async () => {
   const result = await timeWindow("date", [], 500);
-  assert.equal(result.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   ensure(result, { "7.10-1": "not-verified", "7.10-2": "not-verified" });
 });
 
@@ -405,26 +406,26 @@ function producerDelta(t: TestContext, semantics: FixtureSemantics, edit: DeltaE
 
 test("a reordered append-only delta still proves tombstone presence and omission", async (t) => {
   const result = await producerDelta(t, "append_only", "reverse-order");
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   ensure(result, { "4.4-4": "pass", "4.4-5": "pass", "4.4-6": "pass" });
-  assert.equal(result.byRecord?.["8.12-30"]?.outcome, "fail");
+  assert.equal(legacyOutcomeName(result.byRecord?.["8.12-30"]?.outcome), "fail");
 });
 
 test("a mutable delta that omits the required tombstone cannot also fail the unrelated no-extra rule", async (t) => {
   const result = await producerDelta(t, "mutable_state", "omit-required");
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   ensure(result, { "4.4-4": "fail", "4.4-5": "pass", "4.4-6": "not-verified" });
-  assert.equal(result.byRecord?.["8.12-30"]?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.byRecord?.["8.12-30"]?.outcome), "not-verified");
 });
 
 test("a mutable delta that names a transient key fails only the no-extra tombstone observation", async (t) => {
   const result = await producerDelta(t, "mutable_state", "include-transient");
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   ensure(result, { "4.4-4": "pass", "4.4-5": "fail", "4.4-6": "not-verified" });
 });
 
 test("permitted history expiry leaves all horizon outcomes Not verified", async (t) => {
   const result = await producerDelta(t, "append_only", "permitted-expiry");
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   ensure(result, { "4.4-4": "not-verified", "4.4-5": "not-verified", "4.4-6": "not-verified" });
 });

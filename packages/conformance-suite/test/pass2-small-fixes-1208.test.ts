@@ -3,13 +3,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { legacyUndecided } from "../src/report/interim-legacy.ts";
 import { isUndecidedOutcome } from "../src/report/verdict.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { lateCompletionScenario } from "../src/tests/held-data-pass-through.ts";
 import { carriedValues } from "../src/tests/record-continuation.ts";
 import { behind } from "./fixtures/resource-front.ts";
 import { legacyOutcomeName, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
+import { legacyUndecided } from "./legacy-view.ts";
 
 test("short sampled record ids are recognized in a position pair, in any standard encoding", () => {
   const witness = "n1";

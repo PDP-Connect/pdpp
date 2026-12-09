@@ -14,7 +14,7 @@ import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
 import * as tokens from "../src/tests/token-family.ts";
 import { lacking } from "./fixtures/lacking.ts";
-import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const EXPIRY_CASE = "8.15-10/positive-client-context-includes-known-expiry";
 const LOCAL_INPUT = /local[- ]equivalent/iu;
@@ -70,7 +70,7 @@ for (const path of ["device-code", "token-redelivery"] as const) {
       return Promise.resolve(null);
     });
     const run = await runCase(issuanceCase(path), makeContext(target, []));
-    assert.equal(run.outcome, "not-applicable");
+    assert.equal(legacyOutcomeName(run.outcome), "not-applicable");
     assert.equal(opened, false);
     assert.equal(run.applicability?.condition?.coreLine, 2560);
     assert.ok(run.applicability?.evidence?.some(({ source }) => source.includes(EVIDENCE_SOURCE)));
@@ -130,7 +130,7 @@ test("co-location evidence never excuses the local-equivalent duties and names t
 test("a bare topology flag tells the operator exactly where the declaration belongs", async () => {
   const result = await runCase(separatedCase(EXPIRY_CASE), makeContext(new SelfTestAdapter(), []));
   assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-  assert.match(result.detail ?? "", TOPOLOGY_INPUT);
+  assert.match(legacyDetail(result), TOPOLOGY_INPUT);
 });
 
 function recordedExpiry(reported: number, status = 200): SeparatedIntrospectionFixture {
@@ -160,7 +160,7 @@ test("a real observation still runs and judges the expiry value despite a contra
     });
     // biome-ignore lint/performance/noAwaitInLoops: each synthetic observation has its own target and verdict.
     const result = await runCase(probe, makeContext(target, []));
-    assert.equal(result.outcome, expected);
+    assert.equal(legacyOutcomeName(result.outcome), expected);
   }
 });
 
@@ -204,8 +204,8 @@ test("the existing historical query's observed records are planned separately fr
     evidence: [{ source: "Synthetic state readback", observation: "Held-data disposition stayed unchanged." }],
   } as const;
   const clean = classify(observed, denied, noChange);
-  assert.equal(clean.byRecord["7.21-6"].outcome, "pass");
-  assert.equal(clean.byRecord["7-1714-3"].outcome, "pass");
+  assert.equal(legacyOutcomeName(clean.byRecord["7.21-6"].outcome), "pass");
+  assert.equal(legacyOutcomeName(clean.byRecord["7-1714-3"].outcome), "pass");
   assert.equal(legacyOutcomeName(clean.byRecord["AS-39"].outcome), "not-verified");
   const changed = {
     outcome: "fail",
@@ -213,8 +213,8 @@ test("the existing historical query's observed records are planned separately fr
     evidence: [{ source: "Synthetic state readback", observation: "Disposition changed in the capture." }],
   } as const;
   const violated = classify(observed, denied, changed);
-  assert.equal(violated.byRecord["7.21-6"].outcome, "pass");
-  assert.equal(violated.byRecord["7-1714-0"].outcome, "fail");
-  assert.equal(violated.byRecord["7-1714-3"].outcome, "fail");
-  assert.equal(violated.byRecord["AS-39"].outcome, "fail");
+  assert.equal(legacyOutcomeName(violated.byRecord["7.21-6"].outcome), "pass");
+  assert.equal(legacyOutcomeName(violated.byRecord["7-1714-0"].outcome), "fail");
+  assert.equal(legacyOutcomeName(violated.byRecord["7-1714-3"].outcome), "fail");
+  assert.equal(legacyOutcomeName(violated.byRecord["AS-39"].outcome), "fail");
 });

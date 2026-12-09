@@ -9,6 +9,7 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { CONTINUOUS_TOKEN_RECOMMENDATION_CASES } from "../src/tests/continuous-token-recommendations.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const recommendationCase = (suffix: string) => {
   const testCase = CONTINUOUS_TOKEN_RECOMMENDATION_CASES.find(({ caseId }) => caseId.endsWith(suffix));
@@ -34,7 +35,7 @@ it("does not pass a refresh-family recommendation without observing a renewal", 
     },
   } as unknown as TargetAdapter;
   const result = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
 });
 
 it("leaves successor expiry unverified when renewal is missing, unavailable, or undecidable", async () => {
@@ -89,7 +90,7 @@ it("leaves successor expiry unverified when renewal is missing, unavailable, or 
         },
       } as unknown as TargetAdapter;
       const result = await runCase(testCase, makeContext(adapter, []));
-      assert.equal(result.outcome, "not-verified", `${refreshResult}: ${JSON.stringify(result)}`);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${refreshResult}: ${JSON.stringify(result)}`);
     })
   );
 });
@@ -128,7 +129,7 @@ it("does not infer a refresh-family advisory from a malformed metadata list or m
       },
     } as unknown as TargetAdapter;
     const result = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
   } finally {
     await closeLoopback(server);
   }

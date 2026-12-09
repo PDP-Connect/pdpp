@@ -16,6 +16,7 @@ import { HELD_DATA_RECORD_CASES } from "../src/tests/held-data-records.ts";
 import { INDEPENDENT_RECIPIENT_CASES } from "../src/tests/independent-recipient.ts";
 import { createHeldDataDeployment } from "./fixtures/held-data-deployment.ts";
 import { HELD_DATA_ALTERNATIVES, HELD_DATA_PROOFS } from "./fixtures/held-data-deployment-proofs.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const CASE_THREW = /Case threw/u;
 const SCENARIO_ROWS = /^\| (?<label>(?:[PCD]\d+[a-z]?)\.|O\d+[a-z]? \|)/gmu;
@@ -113,7 +114,7 @@ describe("held data and independent-recipient deployment probes", () => {
         scenario,
         makeContext({ ...target, heldDataDeployment: createHeldDataDeployment() }, [])
       );
-      assert.equal(clean.outcome, "pass", clean.detail ?? "");
+      assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
       assert.equal(clean.observation?.kind, "adapter-observed");
       assert.ok(clean.observation.deployment?.failureDomains.length);
 
@@ -123,10 +124,10 @@ describe("held data and independent-recipient deployment probes", () => {
           scenario,
           makeContext({ ...target, heldDataDeployment: createHeldDataDeployment(defect) }, [])
         );
-        assert.equal(defective.outcome, "fail", defective.detail ?? "");
-        assert.doesNotMatch(defective.detail ?? "", CASE_THREW);
+        assert.equal(legacyOutcomeName(defective.outcome), "fail", legacyDetail(defective));
+        assert.doesNotMatch(legacyDetail(defective), CASE_THREW);
         if (defect === "report-overdue-erasure-as-on-time") {
-          assert.equal(defective.detail, "The client reported overdue erasure as completed on time.");
+          assert.equal(legacyDetail(defective), "The client reported overdue erasure as completed on time.");
         }
       }
     });
@@ -141,7 +142,7 @@ describe("held data and independent-recipient deployment probes", () => {
         // Simulate no observable use event.
       },
     }));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("requires exact assessment times for each request association", async () => {
@@ -176,7 +177,7 @@ describe("held data and independent-recipient deployment probes", () => {
         },
       };
     });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("leaves an owner return unverified when no eligible delivery was observed", async () => {
@@ -191,7 +192,7 @@ describe("held data and independent-recipient deployment probes", () => {
         },
       };
     });
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   for (const [suffix, alternative] of HELD_DATA_ALTERNATIVES) {
@@ -202,7 +203,7 @@ describe("held data and independent-recipient deployment probes", () => {
         scenario,
         makeContext({ ...target, heldDataDeployment: createHeldDataDeployment(undefined, alternative) }, [])
       );
-      assert.equal(result.outcome, "pass", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     });
   }
 
@@ -328,7 +329,7 @@ describe("held data and independent-recipient deployment probes", () => {
       const scenario = cases.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
       assert.ok(scenario);
       const result = await runWithFixtureChange(scenario, omitEvidence);
-      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     });
   }
 
@@ -351,7 +352,7 @@ describe("held data and independent-recipient deployment probes", () => {
           scenario,
           withBackup((state) => ({ ...state, disposals: completions(state.disposals) }))
         );
-        assert.equal(result.outcome, outcome, result.detail ?? "");
+        assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
       });
     }
   }
@@ -570,8 +571,8 @@ describe("held data and independent-recipient deployment probes", () => {
       const scenario = cases.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
       assert.ok(scenario);
       const result = await runWithFixtureChange(scenario, change);
-      assert.equal(result.outcome, outcome, result.detail ?? "");
-      assert.doesNotMatch(result.detail ?? "", CASE_THREW);
+      assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
+      assert.doesNotMatch(legacyDetail(result), CASE_THREW);
     });
   }
 
@@ -579,7 +580,7 @@ describe("held data and independent-recipient deployment probes", () => {
     const [witness] = HELD_DATA_CASES;
     assert.ok(witness);
     const result = await runCase(witness, makeContext(target, []));
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   });
 
   it("does not pass after a required observation hook is omitted", async () => {
@@ -596,7 +597,7 @@ describe("held data and independent-recipient deployment probes", () => {
       },
     };
     const result = await runCase(witness, makeContext({ ...target, heldDataDeployment: missingRestore }, []));
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   });
 
   it("a passing backup probe remains unverified when another recovery path is declared unobserved", async () => {
@@ -613,7 +614,7 @@ describe("held data and independent-recipient deployment probes", () => {
       }),
     };
     const result = await runCase(witness, makeContext({ ...target, heldDataDeployment: incomplete }, []));
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
     assert.deepEqual(result.observation?.deployment?.unverified, ["separately encrypted backup recovery"]);
   });
 });
@@ -634,19 +635,23 @@ it("reports every case label from the locked Core Section 9 tables", async () =>
 it("explicitly reports omitted tests, missing deployment evidence, and unreviewed processing inventories", async () => {
   const role = new Set(["client"] as const);
   const unknown = buildSection9ScenarioEvidence([], role).find(({ id }) => id === "O9a");
-  assert.equal(unknown?.assertions[0]?.verdict, "UNVERIFIED");
+  assert.equal(unknown?.assertions[0]?.verdict, "not-run");
   const [witness] = INDEPENDENT_RECIPIENT_CASES;
   const report = await runSuite({ ...target, processingSupport: { profiles: [], source: "Fixture AS metadata" } }, [
     witness,
   ]);
   const missing = report.section9Scenarios.find(({ id }) => id === "O1");
-  assert.equal(missing?.assertions[0]?.verdict, "UNVERIFIED");
+  assert.equal(missing?.assertions[0]?.verdict, "not-run");
   assert.equal(missing?.assertions[0]?.kind, "adapter-observed");
   const omitted = report.section9Scenarios.find(({ id }) => id === "O2");
   assert.equal(omitted?.assertions.length, 5);
-  assert.ok(omitted.assertions.every(({ verdict }) => verdict === "UNVERIFIED"));
+  assert.ok(
+    omitted.assertions.every(
+      ({ verdict }) => verdict === "not-run" || verdict === "inconclusive" || verdict === "error"
+    )
+  );
   const unsupported = report.section9Scenarios.find(({ id }) => id === "O9a");
-  assert.equal(unsupported?.assertions[0]?.verdict, "UNVERIFIED");
+  assert.equal(unsupported?.assertions[0]?.verdict, "not-run");
   assert.match(unsupported.assertions[0].detail ?? "", PROCESSING_EVIDENCE);
 });
 
@@ -663,7 +668,7 @@ describe("legal-disclosure checks judge only the rows this action added", () => 
       find("O10-legal-disclosure-omits-prohibited-record"),
       observeAs((state) => ({ ...state, disclosureRecords: [prior, ...state.disclosureRecords] }))
     );
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 
   it("fails the required-record case when this action also wrote an extra correlated row", async () => {
@@ -681,6 +686,6 @@ describe("legal-disclosure checks judge only the rows this action added", () => 
           : state
       )
     );
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 });

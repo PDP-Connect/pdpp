@@ -12,6 +12,7 @@ import {
   withSingleAssertionRecorder,
 } from "../src/harness/verdict-policy.ts";
 import { assessClause } from "../src/report/requirements.ts";
+import { reason } from "../src/report/verdict.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
 import { Observation } from "../src/tests/resource-family-kit.ts";
@@ -131,10 +132,14 @@ test("a role-ambiguous unresolved case prevents a passing bound case from closin
     clause,
     new Map([
       [scoped, { outcome: "pass" as const }],
-      [unresolved, { outcome: "not-verified" as const }],
+      [unresolved, { outcome: "not-run" as const, reason: reason.fixture("observation", "The case could not run.") }],
     ]),
     new Set(["resource-server"])
   );
-  assert.equal(legacyOutcomeName(result.result), "not-verified");
-  assert.ok(result.reason?.includes(unresolved));
+  assert.equal(result.result, "not-run");
+  assert.deepEqual(
+    result.reasons.map(({ code }) => code),
+    ["fixture:observation"],
+    `${unresolved} must keep the clause open with its own reason`
+  );
 });

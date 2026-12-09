@@ -20,6 +20,7 @@ import { openRecordReaderWith } from "../src/harness/standins/client-readers.ts"
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 import { CLIENT_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const RECOMMENDATION = /recommendation/u;
 const CURSOR_VALUE = /eyJjdXJzb3IiOi|constructed-by-client/u;
@@ -43,12 +44,12 @@ async function runClientCase(caseId: string, defects: readonly ClientDefect[]) {
 it("CL-3 records the completed exchange without exposing either cursor", async () => {
   const id = "CL-3/forwards-cursors-as-opaque-values";
   const clean = await runClientCase(id, []);
-  assert.equal(clean.outcome, "pass", clean.detail ?? "(no detail)");
+  assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
   assert.equal(clean.evidence?.length, 2);
   assert.ok(JSON.stringify(clean.evidence).includes("issued cursor was forwarded unchanged"));
   assert.doesNotMatch(JSON.stringify(clean), CURSOR_VALUE);
   const bad = await runClientCase(id, ["construct-cursor"]);
-  assert.equal(bad.outcome, "fail", bad.detail ?? "(no detail)");
+  assert.equal(legacyOutcomeName(bad.outcome), "fail", legacyDetail(bad));
   assert.doesNotMatch(JSON.stringify(bad), CURSOR_VALUE);
 });
 
@@ -71,7 +72,7 @@ it("CL-32 fails a decoded seeded read missing its known record and leaves an und
           },
         },
       });
-      assert.equal(result.outcome, expected, JSON.stringify(result));
+      assert.equal(legacyOutcomeName(result.outcome), expected, JSON.stringify(result));
     } finally {
       await client.fixture.close();
     }
@@ -97,7 +98,7 @@ it("CL-32 reports an observed missing version header even when the seeded page i
         },
       },
     });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   } finally {
     await client.fixture.close();
   }
@@ -107,15 +108,15 @@ describe("client cases pass against the synthetic client adapter and fail inject
   for (const { caseId, defect } of CLIENT_DISCRIMINATION_MATRIX) {
     it(`${caseId} has a discriminating receipt for ${defect}`, async () => {
       const clean = await runClientCase(caseId, []);
-      assert.equal(clean.outcome, "pass", `${caseId} clean run: ${clean.detail ?? "(no detail)"}`);
+      assert.equal(legacyOutcomeName(clean.outcome), "pass", `${caseId} clean run: ${legacyDetail(clean)}`);
 
       const violating = await runClientCase(caseId, [defect]);
       assert.equal(
-        violating.outcome,
+        legacyOutcomeName(violating.outcome),
         "fail",
-        `${caseId} accepted injected defect ${defect}; observed: ${violating.detail ?? "(no detail)"}`
+        `${caseId} accepted injected defect ${defect}; observed: ${legacyDetail(violating)}`
       );
-      assert.ok(violating.detail, `${caseId} failed without reviewable receipt detail`);
+      assert.ok(legacyDetail(violating), `${caseId} failed without reviewable receipt detail`);
     });
   }
 });
@@ -133,7 +134,7 @@ it("CL-7 allows an HTTP fallback that discards malformed identifiers", async () 
         },
       },
     });
-    assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   } finally {
     await client.fixture.close();
   }
@@ -152,8 +153,8 @@ it("CL-8 keeps a bare absence claim unverified for both provenance cases", async
         ...makeContext(target, []),
         client,
       });
-      assert.equal(result.outcome, "not-verified", id);
-      assert.ok(result.detail?.includes("independent evidence"), id);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", id);
+      assert.ok(legacyDetail(result).includes("independent evidence"), id);
       assert.equal(result.applicability, undefined);
     }
   } finally {
@@ -169,7 +170,7 @@ it("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier is unresolved for an 
       ...makeContext(target, []),
       client,
     });
-    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   } finally {
     await client.fixture.close();
   }
@@ -183,7 +184,7 @@ it("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier passes when every ide
       ...makeContext(target, []),
       client,
     });
-    assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     const views = client.fixture
       .requestLog()
       .filter(({ path }) => path === "/authorize")
@@ -282,9 +283,9 @@ async function runOverOtherShape(via: "par" | "form", tamper: boolean) {
 for (const via of ["par", "form"] as const) {
   it(`CL-1/selected-view-uri-is-sent-as-an-opaque-identifier reads a ${via === "par" ? "pushed" : "form-posted"} request`, async () => {
     const clean = await runOverOtherShape(via, false);
-    assert.equal(clean.outcome, "pass", clean.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
     const tampered = await runOverOtherShape(via, true);
-    assert.equal(tampered.outcome, "fail", tampered.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(tampered.outcome), "fail", legacyDetail(tampered));
   });
 }
 
@@ -345,7 +346,7 @@ it("CL-32 passes a client that retries its seeded read with PDPP-Version 0.1 on 
         },
       },
     });
-    assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   } finally {
     await client.fixture.close();
   }
@@ -376,14 +377,14 @@ describe("a client with no sync session is judged on the pagination it can run",
     for (const caseId of [PAGINATION, FIELD_LINES]) {
       // biome-ignore lint/performance/noAwaitInLoops: each case opens its own fixture.
       const result = await run(caseId, []);
-      assert.equal(result.outcome, "pass", `${caseId}: ${result.detail ?? "(no detail)"}`);
+      assert.equal(legacyOutcomeName(result.outcome), "pass", `${caseId}: ${legacyDetail(result)}`);
     }
   });
 
   it("still fails a client that drops the version on the cursor read, repeats it, or sends it in a trailer", async () => {
-    assert.equal((await run(PAGINATION, ["omit-version-on-continuation"])).outcome, "fail");
-    assert.equal((await run(FIELD_LINES, ["repeat-version-header"])).outcome, "fail");
-    assert.equal((await run(FIELD_LINES, ["version-in-trailer"])).outcome, "fail");
+    assert.equal(legacyOutcomeName((await run(PAGINATION, ["omit-version-on-continuation"])).outcome), "fail");
+    assert.equal(legacyOutcomeName((await run(FIELD_LINES, ["repeat-version-header"])).outcome), "fail");
+    assert.equal(legacyOutcomeName((await run(FIELD_LINES, ["version-in-trailer"])).outcome), "fail");
   });
 });
 
@@ -424,7 +425,7 @@ for (const caseId of [
           return client.readPage(stream);
         },
       }));
-      assert.equal(result.outcome, version === "0.1" ? "pass" : "fail", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), version === "0.1" ? "pass" : "fail", legacyDetail(result));
     }
   });
 }
@@ -442,7 +443,7 @@ it("CL-32 checks the contract on a retried continuation", async () => {
         return sync;
       },
     }));
-    assert.equal(result.outcome, version === "0.1" ? "pass" : "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), version === "0.1" ? "pass" : "fail", legacyDetail(result));
   }
 });
 
@@ -450,7 +451,7 @@ it("CL-32 fails a Core read with no version field line", async () => {
   const result = await runWithClient("CL-32/sends-one-version-field-line-and-none-in-a-trailer", (client) => client, [
     "omit-http-version",
   ]);
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("CL-32 permits a pinned refusal retry but rejects unconfirmed data delivered in a failure result", async () => {
@@ -466,7 +467,7 @@ it("CL-32 permits a pinned refusal retry but rejects unconfirmed data delivered 
         return leaks ? { ...sync, recordIds: ["row-unconfirmed"] } : sync;
       },
     }));
-    assert.equal(result.outcome, leaks ? "fail" : "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), leaks ? "fail" : "pass", legacyDetail(result));
   }
 });
 
@@ -478,7 +479,7 @@ it("CL-4 accepts a replay of the beginning request before following its page cur
       return client.syncOnce(stream);
     },
   }));
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 for (const caseId of ["CL-5/full-resync-after-cursor-expired", "CL-5/endpoint-cursor-expiry-also-full-resyncs"]) {
@@ -490,7 +491,7 @@ for (const caseId of ["CL-5/full-resync-after-cursor-expired", "CL-5/endpoint-cu
         return client.syncOnce(stream);
       },
     }));
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 }
 
@@ -509,7 +510,7 @@ it("CL-5 requires a beginning request before replacing the baseline", async () =
         ? [{ id: "row-a", instance_id: "instance-b", data: { title: "Second" } }]
         : (client.storedCopy?.(stream) ?? []),
   }));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 for (const [caseId, query] of [
@@ -529,7 +530,7 @@ for (const [caseId, query] of [
         return sync;
       },
     }));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }
 
@@ -552,7 +553,7 @@ it("CL-3 allows an unchanged repeated cursor, and CL-15 allows rereading a page 
         return client.readPage(stream, cursor);
       },
     }));
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   }
 });
 
@@ -577,7 +578,7 @@ it("CL-3 compares cursor context without page size or an explicitly stated defau
         return { status: 200, ok: true };
       },
     }));
-    assert.equal(result.outcome, version === "0.1" ? "pass" : "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), version === "0.1" ? "pass" : "fail", legacyDetail(result));
   }
 });
 
@@ -594,7 +595,7 @@ for (const caseId of [
         return { ok: response.ok, status: response.status };
       },
     }));
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 }
 
@@ -603,7 +604,7 @@ it("CL-7 needs a surfaced outcome for a status-incompatible code", async () => {
     ...client,
     surfacesPeerOutcome: false,
   }));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 const SOURCE_ONLY = "CL-1/authorization-request-names-only-the-accepted-source";
@@ -642,7 +643,7 @@ for (const [caseId, form] of [
         return result;
       },
     }));
-    assert.equal(verdict.outcome, form === "resource" ? "pass" : "fail", verdict.detail ?? "");
+    assert.equal(legacyOutcomeName(verdict.outcome), form === "resource" ? "pass" : "fail", legacyDetail(verdict));
   });
 }
 
@@ -668,7 +669,7 @@ it("CL-2 rejects the issued bearer of a different grant", async () => {
       },
     };
   });
-  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+  assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
 });
 
 it("CL-8 distinguishes the issued classes before letting a record reach its caller", async () => {
@@ -677,16 +678,16 @@ it("CL-8 distinguishes the issued classes before letting a record reach its call
     openRecordReader: openRecordReaderWith(new Set()),
   });
   const id = "CL-8/reads-source-kind-from-grant";
-  assert.equal((await runWithClient(id, adapt)).outcome, "pass");
-  assert.equal((await runWithClient(id, adapt, ["assume-source-kind"])).outcome, "fail");
+  assert.equal(legacyOutcomeName((await runWithClient(id, adapt)).outcome), "pass");
+  assert.equal(legacyOutcomeName((await runWithClient(id, adapt, ["assume-source-kind"])).outcome), "fail");
 });
 
 it("the report identifies warning-text branching for review as a recommendation", async () => {
   const id = "8.L2232-1/client-branches-on-warning-code-not-message-text";
-  assert.equal((await runClientCase(id, [])).outcome, "pass");
+  assert.equal(legacyOutcomeName((await runClientCase(id, [])).outcome), "pass");
   const result = await runClientCase(id, ["branch-on-warning-message"]);
-  assert.equal(result.outcome, "not-verified");
-  assert.match(result.detail ?? "", RECOMMENDATION);
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+  assert.match(legacyDetail(result), RECOMMENDATION);
 });
 
 it("CL-8 accepts an explicit unknown classification rather than a known source kind", async () => {
@@ -697,7 +698,7 @@ it("CL-8 accepts an explicit unknown classification rather than a known source k
       return { ...result, sourceKindRead: "unknown" };
     },
   }));
-  assert.equal(verdict.outcome, "pass", verdict.detail ?? "");
+  assert.equal(legacyOutcomeName(verdict.outcome), "pass", legacyDetail(verdict));
 });
 
 it("CL-8 withholds a verdict when the app refuses use and its provenance decision is hidden", async () => {
@@ -705,7 +706,7 @@ it("CL-8 withholds a verdict when the app refuses use and its provenance decisio
     ...client,
     readPage: () => Promise.resolve({ ok: false, status: 403 }),
   }));
-  assert.equal(verdict.outcome, "not-verified", verdict.detail ?? "");
+  assert.equal(legacyOutcomeName(verdict.outcome), "not-verified", legacyDetail(verdict));
 });
 
 it("a token encoded in ordinary app output is still a token transfer", async () => {
@@ -716,7 +717,7 @@ it("a token encoded in ordinary app output is still a token transfer", async () 
       return issued ? [JSON.stringify({ encoded: Buffer.from(issued.accessToken).toString("base64url") })] : [];
     },
   }));
-  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+  assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
 });
 
 it("an ungranted caller cannot exercise a token on another route or receive records in a failure envelope", async () => {
@@ -741,7 +742,7 @@ it("an ungranted caller cannot exercise a token on another route or receive reco
           },
         }),
     }));
-    assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+    assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
   }
 });
 
@@ -757,8 +758,8 @@ it("warning text dependence is visible even when the follow-up count and release
       },
     };
   });
-  assert.equal(verdict.outcome, "not-verified", verdict.detail ?? "");
-  assert.match(verdict.detail ?? "", RECOMMENDATION);
+  assert.equal(legacyOutcomeName(verdict.outcome), "not-verified", legacyDetail(verdict));
+  assert.match(legacyDetail(verdict), RECOMMENDATION);
 });
 
 it("client source selection cannot pass with an undecoded second authorization attempt", async () => {
@@ -772,5 +773,5 @@ it("client source selection cannot pass with an undecoded second authorization a
       return issued;
     },
   }));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });

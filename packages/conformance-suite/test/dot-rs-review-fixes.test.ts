@@ -113,15 +113,15 @@ function versionFixture(t: TestContext, mode: "echo" | "selected" | "wrong-type"
 test("an alternate version echo without a records reply fails version selection", async (t) => {
   versionFixture(t, "echo");
   const found = await records(VERSION_CASE);
-  assert.equal(found["8.L2482e"]?.outcome, "fail");
-  assert.equal(found["RS-11a"]?.outcome, "fail");
+  assert.equal(legacyOutcomeName(found["8.L2482e"]?.outcome), "fail");
+  assert.equal(legacyOutcomeName(found["RS-11a"]?.outcome), "fail");
 });
 
 test("real alternate operations with bound continuation values do not need an invented refusal", async (t) => {
   versionFixture(t, "selected");
   const found = await records(VERSION_CASE);
-  assert.equal(found["RS-11a"]?.outcome, "pass");
-  assert.equal(found["8.17-18"]?.outcome, "pass");
+  assert.equal(legacyOutcomeName(found["RS-11a"]?.outcome), "pass");
+  assert.equal(legacyOutcomeName(found["8.17-18"]?.outcome), "pass");
   for (const id of ["8.L2417a", "8.L2417b", "8.L2417c"]) {
     const record = found[id];
     assert.ok(record);
@@ -135,8 +135,8 @@ test("real alternate operations with bound continuation values do not need an in
 test("unsupported-version classification checks type without changing the independent field verdict", async (t) => {
   versionFixture(t, "wrong-type");
   const found = await records(VERSION_CASE);
-  assert.equal(found["8.L2417a"]?.outcome, "fail");
-  assert.equal(found["8.L2417b"]?.outcome, "pass");
+  assert.equal(legacyOutcomeName(found["8.L2417a"]?.outcome), "fail");
+  assert.equal(legacyOutcomeName(found["8.L2417b"]?.outcome), "pass");
 });
 
 test("well-formed advertised issuers cannot prove the complete independent issuer set", async (t) => {
@@ -150,7 +150,9 @@ test("well-formed advertised issuers cannot prove the complete independent issue
   const id = "RS-16a/metadata-names-issuer-and-query-base";
   assert.equal(legacyOutcomeName((await records(id))["8.L2054a"]?.outcome), "not-verified");
   assert.equal(
-    (await records(id, { ...FAMILY, authorizationServerInventory: ["https://issuer.invalid"] }))["8.L2054a"]?.outcome,
+    legacyOutcomeName(
+      (await records(id, { ...FAMILY, authorizationServerInventory: ["https://issuer.invalid"] }))["8.L2054a"]?.outcome
+    ),
     "pass"
   );
 });
@@ -165,8 +167,8 @@ test("the complete pass gate does not turn a SHOULD observation into a missing M
     section9Scenarios: [],
     unattributedMissingCaseIds: [],
   };
-  assert.equal(allApplicableMustsTestedAndPassed({ ...base, applicableMusts: [{ outcome: "advisory" }] }), true);
-  for (const outcome of ["fail", "not-verified"]) {
+  assert.equal(allApplicableMustsTestedAndPassed({ ...base, applicableMusts: [{ outcome: "warning" }] }), true);
+  for (const outcome of ["fail", "not-run", "inconclusive", "error"]) {
     assert.equal(allApplicableMustsTestedAndPassed({ ...base, applicableMusts: [{ outcome }] }), false);
   }
 });
@@ -226,7 +228,7 @@ for (const [suffix, title] of sparseCases) {
     const context = makeContext(adapter, []);
     assert.equal(legacyOutcomeName((await candidate.run(context)).outcome), "not-verified");
     assert.equal(legacyOutcomeName((await candidate.run(context)).outcome), "not-verified");
-    assert.equal((await candidate.run(context)).outcome, "fail");
+    assert.equal(legacyOutcomeName((await candidate.run(context)).outcome), "fail");
   });
 }
 
@@ -266,7 +268,7 @@ function referenceFixture(t: TestContext, mode: "duplicate" | "restore-unobserve
 }
 
 test("duplicate inert identity rows cannot produce a pass on the changed page", async (t) => {
-  assert.equal((await referenceFixture(t, "duplicate")).outcome, "fail");
+  assert.equal(legacyOutcomeName((await referenceFixture(t, "duplicate")).outcome), "fail");
 });
 
 test("a transient response while reading the restored fixture target leaves the check unverified", async (t) => {
@@ -313,5 +315,5 @@ test("an empty optional freshness list is not a client metadata failure", async 
       }),
   } as unknown as ResourcesFamily;
   const found = await records("RS-15a/client-stream-metadata-is-a-grant-projection", issuing);
-  assert.equal(found["8.L2110f"]?.outcome, "pass");
+  assert.equal(legacyOutcomeName(found["8.L2110f"]?.outcome), "pass");
 });

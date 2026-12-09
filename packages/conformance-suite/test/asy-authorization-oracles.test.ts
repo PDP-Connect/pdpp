@@ -16,7 +16,7 @@ import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../src/tests/authorization-r
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
 import { PROCESSING_REFUSAL } from "../src/tests/processing-refusal.ts";
 import { evaluateApprovalSurface } from "../src/tests/representative-approval.ts";
-import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const lifecycleTarget = (
   defect: LifecycleDefect | undefined,
@@ -76,7 +76,7 @@ for (const [name, status] of [
         : {};
     });
     const result = await runCase(recoveryIsolation, makeContext(target, []));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 }
 
@@ -86,7 +86,7 @@ it("recovery isolation: a live introspection of the recovery token fails even wh
     ...(fixture.introspect && { introspect: () => Promise.resolve({ active: true }) }),
   }));
   const result = await runCase(recoveryIsolation, makeContext(target, []));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("recovery isolation: an undecodable introspection of the recovery token is Not verified", async () => {
@@ -95,7 +95,7 @@ it("recovery isolation: an undecodable introspection of the recovery token is No
     ...(fixture.introspect && { introspect: () => Promise.resolve(undefined) }),
   }));
   const result = await runCase(recoveryIsolation, makeContext(target, []));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 // Finding 2: the phrase "on behalf of <subject>" is a hint; a stated relationship bound to the approval decides.
@@ -166,7 +166,7 @@ it("approval surface: wording plus a structured relationship bound to the approv
       relationship: bound,
     })
   );
-  assert.equal(verdict.outcome, "pass");
+  assert.equal(legacyOutcomeName(verdict.outcome), "pass");
 });
 
 // Finding 4: a credential in an unauthenticated response is judged even when the authenticated control failed.
@@ -204,7 +204,7 @@ it("noninteractive captures: a credential without an owner session fails althoug
       []
     )
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("noninteractive captures: a failed control with only interaction errors stays Not verified", async () => {
@@ -223,7 +223,7 @@ it("noninteractive captures: a failed control with only interaction errors stays
       []
     )
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 // Sibling: a private marker leaked in a captured variant is judged even when the baseline refusal is missing.
@@ -251,7 +251,7 @@ it("matched refusal: a leaked private marker fails although the decline capture 
     ],
   };
   const result = await runCase(comparison, makeContext(privacyAdapter({ archive }), []));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 // Finding 5: a legacy marker the inert sink positively captured fails whatever else was not observed.
@@ -278,7 +278,7 @@ for (const [name, observed, controlReceived] of [
       ...makeContext({} as TargetAdapter, []),
       client: { fixture: { requestLog: () => [] }, observeLegacyTraining } as unknown as ClientUnderTest,
     });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }
 
@@ -319,7 +319,7 @@ async function wildcardOutcomes(tokenResponseBody: unknown) {
   const outcome = async (caseId: string) => {
     const found = ALL_CASES.find((candidate) => candidate.caseId === caseId);
     assert.ok(found, caseId);
-    return (await runCase(found, context)).outcome;
+    return legacyOutcomeName((await runCase(found, context)).outcome);
   };
   return {
     count: await outcome("AS-32/wildcard-token-response-carries-one-result"),
@@ -363,7 +363,7 @@ for (const [name, shape] of MALFORMED_SHAPES) {
         : {};
     });
     const result = await runCase(PROCESSING_REFUSAL, makeContext(target, []));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }
 
@@ -386,7 +386,7 @@ it("processing refusal: a refusal that nests a credential or grant fails at any 
     });
     // biome-ignore lint/performance/noAwaitInLoops: Each nested shape needs its own fixture.
     const result = await runCase(PROCESSING_REFUSAL, makeContext(target, []));
-    assert.equal(result.outcome, "fail", `${JSON.stringify(nested)}: ${result.detail ?? ""}`);
+    assert.equal(legacyOutcomeName(result.outcome), "fail", `${JSON.stringify(nested)}: ${legacyDetail(result)}`);
   }
   const diagnosticCode = await runCase(
     PROCESSING_REFUSAL,
@@ -408,7 +408,7 @@ it("processing refusal: a refusal that nests a credential or grant fails at any 
       []
     )
   );
-  assert.equal(diagnosticCode.outcome, "pass", diagnosticCode.detail ?? "");
+  assert.equal(legacyOutcomeName(diagnosticCode.outcome), "pass", legacyDetail(diagnosticCode));
 });
 
 it("processing refusal: a clean fixture still passes", async () => {
@@ -419,7 +419,7 @@ it("processing refusal: a clean fixture still passes", async () => {
       []
     )
   );
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("processing refusal: a malformed permission that issues a credential fails although the ordinary control failed", async () => {
@@ -437,7 +437,7 @@ it("processing refusal: a malformed permission that issues a credential fails al
       : {};
   });
   const result = await runCase(PROCESSING_REFUSAL, makeContext(target, []));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("processing refusal: a failed ordinary control with only refusals stays Not verified", async () => {
@@ -453,7 +453,7 @@ it("processing refusal: a failed ordinary control with only refusals stays Not v
       : {};
   });
   const result = await runCase(PROCESSING_REFUSAL, makeContext(target, []));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 // Sibling of finding 1 in lifecycle-recovery.ts: an observed binding change survives a missing operations
@@ -510,7 +510,7 @@ it("recovery review: a changed approved binding fails although the operations st
       []
     )
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("recovery review: a changed approved binding fails although the retained record was not captured", async () => {
@@ -527,7 +527,7 @@ it("recovery review: a changed approved binding fails although the retained reco
       []
     )
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("recovery review: a correct binding with the operations statement or retained record missing stays Not verified", async () => {
@@ -538,6 +538,6 @@ it("recovery review: a correct binding with the operations statement or retained
   ]) {
     // biome-ignore lint/performance/noAwaitInLoops: Each variant needs its own fixture.
     const result = await runCase(reviewBinding, makeContext(recoveryWith(change), []));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   }
 });

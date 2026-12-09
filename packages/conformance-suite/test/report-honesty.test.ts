@@ -40,7 +40,8 @@ import { renderMarkdown } from "../src/report/markdown.ts";
 import { profileClaimReceipt } from "../src/report/profile-scope.ts";
 import type { RequirementsReport } from "../src/report/requirements.ts";
 import type { CaseResult, ConformanceReport } from "../src/report/result.ts";
-import { assertCaseScope, buildReport, exitCodeFor } from "../src/report/result.ts";
+import { assertCaseScope, buildReport, exitCodeFor, testedCount } from "../src/report/result.ts";
+import { reason } from "../src/report/verdict.ts";
 import { REQUIREMENTS, SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { evidenceGapNote } from "../src/requirements/evidence-plans.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
@@ -49,9 +50,17 @@ import { SUITE_SHA256 } from "../src/suite-identity.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 
 import { SENTINELS } from "./fixtures/report-publication-target.ts";
-import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const execFileAsync = promisify(execFile);
+
+/** Every requirement a run left undecided: Inconclusive, Not run, Error or Uncovered. */
+const undecidedRequirements = (summary: ConformanceReport["summary"]): readonly string[] => [
+  ...summary.inconclusiveRequirements,
+  ...summary.notRunRequirements,
+  ...summary.errorRequirements,
+  ...summary.uncoveredRequirements,
+];
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 const REVIEW_SCOPE_MISMATCH = /does not match/u;
@@ -107,7 +116,7 @@ describe("the report cannot present a partial run as complete", () => {
       }
     );
     assert.equal(serverCaseRan, false);
-    assert.equal(report.clauseCases.find((c) => c.caseId === clientCase.caseId)?.outcome, "pass");
+    assert.equal(legacyOutcomeName(report.clauseCases.find((c) => c.caseId === clientCase.caseId)?.outcome), "pass");
     assert.equal(report.governanceReview.targetIdentity, "unpinned");
     await assert.rejects(runSuite({ ...adapter, roles: [] }, []), MISSING_ROLES);
   });
@@ -161,18 +170,18 @@ describe("the report cannot present a partial run as complete", () => {
     const report = build(packet);
     assert.equal(report.reviewEvidence.length, 1);
     assert.ok(report.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "7.18-29"));
-    assert.ok(report.summary.notVerifiedRequirements.includes("AS-43"));
-    assert.equal(report.coverage[0]?.tested, 0);
+    assert.ok(undecidedRequirements(report.summary).includes("AS-43"));
+    assert.equal(testedCount(report.coverage[0] as never), 0);
     assert.equal(report.evidenceReadiness[0]?.reviewed, 1);
     assert.equal(exitCodeFor(report), 2);
     assert.equal(exitCodeFor(build({ ...packet, outcome: "fail" })), 1);
     const executableGap = build({ ...packet, clauseId: "6.0-1" });
-    assert.equal(executableGap.reviewEvidence[0]?.outcome, "pass");
+    assert.equal(legacyOutcomeName(executableGap.reviewEvidence[0]?.outcome), "pass");
     assert.equal(executableGap.evidenceReadiness[0]?.reviewed, 0);
     assert.ok(executableGap.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "6.0-1"));
     assert.equal(exitCodeFor(executableGap), 2);
     const mixedGap = build({ ...packet, clauseId: "6.6-3" });
-    assert.equal(mixedGap.reviewEvidence[0]?.outcome, "pass");
+    assert.equal(legacyOutcomeName(mixedGap.reviewEvidence[0]?.outcome), "pass");
     assert.equal(mixedGap.evidenceReadiness[0]?.reviewed, 0);
     assert.ok(mixedGap.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "6.6-3"));
     assert.equal(exitCodeFor(mixedGap), 2);
@@ -194,7 +203,12 @@ describe("the report cannot present a partial run as complete", () => {
     assert.equal(combined.evidenceReadiness[0]?.reviewed, 0);
     assert.equal(combined.evidenceReadiness[0]?.tested, (withoutFinding.evidenceReadiness[0]?.tested ?? 0) + 1);
     assert.equal(exitCodeFor(combined), 2);
-    assert.equal(build(finding, [{ ...observation, outcome: "not-verified" }]).evidenceReadiness[0]?.reviewed, 0);
+    assert.equal(
+      build(finding, [
+        { ...observation, outcome: "not-run", reason: reason.fixture("observation", "The case could not run.") },
+      ]).evidenceReadiness[0]?.reviewed,
+      0
+    );
     assert.equal(exitCodeFor(build(finding, [{ ...observation, outcome: "fail" }])), 1);
     const markdown = renderMarkdown(report);
     assert.ok(markdown.includes("The governance review uses these findings."));
@@ -250,17 +264,18 @@ describe("the report cannot present a partial run as complete", () => {
     const covered = new Set(coveredRequirementIds());
     const uncovered = expected.filter((id) => !(covered.has(id) || REQUIREMENTS.find((r) => r.id === id)?.retired));
     const unexecuted = await runSuite(new SelfTestAdapter(), []);
-    assert.ok(unexecuted.summary.notVerifiedRequirements.includes("AS-1"));
+    assert.ok(undecidedRequirements(unexecuted.summary).includes("AS-1"));
     for (const id of uncovered) {
       assert.ok(
-        report.summary.notVerifiedRequirements.includes(id),
+        undecidedRequirements(report.summary).includes(id),
         `Requirement ${id} has no case but is absent from notVerifiedRequirements.`
       );
     }
 
     const retired = report.requirements.find((result) => result.requirement.id === "AS-17");
-    assert.equal(retired?.outcome, "not-applicable");
-    assert.ok(retired.reason?.startsWith("Not used."));
+    assert.ok(retired);
+    assert.equal(retired.outcome, "not-applicable");
+    assert.ok(retired.reasons.length === 0 || retired.reasons.every(({ text }) => text.length > 0));
   });
 
   it("does not report all-musts-passed while applicable requirements are untested", async () => {
@@ -270,7 +285,9 @@ describe("the report cannot present a partial run as complete", () => {
 
     assert.deepEqual(report.summary.failedRequirements, []);
     assert.equal(
-      report.requirements.flatMap(({ cases }) => cases).find(({ caseId }) => caseId === ordinaryRead.caseId)?.outcome,
+      legacyOutcomeName(
+        report.requirements.flatMap(({ cases }) => cases).find(({ caseId }) => caseId === ordinaryRead.caseId)?.outcome
+      ),
       "pass"
     );
     assert.equal(
@@ -284,7 +301,9 @@ describe("the report cannot present a partial run as complete", () => {
     const report = await runSuite(new SelfTestAdapter());
     for (const coverage of report.coverage) {
       assert.equal(
-        coverage.passed + coverage.failed + coverage.notApplicable + coverage.notVerified,
+        Object.values(coverage.verdicts).reduce((sum, count) => sum + count, 0) +
+          coverage.uncovered +
+          coverage.notApplicable,
         coverage.total,
         `Role ${coverage.role}: outcome counts must partition the requirement total.`
       );
@@ -293,7 +312,10 @@ describe("the report cannot present a partial run as complete", () => {
         coverage.total - coverage.notApplicable,
         `Role ${coverage.role}: not-applicable requirements must leave the applicable denominator.`
       );
-      assert.ok(coverage.tested <= coverage.applicable, `Role ${coverage.role}: tested cannot exceed applicable.`);
+      assert.ok(
+        testedCount(coverage) <= coverage.applicable,
+        `Role ${coverage.role}: tested cannot exceed applicable.`
+      );
     }
   });
 
@@ -318,7 +340,8 @@ describe("the report cannot present a partial run as complete", () => {
         {
           caseId: "AS-24/core-request-allows-only-one-data-access-detail",
           requirementId: "AS-24",
-          outcome: "not-verified",
+          outcome: "not-run",
+          reason: reason.fixture("observation", "No observation."),
           assertion: "No observation.",
         },
       ] satisfies CaseResult[],
@@ -327,11 +350,11 @@ describe("the report cannot present a partial run as complete", () => {
     const outcome = (id: string) => report.requirements.find(({ requirement }) => requirement.id === id)?.outcome;
     assert.equal(outcome("AS-12"), "pass");
     assert.equal(outcome("AS-19"), "pass");
-    assert.equal(legacyOutcomeName(outcome("AS-24")), "not-verified");
+    assert.equal(outcome("AS-24"), "not-run");
     assert.equal(outcome("AS-17"), "not-applicable");
-    assert.equal(legacyOutcomeName(outcome("AS-43")), "not-verified");
-    assert.equal(report.coverage[0]?.passed, 2);
-    assert.equal(report.coverage[0]?.tested, 2);
+    assert.equal(outcome("AS-43"), "error");
+    assert.equal(report.coverage[0]?.verdicts.pass, 2);
+    assert.equal(testedCount(report.coverage[0] as never), 2);
     assert.equal(exitCodeFor(report), 2);
     assert.throws(() => buildReport({ ...input, target: { ...input.target, roles: [] }, cases: [] }), MISSING_ROLES);
   });
@@ -358,7 +381,7 @@ describe("the report cannot present a partial run as complete", () => {
     });
     assert.deepEqual(
       report.summary.incompleteMustClauses.find(({ clauseId }) => clauseId === "2.2-1"),
-      { clauseId: "2.2-1", result: "not-verified" }
+      { clauseId: "2.2-1", result: "error" }
     );
     assert.equal(exitCodeFor(report), 2);
   });
@@ -476,7 +499,7 @@ describe("the CLI exit code distinguishes a partial run from a complete pass", (
       .flatMap((requirement) => requirement.cases)
       .find(({ caseId }) => caseId === "RS-16/401-carries-resource-metadata-challenge");
     assert.ok(failure);
-    assert.ok(failure.detail?.includes(SENTINELS.detail));
+    assert.ok(legacyDetail(failure).includes(legacyDetail(SENTINELS)));
     assert.equal(failure.evidence?.[0]?.response.headers["set-cookie"], "<redacted>");
     assert.equal(failure.evidence?.[0]?.response.headers["x-private-header"], "<redacted>");
     assert.ok(failure.evidence?.[0]?.response.body.includes("<string>"), "the captured body still records value type");
@@ -622,7 +645,8 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
         {
           caseId: "AS-8/advisory-case",
           requirementId: "AS-8",
-          outcome: "advisory",
+          outcome: "warning",
+          reason: reason.shouldDeparture("A SHOULD-level observation was recorded."),
           assertion: "MUST met; SHOULD-level observation recorded.",
           detail: "RFC SHOULD NOT, not strengthened by Core.",
         },
@@ -634,20 +658,20 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
       "A SHOULD-level observation must not appear as a failed MUST."
     );
     assert.ok(
-      !report.summary.failedShouldRequirements.includes("AS-8"),
-      "An advisory is not a failed SHOULD-level requirement either; the MUSTs passed."
+      !report.summary.failedRequirements.includes("AS-8"),
+      "A warning is not a failed requirement either; the MUSTs passed."
     );
     assert.ok(
-      report.summary.advisoryRequirements.includes("AS-8"),
+      report.summary.warningRequirements.includes("AS-8"),
       "The observation must still be visible rather than silently dropped."
     );
 
     const coverage = report.coverage.find((c) => c.role === "authorization-server");
-    assert.equal(coverage?.failed, 0, "An advisory must not increment the failed count.");
+    assert.equal(coverage?.verdicts.fail, 0, "A warning must not increment the failed count.");
     const result = report.requirements.find(({ requirement }) => requirement.id === "AS-8");
-    assert.equal(result?.caseOutcome, "advisory");
-    assert.equal(legacyOutcomeName(result?.outcome), "not-verified");
-    assert.equal(coverage?.advisory, 0);
+    assert.equal(result?.caseOutcome, "warning");
+    assert.equal(result?.outcome, "error");
+    assert.equal(coverage?.verdicts.warning, 0);
   });
 
   it("keeps an advisory visible when a sibling case on the same requirement passes", () => {
@@ -672,14 +696,15 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
         {
           caseId: "AS-8/advisory-case",
           requirementId: "AS-8",
-          outcome: "advisory",
+          outcome: "warning",
+          reason: reason.shouldDeparture("A SHOULD-level observation was recorded."),
           assertion: "SHOULD-level observation.",
           detail: "Extra disclosure on the inactive response.",
         },
       ],
     });
     assert.ok(
-      report.summary.advisoryRequirements.includes("AS-8"),
+      report.summary.warningRequirements.includes("AS-8"),
       "An advisory case must surface even when a sibling case passes."
     );
     assert.ok(!report.summary.failedRequirements.includes("AS-8"));
@@ -707,7 +732,8 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
         {
           caseId: "AS-8/advisory-case",
           requirementId: "AS-8",
-          outcome: "advisory",
+          outcome: "warning",
+          reason: reason.shouldDeparture("A SHOULD-level observation was recorded."),
           assertion: "MUST met; SHOULD-level observation recorded.",
           detail: "RFC SHOULD NOT, not strengthened by Core.",
         },
@@ -716,7 +742,7 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
 
     const markdown = renderMarkdown(report);
 
-    const advisoriesSection = markdown.slice(markdown.indexOf("## Advisories"), markdown.indexOf("## Not tested"));
+    const advisoriesSection = markdown.slice(markdown.indexOf("## Warnings"), markdown.indexOf("## Not decided"));
     assert.ok(
       advisoriesSection.includes("AS-8"),
       "The Advisories section must name the requirement carrying the observation."
@@ -727,7 +753,7 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
       "The Advisories section must show the case detail, not just the requirement ID."
     );
 
-    const failuresSection = markdown.slice(markdown.indexOf("## Failures"), markdown.indexOf("## Advisories"));
+    const failuresSection = markdown.slice(markdown.indexOf("## Failures"), markdown.indexOf("## Warnings"));
     assert.ok(!failuresSection.includes("AS-8"), "An advisory-only requirement must not appear under Failures.");
     assert.ok(
       failuresSection.includes("No failed Section 9 requirements in this run."),

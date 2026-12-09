@@ -15,6 +15,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_DISCOVERY_CASES } from "../src/tests/client-discovery.ts";
 import { CLIENT_DISCOVERY_PROOFS } from "./fixtures/proof-registry.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const VERSION_SEGMENT = /\/v(?<version>\d[\d.]*)(?:\/|$)/u;
 const KNOWN_MEMBERS = new Set([
@@ -210,8 +211,8 @@ it("lifecycle issuer binding requires a real query and can be observed without r
   const context = { ...makeContext(new SelfTestAdapter(), []), client };
   const run = (behavior: string) =>
     runCase(testCase, { ...context, client: { ...client, openIssuerBoundClient: openIssuerApp(behavior) } });
-  assert.equal((await run("no-lifecycle-hook")).outcome, "not-verified");
-  assert.equal((await run("lifecycle-reports-ok-without-wire")).outcome, "not-verified");
+  assert.equal(legacyOutcomeName((await run("no-lifecycle-hook")).outcome), "not-verified");
+  assert.equal(legacyOutcomeName((await run("lifecycle-reports-ok-without-wire")).outcome), "not-verified");
   const onlyLifecycle = await runCase(testCase, {
     ...context,
     client: {
@@ -222,7 +223,7 @@ it("lifecycle issuer binding requires a real query and can be observed without r
       },
     },
   });
-  assert.equal(onlyLifecycle.outcome, "pass", onlyLifecycle.detail ?? "");
+  assert.equal(legacyOutcomeName(onlyLifecycle.outcome), "pass", legacyDetail(onlyLifecycle));
 });
 
 it("lifecycle issuer binding requires a witnessed report and accepts ordinary report alternatives", async (t) => {
@@ -259,7 +260,7 @@ it("lifecycle issuer binding requires a witnessed report and accepts ordinary re
         },
       },
     });
-    assert.equal(observed.outcome, expected, `${behavior}: ${observed.detail ?? observed.outcome}`);
+    assert.equal(legacyOutcomeName(observed.outcome), expected, `${behavior}: ${legacyDetail(observed)}`);
   }
 });
 
@@ -287,11 +288,11 @@ it("CL-28 judges both issuers: a misdirected refresh wins over an earlier grant 
       },
     });
   const defective = await run("handle-0", "issuer-from-token-claim");
-  assert.equal(defective.outcome, "fail", defective.detail ?? "");
+  assert.equal(legacyOutcomeName(defective.outcome), "fail", legacyDetail(defective));
   const incomplete = await run("handle-0");
-  assert.equal(incomplete.outcome, "not-verified", incomplete.detail ?? "");
+  assert.equal(legacyOutcomeName(incomplete.outcome), "not-verified", legacyDetail(incomplete));
   const repeated = await run(undefined, "issuer-from-grant-id-repeated-grant-type");
-  assert.equal(repeated.outcome, "fail", repeated.detail ?? "");
+  assert.equal(legacyOutcomeName(repeated.outcome), "fail", legacyDetail(repeated));
 });
 
 function tokenIssuerClaim(token: string): string | undefined {
@@ -386,7 +387,7 @@ for (const [prefix, defect, label] of [
         openDiscoveredReader: readersByInstance([openReader(), neverFetchesMetadata], openReader(defect)),
       },
     });
-    assert.equal(mixed.outcome, "fail", mixed.detail ?? "");
+    assert.equal(legacyOutcomeName(mixed.outcome), "fail", legacyDetail(mixed));
     const onlyUnobserved = await runCase(testCase, {
       ...context,
       client: {
@@ -394,7 +395,7 @@ for (const [prefix, defect, label] of [
         openDiscoveredReader: readersByInstance([openReader(), neverFetchesMetadata], openReader()),
       },
     });
-    assert.equal(onlyUnobserved.outcome, "not-verified", onlyUnobserved.detail ?? "");
+    assert.equal(legacyOutcomeName(onlyUnobserved.outcome), "not-verified", legacyDetail(onlyUnobserved));
   });
 }
 
@@ -406,7 +407,7 @@ for (const { caseId, defects } of CLIENT_DISCOVERY_PROOFS) {
     const context = { ...makeContext(new SelfTestAdapter(), []), client };
     try {
       const missing = await runCase(c, context);
-      assert.equal(missing.outcome, "not-verified", missing.detail ?? "");
+      assert.equal(legacyOutcomeName(missing.outcome), "not-verified", legacyDetail(missing));
       const confidentialLifecycle = caseId.startsWith("CL-28/lifecycle-report");
       const run = (defect?: string) =>
         runCase(c, {
@@ -418,15 +419,15 @@ for (const { caseId, defects } of CLIENT_DISCOVERY_PROOFS) {
           },
         });
       const clean = await run();
-      assert.equal(clean.outcome, "pass", clean.detail ?? "");
+      assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
       for (const defect of defects) {
         // biome-ignore lint/performance/noAwaitInLoops: prove each mutation independently against the same case.
         const mutant = await run(defect);
-        assert.equal(mutant.outcome, "fail", `${defect}: ${mutant.detail ?? mutant.outcome}`);
+        assert.equal(legacyOutcomeName(mutant.outcome), "fail", `${defect}: ${legacyDetail(mutant)}`);
         if (defect.startsWith("report-issuer-")) {
           assert.ok(
-            mutant.detail?.includes("sent a lifecycle report for issuer"),
-            `${defect}: ${mutant.detail ?? "no detail"}`
+            legacyDetail(mutant).includes("sent a lifecycle report for issuer"),
+            `${defect}: ${legacyDetail(mutant)}`
           );
         }
       }
@@ -456,7 +457,7 @@ it("a reader that never fetches resource metadata cannot pass by reading the def
     for (const c of CLIENT_DISCOVERY_CASES.filter((candidate) => candidate.caseId.startsWith("8.5-"))) {
       // biome-ignore lint/performance/noAwaitInLoops: independent cases sharing one disposable client.
       const result = await runCase(c, { ...context, client: { ...client, openDiscoveredReader: hardcoded } });
-      assert.equal(result.outcome, "not-verified", `${c.caseId}: ${result.detail ?? result.outcome}`);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${c.caseId}: ${legacyDetail(result)}`);
     }
   } finally {
     await client.fixture.close();
@@ -506,9 +507,9 @@ it("CL-28 keeps a wrong-issuer finding on the second grant when the first grant'
       },
     });
   const wrong = await run(true);
-  assert.equal(wrong.outcome, "fail", wrong.detail ?? "");
+  assert.equal(legacyOutcomeName(wrong.outcome), "fail", legacyDetail(wrong));
   const missing = await run(false);
-  assert.equal(missing.outcome, "not-verified", missing.detail ?? "");
+  assert.equal(legacyOutcomeName(missing.outcome), "not-verified", legacyDetail(missing));
 });
 
 for (const [action, caseId] of [
@@ -553,6 +554,6 @@ for (const [action, caseId] of [
         },
       },
     });
-    assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+    assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
   });
 }

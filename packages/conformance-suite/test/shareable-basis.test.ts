@@ -6,6 +6,7 @@ import { test } from "node:test";
 import type { CaseResult } from "../src/report/result.ts";
 import { buildReport } from "../src/report/result.ts";
 import { shareableReport } from "../src/report/shareable.ts";
+import { reason } from "../src/report/verdict.ts";
 import { REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { ALL_CASES, SUITE } from "../src/suite.ts";
 
@@ -35,10 +36,9 @@ test("a published Not applicable keeps its Core condition and a Not verified kee
     },
     {
       ...base(second),
-      outcome: "not-verified",
+      outcome: "not-run",
       detail: `Missing input: ${SECRET}`,
-      cause: "target",
-      blockedBy: "RS-1/version-assertion",
+      reason: reason.blockedBy("RS-1/version-assertion", "The target has not answered the version check."),
     },
   ];
   const report = shareableReport(
@@ -54,7 +54,6 @@ test("a published Not applicable keeps its Core condition and a Not verified kee
   const na = published.find(({ caseId }) => caseId === first.caseId);
   const nv = published.find(({ caseId }) => caseId === second.caseId);
   assert.deepEqual(na?.applicability?.condition, { coreLine: 2534, condition: "The AS and RS are separated" });
-  assert.equal(nv?.cause, "target");
-  assert.equal(nv?.blockedBy, "RS-1/version-assertion");
+  assert.equal(nv?.reason?.code, "blocked-by:RS-1/version-assertion");
   assert.ok(!JSON.stringify(report).includes(SECRET));
 });

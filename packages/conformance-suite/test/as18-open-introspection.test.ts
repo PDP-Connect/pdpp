@@ -18,6 +18,7 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 type Refusal = "oauth" | "reference" | "generic" | "private-context" | "private-subject";
 
@@ -146,32 +147,32 @@ async function runAgainstIntrospection(requireCredential: boolean, shape: Refusa
 describe("AS-18 discriminates an authenticated from an open introspection endpoint", () => {
   it("passes when the endpoint refuses a caller with no credential", async () => {
     const result = await runAgainstIntrospection(true);
-    assert.equal(result.outcome, "pass", result.detail ?? "expected pass");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 
   it("accepts the pinned reference AS's structured authentication refusal", async () => {
     const result = await runAgainstIntrospection(true, "reference");
-    assert.equal(result.outcome, "pass", result.detail ?? "expected structured pass");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 
   it("does not count a bare challenge as a decoded refusal", async () => {
     const result = await runAgainstIntrospection(true, "generic");
-    assert.equal(result.outcome, "not-verified", result.detail ?? "expected unknown");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("fails when the endpoint answers an unauthenticated caller", async () => {
     const result = await runAgainstIntrospection(false);
-    assert.equal(result.outcome, "fail", result.detail ?? "expected fail");
-    assert.ok(result.detail);
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+    assert.ok(legacyDetail(result));
   });
 });
 
 it("AS-18 fails a captured authentication error that still carries RS-only context", async () => {
   const result = await runAgainstIntrospection(true, "private-context");
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("AS-18 fails a decoded refusal that exposes the private subject identifier", async () => {
   const result = await runAgainstIntrospection(true, "private-subject");
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });

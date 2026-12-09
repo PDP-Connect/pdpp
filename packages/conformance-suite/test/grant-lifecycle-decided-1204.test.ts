@@ -14,6 +14,7 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { GRANT_LIFECYCLE_CASES, REVOCATION_TIMING } from "../src/tests/grant-lifecycle.ts";
 import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 interface Served {
   readonly headers?: Record<string, string>;
@@ -162,8 +163,8 @@ const BLANK: Served = { status: 200, json: {} };
 
 describe("RS-19 positive controls are decoded record lists", () => {
   it("the conforming server passes", async () => {
-    assert.equal((await run(REVOKED_CASE, conforming)).outcome, "pass");
-    assert.equal((await run(EXPIRED_CASE, conforming)).outcome, "pass");
+    assert.equal(legacyOutcomeName((await run(REVOKED_CASE, conforming)).outcome), "pass");
+    assert.equal(legacyOutcomeName((await run(EXPIRED_CASE, conforming)).outcome), "pass");
   });
 
   it("accepts Core's generic inactive-token code after observed expiry or revocation", async () => {
@@ -173,8 +174,8 @@ describe("RS-19 positive controls are decoded record lists", () => {
     };
     const expired = await run(EXPIRED_CASE, generic);
     const revoked = await run(REVOKED_CASE, generic);
-    assert.equal(outcomeForRecord(expired, "RS-19-expired")?.outcome, "pass");
-    assert.equal(outcomeForRecord(revoked, "RS-19-revoked")?.outcome, "pass");
+    assert.equal(legacyOutcomeName(outcomeForRecord(expired, "RS-19-expired")?.outcome), "pass");
+    assert.equal(legacyOutcomeName(outcomeForRecord(revoked, "RS-19-revoked")?.outcome), "pass");
   });
 
   it("attributes wrong expired and revoked codes to their own records", async () => {
@@ -182,7 +183,7 @@ describe("RS-19 positive controls are decoded record lists", () => {
     const revocationRecords = ["RS-19-revoked", "8.L2425a"];
     const check = (result: Awaited<ReturnType<typeof run>>, ids: readonly string[], expected: string) => {
       for (const id of ids) {
-        assert.equal(outcomeForRecord(result, id)?.outcome, expected, id);
+        assert.equal(legacyOutcomeName(outcomeForRecord(result, id)?.outcome), expected, id);
       }
     };
     const wrongExpired: Policy = (read) => (read.role === "expired" ? REVOKED : conforming(read));
@@ -198,17 +199,17 @@ describe("RS-19 positive controls are decoded record lists", () => {
     const result = await run(REVOKED_CASE, (read) =>
       read.role === "subject" && read.sinceRevokeMs === undefined ? BLANK : conforming(read)
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("a blank 200 for the independently active grant does not validate the denial", async () => {
     const result = await run(REVOKED_CASE, (read) => (read.role === "independent" ? BLANK : conforming(read)));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("a blank 200 for the active control does not validate an expired-grant denial", async () => {
     const result = await run(EXPIRED_CASE, (read) => (read.role === "subject" ? BLANK : conforming(read)));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("a wrong refusal fails even when the independent control cannot be read", async () => {
@@ -218,7 +219,7 @@ describe("RS-19 positive controls are decoded record lists", () => {
       }
       return read.role === "subject" && read.sinceRevokeMs !== undefined ? { status: 403 } : conforming(read);
     });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 });
 
@@ -243,17 +244,17 @@ describe("RS-19 revocation timing", () => {
         ? REVOKED
         : conforming({ ...read, sinceRevokeMs: undefined })
     );
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 
   it("a server still serving after the ceiling fails, whenever the refusal finally arrives", async () => {
     const result = await run(REVOKED_CASE, refusesSubjectAfter(1300));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("the clock starts when the revoke call returns, so a slow revoke call is not counted against the server", async () => {
     const result = await run(REVOKED_CASE, refusesSubjectAfter(800), { revokeDelayMs: 600 });
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 
   it("a transient 429 or 5xx during propagation does not fail a server that then refuses correctly", async () => {
@@ -265,7 +266,7 @@ describe("RS-19 revocation timing", () => {
         }
         return read.afterRevoke === 0 ? { status } : REVOKED;
       });
-      assert.equal(result.outcome, "pass", `${status}: ${result.detail ?? ""}`);
+      assert.equal(legacyOutcomeName(result.outcome), "pass", `${status}: ${legacyDetail(result)}`);
     }
   });
 
@@ -273,14 +274,14 @@ describe("RS-19 revocation timing", () => {
     const result = await run(REVOKED_CASE, (read) =>
       read.role === "subject" && read.sinceRevokeMs !== undefined ? { status: 503 } : conforming(read)
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("a persistent wrong refusal still fails", async () => {
     const result = await run(REVOKED_CASE, (read) =>
       read.role === "subject" && read.sinceRevokeMs !== undefined ? { status: 404 } : conforming(read)
     );
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 });
 
@@ -314,7 +315,7 @@ describe("AS-10 counts only a client-error refusal of the consumed grant", () =>
   it("a 400, 401 or 403 refusal passes", async () => {
     for (const status of [400, 401, 403]) {
       // biome-ignore lint/performance/noAwaitInLoops: Each run opens and closes a separate test service.
-      assert.equal((await single(status)).outcome, "pass", `${status}`);
+      assert.equal(legacyOutcomeName((await single(status)).outcome), "pass", `${status}`);
     }
   });
 
@@ -332,18 +333,18 @@ describe("AS-10 counts only a client-error refusal of the consumed grant", () =>
     };
     try {
       const refused = await decide((grantId) => ({ kind: "refused", grantId, inProcess: true }));
-      assert.equal(refused.outcome, "not-verified", refused.detail ?? "");
+      assert.equal(legacyOutcomeName(refused.outcome), "not-verified", legacyDetail(refused));
       assert.deepEqual(refused.evidence ?? [], []);
       const issued = await decide((grantId) => ({ kind: "issued", grantId, accessToken: "another", inProcess: true }));
       // An adapter's own claim that it issued a second token is no more evidence than its claim that it refused.
-      assert.equal(issued.outcome, "not-verified", issued.detail ?? "");
+      assert.equal(legacyOutcomeName(issued.outcome), "not-verified", legacyDetail(issued));
       const bare = await decide(
         (grantId) =>
           ({ kind: "refused", grantId }) as unknown as Awaited<
             ReturnType<NonNullable<TargetAdapter["reissueAgainstConsumedGrant"]>>
           >
       );
-      assert.equal(bare.outcome, "not-verified");
+      assert.equal(legacyOutcomeName(bare.outcome), "not-verified");
     } finally {
       await close();
     }
@@ -352,7 +353,7 @@ describe("AS-10 counts only a client-error refusal of the consumed grant", () =>
   it("a throttle, an outage or a success status is not a refusal of the consumed grant", async () => {
     for (const status of [429, 500, 503, 408, undefined]) {
       // biome-ignore lint/performance/noAwaitInLoops: Each run opens and closes a separate test service.
-      assert.equal((await single(status)).outcome, "not-verified", `${status}`);
+      assert.equal(legacyOutcomeName((await single(status)).outcome), "not-verified", `${status}`);
     }
   });
 });

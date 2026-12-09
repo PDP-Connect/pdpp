@@ -15,6 +15,7 @@ import type {
 } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { DECLARATION_TRUST_CASES } from "../src/tests/declaration-trust.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const STREAM = { name: "items", fields: ["id", "title"] } as unknown as SeededStream;
 const REFUSED: DeclarationOutcome = {
@@ -45,7 +46,7 @@ describe("declaration-trust positive control must be a decision", () => {
     ] as const) {
       it(`${conformanceCase.caseId}: control {accepted:true,status:${control.status}} is not a pass`, async () => {
         const result = await runCase(conformanceCase, makeContext(adapterWith(control), [STREAM]));
-        assert.equal(result.outcome, "not-verified");
+        assert.equal(legacyOutcomeName(result.outcome), "not-verified");
       });
     }
     it(`${conformanceCase.caseId}: a 200 control with a structured refusal still passes`, async () => {
@@ -53,7 +54,7 @@ describe("declaration-trust positive control must be a decision", () => {
         conformanceCase,
         makeContext(adapterWith({ accepted: true, status: 200, decisionSource: "in-process-fixture" }), [STREAM])
       );
-      assert.equal(result.outcome, "pass");
+      assert.equal(legacyOutcomeName(result.outcome), "pass");
     });
   }
 });

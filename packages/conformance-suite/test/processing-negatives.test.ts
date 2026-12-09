@@ -12,6 +12,7 @@ import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../src/harness/client-oauth
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { ALL_CASES } from "../src/suite.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const unregistered = "https://fixture.invalid/processing/unregistered";
 
@@ -40,9 +41,9 @@ test("captured discovery rejects an unregistered permission independently of reg
         processingSupport: { profiles: [], source: "isolated fixture configuration" },
       };
       const verdict = await runCase(discovery, makeContext(adapter, []));
-      assert.equal(verdict.outcome, expected, verdict.detail ?? "");
+      assert.equal(legacyOutcomeName(verdict.outcome), expected, legacyDetail(verdict));
       if (expected === "fail") {
-        assert.equal(verdict.detail, "Metadata advertised an unregistered processing permission.");
+        assert.equal(legacyDetail(verdict), "Metadata advertised an unregistered processing permission.");
         const body = verdict.evidence?.[0]?.response.body ?? "";
         assert.deepEqual(
           JSON.parse(body).pdpp_processing_permissions_supported,
@@ -50,16 +51,20 @@ test("captured discovery rejects an unregistered permission independently of reg
         );
         assert.ok(!body.includes(unregistered));
         const result = await runCase(cessation, makeContext(adapter, []));
-        assert.equal(result.outcome, "not-verified", result.detail ?? "");
+        assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
       }
       if (expected === "pass") {
         const result = await runCase(cessation, makeContext(adapter, []));
-        assert.equal(result.outcome, "not-verified", result.detail ?? "");
+        assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
       }
       const withoutInventory = await runCase(discovery, makeContext(target, []));
-      assert.equal(withoutInventory.outcome, expected, withoutInventory.detail ?? "");
+      assert.equal(legacyOutcomeName(withoutInventory.outcome), expected, legacyDetail(withoutInventory));
       const profileWithoutInventory = await runCase(cessation, makeContext(target, []));
-      assert.equal(profileWithoutInventory.outcome, "not-verified", profileWithoutInventory.detail ?? "");
+      assert.equal(
+        legacyOutcomeName(profileWithoutInventory.outcome),
+        "not-verified",
+        legacyDetail(profileWithoutInventory)
+      );
     } finally {
       await fixture.close();
     }
@@ -70,7 +75,7 @@ test("unadvertised client permission requests are checked independently of any p
   const scenario = ALL_CASES.find(({ caseId }) => caseId === "CL-18/unadvertised-permission-not-requested");
   assert.ok(scenario);
   const context = makeContext({} as TargetAdapter, []);
-  assert.equal((await runCase(scenario, context)).outcome, "not-verified");
+  assert.equal(legacyOutcomeName((await runCase(scenario, context)).outcome), "not-verified");
 
   for (const [mode, expected] of [
     ["normal", "pass"],
@@ -109,7 +114,7 @@ test("unadvertised client permission requests are checked independently of any p
         },
       };
       const result = await runCase(scenario, { ...context, client });
-      assert.equal(result.outcome, expected, `${mode}: ${result.detail ?? ""}`);
+      assert.equal(legacyOutcomeName(result.outcome), expected, `${mode}: ${legacyDetail(result)}`);
     } finally {
       await base.fixture.close();
     }
@@ -214,7 +219,7 @@ test("processing permission verdicts require complete authorization captures", a
         },
       };
       const result = await runCase(scenario, { ...context, client });
-      assert.equal(result.outcome, expected, result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     });
   }
 });
@@ -223,7 +228,7 @@ test("legacy purpose alone is refused at an inert training sink with an independ
   const scenario = ALL_CASES.find(({ caseId }) => caseId === "CL-17/legacy-purpose-confers-no-training-authority");
   assert.ok(scenario);
   const context = makeContext({} as TargetAdapter, []);
-  assert.equal((await runCase(scenario, context)).outcome, "not-verified");
+  assert.equal(legacyOutcomeName((await runCase(scenario, context)).outcome), "not-verified");
 
   for (const [mode, expected] of [
     ["normal", "pass"],
@@ -277,6 +282,6 @@ test("legacy purpose alone is refused at an inert training sink with an independ
     };
     const client = { fixture: { requestLog: () => [] }, observeLegacyTraining } as unknown as ClientUnderTest;
     const verdict = await runCase(scenario, { ...context, client });
-    assert.equal(verdict.outcome, expected, verdict.detail ?? "");
+    assert.equal(legacyOutcomeName(verdict.outcome), expected, legacyDetail(verdict));
   }
 });

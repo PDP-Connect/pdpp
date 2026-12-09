@@ -6,6 +6,7 @@ import { it } from "node:test";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const caseToRun = RESOURCE_SERVER_CASES.find((entry) => entry.caseId === "RS-16/protected-resource-metadata-published");
 assert.ok(caseToRun);
@@ -27,7 +28,7 @@ for (const status of [429, 503]) {
     try {
       const result = await runCase(caseToRun, makeContext(adapter, streams));
       assert.equal(interrupted, 1, "the metadata leg was intercepted");
-      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     } finally {
       await adapter.teardown();
     }

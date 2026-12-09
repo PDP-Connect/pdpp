@@ -6,6 +6,7 @@ import { it } from "node:test";
 import type { SeededStream, SelectionOutcome, TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { RETENTION_FORMAT_CASES } from "../src/tests/retention-format.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const STREAM: SeededStream = {
   name: "entries",
@@ -30,7 +31,7 @@ function target(malformed: SelectionOutcome | null): TargetAdapter {
 
 async function outcomeFor(malformed: SelectionOutcome | null) {
   assert.ok(CASE);
-  return (await runCase(CASE, makeContext(target(malformed), [STREAM]))).outcome;
+  return legacyOutcomeName((await runCase(CASE, makeContext(target(malformed), [STREAM]))).outcome);
 }
 
 it("AS-31 retention is not failed by a response that is not a decision", async () => {
@@ -62,7 +63,7 @@ it("AS-31 retention does not take a status-only 2xx as the positive control", as
     } as unknown as TargetAdapter;
     // biome-ignore lint/performance/noAwaitInLoops: Small fixed table.
     const { outcome } = await runCase(CASE, makeContext(adapter, [STREAM]));
-    assert.equal(outcome, "not-verified", JSON.stringify(control));
+    assert.equal(legacyOutcomeName(outcome), "not-verified", JSON.stringify(control));
   }
 });
 
@@ -83,10 +84,10 @@ it("AS-31 retention keeps probing after one inconclusive duration and lets a fai
       },
     }) as unknown as TargetAdapter;
   const accepted = await runCase(CASE, makeContext(answers("P1M", CONTROL), [STREAM]));
-  assert.equal(accepted.outcome, "fail");
+  assert.equal(legacyOutcomeName(accepted.outcome), "fail");
   const clean = await runCase(
     CASE,
     makeContext(answers("P1M", { status: 400, errorCode: "invalid_authorization_details" }), [STREAM])
   );
-  assert.equal(clean.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(clean.outcome), "not-verified");
 });

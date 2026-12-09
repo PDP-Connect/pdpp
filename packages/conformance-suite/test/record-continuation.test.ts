@@ -26,6 +26,7 @@ import type {
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RECORD_CONTINUATION_CASES, timeMarkers, tokenDisclosure } from "../src/tests/record-continuation.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const AS_INTEGER = /as an integer/u;
 const EMITTED_AT = /emitted_at/u;
@@ -459,11 +460,11 @@ describe("record continuation cases", () => {
     ] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each case family owns its loopback servers.
       const clean = await runCaseWith(caseId, "clean", "mutable_state");
-      assert.equal(clean.outcome, "pass", clean.detail ?? "");
+      assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
       for (const defect of defects) {
         // biome-ignore lint/performance/noAwaitInLoops: each defect owns a loopback server.
         const result = await runCaseWith(caseId, defect, "mutable_state");
-        assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? result.outcome}`);
+        assert.equal(legacyOutcomeName(result.outcome), "fail", `${defect}: ${legacyDetail(result)}`);
       }
     }
   });
@@ -471,47 +472,47 @@ describe("record continuation cases", () => {
   it("reports a readable sync token it already observed when a later session cannot be observed", async () => {
     // The initial token reveals a seeded key, but the unchanged control session is not empty.
     const result = await runCaseWith(SYNC_TOKENS, "sync-token-key-noisy", "mutable_state");
-    assert.equal(result.outcome, "fail", result.detail ?? result.outcome);
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("reports a readable page cursor it already observed when the next page cannot be observed", async () => {
     // The first page cursor reveals a seeded key, but the second page is refused.
     const result = await runCaseWith(PAGE_CURSORS, "cursor-key-refused", "mutable_state");
-    assert.equal(result.outcome, "fail", result.detail ?? result.outcome);
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("reports a readable sync token even when the reply carries no records and no has_more", async () => {
     const result = await runCaseWith(SYNC_TOKENS, "sync-token-key-bare", "mutable_state");
-    assert.equal(result.outcome, "fail", result.detail ?? result.outcome);
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("reports a readable page cursor even when the pages serve no records", async () => {
     const result = await runCaseWith(PAGE_CURSORS, "cursor-key-empty", "mutable_state");
-    assert.equal(result.outcome, "fail", result.detail ?? result.outcome);
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("does not pass an opaque cursor that was never shown to continue over records", async () => {
     const result = await runCaseWith(PAGE_CURSORS, "cursor-opaque-empty", "mutable_state");
-    assert.equal(result.outcome, "not-verified", result.detail ?? result.outcome);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("holds the equality relation across a hidden-only change", async () => {
     for (const defect of ["clean", "fresh-tokens"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each variant owns a loopback server.
       const result = await runCaseWith(HIDDEN, defect, "mutable_state");
-      assert.equal(result.outcome, "pass", `${defect}: ${result.detail ?? ""}`);
+      assert.equal(legacyOutcomeName(result.outcome), "pass", `${defect}: ${legacyDetail(result)}`);
     }
     const leaking = await runCaseWith(HIDDEN, "hidden-keys-token", "mutable_state");
-    assert.equal(leaking.outcome, "fail", leaking.detail ?? "");
+    assert.equal(legacyOutcomeName(leaking.outcome), "fail", legacyDetail(leaking));
   });
 
   it("refuses schema-invalid writes without a partial record", async () => {
     const clean = await runCaseWith(ATOMIC, "clean", "mutable_state");
-    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
     for (const defect of ["accept-invalid-update", "mutate-then-reject"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each defect owns a loopback server.
       const result = await runCaseWith(ATOMIC, defect, "mutable_state");
-      assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? result.outcome}`);
+      assert.equal(legacyOutcomeName(result.outcome), "fail", `${defect}: ${legacyDetail(result)}`);
     }
   });
 
@@ -519,13 +520,13 @@ describe("record continuation cases", () => {
     for (const semantics of ["append_only", "mutable_state"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each semantics owns a loopback server.
       const clean = await runCaseWith(DELETION(semantics), "clean", semantics);
-      assert.equal(clean.outcome, "pass", `${semantics}: ${clean.detail ?? ""}`);
+      assert.equal(legacyOutcomeName(clean.outcome), "pass", `${semantics}: ${legacyDetail(clean)}`);
       const stale = await runCaseWith(DELETION(semantics), "serve-deleted-later", semantics);
-      assert.equal(stale.outcome, "fail", `${semantics}: ${stale.detail ?? stale.outcome}`);
+      assert.equal(legacyOutcomeName(stale.outcome), "fail", `${semantics}: ${legacyDetail(stale)}`);
       for (const defect of ["first-row-unseeded", "first-row-tombstone"] as const) {
         // biome-ignore lint/performance/noAwaitInLoops: each defect owns a loopback server.
         const result = await runCaseWith(DELETION(semantics), defect, semantics);
-        assert.equal(result.outcome, "fail", `${semantics} ${defect}: ${result.detail ?? result.outcome}`);
+        assert.equal(legacyOutcomeName(result.outcome), "fail", `${semantics} ${defect}: ${legacyDetail(result)}`);
       }
     }
   });
@@ -534,10 +535,10 @@ describe("record continuation cases", () => {
     for (const semantics of ["append_only", "mutable_state"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each semantics owns a loopback server.
       const expired = await runCaseWith(DELETION(semantics), "continuation-expired", semantics);
-      assert.equal(expired.outcome, "not-verified", `${semantics}: ${expired.detail ?? expired.outcome}`);
-      assert.match(expired.detail ?? "", EXPIRED_BY_RETENTION, semantics);
+      assert.equal(legacyOutcomeName(expired.outcome), "not-verified", `${semantics}: ${legacyDetail(expired)}`);
+      assert.match(legacyDetail(expired), EXPIRED_BY_RETENTION, semantics);
       const other = await runCaseWith(DELETION(semantics), "continuation-gone-other-code", semantics);
-      assert.equal(other.outcome, "fail", `${semantics}: ${other.detail ?? other.outcome}`);
+      assert.equal(legacyOutcomeName(other.outcome), "fail", `${semantics}: ${legacyDetail(other)}`);
     }
   });
 
@@ -545,7 +546,7 @@ describe("record continuation cases", () => {
     for (const defect of ["cursor-missing-later", "cursor-missing-later-no-flag"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each defect owns a loopback server.
       const result = await runCaseWith(DELETION("mutable_state"), defect, "mutable_state");
-      assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? result.outcome}`);
+      assert.equal(legacyOutcomeName(result.outcome), "fail", `${defect}: ${legacyDetail(result)}`);
     }
   });
 
@@ -553,31 +554,31 @@ describe("record continuation cases", () => {
     for (const semantics of ["append_only", "mutable_state"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each semantics owns a loopback server.
       const result = await runCaseWith(DELETION(semantics), "delete-ignored", semantics);
-      assert.equal(result.outcome, "fail", `${semantics}: ${result.detail ?? result.outcome}`);
+      assert.equal(legacyOutcomeName(result.outcome), "fail", `${semantics}: ${legacyDetail(result)}`);
     }
   });
 
   it("fails a sparse read that serves a second row of the record with the withheld field", async () => {
     const result = await runCaseWith(REQUIRED_SET, "sparse-extra-row", "mutable_state");
-    assert.equal(result.outcome, "fail", result.detail ?? result.outcome);
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("does not take a baseline sync that repeats the record as the one control it needs", async () => {
     const result = await runCaseWith(HIDDEN, "sparse-baseline-duplicate", "mutable_state");
-    assert.notEqual(result.outcome, "pass", result.detail ?? result.outcome);
+    assert.notEqual(result.outcome, "pass", legacyDetail(result));
   });
 
   it("derives the sparse read floor from the local grant and not the current declaration", async () => {
     const clean = await runCaseWith(REQUIRED_SET, "clean", "mutable_state");
-    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
     for (const defect of ["ignore-required", "rs-uses-declaration-floor"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each defect owns a loopback server.
       const result = await runCaseWith(REQUIRED_SET, defect, "mutable_state");
-      assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? result.outcome}`);
+      assert.equal(legacyOutcomeName(result.outcome), "fail", `${defect}: ${legacyDetail(result)}`);
     }
     const separated = await runCaseWith(REQUIRED_SET, "clean", "mutable_state", true);
     // A separated flag is a claim, not evidence: the co-located duty stays unverified until a manifest shows separation.
-    assert.equal(separated.outcome, "not-verified", separated.detail ?? "");
-    assert.match(separated.detail ?? "", MANIFEST_INPUT);
+    assert.equal(legacyOutcomeName(separated.outcome), "not-verified", legacyDetail(separated));
+    assert.match(legacyDetail(separated), MANIFEST_INPUT);
   });
 });

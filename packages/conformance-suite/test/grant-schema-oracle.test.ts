@@ -28,6 +28,7 @@ import { grantSchemaViolations } from "../src/harness/grant-schema.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 /** Hoisted per useTopLevelRegex: the missing-version mutant must name the field. */
 const VERSION_MENTIONED = /version/u;
@@ -529,9 +530,9 @@ describe("AS-3 consumes the returned artifact", () => {
         );
         assert.ok(testCase);
         const result = await runCase(testCase, makeContext(adapter, streams));
-        assert.equal(result.outcome, expected, result.detail ?? "unexpected outcome");
+        assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
         if (variant === "missing-version") {
-          assert.match(result.detail ?? "", VERSION_MENTIONED);
+          assert.match(legacyDetail(result), VERSION_MENTIONED);
         }
       } finally {
         await adapter.teardown();

@@ -27,7 +27,7 @@ import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "../src/tests/query-surface.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
-import { legacyAssertion, legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyAssertion, legacyDetail, legacyOutcomeName, legacyWhy } from "./legacy-outcome-kit.ts";
 
 const WINDOW_NOT_CONFIRMED = /did not confirm the requested frozen field, type and time bounds/u;
 
@@ -107,9 +107,9 @@ for (const caseId of windowCases) {
             : issued;
         };
         const result = await runCase(conformanceCase, makeContext(adapter, streams));
-        assert.equal(result.outcome, expected, result.detail ?? "");
+        assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
         if (expected === "not-verified") {
-          assert.match(result.detail ?? "", WINDOW_NOT_CONFIRMED);
+          assert.match(legacyDetail(result), WINDOW_NOT_CONFIRMED);
         }
       } finally {
         await adapter.teardown();
@@ -139,11 +139,11 @@ it("skips a throwing appliesWhen and runs the next case", async () => {
   const result = await runCase(broken, context);
   assert.equal(result.caseId, broken.caseId);
   assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-  assert.equal(result.detail, "Applicability could not be determined while arranging the case.");
+  assert.equal(legacyDetail(result), "Applicability could not be determined while arranging the case.");
 
   const results = await runCases([broken, next], context);
   assert.deepEqual(
-    results.map(({ caseId, outcome }) => [caseId, outcome]),
+    results.map(({ caseId, outcome }) => [caseId, legacyOutcomeName(outcome)]),
     [
       [broken.caseId, "not-verified"],
       [next.caseId, "pass"],
@@ -193,11 +193,11 @@ describe("a wrong HTTP version fails the version assertion and blocks what depen
       const dependent = QUERY_SURFACE_CASES.find((c) => c.caseId === "RS-2/time-constraint-enforced");
       assert.ok(version && dependent);
       const [probe, read] = await runCases([version, dependent], makeContext(adapter, streams));
-      assert.equal(probe?.outcome, "fail", probe?.detail ?? "");
-      assert.equal(legacyOutcomeName(read?.outcome), "not-verified", read?.detail ?? "");
-      assert.equal(read?.blockedBy, VERSION_ASSERTION_RECORD_ID);
-      assert.equal(read?.cause, "target");
-      assert.match(read?.detail ?? "", PDPP_VERSION);
+      assert.equal(legacyOutcomeName(probe?.outcome), "fail", legacyDetail(probe));
+      assert.equal(legacyOutcomeName(read?.outcome), "not-verified", legacyDetail(read));
+      assert.equal(legacyWhy(read).blockedBy, VERSION_ASSERTION_RECORD_ID);
+      assert.equal(legacyWhy(read).cause, "target");
+      assert.match(legacyDetail(read), PDPP_VERSION);
     } finally {
       await closeLoopback(proxy.server);
       await inner.teardown();
@@ -216,8 +216,8 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
   it("a thrown error reads as skip with the suite as cause", async () => {
     const result = await runCase(throwing(new Error("boom")), makeContext(new SelfTestAdapter(), [STREAM]));
     assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-    assert.equal(result.cause, "suite");
-    assert.match(result.detail ?? "", HARNESS_ERROR);
+    assert.equal(legacyWhy(result).cause, "suite");
+    assert.match(legacyDetail(result), HARNESS_ERROR);
   });
 
   it("an unarranged precondition names the target as the one to act", async () => {
@@ -226,7 +226,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
       makeContext(new SelfTestAdapter(), [STREAM])
     );
     assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-    assert.equal(result.cause, "target");
+    assert.equal(legacyWhy(result).cause, "target");
   });
 
   it("preserves the suite-authored missing input in a precondition result", async () => {
@@ -235,7 +235,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
       makeContext(new SelfTestAdapter(), [STREAM])
     );
     assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-    assert.equal(result.detail, "A refresh token for the selected grant");
+    assert.equal(legacyDetail(result), "A refresh token for the selected grant");
   });
 
   it("preserves a suite-authored family input when a case throws it directly", async () => {
@@ -244,7 +244,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
       makeContext(new SelfTestAdapter(), [STREAM])
     );
     assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-    assert.equal(result.detail, "A family read after expiry");
+    assert.equal(legacyDetail(result), "A family read after expiry");
   });
 
   it("redacts a fake credential in a suite-authored precondition without hiding its missing input", async () => {
@@ -254,15 +254,15 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
       makeContext(new SelfTestAdapter(), [STREAM])
     );
     assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-    assert.equal(result.detail, 'A client_secret: "[redacted]" for the selected grant');
+    assert.equal(legacyDetail(result), 'A client_secret: "[redacted]" for the selected grant');
     assert.equal(JSON.stringify(result).includes(credential), false);
   });
 
   it("an explicit failure the case returns is kept as a failure", async () => {
     const failing = { ...throwing(new Error("unused")), run: () => Promise.resolve(fail("The target refused.")) };
     const result = await runCase(failing, makeContext(new SelfTestAdapter(), [STREAM]));
-    assert.equal(result.outcome, "fail");
-    assert.equal(result.cause, undefined);
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
+    assert.equal(legacyWhy(result).cause, undefined);
   });
 
   it("a family case that throws, lacks its adapter or reads the wrong version stays Not verified", async () => {

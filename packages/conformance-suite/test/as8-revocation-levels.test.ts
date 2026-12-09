@@ -9,6 +9,7 @@ import { makeContext, runCases } from "../src/harness/runner.ts";
 import { assessClause } from "../src/report/requirements.ts";
 import { clauseById } from "../src/requirements/matrix.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const mustId = "AS-8/revoked-token-introspects-inactive";
 const advisoryId = "AS-8/inactive-introspection-withholds-token-details";
@@ -56,8 +57,8 @@ test("AS-8 passes the Core MUST and separately reports the RFC advisory from the
   const { byId, issued, revoked, reads } = await verdicts(response({ active: false, client_id: "fixture-client" }));
   const must = byId.get(mustId);
   const recommendation = byId.get(advisoryId);
-  assert.equal(must?.outcome, "pass");
-  assert.equal(recommendation?.outcome, "advisory");
+  assert.equal(legacyOutcomeName(must?.outcome), "pass");
+  assert.equal(legacyOutcomeName(recommendation?.outcome), "advisory");
   assert.equal(must?.evidence?.length, 2);
   assert.deepEqual(recommendation?.evidence, must?.evidence);
   assert.deepEqual([issued, revoked, reads], [1, 1, 2]);
@@ -85,11 +86,11 @@ test("the RFC recommendation can pass but cannot convert failed or missing revoc
   const runs = await Promise.all(scenarios.map(([after]) => verdicts(after)));
   runs.forEach(({ results }, index) => {
     assert.deepEqual(
-      results.map(({ outcome }) => outcome),
+      results.map(({ outcome }) => legacyOutcomeName(outcome)),
       scenarios[index]?.[1]
     );
     if (index > 0) {
-      assert.equal(results.find(({ caseId }) => caseId === advisoryId)?.detail, scenarios[index]?.[2]);
+      assert.equal(legacyDetail(results.find(({ caseId }) => caseId === advisoryId)), scenarios[index]?.[2]);
     }
   });
 });

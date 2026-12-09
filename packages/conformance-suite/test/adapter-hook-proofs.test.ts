@@ -35,6 +35,7 @@ import { ALL_CASES } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import type { Defect } from "../src/targets/self-test-server.ts";
 import { HOOKED_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const LABEL_MEMBER = "streams.items.display.label";
 const DISPLAY_BY_LANGUAGE = {
@@ -89,10 +90,10 @@ describe("authorization privacy oracles distinguish ordinary synthetic consent t
       const adapter: TargetAdapter = new SelfTestAdapter();
       adapter.authorizationPrivacyFixture = async () => matching;
       const clean = await runCase(conformanceCase, makeContext(adapter, []));
-      assert.equal(clean.outcome, "pass", clean.detail ?? "");
+      assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
       adapter.authorizationPrivacyFixture = async () => altered;
       const violating = await runCase(conformanceCase, makeContext(adapter, []));
-      assert.equal(violating.outcome, "fail", violating.detail ?? "");
+      assert.equal(legacyOutcomeName(violating.outcome), "fail", legacyDetail(violating));
     });
   }
 });
@@ -137,13 +138,13 @@ describe("localized approval oracles use render and retained evidence independen
       assert.ok(conformanceCase);
       const adapter = new SelfTestAdapter() as TargetAdapter;
       const context = makeContext(adapter, []);
-      assert.equal((await runCase(conformanceCase, context)).outcome, "not-verified");
+      assert.equal(legacyOutcomeName((await runCase(conformanceCase, context)).outcome), "not-verified");
       adapter.renderLocalizedConsent = async (input) => consentObservation(input);
       const clean = await runCase(conformanceCase, makeContext(adapter, []));
-      assert.equal(clean.outcome, "pass", clean.detail ?? "");
+      assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
       adapter.renderLocalizedConsent = async (input) => mutate(input, consentObservation(input));
       const violating = await runCase(conformanceCase, makeContext(adapter, []));
-      assert.equal(violating.outcome, "fail", violating.detail ?? "");
+      assert.equal(legacyOutcomeName(violating.outcome), "fail", legacyDetail(violating));
     });
   }
 
@@ -160,8 +161,8 @@ describe("localized approval oracles use render and retained evidence independen
       );
     };
     const result = await runCase(conformanceCase, makeContext(adapter, []));
-    assert.equal(result.outcome, "fail");
-    assert.ok(result.detail?.includes("after a malformed request tag"), result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
+    assert.ok(legacyDetail(result).includes("after a malformed request tag"), legacyDetail(result));
   });
 });
 
@@ -209,11 +210,11 @@ it("RS-30 sparse-fieldset oracle catches a single-record response that drops the
     });
     const context = makeContext(adapter, []);
     const clean = await runCase(conformanceCase, context);
-    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
     omitRequired = true;
     const violating = await runCase(conformanceCase, context);
-    assert.equal(violating.outcome, "fail", violating.detail ?? "");
-    assert.ok(violating.detail?.includes("single-record response"));
+    assert.equal(legacyOutcomeName(violating.outcome), "fail", legacyDetail(violating));
+    assert.ok(legacyDetail(violating).includes("single-record response"));
   } finally {
     await closeLoopback(server);
   }
@@ -276,15 +277,15 @@ describe("hook-gated oracles discriminate conforming from violating targets", ()
     it(`${caseId} distinguishes an ordinary reply from defect "${defect}"`, async () => {
       const clean = await run(caseId, adapter, []);
       const expected = caseId === "AS-20/refresh-reuse-revokes-the-family" ? "not-verified" : "pass";
-      assert.equal(clean.outcome, expected, `${caseId} clean run: ${clean.detail ?? "(no detail)"}`);
+      assert.equal(legacyOutcomeName(clean.outcome), expected, `${caseId} clean run: ${legacyDetail(clean)}`);
 
       const violating = await run(caseId, adapter, [defect]);
       assert.equal(
-        violating.outcome,
+        legacyOutcomeName(violating.outcome),
         "fail",
-        `${caseId} did not fail against defect "${defect}" (${violating.outcome}: ${violating.detail ?? "no detail"}). The oracle cannot tell a conforming target from a violating one.`
+        `${caseId} did not fail against defect "${defect}" (${violating.outcome}: ${legacyDetail(violating)}). The oracle cannot tell a conforming target from a violating one.`
       );
-      assert.ok(violating.detail, `${caseId} failed without a reviewable detail`);
+      assert.ok(legacyDetail(violating), `${caseId} failed without a reviewable detail`);
     });
   }
 });
@@ -298,15 +299,15 @@ it("the wildcard review and OAuth delivery detect independently omitted fields",
     const read = adapter.reviewedStreams;
     const context = makeContext(adapter, streams);
     const clean = await runCase(conformanceCase, context);
-    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
 
     adapter.reviewedStreams = async (handle) =>
       (await read(handle))?.map((stream) => ({ ...stream, fields: stream.fields.slice(0, -1) })) ?? null;
     const partialReview = await runCase(conformanceCase, context);
-    assert.equal(partialReview.outcome, "fail", partialReview.detail ?? "");
-    assert.ok(partialReview.detail);
-    assert.ok(partialReview.detail.startsWith("The owner review"));
-    assert.ok(partialReview.detail.includes('Missing: ["tags"]'));
+    assert.equal(legacyOutcomeName(partialReview.outcome), "fail", legacyDetail(partialReview));
+    assert.ok(legacyDetail(partialReview));
+    assert.ok(legacyDetail(partialReview).startsWith("The owner review"));
+    assert.ok(legacyDetail(partialReview).includes('Missing: ["tags"]'));
 
     adapter.reviewedStreams = read;
     const stage = adapter.stageApproval.bind(adapter);
@@ -332,13 +333,13 @@ it("the wildcard review and OAuth delivery detect independently omitted fields",
     );
     assert.ok(deliveryCase);
     const partialGrant = await runCase(deliveryCase, context);
-    assert.equal(partialGrant.outcome, "fail", partialGrant.detail ?? "");
-    assert.ok(partialGrant.detail?.includes('Missing: ["tags"]'));
-    assert.equal((await runCase(conformanceCase, context)).outcome, "pass");
+    assert.equal(legacyOutcomeName(partialGrant.outcome), "fail", legacyDetail(partialGrant));
+    assert.ok(legacyDetail(partialGrant).includes('Missing: ["tags"]'));
+    assert.equal(legacyOutcomeName((await runCase(conformanceCase, context)).outcome), "pass");
 
     const unverifiedStreams = streams.map(({ expectedUnnarrowedWildcardFields: _expected, ...stream }) => stream);
     const noControl = await runCase(conformanceCase, makeContext(adapter, unverifiedStreams));
-    assert.equal(noControl.outcome, "not-verified", noControl.detail ?? "");
+    assert.equal(legacyOutcomeName(noControl.outcome), "not-verified", legacyDetail(noControl));
   } finally {
     await adapter.teardown();
   }
@@ -518,7 +519,7 @@ describe("wildcard field checks attribute each defect to the observed surface", 
           assert.ok(conformanceCase, id);
           const result = await runCase(conformanceCase, context);
           if (id !== streamCase) {
-            assert.equal(result.outcome, outcomes?.[id] ?? "pass", `${id}: ${result.detail ?? "No detail"}`);
+            assert.equal(legacyOutcomeName(result.outcome), outcomes?.[id] ?? "pass", `${id}: ${legacyDetail(result)}`);
           }
           return result;
         })
@@ -534,7 +535,7 @@ describe("wildcard field checks attribute each defect to the observed surface", 
       const as4CaseOutcomes = [reviewOutcome, outcomes?.[approvalCase]];
       const as4Outcome =
         (["fail", "not-verified"] as const).find((outcome) => as4CaseOutcomes.includes(outcome)) ?? "pass";
-      assert.equal(as4?.caseOutcome, as4Outcome);
+      assert.equal(legacyOutcomeName(as4?.caseOutcome), as4Outcome);
 
       const caseIds = new Set(cases.map(({ caseId }) => caseId));
       const linkedClauses = CLAUSE_MATRIX.filter((clause) => clause.caseIds.some((id) => caseIds.has(id)));
@@ -543,16 +544,22 @@ describe("wildcard field checks attribute each defect to the observed surface", 
         must.filter(({ result }) => result === "fail").map(({ clauseId }) => clauseId),
         failedClauses ?? []
       );
-      assert.equal(must.find(({ clauseId }) => clauseId === "6.13-1")?.result, reviewOutcome ?? "not-verified");
       assert.equal(
-        must.find(({ clauseId }) => clauseId === "7.2-18")?.result,
+        legacyOutcomeName(must.find(({ clauseId }) => clauseId === "6.13-1")?.result),
+        reviewOutcome ?? "not-verified"
+      );
+      assert.equal(
+        legacyOutcomeName(must.find(({ clauseId }) => clauseId === "7.2-18")?.result),
         outcomes?.[uniquenessCase] ?? "not-verified"
       );
       for (const clauseId of ["7.3-1", "7.3-2"]) {
         const clause = must.find((entry) => entry.clauseId === clauseId);
         const id = clauseId === "7.3-1" ? countCase : tokenCase;
         assert.deepEqual(clause?.role, ["authorization-server"]);
-        assert.equal(clause?.cases.find(({ caseId }) => caseId === id)?.outcome, outcomes?.[id] ?? "pass");
+        assert.equal(
+          legacyOutcomeName(clause?.cases.find(({ caseId }) => caseId === id)?.outcome),
+          outcomes?.[id] ?? "pass"
+        );
       }
     });
   }
@@ -601,7 +608,7 @@ describe("AS-20 reads the replay refusal as structured evidence", () => {
       it(`leaves HTTP ${status} non-decisions unverified on ${leg} without echoing the body`, async () => {
         const response = { refused: true, status, errorCode: "synthetic-private-marker" } as const;
         const result = await runWithReplay(() => response, leg === "first use" ? response : undefined);
-        assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+        assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
         assert.equal(JSON.stringify(result).includes("synthetic-private-marker"), false);
       });
     }
@@ -609,17 +616,17 @@ describe("AS-20 reads the replay refusal as structured evidence", () => {
 
   it("fails a refusal that does not return invalid_grant", async () => {
     const result = await runWithReplay(() => ({ refused: true, status: 400, errorCode: "invalid_request" }));
-    assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("skips, not passes, a replay answered 500", async () => {
     const result = await runWithReplay(() => ({ refused: true, status: 500 }));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("skips, not fails, a replay answered 404 (the token route is unavailable)", async () => {
     const result = await runWithReplay(() => ({ refused: true, status: 404 }));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("passes a resource server that lags family revocation inside the 60-second ceiling", async () => {
@@ -629,7 +636,7 @@ describe("AS-20 reads the replay refusal as structured evidence", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(conformanceCase, makeContext(adapter, streams));
-      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     } finally {
       await adapter.teardown();
     }
@@ -637,7 +644,7 @@ describe("AS-20 reads the replay refusal as structured evidence", () => {
 
   it("skips a replay refusal that carries no status or code", async () => {
     const result = await runWithReplay(() => null);
-    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });
 
@@ -649,5 +656,5 @@ it("accepts repeated occurrences of exactly the chosen display version", async (
     const review = consentObservation(input);
     return Promise.resolve({ ...review, rendered: [...review.rendered, ...review.rendered] });
   };
-  assert.equal((await runCase(testCase, makeContext(adapter, []))).outcome, "pass");
+  assert.equal(legacyOutcomeName((await runCase(testCase, makeContext(adapter, []))).outcome), "pass");
 });

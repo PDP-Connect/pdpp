@@ -14,6 +14,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const SERVICE_ERROR = /service error/u;
 
@@ -73,7 +74,7 @@ it("the clean fixture still passes recovery isolation", async () => {
     ISOLATION,
     targetWith(() => ({}))
   );
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 for (const [name, status] of [
@@ -83,19 +84,19 @@ for (const [name, status] of [
 ] as const) {
   it(`${name} after recovery is not a reopened read and not a refusal`, async () => {
     const result = await outcome(ISOLATION, targetWith(readsRefusedAs(status)));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 }
 
 it("a 404 after recovery is not described as a service error", async () => {
   const result = await outcome(ISOLATION, targetWith(readsRefusedAs(404)));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
-  assert.doesNotMatch(result.detail ?? "", SERVICE_ERROR);
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  assert.doesNotMatch(legacyDetail(result), SERVICE_ERROR);
 });
 
 it("a decoded read with the recovered credential still fails", async () => {
   const result = await outcome(ISOLATION, targetWith(readsRefusedAs(200, true)));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 for (const [name, answer] of [
@@ -107,7 +108,7 @@ for (const [name, answer] of [
       ISOLATION,
       targetWith(() => ({ introspect: async () => answer }))
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 }
 
@@ -116,7 +117,7 @@ it("an introspection that reports the recovered token active still fails", async
     ISOLATION,
     targetWith(() => ({ introspect: async () => ({ active: true }) }))
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("a recovery service error is not a refusal of a valid request", async () => {
@@ -124,7 +125,7 @@ it("a recovery service error is not a refusal of a valid request", async () => {
     ISOLATION,
     targetWith(() => ({ recover: async () => ({ status: 503, body: {} }) }))
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 type Stage = NonNullable<LifecycleFixture["recoveryProbe"]>["stage"];
@@ -159,7 +160,7 @@ it("a signed-out recovery request that gets a service error is not a refusal", a
     SHAPES,
     targetWith(stagedAs((staged, ownerId) => (ownerId === null ? { status: 503, body: {} } : staged)))
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("a malformed recovery request that gets a service error is not a generic refusal", async () => {
@@ -167,7 +168,7 @@ it("a malformed recovery request that gets a service error is not a generic refu
     SHAPES,
     targetWith(stagedAs((staged) => (staged.status === 400 && !staged.review ? { status: 503, body: {} } : staged)))
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("a recovery review that leaks beside a service error status still fails", async () => {
@@ -177,7 +178,7 @@ it("a recovery review that leaks beside a service error status still fails", asy
       stagedAs((staged, ownerId) => (ownerId === null ? { status: 503, body: {}, review: { grants: [] } } : staged))
     )
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("a changed retained set fails even when the review shows no structured operations", async () => {
@@ -200,7 +201,7 @@ it("a changed retained set fails even when the review shows no structured operat
       })
     )
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("a changed approved set fails even when no retained record was observed", async () => {
@@ -208,10 +209,10 @@ it("a changed approved set fails even when no retained record was observed", asy
     BINDING,
     targetWith(approvedAs(({ status, body }) => ({ status, body, approved: { clientId: "other", grantIds: [] } })))
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("matching bindings on a failed approval are not a failure of the bindings", async () => {
   const result = await outcome(BINDING, targetWith(approvedAs((approval) => ({ ...approval, status: 503 }))));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });

@@ -30,6 +30,7 @@ import {
   sourceDeclaration,
   sourceFixture,
 } from "./fixtures/source-target.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 // The source lane can fail despite three independently healthy surfaces:
 // declaration shape, reachable public URLs, and unprojected served records.
@@ -928,7 +929,7 @@ test("exact AS admission cases distinguish each invalid declaration from valid s
         return decision;
       };
       const nominal = await runCase(admissionCase, context);
-      assert.equal(nominal.outcome, "pass", nominal.detail ?? "");
+      assert.equal(legacyOutcomeName(nominal.outcome), "pass", legacyDetail(nominal));
       assert.ok(negativeDecisions > 0);
 
       for (let defect = 1; defect <= negativeDecisions; defect += 1) {
@@ -945,16 +946,16 @@ test("exact AS admission cases distinguish each invalid declaration from valid s
         };
         // biome-ignore lint/performance/noAwaitInLoops: The selected defect is installed on the serial fixture.
         const result = await runCase(admissionCase, context);
-        assert.equal(result.outcome, "fail");
-        assert.ok(result.detail?.includes("accepted the declaration"));
+        assert.equal(legacyOutcomeName(result.outcome), "fail");
+        assert.ok(legacyDetail(result).includes("accepted the declaration"));
       }
 
       adapter.submitDeclarationDocument = async () => Promise.resolve({ accepted: false, status: 503 });
-      assert.equal((await runCase(admissionCase, context)).outcome, "not-verified");
+      assert.equal(legacyOutcomeName((await runCase(admissionCase, context)).outcome), "not-verified");
       const { adapter: _, ...otherContext } = context;
       const withoutDocumentHook = Object.create(adapter, { submitDeclarationDocument: { value: undefined } });
       assert.equal(
-        (await runCase(admissionCase, { ...otherContext, adapter: withoutDocumentHook })).outcome,
+        legacyOutcomeName((await runCase(admissionCase, { ...otherContext, adapter: withoutDocumentHook })).outcome),
         "not-verified"
       );
     });
@@ -999,7 +1000,7 @@ test("AS embedded-schema admission distinguishes local fragments from references
         return submit(document);
       };
       const result = await runCase(admissionCase, makeContext(adapter, []));
-      assert.equal(result.outcome, expected, result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
       if (reference === undefined) {
         assert.deepEqual(observed, [localRef, localDynamicRef, remoteDynamicRef, relativeRef]);
       }
@@ -1028,8 +1029,11 @@ test("AS consent-time admission fails when only the nullable date-time control i
   };
   const result = await runCase(admissionCase, makeContext(adapter, []));
   assert.deepEqual(submittedFormats, ["date", "date-time"]);
-  assert.equal(result.outcome, "fail");
-  assert.equal(result.detail, "The target refused the valid declaration with a nullable date-time consent_time_field.");
+  assert.equal(legacyOutcomeName(result.outcome), "fail");
+  assert.equal(
+    legacyDetail(result),
+    "The target refused the valid declaration with a nullable date-time consent_time_field."
+  );
 });
 
 test("Source declaration checks both simple and compound key components and duplicate stream names", () => {

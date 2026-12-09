@@ -18,6 +18,7 @@ import type {
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { DECLARATION_TRUST_CASES } from "../src/tests/declaration-trust.ts";
 import { DECLARATION_VALIDITY_CASES } from "../src/tests/declaration-validity.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const STREAM = { name: "items", fields: ["id", "title"] } as unknown as SeededStream;
 
@@ -55,12 +56,12 @@ describe("AS-16 declaration refusals need a structured refusal, not an infrastru
   it("a 503 for the wrong-source submit is not a refusal (trust)", async () => {
     const { adapter } = declarationAdapter((_s, call) => (call === 1 ? ACCEPTED : UNAVAILABLE));
     const result = await runCase(trustCase(mismatch), makeContext(adapter, [STREAM]));
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   });
   it("a structured 400 for the wrong-source submit still passes (trust)", async () => {
     const { adapter } = declarationAdapter((_s, call) => (call === 1 ? ACCEPTED : REFUSED));
     const result = await runCase(trustCase(mismatch), makeContext(adapter, [STREAM]));
-    assert.equal(result.outcome, "pass");
+    assert.equal(legacyOutcomeName(result.outcome), "pass");
   });
   it("a 503 for an invalid declaration is not a refusal (validity)", async () => {
     const results = await Promise.all(
@@ -100,6 +101,6 @@ describe("AS-16 mismatch URI is derived from the configured resource id", () => 
       trustCase("AS-16/provider-native-source-id-mismatch-refused"),
       makeContext(adapter, [STREAM])
     );
-    assert.equal(result.outcome, "pass");
+    assert.equal(legacyOutcomeName(result.outcome), "pass");
   });
 });

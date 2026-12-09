@@ -12,6 +12,7 @@ import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 function targetWithRefusalStatus(status: number): TargetAdapter {
   const deployment = createLifecycleDeployment();
@@ -95,7 +96,7 @@ for (const [suffix, outcome] of EXPECTED) {
     const scenario = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.endsWith(suffix));
     assert.ok(scenario, suffix);
     const result = await runCase(scenario, makeContext(targetWithRefusalStatus(403), []));
-    assert.equal(result.outcome, outcome, result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
   });
 }
 
@@ -116,7 +117,7 @@ it("AS-20 treats a null refresh_token member as an omitted token", async () => {
       return { ...grant, tokenResponseBody: { ...(grant.tokenResponseBody as object), refresh_token: null } };
     },
   }));
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("AS-25 fails when a disposition leaves its refresh family usable", async () => {
@@ -124,7 +125,7 @@ it("AS-25 fails when a disposition leaves its refresh family usable", async () =
     ...fixture,
     exchangeRefresh: async () => ({ status: 200, accessToken: "revived-access", refreshToken: "revived-refresh" }),
   }));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("AS-25 fails when an unknown disposition also kills the refresh family", async () => {
@@ -139,5 +140,5 @@ it("AS-25 fails when an unknown disposition also kills the refresh family", asyn
       return fixture.exchangeRefresh ? await fixture.exchangeRefresh(token) : { status: 503 };
     },
   }));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });

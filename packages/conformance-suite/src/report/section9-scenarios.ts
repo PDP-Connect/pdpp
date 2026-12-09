@@ -6,6 +6,10 @@ import type { ProcessingSupportEvidence } from "./profile-scope.ts";
 import { caseRole } from "./requirements.ts";
 import type { CaseObservation, CaseResult } from "./result.ts";
 import type { ReviewEvidence } from "./review-evidence.ts";
+import type { RollUp } from "./roll-up.ts";
+import { caseViolation, sortedReasons } from "./roll-up.ts";
+import type { Reason } from "./verdict.ts";
+import { INPUT, reason } from "./verdict.ts";
 
 export type { ProcessingSupportEvidence } from "./profile-scope.ts";
 
@@ -198,7 +202,8 @@ export function section9ProcedureById(id: string) {
   return proceduresById.get(id);
 }
 
-type ScenarioVerdict = "PASS" | "FAIL" | "UNVERIFIED" | "NOT APPLICABLE";
+/** One assertion's verdict: a case outcome, or Uncovered where no executable case or review procedure decides the role. */
+type ScenarioVerdict = RollUp;
 export type AssertionOutcome = "tested" | "reviewed" | "not-applicable" | "pending" | "failed";
 
 interface AssertionEvidence {
@@ -208,6 +213,8 @@ interface AssertionEvidence {
   readonly id: string;
   readonly kind: Kind;
   readonly observation?: CaseObservation;
+  /** Why the verdict is not a Pass: the typed reasons. Empty for Pass, Not applicable and Uncovered. */
+  readonly reasons: readonly Reason[];
   /** The source of an empty processing inventory that makes the condition absent. Kept so a reader can see why. */
   readonly sourcedAbsence?: { readonly source: string } | { readonly sourceSha256: string };
   readonly verdict: ScenarioVerdict;
@@ -237,34 +244,74 @@ function evidencedAbsence({ applicability }: CaseResult): boolean {
   return Boolean(condition?.condition.trim() && Number.isInteger(condition.coreLine) && sourced);
 }
 
-function caseVerdict(result: CaseResult, kind: Kind): ScenarioVerdict {
-  if (result.outcome === "fail") {
-    return "FAIL";
+interface ScenarioReading {
+  readonly reasons: readonly Reason[];
+  readonly verdict: ScenarioVerdict;
+}
+
+const undecided = (verdict: "error" | "inconclusive" | "not-run", why: Reason): ScenarioReading => ({
+  verdict,
+  reasons: [why],
+});
+
+/** What the registered case says of its assertion. A pass counts only with the evidence its kind needs. */
+function caseReading(result: CaseResult, kind: Kind): ScenarioReading {
+  switch (result.outcome) {
+    case "fail":
+      return { verdict: "fail", reasons: [caseViolation(result.caseId, result.assertion)] };
+    case "not-applicable":
+      return evidencedAbsence(result)
+        ? { verdict: "not-applicable", reasons: [] }
+        : undecided(
+            "error",
+            reason.suiteError(
+              `Case ${result.caseId} reported Not applicable without a Core condition and its evidence.`
+            )
+          );
+    case "pass":
+      return passReading(result, kind);
+    default:
+      return {
+        verdict: result.outcome,
+        reasons: [result.reason ?? reason.suiteError(`Case ${result.caseId} decided nothing and gave no reason.`)],
+      };
   }
-  if (result.outcome === "not-applicable") {
-    return evidencedAbsence(result) ? "NOT APPLICABLE" : "UNVERIFIED";
+}
+
+function passReading(result: CaseResult, kind: Kind): ScenarioReading {
+  const { observation } = result;
+  if (observation?.kind !== kind) {
+    return undecided(
+      "error",
+      reason.suiteError(`Case ${result.caseId} passed without the ${kind} observation this assertion needs.`)
+    );
   }
-  if (result.outcome === "pass" && result.observation?.kind === kind) {
-    const { observation } = result;
-    // A protocol-visible pass is witnessed by a captured exchange; the observation label alone is not one.
-    if (observation.kind === "protocol-visible" && !result.evidence?.length) {
-      return "UNVERIFIED";
-    }
-    if (
-      observation.kind === "adapter-observed" &&
-      !(
-        observation.deployment?.adapterId.trim() &&
-        observation.deployment.operationSurfaces.length &&
-        observation.deployment.storageSurfaces.length &&
-        observation.deployment.failureDomains.length &&
-        !observation.deployment.unverified?.length
+  // A protocol-visible pass is witnessed by a captured exchange; the observation label alone is not one.
+  if (observation.kind === "protocol-visible" && !result.evidence?.length) {
+    return undecided(
+      "error",
+      reason.suiteError(`Case ${result.caseId} passed without recording the exchange that witnesses it.`)
+    );
+  }
+  if (
+    observation.kind === "adapter-observed" &&
+    !(
+      observation.deployment?.adapterId.trim() &&
+      observation.deployment.operationSurfaces.length &&
+      observation.deployment.storageSurfaces.length &&
+      observation.deployment.failureDomains.length &&
+      !observation.deployment.unverified?.length
+    )
+  ) {
+    return undecided(
+      "not-run",
+      reason.fixture(
+        "deployment-observation",
+        `A complete deployment description from the adapter (operations, storage, failure domains, nothing unverified) for ${result.caseId}.`
       )
-    ) {
-      return "UNVERIFIED";
-    }
-    return "PASS";
+    );
   }
-  return "UNVERIFIED";
+  return { verdict: "pass", reasons: [] };
 }
 
 /** An inventory of zero processing profiles also rules out training profiles.
@@ -299,29 +346,49 @@ function procedureOutcome(
   return review === "pass" ? "reviewed" : "pending";
 }
 
-/** An observed failure in any role dominates; only all-N/A is N/A. A review never produces PASS. */
-function procedureVerdict(evidenceByRole: readonly { readonly outcome: AssertionOutcome }[]): ScenarioVerdict {
+/** An observed failure in any role dominates; only all-N/A is N/A. A review never produces Pass: it needs the maker's review. */
+function procedureReading(
+  procedureId: string,
+  evidenceByRole: readonly { readonly outcome: AssertionOutcome }[]
+): ScenarioReading {
   if (evidenceByRole.some(({ outcome }) => outcome === "failed")) {
-    return "FAIL";
+    return { verdict: "fail", reasons: [reason.violation(`A scoped review found procedure ${procedureId} unmet.`)] };
   }
-  return evidenceByRole.every(({ outcome }) => outcome === "not-applicable") ? "NOT APPLICABLE" : "UNVERIFIED";
+  return evidenceByRole.every(({ outcome }) => outcome === "not-applicable")
+    ? { verdict: "not-applicable", reasons: [] }
+    : undecided(
+        "not-run",
+        reason.input(
+          INPUT.review(procedureId),
+          `A review of procedure ${procedureId}: this procedure is judged by a human review and no passing review is recorded.`
+        )
+      );
 }
 
 /** The registered case keeps its own role even when its scenario spans several roles. */
 function caseAssertion(caseId: string, kind: Kind, role: Role, result?: CaseResult): AssertionEvidence {
-  const verdict = result ? caseVerdict(result, kind) : "UNVERIFIED";
-  const outcome = {
-    FAIL: "failed",
-    PASS: "tested",
-    UNVERIFIED: "pending",
-    "NOT APPLICABLE": "not-applicable",
-  } as const;
+  const { verdict, reasons } = result
+    ? caseReading(result, kind)
+    : undecided("inconclusive", reason.rerun(`Case ${caseId} was not selected for this run: run it again.`));
+  const outcome = (): AssertionOutcome => {
+    switch (verdict) {
+      case "fail":
+        return "failed";
+      case "pass":
+        return "tested";
+      case "not-applicable":
+        return "not-applicable";
+      default:
+        return "pending";
+    }
+  };
   const detail = result ? result.detail : "This registered case was not selected for the run.";
   return {
     id: caseId,
     kind,
     verdict,
-    evidenceByRole: [{ role, outcome: outcome[verdict] }],
+    reasons: sortedReasons(reasons),
+    evidenceByRole: [{ role, outcome: outcome() }],
     ...(detail && { detail }),
     ...(result?.observation && { observation: result.observation }),
   };
@@ -345,10 +412,12 @@ function procedureAssertions(
       role,
       outcome: procedureOutcome(reviews.get(`${procedureId}/${role}`), applicability),
     }));
+    const { verdict, reasons } = procedureReading(procedureId, evidenceByRole);
     assertions.push({
       id: procedureId,
       kind,
-      verdict: procedureVerdict(evidenceByRole),
+      verdict,
+      reasons,
       evidenceByRole,
       ...(condition ? { applicableWhen: condition } : {}),
       ...(applicability === "absent" && processing ? { sourcedAbsence: { source: processing.source } } : {}),
@@ -399,7 +468,8 @@ export function buildSection9ScenarioEvidence(
       assertions.push({
         id,
         kind: P,
-        verdict: "UNVERIFIED",
+        verdict: "uncovered",
+        reasons: [],
         detail: "No executable result for this scenario and role.",
         evidenceByRole: missingRoles.map((role) => ({ role, outcome: "pending" })),
       });

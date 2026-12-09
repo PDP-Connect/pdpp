@@ -36,7 +36,7 @@ import { parseApplicabilityDeclarations, topologyDecision } from "../src/require
 import { REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { ALL_CASES, runSuite } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
-import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const BAD_DECLARATION = /topology|Applicability|evidence/iu;
 const ROLE_MANIFEST = /role manifest or verified metadata/iu;
@@ -145,8 +145,8 @@ describe("co-located topology does not exempt always-applicable AS requirements"
     const result = report.requirements.find((r) => r.requirement.id === "AS-18");
     // The self-test target declares no separation and supplies no manifest: the duty stays unverified.
     assert.ok(result);
-    assert.equal(result.caseOutcome, "not-verified");
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.caseOutcome), "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   });
 });
 
@@ -181,7 +181,9 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
       "not-verified"
     );
     assert.equal(
-      topologyDecision("separated-deployment", target(true, { topology: { state: "unknown" } })).outcome,
+      legacyOutcomeName(
+        topologyDecision("separated-deployment", target(true, { topology: { state: "unknown" } })).outcome
+      ),
       "applies"
     );
     assert.equal(
@@ -275,8 +277,11 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
         evidence: [{ ...MANIFEST, kind: "verified-metadata", observedState: "separated" }],
       },
     };
-    assert.equal(topologyDecision("co-located-deployment", target(true, separated)).outcome, "not-applicable");
-    assert.equal(topologyDecision("co-located-deployment", target(false)).outcome, "applies");
+    assert.equal(
+      legacyOutcomeName(topologyDecision("co-located-deployment", target(true, separated)).outcome),
+      "not-applicable"
+    );
+    assert.equal(legacyOutcomeName(topologyDecision("co-located-deployment", target(false)).outcome), "applies");
   });
 
   it("a separated manifest cannot remove the co-located duty from a target that claims no separation", () => {
@@ -292,7 +297,7 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
       "co-located-deployment",
       target(false, separated, () => Promise.resolve(null))
     );
-    assert.equal(witnessed.outcome, "not-applicable");
+    assert.equal(legacyOutcomeName(witnessed.outcome), "not-applicable");
   });
 
   it("a co-located manifest beside a separated flag records the contradiction on the co-located duty", () => {
@@ -307,13 +312,13 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
     const bare = new SelfTestAdapter();
     const unverified = await runCase(as18, makeContext(bare, []));
     assert.equal(legacyOutcomeName(unverified.outcome), "not-verified");
-    assert.match(unverified.detail ?? "", ROLE_MANIFEST);
+    assert.match(legacyDetail(unverified), ROLE_MANIFEST);
 
     class Documented extends SelfTestAdapter {
       readonly applicability = { topology: { state: "co-located", evidence: [MANIFEST] } } as const;
     }
     const inapplicable = await runCase(as18, makeContext(new Documented(), []));
-    assert.equal(inapplicable.outcome, "not-applicable");
+    assert.equal(legacyOutcomeName(inapplicable.outcome), "not-applicable");
     assert.equal(inapplicable.applicability?.condition?.coreLine, 2534);
     assert.equal(inapplicable.applicability?.evidence?.length, 1);
   });

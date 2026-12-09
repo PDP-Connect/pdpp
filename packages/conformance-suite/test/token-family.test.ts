@@ -13,7 +13,6 @@ import {
 } from "../src/harness/families/tokens.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
-import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import type { AssertionResult, SignedStatement } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { reason } from "../src/report/verdict.ts";
@@ -25,6 +24,7 @@ import {
   runLegacyFamilyCase,
 } from "./legacy-outcome-kit.ts";
 import { failedCaseVerdict } from "./legacy-record-kit.ts";
+import type { LegacyAssertionResult } from "./legacy-view.ts";
 import {
   CONFIDENTIAL,
   expectedCleanOutcome,

@@ -14,9 +14,9 @@ import type {
   AuthorizationReviewTerms,
 } from "../src/harness/families/authorization.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
-import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+import type { LegacyAssertionResult } from "./legacy-view.ts";
 
 function standIn(fault?: AuthorizationFault) {
   const stand = createAuthorizationStandIn();

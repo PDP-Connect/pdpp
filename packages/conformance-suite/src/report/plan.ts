@@ -24,7 +24,6 @@ import {
   RESOURCE_PER_RECORD_LEGACY_CASES,
 } from "../tests/case-judgements.ts";
 import { registeredFamilyCases } from "../tests/family-registry.ts";
-import { interimLegacyCaseVerdict } from "./interim-legacy.ts";
 import { caseRole } from "./requirements.ts";
 import type {
   AssertionEvidence,
@@ -39,8 +38,10 @@ import type {
   SignedStatement,
 } from "./result.ts";
 import { buildAssessmentReport, observationProvenance } from "./result.ts";
+import { isUndecidedRollUp } from "./roll-up.ts";
 import { recordedExample, sampledPass } from "./tested-example.ts";
-import { INPUT, reason } from "./verdict.ts";
+import type { Reason } from "./verdict.ts";
+import { INPUT, keyOf, kindOf, ownerOf, reason } from "./verdict.ts";
 
 /** One in-scope record and what will decide it. */
 export type PlannedRecord =
@@ -79,7 +80,7 @@ export type PlannedRecord =
       /** Who must act when no assertion is planned for the service's part: the suite writes one, or the target cites it. */
       readonly uncoveredCause?: "suite" | "target";
     }
-  /** Not verified before anything runs. `suite` means this suite has no case; `target` means an input is missing. */
+  /** Not run before anything runs. `suite` means this suite has no case; `target` means an input is missing. */
   | {
       readonly kind: "gap";
       readonly record: RequirementRecord;
@@ -270,7 +271,7 @@ function regularEntry(
  * A signed-statement record always gets a statement slot. Other records get each case that asserts the id. A record in
  * `notTested` with no case gets its reason. A client, authorization-server or resource-server record no family case
  * asserts gets the legacy cases its clause-matrix row links, partial rows included. A MAY record with no case is
- * optional. Any other record without a case is Not verified for a suite gap. An external actor's records are assessed only when that actor's artifact is supplied.
+ * optional. Any other record without a case is Uncovered for a suite gap. An external actor's records are assessed only when that actor's artifact is supplied.
  *
  * A target's `declarations` sit over the records they name, never over an observed outcome: the record keeps its cases,
  * and the declaration fills gaps or identifies the scope of a pass.
@@ -350,7 +351,7 @@ export function buildAssessmentPlan({
 /**
  * A legacy result under the plan's rules, whatever path produced it: a case
  * filed under another role decides nothing here. A passing case with a distinct
- * gap stays Not verified. A sampled pass needs a record of what the case observed.
+ * gap stays undecided. A sampled pass needs a record of what the case observed.
  * An observed failure always stands.
  */
 function legacyOutcome(item: AssertionPlanItem, result: AssertionResult): AssertionResult {
@@ -439,27 +440,26 @@ function capturedEvidence(legacyCaseId: string, result: Pick<CaseResult, "assert
 
 /**
  * The verdict for a record a per-record legacy case returned no entry for. A case that could not run passes on its own
- * Not verified and cause. A case that decided, but gave this record no verdict, has a suite defect: the target supplied
- * what the case asked for.
+ * outcome and who must act. A case that decided, but gave this record no verdict, has a suite defect: the target
+ * supplied what the case asked for.
  */
 function missingRecordVerdict(
   item: AssertionPlanItem,
   legacy: NonNullable<AssertionPlanItem["legacy"]>,
   aggregate: CaseResult
 ): CaseVerdictForRecord {
-  if (aggregate.outcome === "not-verified") {
-    return {
-      outcome: "not-verified",
-      cause: aggregate.cause ?? "target",
-      detail: aggregate.detail ?? `A completed observation of ${item.requirement.id} from ${legacy.caseId}`,
-    };
+  if (isUndecidedRollUp(aggregate.outcome)) {
+    const text = aggregate.reason?.text ?? `A completed observation of ${item.requirement.id} from ${legacy.caseId}`;
+    return aggregate.reason && ownerOf(aggregate.reason.code) === "suite"
+      ? { outcome: "error", reason: reason.suiteError(text) }
+      : { outcome: "not-run", reason: reason.fixture("completed-observation", text) };
   }
-  return interimLegacyCaseVerdict({
+  return {
     outcome: "error",
     reason: reason.suiteError(
       `A per-record verdict for ${item.requirement.id} from ${legacy.caseId}, which decided its run but returned none for this record`
     ),
-  });
+  };
 }
 
 function legacyRecordVerdict(
@@ -471,10 +471,8 @@ function legacyRecordVerdict(
     return {
       caseId: legacy.caseId,
       assertion: item.requirement.text,
-      ...interimLegacyCaseVerdict({
-        outcome: "error",
-        reason: reason.suiteError(`Same-run legacy case result for ${legacy.caseId} deciding ${item.requirement.id}`),
-      }),
+      outcome: "error",
+      reason: reason.suiteError(`Same-run legacy case result for ${legacy.caseId} deciding ${item.requirement.id}`),
     };
   }
   if (!legacy.perRecord) {
@@ -492,7 +490,7 @@ function legacyRecordVerdict(
  * The same-run legacy results as assertion results for the plan's legacy items.
  * Only suite-authored text and bounded exchange summaries cross. An
  * authorization-server or resource-server pass needs at least one captured exchange. A
- * planned legacy case with no same-run result is Not verified naming it, so an
+ * planned legacy case with no same-run result is an Error naming it, so an
  * assessment built without the legacy run says what is missing instead of
  * reading as a suite gap with no case.
  */
@@ -557,13 +555,13 @@ export function legacyAssertionResults(
               },
             ];
       }
-      case "advisory":
+      case "warning":
         return [
           {
             caseId: item.caseId,
             outcome: "error",
             reason: reason.suiteError(
-              `A pass/fail verdict for ${item.requirement.id}; ${legacy.caseId} reported only an advisory`
+              `A pass/fail verdict for ${item.requirement.id}; ${legacy.caseId} reported only a warning`
             ),
           },
         ];
@@ -573,31 +571,36 @@ export function legacyAssertionResults(
   });
 }
 
-/** A legacy case that decided nothing, typed by who owns the missing observation. */
+/**
+ * A legacy case that decided nothing, typed by who owns the missing observation. The record states the owner and the
+ * blocker, not the case's own control, input or fixture: the case's code reaches the clause and numbered views.
+ */
 function undecidedOutcome(
   caseId: string,
   provenance: ReturnType<typeof observationProvenance>,
   legacyCaseId: string,
   result: CaseVerdictForRecord
 ): AssertionResult {
-  const text = result.detail ?? `A completed observation from ${legacyCaseId}`;
+  const stopped: Reason | undefined = result.reason;
+  const text = stopped?.text ?? `A completed observation from ${legacyCaseId}`;
   const base = { caseId, ...provenance };
-  if (result.blockedBy) {
+  const blockedBy = stopped && kindOf(stopped.code) === "blocked-by" ? keyOf(stopped.code) : undefined;
+  if (blockedBy) {
     // An old CaseResult carries the blocker's record id and the case's own text, not the exchange. The text is the
     // case's statement of what it observed, so it stands as the evidence of the violation until the runner hands the
     // structured one over.
     return {
       ...base,
       outcome: "not-run",
-      reason: reason.blockedBy(result.blockedBy, text),
+      reason: reason.blockedBy(blockedBy, text),
       violation: {
-        recordId: result.blockedBy,
+        recordId: blockedBy,
         detail: text,
         evidence: [{ source: legacyCaseId, observation: text }],
       },
     };
   }
-  return result.cause === "suite"
+  return stopped && ownerOf(stopped.code) === "suite"
     ? { ...base, outcome: "error", reason: reason.suiteError(text) }
     : { ...base, outcome: "not-run", reason: reason.fixture("completed-observation", text) };
 }

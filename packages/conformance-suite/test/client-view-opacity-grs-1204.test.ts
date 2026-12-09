@@ -8,6 +8,7 @@ import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_VIEW_CASES } from "../src/tests/client-view-opacity.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const PLAIN = "urn:fixture:view:summary";
 const [viewCase] = CLIENT_VIEW_CASES;
@@ -37,29 +38,29 @@ async function run(rewrite: (view: string) => string | undefined) {
 describe("CL-1 view opacity: an unsent first identifier does not hide a later rewrite", () => {
   it("fails when the first identifier is never sent but a later URI is normalized", async () => {
     const result = await run((view) => (view === PLAIN ? undefined : view.toLowerCase()));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("stays unverified when the first identifier is never sent and every later one arrives unchanged", async () => {
     const result = await run((view) => (view === PLAIN ? undefined : view));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("does not infer rewriting from an interrupted later probe after the ordinary control", async () => {
     const result = await run((view) => (view.startsWith("HTTP://") ? undefined : view));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("never prints a returned identifier in a failure detail", async () => {
     const marker = "urn:fixture:returned-private-marker";
     const result = await run((view) => (view.startsWith("HTTP://") ? marker : view));
-    assert.equal(result.outcome, "fail");
-    assert.ok(!result.detail?.includes(marker));
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
+    assert.ok(!legacyDetail(result).includes(marker));
   });
 
   it("stays unverified, not failed, when no identifier is ever sent", async () => {
     const result = await run(() => undefined);
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });
 
@@ -99,12 +100,12 @@ describe("CL-1 view opacity: an observed wrong redemption wins over the applicat
 
   it("fails when the fixture redeemed a different view and the application then reported failure", async () => {
     const result = await runRedeemed(false);
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("fails the same way when the application reported success", async () => {
     const result = await runRedeemed(true);
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("stays unverified when the application reports failure and nothing contradicts the view", async () => {
@@ -119,7 +120,7 @@ describe("CL-1 view opacity: an observed wrong redemption wins over the applicat
     };
     try {
       const result = await runCase(viewCase, { ...makeContext(new SelfTestAdapter(), []), client });
-      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     } finally {
       await base.fixture.close();
     }

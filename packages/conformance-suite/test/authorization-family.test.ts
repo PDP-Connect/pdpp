@@ -9,7 +9,6 @@ import type { FamilyCase } from "../src/harness/runner.ts";
 import { assertionId, familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
-import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
@@ -27,6 +26,7 @@ import {
   runLegacyFamilyAssertions,
   runLegacyFamilyCase,
 } from "./legacy-outcome-kit.ts";
+import type { LegacyAssertionResult } from "./legacy-view.ts";
 
 const UNSUPPORTED_REFUSED = /unsupported processing permission was refused/u;
 const CORE_1126 = /Core 1126/u;

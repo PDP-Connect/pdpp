@@ -10,6 +10,7 @@ import { createAuthorizationStandIn } from "../src/harness/standins/authorizatio
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CONSENT_ARTIFACT_CASES } from "../src/tests/consent-artifact.ts";
 import { reason, recordsOf } from "./declaration-deferral-kit.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const IDENTITY = "AS-24a/authorization-family-independent-grant-identities";
 const MINIMA = "AS-30a/authorization-family-field-and-time-minima";
@@ -25,18 +26,18 @@ test("two like single-detail approvals decide grant identity, not independent ap
     FIXTURE_OPTIONS
   );
   const rows = await recordsOf(IDENTITY, singleDetailOnly);
-  assert.equal(rows["AS-24c"]?.outcome, "pass", reason(rows["AS-24c"]));
-  assert.equal(rows["AS-24a"]?.outcome, "not-verified", reason(rows["AS-24a"]));
-  assert.equal(rows["AS-24b"]?.outcome, "not-verified", reason(rows["AS-24b"]));
+  assert.equal(legacyOutcomeName(rows["AS-24c"]?.outcome), "pass", reason(rows["AS-24c"]));
+  assert.equal(legacyOutcomeName(rows["AS-24a"]?.outcome), "not-verified", reason(rows["AS-24a"]));
+  assert.equal(legacyOutcomeName(rows["AS-24b"]?.outcome), "not-verified", reason(rows["AS-24b"]));
 });
 
 test("an issued below-minimum selection fails AS-30c, not review resolution or the ceiling and floor duties", async () => {
   const target = createAuthorizationStandIn(undefined, FIXTURE_OPTIONS);
   target.fault("AS-30a");
   const rows = await recordsOf(MINIMA, target);
-  assert.equal(rows["AS-30c"]?.outcome, "fail", reason(rows["AS-30c"]));
-  assert.equal(rows["AS-30a"]?.outcome, "pass", reason(rows["AS-30a"]));
-  assert.equal(rows["AS-30b"]?.outcome, "pass", reason(rows["AS-30b"]));
+  assert.equal(legacyOutcomeName(rows["AS-30c"]?.outcome), "fail", reason(rows["AS-30c"]));
+  assert.equal(legacyOutcomeName(rows["AS-30a"]?.outcome), "pass", reason(rows["AS-30a"]));
+  assert.equal(legacyOutcomeName(rows["AS-30b"]?.outcome), "pass", reason(rows["AS-30b"]));
 });
 
 test("an unavailable below-minimum leg does not erase the review and ceiling verdicts", async () => {
@@ -55,21 +56,21 @@ test("an unavailable below-minimum leg does not erase the review and ceiling ver
       return fixture.review?.(location, choice) ?? Promise.resolve(null);
     },
   });
-  assert.equal(rows["AS-30a"]?.outcome, "pass", reason(rows["AS-30a"]));
-  assert.equal(rows["AS-30b"]?.outcome, "pass", reason(rows["AS-30b"]));
-  assert.equal(rows["AS-30c"]?.outcome, "not-verified", reason(rows["AS-30c"]));
+  assert.equal(legacyOutcomeName(rows["AS-30a"]?.outcome), "pass", reason(rows["AS-30a"]));
+  assert.equal(legacyOutcomeName(rows["AS-30b"]?.outcome), "pass", reason(rows["AS-30b"]));
+  assert.equal(legacyOutcomeName(rows["AS-30c"]?.outcome), "not-verified", reason(rows["AS-30c"]));
 });
 
 test("subject and instance evidence without representative credentials does not prove every pairwise member", async () => {
   const { representativeSessions: _unobserved, ...target } = createAuthorizationStandIn(undefined, FIXTURE_OPTIONS);
   const rows = await recordsOf(PAIRWISE, target);
-  assert.equal(rows["7-1378-6"]?.outcome, "pass", reason(rows["7-1378-6"]));
-  assert.equal(rows["7.4-1"]?.outcome, "not-verified", reason(rows["7.4-1"]));
+  assert.equal(legacyOutcomeName(rows["7-1378-6"]?.outcome), "pass", reason(rows["7-1378-6"]));
+  assert.equal(legacyOutcomeName(rows["7.4-1"]?.outcome), "not-verified", reason(rows["7.4-1"]));
 });
 
 test("the multi-form retention grammar exchange, not a single calendar-month probe, owns AS-31b", async () => {
   const rows = await recordsOf(RETENTION_GRAMMAR, createAuthorizationStandIn(undefined, FIXTURE_OPTIONS));
-  assert.equal(rows["AS-31b"]?.outcome, "pass", reason(rows["AS-31b"]));
+  assert.equal(legacyOutcomeName(rows["AS-31b"]?.outcome), "pass", reason(rows["AS-31b"]));
 });
 
 test("the review request uses calendar dates, and an opaque artifact gives no proof that terms were omitted", async () => {
@@ -110,5 +111,5 @@ test("the review request uses calendar dates, and an opaque artifact gives no pr
   const result = await runCase(oracle, makeContext(adapter, [stream]));
   assert.match(original?.timeConstraint?.from ?? "", DATE);
   assert.match(original?.timeConstraint?.to ?? "", DATE);
-  assert.equal(result.outcome, "not-verified", result.detail ?? "opaque review");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });

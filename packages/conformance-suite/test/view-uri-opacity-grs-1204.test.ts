@@ -13,6 +13,7 @@ import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { VIEW_URI_RESOURCE_SERVER_CASES } from "../src/tests/view-uri-opacity.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const STREAM = { name: "items", fields: ["id", "title"] } as unknown as SeededStream;
 const [opacityCase] = VIEW_URI_RESOURCE_SERVER_CASES;
@@ -65,7 +66,7 @@ describe("RS-14 builds an unrecognized URI that no published view id equals", ()
     const result = await runAgainst(["summary", "https://pdpp.dev/views/summary/v2#summary"], () =>
       unknownView("unknown_view")
     );
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 });
 
@@ -74,26 +75,26 @@ describe("RS-14 asks whether the URI was treated as opaque, not only whether it 
     const result = await runAgainst(["summary"], (view) =>
       view.includes("/v2") ? unknownView("unsupported_view_version") : unknownView("unknown_view")
     );
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("fails a server that rejects the URI as malformed while a plain unknown id is refused as unknown", async () => {
     const result = await runAgainst(["summary"], (view) =>
       view.includes("#") ? unknownView("invalid_view_uri") : unknownView("unknown_view")
     );
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("passes a server that refuses both unknown identifiers the same way", async () => {
     const result = await runAgainst(["summary"], () => unknownView("unknown_view"));
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 
   it("is not verified when the plain unknown id gets no decision to compare against", async () => {
     const result = await runAgainst(["summary"], (view) =>
       view.includes("/v2") ? unknownView("unknown_view") : { status: 429 }
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("is not verified when the control read of the published view served 200 with no decodable list", async () => {
@@ -102,7 +103,7 @@ describe("RS-14 asks whether the URI was treated as opaque, not only whether it 
       () => unknownView("unknown_view"),
       () => ({ status: 200, body: "" })
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("is not verified when the published view stops serving a list after the refusal", async () => {
@@ -115,6 +116,6 @@ describe("RS-14 asks whether the URI was treated as opaque, not only whether it 
         return reads === 1 ? { status: 200, body: { data: [] } } : { status: 200, body: "" };
       }
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });

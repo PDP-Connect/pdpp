@@ -34,7 +34,7 @@ import { exerciseProfileAssertion } from "../src/tests/processing-profiles.ts";
 import { PROFILE_ASSERTIONS } from "../src/tests/processing-trials.ts";
 import { REPRESENTATIVE_APPROVAL_CASES } from "../src/tests/representative-approval.ts";
 import { ORACLE_ONLY, simulatedProbe } from "./fixtures/processing-profile.ts";
-import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const run = (conformanceCase: ConformanceCase, adapter: Partial<TargetAdapter>) =>
   runCase(conformanceCase, makeContext(adapter as TargetAdapter, []));
@@ -115,13 +115,13 @@ const withApproval = (trace: RepresentativeApprovalTrace | null) =>
 test("AS-23: a correct two-grantor approval passes every observation case", async () => {
   for (const conformanceCase of REPRESENTATIVE_APPROVAL_CASES.slice(0, 5)) {
     const result = await run(conformanceCase, withApproval(approvalTrace()));
-    assert.equal(result.outcome, "pass", `${conformanceCase.caseId}: ${result.detail ?? ""}`);
+    assert.equal(legacyOutcomeName(result.outcome), "pass", `${conformanceCase.caseId}: ${legacyDetail(result)}`);
   }
   const refused = await run(
     byId(REPRESENTATIVE_APPROVAL_CASES, "unauthorized-grantor-sees-no-subject-information-and-cannot-approve"),
     asAdapter({ representativeRefusal: async () => refusal() })
   );
-  assert.equal(refused.outcome, "pass");
+  assert.equal(legacyOutcomeName(refused.outcome), "pass");
 });
 
 // The cases that decide on the grant the client received cite the exchange that delivered it. The two
@@ -139,7 +139,7 @@ const ORDER_CASES = [
 test("AS-23: grant-deciding cases cite the delivering exchange; trace-only cases stay bare", async () => {
   for (const slug of GRANT_CASES) {
     const result = await run(byId(REPRESENTATIVE_APPROVAL_CASES, slug), withApproval(approvalTrace()));
-    assert.equal(result.outcome, "pass", slug);
+    assert.equal(legacyOutcomeName(result.outcome), "pass", slug);
     assert.deepEqual(
       result.evidence?.map(
         ({ request, response }) => `${request.method} ${request.url.endsWith("/token")} ${response.status}`
@@ -150,12 +150,12 @@ test("AS-23: grant-deciding cases cite the delivering exchange; trace-only cases
   }
   for (const slug of ORDER_CASES) {
     const result = await run(byId(REPRESENTATIVE_APPROVAL_CASES, slug), withApproval(approvalTrace()));
-    assert.equal(result.outcome, "pass", slug);
+    assert.equal(legacyOutcomeName(result.outcome), "pass", slug);
     assert.equal(result.evidence, undefined, slug);
   }
   const untraced = approvalTrace(({ exchange: _, ...rest }) => rest);
   const bare = await run(byId(REPRESENTATIVE_APPROVAL_CASES, GRANT_CASES[0] ?? ""), withApproval(untraced));
-  assert.equal(bare.outcome, "pass");
+  assert.equal(legacyOutcomeName(bare.outcome), "pass");
   assert.equal(bare.evidence, undefined);
 });
 
@@ -331,7 +331,7 @@ for (const defect of approvalDefects) {
       byId(REPRESENTATIVE_APPROVAL_CASES, defect.slug),
       withApproval(approvalTrace(defect.change))
     );
-    assert.equal(result.outcome, defect.expected ?? "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), defect.expected ?? "fail", legacyDetail(result));
   });
 }
 
@@ -341,7 +341,9 @@ test("AS-23: an unauthorized grantor must see nothing, be refused and cause no g
     "unauthorized-grantor-sees-no-subject-information-and-cannot-approve"
   );
   const outcome = async (change: Partial<RepresentativeRefusalTrace>) =>
-    (await run(unauthorized, asAdapter({ representativeRefusal: async () => refusal(change) }))).outcome;
+    legacyOutcomeName(
+      (await run(unauthorized, asAdapter({ representativeRefusal: async () => refusal(change) }))).outcome
+    );
   assert.equal(await outcome({ shownCanaries: ["canary-record-title"] }), "fail");
   assert.equal(await outcome({ approvalAccepted: true }), "fail");
   assert.equal(await outcome({ grantIssued: true }), "fail");
@@ -367,7 +369,7 @@ test("AS-23: without the hook or a trace every case skips and none passes", asyn
       asAdapter({ representativeRefusal: async () => null }),
     ]) {
       const result = await run(conformanceCase, adapter);
-      assert.equal(result.outcome, "not-verified", conformanceCase.caseId);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", conformanceCase.caseId);
     }
   }
 });
@@ -434,7 +436,7 @@ const EXP = Math.floor((T0 + HOUR) / 1000);
 const expiration = byId(CONTINUOUS_TOKEN_RECOMMENDATION_CASES, "continuous-access-token-has-a-finite-expiration");
 const family = byId(CONTINUOUS_TOKEN_RECOMMENDATION_CASES, "continuous-grant-token-is-issued-from-a-refresh-family");
 const outcomeOf = (conformanceCase: ConformanceCase, behavior: TokenBehavior) =>
-  withTokenAdapter(behavior, async (adapter) => (await run(conformanceCase, adapter)).outcome);
+  withTokenAdapter(behavior, async (adapter) => legacyOutcomeName((await run(conformanceCase, adapter)).outcome));
 
 test("AS-35: finite expiry from the token response or active introspection passes, including a refreshed successor", async () => {
   assert.equal(
@@ -679,15 +681,15 @@ assert.ok(instructionRecord);
 
 test("CL-26: a record with the observed times, parties and no data passes", async () => {
   const result = await run(instructionRecord, heldDataAdapter());
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   const none = await run(instructionRecord, heldDataAdapter({ processorAbsent: true }));
-  assert.equal(none.outcome, "pass", none.detail ?? "");
+  assert.equal(legacyOutcomeName(none.outcome), "pass", legacyDetail(none));
 });
 
 test("CL-26: a simultaneous relay for another instruction does not belong in this record", async () => {
   for (const processorAbsent of [false, true]) {
     const result = await run(instructionRecord, heldDataAdapter({ processorAbsent, unrelatedRelay: true }));
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   }
 });
 
@@ -697,7 +699,7 @@ for (const [relayFor, evidence] of [
 ] as const) {
   test(`CL-26: ${evidence} leaves the record unverified`, async () => {
     const result = await run(instructionRecord, heldDataAdapter({ relayFor }));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 }
 
@@ -708,7 +710,7 @@ test("CL-26: missing or ambiguous disposal evidence for the processor copy leave
       rows.flatMap((row) => (row.holder === "processor" ? [row, { ...row, at: row.at + 1 }] : [row])),
   ]) {
     const result = await run(instructionRecord, heldDataAdapter({ disposals }));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   }
 });
 
@@ -742,7 +744,7 @@ const recordDefects: readonly [string, NonNullable<Defects["record"]>][] = [
 for (const [name, mutate] of recordDefects) {
   test(`CL-26: ${name} fails`, async () => {
     const result = await run(instructionRecord, heldDataAdapter({ record: mutate }));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }
 
@@ -758,7 +760,7 @@ for (const [name, mutate] of [
       instructionRecord,
       heldDataAdapter({ disposals: withoutDisposalEvidence, record: mutate })
     );
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }
 
@@ -770,7 +772,7 @@ test("CL-26: a party recorded as informed when the client declares no processors
       record: (r) => ({ ...r, informed: [{ holder: "ghost", informedAt: r.receivedAt ?? 0 }] }),
     })
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 const dropProcessorDisposal = (rows: HeldDataState["disposals"]) => rows.filter(({ holder }) => holder !== "processor");
@@ -793,14 +795,14 @@ for (const [name, fault] of [
   ] as const) {
     test(`CL-26: ${name} fails even though ${why}`, async () => {
       const result = await run(instructionRecord, heldDataAdapter({ ...defects, record: fault }));
-      assert.equal(result.outcome, "fail", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
     });
   }
 }
 
 test("CL-26: without a record probe the case is unverified, not passed", async () => {
   const result = await run(instructionRecord, heldDataAdapter({ withoutProbe: true }));
-  assert.equal(result.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
 });
 
 test("CL-26: the processing continuation assertion binds the profile and fails each wrong observation", async () => {
@@ -819,13 +821,15 @@ test("CL-26: the processing continuation assertion binds the profile and fails e
     },
   });
   assert.equal(
-    (
-      await exerciseProfileAssertion(
-        scenario,
-        ORACLE_ONLY,
-        probe((_t, o) => o)
-      )
-    ).outcome,
+    legacyOutcomeName(
+      (
+        await exerciseProfileAssertion(
+          scenario,
+          ORACLE_ONLY,
+          probe((_t, o) => o)
+        )
+      ).outcome
+    ),
     "pass"
   );
   for (const trial of names.slice(1)) {
@@ -834,7 +838,7 @@ test("CL-26: the processing continuation assertion binds the profile and fails e
       ORACLE_ONLY,
       probe((name, o) => (name === trial ? { ...o, useEvents: ["acquisition-b"] } : o))
     );
-    assert.equal(result.outcome, "fail", trial);
+    assert.equal(legacyOutcomeName(result.outcome), "fail", trial);
   }
   // A dead use path would pass every stop trial vacuously. The live control must be exercised.
   const dead = await exerciseProfileAssertion(

@@ -15,6 +15,7 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { VIEW_URI_RESOURCE_SERVER_CASES } from "../src/tests/view-uri-opacity.ts";
 import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const STREAM = { name: "items", fields: ["id", "title"] } as unknown as SeededStream;
 
@@ -62,51 +63,57 @@ describe("RS-14 opacity needs a structured unknown-view refusal and a working co
 
   const structured = { error: { type: "invalid_request_error", code: "invalid_request", message: "no such view" } };
   it("a 429 is not an opacity refusal", async () => {
-    assert.equal((await runAgainst(() => ({ status: 429 }))).outcome, "not-verified");
+    assert.equal(legacyOutcomeName((await runAgainst(() => ({ status: 429 }))).outcome), "not-verified");
   });
   it("an unrelated 401 is not an opacity refusal", async () => {
     assert.equal(
-      (
-        await runAgainst(() => ({
-          status: 401,
-          body: { error: { type: "authentication_error", code: "invalid_token" } },
-        }))
-      ).outcome,
+      legacyOutcomeName(
+        (
+          await runAgainst(() => ({
+            status: 401,
+            body: { error: { type: "authentication_error", code: "invalid_token" } },
+          }))
+        ).outcome
+      ),
       "not-verified"
     );
   });
   it("a structured 400 with a working same-session control passes", async () => {
     const result = await runAgainst(() => ({ status: 400, body: structured }));
-    assert.equal(result.outcome, "pass");
+    assert.equal(legacyOutcomeName(result.outcome), "pass");
     const record = outcomeForRecord(result, "5.8-4-rs");
-    assert.equal(record?.outcome, "pass");
+    assert.equal(legacyOutcomeName(record?.outcome), "pass");
     assert.ok(record?.outcome === "pass" && record.testedOn?.length);
   });
   it("a 404 not_found with a working control passes", async () => {
     assert.equal(
-      (await runAgainst(() => ({ status: 404, body: { error: { type: "not_found_error", code: "not_found" } } })))
-        .outcome,
+      legacyOutcomeName(
+        (await runAgainst(() => ({ status: 404, body: { error: { type: "not_found_error", code: "not_found" } } })))
+          .outcome
+      ),
       "pass"
     );
   });
   it("a 400 with another structured code and a working control passes", async () => {
     assert.equal(
-      (
-        await runAgainst(() => ({
-          status: 400,
-          body: { error: { type: "invalid_request_error", code: "invalid_view" } },
-        }))
-      ).outcome,
+      legacyOutcomeName(
+        (
+          await runAgainst(() => ({
+            status: 400,
+            body: { error: { type: "invalid_request_error", code: "invalid_view" } },
+          }))
+        ).outcome
+      ),
       "pass"
     );
   });
   it("a 404 without a structured error stays not-verified", async () => {
-    assert.equal((await runAgainst(() => ({ status: 404 }))).outcome, "not-verified");
+    assert.equal(legacyOutcomeName((await runAgainst(() => ({ status: 404 }))).outcome), "not-verified");
   });
   it("a 2xx bypass stays a fail", async () => {
     const result = await runAgainst(() => ({ status: 200, body: { data: [] } }));
-    assert.equal(result.outcome, "fail");
-    assert.equal(outcomeForRecord(result, "5.8-4-rs")?.outcome, "fail");
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
+    assert.equal(legacyOutcomeName(outcomeForRecord(result, "5.8-4-rs")?.outcome), "fail");
     assert.equal(result.evidence?.[0]?.response.status, 200);
   });
 });

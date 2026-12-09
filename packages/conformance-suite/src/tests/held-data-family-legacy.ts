@@ -14,7 +14,6 @@ import {
 import type { HeldDataClientOptions, HeldDataFamily } from "../harness/families/held-data.ts";
 import type { CaseRecords, CaseVerdict, ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { makeContext, runCase } from "../harness/runner.ts";
-import type { LegacyCause } from "../report/interim-legacy.ts";
 import type {
   AssertionEvidence,
   AssertionOutcome,
@@ -94,7 +93,6 @@ export function outcomeOf(
         readonly detail?: string;
         readonly evidence?: readonly Evidence[] | undefined;
         readonly applicability?: CaseApplicability;
-        readonly cause?: LegacyCause;
       },
   observed: readonly AssertionEvidence[] = []
 ): AssertionOutcome {
@@ -148,9 +146,10 @@ export function outcomeOf(
           };
     }
     default:
-      return result.cause === "suite"
-        ? { outcome: "error", reason: reason.suiteError(detail || "A completed observation") }
-        : { outcome: "not-run", reason: reason.fixture("completed-observation", detail || "A completed observation") };
+      return {
+        outcome: "not-run",
+        reason: reason.fixture("completed-observation", detail || "A completed observation"),
+      };
   }
 }
 

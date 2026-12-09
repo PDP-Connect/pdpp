@@ -69,7 +69,7 @@ export function assertRerunTarget(
   expected: { suiteSha256: string; specSha256: string; target: ConformanceReport["target"] }
 ): { fixturePinned: boolean } {
   const original = rerunObject(report);
-  if (original.disclosure !== "shareable" || original.reportVersion !== "2") {
+  if (original.disclosure !== "shareable" || original.reportVersion !== "3") {
     throw new Error("Choose a supported shareable Core report for the rerun.");
   }
   if (
@@ -137,18 +137,18 @@ function shareableCase(result: CaseResult): CaseResult {
   ];
   const kind = result.observation?.kind;
   // Suite-authored basis for a verdict that is not a plain pass or fail: the Core condition that did not
-  // hold, and who must act. The applicability evidence, detail and reviewer text stay private.
+  // hold, and the typed reason (a code that says who acts, and the suite's text). The applicability evidence,
+  // detail, violation evidence and reviewer text stay private.
   const condition = result.applicability?.condition;
   return {
     caseId: result.caseId,
     ...(result.requirementId === undefined ? { clauseId: result.clauseId } : { requirementId: result.requirementId }),
     assertion: result.assertion,
     outcome: result.outcome,
-    // Suite-authored basis only: the Core condition, who must act, and the case that blocks. `detail` and
-    // the applicability evidence can carry text observed from the target, so they stay private.
+    // Suite-authored basis only: the Core condition and the typed reason. `detail` and the applicability and
+    // violation evidence can carry text observed from the target, so they stay private.
     ...(result.applicability?.condition ? { applicability: { condition: result.applicability.condition } } : {}),
-    ...(result.cause ? { cause: result.cause } : {}),
-    ...(result.blockedBy ? { blockedBy: result.blockedBy } : {}),
+    ...(result.reason ? { reason: result.reason } : {}),
     ...(statuses.length > 0 ? { httpStatuses: statuses } : {}),
     ...(testedExample && { testedExample }),
     ...(kind === "adapter-observed" || kind === "protocol-visible"
@@ -197,12 +197,12 @@ export function shareableReport(report: ConformanceReport): ShareableReport {
     run: report.run,
     coverage: report.coverage,
     requirements: report.requirements.map(
-      ({ requirement, outcome, caseOutcome, missingCaseIds, cases, clauseIds, uncoveredMustClauses }) => ({
+      ({ requirement, outcome, caseOutcome, missingCaseIds, reasons, cases, clauseIds, uncoveredMustClauses }) => ({
         requirement,
         outcome,
         caseOutcome,
         missingCaseIds,
-        ...(requirement.retired ? { reason: requirement.statement } : {}),
+        reasons,
         cases: cases.map(shareableCase),
         clauseIds,
         uncoveredMustClauses,
@@ -212,12 +212,13 @@ export function shareableReport(report: ConformanceReport): ShareableReport {
     section9Scenarios: report.section9Scenarios.map(({ id, title, assertions }) => ({
       id,
       title,
-      assertions: assertions.map(({ id: assertionId, kind, verdict, evidenceByRole, sourcedAbsence }) => {
+      assertions: assertions.map(({ id: assertionId, kind, verdict, reasons, evidenceByRole, sourcedAbsence }) => {
         const procedure = section9ProcedureById(assertionId);
         return {
           id: assertionId,
           kind,
           verdict,
+          reasons,
           evidenceByRole,
           ...(sourcedAbsence && "source" in sourcedAbsence
             ? { sourcedAbsence: { sourceSha256: digest(sourcedAbsence.source).slice("sha256:".length) } }
@@ -248,6 +249,7 @@ export function shareableReport(report: ConformanceReport): ShareableReport {
     ),
     governanceReview: report.governanceReview,
     evidenceReadiness: report.evidenceReadiness,
+    ...(report.records && { records: report.records }),
     summary: report.summary,
   };
 }

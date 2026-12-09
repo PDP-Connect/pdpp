@@ -9,6 +9,7 @@ import { openRecordReaderWith } from "../src/harness/standins/client-readers.ts"
 import { CLAUSE_MATRIX, isPartialFor } from "../src/requirements/matrix.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const PRIVATE_EXCHANGE_VALUES = /Notebook|row-a|Bearer/u;
 
@@ -29,7 +30,7 @@ it("attributes CL-33b only to an observable required-field decision", async () =
         client: { ...client, openRecordReader: openRecordReaderWith(new Set(defects)) },
       });
     const clean = await run([]);
-    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
     assert.ok((clean.evidence?.length ?? 0) >= 4);
     for (const evidence of clean.evidence ?? []) {
       assert.deepEqual(evidence.request.headers, {});
@@ -43,9 +44,9 @@ it("attributes CL-33b only to an observable required-field decision", async () =
     ]) {
       // biome-ignore lint/performance/noAwaitInLoops: exercise each defect independently.
       const broken = await run([defect]);
-      assert.equal(broken.outcome, "fail", `${defect}: ${broken.detail ?? broken.outcome}`);
+      assert.equal(legacyOutcomeName(broken.outcome), "fail", `${defect}: ${legacyDetail(broken)}`);
     }
-    assert.equal((await runCase(check, context)).outcome, "not-verified");
+    assert.equal(legacyOutcomeName((await runCase(check, context)).outcome), "not-verified");
   } finally {
     await client.fixture.close();
   }

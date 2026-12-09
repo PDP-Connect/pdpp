@@ -30,9 +30,8 @@ import type { SelectionFixture } from "../src/harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
-import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
-import { interimLegacyOutcome, legacyUndecided } from "../src/report/interim-legacy.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
+import { reason } from "../src/report/verdict.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
@@ -44,7 +43,9 @@ import { SELECTION_REQUEST_SHAPE_CASES } from "../src/tests/selection-request-sh
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
-import { legacyOutcomeName, runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+import { legacyDetail, legacyOutcomeName, runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+import type { LegacyAssertionResult } from "./legacy-view.ts";
+import { legacyOutcome, legacyUndecided } from "./legacy-view.ts";
 
 const PATTERN_1 = /accepted invalid request 8 \(of 8\)/u;
 const PATTERN_2 = /retained consent evidence.*\(target\)/u;
@@ -251,7 +252,7 @@ test("a legacy minimum case is Not verified when its valid control does not reac
   const failed = await legacyCase(MINIMA).run({
     adapter: { selectionFixture: () => Promise.resolve(issuingVariants) },
   } as never);
-  assert.equal(failed.outcome, "fail", JSON.stringify(failed));
+  assert.equal(legacyOutcomeName(failed.outcome), "fail", JSON.stringify(failed));
 });
 
 /** The stand-in's review, with the named surfaces the run could not read removed. */
@@ -449,7 +450,7 @@ test("a legacy failure keeps its record's own sentence through credential redact
     const item = linked.find(({ caseId }) => caseId === result.caseId);
     assert.ok(item);
     const sentence = item.legacy?.partial?.reason ?? item.requirement.text;
-    assert.ok(redactCredentials(result.detail).includes(sentence), result.detail);
+    assert.ok(redactCredentials(legacyDetail(result)).includes(sentence), legacyDetail(result));
   }
 });
 
@@ -703,15 +704,15 @@ test("8.12-7 is Not verified, not passed, when the target declares no query powe
   const { streams } = await adapter.setup();
   try {
     const declared = await runCase(legacy, makeContext(adapter, streams));
-    assert.equal(declared.outcome, "pass", declared.detail ?? "");
+    assert.equal(legacyOutcomeName(declared.outcome), "pass", legacyDetail(declared));
     const undeclared = streams.map((stream) =>
       stream.expectedOwnerMetadata
         ? { ...stream, expectedOwnerMetadata: { ...stream.expectedOwnerMetadata, query: {} } }
         : stream
     );
     const result = await runCase(legacy, makeContext(adapter, undeclared));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
-    assert.match(result.detail ?? "", UNDECLARED_QUERY);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.match(legacyDetail(result), UNDECLARED_QUERY);
   } finally {
     await adapter.teardown();
   }
@@ -782,13 +783,13 @@ test("RS-17: an unrelated conflict on the unknown stream is ambiguous, and a pro
     json: { records_conflicted: 1, ...(code ? { error: { code } } : {}) },
   });
   const unrelated = await provenanceWith(conflict("rate_limited"));
-  assert.equal(unrelated?.outcome, "not-verified", JSON.stringify(unrelated));
+  assert.equal(legacyOutcomeName(unrelated?.outcome), "not-verified", JSON.stringify(unrelated));
   assert.match(unrelated?.outcome === "not-verified" ? unrelated.missingInput : "", ATTRIBUTABLE);
   // A refusal of the write followed by a conflict on the rewrite is not one path either.
   const appendLike = await provenanceWith(conflict(undefined));
-  assert.equal(appendLike?.outcome, "not-verified", JSON.stringify(appendLike));
+  assert.equal(legacyOutcomeName(appendLike?.outcome), "not-verified", JSON.stringify(appendLike));
   const clean = await provenanceWith((reply) => reply);
-  assert.equal(clean?.outcome, "pass", JSON.stringify(clean));
+  assert.equal(legacyOutcomeName(clean?.outcome), "pass", JSON.stringify(clean));
 });
 
 test("a stop's owner is typed: the suite's own gaps are the suite's, a control the adapter lacks is the developer's", async () => {
@@ -814,10 +815,13 @@ test("a stop's owner is typed: the suite's own gaps are the suite's, a control t
     const typed = legacyAssertionResults(plan, [{ caseId: sibling, ...aggregate } as never]).find(
       ({ caseId }) => caseId === `${sibling}@P2-1`
     );
-    return typed && interimLegacyOutcome(typed);
+    return typed && legacyOutcome(typed);
   };
   const decided = recordOf({ outcome: "pass", evidence: [], byRecord: {} });
   assert.equal(decided?.outcome === "not-verified" ? decided.cause : undefined, "suite", JSON.stringify(decided));
-  const blocked = recordOf({ outcome: "not-verified", cause: "target", detail: "A target fixture" });
+  const blocked = recordOf({
+    outcome: "not-run",
+    reason: reason.fixture("adapter-fixture", "A target fixture"),
+  });
   assert.equal(blocked?.outcome === "not-verified" ? blocked.cause : undefined, "target", JSON.stringify(blocked));
 });

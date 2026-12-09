@@ -12,6 +12,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const scenario = LIFECYCLE_RECOVERY_EVIDENCE_CASES.find(({ caseId }) =>
   caseId.endsWith("/recovery-does-not-create-or-reopen-data-grant")
@@ -71,22 +72,22 @@ async function run(target: TargetAdapter) {
 
 it("recovery isolation passes the clean fixture", async () => {
   const result = await run(targetWith(() => ({})));
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("a recovery credential the lifecycle endpoint cannot answer for is unknown state, not a reopened grant", async () => {
   const result = await run(targetWith(unrecognizedToken));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("an observed reopened credential still fails", async () => {
   const result = await run(targetWith(() => ({}), "recovery-token-reads"));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("an observed new data grant still fails although the lifecycle answers are undecodable", async () => {
   const result = await run(targetWith(unrecognizedToken, "recovery-creates-data-grant"));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("recovery isolation cannot pass on status-only reads", async () => {
@@ -97,5 +98,5 @@ it("recovery isolation cannot pass on status-only reads", async () => {
       return { readObservation: async (token) => ({ status: await read(token), decodedDecision: false }) };
     })
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });

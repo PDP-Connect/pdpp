@@ -18,11 +18,13 @@ import { buildReport, exitCodeFor } from "../src/report/result.ts";
 import { ReviewEvidenceError } from "../src/report/review-evidence.ts";
 import type { ProcessingSupportEvidence } from "../src/report/section9-scenarios.ts";
 import { SECTION_9_SCENARIOS } from "../src/report/section9-scenarios.ts";
+import { reason } from "../src/report/verdict.ts";
 import type { Role } from "../src/requirements/catalog.ts";
 import { REQUIREMENTS, SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES, SUITE } from "../src/suite.ts";
 import { SUITE_SHA256 } from "../src/suite-identity.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const client = "client";
 const as = "authorization-server";
@@ -119,10 +121,10 @@ test("C4 records the on-wire receipt clock and the owner deletion date as indepe
     deletion.assertions.flatMap(({ evidenceByRole }) => evidenceByRole).map(({ outcome }) => outcome),
     [...cases.map(() => "tested"), "reviewed", "reviewed"]
   );
-  assert.equal(assertion(complete, c4OwnerDisplay).verdict, "UNVERIFIED");
+  assert.equal(assertion(complete, c4OwnerDisplay).verdict, "not-run");
 
   const noReceiptReport = build([{ ...wire, outcome: "not-applicable", ...absenceOf(RECEIPT_CONDITION) }]);
-  assert.equal(assertion(noReceiptReport, c4).verdict, "NOT APPLICABLE");
+  assert.equal(assertion(noReceiptReport, c4).verdict, "not-applicable");
   assert.deepEqual(assertion(noReceiptReport, c4OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);
 });
 
@@ -143,7 +145,7 @@ test("C7 requires the AS owner stop-time observation independently of wire proce
 
   const complete = build([...wire, display], [], processing);
   assert.deepEqual(assertion(complete, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "reviewed" }]);
-  assert.equal(assertion(complete, c7OwnerDisplay).verdict, "UNVERIFIED");
+  assert.equal(assertion(complete, c7OwnerDisplay).verdict, "not-run");
   assert.deepEqual(
     complete.governanceReview.byRole.map(({ pendingAssertions }) => pendingAssertions),
     wireOnly.governanceReview.byRole.map(({ role, pendingAssertions }) =>
@@ -167,11 +169,11 @@ test("C7 permits separate N/A findings for a source-pinned empty processing inve
   const inventory = { profiles: [], source: "deployment inventory" };
 
   const missingDisplay = build(wire, [], inventory);
-  assert.equal(assertion(missingDisplay, c7).verdict, "NOT APPLICABLE");
+  assert.equal(assertion(missingDisplay, c7).verdict, "not-applicable");
   assert.deepEqual(assertion(missingDisplay, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);
   const complete = build([...wire, display], [], inventory);
   assert.deepEqual(assertion(complete, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "not-applicable" }]);
-  assert.equal(assertion(complete, c7OwnerDisplay).verdict, "NOT APPLICABLE");
+  assert.equal(assertion(complete, c7OwnerDisplay).verdict, "not-applicable");
 
   const conflicts = build([...wire, display], [], { ...inventory, profiles: ["example-profile"] });
   assert.deepEqual(assertion(conflicts, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);
@@ -189,8 +191,8 @@ test("a procedure finding binds one role, retains only public receipts, and cann
   const report = build([finding], [observed]);
   assert.deepEqual(assertion(report, c4OwnerDisplay).evidenceByRole, [{ role: as, outcome: "reviewed" }]);
   assert.deepEqual(assertion(report, c4).evidenceByRole, [{ role: client, outcome: "pending" }]);
-  assert.equal(assertion(report, c4OwnerDisplay).verdict, "UNVERIFIED");
-  assert.equal(assertion(report, observed.caseId).verdict, "FAIL");
+  assert.equal(assertion(report, c4OwnerDisplay).verdict, "not-run");
+  assert.equal(assertion(report, observed.caseId).verdict, "fail");
   assert.deepEqual(
     report.governanceReview.byRole.map(({ status }) => status),
     ["incomplete", "failed"]
@@ -199,7 +201,7 @@ test("a procedure finding binds one role, retains only public receipts, and cann
   assert.equal(exitCodeFor(report), 1);
   const sameRole = build([{ ...finding, procedureId: c4, role: client }], [observed]);
   assert.equal(sameRole.governanceReview.status, "failed");
-  assert.equal(assertion(sameRole, observed.caseId).verdict, "FAIL");
+  assert.equal(assertion(sameRole, observed.caseId).verdict, "fail");
   assert.deepEqual(report.evidenceReadiness, build([], [observed]).evidenceReadiness);
   const shared = shareableReport(report);
   assert.deepEqual(shared.reviewEvidence, [
@@ -223,12 +225,12 @@ test("a procedure finding binds one role, retains only public receipts, and cann
   const markdown = renderMarkdown(shared);
   assert.ok(!markdown.includes(privateText));
   assert.ok(
-    markdown.includes("| C4.owner-deletion-date | adapter-observed | UNVERIFIED | authorization-server: reviewed |")
+    markdown.includes("| C4.owner-deletion-date | adapter-observed | NOT RUN | authorization-server: reviewed |")
   );
-  assert.ok(markdown.includes("| C4.received-report-clock | protocol-visible | UNVERIFIED | client: pending |"));
+  assert.ok(markdown.includes("| C4.received-report-clock | protocol-visible | NOT RUN | client: pending |"));
   assert.ok(markdown.includes("Overall: **failed**"));
   const failure = build([{ ...finding, outcome: "fail" }]);
-  assert.equal(assertion(failure, c4OwnerDisplay).verdict, "FAIL");
+  assert.equal(assertion(failure, c4OwnerDisplay).verdict, "fail");
   assert.equal(failure.governanceReview.status, "failed");
   assert.equal(exitCodeFor(failure), 1);
 });
@@ -275,19 +277,19 @@ test("only a conditional static procedure and its bound role can receive a justi
   };
   const pending = { ...waived, role: client, outcome: "pending", evidenceFiles: [] };
   const row = assertion(build([waived, pending]), c7);
-  assert.equal(row.verdict, "UNVERIFIED");
+  assert.equal(row.verdict, "not-run");
   assert.deepEqual(row.evidenceByRole, [
     { role: as, outcome: "not-applicable" },
     { role: client, outcome: "pending" },
   ]);
   const conflicting = build([waived], [], { profiles: ["example-profile"], source: "deployment inventory" });
-  assert.equal(assertion(conflicting, c7).evidenceByRole[0]?.outcome, "pending");
+  assert.equal(legacyOutcomeName(assertion(conflicting, c7).evidenceByRole[0]?.outcome), "pending");
   const absent = build([{ ...waived, outcome: "pass" }], [], { profiles: [], source: "deployment inventory" });
-  assert.equal(assertion(absent, c7).verdict, "UNVERIFIED");
+  assert.equal(assertion(absent, c7).verdict, "not-run");
   const inventory = { profiles: [], source: "deployment inventory" };
-  assert.equal(assertion(build([waived], [], inventory), c7).verdict, "UNVERIFIED");
-  assert.equal(assertion(build([waived, { ...waived, role: client }], [], inventory), c7).verdict, "NOT APPLICABLE");
-  assert.equal(assertion(absent, c7).evidenceByRole[0]?.outcome, "pending");
+  assert.equal(assertion(build([waived], [], inventory), c7).verdict, "not-run");
+  assert.equal(assertion(build([waived, { ...waived, role: client }], [], inventory), c7).verdict, "not-applicable");
+  assert.equal(legacyOutcomeName(assertion(absent, c7).evidenceByRole[0]?.outcome), "pending");
   for (const invalid of [
     { procedureId: "C7" },
     { procedureId: "CL-26/C4-synthetic" },
@@ -313,12 +315,13 @@ test("a case that declares unsupported with a reason still needs evidence of ina
   const result: CaseResult = {
     caseId: "CL-26/C4-synthetic",
     requirementId: "CL-26",
-    outcome: "not-verified",
+    outcome: "not-run",
+    reason: reason.fixture("hook-disabled", "Adapter disabled this hook"),
     assertion: "Synthetic clock check",
     detail: "Adapter disabled this hook",
   };
   const row = assertion(build([], [result]), result.caseId);
-  assert.equal(row.verdict, "UNVERIFIED");
+  assert.equal(row.verdict, "not-run");
   assert.deepEqual(row.evidenceByRole, [{ role: client, outcome: "pending" }]);
 });
 
@@ -330,7 +333,7 @@ test("review of a procedure cannot supply a missing deployment observation or an
     [{ ...packet, role: client, procedureId: c4 }],
     [{ ...registered, outcome: "pass", observation: { kind: "protocol-visible" } }]
   );
-  assert.equal(assertion(report, registered.caseId).verdict, "UNVERIFIED");
+  assert.equal(assertion(report, registered.caseId).verdict, "error");
   assert.deepEqual(assertion(report, registered.caseId).evidenceByRole, [{ role: client, outcome: "pending" }]);
   assert.deepEqual(assertion(report, "P2").evidenceByRole, [{ role: "resource-server", outcome: "pending" }]);
 });
@@ -517,7 +520,9 @@ test("the publisher check rejects a migrated legacy row whose outcome contradict
     caseId: "AS-1/a",
     legacyOutcome,
     outcome,
-    ...(outcome === "not-verified" && { reason: "Supply the input." }),
+    ...((outcome === "error" || outcome === "warning") && {
+      reason: { code: outcome === "warning" ? "should-departure" : "suite-error", text: "The old report said so." },
+    }),
   });
   const inspect = (rows: readonly object[]) => {
     const tallies: Record<string, number> = { pass: 0, fail: 0, advisory: 0, skip: 0, unsupported: 0, "not-tested": 0 };
@@ -538,12 +543,12 @@ test("the publisher check rejects a migrated legacy row whose outcome contradict
   for (const [legacy, outcome] of [
     ["pass", "pass"],
     ["fail", "fail"],
-    ["advisory", "advisory"],
-    ["skip", "not-verified"],
-    ["unsupported", "not-verified"],
-    ["not-tested", "not-verified"],
-    ["not-applicable", "not-verified"],
-    ["not-verified", "not-verified"],
+    ["advisory", "warning"],
+    ["skip", "error"],
+    ["unsupported", "error"],
+    ["not-tested", "error"],
+    ["not-applicable", "error"],
+    ["not-verified", "error"],
   ] as const) {
     assert.equal(inspect([row(legacy, outcome)]), "pass", `${legacy} -> ${outcome}`);
   }
@@ -551,7 +556,8 @@ test("the publisher check rejects a migrated legacy row whose outcome contradict
     ["fail", "pass"],
     ["pass", "fail"],
     ["advisory", "pass"],
-    ["fail", "not-verified"],
+    ["advisory", "error"],
+    ["fail", "error"],
     ["skip", "pass"],
     ["pass", "bogus"],
   ] as const) {
@@ -581,10 +587,7 @@ test("the AS operator training restriction can complete its governance review wi
   assert.equal(pending(build([{ ...finding, role: "resource-server" }])), true);
   const reviewed = build([finding]);
   assert.equal(pending(reviewed), false);
-  assert.equal(
-    reviewed.requirements.find(({ requirement }) => requirement.id === "AS-38")?.caseOutcome,
-    "not-verified"
-  );
+  assert.equal(reviewed.requirements.find(({ requirement }) => requirement.id === "AS-38")?.caseOutcome, "uncovered");
   assert.equal(reviewed.summary.allApplicableMustsTestedAndPassed, false);
   assert.equal(build([{ ...finding, outcome: "fail" }]).governanceReview.status, "failed");
 });
@@ -624,11 +627,11 @@ test("O2 accounts for each disclosure surface: observed pass, evidenced not appl
     return O2_SURFACES.map((surface) => assertion(report, o2Case(surface)).verdict);
   };
   const four = (["summary", "score", "shared-link", "tool-call"] as const).map(observed);
-  assert.deepEqual(verdicts([...four, documented]), ["PASS", "PASS", "NOT APPLICABLE", "PASS", "PASS"]);
+  assert.deepEqual(verdicts([...four, documented]), ["pass", "pass", "not-applicable", "pass", "pass"]);
   // A claim without the Core condition and evidence is not a documented absence.
-  assert.deepEqual(verdicts([...four, undocumented]), ["PASS", "PASS", "UNVERIFIED", "PASS", "PASS"]);
+  assert.deepEqual(verdicts([...four, undocumented]), ["pass", "pass", "error", "pass", "pass"]);
   // A surface nobody ran stays visible and unverified.
-  assert.deepEqual(verdicts(four), ["PASS", "PASS", "UNVERIFIED", "PASS", "PASS"]);
+  assert.deepEqual(verdicts(four), ["pass", "pass", "inconclusive", "pass", "pass"]);
 });
 
 test("a published C7 and O9a keep the source that shows the processing inventory is empty", (t) => {
@@ -670,7 +673,7 @@ test("a reviewed finding never turns a required observation into a pass", (t) =>
   const report = build([owner], [], { profiles: ["example-profile"], source: "deployment inventory" });
   const row = assertion(report, c7OwnerDisplay);
   assert.deepEqual(row.evidenceByRole, [{ role: as, outcome: "reviewed" }]);
-  assert.equal(row.verdict, "UNVERIFIED");
+  assert.equal(row.verdict, "not-run");
   assert.equal(report.summary.allApplicableMustsTestedAndPassed, false);
   assert.equal(exitCodeFor(report), 2);
 });
@@ -719,7 +722,7 @@ test("an observed review failure in any role fails the scenario's top-level verd
     { role: as, outcome: "failed" },
     { role: client, outcome: "pending" },
   ]);
-  assert.equal(assertion(failedOne, c7).verdict, "FAIL");
+  assert.equal(assertion(failedOne, c7).verdict, "fail");
   // A failed review wins over a not-applicable sibling.
   const inventory = { profiles: [], source: "deployment inventory" };
   const mixed = build(
@@ -730,7 +733,7 @@ test("an observed review failure in any role fails the scenario's top-level verd
     [],
     inventory
   );
-  assert.equal(assertion(mixed, c7).verdict, "FAIL");
+  assert.equal(assertion(mixed, c7).verdict, "fail");
 });
 
 test("a bare N/A review cannot waive a training procedure when the inventory lists profiles", (t) => {
@@ -745,10 +748,10 @@ test("a bare N/A review cannot waive a training procedure when the inventory lis
   // The profile list is not classified, so whether any profile permits training is unknown.
   const unknown = build([waived], [], { profiles: ["example-profile"], source: "deployment inventory" });
   assert.deepEqual(assertion(unknown, "O9a.supported-profile").evidenceByRole, [{ role: client, outcome: "pending" }]);
-  assert.equal(assertion(unknown, "O9a.supported-profile").verdict, "UNVERIFIED");
+  assert.equal(assertion(unknown, "O9a.supported-profile").verdict, "not-run");
   // An empty, sourced inventory still excludes training.
   const empty = build([waived], [], { profiles: [], source: "deployment inventory" });
-  assert.equal(assertion(empty, "O9a.supported-profile").verdict, "NOT APPLICABLE");
+  assert.equal(assertion(empty, "O9a.supported-profile").verdict, "not-applicable");
 });
 
 test("a not-applicable case result needs sourced evidence, not a placeholder entry", (t) => {
@@ -761,12 +764,12 @@ test("a not-applicable case result needs sourced evidence, not a placeholder ent
     assertion: "The client has no embedding surface",
     applicability: { condition, evidence: [{ source: " ", observation: "" }] },
   };
-  assert.equal(assertion(build([], [blank]), blank.caseId).verdict, "UNVERIFIED");
+  assert.equal(assertion(build([], [blank]), blank.caseId).verdict, "error");
   const sourced: CaseResult = {
     ...blank,
     applicability: { condition, evidence: [{ source: "capability inventory", observation: "No embeddings." }] },
   };
-  assert.equal(assertion(build([], [sourced]), blank.caseId).verdict, "NOT APPLICABLE");
+  assert.equal(assertion(build([], [sourced]), blank.caseId).verdict, "not-applicable");
 });
 
 test("a protocol-visible pass with only its observation label is not a PASS without a captured witness", (t) => {
@@ -774,7 +777,7 @@ test("a protocol-visible pass with only its observation label is not a PASS with
   const registered = ALL_CASES.find((entry) => entry.caseId === "AS-41/P1-withdrawal-records-each-owner-disposition");
   assert.ok(registered);
   const bare: CaseResult = { ...registered, outcome: "pass", observation: { kind: "protocol-visible" } };
-  assert.equal(assertion(build([], [bare]), registered.caseId).verdict, "UNVERIFIED");
+  assert.equal(assertion(build([], [bare]), registered.caseId).verdict, "error");
   const witnessed: CaseResult = {
     ...bare,
     evidence: [
@@ -784,7 +787,7 @@ test("a protocol-visible pass with only its observation label is not a PASS with
       },
     ],
   };
-  assert.equal(assertion(build([], [witnessed]), registered.caseId).verdict, "PASS");
+  assert.equal(assertion(build([], [witnessed]), registered.caseId).verdict, "pass");
 });
 
 test("a review artifact must hold content, and a N/A packet must name its condition and the source of the absence", (t) => {

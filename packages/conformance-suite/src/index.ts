@@ -312,12 +312,14 @@ export type {
   CapabilityBasis,
   NotApplicableRecord,
   RecordResult,
+  RecordSummary,
   RecordViolation,
   RoleBasis,
   SelectedRecord,
   UncoveredRecord,
   UncoveredWhy,
 } from "./report/record-result.ts";
+export { summarizeRecord } from "./report/record-result.ts";
 export type {
   ClauseCaseEntry,
   ClauseCaseOutcome,
@@ -350,8 +352,9 @@ export type {
   RoleEvidenceReadiness,
   SignedStatement,
 } from "./report/result.ts";
-export { buildAssessmentReport, buildReport } from "./report/result.ts";
+export { buildAssessmentReport, buildReport, testedCount, withAssessedRecords } from "./report/result.ts";
 export type { ReviewEvidence, ReviewEvidenceFile, ReviewEvidenceInput } from "./report/review-evidence.ts";
+export type { RollUp } from "./report/roll-up.ts";
 export type { ProcessingSupportEvidence, Section9ScenarioEvidence } from "./report/section9-scenarios.ts";
 export type { ReviewReceipt, ShareableReport } from "./report/shareable.ts";
 export { shareableReport } from "./report/shareable.ts";

@@ -5,11 +5,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import type { CaseContext } from "../src/harness/runner.ts";
-import { interimLegacyCaseVerdict } from "../src/report/interim-legacy.ts";
 import { reason } from "../src/report/verdict.ts";
 import { combineOutcomes } from "../src/tests/authorization-family-support.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { DECLARATION_ADMISSION_CASES } from "../src/tests/declaration-admission.ts";
+import { legacyCaseVerdict } from "./legacy-view.ts";
 
 const diagnosticContext = (adapter: Partial<TargetAdapter>, streams: readonly SeededStream[] = []): CaseContext => ({
   adapter: adapter as TargetAdapter,
@@ -37,7 +37,7 @@ test("A2: incomplete setup names a seeded stream separately from a missing selec
   assert.equal(withoutControl.outcome, "not-run");
   assert.equal(withoutData.reason.code, "fixture:seeded-streams");
   assert.equal(withoutControl.reason.code, "control:submitSelection");
-  assert.equal(interimLegacyCaseVerdict(withoutControl).outcome, "not-verified");
+  assert.equal(legacyCaseVerdict(withoutControl).outcome, "not-verified");
 });
 
 test("A2: a declined ordinary setup is a product answer, but a missing decision is rerunnable", async () => {
@@ -68,7 +68,7 @@ test("A2: a declined ordinary setup is a product answer, but a missing decision 
   assert.equal(noDecision.outcome, "inconclusive");
   assert.equal(noDecision.reason.code, "rerun");
   for (const diagnostic of [refuse, noDecision]) {
-    assert.equal(interimLegacyCaseVerdict(diagnostic).outcome, "not-verified");
+    assert.equal(legacyCaseVerdict(diagnostic).outcome, "not-verified");
   }
 });
 

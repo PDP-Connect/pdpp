@@ -38,7 +38,7 @@ import { renderMarkdown } from "./report/markdown.ts";
 import { publicAssessmentReport } from "./report/publish.ts";
 import { buildRequirementsReport, readSpecText } from "./report/requirements.ts";
 import type { AssessmentReport, ConformanceReport } from "./report/result.ts";
-import { assertCaseScope, exitCodeFor, validateTargetRoles } from "./report/result.ts";
+import { assertCaseScope, exitCodeFor, validateTargetRoles, withAssessedRecords } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { ReviewEvidenceError } from "./report/review-evidence.ts";
 import { assertRerunTarget, SuitePublicationIdentityError, shareableReport } from "./report/shareable.ts";
@@ -80,8 +80,8 @@ Options:
   --json <path>      Write the machine-readable report to this path.
   --markdown <path>  Write the human-readable report to this path.
   --assessment-json <path>
-                     Write the four-outcome assessment (Pass, Fail, Not applicable, Not verified
-                     per Core duty) as JSON. A full run always prints it; these flags save it.
+                     Write the assessment (one of Pass, Warning, Fail, Inconclusive, Not run, Error,
+                     Not applicable or Uncovered per Core record) as JSON. A full run always prints it; these flags save it.
   --assessment-markdown <path>
                      Write the same assessment as Markdown.
   --assessment-public
@@ -104,7 +104,7 @@ Options:
 Exit codes:
   0  Every applicable MUST passed executable cases, and the assessment is complete with no failure.
   1  A MUST failed a case, human review or the assessment, or the suite could not produce a report.
-  2  Evidence is incomplete (a duty is Not verified) and nothing failed.
+  2  Evidence is incomplete (a duty is Inconclusive, Not run or Error) and nothing failed.
 See REVIEW.md for the review manifest format and assessment instructions.
 `;
 
@@ -621,7 +621,7 @@ function writeRunOutputs(
   spec: ReturnType<typeof readSpecText>,
   candidate: Candidate
 ): number {
-  const report = shareableReport(diagnostics);
+  const report = shareableReport(withAssessedRecords(diagnostics, assessment));
   const heading = candidate ? candidate490Heading(candidate) : "";
   const markdown = renderMarkdown(report);
   // Built before any file is written, so a failure here leaves no partial output.

@@ -12,6 +12,7 @@ import { reason } from "../src/report/verdict.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyRecord, selectedRow } from "./legacy-record-kit.ts";
 
 const CLAUSE = "8.16-7";
@@ -33,13 +34,13 @@ test("a clause linked to a multi-record family case takes its own record's resul
     buildRequirementsReport(report, spec, undefined, records).must.find(({ clauseId }) => clauseId === CLAUSE);
 
   // The legacy run has no finding of its own for the family case, so without the assessment nothing is credited.
-  assert.equal(clauseRow()?.result, "not-verified");
+  assert.equal(legacyOutcomeName(clauseRow()?.result), "not-verified");
 
   const own = run.assessment.records.find(({ record }) => record.id === CLAUSE);
-  assert.equal(legacyRecord(own).outcome, "pass");
+  assert.equal(legacyOutcomeName(legacyRecord(own).outcome), "pass");
   const withRecord = clauseRow(run.assessment.records);
   assert.equal(withRecord?.result, "pass");
-  assert.equal(withRecord?.cases.find(({ caseId }) => caseId === FAMILY_CASE)?.outcome, "pass");
+  assert.equal(legacyOutcomeName(withRecord?.cases.find(({ caseId }) => caseId === FAMILY_CASE)?.outcome), "pass");
 
   // An observed failure of the record still fails the clause.
   const failing = run.assessment.records.map((row) =>

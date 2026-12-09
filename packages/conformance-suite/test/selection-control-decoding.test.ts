@@ -11,6 +11,7 @@ import type { SeededStream, SelectionOutcome, SelectionRequest, TargetAdapter } 
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { VIEW_CASES } from "../src/tests/views.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const STREAM: SeededStream = {
   name: "entries",
@@ -41,7 +42,7 @@ function target(answer: (request: SelectionRequest) => SelectionOutcome): Target
 }
 
 async function outcome(testCase: (typeof VIEW_CASES)[number], adapter: TargetAdapter) {
-  return (await runCase(testCase, makeContext(adapter, [STREAM]))).outcome;
+  return legacyOutcomeName((await runCase(testCase, makeContext(adapter, [STREAM]))).outcome);
 }
 
 const both = (request: SelectionRequest) =>

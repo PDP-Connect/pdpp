@@ -10,9 +10,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
-import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+import type { LegacyAssertionResult } from "./legacy-view.ts";
 
 const CASE_ID = "8.L1995a/token-family-introspection-response-members";
 const CLIENT_CHANNEL_INPUT = /introspection answer to the client's own credential/u;

@@ -1,28 +1,27 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// TEMPORARY. While the call sites move to typed reasons (NORMS v3 Rule 4), every outcome that enters a report builder
-// is projected back to the strings the readers know: a stopped case reads `not-verified` with the reason's text as
-// its missing input and the reason's owner as its cause. Nothing a reader sees changes. The record-layer commit makes
-// the writers emit the new records and the legacy-report commit deletes this file.
+// A test's reading of typed results in the words the oldest assertions use. A case that decided nothing is one word,
+// `not-verified`, with the reason's text and its owner beside it. The product no longer speaks that vocabulary: this file
+// exists so that a test about what a case or a record needs can keep its assertion without a second spelling of each
+// reason. A test about the verdict or the reason code itself reads the typed result and never comes through here.
 
-import { redactCredentials } from "../harness/adapter.ts";
-import type { RecordResult } from "./record-result.ts";
+import { redactCredentials } from "../src/harness/adapter.ts";
+import type { RecordResult } from "../src/report/record-result.ts";
 import type {
   AssertionPlanItem,
   AssertionResult,
-  CaseVerdictForRecord,
   DecidedAssertionOutcome,
   TypedCaseVerdict,
-} from "./result.ts";
-import type { Reason } from "./verdict.ts";
-import { keyOf, kindOf, ownerOf } from "./verdict.ts";
+} from "../src/report/result.ts";
+import type { Reason } from "../src/report/verdict.ts";
+import { keyOf, kindOf, ownerOf } from "../src/report/verdict.ts";
 
 /** Whose action the old report named for a result that decided nothing. The legacy report only. */
 export type LegacyCause = "suite" | "target";
 
 /**
- * A family-case outcome in the old report vocabulary, which `interimLegacyOutcome` projects to. It is the only place
+ * A family-case outcome in the old report vocabulary, which `legacyOutcome` projects to. It is the only place
  * `not-verified` is still a value as a case outcome, until the legacy report moves (step A8).
  */
 export type LegacyAssertionOutcome =
@@ -51,7 +50,7 @@ export type RecordOutcome =
 /** Who must act, as the old `cause` says it. The programme's errata and the developer's work both read `target`. */
 export const legacyCauseOf = (code: Reason["code"]): LegacyCause => (ownerOf(code) === "suite" ? "suite" : "target");
 
-function legacyReasonText({ code, text }: Reason): string {
+export function legacyReasonText({ code, text }: Reason): string {
   const detail = redactCredentials(text);
   return ownerOf(code) === "programme" ? `Programme: errata pending; no product action. ${detail}` : detail;
 }
@@ -68,7 +67,7 @@ export function legacyUndecided(reason: Reason): {
 }
 
 /** A case result with the typed stop outcomes projected to `not-verified`. Every other outcome passes through. */
-export function interimLegacyOutcome(result: AssertionResult): LegacyAssertionResult {
+export function legacyOutcome(result: AssertionResult): LegacyAssertionResult {
   switch (result.outcome) {
     case "inconclusive":
     case "not-run":
@@ -87,8 +86,16 @@ export function interimLegacyOutcome(result: AssertionResult): LegacyAssertionRe
   }
 }
 
-/** A legacy case's typed outcome as the old report reads it: a Warning is an advisory, every undecided outcome not-verified. */
-export function interimLegacyCaseVerdict(verdict: TypedCaseVerdict): CaseVerdictForRecord {
+/** A case's typed outcome as the oldest assertions read it: a Warning is an advisory, every undecided outcome not-verified. */
+export interface LegacyCaseView {
+  readonly blockedBy?: string;
+  readonly cause?: LegacyCause;
+  readonly detail: string;
+  readonly evidence?: TypedCaseVerdict["evidence"];
+  readonly outcome: "advisory" | "not-verified";
+}
+
+export function legacyCaseVerdict(verdict: TypedCaseVerdict): LegacyCaseView {
   const detail = legacyReasonText(verdict.reason);
   const evidence = verdict.evidence ? { evidence: verdict.evidence } : {};
   if (verdict.outcome === "warning") {
@@ -113,7 +120,7 @@ export interface LegacyRecordOutcome {
  * it out of the exit code by level, which is what a Warning does now. A record Uncovered for want of a case reads
  * Not verified by the suite, as it did.
  */
-export function interimLegacyRecord(result: RecordResult): LegacyRecordOutcome {
+export function legacyRecordOutcome(result: RecordResult): LegacyRecordOutcome {
   switch (result.state) {
     case "selected": {
       if (result.verdict === "pass") {

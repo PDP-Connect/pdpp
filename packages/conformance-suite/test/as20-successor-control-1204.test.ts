@@ -13,6 +13,7 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const AS20 =
   ALL_CASES.find((c) => c.caseId === "AS-20/refresh-reuse-revokes-the-family") ??
@@ -75,12 +76,12 @@ async function run(blankFirstRead: boolean) {
 describe("AS-20 successor control is a decoded record list", () => {
   it("withholds a family verdict when only the access credentials are observed after reuse", async () => {
     const result = await run(false);
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
-    assert.ok(result.detail?.includes("successor refresh"));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.ok(legacyDetail(result).includes("successor refresh"));
   });
 
   it("is not verified when the successor's pre-replay read is a blank 200", async () => {
     const result = await run(true);
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });

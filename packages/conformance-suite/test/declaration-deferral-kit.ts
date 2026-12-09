@@ -8,10 +8,10 @@ import assert from "node:assert/strict";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
-import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import type { AssertionResult } from "../src/report/result.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { legacyAssertion } from "./legacy-outcome-kit.ts";
+import type { LegacyAssertionResult } from "./legacy-view.ts";
 
 export type StandInOptions = NonNullable<Parameters<typeof createAuthorizationStandIn>[1]>;
 

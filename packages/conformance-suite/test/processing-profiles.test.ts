@@ -14,12 +14,12 @@ import { exerciseProfileAssertion, PROCESSING_PROFILE_CASES } from "../src/tests
 import { PROCESSING_REFUSAL } from "../src/tests/processing-refusal.ts";
 import { PROFILE_ASSERTIONS } from "../src/tests/processing-trials.ts";
 import { ORACLE_ONLY, simulatedProbe } from "./fixtures/processing-profile.ts";
-import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 for (const scenario of PROFILE_ASSERTIONS) {
   test(`${scenario.slug}: independent case-oracle-only control and controlled wrong observations`, async () => {
     const normal = await exerciseProfileAssertion(scenario, ORACLE_ONLY, simulatedProbe);
-    assert.equal(normal.outcome, "pass", JSON.stringify(normal));
+    assert.equal(legacyOutcomeName(normal.outcome), "pass", JSON.stringify(normal));
     // Change the received artifact, never the instruction or oracle. Corruption of even the last
     // observation must be visible; accepting an earlier trial alone cannot satisfy a case.
     for (const step of scenario.trials(ORACLE_ONLY)) {
@@ -35,7 +35,7 @@ for (const scenario of PROFILE_ASSERTIONS) {
           return { ...receipt, observed: { ...receipt.observed, refusal: false, [target]: "wrong-observation" } };
         },
       });
-      assert.equal(result.outcome, "fail", `${scenario.slug} / ${step.name} / ${target}`);
+      assert.equal(legacyOutcomeName(result.outcome), "fail", `${scenario.slug} / ${step.name} / ${target}`);
     }
   });
 }
@@ -100,7 +100,7 @@ test("a later decoded contradiction beats an earlier missing or misbound trial",
     },
   });
   assert.equal(probes, steps.length);
-  assert.equal(result.outcome, "fail");
+  assert.equal(legacyOutcomeName(result.outcome), "fail");
 });
 
 test("a rejected receive call does not hide a later decoded contradiction", async () => {
@@ -128,7 +128,7 @@ test("a rejected receive call does not hide a later decoded contradiction", asyn
     },
   });
   assert.equal(probes, steps.length);
-  assert.equal(result.outcome, "fail");
+  assert.equal(legacyOutcomeName(result.outcome), "fail");
 });
 
 test("even a matching pinned case-oracle-only claim and advertisement never admit the simulated profile", async () => {
@@ -149,8 +149,8 @@ test("even a matching pinned case-oracle-only claim and advertisement never admi
   } as unknown as TargetAdapter;
   for (const scenario of PROCESSING_PROFILE_CASES) {
     const result = await runCase(scenario, makeContext(adapter, []));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
-    assert.ok(result.detail?.includes("independently approved registrations"));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.ok(legacyDetail(result).includes("independently approved registrations"));
   }
 });
 
@@ -161,7 +161,7 @@ test("ordinary authorization controls malformed permission refusal including nul
   ] as const) {
     const adapter = { lifecycleDeployment: createLifecycleDeployment(defect) } as TargetAdapter;
     const result = await runCase(PROCESSING_REFUSAL, makeContext(adapter, []));
-    assert.equal(result.outcome, expected, result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
   }
 });
 
@@ -175,7 +175,7 @@ test("a malformed advertisement cannot demonstrate reserved training permission 
     assert.ok(assertion);
     const adapter = { authorizationServerUrl: new URL(fixture.metadataUrl).origin } as TargetAdapter;
     const result = await runCase(assertion, makeContext(adapter, []));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   } finally {
     await fixture.close();
   }
@@ -189,9 +189,11 @@ test("an evidenced empty advertisement and inventory report unsupported, and a m
     lifecycleDeployment: deployment,
     processingSupport: { source: "normal metadata and configuration", profiles: [] },
   } as unknown as TargetAdapter;
-  assert.equal((await runCase(assertion, makeContext(declared, []))).outcome, "not-verified");
+  assert.equal(legacyOutcomeName((await runCase(assertion, makeContext(declared, []))).outcome), "not-verified");
   assert.equal(
-    (await runCase(assertion, makeContext({ lifecycleDeployment: deployment } as TargetAdapter, []))).outcome,
+    legacyOutcomeName(
+      (await runCase(assertion, makeContext({ lifecycleDeployment: deployment } as TargetAdapter, []))).outcome
+    ),
     "not-verified"
   );
 });

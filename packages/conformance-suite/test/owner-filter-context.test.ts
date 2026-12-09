@@ -9,6 +9,7 @@ import { requestHeaderOnWire, requestUrlOnWire, responseJsonOnWire } from "../sr
 import type { FixtureRecordWrite } from "../src/harness/record-operator-fixture.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { RECORD_CONTEXT_CASES } from "../src/tests/record-context.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const FILTER = "filter[label]";
 const INVALID_CURSOR = { error: { code: "invalid_cursor", type: "invalid_request_error" } };
@@ -212,8 +213,8 @@ for (const family of ["page", "sync"] as const) {
   ] as const) {
     it(`owner ${family} distinguishes ${behavior} filter evidence`, async (t) => {
       const { calls, comparisons, result } = await observe(t, family, behavior);
-      assert.equal(result.outcome, outcome, result.detail ?? "");
-      assert.match(result.detail ?? "", detail);
+      assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
+      assert.match(legacyDetail(result), detail);
       assert.equal(comparisons.length, behavior === "unbound" ? 1 : 0);
       if (behavior === "missing-fixture" || behavior === "unscoped") {
         assert.equal(calls, behavior === "missing-fixture" ? 0 : 1);
@@ -243,8 +244,8 @@ for (const family of ["page", "sync"] as const) {
   ] as const) {
     it(`owner ${family} distinguishes ${behavior} during the changed-filter replay`, async (t) => {
       const { calls, comparisons, result } = await observe(t, family, behavior);
-      assert.equal(result.outcome, outcome, result.detail ?? "");
-      assert.match(result.detail ?? "", detail);
+      assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
+      assert.match(legacyDetail(result), detail);
       assert.equal(comparisons.length, 1);
       const evidence = result.evidence ?? [];
       assert.equal(evidence.length, calls - (status === undefined ? 2 : 1));
@@ -274,8 +275,8 @@ for (const [behavior, outcome, detail] of [
 ] as const) {
   it(`owner page skips the comparison after ${behavior} in the filtered control`, async (t) => {
     const { comparisons, result } = await observe(t, "page", behavior);
-    assert.equal(result.outcome, outcome, result.detail ?? "");
-    assert.match(result.detail ?? "", detail);
+    assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
+    assert.match(legacyDetail(result), detail);
     assert.equal(comparisons.length, 0);
     assert.ok(result.evidence?.length);
   });
@@ -288,7 +289,7 @@ for (const [family, behavior] of [
 ] as const) {
   it(`owner ${family} captures both controls and the exact filter substitution with ${behavior} responses`, async (t) => {
     const { comparisons, result } = await observe(t, family, behavior);
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     assert.equal(comparisons.length, 1);
     const evidence = result.evidence ?? [];
     const replay = evidence.at(-1);
@@ -335,5 +336,5 @@ for (const [family, behavior] of [
 
 it("an unreadable exact-filter refusal is not a mismatch verdict", async (t) => {
   const result = await observe(t, "page", "bare-replay");
-  assert.equal(result.result.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.result.outcome), "not-verified");
 });

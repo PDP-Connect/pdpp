@@ -23,7 +23,7 @@ import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { CONSENT_ARTIFACT_CASES } from "../src/tests/consent-artifact.ts";
 import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
-import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyDetail, legacyOutcomeName, legacyWhy } from "./legacy-outcome-kit.ts";
 
 const PATTERN_STEP_FAILED = /step failed while arranging/u;
 const ORACLE_UNJUDGED = /Harness error: the suite could not decode or complete this probe/u;
@@ -214,14 +214,14 @@ describe("transport errors while arranging a case", () => {
   it("an arrangement hook that throws a bare transport error reports skip", async () => {
     const result = await runCase(caseCalling("ownerToken"), makeContext(throwingAdapter, []));
     assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-    assert.equal(result.detail, "ownerToken failed while arranging the case.");
+    assert.equal(legacyDetail(result), "ownerToken failed while arranging the case.");
   });
 
   it("an oracle hook that throws the same error is unjudged, not a failure", async () => {
     const result = await runCase(caseCalling("submitSelection"), makeContext(throwingAdapter, []));
     assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-    assert.equal(result.cause, "suite");
-    assert.match(result.detail ?? "", ORACLE_UNJUDGED);
+    assert.equal(legacyWhy(result).cause, "suite");
+    assert.match(legacyDetail(result), ORACLE_UNJUDGED);
   });
 
   it("arrange() converts a bare throw to an adapter error and leaves a stop alone", async () => {
@@ -249,8 +249,8 @@ describe("transport errors while arranging a case", () => {
       const consentCase = CONSENT_ARTIFACT_CASES.find((c) => c.caseId.startsWith("AS-15/final-approval-artifact"));
       assert.ok(consentCase);
       const result = await runCase(consentCase, makeContext(staging, streams));
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
-      assert.equal(result.detail, "staged.approve failed while arranging the case.");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+      assert.equal(legacyDetail(result), "staged.approve failed while arranging the case.");
     } finally {
       await adapter.teardown();
     }
@@ -267,7 +267,7 @@ describe("transport errors while arranging a case", () => {
       );
       assert.ok(rs12);
       const result = await runCase(rs12, makeContext(throwing, streams));
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     } finally {
       await adapter.teardown();
     }
@@ -283,7 +283,7 @@ describe("transport errors while arranging a case", () => {
       ] as never)
     );
     assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-    assert.equal(result.cause, "suite");
+    assert.equal(legacyWhy(result).cause, "suite");
   });
 
   // Positive controls are the approvals that must succeed before a refusal can
@@ -296,8 +296,8 @@ describe("transport errors while arranging a case", () => {
       revision === "issued-revision" ? Promise.reject(transportError()) : Promise.resolve(null)
     );
     const result = await runCase(as15, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
-    assert.equal(result.detail, "genuine-revision approval (positive control) failed while arranging the case.");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.equal(legacyDetail(result), "genuine-revision approval (positive control) failed while arranging the case.");
   });
 
   it("a transport error from the AS-14 ordinary selection control reads skip", async () => {
@@ -305,7 +305,7 @@ describe("transport errors while arranging a case", () => {
     assert.ok(as14);
     const result = await runCase(as14, makeContext(throwingAdapter, [{ name: "s", fields: ["id"] }] as never));
     assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-    assert.equal(result.detail, "ordinary selection (positive control) failed while arranging the case.");
+    assert.equal(legacyDetail(result), "ordinary selection (positive control) failed while arranging the case.");
   });
 
   // The negative oracle calls are the judgement itself. A transport error there
@@ -315,8 +315,8 @@ describe("transport errors while arranging a case", () => {
     assert.ok(as15);
     const adapter = approvalAdapter(() => Promise.reject(transportError()));
     const result = await runCase(as15, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
-    assert.equal(result.cause, "suite");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.equal(legacyWhy(result).cause, "suite");
   });
 
   it("a transport error from the AS-14 permission probe is unjudged", async () => {
@@ -328,8 +328,8 @@ describe("transport errors while arranging a case", () => {
         detail.processingPermissions ? Promise.reject(transportError()) : Promise.resolve({ status: 201 }),
     };
     const result = await runCase(as14, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
-    assert.equal(result.cause, "suite");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.equal(legacyWhy(result).cause, "suite");
   });
 });
 
@@ -355,6 +355,6 @@ for (const boundary of ["arrange", "guarded-hook", "applicability"] as const) {
       },
     };
     const result = await runCase(probe, makeContext(adapter, []));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }

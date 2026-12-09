@@ -13,6 +13,7 @@ import type { GrantRequest, TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CLAIMS_ENFORCEMENT_CASES } from "../src/tests/client-claims-enforcement.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const [conformanceCase] = CLIENT_CLAIMS_ENFORCEMENT_CASES;
 
@@ -44,10 +45,10 @@ async function outcome(change: Change) {
 
 it("RS-2 client-claims case passes when claims change nothing the RS serves", async () => {
   const result = await outcome("none");
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("RS-2 withholds the verdict when the AS issues different grants to the two trials", async () => {
   const result = await outcome("widen");
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });

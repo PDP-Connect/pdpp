@@ -39,7 +39,7 @@ import { deploymentScope } from "../src/report/subject.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { SUITE_SHA256 } from "../src/suite-identity.ts";
 import { EVIDENCE_BINDING_CASES } from "../src/tests/evidence-binding.ts";
-import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 type Json = Record<string, unknown>;
 type Defect = "clean" | "omit-refs" | "referenced-id-only" | "skip-attester-record-id";
@@ -241,8 +241,8 @@ function detailHas(detail: string | undefined, expected: string) {
 
 describe("a conforming synthetic profile", () => {
   it("passes both clauses when every edit is rejected at the mapping item", async () => {
-    assert.equal((await run(REFS)).outcome, "pass");
-    assert.equal((await run(MAPPING)).outcome, "pass");
+    assert.equal(legacyOutcomeName((await run(REFS)).outcome), "pass");
+    assert.equal(legacyOutcomeName((await run(MAPPING)).outcome), "pass");
   });
 });
 
@@ -255,9 +255,9 @@ describe("a profile whose mapping proof leaves one input out is failed for that 
   for (const [defect, failing, passing, finding] of rows) {
     it(`${defect}: fails ${failing.split("/")[0]} naming the input, passes ${passing.split("/")[0]}`, async () => {
       const failed = await run(failing, { defect });
-      assert.equal(failed.outcome, "fail", failed.detail ?? "");
-      detailHas(failed.detail, finding);
-      assert.equal((await run(passing, { defect })).outcome, "pass");
+      assert.equal(legacyOutcomeName(failed.outcome), "fail", legacyDetail(failed));
+      detailHas(legacyDetail(failed), finding);
+      assert.equal(legacyOutcomeName((await run(passing, { defect })).outcome), "pass");
     });
   }
 });
@@ -267,8 +267,8 @@ describe("missing or unconvincing evidence is skipped, never credited", () => {
     for (const caseId of caseIds) {
       // biome-ignore lint/performance/noAwaitInLoops: each case needs its own loopback server.
       const result = await run(caseId, options);
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${caseId}: ${result.detail ?? ""}`);
-      detailHas(result.detail, expected);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${caseId}: ${legacyDetail(result)}`);
+      detailHas(legacyDetail(result), expected);
     }
   };
 
@@ -298,7 +298,10 @@ describe("missing or unconvincing evidence is skipped, never credited", () => {
   it("requires the fixture's verifier digest to equal the separately supplied one", async () => {
     await skipped({ pins: {} }, "separately supplied digest");
     await skipped({ pins: { evidenceVerifierSha256: sha256(otherBuild()) } }, "separately supplied digest");
-    assert.equal((await run(REFS, { pins: { evidenceVerifierSha256: VERIFIER.sha256 } })).outcome, "pass");
+    assert.equal(
+      legacyOutcomeName((await run(REFS, { pins: { evidenceVerifierSha256: VERIFIER.sha256 } })).outcome),
+      "pass"
+    );
   });
 
   it("skips when the target serves no evidence", async () => {
@@ -383,7 +386,7 @@ describe("only what the target served over HTTP is graded", () => {
   it("fails when the read does not return the fixture's record", async () => {
     const wrong = (defect: Defect) => ({ ...servedRecord(defect), id: "other" });
     const result = await run(REFS, { serve: wrong });
-    assert.equal(result.outcome, "fail");
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
     assert.equal(result.evidence?.length, 1);
   });
 
@@ -530,5 +533,5 @@ it("does not judge evidence binding from a non-decisive detail response", async 
   const wrong = await run(binding.caseId, {
     serve: (defect) => ({ ...servedRecord(defect), id: "wrong-fixture-record" }),
   });
-  assert.equal(wrong.outcome, "fail");
+  assert.equal(legacyOutcomeName(wrong.outcome), "fail");
 });

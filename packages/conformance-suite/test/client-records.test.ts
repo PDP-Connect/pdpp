@@ -16,6 +16,7 @@ import { CLIENT_AUTHORIZATION_RESULT_CASES } from "../src/tests/client-authoriza
 import { CLIENT_READ_DECISION_CASES } from "../src/tests/client-read-decisions.ts";
 import { CLIENT_RECORD_CASES } from "../src/tests/client-records.ts";
 import { CLIENT_AUTHORIZATION_RESULT_PROOFS, CLIENT_RECORD_PROOFS } from "./fixtures/proof-registry.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const CASES = [...CLIENT_RECORD_CASES, ...CLIENT_READ_DECISION_CASES];
 
@@ -213,15 +214,15 @@ for (const { caseId, defects } of CLIENT_RECORD_PROOFS) {
     const context = { ...makeContext(new SelfTestAdapter(), []), client };
     try {
       const missing = await runCase(c, context);
-      assert.equal(missing.outcome, "not-verified", missing.detail ?? "");
+      assert.equal(legacyOutcomeName(missing.outcome), "not-verified", legacyDetail(missing));
       const run = (defect?: string) =>
         runCase(c, { ...context, client: { ...client, openRecordReader: openReader(defect) } });
       const clean = await run();
-      assert.equal(clean.outcome, "pass", clean.detail ?? "");
+      assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
       for (const defect of defects) {
         // biome-ignore lint/performance/noAwaitInLoops: prove each mutation independently against the same case.
         const mutant = await run(defect);
-        assert.equal(mutant.outcome, "fail", `${defect}: ${mutant.detail ?? mutant.outcome}`);
+        assert.equal(legacyOutcomeName(mutant.outcome), "fail", `${defect}: ${legacyDetail(mutant)}`);
       }
     } finally {
       await client.fixture.close();
@@ -239,16 +240,16 @@ it("4.7-12 runs for an application with no evidence profile, and still fails one
   try {
     const run = (reader: OpenRecordReader) =>
       runCase(c, { ...context, client: { ...client, openRecordReader: reader } });
-    assert.equal((await run(openReader(undefined, false, true))).outcome, "pass");
+    assert.equal(legacyOutcomeName((await run(openReader(undefined, false, true))).outcome), "pass");
     const fetching = await run(openReader("retrieve-evidence-uri", false, true));
-    assert.equal(fetching.outcome, "fail", fetching.detail ?? "");
+    assert.equal(legacyOutcomeName(fetching.outcome), "fail", legacyDetail(fetching));
     // An application that neither declares it has no profile nor supplies profile vectors is still not judged.
     const undeclared = openReader(undefined, false, true);
     const silent: OpenRecordReader = async (setup) => {
       const { noEvidenceProfile: _declared, ...reader } = await undeclared(setup);
       return reader;
     };
-    assert.equal((await run(silent)).outcome, "not-verified");
+    assert.equal(legacyOutcomeName((await run(silent)).outcome), "not-verified");
   } finally {
     await client.fixture.close();
   }
@@ -264,13 +265,13 @@ it("4.7-10 needs a recognized-type invalid proof before it certifies a reader th
       runCase(c, { ...context, client: { ...client, openRecordReader: openReader(defect, omitUnbound) } });
     // The reader trusts a self-asserted member only on a recognized type and role.
     const withoutVector = await run("trust-verified-member-for-recognized-type", true);
-    assert.equal(withoutVector.outcome, "not-verified", withoutVector.detail ?? "");
-    assert.ok((withoutVector.detail ?? "").includes("recognized-type"), withoutVector.detail ?? "");
+    assert.equal(legacyOutcomeName(withoutVector.outcome), "not-verified", legacyDetail(withoutVector));
+    assert.ok(legacyDetail(withoutVector).includes("recognized-type"), legacyDetail(withoutVector));
     const withVector = await run("trust-verified-member-for-recognized-type", false);
-    assert.equal(withVector.outcome, "fail", withVector.detail ?? "");
+    assert.equal(legacyOutcomeName(withVector.outcome), "fail", legacyDetail(withVector));
     // A correct reader with a recognized-type vector still passes; without one it is not certified.
-    assert.equal((await run(undefined, false)).outcome, "pass");
-    assert.equal((await run(undefined, true)).outcome, "not-verified");
+    assert.equal(legacyOutcomeName((await run(undefined, false)).outcome), "pass");
+    assert.equal(legacyOutcomeName((await run(undefined, true)).outcome), "not-verified");
   } finally {
     await client.fixture.close();
   }
@@ -299,9 +300,9 @@ for (const { caseId, defects, allowed, incomplete } of CLIENT_AUTHORIZATION_RESU
       });
     };
 
-    assert.equal((await runCase(testCase, context)).outcome, "not-verified");
+    assert.equal(legacyOutcomeName((await runCase(testCase, context)).outcome), "not-verified");
     const control = await run();
-    assert.equal(control.outcome, "pass", control.detail ?? "");
+    assert.equal(legacyOutcomeName(control.outcome), "pass", legacyDetail(control));
     for (const [variants, outcome] of [
       [defects, "fail"],
       [allowed, "pass"],
@@ -310,7 +311,7 @@ for (const { caseId, defects, allowed, incomplete } of CLIENT_AUTHORIZATION_RESU
       for (const variant of variants) {
         // biome-ignore lint/performance/noAwaitInLoops: run each variant with its own reader and token responses.
         const result = await run(variant);
-        assert.equal(result.outcome, outcome, `${variant}: ${result.detail ?? result.outcome}`);
+        assert.equal(legacyOutcomeName(result.outcome), outcome, `${variant}: ${legacyDetail(result)}`);
       }
     }
   });
@@ -330,11 +331,11 @@ for (const testCase of CLIENT_AUTHORIZATION_RESULT_CASES.filter(({ caseId }) => 
           openRecordReader: openResultReaderWith(new Set(defect ? [defect] : [])),
         },
       });
-    assert.equal((await observe()).outcome, "pass");
+    assert.equal(legacyOutcomeName((await observe()).outcome), "pass");
     for (const defect of ["accept-extra-core-grant", "borrow-other-source-credential"]) {
       // biome-ignore lint/performance/noAwaitInLoops: each variant opens an independent pair of source fixtures.
       const result = await observe(defect);
-      assert.equal(result.outcome, "fail", `${defect}: ${result.detail}`);
+      assert.equal(legacyOutcomeName(result.outcome), "fail", `${defect}: ${legacyDetail(result)}`);
     }
   });
 }
@@ -353,13 +354,13 @@ it("4.7-9 requires a recognized-type unbound vector, while an observed unknown-t
     const run = (defect: string | undefined, omitUnbound: boolean) =>
       runCase(c, { ...context, client: { ...client, openRecordReader: openReader(defect, omitUnbound) } });
     const control = await run(undefined, false);
-    assert.equal(control.outcome, "pass", control.detail ?? "");
+    assert.equal(legacyOutcomeName(control.outcome), "pass", legacyDetail(control));
     const without = await run(undefined, true);
-    assert.equal(without.outcome, "not-verified", without.detail ?? "");
-    assert.ok((without.detail ?? "").includes("recognized-type"), without.detail ?? "");
+    assert.equal(legacyOutcomeName(without.outcome), "not-verified", legacyDetail(without));
+    assert.ok(legacyDetail(without).includes("recognized-type"), legacyDetail(without));
     // An inference already seen on the unknown-type vector stays a failure without the recognized-type vector.
     const observed = await run("infer-provenance-from-unverified", true);
-    assert.equal(observed.outcome, "fail", observed.detail ?? "");
+    assert.equal(legacyOutcomeName(observed.outcome), "fail", legacyDetail(observed));
   } finally {
     await client.fixture.close();
   }
@@ -374,7 +375,7 @@ it("4.7-10 keeps an observed failure on the unknown-type control when no recogni
       ...context,
       client: { ...client, openRecordReader: openReader("trust-verified-member", true) },
     });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   } finally {
     await client.fixture.close();
   }
@@ -408,7 +409,7 @@ for (const [caseId, firstVariantRead] of [
         ...context,
         client: { ...client, openRecordReader: withholdingFrom(firstVariantRead) },
       });
-      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     } finally {
       await client.fixture.close();
     }
@@ -440,7 +441,7 @@ for (const caseId of [
         },
       },
     });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }
 
@@ -471,7 +472,7 @@ for (const caseId of [
         },
       },
     });
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 }
 
@@ -489,7 +490,7 @@ it("CL-33 notices a detail read before observing the field floor", async (t) => 
       },
     },
   });
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("CL-9 allows another in-flight read before the failure and stops the next app action from using the bearer", async (t) => {
@@ -516,5 +517,5 @@ it("CL-9 allows another in-flight read before the failure and stops the next app
       },
     },
   });
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });

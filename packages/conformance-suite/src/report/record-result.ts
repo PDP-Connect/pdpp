@@ -7,8 +7,9 @@
 // that is a fact about the suite release, so it is a state and not a verdict. Nothing here carries the old report
 // vocabulary.
 //
-// `result.ts` builds these from the case outcomes. The legacy report (`report.json`) still reads the old record
-// vocabulary through the interim projection in `interim-legacy.ts` until it moves to these types (step A8).
+// `result.ts` builds these from the case outcomes. `report.json` and `requirements.json` carry the same records as
+// `assessment.json`, through `summarizeRecord`, so a reader of any one of the three files sees the same verdict, the same
+// reasons and the same basis for a record.
 
 import type { CoreCondition, RequirementRecord, SPEC_SOURCE } from "../requirements/catalog.ts";
 import type { ImplementationStatement } from "../requirements/declared-outcomes.ts";
@@ -115,4 +116,56 @@ export interface AssessmentReport {
   readonly statementMismatch?: ImplementationStatementMismatch;
   readonly subject: AssessmentSubject;
   readonly suite?: AssessmentSuite;
+}
+
+/**
+ * What `report.json` and `requirements.json` say about one record: its verdict or state and why, as `assessment.json`
+ * says it, without the evidence. The evidence stays in the assessment, where the publication step screens it.
+ */
+export type RecordSummary =
+  | (Pick<SelectedRecord, "caseIds" | "evidenceMode" | "reasons" | "state" | "verdict"> & {
+      readonly id: string;
+      /** Present for a pass that covers the service's part only: what was assessed, and whose the remainder is. */
+      readonly scope?: { readonly assessedPart: string; readonly remainder: string };
+    })
+  | (Pick<NotApplicableRecord, "caseIds" | "state"> & {
+      readonly id: string;
+      readonly basis:
+        | { readonly code: `capability:${string}`; readonly item: string; readonly shownBy: CapabilityBasis["shownBy"] }
+        | { readonly code: `role:${string}`; readonly role: string };
+    })
+  | (Pick<UncoveredRecord, "caseIds" | "state" | "text" | "why"> & { readonly id: string });
+
+export function summarizeRecord(row: RecordResult): RecordSummary {
+  const { caseIds } = row;
+  const { id } = row.record;
+  switch (row.state) {
+    case "selected":
+      return {
+        id,
+        caseIds,
+        state: "selected",
+        verdict: row.verdict,
+        reasons: row.reasons,
+        evidenceMode: row.evidenceMode,
+        ...(row.scope && { scope: { assessedPart: row.scope.assessedPart, remainder: row.scope.remainder.code } }),
+      };
+    case "not-applicable":
+      return {
+        id,
+        caseIds,
+        state: "not-applicable",
+        basis: row.basis.code.startsWith("role:")
+          ? { code: row.basis.code as `role:${string}`, role: (row.basis as RoleBasis).role }
+          : {
+              code: row.basis.code as `capability:${string}`,
+              item: (row.basis as CapabilityBasis).item,
+              shownBy: (row.basis as CapabilityBasis).shownBy,
+            },
+      };
+    case "uncovered":
+      return { id, caseIds, state: "uncovered", why: row.why, text: row.text };
+    default:
+      throw new Error("Unknown record state.");
+  }
 }

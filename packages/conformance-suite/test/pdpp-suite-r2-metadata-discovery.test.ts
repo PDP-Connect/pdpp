@@ -13,7 +13,7 @@ import { createAuthorizationStandIn } from "../src/harness/standins/authorizatio
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
-import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+import { legacyOutcomeName, runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const RECORDS = ["7-1692-0", "6.5-2", "O7-2"] as const;
 
@@ -59,7 +59,11 @@ test("the detail-metadata case cites each metadata record this group closes", ()
 test("each metadata record passes on the conforming stand-in", async () => {
   const outcomes = await outcomesOf(createAuthorizationStandIn());
   for (const record of RECORDS) {
-    assert.equal(outcomes.get(record)?.outcome, "pass", `${record}: ${JSON.stringify(outcomes.get(record))}`);
+    assert.equal(
+      legacyOutcomeName(outcomes.get(record)?.outcome),
+      "pass",
+      `${record}: ${JSON.stringify(outcomes.get(record))}`
+    );
   }
 });
 
@@ -69,9 +73,17 @@ for (const record of RECORDS) {
     const stand = createAuthorizationStandIn();
     stand.fault(record);
     const outcomes = await outcomesOf(stand);
-    assert.equal(outcomes.get(record)?.outcome, "fail", `${record}: ${JSON.stringify(outcomes.get(record))}`);
+    assert.equal(
+      legacyOutcomeName(outcomes.get(record)?.outcome),
+      "fail",
+      `${record}: ${JSON.stringify(outcomes.get(record))}`
+    );
     for (const neighbour of RECORDS.filter((other) => other !== record)) {
-      assert.equal(outcomes.get(neighbour)?.outcome, "pass", `${neighbour} under the ${record} fault`);
+      assert.equal(
+        legacyOutcomeName(outcomes.get(neighbour)?.outcome),
+        "pass",
+        `${neighbour} under the ${record} fault`
+      );
     }
   });
 }
@@ -79,12 +91,12 @@ for (const record of RECORDS) {
 test("an AS that publishes no ui_locales_supported is Not verified for 6.5-2, not failed or passed", async () => {
   const outcomes = await outcomesOf(metadataWithout("ui_locales_supported"));
   const result = outcomes.get("6.5-2");
-  assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(legacyOutcomeName(result?.outcome), "not-verified", JSON.stringify(result));
 });
 
 test("an AS that publishes no pdpp_grant_lifecycle_endpoint fails 7-1692-0", async () => {
   const outcomes = await outcomesOf(metadataWithout("pdpp_grant_lifecycle_endpoint"));
-  assert.equal(outcomes.get("7-1692-0")?.outcome, "fail");
+  assert.equal(legacyOutcomeName(outcomes.get("7-1692-0")?.outcome), "fail");
 });
 
 test("public-client discovery judges only the issuer's own metadata and requires complete client entries", async () => {
@@ -107,13 +119,13 @@ test("public-client discovery judges only the issuer's own metadata and requires
   };
   try {
     const run = () => runCase(testCase, makeContext(adapter, []));
-    const bareFallback = (await run()).outcome;
+    const bareFallback = legacyOutcomeName((await run()).outcome);
     pathMetadata = { ...modes, issuer: "https://authority.invalid", pdpp_pre_registered_public_clients: [goodEntry] };
-    const differentIssuer = (await run()).outcome;
+    const differentIssuer = legacyOutcomeName((await run()).outcome);
     pathMetadata = { ...modes, issuer, pdpp_pre_registered_public_clients: [{}] };
-    const incompleteClient = (await run()).outcome;
+    const incompleteClient = legacyOutcomeName((await run()).outcome);
     pathMetadata = { ...modes, issuer, pdpp_pre_registered_public_clients: [goodEntry] };
-    const completeClient = (await run()).outcome;
+    const completeClient = legacyOutcomeName((await run()).outcome);
     assert.deepEqual(
       { bareFallback, differentIssuer, incompleteClient, completeClient },
       {
@@ -150,5 +162,5 @@ test("public-client discovery cannot attribute metadata without an issuer even a
       })
     )
   );
-  assert.equal((await runCase(probe, makeContext(adapter, []))).outcome, "not-verified");
+  assert.equal(legacyOutcomeName((await runCase(probe, makeContext(adapter, []))).outcome), "not-verified");
 });

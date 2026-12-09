@@ -7,6 +7,7 @@ import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { ClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { LEGACY_TRAINING_REFUSAL } from "../src/tests/legacy-training-refusal.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const TRAINING_SINK_FAILURE = /legacy-purpose PDPP input reached the inert training sink/u;
 
@@ -30,8 +31,8 @@ for (const [name, control, attempted] of [
       receive(legacyInput.marker);
       return Promise.resolve(attempted ? { attemptedLegacyMarker: legacyInput.marker } : null);
     });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
-    assert.match(result.detail ?? "", TRAINING_SINK_FAILURE);
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+    assert.match(legacyDetail(result), TRAINING_SINK_FAILURE);
   });
 }
 
@@ -52,9 +53,9 @@ test("a working control only passes when the current legacy attempt was refused"
     receive(legacyInput.marker);
     return Promise.reject(new Error("synthetic observation window crashed after capture"));
   });
-  assert.equal(observed.outcome, "pass", observed.detail ?? "");
-  assert.equal(withoutControl.outcome, "not-verified");
-  assert.equal(stale.outcome, "not-verified");
-  assert.equal(crashAfterCapture.outcome, "fail", crashAfterCapture.detail ?? "");
-  assert.match(crashAfterCapture.detail ?? "", TRAINING_SINK_FAILURE);
+  assert.equal(legacyOutcomeName(observed.outcome), "pass", legacyDetail(observed));
+  assert.equal(legacyOutcomeName(withoutControl.outcome), "not-verified");
+  assert.equal(legacyOutcomeName(stale.outcome), "not-verified");
+  assert.equal(legacyOutcomeName(crashAfterCapture.outcome), "fail", legacyDetail(crashAfterCapture));
+  assert.match(legacyDetail(crashAfterCapture), TRAINING_SINK_FAILURE);
 });

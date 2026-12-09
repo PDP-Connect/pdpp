@@ -13,6 +13,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 import type { Reply } from "./fixtures/query-surface-loopback.ts";
 import { R1, stream } from "./fixtures/query-surface-loopback.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const SERVED = { status: 200, body: { object: "list", data: [R1], has_more: false } } satisfies Reply;
 const NOT_A_PAGE = { status: 200, body: { object: "page" } } satisfies Reply;
@@ -63,12 +64,12 @@ describe("a control read that is no decoded page is not a working read", () => {
     ] as const) {
       it(`${caseId} is Not verified when its control is ${what}`, async () => {
         const result = await drive(caseId, (url) => (refuses(url) ? refusal(400, "invalid_request") : control), {});
-        assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+        assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
       });
     }
     it(`${caseId} passes when its control is a page of the seeded stream`, async () => {
       const result = await drive(caseId, (url) => (refuses(url) ? refusal(400, "invalid_request") : SERVED), {});
-      assert.equal(result.outcome, "pass", JSON.stringify(result));
+      assert.equal(legacyOutcomeName(result.outcome), "pass", JSON.stringify(result));
     });
   }
 
@@ -83,7 +84,7 @@ describe("a control read that is no decoded page is not a working read", () => {
         (_url, bearer) => (bearer === "owner" ? control : refusal(401, "invalid_token")),
         {}
       );
-      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
     });
   }
   it(`${RS4} passes when the genuine owner read is a page of the seeded stream`, async () => {
@@ -92,7 +93,7 @@ describe("a control read that is no decoded page is not a working read", () => {
       (_url, bearer) => (bearer === "owner" ? SERVED : refusal(401, "invalid_token")),
       {}
     );
-    assert.equal(result.outcome, "pass", JSON.stringify(result));
+    assert.equal(legacyOutcomeName(result.outcome), "pass", JSON.stringify(result));
   });
 
   const KIND = "RS-4/unrecognized-token-kind-is-unauthorized";
@@ -105,7 +106,7 @@ describe("a control read that is no decoded page is not a working read", () => {
       (_url, bearer) => (bearer === "odd" ? refusal(403, "forbidden") : NOT_A_PAGE),
       kindHook as never
     );
-    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
   });
 
   const VERSION = "RS-11/unsupported-grant-schema-version-rejected";
@@ -119,7 +120,7 @@ describe("a control read that is no decoded page is not a working read", () => {
       (_url, bearer) => (bearer === "future" ? refusal(400, "unsupported_version") : NOT_A_PAGE),
       versionHook as never
     );
-    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
   });
 });
 
@@ -139,6 +140,6 @@ for (const [status, body] of [
       },
       {}
     );
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   });
 }

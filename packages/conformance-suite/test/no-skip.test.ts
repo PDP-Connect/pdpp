@@ -29,7 +29,7 @@ const FORBIDDEN_OUTCOME = /"(?:outcome|result|caseOutcome)":"(?:skip|unsupported
 const FORBIDDEN_MARKER = /\b(?:SKIP|UNSUPPORTED|NOT TESTED|SKIPPED|PARTIAL|UNTESTABLE)\b/u;
 const UNRECOGNIZED_OUTCOME = /unrecognized outcome/u;
 const UNKNOWN_SCOPE = /must be registered|unknown/u;
-const ALLOWED = new Set(["pass", "fail", "advisory", "not-applicable", "not-verified"]);
+const ALLOWED = new Set(["pass", "warning", "fail", "inconclusive", "not-run", "error", "not-applicable", "uncovered"]);
 const subject = { id: "fake adapter", version: "0", limits: [] };
 
 const stub = (run: ConformanceCase["run"], appliesWhen?: ConformanceCase["appliesWhen"]): ConformanceCase => ({
@@ -40,7 +40,7 @@ const stub = (run: ConformanceCase["run"], appliesWhen?: ConformanceCase["applie
   run,
 });
 
-test("every way a case can end without a verdict reads Not verified, never skip", async () => {
+test("every way a case can end without a verdict reads as a typed undecided outcome, never skip", async () => {
   const context = makeContext(new SelfTestAdapter(), []);
   const outcomes = await Promise.all([
     runCase(
@@ -73,7 +73,7 @@ test("every way a case can end without a verdict reads Not verified, never skip"
   ]);
   assert.deepEqual(
     outcomes.map(({ outcome }) => outcome),
-    ["not-verified", "not-verified", "not-verified", "not-verified", "pass", "fail"]
+    ["not-run", "not-run", "error", "not-run", "pass", "fail"]
   );
   for (const result of outcomes) {
     assert.ok(ALLOWED.has(result.outcome), result.outcome);
@@ -109,7 +109,7 @@ test("a full run of the self-test target contains no skip, unsupported, not-test
   assert.ok(!FORBIDDEN_MARKER.test(renderMarkdown(report)), "Markdown report");
   assert.deepEqual(
     [...CLAUSE_RESULTS].sort((a, b) => a.localeCompare(b)),
-    ["advisory", "fail", "not-applicable", "not-verified", "out-of-scope", "pass"]
+    ["error", "fail", "inconclusive", "not-applicable", "not-run", "pass", "uncovered", "warning"]
   );
   assert.ok(ALL_CASES.length > 0 && CLAUSE_MATRIX.length > 0);
 });
@@ -215,7 +215,7 @@ test("a registered standalone case with no result blocks a complete pass beside 
     applicableMusts: [{ outcome: "pass" }],
     incompleteMustClauses: [],
     failedMustClauses: [],
-    section9Scenarios: [{ assertions: [{ verdict: "PASS" }, { verdict: "NOT APPLICABLE" }] }],
+    section9Scenarios: [{ assertions: [{ verdict: "pass" }, { verdict: "not-applicable" }] }],
     unattributedMissingCaseIds: [],
   };
   assert.equal(allApplicableMustsTestedAndPassed(complete), true);
@@ -233,7 +233,7 @@ test("the complete-pass gate itself requires every in-scope registered case to h
     applicableMusts: [{ outcome: "pass" }],
     incompleteMustClauses: [],
     failedMustClauses: [],
-    section9Scenarios: [{ assertions: [{ verdict: "PASS" }] }],
+    section9Scenarios: [{ assertions: [{ verdict: "pass" }] }],
     unattributedMissingCaseIds: [],
   };
   // A registered case with no result and no disposition blocks the pass even when the caller's own lists are empty.

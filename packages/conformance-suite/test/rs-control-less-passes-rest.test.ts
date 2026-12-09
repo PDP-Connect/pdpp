@@ -16,7 +16,12 @@ import { object } from "../src/tests/resource-family-kit.ts";
 import { RECORD_READ_CASES } from "../src/tests/resource-family-record-reads.ts";
 import { lacking } from "./fixtures/lacking.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
-import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
+import {
+  legacyDetail,
+  legacyOutcomeName,
+  runLegacyFamilyAssertions,
+  runLegacyFamilyCase,
+} from "./legacy-outcome-kit.ts";
 
 const OPTIONAL_SHAPES = ["5.4-1", "5.R875-2", "5.8-1"] as const;
 const CURSOR_CASE = "RS-21c/opaque-cursors-dont-signal-hidden-changes";
@@ -37,13 +42,13 @@ for (const id of OPTIONAL_SHAPES) {
   test(`a malformed optional declaration member is not a Fail on the MAY row ${id}`, async () => {
     const stand = createSourceArtifactStandIn();
     const adapter = { families: { sourceArtifacts: stand } };
-    assert.equal((await runLegacyFamilyCase(sourceCase(id), adapter)).outcome, "pass");
+    assert.equal(legacyOutcomeName((await runLegacyFamilyCase(sourceCase(id), adapter)).outcome), "pass");
     stand.fault(id);
     const result = await runLegacyFamilyCase(sourceCase(id), adapter);
     assert.equal(result.outcome, "not-verified", id);
     assert.match(result.missingInput, SOURCE_SHAPE);
     if (id === "5.R875-2") {
-      assert.equal((await runLegacyFamilyCase(sourceCase("5.R875-1"), adapter)).outcome, "fail");
+      assert.equal(legacyOutcomeName((await runLegacyFamilyCase(sourceCase("5.R875-1"), adapter)).outcome), "fail");
     }
   });
 }
@@ -52,7 +57,7 @@ test("the real MUST violation on an undeclared display key still fails", async (
   const stand = createSourceArtifactStandIn();
   stand.fault("5.4-4-sd");
   const result = await runLegacyFamilyCase(sourceCase("5.4-4-sd"), { families: { sourceArtifacts: stand } });
-  assert.equal(result.outcome, "fail");
+  assert.equal(legacyOutcomeName(result.outcome), "fail");
 });
 
 function cursorMarker(
@@ -142,9 +147,9 @@ test("owner query capabilities must be compared with separately seeded current m
     }),
     async (family) => {
       const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
-      assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-14"))?.outcome, "fail");
-      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2109a"))?.outcome, "fail");
-      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2107b"))?.outcome, "pass");
+      assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@RS-14"))?.outcome), "fail");
+      assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@8.L2109a"))?.outcome), "fail");
+      assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@8.L2107b"))?.outcome), "pass");
     }
   );
 });
@@ -169,7 +174,7 @@ test("owner metadata with no independent query witness cannot pass the whole doc
       assert.equal(result?.outcome, "not-verified");
       assert.match(result.missingInput, OWNER_QUERY_GAP);
     }
-    assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2107b"))?.outcome, "pass");
+    assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@8.L2107b"))?.outcome), "pass");
   });
 });
 
@@ -208,7 +213,7 @@ test("matching absent sort fields cannot establish the client grant's frozen-sor
       const result = results.find(({ caseId }) => caseId.endsWith("@RS-15a"));
       assert.equal(result?.outcome, "not-verified");
       assert.match(result.missingInput, SORT_GAP);
-      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2110a"))?.outcome, "pass");
+      assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@8.L2110a"))?.outcome), "pass");
     }
   );
 });
@@ -265,9 +270,9 @@ test("the frozen grant projection fails independently without transferring that 
     async (family) => {
       const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
       for (const id of ["RS-5b", "8.L1967a"]) {
-        assert.equal(results.find(({ caseId }) => caseId.endsWith(`@${id}`))?.outcome, "fail");
+        assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith(`@${id}`))?.outcome), "fail");
       }
-      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2221a"))?.outcome, "pass");
+      assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@8.L2221a"))?.outcome), "pass");
     }
   );
 });
@@ -289,6 +294,6 @@ test("CL-8 does not infer an unknown-kind policy from a synthetic reader that re
       },
     },
   });
-  assert.equal(result.outcome, "not-verified");
-  assert.match(result.detail ?? "", RECOGNIZED_CONTROL);
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+  assert.match(legacyDetail(result), RECOGNIZED_CONTROL);
 });

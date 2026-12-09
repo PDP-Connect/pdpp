@@ -63,7 +63,7 @@ export function assessGovernanceReview(
     const pendingNumberedMusts = numberedMusts
       .filter(
         ({ outcome, caseOutcome }) =>
-          outcome !== "fail" && caseOutcome !== "pass" && caseOutcome !== "advisory" && caseOutcome !== "not-applicable"
+          outcome !== "fail" && caseOutcome !== "pass" && caseOutcome !== "warning" && caseOutcome !== "not-applicable"
       )
       .map(({ requirement }) => requirement.id)
       .filter((id) => !reviewedNumberedMusts.includes(id));

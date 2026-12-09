@@ -6,6 +6,7 @@ import { test } from "node:test";
 import type { CaseResult } from "../src/report/result.ts";
 import { buildReport } from "../src/report/result.ts";
 import { shareableReport } from "../src/report/shareable.ts";
+import { reason } from "../src/report/verdict.ts";
 import { ALL_CASES, SUITE } from "../src/suite.ts";
 
 const SECRET = "private-target-text-7731";
@@ -33,10 +34,9 @@ test("a published case keeps the Core condition and who must act, never the targ
       caseId: second.caseId,
       requirementId: second.requirementId,
       assertion: "asserts",
-      outcome: "not-verified",
+      outcome: "not-run",
       detail: SECRET,
-      cause: "target",
-      blockedBy: "AS-1/version",
+      reason: reason.blockedBy("AS-1/version", "The target has not answered the version check."),
     },
   ];
   const shared = shareableReport({
@@ -44,9 +44,8 @@ test("a published case keeps the Core condition and who must act, never the targ
   });
   const published = shared.requirements.flatMap(({ cases }) => cases);
   const na = published.find(({ outcome }) => outcome === "not-applicable");
-  const nv = published.find(({ outcome }) => outcome === "not-verified");
+  const nv = published.find(({ outcome }) => outcome === "not-run");
   assert.deepEqual(na?.applicability, { condition: { condition: "the AS supports PAR", coreLine: 99 } });
-  assert.equal(nv?.cause, "target");
-  assert.equal(nv?.blockedBy, "AS-1/version");
+  assert.equal(nv?.reason?.code, "blocked-by:AS-1/version");
   assert.equal(JSON.stringify(shared).includes(SECRET), false);
 });

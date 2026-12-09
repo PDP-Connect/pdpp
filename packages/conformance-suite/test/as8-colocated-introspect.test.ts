@@ -28,6 +28,7 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { DEFAULT_FIXTURES, SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 /** Detail-text patterns the cases below match on, hoisted per useTopLevelRegex. */
 const REVOKED_AS_ACTIVE = /revoked token as active/u;
@@ -218,7 +219,7 @@ describe("AS-8 co-located introspection fallback (coLocatedIntrospect)", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(AS8_CASE, makeContext(adapter, streams));
-      assert.equal(result.outcome, "not-verified");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified");
     } finally {
       await adapter.teardown();
     }
@@ -230,9 +231,9 @@ describe("AS-8 co-located introspection fallback (coLocatedIntrospect)", () => {
     try {
       const result = await runCase(AS8_CASE, makeContext(adapter, streams));
       assert.equal(
-        result.outcome,
+        legacyOutcomeName(result.outcome),
         "pass",
-        result.outcome === "fail" ? (result.detail ?? "expected pass") : "expected pass"
+        result.outcome === "fail" ? legacyDetail(result) : "expected pass"
       );
     } finally {
       await adapter.teardown();
@@ -249,7 +250,7 @@ describe("AS-8 co-located introspection fallback (coLocatedIntrospect)", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(AS8_CASE, makeContext(adapter, streams));
-      assert.equal(result.outcome, "not-verified");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified");
     } finally {
       await adapter.teardown();
     }
@@ -260,8 +261,8 @@ describe("AS-8 co-located introspection fallback (coLocatedIntrospect)", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(AS8_CASE, makeContext(adapter, streams));
-      assert.equal(result.outcome, "fail");
-      assert.match(result.outcome === "fail" ? (result.detail ?? "") : "", REVOKED_AS_ACTIVE);
+      assert.equal(legacyOutcomeName(result.outcome), "fail");
+      assert.match(result.outcome === "fail" ? legacyDetail(result) : "", REVOKED_AS_ACTIVE);
     } finally {
       await adapter.teardown();
     }
@@ -277,10 +278,13 @@ describe("AS-8 co-located introspection fallback (coLocatedIntrospect)", () => {
     try {
       // The Core MUST (active false) still passes; the disclosure is reported by its own advisory case.
       const must = await runCase(AS8_CASE, makeContext(adapter, streams));
-      assert.equal(must.outcome, "pass");
+      assert.equal(legacyOutcomeName(must.outcome), "pass");
       const result = await runCase(AS8_DISCLOSURE_CASE, makeContext(adapter, streams));
-      assert.equal(result.outcome, "advisory");
-      assert.match(result.outcome === "advisory" ? (result.detail ?? "") : "", MISSING_INTROSPECTION_FIELDS);
+      assert.equal(legacyOutcomeName(result.outcome), "advisory");
+      assert.match(
+        legacyOutcomeName(result.outcome) === "advisory" ? legacyDetail(result) : "",
+        MISSING_INTROSPECTION_FIELDS
+      );
     } finally {
       await adapter.teardown();
     }

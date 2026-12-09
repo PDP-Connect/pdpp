@@ -6,7 +6,6 @@ import { test } from "node:test";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import type { SeparatedResourceFault } from "../src/harness/standins/resources-separated.ts";
-import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import type { ApplicabilityDeclarations } from "../src/requirements/applicability.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
@@ -14,6 +13,7 @@ import { AUTHENTICATED_SCOPE_CASES } from "../src/tests/resource-family-authenti
 import { SEPARATED_RESOURCE_CASES } from "../src/tests/resource-family-separated.ts";
 import { bearer, behind, json, parsed, rowsOf } from "./fixtures/resource-front.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+import type { LegacyAssertionResult } from "./legacy-view.ts";
 
 const ID = "8.L2014c";
 const CASE = "8.L2014c/owner-list-follows-remaining-bindings";

@@ -370,20 +370,20 @@ describe("a legacy hosted client assessment migrates without losing a case or re
     });
     assert.equal(migrated.rows.length, 135);
     assert.equal(migrated.counts.pass, 8);
-    assert.equal(migrated.counts.notVerified, 127);
+    assert.equal(migrated.counts.error, 127);
     assert.equal(migrated.counts.notApplicable, 0);
   });
 
   it("gives each unresolved case an explicit reason and never turns a legacy unsupported into Not applicable", () => {
-    for (const row of migrated.rows.filter(({ outcome }) => outcome === "not-verified")) {
-      assert.ok(row.reason && row.reason.length > 10, row.caseId);
+    for (const row of migrated.rows.filter(({ outcome }) => outcome === "error")) {
+      assert.ok(row.reason && row.reason.text.length > 10, row.caseId);
     }
     const skipped = migrated.rows.find(({ legacyOutcome }) => legacyOutcome === "skip");
-    assert.match(skipped?.reason ?? "", ORIGINAL_REASON_UNAVAILABLE);
+    assert.match(skipped?.reason?.text ?? "", ORIGINAL_REASON_UNAVAILABLE);
     const unsupported = migrated.rows.find(({ legacyOutcome }) => legacyOutcome === "unsupported");
-    assert.equal(legacyOutcomeName(unsupported?.outcome), "not-verified");
-    assert.match(unsupported?.reason ?? "", CORE_CONDITION);
-    assert.match(unsupported?.reason ?? "", SCOPED_CLAIM);
+    assert.equal(unsupported?.outcome, "error");
+    assert.match(unsupported?.reason?.text ?? "", CORE_CONDITION);
+    assert.match(unsupported?.reason?.text ?? "", SCOPED_CLAIM);
     assert.ok(migrated.rows.every(({ outcome }) => outcome !== ("not-applicable" as string)));
   });
 
@@ -433,7 +433,7 @@ describe("a legacy hosted client assessment migrates without losing a case or re
       { cases: Object.fromEntries(caseIdsOf(legacy).map((id) => [id, "pass"])) },
       LEGACY_SUBJECT
     );
-    assert.equal(allPass.counts.notVerified, 0);
+    assert.equal(allPass.counts.error, 0);
     assert.equal(allPass.exitCode, 2, "migrated results carry no evidence references, so none is complete");
     const failed = importLegacyAssessment({ cases: { "CL-1/a": "fail", "CL-1/b": "pass" } }, LEGACY_SUBJECT);
     assert.equal(failed.exitCode, 1);
@@ -513,7 +513,7 @@ describe("a legacy hosted client assessment migrates without losing a case or re
       LEGACY_SUBJECT
     );
     assert.equal(withMissing.rows[0]?.legacyOutcome, "not-tested");
-    assert.match(withMissing.rows[0]?.reason ?? "", DID_NOT_RUN);
+    assert.match(withMissing.rows[0]?.reason?.text ?? "", DID_NOT_RUN);
     assert.equal(withMissing.rows[0]?.inSuite, false);
   });
 });
@@ -561,7 +561,7 @@ describe("the AS and RS baseline migrates the same way", () => {
       result.rows.map(({ caseId, outcome }) => [caseId, outcome]),
       [
         [as, "pass"],
-        [rs, "not-verified"],
+        [rs, "error"],
       ]
     );
     assert.doesNotThrow(() => assertNoDrops([as, rs], result));

@@ -16,6 +16,7 @@ import { ALL_CASES } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { OPERATOR_HTTP_CASES } from "../src/tests/operator-http.ts";
 import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const ROWS = [{ id: "row", instance_id: "instance-a", data: { title: "Permitted" } }];
 const LIST = { object: "list", data: ROWS, has_more: false };
@@ -378,9 +379,9 @@ for (const [slug, breakFixture] of Object.entries(FAULTS)) {
     const clean = await runCase(testCase, makeContext(adapterWith(initial), []));
     const faulty = await runCase(testCase, makeContext(adapterWith(breakFixture(initial)), []));
     const unavailable = await runCase(testCase, makeContext(adapterWith({}), []));
-    assert.equal(clean.outcome, "pass", clean.detail ?? "");
-    assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
-    assert.equal(unavailable.outcome, "not-verified", unavailable.detail ?? "");
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
+    assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
+    assert.equal(legacyOutcomeName(unavailable.outcome), "not-verified", legacyDetail(unavailable));
   });
 }
 
@@ -393,8 +394,11 @@ it("contract and freshness records follow only their own captured legs", async (
   const breakContract = FAULTS["continuation-is-bound-to-the-selected-contract"];
   assert.ok(breakContract);
   const invalidContract = breakContract(clean);
-  assert.equal(outcomeForRecord(await run(continuation, invalidContract), "8.L2247b")?.outcome, "fail");
-  assert.equal(outcomeForRecord(await run(membership, invalidContract), "RS-25a")?.outcome, "pass");
+  assert.equal(
+    legacyOutcomeName(outcomeForRecord(await run(continuation, invalidContract), "8.L2247b")?.outcome),
+    "fail"
+  );
+  assert.equal(legacyOutcomeName(outcomeForRecord(await run(membership, invalidContract), "RS-25a")?.outcome), "pass");
   const { cursor } = clean;
   assert.ok(cursor);
   const { request: _capture, ...missingRequest } = cursor.otherContractContinuation;
@@ -402,8 +406,8 @@ it("contract and freshness records follow only their own captured legs", async (
     ...clean,
     cursor: { ...cursor, otherContractContinuation: missingRequest },
   });
-  assert.equal(incomplete.outcome, "pass");
-  assert.equal(outcomeForRecord(incomplete, "8.L2247b")?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(incomplete.outcome), "pass");
+  assert.equal(legacyOutcomeName(outcomeForRecord(incomplete, "8.L2247b")?.outcome), "not-verified");
   const pages = clean.freshnessPageCoverage;
   assert.ok(pages);
   const emptyBody = { ...EMPTY_SYNC_PAGE, freshness: [COLLECTED] };
@@ -414,8 +418,14 @@ it("contract and freshness records follow only their own captured legs", async (
       empty: { ...pages.empty, response: { ...pages.empty.response, body: emptyBody } },
     },
   };
-  assert.equal(outcomeForRecord(await run(membership, invalidMembership), "RS-25a")?.outcome, "fail");
-  assert.equal(outcomeForRecord(await run(continuation, invalidMembership), "8.L2247b")?.outcome, "pass");
+  assert.equal(
+    legacyOutcomeName(outcomeForRecord(await run(membership, invalidMembership), "RS-25a")?.outcome),
+    "fail"
+  );
+  assert.equal(
+    legacyOutcomeName(outcomeForRecord(await run(continuation, invalidMembership), "8.L2247b")?.outcome),
+    "pass"
+  );
 });
 
 it("a continuation using newer freshness fails the snapshot while page membership still passes", async () => {
@@ -425,9 +435,12 @@ it("a continuation using newer freshness fails the snapshot while page membershi
   assert.ok(change);
   const run = (name: string, data: OperatorHttpFixture) => runCase(caseFor(name), makeContext(adapterWith(data), []));
   const moved = change(clean);
-  assert.equal(outcomeForRecord(await run(slug, clean), "RS-25d")?.outcome, "pass");
-  assert.equal(outcomeForRecord(await run(slug, moved), "RS-25d")?.outcome, "fail");
-  assert.equal(outcomeForRecord(await run(FRESHNESS_PAGE_MEMBERSHIP_CASE, moved), "RS-25a")?.outcome, "pass");
+  assert.equal(legacyOutcomeName(outcomeForRecord(await run(slug, clean), "RS-25d")?.outcome), "pass");
+  assert.equal(legacyOutcomeName(outcomeForRecord(await run(slug, moved), "RS-25d")?.outcome), "fail");
+  assert.equal(
+    legacyOutcomeName(outcomeForRecord(await run(FRESHNESS_PAGE_MEMBERSHIP_CASE, moved), "RS-25a")?.outcome),
+    "pass"
+  );
 });
 
 // Exercise clause attribution through the same matrix and report used by a conformance run.
@@ -750,8 +763,9 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
         must.filter(({ result }) => result === "fail").map(({ clauseId }) => clauseId),
         failed
       );
-      const resultOf = (id: string) => must.find(({ clauseId }) => clauseId === id)?.result;
-      const outcomeOf = (slug: string) => cases.find(({ caseId }) => caseId === `RS-25/${slug}`)?.outcome;
+      const resultOf = (id: string) => legacyOutcomeName(must.find(({ clauseId }) => clauseId === id)?.result);
+      const outcomeOf = (slug: string) =>
+        legacyOutcomeName(cases.find(({ caseId }) => caseId === `RS-25/${slug}`)?.outcome);
       assert.equal(resultOf("8.10-7"), membership);
       if (label === "two-hour truncation is assessable without an excluded collection capture") {
         assert.equal(outcomeOf("freshness-advances-after-committed-collection"), "pass");
@@ -902,7 +916,7 @@ it("judges precise date-time list membership from passive captures on a co-locat
     await t.test(label, async () => {
       const options = recordListTimeWindow ? { recordListTimeWindow } : {};
       const result = await runCase(testCase, makeContext(adapterWith(options, { capabilities }), []));
-      assert.equal(result.outcome, outcome, result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
     });
   }
   const { clientRecordScope: _scope, ...withoutScope } = bounded.read;
@@ -930,7 +944,7 @@ it("judges precise date-time list membership from passive captures on a co-locat
         },
       };
       const result = await runCase(testCase, makeContext(adapterWith({ recordListTimeWindow }, { capabilities }), []));
-      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     });
   }
   for (const [label, grantPatch] of [
@@ -942,7 +956,7 @@ it("judges precise date-time list membership from passive captures on a co-locat
     await t.test(label, async () => {
       const recordListTimeWindow = { ...capture, bounded: { ...bounded, grant: { ...bounded.grant, ...grantPatch } } };
       const result = await runCase(testCase, makeContext(adapterWith({ recordListTimeWindow }, { capabilities }), []));
-      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     });
   }
 });
@@ -968,7 +982,7 @@ it("RS-25 does not credit freshness when the populated page includes an unrelate
       []
     )
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("distinguishes current owner order from frozen client order using passive bounded list captures", async () => {
@@ -1115,7 +1129,7 @@ it("distinguishes current owner order from frozen client order using passive bou
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: each capture is judged independently by the same case.
     const result = await runCase(candidate, makeContext(adapterWith(evidence ? { ownerListSort: evidence } : {}), []));
-    assert.equal(result.outcome, outcome, `${label}: ${result.detail ?? ""}`);
+    assert.equal(legacyOutcomeName(result.outcome), outcome, `${label}: ${legacyDetail(result)}`);
   }
 });
 
@@ -1153,7 +1167,7 @@ for (const [name, page, freshness] of FRESHNESS_PAGE_DEPARTURES) {
         []
       )
     );
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }
 
@@ -1169,7 +1183,7 @@ for (const [name, change] of Object.entries(FRESHNESS_PAGE_MISSING_CONTROLS)) {
       caseFor(FRESHNESS_PAGE_CASE),
       makeContext(adapterWith({ freshnessPageCoverage: { ...freshnessPageCoverage, ...change } }), [])
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 }
 
@@ -1194,7 +1208,7 @@ for (const [name, capture] of [
         []
       )
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 }
 
@@ -1265,7 +1279,7 @@ for (const [name, populatedBody, emptyBody, outcome] of [
         []
       )
     );
-    assert.equal(result.outcome, outcome, result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
   });
 }
 
@@ -1319,7 +1333,7 @@ for (const [departure, issuedGrant] of Object.entries(EXTENSION_DEPARTURES)) {
         []
       )
     );
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }
 
@@ -1344,7 +1358,7 @@ const NO_ARRANGEMENT: readonly (readonly [string, (source: OperatorHttpFixture) 
 for (const [name, arrange] of NO_ARRANGEMENT) {
   it(`${EXTENSION_CASE} stays unresolved with ${name}`, async () => {
     const result = await runCase(caseFor(EXTENSION_CASE), makeContext(adapterWith(arrange(fixture())), []));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 }
 
@@ -1425,8 +1439,8 @@ for (const [slug, injected] of Object.entries(HTTP_DEFECTS)) {
     const clean = await runCase(candidate, makeContext(adapter, [STREAM]));
     injectedFaults.add(injected);
     const faulty = await runCase(candidate, makeContext(adapter, [STREAM]));
-    assert.equal(clean.outcome, "pass", clean.detail ?? "");
-    assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
+    assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
   });
 }
 
@@ -1454,7 +1468,7 @@ it("RS-11 pass records the two captured reads that decided it, and a Vary withou
   const { cache } = fixture();
   assert.ok(cache);
   const clean = await runCase(caseFor(slug), makeContext(adapterWith({ cache }), []));
-  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+  assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
   // Each cited read carries the request the adapter made (method, route shape, header names), not a label.
   assert.deepEqual(
     clean.evidence?.map(({ request, response }) => [request.method, request.headers, response.status]),
@@ -1477,5 +1491,5 @@ it("RS-11 pass records the two captured reads that decided it, and a Vary withou
     },
   };
   const faulty = await runCase(caseFor(slug), makeContext(adapterWith({ cache: unvaried }), []));
-  assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+  assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
 });

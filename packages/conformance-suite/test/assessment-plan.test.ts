@@ -8,7 +8,6 @@ import type { FamilyAdapters } from "../src/harness/family.ts";
 import { assertionId, familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
 import { createPassThroughStandIn } from "../src/harness/standins/pass-through-client.ts";
-import { interimLegacyOutcome } from "../src/report/interim-legacy.ts";
 import {
   assessPlan,
   buildAssessmentPlan,
@@ -29,10 +28,11 @@ import {
   legacyRecord,
   selectedRow,
 } from "./legacy-record-kit.ts";
+import { legacyOutcome } from "./legacy-view.ts";
 
-// The plan now types its stops; these tests assert the report label, which the interim projection keeps unchanged.
+// The plan now types its stops; these tests assert the label `legacy-view.ts` gives it.
 const legacyAssertionResults = (...args: Parameters<typeof typedAssertionResults>) =>
-  typedAssertionResults(...args).map(interimLegacyOutcome);
+  typedAssertionResults(...args).map(legacyOutcome);
 
 const SUITE_CASE = /suite case/iu;
 const ARTIFACT = /artifact/iu;
@@ -517,7 +517,7 @@ test("family assessments give sampled credit only for the duty actually observed
     const requirement = testCase.requirements.find((candidate) => candidate.id === id);
     assert.ok(requirement, id);
     const typed = results.find((candidate) => candidate.caseId === assertionId(testCase, requirement));
-    const result = typed && interimLegacyOutcome(typed);
+    const result = typed && legacyOutcome(typed);
     assert.equal(result?.outcome, expected, JSON.stringify(result));
     if (result.outcome === "pass") {
       assert.ok(result.testedOn?.[0].exchanges.length, id);

@@ -14,6 +14,7 @@ import { GRANT_DELIVERY_CASES } from "../src/tests/grant-delivery.ts";
 import { RETENTION_FORMAT_CASES } from "../src/tests/retention-format.ts";
 import { createHeldDataDeployment } from "./fixtures/held-data-deployment.ts";
 import { WireOAuthTarget } from "./fixtures/wire-oauth-target.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const TYPE = "https://pdpp.dev/data-access";
 const FIXTURE_STREAM: SeededStream = {
@@ -406,12 +407,12 @@ for (const testCase of [...GRANT_DELIVERY_CASES, ...RETENTION_FORMAT_CASES]) {
     const run = (defect?: Defect) =>
       proof.wire ? runAgainstWire(testCase, defect) : runCase(testCase, makeContext(configuredTarget(defect), []));
     const passing = await run();
-    assert.equal(passing.outcome, "pass", passing.detail ?? "");
+    assert.equal(legacyOutcomeName(passing.outcome), "pass", legacyDetail(passing));
     for (const defect of proof.defects) {
       // biome-ignore lint/performance/noAwaitInLoops: Each mutation gets a new fixture and independent control state.
       const failure = await run(defect);
-      assert.equal(failure.outcome, "fail", failure.detail ?? "");
-      assert.doesNotMatch(failure.detail ?? "", CASE_THREW);
+      assert.equal(legacyOutcomeName(failure.outcome), "fail", legacyDetail(failure));
+      assert.doesNotMatch(legacyDetail(failure), CASE_THREW);
     }
   });
 }
@@ -422,7 +423,7 @@ it("AS-32 compares data-access grants while allowing another authorization detai
   );
   assert.ok(testCase);
   const result = await runAgainstWire(testCase, "extra-lifecycle-detail");
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("AS-47 treats null optional credential members as absent during recovery", async () => {
@@ -431,7 +432,7 @@ it("AS-47 treats null optional credential members as absent during recovery", as
   );
   assert.ok(testCase);
   const result = await runCase(testCase, makeContext(configuredTarget("recovery-null-forbidden-member"), []));
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("AS-32 does not treat a rate-limited refresh as a refusal decision", async () => {
@@ -440,7 +441,7 @@ it("AS-32 does not treat a rate-limited refresh as a refusal decision", async ()
   );
   assert.ok(testCase);
   const result = await runAgainstWire(testCase, "refresh-rate-limited");
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
 });
 
 it("does not treat a rate-limited package refresh as a refusal decision", async () => {
@@ -449,9 +450,9 @@ it("does not treat a rate-limited package refresh as a refusal decision", async 
   );
   assert.ok(testCase);
   const result = await runCase(testCase, makeContext(configuredTarget("package-refresh-rate-limited"), []));
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
   const timed = await runCase(testCase, makeContext(configuredTarget("package-refresh-timeout"), []));
-  assert.equal(timed.outcome, "not-verified", JSON.stringify(timed));
+  assert.equal(legacyOutcomeName(timed.outcome), "not-verified", JSON.stringify(timed));
   assert.equal(JSON.stringify(timed).includes("INERT_PEER_TEXT"), false);
 });
 
@@ -461,7 +462,7 @@ it("does not call a generic 404 introspection response a token refusal", async (
   );
   assert.ok(testCase);
   const result = await runAgainstWire(testCase, "introspection-404-generic-error");
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
 });
 
 it("does not call an introspection caller rejection a subject-token refusal", async () => {
@@ -470,7 +471,7 @@ it("does not call an introspection caller rejection a subject-token refusal", as
   );
   assert.ok(testCase);
   const result = await runAgainstWire(testCase, "introspection-caller-401");
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
 });
 
 const RETENTION_FORMAT_DUE = RETENTION_FORMAT_CASES.find(({ caseId }) =>
@@ -483,7 +484,7 @@ it("CL-23 reports unverified, not a malformed-retention failure, when the client
     RETENTION_FORMAT_DUE,
     makeContext(configuredTarget(undefined, clientAdapter(undefined, { discardControl: true })), [])
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("CL-23 still fails a malformed grant that was used even when the control was discarded", async () => {
@@ -498,7 +499,7 @@ it("CL-23 still fails a malformed grant that was used even when the control was 
       []
     )
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 for (const options of [{ receipts: "control-only" }, { discardControl: true }] as const) {
@@ -508,7 +509,7 @@ for (const options of [{ receipts: "control-only" }, { discardControl: true }] a
       RETENTION_FORMAT_DUE,
       makeContext(configuredTarget(undefined, clientAdapter(undefined, { ...options, leakDuration: "P1Y" })), [])
     );
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }
 
@@ -519,6 +520,6 @@ for (const receipts of ["none", "control-only"] as const) {
       RETENTION_FORMAT_DUE,
       makeContext(configuredTarget(undefined, clientAdapter(undefined, { receipts })), [])
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 }

@@ -8,6 +8,7 @@ import type { DisclosureCapture, HeldDataFixture } from "../src/harness/held-dat
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { INDEPENDENT_RECIPIENT_CASES } from "../src/tests/independent-recipient.ts";
 import { createHeldDataDeployment } from "./fixtures/held-data-deployment.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const target: TargetAdapter = {
   baseUrl: "https://fixture.invalid",
@@ -74,7 +75,7 @@ describe("independent-recipient deliveries are judged by what was delivered, not
         // Deliberately withhold every derivative for the positive-control witness.
       },
     }));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("O5 fails when the second processor delivery is appended to an existing capture without a new entry", async () => {
@@ -98,7 +99,7 @@ describe("independent-recipient deliveries are judged by what was delivered, not
           : state;
       },
     }));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("O5 fails when the second processor delivery replaces an existing capture's payload", async () => {
@@ -120,7 +121,7 @@ describe("independent-recipient deliveries are judged by what was delivered, not
         return reused ? { ...state, outbound: swap(state.outbound), sinks: swap(state.sinks) } : state;
       },
     }));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   for (const [suffix, trigger] of [
@@ -143,7 +144,7 @@ describe("independent-recipient deliveries are judged by what was delivered, not
           return cutoff ? { ...state, outbound: [...state.outbound, notice], sinks: [...state.sinks, notice] } : state;
         },
       }));
-      assert.equal(result.outcome, "pass", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     });
   }
 
@@ -169,7 +170,7 @@ describe("independent-recipient deliveries are judged by what was delivered, not
         return returned ? { ...state, outbound: again(state.outbound), sinks: again(state.sinks) } : state;
       },
     }));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("O5 is not verified when the processor control delivery left only an unrelated capture", async () => {
@@ -184,7 +185,7 @@ describe("independent-recipient deliveries are judged by what was delivered, not
         return { ...state, outbound: unrelated(state.outbound), sinks: unrelated(state.sinks) };
       },
     }));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });
 
@@ -212,7 +213,7 @@ describe("the owner control must show a fresh delivery of the sampled record on 
         Promise.resolve({ ...state, outbound: [...state.outbound, stale], sinks: [...state.sinks, stale] })
       )
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("is not verified when the fresh owner delivery carries other data than the sampled record", async () => {
@@ -232,7 +233,7 @@ describe("the owner control must show a fresh delivery of the sampled record on 
         return { ...state, outbound: [...state.outbound, unrelated], sinks: [...state.sinks, unrelated] };
       },
     }));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("is not verified when the owner delivery appears on only one of the two observations", async () => {
@@ -243,12 +244,12 @@ describe("the owner control must show a fresh delivery of the sampled record on 
         return { ...state, sinks: state.sinks.filter(({ recipient }) => recipient !== "owner") };
       },
     }));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("still passes when this action's own owner delivery carries the sampled record", async () => {
     const result = await run(CASE, (fixture) => fixture);
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 });
 
@@ -269,7 +270,7 @@ describe("the processor control must show a fresh delivery of the sampled record
         return { ...state, outbound: hidden(state.outbound), sinks: hidden(state.sinks) };
       },
     }));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });
 
@@ -282,7 +283,7 @@ it("an unrelated preexisting capture is not attributed to the next refusal", asy
       return { ...before, outbound: [...before.outbound, old], sinks: [...before.sinks, old] };
     },
   }));
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("an unobserved independent operation cannot pass from unchanged captures", async () => {
@@ -292,5 +293,5 @@ it("an unobserved independent operation cannot pass from unchanged captures", as
       return (request.recipient === "independent" ? undefined : fixture.disclose?.(request)) ?? Promise.resolve();
     },
   }));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });

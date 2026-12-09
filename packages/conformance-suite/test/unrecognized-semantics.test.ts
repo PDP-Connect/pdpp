@@ -22,6 +22,7 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import type { FixtureRecordWrite, RecordOperatorFixture } from "../src/harness/record-operator-fixture.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { UNRECOGNIZED_SEMANTICS_CASES } from "../src/tests/unrecognized-semantics.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 type Treatment =
   | "append_only"
@@ -157,34 +158,34 @@ describe("4.2-4 unrecognized stream semantics", () => {
     for (const unrecognized of ["refuse", "refuse-rewrite-only"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each treatment needs a fresh loopback RS.
       const result = await run({ unrecognized });
-      assert.equal(result.outcome, "pass", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     }
   });
 
   it("fails an RS that gives the unrecognized stream the append-only conflict", async () => {
     const result = await run({ unrecognized: "append_only" });
-    assert.equal(result.outcome, "fail");
-    assert.ok((result.detail ?? "").includes("append-only conflict"), result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
+    assert.ok(legacyDetail(result).includes("append-only conflict"), legacyDetail(result));
   });
 
   it("fails an RS that gives the unrecognized stream the mutable replacement", async () => {
     const result = await run({ unrecognized: "mutable_state" });
-    assert.equal(result.outcome, "fail");
-    assert.ok((result.detail ?? "").includes("like mutable_state"), result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
+    assert.ok(legacyDetail(result).includes("like mutable_state"), legacyDetail(result));
   });
 
   it("does not credit a rewrite it cannot classify", async () => {
     const result = await run({ unrecognized: "ignore-rewrite" });
-    assert.equal(result.outcome, "not-verified");
-    assert.ok((result.detail ?? "").includes("neither known behavior nor an explicit refusal"), result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+    assert.ok(legacyDetail(result).includes("neither known behavior nor an explicit refusal"), legacyDetail(result));
   });
 
   it("skips when a known-semantics control does not show its behavior", async () => {
     for (const control of ["append_only", "mutable_state"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each treatment needs a fresh loopback RS.
       const result = await run({ [control]: "ignore-rewrite" });
-      assert.equal(result.outcome, "not-verified", `${control}: ${result.detail ?? ""}`);
-      assert.ok((result.detail ?? "").includes("controls did not show"), result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${control}: ${legacyDetail(result)}`);
+      assert.ok(legacyDetail(result).includes("controls did not show"), legacyDetail(result));
     }
   });
 
@@ -192,8 +193,8 @@ describe("4.2-4 unrecognized stream semantics", () => {
     for (const semantics of ["append_only", "mutable_state", ""]) {
       // biome-ignore lint/performance/noAwaitInLoops: each value needs a fresh loopback RS.
       const result = await run({}, { semantics });
-      assert.equal(result.outcome, "not-verified");
-      assert.ok((result.detail ?? "").includes("empty or one that Core recognizes"), result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+      assert.ok(legacyDetail(result).includes("empty or one that Core recognizes"), legacyDetail(result));
     }
   });
 
@@ -202,8 +203,8 @@ describe("4.2-4 unrecognized stream semantics", () => {
     const [testCase] = UNRECOGNIZED_SEMANTICS_CASES;
     assert.ok(testCase);
     const result = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(result.outcome, "not-verified");
-    assert.ok((result.detail ?? "").includes("unrecognizedSemanticsFixture"), result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+    assert.ok(legacyDetail(result).includes("unrecognizedSemanticsFixture"), legacyDetail(result));
   });
 });
 
@@ -219,28 +220,28 @@ describe("4.2-4 an observed behavior is not hidden by a broken control or credit
     ] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each treatment needs a fresh loopback RS.
       const result = await run(treatments);
-      assert.equal(result.outcome, "fail", `${JSON.stringify(treatments)}: ${result.detail ?? ""}`);
-      assert.ok((result.detail ?? "").includes(expected), result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "fail", `${JSON.stringify(treatments)}: ${legacyDetail(result)}`);
+      assert.ok(legacyDetail(result).includes(expected), legacyDetail(result));
     }
   });
 
   it("fails a conflict when the mutable control does not replace", async () => {
     const result = await run({ mutable_state: "ignore-rewrite", unrecognized: "append_only" });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
-    assert.ok((result.detail ?? "").includes("append-only conflict"), result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+    assert.ok(legacyDetail(result).includes("append-only conflict"), legacyDetail(result));
   });
 
   it("stays not verified when a control is wrong and the unrecognized stream shows neither behavior", async () => {
     for (const unrecognized of ["refuse", "refuse-rewrite-only", "ignore-rewrite"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each treatment needs a fresh loopback RS.
       const result = await run({ append_only: "mutable_state", unrecognized });
-      assert.equal(result.outcome, "not-verified", `${unrecognized}: ${result.detail ?? ""}`);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${unrecognized}: ${legacyDetail(result)}`);
     }
   });
 
   it("does not credit a refusal on a stream the owner cannot read", async () => {
     const result = await run({ unrecognized: "refuse" }, { missingStream: true });
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("does not credit a rewrite refusal after the producer path reported the insert rejected", async () => {
@@ -248,11 +249,11 @@ describe("4.2-4 an observed behavior is not hidden by a broken control or credit
       { unrecognized: "refuse-rewrite-only" },
       { report: (outcome, call) => (call === 1 ? "rejected" : outcome) }
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("does not credit a rejected rewrite after a rejected insert was stored", async () => {
     const result = await run({ unrecognized: "store-despite-rejecting" });
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });

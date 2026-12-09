@@ -7,6 +7,7 @@ import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { GRANT_INTEGRITY_CASES } from "../src/tests/grant-integrity.ts";
+import { legacyDetail, legacyOutcomeName, legacyWhy } from "./legacy-outcome-kit.ts";
 
 const WILDCARD = "AS-4/wildcard-stream-name-expanded-before-issuance";
 const SEED: SeededStream = {
@@ -57,30 +58,30 @@ async function run(adapter: TargetAdapter) {
 test("wildcard review compares the complete permitted field set of each retained stream", async () => {
   const reordered = INVENTORY.map(({ name, fields }) => ({ name, fields: [...fields].reverse() }));
   const clean = await run(withFields(target(reordered)));
-  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+  assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
 
   const wrong = await run(withFields(target([INVENTORY[0], { name: "attachments", fields: ["id", "unrelated"] }])));
-  assert.equal(wrong.outcome, "fail", wrong.detail ?? "");
-  assert.ok(wrong.detail?.includes("attachments"));
+  assert.equal(legacyOutcomeName(wrong.outcome), "fail", legacyDetail(wrong));
+  assert.ok(legacyDetail(wrong).includes("attachments"));
 });
 
 test("names alone leave fields Not verified, but an unresolved field wildcard or missing stream still fails", async () => {
   const unknown = await run(target(INVENTORY));
-  assert.equal(unknown.outcome, "not-verified", unknown.detail ?? "");
-  assert.equal(unknown.cause, "target");
+  assert.equal(legacyOutcomeName(unknown.outcome), "not-verified", legacyDetail(unknown));
+  assert.equal(legacyWhy(unknown).cause, "target");
 
   const wildcard = await run(target([INVENTORY[0], { name: "attachments", fields: ["*"] }]));
-  assert.equal(wildcard.outcome, "fail", wildcard.detail ?? "");
+  assert.equal(legacyOutcomeName(wildcard.outcome), "fail", legacyDetail(wildcard));
 
   const omitted = await run(target([INVENTORY[0]]));
-  assert.equal(omitted.outcome, "fail", omitted.detail ?? "");
+  assert.equal(legacyOutcomeName(omitted.outcome), "fail", legacyDetail(omitted));
 });
 
 test("a failing declaration inventory hook leaves the field and stream expansion Not verified", async () => {
   const adapter = target(INVENTORY);
   adapter.declaredStreams = () => Promise.reject(new Error("Synthetic retained inventory unavailable"));
   const result = await run(adapter);
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
-  assert.equal(result.cause, "target");
-  assert.ok(result.detail?.includes("declaredStreams"));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  assert.equal(legacyWhy(result).cause, "target");
+  assert.ok(legacyDetail(result).includes("declaredStreams"));
 });

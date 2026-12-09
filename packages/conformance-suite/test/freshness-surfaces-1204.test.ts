@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import type { IssuedGrant } from "../src/harness/adapter.ts";
 import { RESOURCE_METADATA_CASES } from "../src/tests/resource-metadata.ts";
 import { runWire } from "./fixtures/wire-case.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const stream = "conversations";
 const hour = 3_600_000;
@@ -62,28 +63,28 @@ describe("RS-25 freshness: an observed defect is judged although a peer surface 
       listing: [{ ...good, last_failure_at: aligned }],
       metadata: [good],
     });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
   it("fails a misaligned timestamp on the metadata surface when the listing is unavailable", async () => {
     const result = await run("client-freshness-aligns-with-declared-granularity", {
       metadata: [{ ...good, last_success_at: new Date(Date.parse(aligned) + 30_000).toISOString() }],
       records: [good],
     });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
   it("fails a future interval when the metadata surface is unavailable", async () => {
     const result = await run("client-freshness-uses-closed-intervals", {
       listing: [{ ...good, last_success_at: new Date(Math.floor(Date.now() / hour) * hour + hour).toISOString() }],
       records: [good],
     });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
   it("fails a wrong frozen membership on the listing when the record page is unavailable", async () => {
     const result = await run("client-freshness-matches-frozen-instance-membership", {
       listing: [{ instance_id: "inst-other", last_success_at: aligned }],
       metadata: [good],
     });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
   it("leaves clean freshness unverified while a peer surface is unavailable", async () => {
     for (const slug of [
@@ -93,7 +94,7 @@ describe("RS-25 freshness: an observed defect is judged although a peer surface 
     ]) {
       // biome-ignore lint/performance/noAwaitInLoops: each case owns a loopback server.
       const result = await run(slug, { listing: [good], metadata: [good] });
-      assert.equal(result.outcome, "not-verified", `${slug}: ${result.detail ?? ""}`);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${slug}: ${legacyDetail(result)}`);
     }
   });
   it("passes when every surface is readable and clean", async () => {
@@ -104,7 +105,7 @@ describe("RS-25 freshness: an observed defect is judged although a peer surface 
     ]) {
       // biome-ignore lint/performance/noAwaitInLoops: each case owns a loopback server.
       const result = await run(slug, { listing: [good], metadata: [good], records: [good] });
-      assert.equal(result.outcome, "pass", `${slug}: ${result.detail ?? ""}`);
+      assert.equal(legacyOutcomeName(result.outcome), "pass", `${slug}: ${legacyDetail(result)}`);
     }
   });
 });

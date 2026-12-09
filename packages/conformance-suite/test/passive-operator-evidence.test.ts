@@ -43,7 +43,7 @@ import { buildReport } from "../src/report/result.ts";
 import { clauseById } from "../src/requirements/matrix.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { evidenceVerdict, PASSIVE_OPERATOR_EVIDENCE_CASES } from "../src/tests/passive-operator-evidence.ts";
-import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -1118,7 +1118,7 @@ async function outcomes(evidence: PassiveOperatorEvidence | null | "absent", end
   for (const scenario of PASSIVE_OPERATOR_EVIDENCE_CASES) {
     // biome-ignore lint/performance/noAwaitInLoops: Cases run in order on one inert adapter.
     const result = await runCase(scenario, makeContext(target(evidence, endpoint), []));
-    results[scenario.caseId] = { outcome: result.outcome, detail: result.detail ?? "" };
+    results[scenario.caseId] = { outcome: legacyOutcomeName(result.outcome), detail: legacyDetail(result) };
   }
   return results;
 }
@@ -1277,9 +1277,9 @@ it("credits an archived owner DELETE 204 and fails RS-1 on decoded 405 without s
       const results = await outcomes({ ownerDelete: { ...trace, response } });
       const result = results[OWNER_DELETE_CASE];
       assert.ok(result);
-      assert.equal(result.outcome, expected, `HTTP ${status}`);
+      assert.equal(legacyOutcomeName(result.outcome), expected, `HTTP ${status}`);
       if (expected === "fail") {
-        assert.ok(result.detail.includes(`HTTP ${status}`));
+        assert.ok(legacyDetail(result).includes(`HTTP ${status}`));
       }
     })
   );
@@ -1397,8 +1397,8 @@ for (const kind of ["client", "owner"] as const) {
       trace[kind][trial].response.status = 200;
       trace[kind][trial].response.body = JSON.stringify(SYNC_PAGE);
       const result = await syncOutcome(trace);
-      assert.equal(result.outcome, "fail", result.detail ?? "");
-      assert.ok(result.detail?.includes(`${kind} ${trial === "withExpand" ? "expand[]" : "expand_limit[...]"}`));
+      assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+      assert.ok(legacyDetail(result).includes(`${kind} ${trial === "withExpand" ? "expand[]" : "expand_limit[...]"}`));
     });
   }
 }
@@ -1460,8 +1460,8 @@ it("leaves sync refusals unverified without comparable working controls", async 
     })
   );
   for (const result of results) {
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
-    assert.ok(result.detail, "An undecided result names what is missing");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.ok(legacyDetail(result), "An undecided result names what is missing");
   }
 });
 
@@ -1485,13 +1485,13 @@ it("requires sync validation at the resource server named by the target", async 
   for (const trace of [foreign, wrongBase, denied, unavailable]) {
     // biome-ignore lint/performance/noAwaitInLoops: replay each isolated capture.
     const result = await syncOutcome(trace);
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   }
   // Core 8.12-27 forbids this sync combination. The working control isolates
   // expand[] as the cause even when the server labels its refusal incorrectly.
   const mismatchedRefusal = await syncOutcome(wrongParam);
-  assert.equal(mismatchedRefusal.outcome, "fail", mismatchedRefusal.detail ?? "");
-  assert.match(mismatchedRefusal.detail ?? "", WRONG_SYNC_REFUSAL_PARAM);
+  assert.equal(legacyOutcomeName(mismatchedRefusal.outcome), "fail", legacyDetail(mismatchedRefusal));
+  assert.match(legacyDetail(mismatchedRefusal), WRONG_SYNC_REFUSAL_PARAM);
 });
 
 it("accepts an error that identifies either member of the forbidden sync combination", async () => {
@@ -1503,7 +1503,7 @@ it("accepts an error that identifies either member of the forbidden sync combina
     error: { ...INVALID_REQUEST.error, param: "changes_since" },
   });
   const result = await syncOutcome(trace);
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("keeps a proved owner sync violation when the client sync control is unavailable", async () => {
@@ -1511,7 +1511,7 @@ it("keeps a proved owner sync violation when the client sync control is unavaila
   trace.client.sync.response.status = 400;
   trace.owner.withExpand.response.body = JSON.stringify(INVALID_EXPAND);
   const result = await syncOutcome(trace);
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("checks sync when no ordinary owner expansion control was supplied", async () => {
@@ -1520,7 +1520,7 @@ it("checks sync when no ordinary owner expansion control was supplied", async ()
     client,
     owner: { sync: owner.sync, withExpand: owner.withExpand, withExpandLimit: owner.withExpandLimit },
   });
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("still checks sync when optional ordinary owner expansion is unsupported", async () => {
@@ -1528,7 +1528,7 @@ it("still checks sync when optional ordinary owner expansion is unsupported", as
   trace.owner.ordinaryExpanded.response.status = 400;
   trace.owner.ordinaryExpanded.response.body = JSON.stringify(INVALID_EXPAND);
   const result = await syncOutcome(trace);
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   assert.deepEqual(result.observation, { kind: "adapter-observed" });
 });
 
@@ -1592,8 +1592,8 @@ it("keeps the mandatory detail finding partial or failed when owner expansion is
   trace.owner.expanded.response = { status: 400, body: JSON.stringify(INVALID_EXPAND), version: "0.1" };
   trace.owner.expandedList.response = { ...trace.owner.expanded.response };
   const refused = await detailReport(trace);
-  assert.equal(refused.client.result, "not-verified");
-  assert.equal(refused.owner?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(refused.client.result), "not-verified");
+  assert.equal(legacyOutcomeName(refused.owner?.outcome), "not-verified");
   assert.equal(refused.client.applicableByRole[0]?.evidenceProcedureId, "client-record-detail-expansion-refusal");
 
   trace.client.expanded.response.body = JSON.stringify(INVALID_EXPAND);
@@ -1604,25 +1604,25 @@ it("keeps the mandatory detail finding partial or failed when owner expansion is
   const accepted = await detailReport(trace);
   assert.equal(accepted.client.result, "fail");
   assert.deepEqual(accepted.report.summary.failedMustClauses, ["8.13-7"]);
-  assert.equal(accepted.owner?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(accepted.owner?.outcome), "not-verified");
 });
 
 it("keeps owner observations separate from client detail attribution", async () => {
   const trace = detailExpansionTranscript();
   const ownerOnly = await detailReport({ owner: trace.owner });
-  assert.equal(ownerOnly.owner?.outcome, "pass");
-  assert.equal(ownerOnly.client.result, "not-verified");
+  assert.equal(legacyOutcomeName(ownerOnly.owner?.outcome), "pass");
+  assert.equal(legacyOutcomeName(ownerOnly.client.result), "not-verified");
 
   trace.owner.expanded.response = { ...trace.owner.plain.response };
   const ignored = await detailReport(trace);
-  assert.equal(ignored.owner?.outcome, "fail");
-  assert.equal(ignored.client.result, "not-verified");
+  assert.equal(legacyOutcomeName(ignored.owner?.outcome), "fail");
+  assert.equal(legacyOutcomeName(ignored.client.result), "not-verified");
   assert.deepEqual(ignored.report.summary.failedMustClauses, []);
 
   trace.owner.expandedList.request.credentialAlias = "other-owner";
   const unrelatedList = await detailReport(trace);
-  assert.equal(unrelatedList.owner?.outcome, "not-verified");
-  assert.equal(unrelatedList.client.result, "not-verified");
+  assert.equal(legacyOutcomeName(unrelatedList.owner?.outcome), "not-verified");
+  assert.equal(legacyOutcomeName(unrelatedList.client.result), "not-verified");
 });
 
 it("states that the owner detail only needs to include the observed related record", async () => {
@@ -1634,7 +1634,7 @@ it("states that the owner detail only needs to include the observed related reco
     ...PARENT,
     expanded: { children: [CHILD, { ...CHILD, id: "unrelated-child" }] },
   });
-  assert.equal((await detailReport(trace)).owner?.outcome, "pass");
+  assert.equal(legacyOutcomeName((await detailReport(trace)).owner?.outcome), "pass");
 });
 
 it("only grades detail expansion at the configured resource endpoint", async () => {
@@ -1667,12 +1667,12 @@ it("leaves client refusal open when its ordinary control or its request comparis
   const trace = detailExpansionTranscript();
   trace.client.plain.response.body = JSON.stringify({ ...PARENT, id: "wrong-record" });
   const wrongParent = await detailReport({ client: trace.client });
-  assert.equal(wrongParent.client.result, "not-verified");
+  assert.equal(legacyOutcomeName(wrongParent.client.result), "not-verified");
 
   trace.client.plain.response.body = JSON.stringify(PARENT);
   trace.client.expanded.request.credentialAlias = "other-client";
   const wrongCredential = await detailReport({ client: trace.client });
-  assert.equal(wrongCredential.client.result, "not-verified");
+  assert.equal(legacyOutcomeName(wrongCredential.client.result), "not-verified");
 });
 
 it("passes each registered case on complete records and skips on none", async () => {

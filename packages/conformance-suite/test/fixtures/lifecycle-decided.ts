@@ -8,6 +8,7 @@ import type { ConformanceCase } from "../../src/harness/runner.ts";
 import { makeContext, runCase } from "../../src/harness/runner.ts";
 import type { LifecycleDefect } from "../../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../../src/harness/standins/lifecycle-deployment.ts";
+import { legacyOutcomeName } from "../legacy-outcome-kit.ts";
 
 export interface Reply {
   readonly body: unknown;
@@ -66,7 +67,7 @@ export function targetWith(patch: Patch, defect?: LifecycleDefect): TargetAdapte
 
 export const outcome = async (found: ConformanceCase | undefined, target: TargetAdapter) => {
   assert.ok(found);
-  return (await runCase(found, makeContext(target, []))).outcome;
+  return legacyOutcomeName((await runCase(found, makeContext(target, []))).outcome);
 };
 
 /** Every row opens its own test service, so the rows can run together; each reports its own label. */

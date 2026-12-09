@@ -21,6 +21,7 @@ import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.t
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CONSENT_IDENTITY_CASES } from "../src/tests/consent-identity-evidence.ts";
 import { DATA_ACCESS, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "../src/tests/selection-request-shape.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const CLIENT = "synthetic-client";
 const INSTANCE = "synthetic-client-instance";
@@ -269,9 +270,9 @@ for (const testCase of CONSENT_IDENTITY_CASES) {
     const defect = DEFECTS[testCase.caseId];
     assert.ok(defect);
     const clean = await outcome(testCase.caseId, fixture());
-    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
     const faulty = await outcome(testCase.caseId, fixture(defect), defect);
-    assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+    assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
   });
 }
 
@@ -280,11 +281,11 @@ it("every audited retrieval fault is rejected by the case that reads the faulty 
   for (const defect of ["http-url", "connect-outside", "accept-outside", "accept-remote-schema"]) {
     // biome-ignore lint/performance/noAwaitInLoops: each mutation uses a separate fixture.
     const result = await outcome(retrieval, fixture(defect));
-    assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? ""}`);
+    assert.equal(legacyOutcomeName(result.outcome), "fail", `${defect}: ${legacyDetail(result)}`);
   }
   const address = "AS-48/each-connection-uses-an-address-from-its-own-fresh-policy-decision";
   const result = await outcome(address, fixture("connect-before-decision"), "connect-before-decision");
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("other mutations are rejected where the clause reads them", async () => {
@@ -305,7 +306,7 @@ it("other mutations are rejected where the clause reads them", async () => {
   for (const [caseId, defect, expected] of trials) {
     // biome-ignore lint/performance/noAwaitInLoops: each mutation uses a separate fixture.
     const result = await outcome(caseId, fixture(defect), defect);
-    assert.equal(result.outcome, expected, `${defect}: ${result.detail ?? ""}`);
+    assert.equal(legacyOutcomeName(result.outcome), expected, `${defect}: ${legacyDetail(result)}`);
   }
 });
 
@@ -314,7 +315,7 @@ it("missing hooks and inconclusive controls skip instead of passing", async () =
     const bare: SelectionFixture = { clientId: CLIENT, instanceId: INSTANCE, submit: async () => null };
     // biome-ignore lint/performance/noAwaitInLoops: each case reads its own absent hook.
     const result = await runCase(testCase, makeContext(adapterFor(bare), []));
-    assert.equal(result.outcome, "not-verified", `${testCase.caseId}: ${result.detail ?? ""}`);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${testCase.caseId}: ${legacyDetail(result)}`);
   }
   const rejectedControl = {
     ...fixture(),
@@ -324,7 +325,7 @@ it("missing hooks and inconclusive controls skip instead of passing", async () =
     "AS-48/retrieval-audit-shows-https-no-credentials-validated-hops-and-no-remote-schema",
     rejectedControl
   );
-  assert.equal(control.outcome, "not-verified", control.detail ?? "");
+  assert.equal(legacyOutcomeName(control.outcome), "not-verified", legacyDetail(control));
   const unsupported: SelectionFixture = {
     ...fixture(),
     identifierElection: { begin: async () => null, change: async () => null },
@@ -333,7 +334,7 @@ it("missing hooks and inconclusive controls skip instead of passing", async () =
     "7.4-4/chosen-identifier-and-receiving-client-bound-in-artifact-and-retained-evidence",
     unsupported
   );
-  assert.equal(chosen.outcome, "not-verified", chosen.detail ?? "");
+  assert.equal(legacyOutcomeName(chosen.outcome), "not-verified", legacyDetail(chosen));
 });
 
 it("requires a real redirect for the registered callback and a decoded decision for the unregistered request", async () => {
@@ -351,7 +352,7 @@ it("requires a real redirect for the registered callback and a decoded decision 
     ...fixture(),
     redirectValidation: async () => [noDecodedDecision],
   });
-  assert.equal(result.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
 });
 
 it("does not count authentication failures, not-found, rate limits, or server errors as decoded consent decisions", async () => {
@@ -365,7 +366,7 @@ it("does not count authentication failures, not-found, rate limits, or server er
           { ...trace, unregistered: { ...trace.unregistered, responses: [{ status, decodedDecision: true }] } },
         ],
       });
-      assert.equal(result.outcome, "not-verified", `HTTP ${status}`);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `HTTP ${status}`);
     })
   );
 });

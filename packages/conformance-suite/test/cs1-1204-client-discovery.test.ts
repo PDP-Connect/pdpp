@@ -16,6 +16,7 @@ import type { OpenDiscoveredReader } from "../src/harness/client-record-reader.t
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_DISCOVERY_CASES } from "../src/tests/client-discovery.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const AS_METADATA = "/.well-known/oauth-authorization-server";
 const CL12 = "CL-12/requests-detail-type-only-after-metadata-establishes-support";
@@ -72,22 +73,22 @@ async function runCl12(client: ClientUnderTest) {
 
 it("CL-12: a client that never fetched the unsupported metadata is not credited with gating on it", async () => {
   const result = await runCl12(fakeClient({ fetches: () => false, sends: (supported) => supported }));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("CL-12: a control that completed without fetching the metadata is not credited", async () => {
   const result = await runCl12(fakeClient({ fetches: (supported) => !supported, sends: (supported) => supported }));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("CL-12: a client that fetches the metadata, withholds the type when unsupported and sends it when supported passes", async () => {
   const result = await runCl12(fakeClient({ fetches: () => true, sends: (supported) => supported }));
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("CL-12: a request sent although the metadata lists no PDPP type still fails without a fetch", async () => {
   const result = await runCl12(fakeClient({ fetches: () => false, sends: () => true }));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("CL-12 and 8.4-2 fail when a broker forwards without establishing support", async (t) => {
@@ -97,8 +98,8 @@ it("CL-12 and 8.4-2 fail when a broker forwards without establishing support", a
     ...client,
     authorizationBroker: { name: "Test broker", exchanges: () => [] },
   });
-  assert.equal(brokered.outcome, "fail", brokered.detail ?? "");
-  assert.ok(brokered.detail?.includes("Test broker forwarded"));
+  assert.equal(legacyOutcomeName(brokered.outcome), "fail", legacyDetail(brokered));
+  assert.ok(legacyDetail(brokered).includes("Test broker forwarded"));
 });
 
 it("CL-12 fails a broker that checks the supported control after forwarding it", async () => {
@@ -117,8 +118,8 @@ it("CL-12 fails a broker that checks the supported control after forwarding it",
       return authorization;
     },
   });
-  assert.equal(result.outcome, "fail", result.detail ?? "");
-  assert.ok(result.detail?.includes("without an observed support check before the forward"));
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+  assert.ok(legacyDetail(result).includes("without an observed support check before the forward"));
 });
 
 /** Reads through the published base, and also sends the bearer to the same records path under /v1. */
@@ -154,7 +155,7 @@ for (const prefix of ["8.5-6/", "CL-32/", "12.4-3/resource"]) {
       ...makeContext(new SelfTestAdapter(), []),
       client: { ...client, openDiscoveredReader: readsBothBases },
     });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }
 
@@ -174,7 +175,7 @@ it("CL-12 accepts a broker's prior observed support check without a fresh fetch 
       return authorization;
     },
   });
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("CL-18 examines permissions in every captured authorization detail", async (t) => {
@@ -202,7 +203,7 @@ it("CL-18 examines permissions in every captured authorization detail", async (t
       },
     },
   });
-  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+  assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
 });
 
 it("CL-12 cannot use a stale pre-variant support check to authorize a forward", async () => {
@@ -223,5 +224,5 @@ it("CL-12 cannot use a stale pre-variant support check to authorize a forward", 
       return authorization;
     },
   });
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });

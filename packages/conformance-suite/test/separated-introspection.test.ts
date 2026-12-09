@@ -16,6 +16,7 @@ import type {
 import { INTROSPECTION_TIME_VECTORS } from "../src/harness/separated-introspection.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const SOURCE = "https://fixture.invalid/items";
 const ALTERNATE = "https://fixture.invalid/another";
@@ -378,10 +379,10 @@ for (const testCase of SEPARATED_INTROSPECTION_CASES) {
     assert.ok(broken);
     const baseline = fixture();
     const good = await runCase(testCase, makeContext(adapterWith(baseline), []));
-    assert.equal(good.outcome, "pass", good.detail ?? "");
+    assert.equal(legacyOutcomeName(good.outcome), "pass", legacyDetail(good));
     assert.ok(good.evidence?.length, `${testCase.caseId} passed without citing the exchange that decided it`);
     const faulty = await runCase(testCase, makeContext(adapterWith(broken(baseline)), []));
-    assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+    assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
   });
 }
 
@@ -394,7 +395,7 @@ it("a refused read is not credited if the captured AS context omitted the intend
     testCase,
     makeContext(adapterWith(replaceFault(fixture(), "floor-absent", true)), [])
   );
-  assert.equal(mismatched.outcome, "not-verified", mismatched.detail ?? "");
+  assert.equal(legacyOutcomeName(mismatched.outcome), "not-verified", legacyDetail(mismatched));
 });
 
 it("AS-29 judges a changed binding even when two captures carry the same issued grant id", async () => {
@@ -407,7 +408,7 @@ it("AS-29 judges a changed binding even when two captures carry the same issued 
   const sameId = { ...baseline, repeatedClient: issuance(grant(CLIENT, "pairwise-a", SOURCE, STREAM, "g1")) };
   // Equal ids alone leave the distinction unresolved.
   const unresolved = await runCase(testCase, makeContext(adapterWith(sameId), []));
-  assert.equal(unresolved.outcome, "not-verified", unresolved.detail ?? "");
+  assert.equal(legacyOutcomeName(unresolved.outcome), "not-verified", legacyDetail(unresolved));
   // The other source's introspection names a different client than the approval: an observed changed binding.
   const changed = {
     ...sameId,
@@ -420,7 +421,7 @@ it("AS-29 judges a changed binding even when two captures carry the same issued 
     },
   };
   const result = await runCase(testCase, makeContext(adapterWith(changed), []));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("a client record result carrying RS-only bindings fails even without an observed internal subject", async () => {
@@ -439,7 +440,7 @@ it("a client record result carrying RS-only bindings fails even without an obser
     },
   };
   const result = await runCase(testCase, makeContext(adapterWith(leaked), []));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("an owner context that carries client grant authority fails even when only one source was captured", async () => {
@@ -469,7 +470,7 @@ it("an owner context that carries client grant authority fails even when only on
     },
   };
   const result = await runCase(testCase, makeContext(adapterWith(oneSource), []));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 const DID_NOT_SUPPLY = /did not supply/u;
@@ -507,7 +508,7 @@ it("a sparse control read that returned a forbidden field fails even when the la
       []
     )
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("a sparse control read that returned a forbidden field fails when the later read was never captured", async () => {
@@ -517,7 +518,7 @@ it("a sparse control read that returned a forbidden field fails when the later r
   })).frozenRead as FrozenReadEvidence;
   const baseline = fixture();
   const result = await runCase(caseBySlug(SPARSE), makeContext(adapterWith({ ...baseline, frozenRead: rest }), []));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("the sparse read case names a missing later capture and an observed changed grant differently", async () => {
@@ -548,10 +549,10 @@ it("the sparse read case names a missing later capture and an observed changed g
       []
     )
   );
-  assert.equal(missing.outcome, "not-verified", missing.detail ?? "");
-  assert.equal(changed.outcome, "not-verified", changed.detail ?? "");
-  assert.match(missing.detail ?? "", DID_NOT_SUPPLY);
-  assert.match(changed.detail ?? "", DIFFERENT_GRANT);
+  assert.equal(legacyOutcomeName(missing.outcome), "not-verified", legacyDetail(missing));
+  assert.equal(legacyOutcomeName(changed.outcome), "not-verified", legacyDetail(changed));
+  assert.match(legacyDetail(missing), DID_NOT_SUPPLY);
+  assert.match(legacyDetail(changed), DIFFERENT_GRANT);
 });
 
 it("an internal subject in a refused client read fails instead of being dropped as a missing control", async () => {
@@ -567,7 +568,7 @@ it("an internal subject in a refused client read fails instead of being dropped 
       []
     )
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("an undecodable or unsuccessful client read is not credited with omitting the internal subject", async () => {
@@ -581,7 +582,7 @@ it("an undecodable or unsuccessful client read is not credited with omitting the
       caseBySlug(NO_RECORDS),
       makeContext(adapterWith(frozenWith((frozen) => ({ ...frozen, control }))), [])
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   }
   it("AS-29 judges each independent capture before it asks for distinct grant IDs", async () => {
     const testCase = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) =>
@@ -592,7 +593,7 @@ it("an undecodable or unsuccessful client read is not credited with omitting the
     const sameGrant = { ...base, repeatedClient: issuance(grant(CLIENT, "pairwise-a", SOURCE, STREAM, "g1")) };
     // The repeated consent returned the same grant ID: the distinction cannot be established.
     const unresolved = await runCase(testCase, makeContext(adapterWith(sameGrant), []));
-    assert.equal(unresolved.outcome, "not-verified", unresolved.detail ?? "");
+    assert.equal(legacyOutcomeName(unresolved.outcome), "not-verified", legacyDetail(unresolved));
     // A different, independently approved capture is plainly broken: that observation stands.
     const inactive = {
       ...sameGrant,
@@ -602,7 +603,7 @@ it("an undecodable or unsuccessful client read is not credited with omitting the
       },
     };
     const observed = await runCase(testCase, makeContext(adapterWith(inactive), []));
-    assert.equal(observed.outcome, "fail", observed.detail ?? "");
+    assert.equal(legacyOutcomeName(observed.outcome), "fail", legacyDetail(observed));
   });
 });
 
@@ -621,7 +622,7 @@ it("the AS preserves independently approved dates outside the RS boundary fixtur
     ...source,
     timeRead: { ...source.timeRead, date: { ...date, constraint, constrained: changed } },
   });
-  assert.equal((await runCase(testCase, makeContext(adapter, []))).outcome, "pass");
+  assert.equal(legacyOutcomeName((await runCase(testCase, makeContext(adapter, []))).outcome), "pass");
 });
 
 it("a client subject identifier cannot contain its independently captured internal identity as a component", async () => {
@@ -643,7 +644,7 @@ it("a client subject identifier cannot contain its independently captured intern
     },
   };
   const verdict = await runCase(testCase, makeContext(adapterWith({ ...source, client: changed }), []));
-  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+  assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
 });
 it("a client subject identifier cannot contain its independently captured internal identity after a hyphen", async () => {
   const testCase = caseBySlug("separated-core-client-context-carries-approved-bindings");
@@ -664,5 +665,5 @@ it("a client subject identifier cannot contain its independently captured intern
     },
   };
   const verdict = await runCase(testCase, makeContext(adapterWith({ ...source, client: changed }), []));
-  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+  assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
 });

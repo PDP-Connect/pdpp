@@ -12,6 +12,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { RenderedField, SelectionFixture } from "../src/harness/selection-fixture.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CONSENT_LANGUAGE_CASES } from "../src/tests/consent-language-evidence.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const DECLARATION = "AS-49/declaration-label-renders-as-data-in-each-sink";
 const VALUES = ["Plain catalogue label", "A & B < 3", "Fish &amp; Chips", "Tom &lt;and&gt; Jerry"];
@@ -46,20 +47,20 @@ it("a decoded alias fails even when the plain-text control and other values are 
   const result = await renderOutcome([
     field("Fish &amp; Chips", "label", { elements: [], visibleText: "Fish & Chips" }),
   ]);
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("a sink with only its control entry is not verified, not passed, when another sink is complete", async () => {
   const complete = VALUES.map((value) => field(value, "html-text"));
   const result = await renderOutcome([...complete, field(VALUES[0] as string, "html-attribute")]);
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("a sink without its own control is not compared with another sink's structure", async () => {
   const complete = VALUES.map((value) => field(value, "html-text"));
   const uncontrolled = VALUES.slice(1).map((value) => field(value, "html-attribute", { elements: ["span", "b"] }));
   const result = await renderOutcome([...complete, ...uncontrolled]);
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("an active element introduced in a sink with its own control fails", async () => {
@@ -68,5 +69,5 @@ it("an active element introduced in a sink with its own control fails", async ()
     field(value, "html-attribute", { elements: index === 2 ? ["span", "script"] : ["span"] })
   );
   const result = await renderOutcome([...complete, ...attribute]);
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });

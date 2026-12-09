@@ -4,12 +4,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CaseContext, CaseVerdict } from "../src/harness/runner.ts";
-import { interimLegacyCaseVerdict } from "../src/report/interim-legacy.ts";
 import { ownerOf } from "../src/report/verdict.ts";
 import { EVIDENCE_BINDING_CASES } from "../src/tests/evidence-binding.ts";
 import { LEGACY_TRAINING_REFUSAL } from "../src/tests/legacy-training-refusal.ts";
 import { PROVIDER_ACTION_CASES } from "../src/tests/provider-action.ts";
 import { RETENTION_FORMAT_CASES } from "../src/tests/retention-format.ts";
+import { legacyCaseVerdict } from "./legacy-view.ts";
 
 function context(adapter: Partial<CaseContext["adapter"]>, streams: CaseContext["streams"] = []): CaseContext {
   return {
@@ -25,7 +25,7 @@ function developerReason(verdict: CaseVerdict, code: string) {
   assert.ok("reason" in verdict);
   assert.equal(verdict.reason.code, code);
   assert.equal(ownerOf(verdict.reason.code), "developer");
-  const legacy = interimLegacyCaseVerdict(verdict);
+  const legacy = legacyCaseVerdict(verdict);
   assert.equal(legacy.outcome, "not-verified");
   assert.ok("cause" in legacy);
   assert.equal(legacy.cause, "target");

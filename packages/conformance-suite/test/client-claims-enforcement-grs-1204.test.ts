@@ -15,6 +15,7 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { DEFAULT_FIXTURES, SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CLAIMS_ENFORCEMENT_CASES } from "../src/tests/client-claims-enforcement.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const [conformanceCase] = CLIENT_CLAIMS_ENFORCEMENT_CASES;
 
@@ -113,19 +114,19 @@ const twoPages =
 describe("RS-2 judges everything the claims-bearing grant is served", () => {
   it("passes when both grants are served the same two pages", async () => {
     const result = await outcome(twoPages(), true);
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 
   it("fails when the omitted field is served in the list envelope", async () => {
     const result = await outcome((page, { omitted }) => ({ ...page, meta: { [omitted]: "leaked" } }));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("fails when the omitted field is served only on a later page", async () => {
     const result = await outcome(
       twoPages((record, omitted) => ({ ...record, data: { ...(record.data as object), [omitted]: "leaked" } }))
     );
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("fails when the claims-bearing grant is served an extra record", async () => {
@@ -137,17 +138,17 @@ describe("RS-2 judges everything the claims-bearing grant is served", () => {
         data: [...page.data, { ...first, id: "extra-record", data: { ...(first.data as object), id: "extra-record" } }],
       };
     });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("is not verified when the claims-bearing list says more follow but names no cursor", async () => {
     const result = await outcome((page) => ({ ...page, has_more: true }));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("fails when the claim-free control serves an empty list and the claims-bearing grant is served records", async () => {
     const result = await outcome(undefined, false, (page) => ({ ...page, data: [] }));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 });
 
@@ -159,10 +160,10 @@ it("RS-2 compares projected field values even when the field names and record ID
       return { ...row, data: Object.fromEntries(Object.entries(data).map(([field]) => [field, "changed"])) };
     }),
   }));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("RS-2 compares claimed and claim-free lists independently of page row order", async () => {
   const result = await outcome((page) => ({ ...page, data: [...page.data].reverse() }));
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });

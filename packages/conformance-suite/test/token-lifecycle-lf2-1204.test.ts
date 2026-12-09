@@ -11,6 +11,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const target = (
   defect: LifecycleDefect | undefined,
@@ -90,7 +91,7 @@ it("AS-25 does not require lifecycle discovery for the revocation-discovery prob
       },
     };
     const result = await run("advertises-supported-revocation-endpoint", reshaped);
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   } finally {
     await metadata.close();
   }
@@ -117,7 +118,7 @@ it("AS-25 treats unavailable metadata as missing evidence", async () => {
       },
     };
     const result = await run("advertises-supported-revocation-endpoint", reshaped);
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   } finally {
     await metadata.close();
   }
@@ -137,7 +138,7 @@ it("AS-10 uses an independently observed finite expiry for a co-located status r
       },
     }))
   );
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("AS-10 checks expiry when lifecycle discovery is absent", async () => {
@@ -161,7 +162,7 @@ it("AS-10 checks expiry when lifecycle discovery is absent", async () => {
       },
     };
     const result = await run("first-single-use-token-has-bounded-expiry", reshaped);
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   } finally {
     await metadata.close();
   }
@@ -180,7 +181,7 @@ it("AS-10 rejects a wire expiry beyond the grant despite a bounded local deadlin
       },
     }))
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("AS-10 keeps an observed inactive decision when the inside-window read is unavailable", async () => {
@@ -212,7 +213,7 @@ it("AS-10 keeps an observed inactive decision when the inside-window read is una
       };
     })
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("AS-10 treats a service error inside the read window as unavailable evidence", async () => {
@@ -242,7 +243,7 @@ it("AS-10 treats a service error inside the read window as unavailable evidence"
       };
     })
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("AS-10 treats a service error at expiry as unavailable evidence", async () => {
@@ -272,7 +273,7 @@ it("AS-10 treats a service error at expiry as unavailable evidence", async () =>
       };
     })
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("AS-10 keeps an observed active token failure when the expiry read throws", async () => {
@@ -312,7 +313,7 @@ it("AS-10 keeps an observed active token failure when the expiry read throws", a
       };
     })
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("AS-25 leaves disposition trials independent when the keep refresh observation is unavailable", async () => {
@@ -331,7 +332,7 @@ it("AS-25 leaves disposition trials independent when the keep refresh observatio
       };
     })
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("AS-25 treats a revocation service error as unavailable", async () => {
@@ -360,7 +361,7 @@ it("AS-25 treats a revocation service error as unavailable", async () => {
     })
   );
   await stub.close();
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("AS-25 fails an acknowledged invalid disposition despite an unavailable state query", async () => {
@@ -422,8 +423,8 @@ it("AS-25 fails an acknowledged invalid disposition despite an unavailable state
   if (!lifecycleClosed) {
     await lifecycle.close();
   }
-  assert.equal(result.outcome, "fail", result.detail ?? "");
-  assert.ok((result.detail ?? "").includes("An unknown disposition was accepted"));
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+  assert.ok(legacyDetail(result).includes("An unknown disposition was accepted"));
 });
 
 it("AS-21 preserves a decoded active persisted record violation when counters throw", async () => {
@@ -457,7 +458,7 @@ it("AS-21 preserves a decoded active persisted record violation when counters th
     )
   );
   for (const [index, result] of results.entries()) {
-    assert.equal(result.outcome, "fail", `${index}: ${result.detail ?? ""}`);
+    assert.equal(legacyOutcomeName(result.outcome), "fail", `${index}: ${legacyDetail(result)}`);
   }
   assert.equal(candidateRecordProbes, 3);
 });
@@ -481,7 +482,7 @@ it("AS-21 does not accept a bare legacy 401 as an observed refusal", async () =>
       };
     })
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("AS-21 leaves unavailable post-upgrade observations unverified", async () => {
@@ -507,7 +508,7 @@ it("AS-21 leaves unavailable post-upgrade observations unverified", async () => 
       },
     }))
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("AS-21 keeps an observed active legacy bearer failure when its read throws", async () => {
@@ -531,7 +532,7 @@ it("AS-21 keeps an observed active legacy bearer failure when its read throws", 
       },
     }))
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("AS-21 does not treat a bare records refusal as a decoded decision", async () => {
@@ -571,7 +572,7 @@ it("AS-21 does not treat a bare records refusal as a decoded decision", async ()
       };
     })
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 // A fresh authorization after the transition is part of what the case asserts, so a refusal is a
@@ -590,7 +591,7 @@ it("AS-21 leaves an empty fresh-authorization result unverified after the upgrad
       };
     })
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("AS-21 fails when the fresh authorization after the upgrade yields a token that does not work", async () => {
@@ -610,7 +611,7 @@ it("AS-21 fails when the fresh authorization after the upgrade yields a token th
       };
     })
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 for (const example of ["unknown-version", "unsupported-shape", "missing-binding"] as const) {
@@ -628,7 +629,7 @@ for (const example of ["unknown-version", "unsupported-shape", "missing-binding"
         };
       })
     );
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 }
 
@@ -657,7 +658,7 @@ it("AS-21 fails a persisted record that continues on the records surface when in
       };
     })
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 // The candidate's own counters show the caller continuing even when the control cannot be measured.
@@ -697,7 +698,7 @@ it("AS-21 fails a caller that continued with an unvalidated record when the cont
       };
     })
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 // Equivalent spellings of one URL are the same endpoint.
@@ -722,7 +723,7 @@ for (const suffix of ["advertises-supported-revocation-endpoint", "revocation-va
       },
     };
     const result = await run(suffix, reshaped);
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 }
 
@@ -731,7 +732,7 @@ it("AS-25 still fails a different advertised endpoint", async () => {
     "advertises-supported-revocation-endpoint",
     target(undefined, (fixture) => ({ revocationUrl: `${fixture.revocationUrl}/other` }))
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 // A missing refresh-capable control cannot erase a refresh token the single-use-only response carried.
@@ -743,7 +744,7 @@ it("AS-20 fails a refresh token on a single-use-only response when the continuou
         options.accessMode === "continuous" && options.refresh ? Promise.resolve(null) : fixture.issue(options),
     }))
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 // A token still readable at its deadline fails whether or not the continuous control answers there.
@@ -780,7 +781,7 @@ it("AS-10 fails a first token readable at its deadline when the continuous contr
       };
     })
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("a blank lifecycle discovery member does not run dependent cases (Core 1692)", async () => {
@@ -788,8 +789,8 @@ it("a blank lifecycle discovery member does not run dependent cases (Core 1692)"
     "upgrade-requires-fresh-consent-for-unlinked-family",
     target("blank-lifecycle-discovery", () => ({}))
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
-  assert.ok(result.detail?.includes("discovery did not provide an endpoint"));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  assert.ok(legacyDetail(result).includes("discovery did not provide an endpoint"));
 });
 
 it("decoded OAuth discovery fails blank and padded endpoints; dependent cases remain unverified", async () => {
@@ -804,7 +805,7 @@ it("decoded OAuth discovery fails blank and padded endpoints; dependent cases re
         "advertises-valid-lifecycle-endpoint",
         target(defect, () => ({}))
       );
-      assert.equal(result.outcome, expected, result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     })
   );
 });

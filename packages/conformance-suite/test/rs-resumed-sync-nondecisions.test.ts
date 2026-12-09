@@ -11,6 +11,7 @@ import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { QUERY_SURFACE_CASES } from "../src/tests/query-surface.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { behind, json } from "./fixtures/resource-front.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const INVALID = "invalid_cursor";
 const EXPIRED = "cursor_expired";
@@ -91,7 +92,7 @@ for (const [status, code, expected] of [
     const result = await runQuery("RS-8/terminal-page-carries-next-changes-since", (url) =>
       url.searchParams.has("cursor") ? [status, error(code)] : [200, firstPage]
     );
-    assert.equal(result.outcome, expected, result.detail ?? result.outcome);
+    assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     assert.equal(result.evidence?.at(-1)?.response.status, status);
   });
 
@@ -131,7 +132,7 @@ for (const [status, accepted, expected] of [
       }
       return [url.searchParams.get("limit") === "abc" ? status : 400, error("invalid_request")];
     });
-    assert.equal(result.outcome, expected, result.detail ?? result.outcome);
+    assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     assert.equal(result.evidence?.length, 4);
   });
 }
@@ -188,7 +189,7 @@ for (const [mode, expected] of [
             },
           },
         });
-        assert.equal(result?.outcome, expected, JSON.stringify(result));
+        assert.equal(legacyOutcomeName(result?.outcome), expected, JSON.stringify(result));
       }
     );
   });

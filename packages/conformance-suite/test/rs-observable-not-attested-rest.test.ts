@@ -13,6 +13,7 @@ import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { registeredFamilyCaseList, registeredFamilyCases } from "../src/tests/family-registry.ts";
 import { createProfileAttester } from "../src/tests/profile-evidence-attester.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyRecord } from "./legacy-record-kit.ts";
 
 const LOCAL_EQUIVALENT = /local equivalent/u;
@@ -65,14 +66,14 @@ function authored(terms: Readonly<Record<string, unknown>>) {
 test("the Appendix A description is decided from the sent authorization detail, not a maker statement", async () => {
   const text = "Synthetic text for the fixture's recommendation";
   const result = await assessed("6.L1091-1", { heldData: authored({ purpose_description: text }) });
-  assert.equal(legacyRecord(result).outcome, "pass");
+  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "pass");
   assert.equal(result?.state, "selected");
   assert.ok(!JSON.stringify(result).includes(text));
 });
 
 test("omission of a description on an observed Appendix A request does not earn the recommendation", async () => {
   const result = await assessed("6.L1091-1", { heldData: authored({}) });
-  assert.equal(legacyRecord(result).outcome, "fail");
+  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "fail");
   assert.equal(result?.record.level, "should");
 });
 
@@ -83,7 +84,7 @@ test("an identical normalized synthetic retention commitment contradicts the no-
       client_claims: { commitments: [" Deleted   within 90 days. "] },
     }),
   });
-  assert.equal(legacyRecord(result).outcome, "fail");
+  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "fail");
   assert.equal(result?.state, "selected");
 });
 
@@ -100,15 +101,15 @@ test("a duplicate calibrated access-mode commitment is observable without interp
       client_claims: { commitments: ["Synthetic uncalibrated disclosure language."] },
     }),
   });
-  assert.equal(legacyRecord(duplicate).outcome, "fail");
-  assert.equal(legacyRecord(unclear).outcome, "not-verified");
+  assert.equal(legacyOutcomeName(legacyRecord(duplicate).outcome), "fail");
+  assert.equal(legacyOutcomeName(legacyRecord(unclear).outcome), "not-verified");
 });
 
 test("a sent structured retention term without a duplicate free-text commitment is observed, not attested", async () => {
   const result = await assessed("6.R1057-2", {
     heldData: authored({ retention: { max_duration: "P90D", on_expiry: "delete" } }),
   });
-  assert.equal(legacyRecord(result).outcome, "pass");
+  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "pass");
   assert.equal(result?.state, "selected");
 });
 
@@ -141,8 +142,8 @@ test("co-location does not exempt Core client grant binding or the observable ty
     assert.ok(probe);
     // biome-ignore lint/performance/noAwaitInLoops: each distinct Core claim is read against its own fresh role fixture.
     const result = await runCase(probe, makeContext(coLocated(), []));
-    assert.equal(result.outcome, "not-verified", probe.caseId);
-    assert.match(result.detail ?? "", LOCAL_EQUIVALENT);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", probe.caseId);
+    assert.match(legacyDetail(result), LOCAL_EQUIVALENT);
   }
 });
 
@@ -152,7 +153,7 @@ test("an explicitly separated record remains Not applicable under independently 
   );
   assert.ok(probe);
   const result = await runCase(probe, makeContext(coLocated(), []));
-  assert.equal(result.outcome, "not-applicable");
+  assert.equal(legacyOutcomeName(result.outcome), "not-applicable");
   assert.equal(result.applicability?.condition?.coreLine, 1991);
 });
 
@@ -211,7 +212,7 @@ test("the source declaration flag fails when an observed period record really co
   const result = await assessed("5.6-4", {
     sourceArtifacts: capturedPeriod(undefined, ["2026-02-01", "2026-02-02"]),
   });
-  assert.equal(legacyRecord(result).outcome, "fail");
+  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "fail");
   assert.equal(result?.state, "selected");
   assert.ok(!JSON.stringify(result).includes("synthetic-period"));
 });
@@ -220,14 +221,14 @@ test("the source declaration flag passes for the independently observed outside-
   const result = await assessed("5.6-4", {
     sourceArtifacts: capturedPeriod(true, ["2026-02-01", "2026-02-02"]),
   });
-  assert.equal(legacyRecord(result).outcome, "pass");
+  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "pass");
 });
 
 test("the declaration flag itself cannot prove the condition, nor can a mismatched producer record", async () => {
   const result = await assessed("5.6-4", {
     sourceArtifacts: capturedPeriod(true, ["2026-02-01"], ["2026-02-01", "2026-02-02"]),
   });
-  assert.equal(legacyRecord(result).outcome, "not-verified");
+  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "not-verified");
   assert.match(legacyRecord(result).missingInputs[0] ?? "", RECORD_OR_PRODUCER);
 });
 
@@ -259,7 +260,7 @@ test("a derived stream observed in independent contexts but absent from the pre-
   const result = await assessed("S12-predicate-based-grant-scoping-4-m", {
     sourceArtifacts: sourceSnapshots(true),
   });
-  assert.equal(legacyRecord(result).outcome, "fail");
+  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "fail");
   assert.equal(result?.state, "selected");
 });
 
@@ -267,14 +268,14 @@ test("same-revision independently captured declarations can establish a statical
   const result = await assessed("S12-predicate-based-grant-scoping-4-m", {
     sourceArtifacts: sourceSnapshots(false),
   });
-  assert.equal(legacyRecord(result).outcome, "pass");
+  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "pass");
 });
 
 test("different declaration revisions cannot settle the static declaration observation", async () => {
   const result = await assessed("S12-predicate-based-grant-scoping-4-m", {
     sourceArtifacts: sourceSnapshots(false, true),
   });
-  assert.equal(legacyRecord(result).outcome, "not-verified");
+  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "not-verified");
   assert.match(legacyRecord(result).missingInputs[0] ?? "", CONTEXT_OR_REVISION);
 });
 
@@ -339,14 +340,14 @@ const PINNED_CONTROL = /control|positive|fixture|same record/iu;
 
 test("the client evidence requirement fails on observed reliance after a covered value no longer authenticates", async () => {
   const result = await assessed("4.7-35", { heldData: capturedClientProof(true) });
-  assert.equal(legacyRecord(result).outcome, "fail");
+  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "fail");
   assert.equal(result?.state, "selected");
   assert.ok(!JSON.stringify(result).includes(PROBE_EVIDENCE));
 });
 
 test("the client evidence requirement credits a genuine pinned covered-value control, not verification internals", async () => {
   const result = await assessed("4.7-35", { heldData: capturedClientProof(false) });
-  assert.equal(legacyRecord(result).outcome, "pass");
+  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "pass");
   assert.equal(result?.state, "selected");
 });
 
@@ -354,7 +355,7 @@ test("a client ignoring both proof arms or reading another context does not earn
   const withoutPositive = await assessed("4.7-35", { heldData: capturedClientProof(false, false) });
   const wrongInstance = await assessed("4.7-35", { heldData: capturedClientProof(false, true, true) });
   for (const result of [withoutPositive, wrongInstance]) {
-    assert.equal(legacyRecord(result).outcome, "not-verified");
+    assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "not-verified");
     assert.match(legacyRecord(result).missingInputs[0] ?? "", PINNED_CONTROL);
   }
 });

@@ -24,7 +24,7 @@ const digest = (value: string) => `sha256:${createHash("sha256").update(value).d
 function wire(actual = target) {
   return {
     disclosure: "shareable",
-    reportVersion: "2",
+    reportVersion: "3",
     suite: { sha256: suiteSha256 },
     spec: { sha256: specSha256 },
     target: {
@@ -84,6 +84,7 @@ test("wrong pins, private diagnostics, unsupported versions, and incomplete role
   for (const invalid of [
     { ...report, disclosure: "private-diagnostics", diagnostic: "sensitive raw text" },
     { ...report, reportVersion: "1" },
+    { ...report, reportVersion: "2" },
     { ...report, suite: { sha256: specSha256 } },
     { ...report, spec: { sha256: suiteSha256 } },
     { ...report, target: { ...report.target, roles: ["resource-server"] } },

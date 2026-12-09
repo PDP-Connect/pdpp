@@ -8,8 +8,8 @@ import { SUITE_SHA256 } from "../suite-identity.ts";
 import { TALLY_KEYS } from "./legacy-import.ts";
 import { buildSection9ScenarioEvidence } from "./section9-scenarios.ts";
 
-/** Legacy outcomes a migrated row carries unchanged; every other legacy outcome migrates to not-verified. */
-const CARRIED: ReadonlySet<string> = new Set(["pass", "fail", "advisory"]);
+/** The outcome a migrated row must carry for the legacy outcome it was read from. */
+const MIGRATED_AS: Readonly<Record<string, string>> = { pass: "pass", fail: "fail", advisory: "warning" };
 export const REPORT_CLASSIFICATION_CHECK_IDS = ["9.4-1", "9.5-1"] as const;
 const COMMIT = /^[0-9a-f]{40}$/u;
 /** The neutral label an import gives a case this suite does not register. */
@@ -64,10 +64,10 @@ function inspectMigrated(document: Record<string, unknown>, bytes: Uint8Array) {
     ...(migrated.length === 0 ? ["no-rows"] : []),
     ...(new Set(migrated.map((row) => row.caseId)).size === migrated.length ? [] : ["duplicate-case"]),
     ...(migrated.some((row) => row.outcome === "not-applicable") ? ["not-applicable-without-evidence"] : []),
-    ...(migrated.some((row) => row.outcome === "not-verified" && !row.reason) ? ["missing-reason"] : []),
-    ...(migrated.some(
-      (row) => row.outcome !== (CARRIED.has(String(row.legacyOutcome)) ? row.legacyOutcome : "not-verified")
-    )
+    ...(migrated.some((row) => (row.outcome === "error" || row.outcome === "warning") && !object(row.reason).code)
+      ? ["missing-reason"]
+      : []),
+    ...(migrated.some((row) => row.outcome !== (MIGRATED_AS[String(row.legacyOutcome)] ?? "error"))
       ? ["outcome-polarity"]
       : []),
     // Every tally the legacy report supplies must match the rows.

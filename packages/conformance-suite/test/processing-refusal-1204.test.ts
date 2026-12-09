@@ -11,6 +11,7 @@ import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { PROCESSING_REFUSAL } from "../src/tests/processing-refusal.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 type Reply = Awaited<ReturnType<NonNullable<LifecycleFixture["authorizeDetails"]>>>;
 type Details = Parameters<NonNullable<LifecycleFixture["authorizeDetails"]>>[0];
@@ -48,7 +49,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 test("AS-14 passes a server that refuses every probed shape", async () => {
   const result = await judge(() => undefined);
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 test("AS-14 recognizes an OAuth error redirect as a refusal", async () => {
@@ -57,7 +58,7 @@ test("AS-14 recognizes an OAuth error redirect as a refusal", async () => {
       ? { status: 302, body: "https://client.example/callback?state=expected&error=invalid_authorization_details" }
       : undefined
   );
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 test("AS-14 rejects duplicate callback query members and credentials in the fragment", async () => {
@@ -69,11 +70,11 @@ test("AS-14 rejects duplicate callback query members and credentials in the frag
         }
       : undefined
   );
-  assert.equal(duplicate.outcome, "not-verified", duplicate.detail ?? "");
+  assert.equal(legacyOutcomeName(duplicate.outcome), "not-verified", legacyDetail(duplicate));
   const fragment = await judge((_permissions, has) =>
     has ? { status: 302, body: "https://client.example/callback#access_token=issued" } : undefined
   );
-  assert.equal(fragment.outcome, "fail", fragment.detail ?? "");
+  assert.equal(legacyOutcomeName(fragment.outcome), "fail", legacyDetail(fragment));
   const duplicateError = await judge((_permissions, has) =>
     has
       ? {
@@ -82,14 +83,14 @@ test("AS-14 rejects duplicate callback query members and credentials in the frag
         }
       : undefined
   );
-  assert.equal(duplicateError.outcome, "not-verified", duplicateError.detail ?? "");
+  assert.equal(legacyOutcomeName(duplicateError.outcome), "not-verified", legacyDetail(duplicateError));
 });
 
 test("AS-14 fails when a malformed permission request redirects with a fragment-issued token", async () => {
   const result = await judge((_permissions, has) =>
     has ? { status: 302, body: "https://client.example/callback#access_token=issued" } : undefined
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 test("AS-14 ignores empty credential members and echoed authorization details in a refusal", async () => {
@@ -106,20 +107,20 @@ test("AS-14 ignores empty credential members and echoed authorization details in
         }
       : undefined
   );
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 test("AS-14 counts a code appended to the registered callback as issuance", async () => {
   const result = await judge((_permissions, has) =>
     has ? { status: 302, body: "https://client.example/callback?state=expected&code=issued" } : undefined
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 for (const shape of [[null], [""], [{}], { permission: unknown }, [unknown, null]]) {
   test(`AS-14 fails a server that issues an ordinary grant for processing_permissions ${JSON.stringify(shape)}`, async () => {
     const result = await judge((permissions) => (same(permissions, shape) ? issued : undefined));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }
 
@@ -134,7 +135,7 @@ for (const nested of [
     const result = await judge((permissions) =>
       permissions === unknown ? { status: 400, body: { error: "invalid_authorization_details", ...nested } } : undefined
     );
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 }
 
@@ -151,7 +152,7 @@ test("AS-14 does not fail a refusal whose structured error names a code", async 
         }
       : undefined
   );
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 test("AS-14 does not treat a diagnostic metadata code as an issued authorization code", async () => {
@@ -160,7 +161,7 @@ test("AS-14 does not treat a diagnostic metadata code as an issued authorization
       ? { status: 400, body: { error: "invalid_authorization_details", meta: { code: "validation" } } }
       : undefined
   );
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 test("AS-14 ignores a diagnostic code that also appeared in the positive control", async () => {
@@ -172,7 +173,7 @@ test("AS-14 ignores a diagnostic code that also appeared in the positive control
       ? { status: 400, body: { error: "invalid_authorization_details", meta: { code: "validation" } } }
       : undefined;
   });
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 test("AS-14 fails when a structured denial also issues a response-level authorization code", async () => {
@@ -181,7 +182,7 @@ test("AS-14 fails when a structured denial also issues a response-level authoriz
       ? { status: 400, body: { error: "invalid_authorization_details", code: "newly-issued-code" } }
       : undefined
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 test("AS-14 reports an issued grant even when the ordinary control did not return a token", async () => {
@@ -191,12 +192,12 @@ test("AS-14 reports an issued grant even when the ordinary control did not retur
     }
     return permissions === null ? issued : undefined;
   });
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 test("AS-14 stays not verified when the ordinary control failed and nothing was issued", async () => {
   const result = await judge((_permissions, has) =>
     has ? undefined : { status: 500, body: { error: "server_error" } }
   );
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });

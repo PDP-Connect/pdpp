@@ -9,12 +9,17 @@ import type { AuthorizationFamily } from "../src/harness/families/authorization.
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
-import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { PROCESSING_ABSENCE_RECORDS } from "../src/tests/authorization-profile-absence.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
-import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
+import {
+  legacyDetail,
+  legacyOutcomeName,
+  runLegacyFamilyAssertions,
+  runLegacyFamilyCase,
+} from "./legacy-outcome-kit.ts";
+import type { LegacyAssertionResult } from "./legacy-view.ts";
 
 const found = (id: string) => {
   const testCase = AUTHORIZATION_CASES.find(({ requirements }) => requirements[0]?.id === id);
@@ -78,26 +83,26 @@ function blockedWith(status: number, leaks = false, error = "server_error"): Aut
 
 test("AS-21 does not take a server error as a refusal of the route", async () => {
   const result = await asCase(found("AS-21a"), { families: { authorization: blockedWith(503) } });
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
 });
 
 test("AS-21 does not treat a temporary outage as a route decision", async () => {
   const result = await asCase(found("AS-21a"), {
     families: { authorization: blockedWith(503, false, "temporarily_unavailable") },
   });
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
 });
 
 test("AS-21 still passes when the route refuses with a client-error decision", async () => {
   const result = await asCase(found("AS-21a"), {
     families: { authorization: blockedWith(400, false, "invalid_request") },
   });
-  assert.equal(result.outcome, "pass", JSON.stringify(result));
+  assert.equal(legacyOutcomeName(result.outcome), "pass", JSON.stringify(result));
 });
 
 test("AS-21 fails an observed reconstruction of authority even when the route answered with a server error", async () => {
   const result = await asCase(found("AS-21a"), { families: { authorization: blockedWith(503, true) } });
-  assert.equal(result.outcome, "fail", JSON.stringify(result));
+  assert.equal(legacyOutcomeName(result.outcome), "fail", JSON.stringify(result));
 });
 
 // ---- AS-36d: only a structured terminal OAuth denial is the allowed refusal of a supported permission.
@@ -161,8 +166,8 @@ for (const [name, answer, finish] of [
 ] as const) {
   test(`AS-36d does not count ${name} as a refusal`, async () => {
     const results = await verdicts(permissionRequest(answer, finish));
-    assert.equal(results["AS-36d"]?.outcome, "not-verified", JSON.stringify(results["AS-36d"]));
-    assert.equal(results["6.8-24b"]?.outcome, "pass", JSON.stringify(results["6.8-24b"]));
+    assert.equal(legacyOutcomeName(results["AS-36d"]?.outcome), "not-verified", JSON.stringify(results["AS-36d"]));
+    assert.equal(legacyOutcomeName(results["6.8-24b"]?.outcome), "pass", JSON.stringify(results["6.8-24b"]));
   });
 }
 
@@ -176,7 +181,7 @@ for (const [name, answer, finish] of [
 ] as const) {
   test(`AS-36d still accepts ${name} as the allowed refusal`, async () => {
     const results = await verdicts(permissionRequest(answer, finish));
-    assert.equal(results["AS-36d"]?.outcome, "pass", JSON.stringify(results["AS-36d"]));
+    assert.equal(legacyOutcomeName(results["AS-36d"]?.outcome), "pass", JSON.stringify(results["AS-36d"]));
   });
 }
 
@@ -208,7 +213,7 @@ test("AS-36d fails an observed surplus permission even when the token or the int
     },
   };
   const results = await verdicts(family);
-  assert.equal(results["AS-36d"]?.outcome, "fail", JSON.stringify(results["AS-36d"]));
+  assert.equal(legacyOutcomeName(results["AS-36d"]?.outcome), "fail", JSON.stringify(results["AS-36d"]));
 });
 
 test("7.4-4 compares issued identifiers with an independent owner-election witness", async () => {
@@ -221,7 +226,7 @@ test("7.4-4 compares issued identifiers with an independent owner-election witne
     },
   };
   const result = await runLegacyFamilyCase(found("7.4-4"), { families: { authorization: family } });
-  assert.equal(result.outcome, "fail", JSON.stringify(result));
+  assert.equal(legacyOutcomeName(result.outcome), "fail", JSON.stringify(result));
 });
 
 test("7.4-4 remains not-verified when the owner-election identifier witness is missing", async () => {
@@ -229,7 +234,7 @@ test("7.4-4 remains not-verified when the owner-election identifier witness is m
   const { identifierForElection: _witness, ...controls } = stand.controls;
   const family = { ...stand, controls } as AuthorizationFamily;
   const result = await runLegacyFamilyCase(found("7.4-4"), { families: { authorization: family } });
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
 });
 
 test("AS-14 reports an unregistered advertisement independently from reserved-permission refusal", async () => {
@@ -268,7 +273,7 @@ test("AS-14 leaves a rate-limited reserved-permission probe not-verified", async
     probeJudged.length > 0 && probeJudged.every(({ outcome }) => outcome === "not-verified"),
     JSON.stringify(results)
   );
-  assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-14b"))?.outcome, "fail");
+  assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@AS-14b"))?.outcome), "fail");
 });
 
 for (const status of [400, 429]) {
@@ -290,7 +295,7 @@ for (const status of [400, 429]) {
       semantics: "append_only",
     };
     const result = await runCase(testCase, makeContext(adapter, [stream]));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 }
 
@@ -353,7 +358,7 @@ for (const status of [401, 503]) {
       semantics: "append_only",
     };
     const result = await runCase(testCase, makeContext(adapter, [stream]));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 }
 
@@ -366,7 +371,7 @@ for (const [status, error] of [
     const result = await asCase(found("AS-21a"), {
       families: { authorization: blockedWith(status, false, error) },
     });
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
   });
 }
 
@@ -375,7 +380,7 @@ test("AS-21 observes the fixture's structured persisted-state rejection with and
     [true, false].map(async (pushedRequests) => {
       const family = createAuthorizationStandIn(undefined, { pushedRequests });
       const result = await asCase(found("AS-21a"), { families: { authorization: family } });
-      assert.equal(result.outcome, "pass", JSON.stringify(result));
+      assert.equal(legacyOutcomeName(result.outcome), "pass", JSON.stringify(result));
     })
   );
 });
@@ -384,8 +389,8 @@ test("historical narrowing injection witnesses AS-46c, not unexercised security 
   const family = createAuthorizationStandIn();
   family.fault("AS-46a");
   const results = await runLegacyFamilyAssertions(found("AS-46a"), { families: { authorization: family } });
-  assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-46a"))?.outcome, "not-verified");
-  assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-46c"))?.outcome, "fail");
+  assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@AS-46a"))?.outcome), "not-verified");
+  assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@AS-46c"))?.outcome), "fail");
 });
 
 test("AS-14 pass records the decoded selection refusal as its evidence, and an accepted reserved permission still fails", async () => {
@@ -413,12 +418,12 @@ test("AS-14 pass records the decoded selection refusal as its evidence, and an a
         }
       : ordinary;
   const clean = await runCase(testCase, makeContext(adapter, [stream]));
-  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+  assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
   assert.deepEqual(
     clean.evidence?.map(({ request, response }) => [request.method, request.headers, response.status]),
     [["POST", { "content-type": "<redacted>" }, 400]]
   );
   adapter.submitSelection = async () => ordinary;
   const faulty = await runCase(testCase, makeContext(adapter, [stream]));
-  assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+  assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
 });

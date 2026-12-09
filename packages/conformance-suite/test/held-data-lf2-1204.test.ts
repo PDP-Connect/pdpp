@@ -8,6 +8,7 @@ import type { HeldDataFixture, HeldDataState } from "../src/harness/held-data-de
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { DELETE_BOUND, HELD_DATA_CASES, HOUR, T0 } from "../src/tests/held-data.ts";
 import { createHeldDataDeployment } from "./fixtures/held-data-deployment.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const target: TargetAdapter = {
   baseUrl: "https://fixture.invalid",
@@ -64,7 +65,7 @@ const observeAs =
 describe("held-data case ordering of observed failures and missing evidence", () => {
   it("P3 fails a surviving old-grant copy even when acquisitions were not observed", async () => {
     const clean = await run("P3-narrower-grant-does-not-relabel-an-old-acquisition", (fixture) => fixture);
-    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
     const result = await run("P3-narrower-grant-does-not-relabel-an-old-acquisition", (fixture) => {
       let narrowed = false;
       return {
@@ -87,7 +88,7 @@ describe("held-data case ordering of observed failures and missing evidence", ()
         },
       };
     });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 
   it("P3 still leaves a clean store unverified when acquisitions were not observed", async () => {
@@ -105,7 +106,7 @@ describe("held-data case ordering of observed failures and missing evidence", ()
         },
       };
     });
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   // Disposal finished before the deadline, so no overdue completion exists to judge, but the
@@ -128,6 +129,6 @@ describe("held-data case ordering of observed failures and missing evidence", ()
         };
       })
     );
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 });

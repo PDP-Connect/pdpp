@@ -16,6 +16,7 @@ import { buildRequirementsReport, readSpecText } from "../src/report/requirement
 import { runSuite } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { PROVIDER_ACTION_CASES } from "../src/tests/provider-action.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 function inMemoryProvider(fault?: string): OpenProviderAction {
   return (rights) => {
@@ -116,18 +117,18 @@ for (const testCase of PROVIDER_ACTION_CASES) {
       const adapter = Object.assign(new SelfTestAdapter(), openProviderAction && { openProviderAction });
       return runCase(testCase, makeContext(adapter, []));
     };
-    assert.equal((await run()).outcome, "not-verified");
-    assert.equal((await run(async () => null)).outcome, "not-verified");
+    assert.equal(legacyOutcomeName((await run()).outcome), "not-verified");
+    assert.equal(legacyOutcomeName((await run(async () => null)).outcome), "not-verified");
     const clean = await run(inMemoryProvider());
-    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
     if (testCase.caseId.endsWith("disclosure-failure-order")) {
-      assert.equal((await run(inMemoryProvider("safe-refusal"))).outcome, "pass");
+      assert.equal(legacyOutcomeName((await run(inMemoryProvider("safe-refusal"))).outcome), "pass");
     }
     assert.ok(defects[testCase.caseId]?.length);
     for (const defect of defects[testCase.caseId] ?? []) {
       // biome-ignore lint/performance/noAwaitInLoops: isolate one seeded failure at a time.
       const result = await run(inMemoryProvider(defect));
-      assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? result.outcome}`);
+      assert.equal(legacyOutcomeName(result.outcome), "fail", `${defect}: ${legacyDetail(result)}`);
     }
   });
 }
@@ -156,8 +157,8 @@ it("missing permission evidence skips all provider clauses before executing any 
   );
   assert.equal(result.length, 11);
   for (const clause of result) {
-    assert.equal(clause.result, "not-verified", clause.clauseId);
-    assert.ok(clause.cases.every((c) => c.outcome === "not-verified" && c.observation?.kind === "adapter-observed"));
+    assert.equal(clause.result, "not-run", clause.clauseId);
+    assert.ok(clause.cases.every((c) => c.outcome === "not-run" && c.observation?.kind === "adapter-observed"));
   }
 });
 
@@ -175,5 +176,5 @@ it("an absent result and unchanged provider journal are not a refusal", async ()
   });
   const c = PROVIDER_ACTION_CASES.find(({ caseId }) => caseId.endsWith("independent-read-and-action-rights"));
   assert.ok(c);
-  assert.equal((await runCase(c, makeContext(target, []))).outcome, "not-verified");
+  assert.equal(legacyOutcomeName((await runCase(c, makeContext(target, []))).outcome), "not-verified");
 });

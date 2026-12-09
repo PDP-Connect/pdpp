@@ -8,6 +8,7 @@ import type { ClientUnderTest } from "../src/harness/client-adapter.ts";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import { runSuite } from "../src/suite.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const PROVENANCE_POLICY = /provenance policy/u;
 const moduleUrl = new URL("../examples/accessor.mjs", import.meta.url);
@@ -42,10 +43,10 @@ for (const binding of ["query", "form", "par"]) {
     const report = await runSuite(make(), [selection, provenance], { createClientTarget: make });
     const observations = [...report.clauseCases, ...report.requirements.flatMap((r) => r.cases)];
     assert.deepEqual(
-      observations.map((r) => r.outcome),
+      observations.map((r) => legacyOutcomeName(r.outcome)),
       ["pass", "not-verified"]
     );
-    assert.match(observations[1]?.detail ?? "", PROVENANCE_POLICY);
+    assert.match(legacyDetail(observations[1]), PROVENANCE_POLICY);
   });
 
   it(`the example refuses unsupported processing permissions using ${binding}`, async () => {
@@ -53,7 +54,7 @@ for (const binding of ["query", "form", "par"]) {
     const report = await runSuite(make(), [unsupportedProcessing], { createClientTarget: make });
     const [observed] = report.requirements.flatMap((row) => row.cases);
     assert.ok(observed);
-    assert.equal(observed.outcome, "pass", observed.detail ?? "");
+    assert.equal(legacyOutcomeName(observed.outcome), "pass", legacyDetail(observed));
   });
 }
 
@@ -82,7 +83,7 @@ it("a client that retires a rejected bearer can complete a paginated baseline in
     await shared.teardown();
   }
   const missing = await runSuite(make(), [nextRead]);
-  assert.equal(missing.requirements.flatMap((r) => r.cases)[0]?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(missing.requirements.flatMap((r) => r.cases)[0]?.outcome), "not-verified");
 });
 
 it("a fresh accessor fixture must use the pinned client deployment and adapter configuration", async () => {
@@ -95,9 +96,9 @@ it("a fresh accessor fixture must use the pinned client deployment and adapter c
     runSuite(make(), [selection], { createClientTarget: differentFixture }),
     runSuite(make(), [selection], { createClientTarget: () => example() }),
   ]);
-  assert.equal(matching.clauseCases[0]?.outcome, "pass");
-  assert.equal(mismatched.clauseCases[0]?.outcome, "not-verified");
-  assert.equal(unpinned.clauseCases[0]?.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(matching.clauseCases[0]?.outcome), "pass");
+  assert.equal(legacyOutcomeName(mismatched.clauseCases[0]?.outcome), "not-verified");
+  assert.equal(legacyOutcomeName(unpinned.clauseCases[0]?.outcome), "not-verified");
 });
 
 it("an empty detail and a mismatched fixture selection cannot earn a pass", async () => {
@@ -125,7 +126,7 @@ it("an empty detail and a mismatched fixture selection cannot earn a pass", asyn
     }));
     // biome-ignore lint/performance/noAwaitInLoops: each mutation must use its own target and credential.
     const report = await runSuite(example(), [selection], { createClientTarget: factory });
-    assert.equal(report.clauseCases[0]?.outcome, "not-verified");
+    assert.equal(legacyOutcomeName(report.clauseCases[0]?.outcome), "not-verified");
   }
 });
 
@@ -144,7 +145,7 @@ it("a successful read on the bootstrap credential cannot prove use of the issued
     },
   }));
   const report = await runSuite(example(), [provenance], { createClientTarget: factory });
-  assert.equal(report.requirements.flatMap((r) => r.cases)[0]?.outcome, "fail");
+  assert.equal(legacyOutcomeName(report.requirements.flatMap((r) => r.cases)[0]?.outcome), "fail");
 });
 
 it("read-only application fixtures issue fresh credentials and require them on reads", async () => {
@@ -174,7 +175,7 @@ it("a fresh accessor fixture must serve the subject, release and exact role scop
   const base = (extra: object) => () => Object.assign(example(), extra);
   const outcome = async (factory: () => TargetAdapter, shared: object) => {
     const report = await runSuite(base(shared)(), [selection], { createClientTarget: factory });
-    return report.clauseCases[0]?.outcome;
+    return legacyOutcomeName(report.clauseCases[0]?.outcome);
   };
   const subject = pins("1");
   const reordered = { ...subject, artifactSha256: [...subject.artifactSha256].reverse() };
@@ -204,7 +205,7 @@ it("an isolated client case runs only on a factory target that names the same su
   const base = { subject: pins("acme"), production: release("1") };
   const run = async (factory: () => TargetAdapter) => {
     const report = await runSuite(Object.assign(example(), base), [selection], { createClientTarget: factory });
-    return report.clauseCases[0]?.outcome;
+    return legacyOutcomeName(report.clauseCases[0]?.outcome);
   };
   assert.equal(await run(withFields(base)), "pass");
   assert.equal(await run(withFields({ ...base, subject: pins("other") })), "not-verified");

@@ -13,6 +13,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 type Read = Awaited<ReturnType<LifecycleIntrospectionProbe["read"]>>;
 /** Decide what a read returns. `subject` is the first issued token; `controlReads` counts the earlier reads of any other token. */
@@ -79,7 +80,7 @@ function targetWith(override: Override, defect?: LifecycleDefect): TargetAdapter
 const outcomeOf = async (suffix: string, override: Override, defect?: LifecycleDefect) => {
   const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
   assert.ok(scenario, suffix);
-  return (await runCase(scenario, makeContext(targetWith(override, defect), []))).outcome;
+  return legacyOutcomeName((await runCase(scenario, makeContext(targetWith(override, defect), []))).outcome);
 };
 
 const unavailable: Override = (read) => (read.authorized ? read : { ...read, status: 503 });

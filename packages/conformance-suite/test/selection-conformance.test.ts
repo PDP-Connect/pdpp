@@ -46,6 +46,7 @@ import {
   select,
 } from "../src/tests/selection-resolution.ts";
 import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
+import { legacyDetail, legacyOutcomeName, legacyWhy } from "./legacy-outcome-kit.ts";
 
 const CLIENT = "synthetic-client";
 const INSTANCE = "synthetic-client-instance";
@@ -628,17 +629,17 @@ for (const testCase of SELECTION_REQUEST_SHAPE_CASES) {
     const adapter: TargetAdapter = new SelfTestAdapter();
     adapter.selectionFixture = async () => fixture();
     const clean = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
     adapter.selectionFixture = async () => fixture("accept-invalid");
     const faulty = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+    assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
     // A target that refuses every request shows no refusal the invalid variant caused: each cited record is a
     // refusal duty, so the case names the valid control it needs instead of failing it.
     adapter.selectionFixture = async () => ({ ...fixture(), submit: async () => ({ outcome: INVALID }) });
     const blanket = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(blanket.outcome, "not-verified", blanket.detail ?? "");
+    assert.equal(legacyOutcomeName(blanket.outcome), "not-verified", legacyDetail(blanket));
     // The target refused the valid control, so the developer acts on its answer.
-    assert.equal(blanket.cause, "target");
+    assert.equal(legacyWhy(blanket).cause, "target");
   });
 }
 
@@ -675,7 +676,7 @@ it("cursor-only selection uses a selectable stream and a valid bounded control b
       return responses[requests.length - 1] ?? null;
     };
     const { outcome } = await runCase(testCase, makeContext(adapter, seeded));
-    return { outcome, requests };
+    return { outcome: legacyOutcomeName(outcome), requests };
   }
 
   const streams = [untimed, cursorOnly, temporal];
@@ -740,7 +741,7 @@ for (const testCase of SELECTION_RESOLUTION_CASES) {
     assert.ok(defect);
     adapter.selectionFixture = async () => fixture();
     const clean = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
     if (testCase.caseId.endsWith(`/${TRACE_ONLY_PASS}`)) {
       assert.equal(clean.evidence, undefined);
     } else {
@@ -748,7 +749,7 @@ for (const testCase of SELECTION_RESOLUTION_CASES) {
     }
     adapter.selectionFixture = async () => fixture(defect);
     const faulty = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+    assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
   });
 }
 
@@ -757,14 +758,14 @@ it("a required-stream refusal passes on the access_denied exchange it rests on, 
   const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.selectionFixture = async () => fixture();
   const clean = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+  assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
   assert.deepEqual(
     clean.evidence?.map(({ response }) => response.status),
     [REFUSED.outcome.status]
   );
   adapter.selectionFixture = async () => fixture("issue-denied-choice");
   const faulty = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+  assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
 });
 
 it("an explicit instant minimum rejects a one-nanosecond loss at either end", async () => {
@@ -780,11 +781,11 @@ it("an explicit instant minimum rejects a one-nanosecond loss at either end", as
     adapter.selectionFixture = async () => fixture(defect);
     // biome-ignore lint/performance/noAwaitInLoops: Run independent full transactions for each defect.
     const faulty = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
-    assert.ok(faulty.detail?.includes(bound), faulty.detail ?? "");
+    assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
+    assert.ok(legacyDetail(faulty).includes(bound), legacyDetail(faulty));
   }
   const incomplete = await runCase(testCase, makeContext(new SelfTestAdapter(), []));
-  assert.equal(incomplete.outcome, "not-verified");
+  assert.equal(legacyOutcomeName(incomplete.outcome), "not-verified");
 });
 
 it("two-stream approval distinguishes malformed evidence from an unarranged or unread control", async () => {
@@ -805,8 +806,8 @@ it("two-stream approval distinguishes malformed evidence from an unarranged or u
     adapter.selectionFixture = async () => fixture(defect);
     // biome-ignore lint/performance/noAwaitInLoops: Each defect uses a separate owner transaction.
     const result = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(result.outcome, outcome, result.detail ?? "");
-    assert.ok(result.detail?.includes(evidence), result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
+    assert.ok(legacyDetail(result).includes(evidence), legacyDetail(result));
   }
 });
 
@@ -818,12 +819,12 @@ it("a missing approval artifact does not hide a contradictory required-field rev
   const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.selectionFixture = async () => fixture("unread-approval-artifact");
   const incomplete = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(incomplete.outcome, "not-verified");
-  assert.ok(incomplete.detail?.includes("approval artifact"));
+  assert.equal(legacyOutcomeName(incomplete.outcome), "not-verified");
+  assert.ok(legacyDetail(incomplete).includes("approval artifact"));
   adapter.selectionFixture = async () => fixture("unread-artifact-wrong-revision");
   const contradicted = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(contradicted.outcome, "fail");
-  assert.ok(contradicted.detail?.includes("revision input"));
+  assert.equal(legacyOutcomeName(contradicted.outcome), "fail");
+  assert.ok(legacyDetail(contradicted).includes("revision input"));
 });
 
 it("a temporary wider grant in the issuance journal fails even when the journal cannot be fully read", async () => {
@@ -836,12 +837,12 @@ it("a temporary wider grant in the issuance journal fails even when the journal 
     adapter.selectionFixture = async () => fixture(defect);
     // biome-ignore lint/performance/noAwaitInLoops: Each defect uses a separate owner transaction.
     const result = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? result.outcome}`);
-    assert.ok(result.detail?.includes("temporary grant included the removed field"), result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", `${defect}: ${legacyDetail(result)}`);
+    assert.ok(legacyDetail(result).includes("temporary grant included the removed field"), legacyDetail(result));
   }
   adapter.selectionFixture = async () => fixture("uninspectable-journal-clean");
   const incomplete = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(incomplete.outcome, "not-verified", incomplete.detail ?? "");
+  assert.equal(legacyOutcomeName(incomplete.outcome), "not-verified", legacyDetail(incomplete));
 });
 
 it("reviewed client display must equal the artifact display and must not be empty", async () => {
@@ -858,8 +859,8 @@ it("reviewed client display must equal the artifact display and must not be empt
     adapter.selectionFixture = async () => fixture(defect);
     // biome-ignore lint/performance/noAwaitInLoops: Each defect uses a separate owner transaction.
     const result = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(result.outcome, "fail", result.detail ?? "");
-    assert.ok(result.detail?.includes(evidence), result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+    assert.ok(legacyDetail(result).includes(evidence), legacyDetail(result));
   }
 });
 
@@ -872,15 +873,15 @@ it("the leap-second case accepts uppercase issuance, fails refusal and invalid a
   const normal = fixture();
   adapter.selectionFixture = async () => fixture("uppercase-bounds");
   const uppercase = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(uppercase.outcome, "pass", uppercase.detail ?? "");
+  assert.equal(legacyOutcomeName(uppercase.outcome), "pass", legacyDetail(uppercase));
   adapter.selectionFixture = async () => ({ ...normal, submit: async () => ({ outcome: INVALID }) });
   const refused = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(refused.outcome, "fail");
-  assert.ok(refused.detail?.includes("valid selection did not reach owner review"));
+  assert.equal(legacyOutcomeName(refused.outcome), "fail");
+  assert.ok(legacyDetail(refused).includes("valid selection did not reach owner review"));
   adapter.selectionFixture = async () => fixture("accept-invalid");
   const acceptedInvalid = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(acceptedInvalid.outcome, "fail");
-  assert.ok(acceptedInvalid.detail?.includes("UTC day without a leap second"));
+  assert.equal(legacyOutcomeName(acceptedInvalid.outcome), "fail");
+  assert.ok(legacyDetail(acceptedInvalid).includes("UTC day without a leap second"));
   adapter.selectionFixture = async () => ({
     ...normal,
     submit: async (details, options) => {
@@ -889,8 +890,8 @@ it("the leap-second case accepts uppercase issuance, fails refusal and invalid a
     },
   });
   const absent = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(absent.outcome, "not-verified");
-  assert.ok(absent.detail?.includes("No selection observation"));
+  assert.equal(legacyOutcomeName(absent.outcome), "not-verified");
+  assert.ok(legacyDetail(absent).includes("No selection observation"));
 });
 
 const before: AuthorizationReviewEvent = {
@@ -940,45 +941,51 @@ it("published privacy scope and the three archived refusal comparisons have inde
     adapter.authorizationPrivacyFixture = async () => ({ archive });
     return runCase(entry, makeContext(adapter, []));
   };
-  assert.equal((await run(inventory, clean)).outcome, "pass");
-  assert.equal((await run(comparison, clean)).outcome, "pass");
-  assert.equal((await run(inventory, { ...clean, observations: [] })).outcome, "fail");
+  assert.equal(legacyOutcomeName((await run(inventory, clean)).outcome), "pass");
+  assert.equal(legacyOutcomeName((await run(comparison, clean)).outcome), "pass");
+  assert.equal(legacyOutcomeName((await run(inventory, { ...clean, observations: [] })).outcome), "fail");
   assert.equal(
-    (
-      await run(inventory, {
-        ...clean,
-        observations: [],
-        published: [{ ...published, status: "unverified", variants: [] }],
-      })
-    ).outcome,
+    legacyOutcomeName(
+      (
+        await run(inventory, {
+          ...clean,
+          observations: [],
+          published: [{ ...published, status: "unverified", variants: [] }],
+        })
+      ).outcome
+    ),
     "pass"
   );
-  assert.equal((await run(comparison, { ...clean, observations: [] })).outcome, "not-verified");
+  assert.equal(legacyOutcomeName((await run(comparison, { ...clean, observations: [] })).outcome), "not-verified");
   const changed = { ...receipt, response: { ...receipt.response, transactionStates: ["changed"] } };
   assert.equal(
-    (
-      await run(comparison, {
-        ...clean,
-        observations: [{ ...observed, variants: { ...observed.variants, "temporal-capability": changed } }],
-      })
-    ).outcome,
+    legacyOutcomeName(
+      (
+        await run(comparison, {
+          ...clean,
+          observations: [{ ...observed, variants: { ...observed.variants, "temporal-capability": changed } }],
+        })
+      ).outcome
+    ),
     "fail"
   );
   assert.equal(
-    (
-      await run(comparison, {
-        ...clean,
-        observations: [
-          {
-            ...observed,
-            variants: {
-              ...observed.variants,
-              "view-availability": { ...changed, publicContextSha256: "6".repeat(64) },
+    legacyOutcomeName(
+      (
+        await run(comparison, {
+          ...clean,
+          observations: [
+            {
+              ...observed,
+              variants: {
+                ...observed.variants,
+                "view-availability": { ...changed, publicContextSha256: "6".repeat(64) },
+              },
             },
-          },
-        ],
-      })
-    ).outcome,
+          ],
+        })
+      ).outcome
+    ),
     "not-verified"
   );
 });
@@ -994,13 +1001,13 @@ it("interactive authorization privacy compares captured pre-authentication state
     reviewBoundary: { declined, ineligible: [before, authenticated, explained, completed, denied] },
   });
   const control = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(control.outcome, "pass", control.detail ?? "");
+  assert.equal(legacyOutcomeName(control.outcome), "pass", legacyDetail(control));
 
   adapter.authorizationPrivacyFixture = async () => ({
     reviewBoundary: { declined, ineligible: [before, authenticated, explained, denied, completed] },
   });
   const early = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(early.outcome, "fail", early.detail ?? "");
+  assert.equal(legacyOutcomeName(early.outcome), "fail", legacyDetail(early));
 
   const leaksBefore: AuthorizationReviewEvent = {
     ...before,
@@ -1010,7 +1017,7 @@ it("interactive authorization privacy compares captured pre-authentication state
     reviewBoundary: { declined, ineligible: [leaksBefore, authenticated, explained, completed, denied] },
   });
   const leaked = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(leaked.outcome, "fail", leaked.detail ?? "");
+  assert.equal(legacyOutcomeName(leaked.outcome), "fail", legacyDetail(leaked));
 });
 
 it("private review permits omitted explanations and rejects every misplaced or leaked diagnostic", async () => {
@@ -1028,28 +1035,35 @@ it("private review permits omitted explanations and rejects every misplaced or l
     adapter.authorizationPrivacyFixture = async () => ({ reviewBoundary: { declined: decline, ineligible } });
     return runCase(testCase, makeContext(adapter, []));
   };
-  assert.equal((await run(declined)).outcome, "pass", "the owner explanation is optional");
+  assert.equal(legacyOutcomeName((await run(declined)).outcome), "pass", "the owner explanation is optional");
   const blank = [before, authenticated, { ...explained, text: " " }, completed, denied] as const;
-  assert.equal((await run(blank)).outcome, "pass", "a blank explanation does not affect the client comparison");
-  assert.equal((await run(good)).outcome, "pass");
+  assert.equal(
+    legacyOutcomeName((await run(blank)).outcome),
+    "pass",
+    "a blank explanation does not affect the client comparison"
+  );
+  assert.equal(legacyOutcomeName((await run(good)).outcome), "pass");
   const changedDenial = {
     ...denied,
     transcript: { ...denied.transcript, headers: { ...denied.transcript.headers, "x-result": "different" } },
   };
-  assert.equal((await run([before, authenticated, completed, changedDenial])).outcome, "fail");
+  assert.equal(legacyOutcomeName((await run([before, authenticated, completed, changedDenial])).outcome), "fail");
   const later = { ...explained, text: "A second synthetic diagnostic." };
-  assert.equal((await run([before, authenticated, explained, completed, later, denied])).outcome, "fail");
+  assert.equal(
+    legacyOutcomeName((await run([before, authenticated, explained, completed, later, denied])).outcome),
+    "fail"
+  );
   const leaked: AuthorizationReviewEvent = {
     kind: "client",
     transcript: { ...denied.transcript, headers: { "x-review-detail": explained.text } },
   };
   assert.equal(
-    (await run([authenticated, explained, completed, leaked])).outcome,
+    legacyOutcomeName((await run([authenticated, explained, completed, leaked])).outcome),
     "fail",
     "observed leakage fails even when the pre-authentication capture is missing"
   );
   assert.equal(
-    (await run(good, [before, authenticated, completed, leaked])).outcome,
+    legacyOutcomeName((await run(good, [before, authenticated, completed, leaked])).outcome),
     "fail",
     "the private diagnostic must stay out of both client transcripts"
   );
@@ -1080,7 +1094,7 @@ it("privacy equivalence withholds a verdict on adapter-labelled values encoding 
   const declined = [capture("eligible"), authenticated, completed, denied];
   const ineligible = [capture("ineligible"), authenticated, completed, denied];
   adapter.authorizationPrivacyFixture = async () => ({ reviewBoundary: { declined, ineligible } });
-  assert.equal((await runCase(testCase, makeContext(adapter, []))).outcome, "not-verified");
+  assert.equal(legacyOutcomeName((await runCase(testCase, makeContext(adapter, []))).outcome), "not-verified");
 });
 
 it("ordinary PAR evidence withholds a verdict when differing URIs are unexplained", async () => {
@@ -1097,13 +1111,13 @@ it("ordinary PAR evidence withholds a verdict when differing URIs are unexplaine
   const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.authorizationPrivacyFixture = async () => ({ pushed: { eligible, ineligible } });
   const clean = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(clean.outcome, "not-verified", clean.detail ?? "");
+  assert.equal(legacyOutcomeName(clean.outcome), "not-verified", legacyDetail(clean));
 
   adapter.authorizationPrivacyFixture = async () => ({
     pushed: { eligible, ineligible: { ...ineligible, body: { ...ineligible.body, owner_can_approve: false } } },
   });
   const faulty = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+  assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
 });
 
 it("ordinary noninteractive evidence detects a fixture hint substituted for owner authentication", async () => {
@@ -1123,13 +1137,13 @@ it("ordinary noninteractive evidence detects a fixture hint substituted for owne
   const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.authorizationPrivacyFixture = async () => ({ noninteractive: captures });
   const clean = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+  assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
 
   adapter.authorizationPrivacyFixture = async () => ({
     noninteractive: { ...captures, withHint: authenticatedControl },
   });
   const faulty = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+  assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
 });
 
 it("a credential in an unauthenticated noninteractive capture fails even when the authenticated control did not complete", async () => {
@@ -1159,9 +1173,9 @@ it("a credential in an unauthenticated noninteractive capture fails even when th
     return await runCase(testCase, makeContext(adapter, []));
   };
   const withheld = await run(missingOwner);
-  assert.equal(withheld.outcome, "not-verified", withheld.detail ?? "");
+  assert.equal(legacyOutcomeName(withheld.outcome), "not-verified", legacyDetail(withheld));
   const leaked = await run(withCredential);
-  assert.equal(leaked.outcome, "fail", leaked.detail ?? "");
+  assert.equal(legacyOutcomeName(leaked.outcome), "fail", legacyDetail(leaked));
 });
 
 it("routes alternative budget-date wording to human review", async () => {
@@ -1174,8 +1188,8 @@ it("routes alternative budget-date wording to human review", async () => {
     adapter.selectionFixture = async () => fixture(defect);
     // biome-ignore lint/performance/noAwaitInLoops: Each wording uses a separate capture.
     const result = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
-    assert.ok(result.detail?.includes("Human review"));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.ok(legacyDetail(result).includes("Human review"));
   }
 });
 
@@ -1195,14 +1209,14 @@ it("checks the source-date fallback only when the retained date field has no mea
     adapter.selectionFixture = async () => ({ ...fixture(snapshot), budgetDateMeaning: null });
     // biome-ignore lint/performance/noAwaitInLoops: Each wording uses a separate local snapshot.
     const result = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(result.outcome, expected, `${snapshot}: ${result.detail ?? ""}`);
+    assert.equal(legacyOutcomeName(result.outcome), expected, `${snapshot}: ${legacyDetail(result)}`);
   }
   const adapter: TargetAdapter = new SelfTestAdapter();
   const { clientId, instanceId, submit } = fixture("source-recorded-date");
   adapter.selectionFixture = async () => ({ clientId, instanceId, submit });
   const unreadDeclaration = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(unreadDeclaration.outcome, "not-verified", unreadDeclaration.detail ?? "");
-  assert.ok(unreadDeclaration.detail?.includes("retained declaration"));
+  assert.equal(legacyOutcomeName(unreadDeclaration.outcome), "not-verified", legacyDetail(unreadDeclaration));
+  assert.ok(legacyDetail(unreadDeclaration).includes("retained declaration"));
 });
 
 it("temporal disclosure rejects omitted or contradictory controlled wording and leaves alternatives for review", async () => {
@@ -1221,7 +1235,7 @@ it("temporal disclosure rejects omitted or contradictory controlled wording and 
     adapter.selectionFixture = async () => fixture(defect);
     // biome-ignore lint/performance/noAwaitInLoops: Each controlled defect uses its own consent fixture.
     const result = await runCase(caseUnderTest, makeContext(adapter, []));
-    assert.equal(result.outcome, expected, result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
   }
 });
 
@@ -1254,8 +1268,8 @@ it("discriminates consent defects on one observed surface at a time", async () =
     adapter.selectionFixture = async () => fixture(defect);
     // biome-ignore lint/performance/noAwaitInLoops: Each mutant changes a single independent capture.
     const result = await runCase(caseUnderTest, makeContext(adapter, []));
-    assert.equal(result.outcome, expected, `${defect}: ${result.detail ?? ""}`);
-    assert.ok(result.detail?.includes(diagnostic), `${defect}: ${result.detail ?? ""}`);
+    assert.equal(legacyOutcomeName(result.outcome), expected, `${defect}: ${legacyDetail(result)}`);
+    assert.ok(legacyDetail(result).includes(diagnostic), `${defect}: ${legacyDetail(result)}`);
   }
 });
 
@@ -1270,7 +1284,7 @@ const resolutionCase = (suffix: string) => {
 async function runWith(testCase: (typeof SELECTION_RESOLUTION_CASES)[number], wrapped: SelectionFixture) {
   const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.selectionFixture = async () => wrapped;
-  return (await runCase(testCase, makeContext(adapter, []))).outcome;
+  return legacyOutcomeName((await runCase(testCase, makeContext(adapter, []))).outcome);
 }
 
 const forbiddenIssuance = (status: number) => ({
@@ -1371,7 +1385,7 @@ it("a 429 on the valid request-shape control is not a target failure", async () 
     submit: async () => ({ outcome: { status: 429 } }),
   });
   const result = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("a 429 on a malformed request-shape leg is not reported as a wrong refusal", async () => {
@@ -1388,7 +1402,7 @@ it("a 429 on a malformed request-shape leg is not reported as a wrong refusal", 
     },
   });
   const result = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 /**
@@ -1430,24 +1444,24 @@ it("a redirected invalid request fails when the owner's approval issues a grant 
       issuance: [{ phase: "approved", grant: { grant_id: "issued-for-invalid" } }],
     })
   );
-  assert.equal(result.outcome, "fail", result.detail ?? "");
-  assert.ok(result.detail?.includes("issued a correlated grant"), result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+  assert.ok(legacyDetail(result).includes("issued a correlated grant"), legacyDetail(result));
 });
 
 it("a redirected invalid request passes when the final answer is invalid_authorization_details", async () => {
   const result = await redirectedInvalid(async () => ({
     refusal: { outcome: { status: 400, errorCode: "invalid_authorization_details" } },
   }));
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("a redirected invalid request refused with a different error fails as a wrong refusal, not for reaching review", async () => {
   const result = await redirectedInvalid(async () => ({
     refusal: { outcome: { status: 400, errorCode: "access_denied" } },
   }));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
-  assert.ok(result.detail?.includes("terminal answer was access_denied"), result.detail ?? "");
-  assert.ok(!result.detail?.includes("reached owner review"), result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+  assert.ok(legacyDetail(result).includes("terminal answer was access_denied"), legacyDetail(result));
+  assert.ok(!legacyDetail(result).includes("reached owner review"), legacyDetail(result));
 });
 
 // RFC 6749 §4.1.2.1: temporarily_unavailable and server_error are the redirect form of 503 and 500. They describe the server's
@@ -1457,11 +1471,11 @@ for (const error of ["temporarily_unavailable", "server_error"]) {
     const result = await redirectedInvalid(async () => ({
       refusal: { outcome: { status: 400, errorCode: error } },
     }));
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 }
 
 it("a redirected invalid request that cannot be followed is Not verified", async () => {
   const result = await redirectedInvalid();
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });

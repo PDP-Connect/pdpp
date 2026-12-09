@@ -16,7 +16,6 @@
 //     body never runs, so it cannot accidentally report success
 //   - a case that cannot arrange its precondition is `not-verified`, naming the input
 
-import { interimLegacyCaseVerdict } from "../report/interim-legacy.ts";
 import type {
   AssertionOutcome,
   AssertionPlanItem,
@@ -31,7 +30,7 @@ import type {
 } from "../report/result.ts";
 import { assertCaseScope } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
-import { INPUT, isUndecidedOutcome, reason } from "../report/verdict.ts";
+import { INPUT, isUndecidedOutcome, ownerOf, reason } from "../report/verdict.ts";
 import type { ApplicabilityDecision, TopologyCondition } from "../requirements/applicability.ts";
 import { topologyDecision } from "../requirements/applicability.ts";
 import type { RequirementRecord } from "../requirements/catalog.ts";
@@ -403,7 +402,7 @@ export interface CaseContext {
  */
 export type CaseVerdict = {
   readonly observation?: CaseObservation;
-  /** Per-record verdicts. `runCase` projects them for the legacy report. */
+  /** Per-record verdicts. `runCase` redacts their reasons for the report. */
   readonly byRecord?: Readonly<Record<string, TypedCaseVerdict | CaseVerdictForRecord>>;
 } & (
   | { readonly outcome: "pass"; readonly evidence?: readonly Evidence[] }
@@ -721,18 +720,13 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
   return {
     ...observed,
     ...resultOf(verdict),
-    ...(verdict.byRecord && { byRecord: legacyByRecord(verdict.byRecord) }),
+    ...(verdict.byRecord && { byRecord: resultByRecord(verdict.byRecord) }),
     durationMs,
   };
 }
 
-function legacyByRecord(byRecord: NonNullable<CaseVerdict["byRecord"]>): NonNullable<CaseResult["byRecord"]> {
-  return Object.fromEntries(
-    Object.entries(byRecord).map(([id, verdict]) => [
-      id,
-      "reason" in verdict ? interimLegacyCaseVerdict(verdict) : verdict,
-    ])
-  );
+function resultByRecord(byRecord: NonNullable<CaseVerdict["byRecord"]>): NonNullable<CaseResult["byRecord"]> {
+  return Object.fromEntries(Object.entries(byRecord).map(([id, verdict]) => [id, redactedVerdict(verdict)]));
 }
 
 /**
@@ -770,9 +764,26 @@ function verdictOfStop(thrown: CaseStop | ProductAnswer): CaseVerdict {
   return stopVerdict(redactedStop(stopOutcomeOf(thrown)), stopEvidence(thrown));
 }
 
+/**
+ * The report shows a reason's suite-authored text with credentials removed, and the case's code unchanged. A programme
+ * reason (errata pending) says so, so a developer does not read it as a product failure.
+ */
+function redactedReason(typed: Reason): Reason {
+  const text = redactCredentials(typed.text);
+  return {
+    code: typed.code,
+    text: ownerOf(typed.code) === "programme" ? `Programme: errata pending; no product action. ${text}` : text,
+  };
+}
+
+/** A verdict with its reason redacted; a verdict that has none passes through. */
+function redactedVerdict<V extends TypedCaseVerdict | CaseVerdictForRecord>(verdict: V): V {
+  return "reason" in verdict && verdict.reason ? { ...verdict, reason: redactedReason(verdict.reason) } : verdict;
+}
+
 function resultOf(verdict: CaseVerdict) {
   if ("reason" in verdict) {
-    return interimLegacyCaseVerdict(verdict);
+    return redactedVerdict(verdict);
   }
   return verdict.outcome === "pass"
     ? { outcome: "pass" as const, ...(verdict.evidence && { evidence: verdict.evidence }) }

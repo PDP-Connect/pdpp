@@ -10,6 +10,7 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { compareCodePoints, compareRecordSortValues } from "../src/harness/record-order.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { MULTI_INSTANCE_CASES } from "../src/tests/multi-instance.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 // Frozen Core §8.12 gives these four rows their order. Each loopback response
 // is a fixed permutation, independent of the case's expected identity list.
@@ -119,7 +120,7 @@ for (const [name, order, outcome] of [
       };
     }
     const result = await runCase(conformanceCase, makeContext(adapter, []));
-    assert.equal(result.outcome, outcome, result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
     assert.deepEqual(requests, outcome === "not-verified" ? [] : ["/v1/streams/events/records?limit=4&order=asc"]);
   });
 }

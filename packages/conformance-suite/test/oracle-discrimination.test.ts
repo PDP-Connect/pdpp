@@ -77,7 +77,7 @@ import { VIEW_URI_RESOURCE_SERVER_CASES } from "../src/tests/view-uri-opacity.ts
 import { VIEW_CASES } from "../src/tests/views.ts";
 import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 import { TARGET_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
-import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 /** Detail-text patterns the blob cases match on, hoisted per useTopLevelRegex. */
 const BYTES_DO_NOT_MATCH = /do not match/u;
@@ -135,7 +135,7 @@ it("RS-1 fan-in uses default descending key order when the temporal sort field i
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(caseById("RS-33/list-sort-order-across-instances"), makeContext(adapter, streams));
-      assert.equal(result.outcome, expected, result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     } finally {
       await adapter.teardown();
     }
@@ -162,9 +162,8 @@ async function runAgainst(
         ? streams.map((stream) => ({ ...stream, expectedExplicitFieldSelection: true }))
         : streams;
     const result = await runCase(caseById(caseId), makeContext(adapter, declaredStreams));
-    return result.detail === undefined
-      ? { outcome: result.outcome }
-      : { outcome: result.outcome, detail: result.detail };
+    const detail = legacyDetail(result);
+    return detail === "" ? { outcome: result.outcome } : { outcome: result.outcome, detail };
   } finally {
     REVOCATION_TIMING.ceilingMs = savedCeiling;
     await adapter.teardown();
@@ -176,19 +175,19 @@ describe("negative oracles discriminate conforming from violating targets", () =
     it(`${caseId} passes a clean target and fails one with defect "${defect}"`, async () => {
       const clean = await runAgainst(caseId, []);
       assert.equal(
-        clean.outcome,
+        legacyOutcomeName(clean.outcome),
         "pass",
-        `${caseId} did not pass against the clean self-test target: ${clean.detail ?? "(no detail)"}`
+        `${caseId} did not pass against the clean self-test target: ${legacyDetail(clean)}`
       );
 
       const violating = await runAgainst(caseId, [defect]);
       assert.equal(
-        violating.outcome,
+        legacyOutcomeName(violating.outcome),
         "fail",
         `${caseId} did not fail against a target with defect "${defect}". The oracle cannot distinguish a conforming target from a violating one, so its passes carry no evidence.`
       );
       assert.ok(
-        violating.detail && violating.detail.length > 0,
+        (legacyDetail(violating).length ?? 0) > 0,
         `${caseId} failed without a detail; a failure with no explanation is not reviewable evidence.`
       );
     });
@@ -212,18 +211,18 @@ describe("RS-9 refusals require working list controls", () => {
           : fetch(input, init);
       });
       const result = await runAgainst(ownerCase, []);
-      assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
     });
   }
 
   it("leaves owner exclusivity unverified when the view alone is refused", async () => {
     const result = await runAgainst(ownerCase, ["omit-owner-views"]);
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("leaves client filter rejection unverified when the same grant cannot list records", async () => {
     const result = await runAgainst(clientCase, ["refuse-bare-granted-read"]);
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("leaves both cases unverified when the adapter omits their declaration facts", async () => {
@@ -232,11 +231,11 @@ describe("RS-9 refusals require working list controls", () => {
     try {
       const withoutViews = Object.create(adapter, { declaredViews: { value: undefined } }) as TargetAdapter;
       const owner = await runCase(caseById(ownerCase), makeContext(withoutViews, streams));
-      assert.equal(legacyOutcomeName(owner.outcome), "not-verified", owner.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(owner.outcome), "not-verified", legacyDetail(owner));
 
       const withoutMetadata = streams.map(({ expectedOwnerMetadata: _metadata, ...stream }) => stream);
       const client = await runCase(caseById(clientCase), makeContext(adapter, withoutMetadata));
-      assert.equal(legacyOutcomeName(client.outcome), "not-verified", client.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(client.outcome), "not-verified", legacyDetail(client));
     } finally {
       await adapter.teardown();
     }
@@ -255,7 +254,7 @@ describe("positive controls hold", () => {
   ]) {
     it(`${caseId} passes against the clean self-test target`, async () => {
       const result = await runAgainst(caseId, []);
-      assert.equal(result.outcome, "pass", `${caseId}: ${result.detail ?? "(no detail)"}`);
+      assert.equal(legacyOutcomeName(result.outcome), "pass", `${caseId}: ${legacyDetail(result)}`);
     });
   }
 });
@@ -271,7 +270,7 @@ it("ordinary continuation reports the unobserved owner subject when its independ
     ]) {
       // biome-ignore lint/performance/noAwaitInLoops: each case reads the same synthetic namespace in isolation.
       const result = await runCase(caseById(caseId), makeContext(adapter, streams));
-      const detail = result.detail ?? "(no detail)";
+      const detail = legacyDetail(result);
       assert.equal(legacyOutcomeName(result.outcome), "not-verified", detail);
       assert.ok(detail.includes("observed the owner fields selection"), detail);
       assert.ok(
@@ -286,12 +285,12 @@ it("ordinary continuation reports the unobserved owner subject when its independ
 
 it("RS-19/revoked-grant-refused accepts a resource server that lags revocation inside the 60-second ceiling", async () => {
   const lagged = await runAgainst("RS-19/revoked-grant-refused", ["lag-revocation-within-ceiling"]);
-  assert.equal(lagged.outcome, "pass", lagged.detail ?? "(no detail)");
+  assert.equal(legacyOutcomeName(lagged.outcome), "pass", legacyDetail(lagged));
 });
 
 it("AS-6/unregistered-purpose-not-rejected skips, not fails, a refusal under local purpose policy", async () => {
   const result = await runAgainst("AS-6/unregistered-purpose-not-rejected", ["reject-purpose-by-local-policy"]);
-  assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 describe("projection oracles judge the resolved allowlist, not the request", () => {
@@ -318,7 +317,7 @@ describe("projection oracles judge the resolved allowlist, not the request", () 
   ]) {
     it(`${caseId} passes an AS that resolves the request wider than it named`, async () => {
       const result = await runAgainst(caseId, ["resolve-extra-field-into-narrowed-grant"], fixtures);
-      assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     });
   }
 });
@@ -358,7 +357,7 @@ it("RS-7 changes ordinary fields and preserves consent time and the cursor", asy
       caseById("RS-7/sync-eligibility-computed-on-the-authorized-projection"),
       makeContext(adapter, streams)
     );
-    assert.equal(result.outcome, "pass", result.detail ?? "Expected both projection controls to complete");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     assert.deepEqual(writes, ["notes", "title"]);
   } finally {
     await adapter.teardown();
@@ -419,12 +418,12 @@ for (const problem of [
     });
     const observed = await runAgainst("RS-7/sync-eligibility-computed-on-the-authorized-projection", []);
     assert.ok(mutated, "must exercise a non-empty resumed change with the actual committed marker");
-    assert.equal(observed.outcome, "fail", observed.detail ?? "");
+    assert.equal(legacyOutcomeName(observed.outcome), "fail", legacyDetail(observed));
     if (problem === "dropped update") {
-      assert.match(observed.detail ?? "", TERMINAL_DELTA_OMITTED_RECORD);
+      assert.match(legacyDetail(observed), TERMINAL_DELTA_OMITTED_RECORD);
     }
     if (problem === "stale value") {
-      assert.match(observed.detail ?? "", EXACT_COMMITTED_VALUE);
+      assert.match(legacyDetail(observed), EXACT_COMMITTED_VALUE);
     }
   });
 }
@@ -462,17 +461,17 @@ describe("RS-12 attributes a foreign 200 only to a record the seeded subject alo
 
   it("passes when the foreign subject's own store holds the same records", async () => {
     const result = await runRs12(new AlikeStores(undefined, new Set<Defect>(["ignore-subject-scope"])));
-    assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 
   it("skips, not fails, when the foreign store's content is unknown", async () => {
     const result = await runRs12(new UnknownForeignStore(undefined, new Set<Defect>(["ignore-subject-scope"])));
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("skips, not fails, when the hook exists but returns null (unknown)", async () => {
     const result = await runRs12(new NullForeignStore(undefined, new Set<Defect>(["ignore-subject-scope"])));
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });
 
@@ -491,7 +490,7 @@ it("RS-14 accepts equivalent metadata with reordered object keys", async () => {
       caseById("RS-14/owner-metadata-full-current-document"),
       makeContext(adapter, reordered)
     );
-    assert.equal(result.outcome, "pass", result.detail ?? "RS-14 rejected reordered metadata");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   } finally {
     await adapter.teardown();
   }
@@ -516,7 +515,7 @@ it("RS-14 accepts equivalent metadata with a reordered required array", async ()
       caseById("RS-14/owner-metadata-full-current-document"),
       makeContext(adapter, reordered)
     );
-    assert.equal(result.outcome, "pass", result.detail ?? "RS-14 rejected a reordered required array");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   } finally {
     await adapter.teardown();
   }
@@ -544,19 +543,19 @@ describe("AS-10 observes the issuance decision for the same consumed grant", () 
     const adapter = new SingleUseSelfTestAdapter();
     Object.defineProperty(adapter, "reissueAgainstConsumedGrant", { value: undefined });
     const result = await runSingleUseCase(adapter);
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("passes on a refusal from the synthetic target's actual issuance path", async () => {
     const result = await runSingleUseCase(new SingleUseSelfTestAdapter());
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     assert.deepEqual(result.evidence ?? [], [], "the stand-in decided this in its own process, so no request is cited");
   });
 
   it("fails when the same issuance path issues another token", async () => {
     const adapter = new SingleUseSelfTestAdapter(new Set(["reissue-consumed-single-use-grant"]));
     const result = await runSingleUseCase(adapter);
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
     assert.deepEqual(result.evidence ?? [], [], "the stand-in decided this in its own process, so no request is cited");
     assert.doesNotMatch(JSON.stringify(result), SYNTHETIC_TOKEN_PATTERN);
   });
@@ -573,7 +572,7 @@ describe("AS-10 observes the issuance decision for the same consumed grant", () 
         },
       });
     const result = await runSingleUseCase(adapter);
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     assert.equal(result.evidence?.[0]?.response.status, 200);
   });
 
@@ -586,7 +585,7 @@ describe("AS-10 observes the issuance decision for the same consumed grant", () 
       return { ...result, grantId: "unrelated" };
     };
     const result = await runSingleUseCase(adapter);
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });
 
@@ -690,7 +689,11 @@ describe("AS-19 replay oracle discriminates genuine token-endpoint code replay",
         caseById("AS-19/authorization-code-redemption-is-not-replayable"),
         makeContext(adapter as TargetAdapter, streams)
       );
-      assert.equal(result.outcome, "pass", `expected pass, got ${result.outcome}: ${result.detail ?? ""}`);
+      assert.equal(
+        legacyOutcomeName(result.outcome),
+        "pass",
+        `expected pass, got ${result.outcome}: ${legacyDetail(result)}`
+      );
     } finally {
       await adapter.teardown();
     }
@@ -705,8 +708,12 @@ describe("AS-19 replay oracle discriminates genuine token-endpoint code replay",
         caseById("AS-19/authorization-code-redemption-is-not-replayable"),
         makeContext(adapter as TargetAdapter, streams)
       );
-      assert.equal(result.outcome, "fail", `expected fail, got ${result.outcome}: ${result.detail ?? ""}`);
-      assert.ok(result.detail && result.detail.length > 0, "failure must carry a detail");
+      assert.equal(
+        legacyOutcomeName(result.outcome),
+        "fail",
+        `expected fail, got ${result.outcome}: ${legacyDetail(result)}`
+      );
+      assert.ok((legacyDetail(result).length ?? 0) > 0, "failure must carry a detail");
     } finally {
       await adapter.teardown();
     }
@@ -721,7 +728,11 @@ describe("AS-19 replay oracle discriminates genuine token-endpoint code replay",
         caseById("AS-19/authorization-code-redemption-is-not-replayable"),
         makeContext(adapter as TargetAdapter, streams)
       );
-      assert.equal(result.outcome, "fail", `expected fail, got ${result.outcome}: ${result.detail ?? ""}`);
+      assert.equal(
+        legacyOutcomeName(result.outcome),
+        "fail",
+        `expected fail, got ${result.outcome}: ${legacyDetail(result)}`
+      );
     } finally {
       await adapter.teardown();
     }
@@ -1012,7 +1023,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
 
   it("passes when the fetched bytes match the stored upload exactly", async () => {
     const result = await runBlobCase("correct");
-    assert.equal(result.outcome, "pass");
+    assert.equal(legacyOutcomeName(result.outcome), "pass");
   });
 
   it("requires the blob instance both in the served reference and on the fetch endpoint", async () => {
@@ -1020,37 +1031,37 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
     const good = await runBlobCase("blob-instance-required", false, caseId);
     const missingFromReference = await runBlobCase("blob-instance-missing-from-ref", false, caseId);
     const optionalEndpointParam = await runBlobCase("blob-instance-optional", false, caseId);
-    assert.equal(good.outcome, "pass", good.detail ?? "");
-    assert.equal(missingFromReference.outcome, "fail", missingFromReference.detail ?? "");
-    assert.equal(optionalEndpointParam.outcome, "fail", optionalEndpointParam.detail ?? "");
+    assert.equal(legacyOutcomeName(good.outcome), "pass", legacyDetail(good));
+    assert.equal(legacyOutcomeName(missingFromReference.outcome), "fail", legacyDetail(missingFromReference));
+    assert.equal(legacyOutcomeName(optionalEndpointParam.outcome), "fail", legacyDetail(optionalEndpointParam));
   });
 
   it("fails when the server returns different bytes than were stored", async () => {
     const result = await runBlobCase("wrong-bytes");
-    assert.equal(result.outcome, "fail");
-    assert.match(result.detail ?? "", BYTES_DO_NOT_MATCH);
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
+    assert.match(legacyDetail(result), BYTES_DO_NOT_MATCH);
   });
 
   it("fails when the server returns an empty 200 instead of the blob", async () => {
     const result = await runBlobCase("empty-200");
-    assert.equal(result.outcome, "fail");
-    assert.match(result.detail ?? "", BYTES_DO_NOT_MATCH);
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
+    assert.match(legacyDetail(result), BYTES_DO_NOT_MATCH);
   });
 
   it("passes using an independent sha256 digest + length instead of retained rawBytes", async () => {
     const result = await runBlobCase("correct", true);
-    assert.equal(result.outcome, "pass");
+    assert.equal(legacyOutcomeName(result.outcome), "pass");
   });
 
   it("fails a digest check when the served bytes disagree with the recorded digest", async () => {
     const result = await runBlobCase("wrong-bytes", true);
-    assert.equal(result.outcome, "fail");
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
   });
 
   it("fails a direct 200 that omits Cache-Control", async () => {
     const result = await runBlobCase("missing-cache-control");
-    assert.equal(result.outcome, "fail");
-    assert.match(result.detail ?? "", CACHE_CONTROL_PATTERN);
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
+    assert.match(legacyDetail(result), CACHE_CONTROL_PATTERN);
   });
 
   it("skips a valid 302 to a signed URL without following it", async () => {
@@ -1061,18 +1072,18 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
 
   it("fails a 302 that omits Location", async () => {
     const result = await runBlobCase("redirect-malformed");
-    assert.equal(result.outcome, "fail");
-    assert.match(result.detail ?? "", LOCATION_PATTERN);
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
+    assert.match(legacyDetail(result), LOCATION_PATTERN);
     assert.equal(redirectTargetHit, false);
   });
 
   it("judges redirect no-store independently of the Location header", async () => {
     const cacheable = await runBlobCase("redirect-cacheable");
-    assert.equal(cacheable.outcome, "fail");
-    assert.equal(outcomeForRecord(cacheable, "8.L2374a")?.outcome, "fail");
+    assert.equal(legacyOutcomeName(cacheable.outcome), "fail");
+    assert.equal(legacyOutcomeName(outcomeForRecord(cacheable, "8.L2374a")?.outcome), "fail");
     const missingLocation = await runBlobCase("redirect-malformed");
-    assert.equal(missingLocation.outcome, "fail");
-    assert.equal(outcomeForRecord(missingLocation, "8.L2374a")?.outcome, "pass");
+    assert.equal(legacyOutcomeName(missingLocation.outcome), "fail");
+    assert.equal(legacyOutcomeName(outcomeForRecord(missingLocation, "8.L2374a")?.outcome), "pass");
   });
 
   describe("RS-1/blob-ref-mime-type-valid reads the blob_ref a served record carries", () => {
@@ -1080,30 +1091,30 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
 
     it("passes records whose blob_ref.mime_type is a media type", async () => {
       const result = await runBlobCase("records-valid-mime", false, CASE_ID);
-      assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     });
 
     it("fails a record whose blob_ref.mime_type is not a media type", async () => {
       const result = await runBlobCase("records-invalid-mime", false, CASE_ID);
-      assert.equal(result.outcome, "fail");
-      assert.match(result.detail ?? "", NOT_A_MEDIA_TYPE);
+      assert.equal(legacyOutcomeName(result.outcome), "fail");
+      assert.match(legacyDetail(result), NOT_A_MEDIA_TYPE);
     });
 
     for (const mode of ["records-mixed-valid-and-numeric-mime", "records-numeric-mime", "records-null-mime"] as const) {
       it(`fails a present non-string mime_type (${mode})`, async () => {
         const result = await runBlobCase(mode, false, CASE_ID);
-        assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
+        assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
       });
     }
 
     it("skips, not passes, a blob_ref that carries no mime_type at all", async () => {
       const result = await runBlobCase("records-blob-ref-without-mime", false, CASE_ID);
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     });
 
     it("skips, not passes, when no served record carries a blob_ref", async () => {
       const result = await runBlobCase("records-no-blob-ref", false, CASE_ID);
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     });
   });
 
@@ -1112,19 +1123,19 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
 
     it("passes a valid 302 without following it", async () => {
       const result = await runBlobCase("redirect-valid", false, CASE_ID);
-      assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
       assert.equal(redirectTargetHit, false);
     });
 
     it("fails a 302 that omits Location", async () => {
       const result = await runBlobCase("redirect-malformed", false, CASE_ID);
-      assert.equal(result.outcome, "fail");
-      assert.match(result.detail ?? "", LOCATION_PATTERN);
+      assert.equal(legacyOutcomeName(result.outcome), "fail");
+      assert.match(legacyDetail(result), LOCATION_PATTERN);
     });
 
     it("is unsupported, not passed, for a direct 200", async () => {
       const result = await runBlobCase("correct", false, CASE_ID);
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     });
   });
 
@@ -1133,13 +1144,13 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
 
     it("passes when the server refuses a real blob id the grant does not reference", async () => {
       const result = await runBlobCase("enforces-out-of-grant-blob", false, CASE_ID);
-      assert.equal(result.outcome, "pass");
+      assert.equal(legacyOutcomeName(result.outcome), "pass");
     });
 
     it("fails when the server serves a blob outside the grant to a valid token", async () => {
       const result = await runBlobCase("leaks-out-of-grant-blob", false, CASE_ID);
-      assert.equal(result.outcome, "fail");
-      assert.match(result.detail ?? "", OVERBROAD_ACCESS_PATTERN);
+      assert.equal(legacyOutcomeName(result.outcome), "fail");
+      assert.match(legacyDetail(result), OVERBROAD_ACCESS_PATTERN);
     });
 
     it("skips when the adapter supplies no outOfGrantBlobId", async () => {
@@ -1157,7 +1168,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
       try {
         const result = await runCase(caseById(CASE_ID), makeContext(adapter, streams));
         assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-        assert.match(result.detail ?? "", OUT_OF_GRANT_BLOB_HOOK);
+        assert.match(legacyDetail(result), OUT_OF_GRANT_BLOB_HOOK);
       } finally {
         await closeLoopback(server);
         await inner.teardown();
@@ -1184,13 +1195,13 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
 
     it("passes when the server refuses a blob fetch carrying no token", async () => {
       const result = await runBlobCase("enforces-unauthenticated", false, CASE_ID);
-      assert.equal(result.outcome, "pass");
+      assert.equal(legacyOutcomeName(result.outcome), "pass");
     });
 
     it("fails when the server serves a blob to a request carrying no token", async () => {
       const result = await runBlobCase("leaks-unauthenticated", false, CASE_ID);
-      assert.equal(result.outcome, "fail");
-      assert.match(result.detail ?? "", UNAUTHORIZED_ACCESS_PATTERN);
+      assert.equal(legacyOutcomeName(result.outcome), "fail");
+      assert.match(legacyDetail(result), UNAUTHORIZED_ACCESS_PATTERN);
     });
 
     // Refusal is evidence only after this token successfully reads the blob.
@@ -1226,8 +1237,8 @@ describe("multi-instance list-records cases skip, naming the hook, on a target w
         // method would otherwise be inherited.
         const withoutHook = Object.create(inner, { issueMultiInstanceGrant: { value: undefined } }) as TargetAdapter;
         const result = await runCase(caseById(caseId), makeContext(withoutHook, streams));
-        assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
-        assert.match(result.detail ?? "", MULTI_INSTANCE_HOOK);
+        assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+        assert.match(legacyDetail(result), MULTI_INSTANCE_HOOK);
       } finally {
         await inner.teardown();
       }
@@ -1276,8 +1287,8 @@ describe("the single-instance owner read needs independent scope and a working e
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(caseById(caseId), makeContext(adapter, streams));
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
-      assert.ok(result.detail?.includes("singleInstanceOwnerReadFixture"));
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+      assert.ok(legacyDetail(result).includes("singleInstanceOwnerReadFixture"));
     } finally {
       await adapter.teardown();
     }
@@ -1289,8 +1300,8 @@ describe("the single-instance owner read needs independent scope and a working e
       throw new Error("Connection inventory unavailable");
     });
     const result = await runCase(caseById(caseId), makeContext(adapter, []));
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
-    assert.equal(result.detail, "singleInstanceOwnerReadFixture failed while arranging the case.");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.equal(legacyDetail(result), "singleInstanceOwnerReadFixture failed while arranging the case.");
   });
 
   it("skips without reading with the selector omitted when the explicit control misses", async () => {
@@ -1303,7 +1314,7 @@ describe("the single-instance owner read needs independent scope and a working e
         Promise.resolve({ ...fixture, id: "pdpp-conformance-absent" })
       );
       const result = await runCase(caseById(caseId), makeContext(adapter, streams));
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
       assert.deepEqual(
         result.evidence?.map(({ request, response }) => [request.method, response.status]),
         [["GET", 404]]
@@ -1321,8 +1332,8 @@ describe("the single-instance client read needs independent scope and a working 
     const adapter = new SelfTestAdapter();
     t.mock.method(adapter, "singleInstanceClientReadFixture", () => Promise.resolve(null));
     const result = await runCase(caseById(caseId), makeContext(adapter, []));
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
-    assert.ok(result.detail?.includes("singleInstanceClientReadFixture"));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.ok(legacyDetail(result).includes("singleInstanceClientReadFixture"));
   });
 
   it("sends no detail GET when the frozen grant cannot establish the seeded record's scope", async (t) => {
@@ -1349,7 +1360,7 @@ describe("the single-instance client read needs independent scope and a working 
         rawGrant = variant;
         // biome-ignore lint/performance/noAwaitInLoops: each leg uses the current grant readback.
         const result = await runCase(caseById(caseId), makeContext(adapter, streams));
-        assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
+        assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
       }
       assert.equal(fetchSpy.mock.callCount(), 0);
     } finally {
@@ -1368,7 +1379,7 @@ describe("the single-instance client read needs independent scope and a working 
         Promise.resolve(Response.json({}, { status: 503, headers: { "PDPP-Version": "0.1" } }))
       );
       const result = await runCase(caseById(caseId), makeContext(adapter, streams));
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
       assert.equal(fetchSpy.mock.callCount(), 1);
       const [exchange] = result.evidence ?? [];
       assert.ok(exchange);
@@ -1465,7 +1476,7 @@ describe("single-instance read payload", () => {
         });
         const test = caseById(`RS-23/${role}-single-instance-read-allows-omitted-selector`);
         const result = await runCase(test, makeContext(adapter, []));
-        assert.equal(result.outcome, scenario.outcome, result.detail ?? "");
+        assert.equal(legacyOutcomeName(result.outcome), scenario.outcome, legacyDetail(result));
         assert.equal(fetchSpy.mock.callCount(), scenario.selectors.length);
         assert.deepEqual(
           (result.evidence ?? []).map((exchange) => [
@@ -1491,8 +1502,8 @@ describe("the owner fan-in delete case sends no DELETE unless the adapter vouche
 
   it("skips with zero DELETE calls when the adapter does not declare the namespace disposable", async () => {
     const { result, deletes } = await runCountingDeletes(undeclared(), OWNER_CASE);
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
-    assert.match(result.detail ?? "", OWNER_NAMESPACE_DISPOSITION);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.match(legacyDetail(result), OWNER_NAMESPACE_DISPOSITION);
     assert.deepEqual(deletes, []);
   });
 
@@ -1502,7 +1513,7 @@ describe("the owner fan-in delete case sends no DELETE unless the adapter vouche
   ] as const) {
     it(`still sends zero DELETE calls to a target with defect "${defect}" when undeclared`, async () => {
       const { result, deletes } = await runCountingDeletes(undeclared([defect]), OWNER_CASE);
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
       assert.deepEqual(deletes, []);
     });
   }
@@ -1512,13 +1523,13 @@ describe("the owner fan-in delete case sends no DELETE unless the adapter vouche
       undeclared(["allow-owner-fan-in-detail-without-instance"]),
       OWNER_CASE
     );
-    assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
     assert.deepEqual(deletes, []);
   });
 
   it("passes a clean declared target and sends DELETE only after the declaration", async () => {
     const { result, deletes } = await runCountingDeletes(new SelfTestAdapter(), OWNER_CASE);
-    assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     assert.equal(deletes.length, 3);
   });
 });
@@ -1545,19 +1556,19 @@ describe("tombstone and window cases delete only declared disposable records, bo
       it(`${caseId} skips when DELETE returns ${status} before any tombstone can be observed`, async () => {
         const { result, deletes } = await runCountingDeletes(new SelfTestAdapter(), caseId, undefined, status);
         assert.equal(deletes.length, 1);
-        assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
+        assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
       });
     }
 
     it(`${caseId} sends zero DELETE calls and skips when no disposableOwnerRecords are declared`, async () => {
       const { result, deletes } = await runCountingDeletes(new SelfTestAdapter(), caseId, withoutDeclaration);
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
       assert.deepEqual(deletes, []);
     });
 
     it(`${caseId} sends zero DELETE calls when a declared id does not match the observed instance`, async () => {
       const { result, deletes } = await runCountingDeletes(new SelfTestAdapter(), caseId, withOtherInstance);
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
       assert.deepEqual(deletes, []);
     });
 
@@ -1566,8 +1577,8 @@ describe("tombstone and window cases delete only declared disposable records, bo
         new SelfTestAdapter(undefined, new Set<Defect>(["owner-delete-returns-200"])),
         caseId
       );
-      assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
-      assert.match(result.detail ?? "", ONLY_204_SUCCESS);
+      assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+      assert.match(legacyDetail(result), ONLY_204_SUCCESS);
       assert.ok(deletes.length > 0);
     });
   }
@@ -1575,7 +1586,7 @@ describe("tombstone and window cases delete only declared disposable records, bo
   for (const caseId of DELETING_CASES) {
     it(`${caseId} names the observed instance in every DELETE it sends`, async () => {
       const { result, deletes } = await runCountingDeletes(new SelfTestAdapter(), caseId);
-      assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
       assert.ok(deletes.length > 0);
       for (const url of deletes) {
         assert.ok(new URL(url).searchParams.get("instance_id"), url);
@@ -1627,7 +1638,7 @@ it("AS-15/final-approval-artifact-carries-resolved-terms compares the artifact w
       caseById("AS-15/final-approval-artifact-carries-resolved-terms"),
       makeContext(adapter, streams)
     );
-    assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   } finally {
     await adapter.teardown();
   }
@@ -1659,9 +1670,9 @@ describe("AS-15 claim binding in the synthetic review format", () => {
         caseById("AS-15/rendered-client-claims-bound-with-attribution"),
         makeContext(adapter, streams)
       );
-      assert.equal(result.outcome, outcome, result.detail ?? "(no detail)");
+      assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
       if (untagged) {
-        assert.ok(result.detail?.includes("format"), result.detail ?? "(no detail)");
+        assert.ok(legacyDetail(result).includes("format"), legacyDetail(result));
       }
     });
   }
@@ -1757,7 +1768,7 @@ describe("Core record evidence, references and freshness wire controls", () => {
       const result = await runWireFixture("RS-28/served-evidence-stays-inside-record-envelope", (url) =>
         url.pathname.endsWith("/records") ? { object: "list", data: [record] } : record
       );
-      assert.equal(result.outcome, expected, result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     }
   });
 
@@ -1797,7 +1808,7 @@ describe("Core record evidence, references and freshness wire controls", () => {
         },
         { resourceReferenceFixture: () => Promise.resolve(fixture) }
       );
-      assert.equal(result.outcome, expected, result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     }
   });
 
@@ -1825,7 +1836,7 @@ describe("Core record evidence, references and freshness wire controls", () => {
         (url) => (url.pathname.endsWith("/records") ? { object: "list", data: [returned] } : returned),
         { sparseProjectionFixture }
       );
-      assert.equal(result.outcome, expected, result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     }
   });
 
@@ -1843,7 +1854,7 @@ describe("Core record evidence, references and freshness wire controls", () => {
     ] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: Each response uses a separate loopback fixture.
       const result = await runWireFixture(caseId, () => metadata, topology);
-      assert.equal(result.outcome, expected, result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     }
   });
 
@@ -1860,15 +1871,15 @@ describe("Core record evidence, references and freshness wire controls", () => {
       }),
       topology
     );
-    assert.equal(omitted.outcome, "pass", omitted.detail ?? "");
-    assert.equal(partial.outcome, "fail", partial.detail ?? "");
-    assert.equal(outcomeForRecord(omitted, "8.L2054b")?.outcome, "pass");
-    assert.equal(outcomeForRecord(partial, "8.L2054b")?.outcome, "fail");
+    assert.equal(legacyOutcomeName(omitted.outcome), "pass", legacyDetail(omitted));
+    assert.equal(legacyOutcomeName(partial.outcome), "fail", legacyDetail(partial));
+    assert.equal(legacyOutcomeName(outcomeForRecord(omitted, "8.L2054b")?.outcome), "pass");
+    assert.equal(legacyOutcomeName(outcomeForRecord(partial, "8.L2054b")?.outcome), "fail");
     const issuer = "https://fixture.invalid/one-of-many";
     const enumerable = await runWireFixture(caseId, () => ({ resource, authorization_servers: [issuer] }), {
       expectedAuthorizationServers: [issuer],
     });
-    assert.equal(enumerable.outcome, "pass");
+    assert.equal(legacyOutcomeName(enumerable.outcome), "pass");
     assert.equal(legacyOutcomeName(outcomeForRecord(enumerable, "8.L2054b")?.outcome), "not-verified");
   });
 
@@ -1897,7 +1908,7 @@ describe("Core record evidence, references and freshness wire controls", () => {
           ? { object: "list", data: [{ name: stream, freshness }] }
           : { object: "stream_metadata", name: stream, freshness };
       });
-      assert.equal(result.outcome, expected, result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     }
   });
 });
@@ -2082,7 +2093,7 @@ describe("staged field refusal and sync visibility", () => {
     ] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each planned fault owns an isolated loopback fixture.
       const result = await fieldCase(caseId, fault);
-      assert.equal(result.outcome, expected, `${fault}: ${result.detail ?? ""}`);
+      assert.equal(legacyOutcomeName(result.outcome), expected, `${fault}: ${legacyDetail(result)}`);
     }
   });
 
@@ -2131,7 +2142,11 @@ describe("staged field refusal and sync visibility", () => {
         },
         { sparseProjectionFixture: () => Promise.resolve(fixture) }
       );
-      assert.equal(result.outcome, mode === "clean" ? "pass" : "fail", `${mode}: ${result.detail ?? ""}`);
+      assert.equal(
+        legacyOutcomeName(result.outcome),
+        mode === "clean" ? "pass" : "fail",
+        `${mode}: ${legacyDetail(result)}`
+      );
     }
   });
 
@@ -2193,7 +2208,11 @@ describe("staged field refusal and sync visibility", () => {
         if (mode === "clean") {
           expected = withWrite ? "pass" : "not-verified";
         }
-        assert.equal(result.outcome, expected, `${withWrite ? "resumed" : "opening"} ${mode}: ${result.detail ?? ""}`);
+        assert.equal(
+          legacyOutcomeName(result.outcome),
+          expected,
+          `${withWrite ? "resumed" : "opening"} ${mode}: ${legacyDetail(result)}`
+        );
       }
     }
   });
@@ -2238,9 +2257,9 @@ describe("staged field refusal and sync visibility", () => {
             { sparseProjectionFixture: () => Promise.resolve(fixture) }
           );
           assert.equal(
-            result.outcome,
+            legacyOutcomeName(result.outcome),
             "fail",
-            `${withWrite ? "resumed" : "opening"} ${JSON.stringify(extra)}: ${result.detail ?? ""}`
+            `${withWrite ? "resumed" : "opening"} ${JSON.stringify(extra)}: ${legacyDetail(result)}`
           );
         }
       }
@@ -2335,12 +2354,12 @@ describe("staged field refusal and sync visibility", () => {
       if (!checksHistory) {
         const replay = mode === "forgot-redaction" ? "fail" : "not-verified";
         const expected = mode === "clean" ? "pass" : replay;
-        assert.equal(outcomeForRecord(result, "RS-23c")?.outcome, expected, mode);
+        assert.equal(legacyOutcomeName(outcomeForRecord(result, "RS-23c")?.outcome), expected, mode);
       }
       assert.equal(
-        result.outcome,
+        legacyOutcomeName(result.outcome),
         mode === "clean" || mode === "history-clean" ? "pass" : "fail",
-        `${mode}: ${result.detail ?? ""}`
+        `${mode}: ${legacyDetail(result)}`
       );
     }
   });
@@ -2473,7 +2492,7 @@ describe("signed fixture URL lifetime", () => {
     for (const kind of ["cache", "introspection", "token", "grant"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: isolate each controlled clock and signing authority.
       const good = await runExpiryCase(kind, "correct");
-      assert.equal(good.outcome, "pass", good.detail ?? "");
+      assert.equal(legacyOutcomeName(good.outcome), "pass", legacyDetail(good));
       assert.deepEqual(
         good.evidence?.map((item) => item.response.status),
         [302, 200, 403, 200]
@@ -2482,41 +2501,44 @@ describe("signed fixture URL lifetime", () => {
         good.evidence?.every((item) => !(item.request.url.includes("signature") || "location" in item.response.headers))
       );
       const late = await runExpiryCase(kind, "late");
-      assert.equal(late.outcome, "fail", late.detail ?? "");
+      assert.equal(legacyOutcomeName(late.outcome), "fail", legacyDetail(late));
       const record = kind === "cache" || kind === "introspection" ? "RS-18c" : "RS-18d";
-      assert.equal(outcomeForRecord(good, record)?.outcome, "pass");
-      assert.equal(outcomeForRecord(late, record)?.outcome, "fail");
+      assert.equal(legacyOutcomeName(outcomeForRecord(good, record)?.outcome), "pass");
+      assert.equal(legacyOutcomeName(outcomeForRecord(late, record)?.outcome), "fail");
       const sibling = record === "RS-18c" ? "token" : "cache";
       const unchanged = await runExpiryCase(sibling, "correct");
-      assert.equal(outcomeForRecord(unchanged, sibling === "token" ? "RS-18d" : "RS-18c")?.outcome, "pass");
+      assert.equal(
+        legacyOutcomeName(outcomeForRecord(unchanged, sibling === "token" ? "RS-18d" : "RS-18c")?.outcome),
+        "pass"
+      );
     }
     const down = await runExpiryCase("cache", "late-control-down");
-    assert.equal(down.outcome, "fail", down.detail ?? "");
+    assert.equal(legacyOutcomeName(down.outcome), "fail", legacyDetail(down));
     const outside = await runExpiryCase("cache", "outside-fixture");
-    assert.equal(legacyOutcomeName(outside.outcome), "not-verified", outside.detail ?? "");
+    assert.equal(legacyOutcomeName(outside.outcome), "not-verified", legacyDetail(outside));
     const unsigned = await runExpiryCase("cache", "unsigned");
     // Unknown pre-deadline access cannot demonstrate that the maximum lifetime was exceeded (Core 2376–2378).
-    assert.equal(legacyOutcomeName(unsigned.outcome), "not-verified", unsigned.detail ?? "");
+    assert.equal(legacyOutcomeName(unsigned.outcome), "not-verified", legacyDetail(unsigned));
   });
 
   it("does not report early storage refusal as excessive signature lifetime", async () => {
     const result = await runExpiryCase("cache", "early-denial");
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("does not mistake unrelated deadline bytes for the fixture blob when a staging control is healthy", async () => {
     const result = await runExpiryCase("cache", "ambiguous-deadline");
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("leaves a signed blob request answered 429 not verified", async () => {
     const result = await runExpiryCase("cache", "rate-limited");
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("leaves a signed blob request answered 503 not verified", async () => {
     const result = await runExpiryCase("cache", "temporarily-unavailable");
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });
 
@@ -2689,9 +2711,9 @@ it("separate stream grants distinguish stream denial, an empty view, a missing t
       const unavailable = defect === "unavailable-target-control" || defect === "unavailable-denial-leg";
       const complete = defect ? "fail" : "pass";
       const expected = unavailable ? "not-verified" : complete;
-      assert.equal(result.outcome, expected, `${defect}: ${result.detail ?? result.outcome}`);
+      assert.equal(legacyOutcomeName(result.outcome), expected, `${defect}: ${legacyDetail(result)}`);
       if (defect === "unavailable-and-observed-contradiction") {
-        assert.ok(result.detail?.includes("denial 2"), result.detail ?? "");
+        assert.ok(legacyDetail(result).includes("denial 2"), legacyDetail(result));
       }
     });
   }
@@ -2851,17 +2873,24 @@ describe("ordinary disposable Section 4 operator cases", () => {
     ] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each variant owns its producer state and loopback reads.
       const result = await writeCase(caseId, semantics, defect);
-      assert.equal(result.outcome, defect === "clean" ? "pass" : "fail", `${defect}: ${result.detail ?? ""}`);
+      assert.equal(
+        legacyOutcomeName(result.outcome),
+        defect === "clean" ? "pass" : "fail",
+        `${defect}: ${legacyDetail(result)}`
+      );
       if (caseId === retry || caseId === conflict) {
-        assert.equal(outcomeForRecord(result, "4.2-1a")?.outcome, defect.startsWith("restamp-") ? "fail" : "pass");
         assert.equal(
-          outcomeForRecord(result, "4.2-1b")?.outcome,
+          legacyOutcomeName(outcomeForRecord(result, "4.2-1a")?.outcome),
+          defect.startsWith("restamp-") ? "fail" : "pass"
+        );
+        assert.equal(
+          legacyOutcomeName(outcomeForRecord(result, "4.2-1b")?.outcome),
           defect === "extra-history" || defect === "restamp-retry" ? "fail" : "pass"
         );
       }
     }
     const occupied = await writeCase(replacement, "mutable_state", "occupied");
-    assert.equal(legacyOutcomeName(occupied.outcome), "not-verified", occupied.detail ?? "");
+    assert.equal(legacyOutcomeName(occupied.outcome), "not-verified", legacyDetail(occupied));
   });
 
   for (const [variant, expected] of [
@@ -3033,7 +3062,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
         },
         { recordOperatorFixture: (semantics) => Promise.resolve(semantics === "mutable_state" ? fixture : null) }
       );
-      assert.equal(result.outcome, expected, result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
       if (["no-grant-capture", "missing-grant-id", "wrong-grant-id", "unbound-client-handle"].includes(variant)) {
         assert.equal(stored.size, 0);
       }
@@ -3104,7 +3133,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
       const result = await runWireFixture(caseId, () => undefined, {
         envelopeConsentFixture: () => Promise.resolve(fixture),
       });
-      assert.equal(result.outcome, fault === "none" ? "pass" : "fail", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), fault === "none" ? "pass" : "fail", legacyDetail(result));
     }
   });
 
@@ -3139,8 +3168,8 @@ describe("ordinary disposable Section 4 operator cases", () => {
         { projectionMeaningFixture: () => Promise.resolve(fixture) }
       );
       const expected = fault === "none" ? "pass" : "fail";
-      assert.equal(result.outcome, expected, result.detail ?? "");
-      assert.equal(outcomeForRecord(result, "RS-26b")?.outcome, expected);
+      assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
+      assert.equal(legacyOutcomeName(outcomeForRecord(result, "RS-26b")?.outcome), expected);
       assert.deepEqual(
         result.evidence?.slice(0, 2).map(({ response }) => response.status),
         [200, 200]
@@ -3189,7 +3218,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
         },
         { resourceReferenceFixture: () => Promise.resolve(fixture) }
       );
-      assert.equal(result.outcome, fault === "none" ? "pass" : "fail", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), fault === "none" ? "pass" : "fail", legacyDetail(result));
     }
   });
 
@@ -3231,7 +3260,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
         },
         { evidenceDisclosureFixture: () => Promise.resolve(fixture) }
       );
-      assert.equal(result.outcome, fault === "none" ? "pass" : "fail", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), fault === "none" ? "pass" : "fail", legacyDetail(result));
     }
   });
 });
@@ -3241,13 +3270,13 @@ describe("8.13-6: a detail read naming an instance the grant does not list is re
 
   it("passes against the self-test target", async () => {
     const result = await runAgainst(caseId, []);
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 
   it("fails when the target serves the record under any instance the caller names", async () => {
     const result = await runAgainst(caseId, ["serve-record-for-any-selected-instance"]);
-    assert.equal(result.outcome, "fail", result.detail ?? "");
-    assert.ok(result.detail?.includes("instead of 404 not_found"), result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+    assert.ok(legacyDetail(result).includes("instead of 404 not_found"), legacyDetail(result));
   });
 
   for (const fault of ["wrong identity", "wrong seeded value"] as const) {
@@ -3288,7 +3317,7 @@ describe("8.13-6: a detail read naming an instance the grant does not list is re
         );
       });
       const result = await runCase(caseById(caseId), makeContext(adapter, []));
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
       assert.equal(fetchSpy.mock.callCount(), 1);
     });
   }
@@ -3327,15 +3356,15 @@ describe("8.10-12: a client record list's freshness entries carry no staleness v
     const result = await runWithListFreshness(t, (instanceId) => [
       { instance_id: instanceId, last_success_at: "2026-04-06T15:00:00Z", collection_count: 4, staleness_seconds: 120 },
     ]);
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 
   it("fails when an entry carries a staleness verdict member", async (t) => {
     const result = await runWithListFreshness(t, (instanceId) => [
       { instance_id: instanceId, last_success_at: "2026-04-06T15:00:00Z", stale: true },
     ]);
-    assert.equal(result.outcome, "fail", result.detail ?? "");
-    assert.ok(result.detail?.includes("stale"), result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+    assert.ok(legacyDetail(result).includes("stale"), legacyDetail(result));
   });
 
   it("skips without observing a verdict when the list attaches no freshness", async (t) => {
@@ -3351,7 +3380,7 @@ describe("8.10-12: a client record list's freshness entries carry no staleness v
         )
       );
       const result = await runCase(caseById(caseId), makeContext(adapter, streams));
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     } finally {
       await adapter.teardown();
     }

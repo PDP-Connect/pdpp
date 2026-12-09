@@ -10,6 +10,7 @@ import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 function caseEndingWith(slug: string) {
   const found = CLIENT_CASES.find((candidate) => candidate.caseId.endsWith(`/${slug}`));
@@ -45,7 +46,7 @@ it("a URI-like view dropped after the plain-identifier control is a failure, not
       return client.authorize(row?.view === PLAIN_VIEW ? selection : withoutView(selection));
     },
   }));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
 it("a later URI-like view with no observed result is not verified", async () => {
@@ -56,7 +57,7 @@ it("a later URI-like view with no observed result is not verified", async () => 
       return row?.view === PLAIN_VIEW ? client.authorize(selection) : Promise.resolve({ ok: false, status: 0 });
     },
   }));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("an application that sends no view even for the plain identifier stays Not verified", async () => {
@@ -64,7 +65,7 @@ it("an application that sends no view even for the plain identifier stays Not ve
     ...client,
     authorize: (selection) => client.authorize(withoutView(selection)),
   }));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("a later identifier the client rewrites is a failure even when an earlier one was not completed", async () => {
@@ -80,5 +81,5 @@ it("a later identifier the client rewrites is a failure even when an earlier one
       return client.authorize(rewritten as typeof selection);
     },
   }));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });

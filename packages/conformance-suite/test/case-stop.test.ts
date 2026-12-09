@@ -13,7 +13,7 @@ import type { CaseContext, ConformanceCase, FamilyCase } from "../src/harness/ru
 import { arrange, guardArrangement, runCase, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { reason } from "../src/report/verdict.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
-import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { legacyOutcomeName, legacyWhy } from "./legacy-outcome-kit.ts";
 
 const PRODUCT_WORDS = /client_display must be|abc123secretvalue/u;
 
@@ -184,29 +184,32 @@ const legacyCase = (run: ConformanceCase["run"]): ConformanceCase => ({
   run,
 });
 
-test("a legacy case that throws a stop, or returns a typed outcome, reads as the legacy strings it used to", async () => {
+test("a legacy case that throws a stop, or returns a typed outcome, reads as the typed outcome it threw or returned", async () => {
   const thrown = await runCase(
     legacyCase(() => Promise.reject(stop.control("clock.advance", "no clock"))),
     legacyContext()
   );
   assert.equal(legacyOutcomeName(thrown.outcome), "not-verified");
-  assert.equal(thrown.detail, "no clock");
-  assert.equal(thrown.cause, "target");
+  assert.equal(thrown.reason?.text, "no clock");
+  assert.equal(legacyWhy(thrown).cause, "target");
   const suiteSide = await runCase(
     legacyCase(() => Promise.reject(stop.suiteError("bug"))),
     legacyContext()
   );
-  assert.deepEqual([suiteSide.outcome, suiteSide.cause], ["not-verified", "suite"]);
+  assert.deepEqual([legacyOutcomeName(suiteSide.outcome), legacyWhy(suiteSide).cause], ["not-verified", "suite"]);
   const blocked = await runCase(
     legacyCase(() => Promise.reject(stop.blockedBy(violation, "needs AS-32"))),
     legacyContext()
   );
-  assert.deepEqual([blocked.outcome, blocked.blockedBy, blocked.cause], ["not-verified", "AS-32", "target"]);
+  assert.deepEqual(
+    [legacyOutcomeName(blocked.outcome), legacyWhy(blocked).blockedBy, legacyWhy(blocked).cause],
+    ["not-verified", "AS-32", "target"]
+  );
   const returned = await runCase(
     legacyCase(() => Promise.resolve({ outcome: "warning", reason: reason.shouldDeparture("no cache header") })),
     legacyContext()
   );
-  assert.deepEqual([returned.outcome, returned.detail], ["advisory", "no cache header"]);
+  assert.deepEqual([returned.outcome, returned.reason?.text], ["warning", "no cache header"]);
   const answer = await runCase(
     legacyCase(() =>
       Promise.reject(
@@ -229,7 +232,7 @@ test("a legacy case that throws a stop, or returns a typed outcome, reads as the
     ),
     legacyContext()
   );
-  assert.deepEqual(perRecord.byRecord?.["AS-1"], { outcome: "not-verified", detail: "503", cause: "target" });
+  assert.deepEqual(perRecord.byRecord?.["AS-1"], { outcome: "inconclusive", reason: reason.rerun("503") });
   assert.deepEqual(perRecord.byRecord?.["AS-2a"], { outcome: "pass" });
 });
 

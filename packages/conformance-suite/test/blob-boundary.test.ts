@@ -20,6 +20,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 type Mode =
   | "clean"
@@ -165,36 +166,36 @@ describe("blob exclusion and range cases", () => {
     ] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
       const clean = await run(caseId, "clean");
-      assert.equal(clean.outcome, "pass", `${caseId}: ${clean.detail ?? ""}`);
+      assert.equal(legacyOutcomeName(clean.outcome), "pass", `${caseId}: ${legacyDetail(clean)}`);
       for (const mode of [leak, "forbidden-instead-of-not-found", "deny-everything"] as const) {
         // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
         const result = await run(caseId, mode);
-        assert.equal(result.outcome, "fail", `${caseId} ${mode}: ${result.detail ?? result.outcome}`);
+        assert.equal(legacyOutcomeName(result.outcome), "fail", `${caseId} ${mode}: ${legacyDetail(result)}`);
       }
     }
   });
 
   it("does not credit an exclusion the grant's own records contradict", async () => {
     const result = await run(PROJECTION_CASE, "fixture-references-excluded");
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
   it("requires the Accept-Ranges header when a ranged read returns the stored bytes", async () => {
     const clean = await run(RANGE_CASE, "clean");
-    assert.equal(clean.outcome, "pass", clean.detail ?? "");
-    assert.equal(outcomeForRecord(clean, "8.L2370a")?.outcome, "pass");
-    assert.equal((await run(PROJECTION_CASE, "range-without-header")).outcome, "pass");
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
+    assert.equal(legacyOutcomeName(outcomeForRecord(clean, "8.L2370a")?.outcome), "pass");
+    assert.equal(legacyOutcomeName((await run(PROJECTION_CASE, "range-without-header")).outcome), "pass");
     for (const mode of ["range-without-header", "range-wrong-bytes"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
       const result = await run(RANGE_CASE, mode);
-      assert.equal(result.outcome, "fail", `${mode}: ${result.detail ?? result.outcome}`);
+      assert.equal(legacyOutcomeName(result.outcome), "fail", `${mode}: ${legacyDetail(result)}`);
       assert.equal(
-        outcomeForRecord(result, "8.L2370a")?.outcome,
+        legacyOutcomeName(outcomeForRecord(result, "8.L2370a")?.outcome),
         mode === "range-without-header" ? "fail" : "not-verified"
       );
     }
-    assert.equal((await run(RANGE_CASE, "range-ignored")).outcome, "not-verified");
-    assert.equal((await run(RANGE_CASE, "clean", false)).outcome, "not-verified");
+    assert.equal(legacyOutcomeName((await run(RANGE_CASE, "range-ignored")).outcome), "not-verified");
+    assert.equal(legacyOutcomeName((await run(RANGE_CASE, "clean", false)).outcome), "not-verified");
   });
 });
 
@@ -253,13 +254,13 @@ describe("owner filter narrowing case", () => {
 
   it("passes a narrowing server, fails widening or ignored filters, and reports optional rejection unsupported", async () => {
     const clean = await runOwner("clean");
-    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
     for (const mode of ["widens-empty-match", "ignores-filter"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
       const result = await runOwner(mode);
-      assert.equal(result.outcome, "fail", `${mode}: ${result.detail ?? result.outcome}`);
+      assert.equal(legacyOutcomeName(result.outcome), "fail", `${mode}: ${legacyDetail(result)}`);
     }
-    assert.equal((await runOwner("rejects-filters")).outcome, "not-verified");
+    assert.equal(legacyOutcomeName((await runOwner("rejects-filters")).outcome), "not-verified");
   });
 });
 
@@ -267,15 +268,15 @@ const OUTSIDE_CASE = "RS-1/blob-outside-grant-refused";
 const NO_TOKEN_CASE = "RS-1/blob-unauthenticated-refused";
 for (const caseId of [OUTSIDE_CASE, PROJECTION_CASE, WINDOW_CASE, NO_TOKEN_CASE]) {
   it(`recognizes converging synthetic signed-storage evidence for ${caseId}`, async () => {
-    assert.equal((await run(caseId, "signed-storage")).outcome, "fail");
+    assert.equal(legacyOutcomeName((await run(caseId, "signed-storage")).outcome), "fail");
   });
 }
 it("a positive direct response does not hide a signed redirect for the same negative blob fixture", async () => {
-  assert.equal((await run(NO_TOKEN_CASE, "direct-then-redirect")).outcome, "fail");
+  assert.equal(legacyOutcomeName((await run(NO_TOKEN_CASE, "direct-then-redirect")).outcome), "fail");
 });
 
 for (const mode of ["consent-redirect", "login-redirect"] as const) {
   it(`does not infer signed delivery for ${mode}`, async () => {
-    assert.equal((await run(OUTSIDE_CASE, mode)).outcome, "not-verified");
+    assert.equal(legacyOutcomeName((await run(OUTSIDE_CASE, mode)).outcome), "not-verified");
   });
 }

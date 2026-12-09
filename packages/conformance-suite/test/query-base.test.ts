@@ -29,6 +29,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const STREAMS: readonly SeededStream[] = [
   {
@@ -187,7 +188,7 @@ describe("ordinary RS behavior must be observed under the locked Core HTTP contr
       const version = RESOURCE_SERVER_CASES.find(({ caseId }) => caseId === "RS-11/http-contract-confirmation-on-read");
       assert.ok(query && version);
       const behavior = await runCase(query, context);
-      assert.equal(behavior.outcome, confirmation === "selected" ? "pass" : "not-verified");
+      assert.equal(legacyOutcomeName(behavior.outcome), confirmation === "selected" ? "pass" : "not-verified");
       assert.equal(behavior.evidence?.[0]?.response.status, confirmation === "refused" ? 400 : 200);
       assert.deepEqual(requests, ["0.1"]);
 
@@ -197,7 +198,7 @@ describe("ordinary RS behavior must be observed under the locked Core HTTP contr
         await assert.rejects(requestCoreBytes(adapter.baseUrl, context.path("/blobs/fixture")), CaseStop);
       }
       const negotiation = await runCase(version, context);
-      assert.equal(negotiation.outcome, "fail");
+      assert.equal(legacyOutcomeName(negotiation.outcome), "fail");
       assert.deepEqual(requests.slice(2), [undefined, "0.1", '"0.1"']);
     });
   }

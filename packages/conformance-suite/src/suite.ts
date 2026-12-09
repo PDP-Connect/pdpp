@@ -9,7 +9,7 @@ import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
 import { assertionId, makeContext, notRun, runCases, runFamilyAssertions } from "./harness/runner.ts";
 import { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "./report/plan.ts";
 import type { AssertionResult, AssessmentReport, CaseResult, ConformanceReport } from "./report/result.ts";
-import { assertCaseScope, buildReport, validateTargetRoles } from "./report/result.ts";
+import { assertCaseScope, buildReport, validateTargetRoles, withAssessedRecords } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { readTargetReviewIdentity } from "./report/review-evidence.ts";
 import { shareableAssessmentSubject } from "./report/shareable.ts";
@@ -262,7 +262,7 @@ export function runsUnderPlan(
 
 /**
  * Assess every Core duty of the claimed roles from the target's family adapters. A family the
- * target does not supply leaves its records Not verified, naming the adapter that is missing.
+ * target does not supply leaves its records Not run, naming the adapter that is missing.
  * The published subject hashes its identity and states its scope limits in plain text.
  */
 export async function assessFamilies(
@@ -388,10 +388,8 @@ export async function runAssessedSuite(
       },
       cases: results,
     });
-    return {
-      report,
-      ...(withAssessment && { assessment: await assessFamilies(adapter, roles, { legacyResults: results }) }),
-    };
+    const assessment = withAssessment ? await assessFamilies(adapter, roles, { legacyResults: results }) : undefined;
+    return { report: withAssessedRecords(report, assessment), ...(assessment && { assessment }) };
   } catch (error) {
     failed = true;
     throw error;

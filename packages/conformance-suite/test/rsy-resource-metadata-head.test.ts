@@ -13,6 +13,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_METADATA_CASES } from "../src/tests/resource-metadata.ts";
 import { startEditProxy } from "./fixtures/edit-proxy.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const CASE = "RS-11/exact-version-and-response-confirmation-variants";
 
@@ -39,12 +40,12 @@ async function judge(headStatus: number | undefined) {
 describe("RS-11 HEAD leg", () => {
   it("passes a server whose HEAD succeeds", async () => {
     const result = await judge(undefined);
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
   for (const status of [404, 405, 500]) {
     it(`does not pass a HEAD that answers ${status} with the version header`, async () => {
       const result = await judge(status);
-      assert.equal(result.outcome, "not-verified", `${status}: ${result.detail ?? ""}`);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${status}: ${legacyDetail(result)}`);
     });
   }
 });
@@ -67,7 +68,7 @@ describe("RS-11 HEAD leg, header and body", () => {
       const found = RESOURCE_METADATA_CASES.find(({ caseId }) => caseId === CASE);
       assert.ok(found);
       const result = await runCase(found, makeContext(adapter, streams));
-      assert.equal(result.outcome, "fail", result.detail ?? "");
+      assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
     } finally {
       await proxy.close();
       await inner.teardown();

@@ -33,6 +33,7 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { DEFAULT_FIXTURES, SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const AS9_CASE = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-9/introspection-carries-pdpp-extensions");
 assert.ok(AS9_CASE, "AS-9/introspection-carries-pdpp-extensions must exist");
@@ -231,7 +232,7 @@ describe("AS-9 co-located introspection fallback (coLocatedIntrospect)", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(AS9_CASE, makeContext(adapter, streams));
-      assert.equal(result.outcome, "pass", result.detail ?? "expected pass");
+      assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     } finally {
       await adapter.teardown();
     }
@@ -247,7 +248,7 @@ describe("AS-9 co-located introspection fallback (coLocatedIntrospect)", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(AS9_CASE, makeContext(adapter, streams));
-      assert.equal(result.outcome, "not-verified");
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified");
     } finally {
       await adapter.teardown();
     }
@@ -258,8 +259,8 @@ describe("AS-9 co-located introspection fallback (coLocatedIntrospect)", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(AS9_CASE, makeContext(adapter, streams));
-      assert.equal(result.outcome, "fail");
-      assert.match(result.detail ?? "", PDPP_TOKEN_KIND_PATTERN);
+      assert.equal(legacyOutcomeName(result.outcome), "fail");
+      assert.match(legacyDetail(result), PDPP_TOKEN_KIND_PATTERN);
     } finally {
       await adapter.teardown();
     }
@@ -270,8 +271,8 @@ describe("AS-9 co-located introspection fallback (coLocatedIntrospect)", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(AS9_CASE, makeContext(adapter, streams));
-      assert.equal(result.outcome, "fail");
-      assert.match(result.detail ?? "", GRANT_ID_PATTERN);
+      assert.equal(legacyOutcomeName(result.outcome), "fail");
+      assert.match(legacyDetail(result), GRANT_ID_PATTERN);
     } finally {
       await adapter.teardown();
     }
@@ -289,7 +290,7 @@ describe("AS-9 co-located introspection fallback (coLocatedIntrospect)", () => {
       const { streams } = await adapter.setup();
       try {
         const result = await runCase(AS9_CASE, makeContext(adapter, streams));
-        assert.equal(result.outcome, "pass");
+        assert.equal(legacyOutcomeName(result.outcome), "pass");
       } finally {
         await adapter.teardown();
       }
@@ -325,7 +326,7 @@ for (const defect of ["missing-subject", "missing-client"] as const) {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(AS9_CASE, makeContext(adapter, streams));
-      assert.equal(result.outcome, "fail");
+      assert.equal(legacyOutcomeName(result.outcome), "fail");
     } finally {
       await adapter.teardown();
     }
@@ -337,8 +338,8 @@ it("AS-9 rejects an active reply with identifiers but no grant context", async (
   const { streams } = await adapter.setup();
   try {
     const result = await runCase(AS9_CASE, makeContext(adapter, streams));
-    assert.equal(result.outcome, "fail");
-    assert.ok(result.detail?.includes("authorization_details"));
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
+    assert.ok(legacyDetail(result).includes("authorization_details"));
   } finally {
     await adapter.teardown();
   }

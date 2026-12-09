@@ -8,7 +8,7 @@
 import type { TokenLifecycleFault } from "../src/harness/families/tokens.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { familyPlanItems } from "../src/harness/runner.ts";
-import type { LegacyAssertionResult } from "../src/report/interim-legacy.ts";
+import type { LegacyAssertionResult } from "./legacy-view.ts";
 
 /** Cases whose client registration holds a secret. */
 export const CONFIDENTIAL = new Set(["AS-25", "AS-44i", "7-1739-0", "D3-2", "7-1720-0", "7-1746-3"]);
