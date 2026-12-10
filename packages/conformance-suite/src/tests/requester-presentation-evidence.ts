@@ -79,6 +79,17 @@ export function requesterGrantLinks(
       "The rendered owner review page and the client_display of the grant issued after that review was approved."
     );
   }
+  // With no URI on the page and none on the grant, "exactly the URIs presented" holds for any grant: the clause is undecided.
+  const presentedAny = LINKS.some((member) => {
+    const link = requested[member];
+    return link !== undefined && pagePresents(html, link);
+  });
+  if (!presentedAny && LINKS.every((member) => grantDisplay[member] === undefined)) {
+    return missing(
+      "owner-page-presented-uri",
+      "An owner review page that presents a policy or terms URI, so the grant's client_display can be compared with it."
+    );
+  }
   const unpresented = LINKS.filter((member) => {
     const carried = grantDisplay[member];
     return carried !== undefined && !(typeof carried === "string" && pagePresents(html, carried));

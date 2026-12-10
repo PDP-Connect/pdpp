@@ -406,13 +406,19 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
   {
     caseId: "AS-3/wildcard-grant-stream-names-are-unique",
     requirementId: "AS-3",
-    assertion: "Each observed grant for the wildcard field selection names each stream at most once.",
+    assertion: "Each observed grant for a wildcard stream selection that expands to several streams names each stream at most once.",
     async run(context) {
-      const trial = await stageWildcardFields(context);
-      if (!trial.staged) {
-        return notRun(reason.fixture("staged-wildcard-selection", trial.reason));
+      // The wildcard stream name "*" expands to every declared stream. A one-stream request cannot repeat a name.
+      const staged = await context.adapter.stageApproval?.({ streams: [{ name: "*", fields: ["*"] }] });
+      if (!staged) {
+        return notRun(
+          reason.fixture(
+            "staged-wildcard-selection",
+            "The adapter could not stage a wildcard-stream request that expands to several streams."
+          )
+        );
       }
-      const { grant: issued, tokenResponseBody } = await approveWildcard(trial.staged);
+      const { grant: issued, tokenResponseBody } = await approveWildcard(staged);
       if (!issued?.grantId) {
         return notRun(reason.fixture("issued-grant-id", "Approval yielded no grant for the wildcard selection."));
       }
@@ -440,15 +446,21 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           );
         }
         const names = rows.map((row) => row.name as string);
-        observed = true;
         evidence.push(...resolvedGrantEvidence(exchange, names));
         if (new Set(names).size !== names.length) {
           return fail(`The ${surface} repeats a stream name, which Section 7.2 requires to be unique.`, evidence);
         }
+        // Uniqueness is only decided on a grant that holds two or more streams.
+        if (names.length >= 2) {
+          observed = true;
+        }
       }
       return observed
         ? pass(evidence)
-        : notRun(reason.fixture("issued-stream-rows", "No issued stream rows were captured."));
+        : notRun(reason.fixture(
+            "issued-stream-rows",
+            "No grant with two or more issued stream rows was captured, so stream-name uniqueness could not fail."
+          ));
     },
   },
 
