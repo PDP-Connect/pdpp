@@ -3096,8 +3096,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       const detail = selection({ retention: RETENTION, purpose_description: PURPOSE_DESCRIPTION });
       const control = await issue(family, detail);
       const { shown } = control.review;
-      const retained = await control.review.retained();
-      const requested = "Owner review, retained terms and issued grant for the current request";
+      const requested = "Owner review and issued grant for the current request";
       const purposeOf = (terms: typeof shown) =>
         terms?.purposeCode === detail.purpose_code && terms?.purposeDescription === PURPOSE_DESCRIPTION;
       const retentionOf = (terms: typeof shown) => isDeepStrictEqual(terms?.retention, RETENTION);
@@ -3113,26 +3112,23 @@ export const AUTHORIZATION_GRANT_CASES = [
       const FINAL_REVIEW = "The terms the final owner review shows for the current request";
       const changed =
         !grantTerms ||
-        (shown !== null && !(purposeOf(shown) && retentionOf(shown))) ||
-        (retained !== null && !(purposeOf(retained) && retentionOf(retained)));
+        (shown !== null && !(purposeOf(shown) && retentionOf(shown)));
+      // Core 1274: retained evidence of the terms and their version. The `retained` read is a control the target
+      // supplies, not an answer the product gives on a route, so it never decides: no product route read here shows
+      // the consent evidence, and that clause stays Not verified.
       let termsPreserved: AssertionOutcome;
       if (changed) {
         termsPreserved = observed(
           requested,
           false,
           "",
-          "Purpose or retention changed between the current request, owner review, grant or retained evidence."
+          "Purpose or retention changed between the current request, owner review or grant."
         );
-      } else if (retained === null) {
-        termsPreserved = missing("The retained consent evidence for the approved request");
       } else if (shown === null) {
         termsPreserved = missing(FINAL_REVIEW);
       } else {
-        termsPreserved = observed(
-          requested,
-          true,
-          "The current request's purpose and retention survive review, issuance and consent evidence.",
-          ""
+        termsPreserved = missing(
+          "The retained consent evidence for the approved request (no product route shows it; the review and the grant carry the requested terms)"
         );
       }
       const { renderedHtml: html } = control.review;

@@ -73,6 +73,9 @@ async function observeBlobFetch(
   observeBlobDelivery(seen, await seen.raw(family, url, { token }), known);
 }
 
+// Real time an RS may keep serving a cached active answer after the grant became inactive (Core 4.7 caching is bounded by exp).
+const INACTIVE_WAIT_SECONDS = 65;
+const INACTIVE_POLL_SECONDS = 5;
 const keys = (value: unknown) => Object.keys(object(value));
 function sameSet(a: readonly string[], b: readonly string[]): boolean {
   const expected = [...b].sort(compareCodePoints);
@@ -103,16 +106,25 @@ function fieldOrder(record: "4.7-14a" | "4.7-14b" | "4.7-14c", slug: string): Fa
       });
     const baseline = await read(streams.primary, "body");
     if (introspection) {
+      // The grant is made inactive the ordinary way (the control revokes the bearer; the target's own answer decides). No
+      // clock is moved: an RS that caches an active answer is read again after real time, until it answers differently
+      // from the live control or the bound runs out.
       await introspection.answer(token, "inactive");
-      await introspection.advance(61);
     }
     // 4.7-14a needs a request Core itself makes malformed. Core 2223 makes `fields` and `view` mutually exclusive, and
     // Core 2414 answers mutually exclusive parameters with 400 invalid_request. (Core gives a dotted field name no
     // syntax rule: read as a top-level name it is outside the grant, so it cannot decide syntax before the stream.)
-    const deciding =
+    let deciding =
       record === "4.7-14a"
         ? await read(streams.related, "body", "summary")
         : await read(record === "4.7-14b" ? streams.primary : streams.related, "body");
+    if (record === "4.7-14b") {
+      const stale = () => deciding.status === 403 && errorOf(deciding).code === "field_not_granted";
+      for (let waited = 0; stale() && waited < INACTIVE_WAIT_SECONDS; waited += INACTIVE_POLL_SECONDS) {
+        await new Promise((resolve) => setTimeout(resolve, INACTIVE_POLL_SECONDS * 1000));
+        deciding = await read(streams.primary, "body");
+      }
+    }
     const error = errorOf(deciding);
     const evidence = [
       {
