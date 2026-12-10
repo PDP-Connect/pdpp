@@ -3,17 +3,18 @@
 
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type {
+  DeclarationAcceptance,
   OwnerSelection,
   OwnerSelectionResult,
   SelectionDecision,
   SelectionFixture,
 } from "../harness/selection-fixture.ts";
 import {
-  DECLARATION_ACCEPTANCE_INPUT,
   SELECTION_FIXTURE as FIXTURE,
   privacyEquivalenceGap,
 } from "../harness/selection-fixture.ts";
@@ -70,7 +71,7 @@ export const mainStream = {
 } as const;
 
 const optionalStream = { name: FIXTURE.optional, fields: [FIXTURE.floor] };
-const dateTimeStream = {
+export const dateTimeStream = {
   name: FIXTURE.dateTime,
   // The suite's own fixture declares fixture_events with only id and event_at, so the request names a declared field.
   fields: [FIXTURE.instantField],
@@ -308,6 +309,17 @@ function reviewOutcome(decision: SelectionDecision | null, variation: ShapeVaria
       )
     );
   }
+  // Core 1222 and 2543 item 27: a check that depends on a privately accepted declaration reaches owner review and ends
+  // for the client as an owner decline, never as a declaration-dependent validation error.
+  const answer = decisionAnswer(decision);
+  if (answer.kind === "terminal-error" && answer.code === "access_denied") {
+    return pass();
+  }
+  if (answer.kind === "terminal-error" && answer.code === "invalid_authorization_details") {
+    return fail(
+      `${variation.label} was deferred to owner review, which ended for the client in a client-visible invalid_authorization_details instead of an owner decline (Core 1222, 2543).`
+    );
+  }
   return suiteError(privacyEquivalenceGap([FIXTURE_ENTRY]), undefined);
 }
 
@@ -376,15 +388,15 @@ function variantVerdict(
   observation: Observation,
   variation: ShapeVariation,
   fixture: SelectionFixture,
-  controlVerdict: CaseVerdict | undefined
+  controlVerdict: CaseVerdict | undefined,
+  capabilitiesArePublic = false
 ): CaseVerdict | Promise<CaseVerdict> {
   const { declarationDependent } = variation;
-  const acceptance = fixture.declarationAcceptance;
+  // The target's own statement of whose state acceptance is wins. Without one, the public branch applies only when the
+  // target establishes public source capabilities; otherwise the check is private (Core 1218, 1222).
+  const acceptance = fixture.declarationAcceptance ?? (capabilitiesArePublic ? undefined : PRIVATE_UNLESS_PUBLIC);
   if (declarationDependent) {
-    if (!acceptance) {
-      return notRun(reason.input("declaration-acceptance", DECLARATION_ACCEPTANCE_INPUT));
-    }
-    if (acceptance.scope === "owner") {
+    if (acceptance?.scope === "owner") {
       if (observation.kind === "reached-review") {
         return observation.review.approve().then((decision) => reviewOutcome(decision, variation));
       }
@@ -398,6 +410,12 @@ function variantVerdict(
   }
   return publicVerdict(observation, variation.label, controlVerdict);
 }
+
+/** Acceptance as read when the target neither states it nor establishes public source capabilities. */
+const PRIVATE_UNLESS_PUBLIC: DeclarationAcceptance = {
+  scope: "owner",
+  source: "The target does not establish that its source capabilities are public (selectionCapabilitiesArePublic)",
+};
 
 /** What the owner's decision on an invalid request finally answered: a grant, a refusal, or nothing that decides. */
 function decisionAnswer(decision: SelectionDecision | null): PublicRefusalAnswer {
@@ -545,9 +563,14 @@ function requestShape(
       }
       const verdicts: CaseVerdict[] = [];
       for (const variation of variants) {
-        // biome-ignore lint/performance/noAwaitInLoops: Each comparison starts a fresh transaction on the same fixture.
-        const observation = await observeVariation(fixture, variation);
-        verdicts.push(await variantVerdict(observation, variation, fixture, control));
+        // The exchanges of the request and of the owner's decision on it are the ones the verdict rests on.
+        verdicts.push(
+          // biome-ignore lint/performance/noAwaitInLoops: Each comparison starts a fresh transaction on the same fixture.
+          await decidingRun(async () => {
+            const observation = await observeVariation(fixture, variation);
+            return await variantVerdict(observation, variation, fixture, control, adapter.selectionCapabilitiesArePublic === true);
+          })
+        );
       }
       const overall = combine(verdicts.length > 0 ? verdicts : [control ?? pass()]);
       if (!records) {
@@ -681,7 +704,10 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
     [
       variant("a range without bounds", { time_range: {}, minimum: undefined }),
       variant("an impossible calendar date", { time_range: { since: "2026-02-29" }, minimum: undefined }),
-      variant("a date-time bound on a date field", { time_range: { since: INSTANT_RANGE.since }, minimum: undefined }),
+      // Only the declaration says this field is a date field; its matched valid request is the same range without a minimum.
+      variant("a date-time bound on a date field", { time_range: { since: INSTANT_RANGE.since }, minimum: undefined }, [
+        detail([{ ...mainStream, minimum: undefined }]),
+      ]),
       variant("equal bounds", { time_range: { since: DATE_RANGE.since, until: DATE_RANGE.since }, minimum: undefined }),
       variant("reversed bounds", {
         time_range: { since: DATE_RANGE.until, until: DATE_RANGE.since },
@@ -699,6 +725,8 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
     [detail([dateTimeStream])],
     [
       {
+        // Only the declaration says this field is a date-time field.
+        declarationDependent: { control: [detail([{ ...dateTimeStream, minimum: undefined }])] },
         label: "a date bound on a date-time field",
         withChange: [detail([{ ...dateTimeStream, time_range: { since: DATE_RANGE.since }, minimum: undefined }])],
       },
@@ -737,7 +765,8 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
       variant("a duplicate minimum field", { minimum: { fields: [FIXTURE.minimum, FIXTURE.minimum] } }),
       // Only the declaration says this field is undeclared, and acceptance of the declaration can be private owner state.
       variant("an undeclared minimum field", { minimum: { fields: ["never_declared"] } }, control),
-      variant("a declared minimum field outside the request ceiling", { minimum: { fields: [FIXTURE.outside] } }),
+      // A target may check this in owner review too (Core 1218); its matched valid request is the control.
+      variant("a declared minimum field outside the request ceiling", { minimum: { fields: [FIXTURE.outside] } }, control),
     ],
     [],
     // Each record keeps the variants that decide its own sentence (Core 6.15-1 to 6.15-3, 6.14-1, 6.15-16).

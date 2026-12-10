@@ -23,8 +23,13 @@ import { capturedExchangeEvidence } from "./http.ts";
 import type { CapturedExchange } from "./http-evidence-shape.ts";
 import { KEPT_CREDENTIAL_NAMES, wireBodyText, wireHeaderValue, wireTarget } from "./wire-redaction.ts";
 
-/** Per case. Keeps the report reviewable; the first exchanges of a case are the ones that set it up. */
+/**
+ * Per case, in the report. Rows a case's verdict rests on are never dropped by it; when the case made more, the oldest
+ * context rows go first and the result says how many.
+ */
 const MAX_EXCHANGES_PER_CASE = 80;
+/** While a case runs, how many rows a log holds before its oldest context rows are dropped. Bounds memory only. */
+const MAX_ROWS_IN_FLIGHT = 1000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const BODY_READ_MS = 5000;
 const HTTP_OBSERVATION = /^HTTP \d{3}\b/u;
@@ -34,23 +39,38 @@ interface ExchangeLog {
   readonly parent?: ExchangeLog | undefined;
   /** Rows a `decidingRun` made that the capped `items` could not take. They stay with the case, never dropped. */
   readonly pinned: Evidence[];
+  /** Context rows dropped from `items` past the in-flight bound. */
+  dropped: number;
 }
 
 const logs = new AsyncLocalStorage<ExchangeLog>();
 /** Set inside `keepingCredentialValues`. */
 const keptValues = new AsyncLocalStorage<{ readonly variant: string }>();
 
+/** Context rows a returned row list lost before it was returned (rows past the in-flight bound). */
+const droppedBefore = new WeakMap<readonly Evidence[], number>();
+
 function push(log: ExchangeLog | undefined, exchange: Evidence): void {
   for (let at = log; at; at = at.parent) {
-    if (at.items.length < MAX_EXCHANGES_PER_CASE) {
-      at.items.push(exchange);
+    at.items.push(exchange);
+    if (at.items.length > MAX_ROWS_IN_FLIGHT) {
+      const oldest = at.items.findIndex((row) => !decidingRows.has(row));
+      if (oldest >= 0) {
+        at.items.splice(oldest, 1);
+        at.dropped += 1;
+      }
     }
   }
 }
 
-/** The rows a log holds: its own, then the deciding ones that did not fit under the cap. */
+/** The rows a log holds: its own, then the deciding ones that did not fit under the bound. */
 function rowsOf(log: ExchangeLog): Evidence[] {
-  return log.pinned.length === 0 ? log.items : [...log.items, ...log.pinned.filter((row) => !log.items.includes(row))];
+  const rows =
+    log.pinned.length === 0 ? [...log.items] : [...log.items, ...log.pinned.filter((row) => !log.items.includes(row))];
+  if (log.dropped > 0) {
+    droppedBefore.set(rows, log.dropped);
+  }
+  return rows;
 }
 
 /**
@@ -58,20 +78,39 @@ function rowsOf(log: ExchangeLog): Evidence[] {
  * request its verdict rests on would otherwise lose that request to the cap and read as never having asked the product.
  * Unmarked rows fill what the deciding ones leave, earliest first; the order of the rows is kept.
  */
-function capKeepingDeciding(rows: readonly Evidence[]): Evidence[] {
+function capKeepingDeciding(
+  rows: readonly Evidence[],
+  isDeciding: (row: Evidence) => boolean = (row) => decidingRows.has(row)
+): Evidence[] {
   if (rows.length <= MAX_EXCHANGES_PER_CASE) {
     return [...rows];
   }
-  const deciding = rows.filter((row) => decidingRows.has(row)).slice(0, MAX_EXCHANGES_PER_CASE);
-  let room = MAX_EXCHANGES_PER_CASE - deciding.length;
+  const deciding = rows.filter(isDeciding);
   const keep = new Set<Evidence>(deciding);
-  for (const row of rows) {
-    if (room > 0 && !keep.has(row)) {
+  let room = MAX_EXCHANGES_PER_CASE - keep.size;
+  // Context rows fill what the deciding ones leave, newest first: the oldest context goes first.
+  for (let at = rows.length - 1; at >= 0 && room > 0; at -= 1) {
+    const row = rows[at];
+    if (row && !keep.has(row)) {
       keep.add(row);
       room -= 1;
     }
   }
   return rows.filter((row) => keep.has(row));
+}
+
+/** How many of `recorded` the cap left out, plus any dropped while the case ran; an observation saying so, or none. */
+function droppedNote(recorded: readonly Evidence[], kept: readonly Evidence[]): AssertionEvidence[] {
+  const dropped = recorded.length - kept.length + (droppedBefore.get(recorded) ?? 0);
+  return dropped > 0
+    ? [
+        {
+          appended: true,
+          source: "Exchange recorder",
+          observation: `${dropped} older context exchange${dropped === 1 ? "" : "s"} of this case were not kept (at most ${MAX_EXCHANGES_PER_CASE} are kept; every exchange the verdict rests on is kept).`,
+        },
+      ]
+    : [];
 }
 
 /** Hand rows to every enclosing log, past the cap, so a case's deciding rows reach its result. */
@@ -218,7 +257,7 @@ export function keepingCredentialValues<T>(variant: string, run: () => Promise<T
 
 /** Run `run` and return its value with the exchanges made inside it. Exchanges also reach an enclosing log. */
 export async function withExchangeLog<T>(run: () => Promise<T>): Promise<{ exchanges: Evidence[]; value: T }> {
-  const log: ExchangeLog = { items: [], pinned: [], parent: logs.getStore() };
+  const log: ExchangeLog = { items: [], pinned: [], dropped: 0, parent: logs.getStore() };
   const value = await logs.run(log, run);
   return { value, exchanges: rowsOf(log) };
 }
@@ -247,7 +286,7 @@ export async function decidingRun<T>(run: () => Promise<T>): Promise<T> {
 
 async function withExchangeLogKept<T>(run: () => Promise<T>): Promise<{ exchanges: Evidence[]; value: T }> {
   const parent = logs.getStore();
-  const log: ExchangeLog = { items: [], pinned: [], parent };
+  const log: ExchangeLog = { items: [], pinned: [], dropped: 0, parent };
   try {
     const value = await logs.run(log, run);
     pin(parent, log.items);
@@ -501,19 +540,24 @@ export function familyResultWithExchanges(result: AssertionResult, recorded: rea
         source: "Exchange recorded with the product while this case ran",
         observation: `HTTP ${response.status}; ${request.method} ${request.url}`,
       }));
-  const evidence: EvidenceOfCondition = [...result.evidence, ...extra];
   const deciding = decidingExchanges(result.evidence, recorded);
-  const kept = capKeepingDeciding(
-    recorded.map((exchange): Evidence =>
-      deciding.has(exchange) || decidingRows.has(exchange) ? exchange : { appended: true, ...exchange }
-    )
-  );
+  const rests = (exchange: Evidence) => deciding.has(exchange) || decidingRows.has(exchange);
+  const marked = recorded.map((exchange): Evidence => (rests(exchange) ? exchange : { appended: true, ...exchange }));
+  // The rows that decide are the originals; a context row was copied with its mark, so match by position.
+  const restsMarked = new Set(marked.filter((_, at) => rests(recorded[at] as Evidence)));
+  const kept = capKeepingDeciding(marked, (row) => restsMarked.has(row));
+  const note = droppedNote(recorded, kept);
+  const evidence: EvidenceOfCondition = [...result.evidence, ...extra, ...note];
   if (result.outcome === "pass") {
     return { ...result, evidence, exchanges: kept };
   }
   const own = result.exchanges ?? [];
   const added = kept.filter((exchange) => !own.some((row) => exchangeKey(row) === exchangeKey(exchange)));
-  return { ...result, evidence, exchanges: [...own, ...added].slice(0, MAX_EXCHANGES_PER_CASE) };
+  return {
+    ...result,
+    evidence,
+    exchanges: capKeepingDeciding([...own, ...added], (row) => own.includes(row) || restsMarked.has(row)),
+  };
 }
 
 // A target adapter reads the global `fetch` when it is built, which is before the first case runs. Installing here, as
