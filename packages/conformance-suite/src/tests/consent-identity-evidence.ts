@@ -383,7 +383,7 @@ function logoCase(): ConformanceCase {
       const snapshots = new Map<ConsentLogoVariant, ConsentLogoRender>();
       for (const variant of LOGO_VARIANTS) {
         // biome-ignore lint/performance/noAwaitInLoops: each variant is a fresh render of the same synthetic client.
-        const snapshot = await arrange(`render ${variant}`, () => render(variant));
+        const snapshot = await decidingRun(() => arrange(`render ${variant}`, () => render(variant)));
         if (snapshot) {
           snapshots.set(variant, snapshot);
         }
