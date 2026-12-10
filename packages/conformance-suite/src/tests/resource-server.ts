@@ -604,10 +604,17 @@ async function readWholeList(
     if (
       records.some(
         (record) =>
-          record === undefined || typeof record.id !== "string" || record.id === "" || object(record.data) === undefined
+          record === undefined ||
+          typeof record.id !== "string" ||
+          record.id === "" ||
+          typeof record.instance_id !== "string" ||
+          record.instance_id === "" ||
+          object(record.data) === undefined
       )
     ) {
-      return { missing: `the record list of ${stream} held a row that is not a record with an id and data` };
+      return {
+        missing: `the record list of ${stream} held a row that is not a record with an id, instance_id and data`,
+      };
     }
     if (repeatsRow(records as Record<string, unknown>[], rowKeys)) {
       return { missing: `the record list of ${stream} gave the same record twice, so a page may have been skipped` };
