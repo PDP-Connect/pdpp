@@ -43,3 +43,14 @@ it("the refusal and no-gesture trials all exist", () => {
   assert.ok(named(JUSTIFICATION).length >= 1);
   assert.equal(named(EXPIRY).length, 3);
 });
+
+it("training coverage does not require a particular acquisition grant name", () => {
+  const assertion = PROFILE_ASSERTIONS.find(({ slug }) => slug === "training-contributing-inputs");
+  assert.ok(assertion);
+  const names = assertion.trials(ORACLE_ONLY).map(({ name }) => name);
+  assert.ok(!names.includes("unnamed-acquisition"));
+  assert.ok(names.includes("covered-derivative"));
+  assert.ok(names.includes("uncovered-field"));
+  assert.ok(names.includes("outside-acquisition-time"));
+  assert.ok(names.includes("expired-authority"));
+});
