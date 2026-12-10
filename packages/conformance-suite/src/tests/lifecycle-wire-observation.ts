@@ -7,7 +7,8 @@
 import type { ClientUnderTest, CoreClientFixture } from "../harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../harness/client-oauth.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
-import { request } from "../harness/http.ts";
+import { isNonDecision, request } from "../harness/http.ts";
+import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import type { LifecycleWireTrace, WireEvaluation, WireGroup } from "../harness/lifecycle-wire-trace.ts";
 import { evaluateWire } from "../harness/lifecycle-wire-trace.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -16,7 +17,7 @@ import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { givenSelection } from "./client-observation.ts";
 import { registerHeldDataReadback } from "./held-data-readbacks.ts";
-import { deploymentCase, lifecycleProvenance, object } from "./lifecycle-case.ts";
+import { deploymentCase, lifecycleControlGap, lifecycleProvenance, object } from "./lifecycle-case.ts";
 
 const DPOP_ALGORITHMS = "dpop_signing_alg_values_supported";
 const CLIENT_AUTH_METHODS = "token_endpoint_auth_methods_supported";
@@ -107,14 +108,143 @@ function unsupportedCapability(
   return undefined;
 }
 
-const wireCase = (requirementId: string, suffix: string, assertion: string, group: WireGroup) =>
-  deploymentCase(requirementId, suffix, assertion, "adapter-observed", async (fixture) => {
+const FORM = "application/x-www-form-urlencoded";
+const PROBE_GRANT = "probe-grant";
+/**
+ * Core 1709: each request below is malformed in one way the AS MUST refuse with HTTP 400 invalid_request. None
+ * carries a credential, and each is refused before the AS looks at a token (lifecycle.ts:291-384), so the answer
+ * needs no grant or setup.
+ */
+const INVALID_REQUEST_PROBES: readonly { readonly name: string; readonly body: string; readonly type?: string }[] = [
+  { name: "missing grant_id", body: new URLSearchParams({ token_type_hint: "access_token" }).toString() },
+  {
+    name: "unknown token_type_hint",
+    body: new URLSearchParams({ grant_id: PROBE_GRANT, token_type_hint: "unknown" }).toString(),
+  },
+  { name: "unknown report value", body: new URLSearchParams({ grant_id: PROBE_GRANT, report: "unknown" }).toString() },
+  {
+    name: "unknown pdpp_disposition value",
+    body: new URLSearchParams({ grant_id: PROBE_GRANT, pdpp_disposition: "unknown" }).toString(),
+  },
+  {
+    name: "report and pdpp_disposition together",
+    body: new URLSearchParams({ grant_id: PROBE_GRANT, report: "received", pdpp_disposition: "delete" }).toString(),
+  },
+  { name: "non-form content type", body: JSON.stringify({ grant_id: PROBE_GRANT }), type: "application/json" },
+];
+
+/**
+ * The active D2d path: when the operator supplies no records, the suite sends each malformed request itself and
+ * records the answer. Discovery is the same RFC 8414 metadata the passive path reads.
+ */
+async function observeInvalidRequests(fixture: LifecycleFixture): Promise<CaseVerdict> {
+  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+  const { pdpp_grant_lifecycle_endpoint: published } = object(metadata.json);
+  if (metadata.status !== 200 || typeof published !== "string") {
+    return inconclusive("RFC 8414 metadata did not publish the lifecycle endpoint.");
+  }
+  const endpoint = new URL(published, fixture.metadataUrl).href;
+  const exchanges: Evidence[] = [];
+  for (const probe of INVALID_REQUEST_PROBES) {
+    // biome-ignore lint/performance/noAwaitInLoops: each probe is a separate exchange the case records in order.
+    const reply = await request(fixture.metadataUrl, endpoint, {
+      method: "POST",
+      headers: { "Content-Type": probe.type ?? FORM },
+      body: probe.body,
+    });
+    exchanges.push(reply.evidence);
+    if (reply.status >= 500 || isNonDecision(reply.status)) {
+      return inconclusive(`${probe.name}: the server gave no decision (HTTP ${reply.status}).`, exchanges);
+    }
+    const { error } = object(reply.json);
+    if (reply.status !== 400 || error !== "invalid_request") {
+      return fail(
+        `${probe.name}: the AS answered HTTP ${reply.status}${typeof error === "string" ? ` ${error}` : ""}; Core 1709 requires 400 invalid_request.`,
+        exchanges
+      );
+    }
+  }
+  return { ...pass(exchanges), observation: { kind: "protocol-visible", provenanceNote: LIVE_PROBE_NOTE } };
+}
+
+/**
+ * The active D2c path: an enabled token is answered (the control), then a token disabled before its first use is
+ * presented and must be refused as invalid_token (Core 1716). Both requests are ordinary lifecycle queries.
+ */
+async function observeDisabledToken(fixture: LifecycleFixture): Promise<CaseVerdict> {
+  if (!fixture.disableToken) {
+    return lifecycleControlGap(fixture, ["disableToken"], "No control disables an issued token.");
+  }
+  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+  const { pdpp_grant_lifecycle_endpoint: published } = object(metadata.json);
+  if (metadata.status !== 200 || typeof published !== "string") {
+    return inconclusive("RFC 8414 metadata did not publish the lifecycle endpoint.");
+  }
+  const endpoint = new URL(published, fixture.metadataUrl).href;
+  const enabled = await fixture.issue({ client: "fixture-a" });
+  const disabled = await fixture.issue({ client: "fixture-a" });
+  if (!(enabled && disabled)) {
+    return notRun(reason.fixture("two-issued-grants", "Two ordinary grants issued by the deployment."));
+  }
+  const query = (grant: { readonly grantId: string; readonly accessToken: string }) =>
+    request(fixture.metadataUrl, endpoint, {
+      method: "POST",
+      headers: { "Content-Type": FORM },
+      body: new URLSearchParams({ grant_id: grant.grantId, token: grant.accessToken }).toString(),
+    });
+  const control = await query(enabled);
+  if (control.status >= 500 || isNonDecision(control.status)) {
+    return inconclusive(`The enabled-token control gave no decision (HTTP ${control.status}).`, [control.evidence]);
+  }
+  if (control.status !== 200) {
+    return fail(
+      `The control query with an enabled token was answered HTTP ${control.status}, so the refusal below could not be read.`,
+      [control.evidence]
+    );
+  }
+  await fixture.disableToken(disabled.accessToken);
+  const refused = await query(disabled);
+  const exchanges = [control.evidence, refused.evidence];
+  if (refused.status >= 500 || isNonDecision(refused.status)) {
+    return inconclusive(`The disabled-token query gave no decision (HTTP ${refused.status}).`, exchanges);
+  }
+  const { error } = object(refused.json);
+  if (refused.status !== 401 || error !== "invalid_token") {
+    return fail(
+      `The AS answered the disabled token HTTP ${refused.status}${typeof error === "string" ? ` ${error}` : ""}; Core 1716 requires 401 invalid_token.`,
+      exchanges
+    );
+  }
+  return { ...pass(exchanges), observation: { kind: "protocol-visible", provenanceNote: LIVE_PROBE_NOTE } };
+}
+
+/** A pass from live requests describes the deployment that answered them, not records the operator supplied. */
+const LIVE_PROBE_NOTE = "This Pass describes the answers the deployment gave to the requests the suite sent, as cited.";
+
+/** The groups a deployment can be checked on by an ordinary request when it supplies no passive records. */
+const ACTIVE_PROBES: Partial<Record<WireGroup, (fixture: LifecycleFixture) => Promise<CaseVerdict>>> = {
+  "invalid-request": observeInvalidRequests,
+  "disabled-token": observeDisabledToken,
+};
+
+const wireCase = (
+  requirementId: string,
+  suffix: string,
+  assertion: string,
+  group: WireGroup,
+  kind: "adapter-observed" | "protocol-visible" = "adapter-observed"
+) =>
+  deploymentCase(requirementId, suffix, assertion, kind, async (fixture) => {
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
     const absent = metadata.status === 200 ? unsupportedCapability(group, metadata, fixture.metadataUrl) : undefined;
     if (absent) {
       return absent;
     }
     if (!fixture.wireTrace) {
+      const active = ACTIVE_PROBES[group];
+      if (active) {
+        return active(fixture);
+      }
       return notRun(
         reason.control(
           "lifecycleDeployment.open.wireTrace",
@@ -341,13 +471,15 @@ export const LIFECYCLE_WIRE_OBSERVATION_CASES = [
     "AS-39",
     "D2d-observed-malformed-requests-are-rejected-with-invalid-request",
     "D2d. The AS answers a malformed request, a missing required parameter, an unknown parameter value, and a request carrying both report and pdpp_disposition with HTTP 400 invalid_request.",
-    "invalid-request"
+    "invalid-request",
+    "protocol-visible"
   ),
   wireCase(
     "AS-39",
     "D2c-observed-disabled-never-presented-token-is-refused",
     "D2c. A token disabled before its first use is refused for lifecycle as invalid_token, and no disabled credential authenticates.",
-    "disabled-token"
+    "disabled-token",
+    "protocol-visible"
   ),
   wireCase(
     "AS-47",

@@ -30,6 +30,8 @@ import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-dep
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import type { LifecycleGrantFixture } from "../src/harness/lifecycle-deployment.ts";
+import type { ConformanceCase } from "../src/harness/runner.ts";
 
 const ISSUER = "https://as.example";
 const ENDPOINT = "https://as.example/lifecycle";
@@ -1294,6 +1296,169 @@ it("observes the stand-in's original recovery construction independently of peer
     const verdict = await runCase(testCase, { ...makeContext(new SelfTestAdapter(), []), client });
     assert.equal(legacyOutcomeName(verdict.outcome), fault ? "fail" : "pass", legacyDetail(verdict));
   }
+});
+
+const D2D_SUFFIX = "D2d-observed-malformed-requests-are-rejected-with-invalid-request";
+const ACTIVE_SUFFIXES = [D2D_SUFFIX, "D2c-observed-disabled-never-presented-token-is-refused"];
+const D2D_CASE = (): ConformanceCase => {
+  const found = LIFECYCLE_WIRE_OBSERVATION_CASES.find(({ caseId }) => caseId.endsWith(D2D_SUFFIX));
+  assert.ok(found);
+  return found;
+};
+
+/** A deployment whose fixture keeps no passive record reader, so only the active probe can decide D2d. */
+const readerlessTarget = (metadataUrl: string): TargetAdapter => {
+  const base = targetFor(undefined, metadataUrl, metadataUrl);
+  const deployment = base.lifecycleDeployment;
+  assert.ok(deployment);
+  return {
+    ...base,
+    lifecycleDeployment: {
+      ...deployment,
+      open: async (time: number) => {
+        const fixture = await deployment.open(time);
+        if (!fixture) {
+          return null;
+        }
+        const { wireTrace: _omitted, ...rest } = fixture;
+        return rest;
+      },
+    },
+  };
+};
+
+/** A metadata server whose lifecycle endpoint answers each POST with `answer`, as the product would. */
+async function withAnswerer<T>(
+  answer: (body: string, contentType: string | undefined) => { status: number; body: unknown },
+  run: (metadataUrl: string) => Promise<T>
+): Promise<T> {
+  const origin = () => `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const server = createServer((req, res) => {
+    if (req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ issuer: ISSUER, pdpp_grant_lifecycle_endpoint: `${origin()}/lifecycle` }));
+      return;
+    }
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const reply = answer(Buffer.concat(chunks).toString("utf8"), req.headers["content-type"]);
+      res.writeHead(reply.status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(reply.body));
+    });
+  });
+  await listenLoopback(server);
+  try {
+    return await run(`${origin()}/.well-known/oauth-authorization-server`);
+  } finally {
+    await closeLoopback(server);
+  }
+}
+
+/** Issues grants whose tokens the test can disable before first use, as the deployment's own control does. */
+const issuing = (target: TargetAdapter, disabled: Set<string>): TargetAdapter => {
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  let count = 0;
+  return {
+    ...target,
+    lifecycleDeployment: {
+      ...deployment,
+      open: async (time: number) => {
+        const fixture = await deployment.open(time);
+        if (!fixture) {
+          return null;
+        }
+        return {
+          ...fixture,
+          issue: () => {
+            count += 1;
+            return Promise.resolve({
+              grantId: `grant-${count}`,
+              accessToken: `token-${count}`,
+            } as unknown as LifecycleGrantFixture);
+          },
+          disableToken: (token: string) => {
+            disabled.add(token);
+            return Promise.resolve();
+          },
+        };
+      },
+    },
+  };
+};
+
+const D2C_CASE = (): ConformanceCase => {
+  const found = LIFECYCLE_WIRE_OBSERVATION_CASES.find(({ caseId }) =>
+    caseId.endsWith("D2c-observed-disabled-never-presented-token-is-refused")
+  );
+  assert.ok(found);
+  return found;
+};
+
+/** A server that refuses disabled tokens with `refusal` and answers any other token 200. */
+const tokenAnswerer = (disabled: Set<string>, refused: { status: number; body: unknown }) => (body: string) => {
+  const token = new URLSearchParams(body).get("token") ?? "";
+  return disabled.has(token) ? refused : { status: 200, body: { grants: [] } };
+};
+
+it("passes D2c when the AS refuses a disabled token as invalid_token and answers the enabled control", async () => {
+  const disabled = new Set<string>();
+  const verdict = await withAnswerer(
+    tokenAnswerer(disabled, { status: 401, body: { error: "invalid_token" } }),
+    (metadataUrl) => runCase(D2C_CASE(), makeContext(issuing(readerlessTarget(metadataUrl), disabled), []))
+  );
+  assert.equal(legacyOutcomeName(verdict.outcome), "pass", legacyDetail(verdict));
+  // Discovery, the enabled control and the disabled query.
+  assert.equal(verdict.evidence?.length, 3);
+});
+
+it("fails D2c when the AS still answers a token disabled before first use", async () => {
+  const disabled = new Set<string>();
+  const verdict = await withAnswerer(tokenAnswerer(disabled, { status: 200, body: { grants: [] } }), (metadataUrl) =>
+    runCase(D2C_CASE(), makeContext(issuing(readerlessTarget(metadataUrl), disabled), []))
+  );
+  assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
+  assert.ok(legacyDetail(verdict).includes("invalid_token"));
+});
+
+it("fails D2c when the enabled control is refused, so the refusal below proves nothing", async () => {
+  const disabled = new Set<string>();
+  const verdict = await withAnswerer(
+    () => ({ status: 401, body: { error: "invalid_token" } }),
+    (metadataUrl) => runCase(D2C_CASE(), makeContext(issuing(readerlessTarget(metadataUrl), disabled), []))
+  );
+  assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
+  assert.ok(legacyDetail(verdict).includes("control"));
+});
+
+it("passes D2d when each malformed lifecycle request is refused with 400 invalid_request, citing every exchange", async () => {
+  const verdict = await withAnswerer(
+    () => ({ status: 400, body: { error: "invalid_request" } }),
+    (metadataUrl) => runCase(D2D_CASE(), makeContext(readerlessTarget(metadataUrl), []))
+  );
+  assert.equal(legacyOutcomeName(verdict.outcome), "pass", legacyDetail(verdict));
+  // Six probes plus the RFC 8414 discovery exchange that located the endpoint.
+  assert.equal(verdict.evidence?.length, 7);
+});
+
+it("fails D2d at the first malformed request the AS accepts, citing that exchange", async () => {
+  const verdict = await withAnswerer(
+    () => ({ status: 200, body: { grants: [] } }),
+    (metadataUrl) => runCase(D2D_CASE(), makeContext(readerlessTarget(metadataUrl), []))
+  );
+  assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
+  assert.ok(legacyDetail(verdict).includes("missing grant_id"));
+  // Discovery plus the first probe, the one the AS accepted.
+  assert.equal(verdict.evidence?.length, 2);
+});
+
+it("leaves D2d not verified when the AS gives no decision (HTTP 503)", async () => {
+  const verdict = await withAnswerer(
+    () => ({ status: 503, body: { error: "temporarily_unavailable" } }),
+    (metadataUrl) => runCase(D2D_CASE(), makeContext(readerlessTarget(metadataUrl), []))
+  );
+  assert.equal(legacyOutcomeName(verdict.outcome), "not-verified", legacyDetail(verdict));
 });
 
 // Case level: the real cases against a minimal metadata server. The default document is a product that binds
