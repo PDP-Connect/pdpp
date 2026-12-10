@@ -94,10 +94,10 @@ describe("RS-32 field denial order: an observed inversion wins over a missing co
   });
 });
 
-describe("RS-32a staged-schema case: an observed wrong denial wins over a failed staging readback", () => {
+describe("RS-32a staged-schema case: an observed wrong denial wins over an unconfirmed declaration change", () => {
   const staged = FIELD_REFUSAL_CASES.find(({ caseId }) => caseId.startsWith("RS-32/staged-current-schema"));
   async function runStaged(
-    readback: (present: boolean) => readonly string[] | null,
+    metadata: (present: boolean) => readonly string[] | number,
     denialMessage: string,
     wrongAfterPresent?: string
   ) {
@@ -112,12 +112,26 @@ describe("RS-32a staged-schema case: an observed wrong denial wins over a failed
       frozenFields: [allowed],
       stageSchema: (value) => {
         present = value;
-        return Promise.resolve(readback(value));
+        return Promise.resolve(null);
       },
     };
     return await runWire(
       staged,
       (url, _token, reply) => {
+        if (url.pathname.endsWith(`/streams/${stream}`)) {
+          // What the product's owner stream metadata shows: the declared fields, or a status that shows none.
+          const shown = metadata(present);
+          if (typeof shown === "number") {
+            reply(shown, { error: { code: "unavailable", message: "no metadata" } });
+            return;
+          }
+          reply(200, {
+            object: "stream_metadata",
+            name: stream,
+            schema: { properties: Object.fromEntries(shown.map((name) => [name, { type: "string" }])) },
+          });
+          return;
+        }
         if ((url.searchParams.get("fields")?.split(",").length ?? 0) <= 1) {
           reply(200, {
             object: "list",
@@ -146,16 +160,29 @@ describe("RS-32a staged-schema case: an observed wrong denial wins over a failed
   }
   const right = `Outside the grant: ${denied.join(", ")}.`;
   const wrong = `Outside the grant: ${denied[0]}.`;
-  it("fails a denial that names too few fields although the absent-schema readback is unusable", async () => {
-    const result = await runStaged(() => null, wrong);
+  it("fails a denial that names too few fields although the product shows no current schema", async () => {
+    const result = await runStaged(() => 404, wrong);
     assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
-  it("fails a wrong denial although the present-schema readback is unusable", async () => {
-    const result = await runStaged((present) => (present ? null : [allowed]), right, wrong);
+  it("fails a wrong denial although the product shows no staged schema after the change", async () => {
+    const result = await runStaged((present) => (present ? 404 : [allowed]), right, wrong);
     assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
-  it("leaves a correct denial with an unusable readback unverified", async () => {
-    const result = await runStaged(() => null, right);
+  it("leaves a correct denial with no current schema to confirm the change unverified", async () => {
+    const result = await runStaged(() => 404, right);
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  });
+  it("passes when the product's metadata shows the denied field added and the denial is unchanged", async () => {
+    const result = await runStaged((present) => (present ? [allowed, denied[0]] : [allowed]), right);
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  });
+  it("leaves the case unverified when the product's schema never changed, whatever the arranging step reports", async () => {
+    const result = await runStaged(() => [allowed], right);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  });
+  it("is inconclusive, not a fail, when the metadata read is throttled", async () => {
+    const result = await runStaged(() => 429, right);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.match(legacyDetail(result), /metadata read answered 429/u);
   });
 });
