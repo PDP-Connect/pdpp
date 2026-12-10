@@ -210,6 +210,19 @@ function varyingMembers(pair: readonly [AuthorizationPrivacyTranscript, Authoriz
   return new Set([...a.keys(), ...b.keys()].filter((path) => a.get(path) !== b.get(path)));
 }
 
+/**
+ * Whether two answers to the same request differ in a member the server does not vary between two identical requests
+ * in one state. `control` is that same-state pair; no label from the adapter takes part.
+ */
+export function differsBeyondControl(
+  control: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript],
+  a: AuthorizationPrivacyTranscript,
+  b: AuthorizationPrivacyTranscript
+): boolean {
+  const varying = varyingMembers(control);
+  return !isDeepStrictEqual(comparableWithout(a, varying), comparableWithout(b, varying));
+}
+
 function comparableWithout(transcript: AuthorizationPrivacyTranscript, varying: ReadonlySet<string>) {
   return [...members(transcript)].map(([path, value]) => [path, varying.has(path) ? VARIES_IN_CONTROL : value]);
 }

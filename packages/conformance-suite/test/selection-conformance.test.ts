@@ -14,6 +14,7 @@ import type {
   SelectionRequest,
   TargetAdapter,
 } from "../src/harness/adapter.ts";
+import { recordProductExchange } from "../src/harness/case-exchanges.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type {
   OwnerSelection,
@@ -598,12 +599,32 @@ function fixture(defect?: string): SelectionFixture {
         ? ["subject-review", "authority-verified", "private-resolution", "approval"]
         : ["authority-verified", "private-resolution", "subject-review", "approval"],
     supportsFixtureStatement: true,
-    publicEntry: async (eligible) => ({
-      eligibleInstances: eligible ? [INSTANCE] : [],
-      inputs: defect === "read-private-capabilities" ? ["public-capabilities", "owner-state"] : ["public-capabilities"],
-      capabilities: { fields: true },
-      clientOutcome: STAGED,
-    }),
+    publicEntry: async (eligible) => {
+      const answer = (requestUri: string, status = 201) => ({
+        status,
+        headers: { "content-type": "application/json" },
+        body: { request_uri: requestUri, expires_in: 90 },
+        transactionStates: [],
+      });
+      // The synthetic answers stand where the product's exchanges are recorded in a real run.
+      for (const status of eligible ? [201, 201] : [defect === "read-private-capabilities" ? 403 : 201]) {
+        recordProductExchange({
+          method: "POST",
+          url: "https://fixture.invalid/api/pdpp/par",
+          status,
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        });
+      }
+      return {
+        eligibleInstances: eligible ? [INSTANCE] : [],
+        // The request URI varies per request; a defective server also changes its answer with the owner's eligibility.
+        preAuthentication: [
+          eligible ? answer("urn:request:1") : answer("urn:request:2", defect === "read-private-capabilities" ? 403 : 201),
+        ],
+        ...(eligible ? { control: [answer("urn:request:3")] } : {}),
+      };
+    },
     minimumRefusal: {
       unapproved: {
         source: "source-canary",

@@ -3,7 +3,7 @@
 
 /**
  * Core 1652: what an AS must say on the surface where the owner chooses `delete`, judged on the words shown.
- * A statement that is plainly missing leaves the case for review; a statement that says the opposite fails it.
+ * A statement that is missing fails the case (Core 1652 requires it); so does one that says the opposite.
  */
 export type ProseVerdict =
   | { readonly kind: "ok" }

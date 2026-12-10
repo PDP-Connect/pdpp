@@ -29,7 +29,7 @@ test("a finite grant shown no ceiling, or an unlimited grant shown one, fails", 
   assert.equal(judgeDeleteProse(surface(CEILING), { retentionCeiling: false }).kind, "contrary");
 });
 
-test("a statement that denies a required duty fails; a missing statement is left for review", () => {
+test("a statement that denies a required duty fails; a missing statement is reported as missing (the case fails it)", () => {
   assert.equal(judgeDeleteProse(surface(CEILING, ["A try counts as receipt."]), { retentionCeiling: true }).kind, "contrary");
   assert.equal(
     judgeDeleteProse(surface(CEILING).filter((line) => !line.includes("duties")), { retentionCeiling: true }).kind,

@@ -155,14 +155,9 @@ async function judgeProseNotices(
     judgeDeleteProse(first.statements, { retentionCeiling: true }),
     judgeDeleteProse(second.statements, { retentionCeiling: false }),
   ];
-  const contrary = verdicts.find((verdict) => verdict.kind === "contrary");
-  if (contrary) {
-    return fail(contrary.detail);
-  }
-  const missing = verdicts.find((verdict) => verdict.kind === "missing");
-  return missing
-    ? notRun(reason.input(INPUT.review("owner-delete-notice"), missing.detail))
-    : pass();
+  // Core 1652 and Erasure "AS records and owner statements" require each statement: a missing one fails the case.
+  const failing = verdicts.find((verdict) => verdict.kind !== "ok");
+  return failing ? fail(failing.detail) : pass();
 }
 
 const erasureNotices = lifecycleCase(
