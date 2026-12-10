@@ -32,6 +32,8 @@ const HTTP_OBSERVATION = /^HTTP \d{3}\b/u;
 interface ExchangeLog {
   readonly items: Evidence[];
   readonly parent?: ExchangeLog | undefined;
+  /** Rows a `decidingRun` made that the capped `items` could not take. They stay with the case, never dropped. */
+  readonly pinned: Evidence[];
 }
 
 const logs = new AsyncLocalStorage<ExchangeLog>();
@@ -42,6 +44,43 @@ function push(log: ExchangeLog | undefined, exchange: Evidence): void {
   for (let at = log; at; at = at.parent) {
     if (at.items.length < MAX_EXCHANGES_PER_CASE) {
       at.items.push(exchange);
+    }
+  }
+}
+
+/** The rows a log holds: its own, then the deciding ones that did not fit under the cap. */
+function rowsOf(log: ExchangeLog): Evidence[] {
+  return log.pinned.length === 0 ? log.items : [...log.items, ...log.pinned.filter((row) => !log.items.includes(row))];
+}
+
+/**
+ * Keep the verdict's rows when a case made more exchanges than the cap. A case that sets up a large fixture before the
+ * request its verdict rests on would otherwise lose that request to the cap and read as never having asked the product.
+ * Unmarked rows fill what the deciding ones leave, earliest first; the order of the rows is kept.
+ */
+function capKeepingDeciding(rows: readonly Evidence[]): Evidence[] {
+  if (rows.length <= MAX_EXCHANGES_PER_CASE) {
+    return [...rows];
+  }
+  const deciding = rows.filter((row) => decidingRows.has(row)).slice(0, MAX_EXCHANGES_PER_CASE);
+  let room = MAX_EXCHANGES_PER_CASE - deciding.length;
+  const keep = new Set<Evidence>(deciding);
+  for (const row of rows) {
+    if (room > 0 && !keep.has(row)) {
+      keep.add(row);
+      room -= 1;
+    }
+  }
+  return rows.filter((row) => keep.has(row));
+}
+
+/** Hand rows to every enclosing log, past the cap, so a case's deciding rows reach its result. */
+function pin(log: ExchangeLog | undefined, rows: readonly Evidence[]): void {
+  for (let at = log; at; at = at.parent) {
+    for (const row of rows) {
+      if (!(at.items.includes(row) || at.pinned.includes(row))) {
+        at.pinned.push(row);
+      }
     }
   }
 }
@@ -179,9 +218,9 @@ export function keepingCredentialValues<T>(variant: string, run: () => Promise<T
 
 /** Run `run` and return its value with the exchanges made inside it. Exchanges also reach an enclosing log. */
 export async function withExchangeLog<T>(run: () => Promise<T>): Promise<{ exchanges: Evidence[]; value: T }> {
-  const log: ExchangeLog = { items: [], parent: logs.getStore() };
+  const log: ExchangeLog = { items: [], pinned: [], parent: logs.getStore() };
   const value = await logs.run(log, run);
-  return { value, exchanges: log.items };
+  return { value, exchanges: rowsOf(log) };
 }
 
 /**
@@ -199,15 +238,18 @@ export async function decidingRun<T>(run: () => Promise<T>): Promise<T> {
 }
 
 async function withExchangeLogKept<T>(run: () => Promise<T>): Promise<{ exchanges: Evidence[]; value: T }> {
-  const log: ExchangeLog = { items: [], parent: logs.getStore() };
+  const parent = logs.getStore();
+  const log: ExchangeLog = { items: [], pinned: [], parent };
   try {
     const value = await logs.run(log, run);
+    pin(parent, log.items);
     return { value, exchanges: log.items };
   } catch (error) {
     // The rows made before a stop or throw still belong to the case; mark them before the error continues.
     for (const row of log.items) {
       decidingRows.add(row);
     }
+    pin(parent, log.items);
     throw error;
   }
 }
@@ -379,10 +421,10 @@ export function withRecordedExchanges(
     const [match] = unused.splice(at, 1);
     return row.wire || !match?.wire ? row : { ...row, wire: match.wire };
   });
-  return [...own, ...unused.map((exchange): Evidence => (decidingRows.has(exchange) ? exchange : { appended: true, ...exchange }))].slice(
-    0,
-    MAX_EXCHANGES_PER_CASE
-  );
+  return capKeepingDeciding([
+    ...own,
+    ...unused.map((exchange): Evidence => (decidingRows.has(exchange) ? exchange : { appended: true, ...exchange })),
+  ]);
 }
 
 const CITED_STATUS = /\bHTTP (?<status>\d{3})\b/u;
@@ -434,9 +476,11 @@ export function familyResultWithExchanges(result: AssertionResult, recorded: rea
       }));
   const evidence: EvidenceOfCondition = [...result.evidence, ...extra];
   const deciding = decidingExchanges(result.evidence, recorded);
-  const kept = recorded
-    .map((exchange): Evidence => (deciding.has(exchange) || decidingRows.has(exchange) ? exchange : { appended: true, ...exchange }))
-    .slice(0, MAX_EXCHANGES_PER_CASE);
+  const kept = capKeepingDeciding(
+    recorded.map((exchange): Evidence =>
+      deciding.has(exchange) || decidingRows.has(exchange) ? exchange : { appended: true, ...exchange }
+    )
+  );
   if (result.outcome === "pass") {
     return { ...result, evidence, exchanges: kept };
   }
