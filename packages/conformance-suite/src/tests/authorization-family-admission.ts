@@ -785,7 +785,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-27c"], "public-validation-error-only-for-public-invalidity", async (family) => {
+  defineAuthorizationCase(["AS-27c"], "public-validation-error-only-for-public-invalidity", async (family, context) => {
     const setEligibility = requiredObservation(
       family.controls?.setEligibility,
       reason.control("controls.setEligibility", "Isolated owner eligibility control")
@@ -794,6 +794,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     // no target adapter, and no legacy invoker is registered, so resolution never reads this placeholder.
     const scope = {
       adapter: {} as TargetAdapter,
+      declared: context?.controls,
       bindings: {
         declare: {
           kind: "binding" as const,

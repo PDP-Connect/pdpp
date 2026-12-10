@@ -273,6 +273,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
           },
           {
             adapter,
+            declared: adapter.controls,
             bindings: {
               declare: {
                 kind: "binding",
