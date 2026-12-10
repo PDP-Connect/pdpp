@@ -26,6 +26,7 @@ export interface OwnerLifecycleCapture {
       Record<
         | "inventory"
         | "instruction"
+        | "historyCurrency"
         | "issuance"
         | "introspection"
         | "securityEnd"
@@ -202,6 +203,8 @@ export interface OwnerLifecycleHistory {
   } | null>;
   /** Open the deployed direct read paths with correlated currency decisions. */
   openDirectReads?: () => Promise<OwnerDirectReadHistory>;
+  /** Read the owner's actual status endpoint, which says whether history is current. */
+  historyCurrency?: () => Promise<PdppResponse>;
   /** A normal Core 0.1 record read with this issued credential. */
   read: (grant: LifecycleGrantFixture) => Promise<PdppResponse>;
   /**
