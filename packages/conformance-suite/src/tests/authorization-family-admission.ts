@@ -7,6 +7,7 @@ import { performControl } from "../controls/perform.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
+import { CaseStop } from "../harness/stop.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { DeclarationFetchTrace } from "../harness/selection-fixture.ts";
@@ -1123,9 +1124,21 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         family.declarations,
         reason.control("declarations", "Declaration retrieval and address-policy audit")
       );
-      const allowed = await registry.fetch("accepted-pointer");
-      const outside = await registry.fetch("redirect-outside-policy");
-      const remote = await registry.fetch("remote-schema-reference");
+      // A target that supplies no retrieval trace may stop the fetch with a named need (as the Personal Server kit
+      // does) instead of answering null. Both mean the same: no trace.
+      const trace = async (scenario: Parameters<typeof registry.fetch>[0]) => {
+        try {
+          return await registry.fetch(scenario);
+        } catch (error) {
+          if (error instanceof CaseStop) {
+            return null;
+          }
+          throw error;
+        }
+      };
+      const allowed = await trace("accepted-pointer");
+      const outside = await trace("redirect-outside-policy");
+      const remote = await trace("remote-schema-reference");
       if (!(allowed && outside && remote)) {
         // No retrieval trace: the duties that read one are Not run, and the by-value route decides what it can.
         return { byRecord: await retrievalWithoutTraces(registry) };
