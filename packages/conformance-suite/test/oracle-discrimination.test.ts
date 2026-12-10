@@ -194,6 +194,8 @@ describe("negative oracles discriminate conforming from violating targets", () =
   }
 });
 
+const STREAM_METADATA_URL = /\/streams\/[^/?]+(?:\?|$)/u;
+
 describe("RS-9 refusals require working list controls", () => {
   const ownerCase = "RS-9/owner-view-and-fields-are-mutually-exclusive";
   const clientCase = "RS-9/client-token-filter-rejected-whether-or-not-declared";
@@ -225,20 +227,64 @@ describe("RS-9 refusals require working list controls", () => {
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
-  it("leaves both cases unverified when the adapter omits their declaration facts", async () => {
+  it("leaves owner exclusivity unverified when the adapter omits its declaration facts", async () => {
     const adapter = new SelfTestAdapter();
     const { streams } = await adapter.setup();
     try {
       const withoutViews = Object.create(adapter, { declaredViews: { value: undefined } }) as TargetAdapter;
       const owner = await runCase(caseById(ownerCase), makeContext(withoutViews, streams));
       assert.equal(legacyOutcomeName(owner.outcome), "not-verified", legacyDetail(owner));
-
-      const withoutMetadata = streams.map(({ expectedOwnerMetadata: _metadata, ...stream }) => stream);
-      const client = await runCase(caseById(clientCase), makeContext(adapter, withoutMetadata));
-      assert.equal(legacyOutcomeName(client.outcome), "not-verified", legacyDetail(client));
     } finally {
       await adapter.teardown();
     }
+  });
+
+  it("reads the declared range filter from the product, not from the adapter's retained copy", async () => {
+    const adapter = new SelfTestAdapter();
+    const { streams } = await adapter.setup();
+    try {
+      const withoutMetadata = streams.map(({ expectedOwnerMetadata: _metadata, ...stream }) => stream);
+      const client = await runCase(caseById(clientCase), makeContext(adapter, withoutMetadata));
+      assert.equal(legacyOutcomeName(client.outcome), "pass", legacyDetail(client));
+      assert.ok(
+        client.evidence?.some((entry) => STREAM_METADATA_URL.test(entry.request.url)),
+        "the declaration was read from the product's owner stream metadata"
+      );
+    } finally {
+      await adapter.teardown();
+    }
+  });
+
+  it("is not applicable, not a pass, when the product declares no range filter to send", async (t) => {
+    const { fetch } = globalThis;
+    t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const response = await fetch(input, init);
+      const { pathname } = new URL(String(input));
+      if (!pathname.includes("/streams/") || pathname.endsWith("/records") || response.status !== 200) {
+        return response;
+      }
+      const body = (await response.json()) as { query?: Record<string, unknown> };
+      return Response.json(
+        { ...body, query: { ...body.query, range_filters: {} } },
+        { status: 200, headers: response.headers }
+      );
+    });
+    const result = await runAgainst(clientCase, []);
+    assert.equal(result.outcome, "not-applicable", legacyDetail(result));
+  });
+
+  it("fails an exact-or-range filter the product accepts even when it declares no range filter", async (t) => {
+    const { fetch } = globalThis;
+    t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = new URL(String(input));
+      if ([...url.searchParams.keys()].some((key) => key.startsWith("filter[")) && url.pathname.endsWith("/records")) {
+        url.search = "";
+        return fetch(url, init);
+      }
+      return fetch(input, init);
+    });
+    const result = await runAgainst(clientCase, []);
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 });
 

@@ -96,6 +96,7 @@ export type ProducerFault =
   | "decodes-json-id"
   | "decodes-path-twice"
   | "sorts-lexically"
+  | "sorts-by-key"
   | "sync-orders-by-update"
   | "sync-reveals-hidden-edit";
 
@@ -1359,6 +1360,14 @@ function faultProducerRead(reply: Reply, exchange: Exchange, fault: ProducerFaul
     return jsonReply(
       200,
       { ...body, data: [...body.data].sort((a, b) => time(a).localeCompare(time(b))) },
+      reply.headers
+    );
+  }
+  if (fault === "sorts-by-key" && exchange.query.get("order") === "asc" && Array.isArray(body.data)) {
+    const key = (row: unknown) => String(object(object(row).data).id);
+    return jsonReply(
+      200,
+      { ...body, data: [...body.data].sort((a, b) => key(a).localeCompare(key(b))) },
       reply.headers
     );
   }

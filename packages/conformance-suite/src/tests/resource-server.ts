@@ -31,10 +31,10 @@ import {
 } from "../harness/http.ts";
 import { isValidMediaType } from "../harness/media-type.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, suiteError, warning } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass, suiteError, warning } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { noteCandidate490OwnerViews } from "../report/candidate-490.ts";
-import type { Evidence } from "../report/result.ts";
+import type { AssertionEvidence, Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { object, rows } from "./record-wire.ts";
@@ -150,21 +150,6 @@ function hasSeededRecordPage(response: PdppResponse, stream: string): boolean {
 }
 
 const RANGE_FILTER_OPERATORS = ["gte", "gt", "lte", "lt"] as const;
-
-function declaredRangeFilter(streams: readonly SeededStream[]) {
-  for (const stream of streams) {
-    const filters = object(stream.expectedOwnerMetadata?.query?.range_filters);
-    for (const [field, operators] of Object.entries(filters ?? {})) {
-      if (stream.recordCount > 0 && stream.fields.includes(field) && Array.isArray(operators)) {
-        const operator = RANGE_FILTER_OPERATORS.find((candidate) => operators.includes(candidate));
-        if (operator) {
-          return { stream, field, operator };
-        }
-      }
-    }
-  }
-  return null;
-}
 
 /** Parses a Cache-Control header into its lowercased directive names, ignoring directive values. */
 function cacheControlDirectives(header: string | null): ReadonlySet<string> {
@@ -2301,17 +2286,53 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     requirementId: "RS-9",
     assertion:
       "An ordinary client token reads a seeded stream without a filter. An undeclared field, an unknown operator, and a declared range filter each return 400 invalid_request on that same read.",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the declaration read, the populated control, and the ordered probes are one oracle.
     async run({ adapter, streams, path }) {
-      const range = declaredRangeFilter(streams);
-      if (!range) {
-        return notRun(
-          reason.fixture(
-            "retained-range-filter-declaration",
-            "Requires a seeded stream with a range filter in the adapter's retained declaration."
-          )
-        );
+      const populated = streams.filter((candidate) => candidate.recordCount > 0);
+      const [first] = populated;
+      if (!first) {
+        return notRun(reason.fixture("populated-stream", "A seeded stream with at least one record is required."));
       }
-      const { stream, field, operator } = range;
+      // The declaration comes from the product's own owner metadata, never from the adapter's retained copy.
+      const owner = adapter.capabilities.ownerTokens ? await adapter.ownerToken() : undefined;
+      const ownerQuery = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
+      const evidence: Evidence[] = [];
+      let range: { stream: SeededStream; field: string; operator: string } | undefined;
+      let declarationEvidence: AssertionEvidence | undefined;
+      if (owner) {
+        for (const candidate of populated) {
+          // biome-ignore lint/performance/noAwaitInLoops: stop at the first stream whose own metadata declares a range filter.
+          const metadata = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(candidate.name)}`), {
+            token: owner,
+            query: { ...ownerQuery },
+          });
+          evidence.push(metadata.evidence);
+          if (metadata.status !== 200) {
+            continue;
+          }
+          const declared = object(object(object(metadata.json)?.query)?.range_filters);
+          for (const [field, operators] of Object.entries(declared ?? {})) {
+            const operator = Array.isArray(operators)
+              ? RANGE_FILTER_OPERATORS.find((name) => operators.includes(name))
+              : undefined;
+            if (operator && candidate.fields.includes(field)) {
+              range = { stream: candidate, field, operator };
+              break;
+            }
+          }
+          if (range) {
+            break;
+          }
+        }
+        declarationEvidence = {
+          source: `GET /streams/{stream} (owner stream metadata) for ${populated.map((s) => s.name).join(", ")}`,
+          observation: range
+            ? `query.range_filters declares ${range.operator} for ${range.field} on ${range.stream.name}.`
+            : "No populated seeded stream's query.range_filters declares a range operator for one of its fields.",
+        };
+      }
+
+      const stream = range?.stream ?? first;
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
         return notRun(
@@ -2323,14 +2344,19 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!hasSeededRecordPage(control, stream.name)) {
         return inconclusive(`The unfiltered client read did not return a populated record list (${control.status}).`);
       }
-      const value = rows(control.json)
-        ?.map((row) => object(row.data)?.[field])
-        .find((candidate) => typeof candidate === "string" || typeof candidate === "number");
-      if (value === undefined) {
+      evidence.push(control.evidence);
+      const scalar = (name: string) =>
+        rows(control.json)
+          ?.map((row) => object(row.data)?.[name])
+          .find((candidate) => typeof candidate === "string" || typeof candidate === "number");
+      // The unknown-operator probe needs a field with a value; the declared leg needs the declared one.
+      const field = range?.field ?? stream.fields.find((name) => scalar(name) !== undefined);
+      const value = field === undefined ? undefined : scalar(field);
+      if (field === undefined || value === undefined) {
         return notRun(
           reason.fixture(
             "seeded-range-value",
-            `The unfiltered client read gave no scalar value for the declared range field '${field}'.`
+            `The unfiltered client read gave no scalar value for ${range ? `the declared range field '${range.field}'` : "any field of the stream"}.`
           )
         );
       }
@@ -2340,12 +2366,10 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         absent += "_";
       }
       // These shapes distinguish metadata-sensitive errors from the uniform client-token refusal.
-      const keys = [
-        `filter[${absent}]`,
-        `filter[${field}][pdpp_conformance_operator]`,
-        `filter[${field}][${operator}]`,
-      ];
-      const evidence = [control.evidence];
+      const keys = [`filter[${absent}]`, `filter[${field}][pdpp_conformance_operator]`];
+      if (range) {
+        keys.push(`filter[${range.field}][${range.operator}]`);
+      }
       for (const key of keys) {
         // biome-ignore lint/performance/noAwaitInLoops: report the first filter shape with an incorrect response.
         const response = await requestCore(adapter.baseUrl, recordsPath, {
@@ -2366,7 +2390,30 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           );
         }
       }
-      return pass(evidence);
+      if (range) {
+        return pass(evidence);
+      }
+      // Core 2234 binds a declared filter too, but no stream of this product declares one to send. A pass on the
+      // undeclared shapes alone would not show that the declared shape is refused.
+      if (!(owner && declarationEvidence)) {
+        return notRun(
+          reason.control(
+            "ownerToken",
+            "An owner token to read the product's own query.range_filters declaration, so the declared-filter leg can be judged."
+          )
+        );
+      }
+      return notApplicable(
+        "Core line 2234: the product declares no range filter on a populated seeded stream, so the declared-filter leg has nothing to send; the undeclared-field and unknown-operator legs were refused with 400 invalid_request.",
+        {
+          condition: {
+            coreLine: 2234,
+            condition: "a client-token filter[...] on a field the stream's metadata declares as a range filter",
+          },
+          evidence: [declarationEvidence],
+        },
+        evidence
+      );
     },
   },
   {

@@ -265,8 +265,10 @@ const exactInstantOrder = defineCase("producer-time-offsets-sort-by-instant", ["
   const second = "producer-instant-a";
   const earlierOffset = "2026-03-01T10:00:00+03:00";
   const laterOffset = "2026-03-01T08:00:00Z";
-  accepted(await submit(sample(first, { created_at: earlierOffset })));
+  // The later instant arrives first, and its key and string form also sort first, so the expected list (earlier instant
+  // first) differs from arrival order, key order and string order: only a sort by instant produces it.
   accepted(await submit(sample(second, { created_at: laterOffset })));
+  accepted(await submit(sample(first, { created_at: earlierOffset })));
   const grant = await grantOf(family, [
     { name: stream, fields: ["id", "created_at"], instanceIds: [instance], resources: [first, second] },
   ]);

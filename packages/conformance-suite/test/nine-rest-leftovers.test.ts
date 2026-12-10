@@ -45,20 +45,26 @@ function historicalOutcome(observation?: unknown): Result {
   ]) as Result;
 }
 
-test("AS-39 only credits an independently observed complete lifecycle, and fails a storage violation", () => {
-  assert.equal(historicalOutcome(lifecycle).byRecord?.["AS-39"]?.outcome, "pass");
-  assert.equal(legacyOutcomeName(historicalOutcome().byRecord?.["AS-39"]?.outcome), "not-verified");
-  assert.equal(
-    legacyOutcomeName(historicalOutcome({ ...lifecycle, coveringQueryStates: undefined }).byRecord?.["AS-39"]?.outcome),
-    "not-verified"
-  );
-  assert.equal(historicalOutcome({ ...lifecycle, coveringQueryStates: false }).byRecord?.["AS-39"]?.outcome, "fail");
-  const contradiction = historicalOutcome({
-    ...lifecycle,
-    storage: { ...lifecycle.storage, representation: "raw-token-retained" },
-  });
+test("AS-39 is never decided by a target's own report of the lifecycle clauses it cannot show over HTTP", () => {
+  // Every arm the run observed passes: the unobserved clauses keep the aggregate Not verified, whatever the target says.
+  for (const report of [undefined, lifecycle, { ...lifecycle, coveringQueryStates: false }]) {
+    const record = historicalOutcome(report).byRecord?.["AS-39"];
+    assert.equal(legacyOutcomeName(record?.outcome), "not-verified", JSON.stringify(report));
+  }
+  assert.equal(historicalOutcome(lifecycle).byRecord?.["7.21-6"]?.outcome, "pass");
+  // An observed contradiction still fails it.
+  const failing: AssertionOutcome = {
+    outcome: "fail",
+    detail: "refused",
+    evidence: [{ source: "GET /introspect", observation: "refused" }],
+  };
+  const contradiction = Reflect.apply(retiredPublicLifecycleOutcomes, undefined, [
+    failing,
+    deciding,
+    deciding,
+    deciding,
+  ]) as Result;
   assert.equal(contradiction.byRecord?.["AS-39"]?.outcome, "fail");
-  assert.equal(contradiction.byRecord?.["7.21-6"]?.outcome, "pass");
 });
 
 const local = {

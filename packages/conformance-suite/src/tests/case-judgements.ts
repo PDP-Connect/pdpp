@@ -338,7 +338,7 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   "RS-9a/filter-rejected-before-declaration": {
     "RS-9a-lookup-order":
-      "the probe shows a client filter on an undeclared field is refused with 400 invalid_request; a refusal made after a declaration check returns the same reply, so the order is not visible on the wire",
+      "the probe shows a client filter on an undeclared field and on a declared field, exact and range, is refused with 400 invalid_request beside a served unfiltered list; a refusal made after a declaration check returns the same reply, so the order is not visible on the wire",
   },
   "RS-15a/client-stream-metadata-is-a-grant-projection": {
     "RS-15b":
