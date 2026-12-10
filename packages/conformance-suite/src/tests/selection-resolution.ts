@@ -629,7 +629,7 @@ function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection
     // control is the inclusion arm: its approval and token exchange are the exchanges its verdict rests on.
     const control = timeSubject
       ? await narrowingControl(fixture)
-      : await decidingRun(async () => finish(await select(fixture, both, { streams: [inclusionChoice] })));
+      : await decidingRun(async () => finish(await select(fixture, plainRequest, { streams: [inclusionChoice] })));
     if ("verdict" in control) {
       return timeSubject ? control.verdict : inclusionSetupVerdict(control.verdict);
     }
