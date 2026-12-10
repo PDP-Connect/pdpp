@@ -1392,6 +1392,16 @@ export function decisionMembers(terms: AuthorizationReviewTerms): Record<string,
   };
 }
 
+/** The members on which two decision-member views differ, each with both values, for the evidence line. */
+function differingMembers(shown: Record<string, unknown>, bound: Record<string, unknown>): string {
+  const names = [...new Set([...Object.keys(shown), ...Object.keys(bound)])].filter(
+    (name) => !isDeepStrictEqual(shown[name], bound[name])
+  );
+  return names.length === 0
+    ? ""
+    : ` (differs in ${names.map((name) => `${name}: review ${JSON.stringify(shown[name])}, artifact ${JSON.stringify(bound[name])}`).join("; ")})`;
+}
+
 type NarrowingOption = "keep" | "delete";
 
 /**
@@ -1443,6 +1453,10 @@ const sentencesOf = (
 
 /** Each sentence the match of `pattern` touches, quoted. Empty when the pattern does not match. */
 function matchedSentences(rendered: string, pattern: RegExp): readonly string[] {
+  const single = sentencesOf(rendered).find((sentence) => pattern.test(sentence.text));
+  if (single) {
+    return [single.text];
+  }
   const found = pattern.exec(rendered);
   if (!found) {
     return [];
@@ -2405,7 +2419,9 @@ export const AUTHORIZATION_GRANT_CASES = [
     const exactlyBound = [
       fromShown("the final review names the requesting client", (terms) => terms.clientId === family.client.id),
       fromArtifact(
-        "the final review equals the approval artifact in the members Core 1411 lists and the bound display text",
+        `the final review equals the approval artifact in the members Core 1411 lists and the bound display text${
+          output && artifact ? differingMembers(decisionMembers(output), decisionMembers(artifact)) : ""
+        }`,
         (terms) => isDeepStrictEqual(decisionMembers(terms), artifact && decisionMembers(artifact))
       ),
       fromRetained("the final review equals the retained consent evidence", (terms) =>
