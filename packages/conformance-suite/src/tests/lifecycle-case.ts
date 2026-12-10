@@ -131,6 +131,26 @@ export async function restoreFromBackup(
     : notRun(reason.control("restart", "The deployment did not return to service after the restore from backup."));
 }
 
+/**
+ * The leg after history is current again, in order: the owner's recovery request, then the history read that must say
+ * `current: true`. `undefined` when the fixture has no recovery member. `recovered` is true only when the recovery
+ * answered 200 and the history read answered 200 with `current: true`; both exchanges are the rows it rests on.
+ */
+export async function recoverRestoredHistory(
+  fixture: LifecycleFixture
+): Promise<{ readonly evidence: readonly Evidence[]; readonly recovered: boolean } | undefined> {
+  const { reestablishHistory, readRestoreHistory } = fixture;
+  if (!(reestablishHistory && readRestoreHistory)) {
+    return;
+  }
+  const posted = await decidingRun(() => reestablishHistory());
+  const read = await decidingRun(() => readRestoreHistory() as Promise<CapturedExchange>);
+  return {
+    recovered: posted.status === 200 && read.status === 200 && object(read.body).current === true,
+    evidence: capturedExchanges(posted, read),
+  };
+}
+
 /** What the owner's history read showed after a restore: whether it names a not-current reason, and the recorded exchange. */
 export interface RestoreHistory {
   readonly evidence: readonly Evidence[];

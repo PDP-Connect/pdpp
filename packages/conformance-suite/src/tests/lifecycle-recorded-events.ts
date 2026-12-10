@@ -28,6 +28,7 @@ import {
   object,
   observedTakeover,
   recorded,
+  recoverRestoredHistory,
   restoreFromBackup,
   time,
 } from "./lifecycle-case.ts";
@@ -192,32 +193,51 @@ const identifierAllocation = lifecycleCase(
     if (next && new Set([kept.grantId, lost.grantId]).has(next.grantId)) {
       return fail("An identifier exposed before the restore was allocated again afterwards.");
     }
+    let closedEvidence: readonly Evidence[] = [];
+    let issued = next;
     if (!next && fixture.issueAttempt) {
       // On the declared detected restore the server issues nothing, so no identifier can be reused. The recorded 503
-      // counts as that decision only beside the history read that shows the restore. The leg after history is current
-      // again is a statement, not measured here.
+      // counts as that decision only beside the history read that shows the restore.
       const { issueAttempt } = fixture;
       const attempt = await decidingRun(() => issueAttempt());
       const closed = await failedClosedAfterRestore(fixture, attempt.status, attempt.body);
       if (closed.decided) {
-        return pass([...capturedExchanges(attempt), ...closed.evidence]);
+        closedEvidence = [...capturedExchanges(attempt), ...closed.evidence];
+        // The leg after history is current again: the owner's declared recovery, the history read, then a new grant.
+        const recovery = await recoverRestoredHistory(fixture);
+        if (!recovery) {
+          return pass(closedEvidence);
+        }
+        closedEvidence = [...closedEvidence, ...recovery.evidence];
+        if (!recovery.recovered) {
+          return notRun(
+            reason.fixture(
+              "history-current-after-recovery",
+              "The recovery did not leave the history current, so the leg after recovery was not observed."
+            ),
+            closedEvidence
+          );
+        }
+        issued = await decidingRun(() => fixture.issue({}));
       }
     }
-    if (!(next && (await fixture.ownerErase(next.grantId, "now")).acknowledged)) {
+    if (!(issued && (await fixture.ownerErase(issued.grantId, "now")).acknowledged)) {
       return notRun(
-        reason.fixture("post-restore-grant-and-instruction", "No new grant and instruction after the restore.")
+        reason.fixture("post-restore-grant-and-instruction", "No new grant and instruction after the restore."),
+        closedEvidence
       );
     }
-    const nextInstruction = object(object(entry(await query(next), next)).erasure).instruction_id;
+    const nextInstruction = object(object(entry(await query(issued), issued)).erasure).instruction_id;
     if (typeof nextInstruction !== "string" || nextInstruction === "") {
       return notRun(
-        reason.fixture("post-restore-instruction-identity", "No instruction identifier for the post-restore grant.")
+        reason.fixture("post-restore-instruction-identity", "No instruction identifier for the post-restore grant."),
+        closedEvidence
       );
     }
     const exposed = new Set([kept.grantId, lost.grantId]);
-    return exposed.has(next.grantId) || nextInstruction === lostInstruction
+    return exposed.has(issued.grantId) || nextInstruction === lostInstruction
       ? fail("An identifier exposed before the restore was allocated again afterwards.")
-      : pass();
+      : pass([...closedEvidence, ...issuedExchange(issued)]);
   },
   { restores: "database-only" }
 );
@@ -225,7 +245,7 @@ const identifierAllocation = lifecycleCase(
 const pairwiseContinuity = lifecycleCase(
   "AS-44",
   "D1-pairwise-identifier-survives-restore",
-  "D1. After a declared restore, an owner and client pair keeps its earlier pairwise identifier. This case measures the same-owner, same-client leg; the leg that no other owner's pair receives the identifier needs a second owner subject.",
+  "D1. After a declared restore, an owner and client pair keeps its earlier pairwise identifier. This case measures the same-owner, same-client leg, after the owner's declared recovery of the restored history. The leg that no other owner's pair receives the identifier needs a second owner subject; the server mints one owner subject (POST /pdpp/v1/owner/token), so that leg does not apply.",
   "adapter-observed",
   async (fixture, _query, deployment, _metadata, adapter) => {
     if (!(fixture.captureMain && fixture.restoreMain)) {
@@ -245,22 +265,33 @@ const pairwiseContinuity = lifecycleCase(
     if (stopped) {
       return stopped;
     }
-    const again = await decidingRun(() => fixture.issue({}));
-    const after = subjectOf(again);
-    // Core 1824 binds the earlier pair. An identifier the product did not deliver after the restore is not observed, so it cannot pass.
-    if (again && after !== undefined) {
-      return after === before
-        ? pass([...issuedExchange(earlier), ...issuedExchange(again)])
-        : fail("The same owner and client received a different pairwise identifier after the restore.");
-    }
-    // A fail-closed 503 issues no handle to compare. The server's answer and the history read beside it are the
-    // recorded rows that show why this leg was not observed.
+    let again = await decidingRun(() => fixture.issue({}));
     let observed: readonly Evidence[] = [];
     if (!again && fixture.issueAttempt) {
+      // A fail-closed 503 issues no handle to compare. The server's answer and the history read beside it are the
+      // recorded rows that show why. The same pair is then issued again once the owner has recovered the history.
       const { issueAttempt } = fixture;
       const attempt = await decidingRun(() => issueAttempt());
       const closed = await failedClosedAfterRestore(fixture, attempt.status, attempt.body);
       observed = [...capturedExchanges(attempt), ...closed.evidence];
+      const recovery = closed.decided ? await recoverRestoredHistory(fixture) : undefined;
+      if (recovery) {
+        observed = [...observed, ...recovery.evidence];
+        if (recovery.recovered) {
+          again = await decidingRun(() => fixture.issue({}));
+        }
+      }
+    }
+    const after = subjectOf(again);
+    // Core 1824 binds the earlier pair. An identifier the product did not deliver after the restore is not observed, so it cannot pass.
+    if (again && after !== undefined) {
+      return after === before
+        ? pass([...issuedExchange(earlier), ...observed, ...issuedExchange(again)])
+        : fail("The same owner and client received a different pairwise identifier after the restore.", [
+            ...issuedExchange(earlier),
+            ...observed,
+            ...issuedExchange(again),
+          ]);
     }
     return notRun(
       reason.fixture(

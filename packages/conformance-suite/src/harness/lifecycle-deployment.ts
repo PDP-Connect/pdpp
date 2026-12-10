@@ -442,6 +442,12 @@ export interface LifecycleFixture {
    */
   readRestoreHistory?: () => Promise<CapturedExchange>;
   /**
+   * The owner's declared recovery of a history the server found not current (the product's re-establish route), as the
+   * server answered it. Offered only on a disposable server: the product writes data and ends the grants that were
+   * active, which is its own behaviour under observation, never a step on the measured server.
+   */
+  reestablishHistory?: () => Promise<CapturedExchange>;
+  /**
    * The owner's ordinary request for a new grant, carried as far as the server takes it, answered as the server
    * answered it at the step it ended on. It issues what the server issues; nothing is forged.
    */

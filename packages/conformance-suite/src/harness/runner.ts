@@ -803,9 +803,11 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
     value: { value, exchanges },
   } = await withControlCallLog(() => withExchangeLog(() => runCaseUnrecorded(conformanceCase, rawContext)));
   // A warning is a judgment on the product like a pass or a failure; a stop or an error decides nothing.
+  // A not run keeps every exchange it made too (none marked deciding unless a `decidingRun` made it), so the answers a
+  // reviewer needs to see why the case could not decide are not dropped; its reason and outcome stay as they were.
   const recorded =
-    value.outcome === "pass" || value.outcome === "fail" || value.outcome === "warning"
-      ? { ...value, ...optionalEvidence(withRecordedExchanges(value.evidence, exchanges)) }
+    value.outcome === "pass" || value.outcome === "fail" || value.outcome === "warning" || value.outcome === "not-run"
+      ? { ...value, ...optionalEvidence(withRecordedExchanges("evidence" in value ? value.evidence : undefined, exchanges)) }
       : value;
   return { ...recorded, ...controlCallsOf(calls) };
 }

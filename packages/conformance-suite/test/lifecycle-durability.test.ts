@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
-import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
+import type { LifecycleFixture, LifecycleGrantFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
@@ -708,4 +708,65 @@ it("identifier allocation passes on a recorded fail-closed 503 only beside a not
   const outage = withControl(undefined, (fixture) => ({ ...refused(fixture), ...history(true) }));
   const undecided = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(outage, []));
   assert.notEqual(legacyOutcomeName(undecided.outcome), "pass", legacyDetail(undecided));
+});
+
+/**
+ * A server that fails closed after the restore and takes the owner's declared recovery: the first issuance after the
+ * restore is refused, the history read says not current until the recovery, and the issuance after it is the fixture's.
+ */
+function recoverable(options: { readonly recovers: boolean; readonly after?: (grant: LifecycleGrantFixture) => LifecycleGrantFixture }) {
+  let refusing = false;
+  let recovered = false;
+  const request = (method: string, path: string) => ({ method, url: `https://fixture.invalid${path}`, headerNames: [] as string[] });
+  return (fixture: LifecycleFixture): Partial<LifecycleFixture> => ({
+    issue: async (opts) => {
+      if (refusing && !recovered) return null;
+      const grant = await fixture.issue(opts);
+      return grant && recovered && options.after ? options.after(grant) : grant;
+    },
+    restoreMain: async (snapshot) => {
+      await fixture.restoreMain?.(snapshot);
+      refusing = true;
+    },
+    issueAttempt: async () => ({
+      status: 503,
+      body: { error: "temporarily_unavailable" },
+      request: request("POST", "/pdpp/v1/authorize"),
+    }),
+    readRestoreHistory: async () => ({
+      status: 200,
+      body: refusing && !recovered ? { current: false, reason: "database-behind-anchor" } : { current: true },
+      request: request("GET", "/pdpp/v1/owner/lifecycle/history"),
+    }),
+    reestablishHistory: async () => {
+      recovered = options.recovers;
+      return { status: 200, body: { current: options.recovers }, request: request("POST", "/pdpp/v1/owner/lifecycle/reestablish") };
+    },
+  });
+}
+
+it("after the owner's recovery makes history current, a new grant keeps the pair's handle and no earlier identifier", async () => {
+  const pairwise = recorded("D1-pairwise-identifier-survives-restore");
+  const same = await runCase(pairwise, makeContext(withControl(undefined, recoverable({ recovers: true })), []));
+  assert.equal(legacyOutcomeName(same.outcome), "pass", legacyDetail(same));
+  const paths = ("evidence" in same ? (same.evidence ?? []) : []).map((row) => `${row.request.method} ${new URL(row.request.url).pathname}`);
+  const order = ["POST /pdpp/v1/owner/lifecycle/reestablish", "GET /pdpp/v1/owner/lifecycle/history"].map((path) => paths.lastIndexOf(path));
+  assert.ok(order[0] !== undefined && order[1] !== undefined && order[0] >= 0 && order[0] < order[1], paths.join(", "));
+  const changed = withControl(undefined, recoverable({
+    recovers: true,
+    after: (grant) => ({ ...grant, issuedGrant: { ...(grant.issuedGrant as object), subject: { id: "other-handle" } } }),
+  }));
+  const different = await runCase(pairwise, makeContext(changed, []));
+  assert.equal(legacyOutcomeName(different.outcome), "fail", legacyDetail(different));
+  const ids = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(withControl(undefined, recoverable({ recovers: true })), []));
+  assert.equal(legacyOutcomeName(ids.outcome), "pass", legacyDetail(ids));
+});
+
+it("a recovery that leaves the history not current is not verified and keeps its exchanges", async () => {
+  for (const suffix of ["D1-pairwise-identifier-survives-restore", "D1-ids-are-not-reused-after-restore"]) {
+    const result = await runCase(recorded(suffix), makeContext(withControl(undefined, recoverable({ recovers: false })), []));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${suffix}: ${legacyDetail(result)}`);
+    const rows = "evidence" in result ? (result.evidence ?? []) : [];
+    assert.ok(rows.some((row) => row.request.method === "POST" && row.request.url.endsWith("/reestablish")), suffix);
+  }
 });
