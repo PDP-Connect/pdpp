@@ -158,7 +158,7 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
 ) {
   const run = async () => {
     // A case the target runs on its own disposable server reads that server's family, never the measured one.
-    const opened = context.disposableTarget?.matches(testCase.caseId) ? await outsideCaseLog(() => context.disposableTarget!.open()) : undefined;
+    const opened = context.disposableTarget?.matches(testCase.caseId) ? await outsideCaseLog(() => context.disposableTarget!.open(testCase.caseId)) : undefined;
     try {
       const used = opened ? (opened.adapter.families?.[testCase.family] as FamilyAdapters[Kind] | undefined) : family;
       if (!used) {
@@ -820,7 +820,7 @@ async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: C
   const startedAt = Date.now();
   let opened: Awaited<ReturnType<typeof disposable.open>>;
   try {
-    opened = await outsideCaseLog(() => disposable.open());
+    opened = await outsideCaseLog(() => disposable.open(conformanceCase.caseId));
   } catch (error) {
     assertCaseScope(conformanceCase);
     return {

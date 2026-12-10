@@ -1930,7 +1930,8 @@ export interface TargetAdapter {
 /** A launcher-built server for the cases `matches` names; see `TargetAdapter.disposableTarget`. */
 export interface DisposableTarget {
   readonly matches: (caseId: string) => boolean;
-  readonly open: () => Promise<{
+  /** `caseId` is the id `matches` accepted, so a target can build the server that case needs. */
+  readonly open: (caseId: string) => Promise<{
     readonly adapter: TargetAdapter;
     readonly streams: readonly SeededStream[];
     readonly close: () => Promise<void>;
