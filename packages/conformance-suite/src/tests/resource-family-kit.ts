@@ -575,6 +575,12 @@ export function joinOutcomes(parts: readonly AssertionOutcome[]): AssertionOutco
   if (parts.length === 0) {
     return { outcome: "error", reason: reason.suiteError("A record was decided from no observation.") };
   }
+  // Every part showed the Core condition absent: the record stays Not applicable on all their exchanges.
+  const [first] = parts;
+  if (first?.outcome === "not-applicable" && parts.every((part) => part.outcome === "not-applicable")) {
+    const exchanges = parts.flatMap((part) => (part.outcome === "not-applicable" ? (part.exchanges ?? []) : []));
+    return { ...first, ...(exchanges.length > 0 && { exchanges }) };
+  }
   return {
     outcome: "pass",
     evidence: nonEmptyEvidence(parts.flatMap((part) => (part.outcome === "pass" ? part.evidence : []))),

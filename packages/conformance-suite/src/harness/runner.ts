@@ -158,7 +158,9 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
 ) {
   const run = async () => {
     // A case the target runs on its own disposable server reads that server's family, never the measured one.
-    const opened = context.disposableTarget?.matches(testCase.caseId) ? await outsideCaseLog(() => context.disposableTarget!.open(testCase.caseId)) : undefined;
+    const opened = context.disposableTarget?.matches(testCase.caseId)
+      ? await outsideCaseLog(() => context.disposableTarget!.open(testCase.caseId))
+      : undefined;
     try {
       await opened?.arrange?.();
       const used = opened ? (opened.adapter.families?.[testCase.family] as FamilyAdapters[Kind] | undefined) : family;
@@ -390,6 +392,10 @@ function perRecordAssertion(
   familyCaseId: string
 ): AssertionResult {
   if (own && isSourcedFailure(own)) {
+    return recordOutcome(record, caseId, own);
+  }
+  // A condition shown absent leaves the duty nothing to observe, so no missing control can hold it back.
+  if (own?.outcome === "not-applicable") {
     return recordOutcome(record, caseId, own);
   }
   if (unobserved !== undefined) {
@@ -808,7 +814,10 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
   // reviewer needs to see why the case could not decide are not dropped; its reason and outcome stay as they were.
   const recorded =
     value.outcome === "pass" || value.outcome === "fail" || value.outcome === "warning" || value.outcome === "not-run"
-      ? { ...value, ...optionalEvidence(withRecordedExchanges("evidence" in value ? value.evidence : undefined, exchanges)) }
+      ? {
+          ...value,
+          ...optionalEvidence(withRecordedExchanges("evidence" in value ? value.evidence : undefined, exchanges)),
+        }
       : value;
   return { ...recorded, ...controlCallsOf(calls) };
 }
