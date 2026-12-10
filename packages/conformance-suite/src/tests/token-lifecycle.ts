@@ -135,6 +135,7 @@ const window = lifecycleCase(
         "the first access token must end within a few seconds of issuance so the case can wait past it."
       );
     }
+    const readObservation = fixture.readObservation.bind(fixture);
     const lifetimeMs = seconds * 1000;
     const startedAt = Date.now();
     const first = await fixture.issue({ accessMode: "single_use" });
@@ -181,13 +182,14 @@ const window = lifecycleCase(
     }
     const controlStatus = object(await fixture.introspect(control.accessToken));
     const controlRead = await fixture.readObservation(control.accessToken);
-    const { value: afterBody, exchanges: afterIntrospection } = await recorded(fixture, async () =>
-      fixture.introspect?.(first.accessToken)
+    // The two requests at the original deadline are the ones the verdict rests on.
+    const { value: afterBody, exchanges: afterIntrospection } = await decidingRun(() =>
+      recorded(fixture, async () => fixture.introspect?.(first.accessToken))
     );
     const after = object(afterBody);
     let expiredRead: Awaited<ReturnType<NonNullable<LifecycleFixture["readObservation"]>>> | undefined;
     try {
-      expiredRead = await fixture.readObservation(first.accessToken);
+      expiredRead = await decidingRun(() => readObservation(first.accessToken));
     } catch {
       // The introspection decision is independent evidence and takes precedence below.
     }

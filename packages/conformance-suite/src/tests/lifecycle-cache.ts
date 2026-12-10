@@ -343,10 +343,11 @@ const tokenExpiry = lifecycleCase(
     await sleepUntil(issuedAt + tokenSeconds * 1000 + MARGIN_MS);
     // The control is issued after the wait so its own short lifetime cannot have ended.
     const control = await fixture.issue({});
-    const [after, sibling] = [
+    // The read after the token's exp and the control's read beside it are the requests the verdict rests on.
+    const [after, sibling] = await decidingRun(async () => [
       await probe.read(grant.accessToken, "records"),
       control ? await probe.read(control.accessToken, "records") : undefined,
-    ];
+    ] as const);
     if (served(after)) {
       return fail("A cached positive introspection result authorized a read after the token's exp.");
     }
