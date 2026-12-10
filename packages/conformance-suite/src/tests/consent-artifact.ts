@@ -582,7 +582,9 @@ function stringsAt(value: unknown): string[] {
  */
 function resolvedFacts(
   seeded: { readonly name: string; readonly fields: readonly string[] },
-  grant: unknown
+  grant: unknown,
+  /** The grant is the client's own issued copy: its instance ids are client handles, not the owner's connection ids. */
+  clientHandles = false
 ): ResolvedFact[] {
   const root = (typeof grant === "object" && grant !== null ? grant : null) as Record<string, unknown> | null;
   const grantStream = (Array.isArray(root?.streams) ? (root.streams as Record<string, unknown>[]) : []).find(
@@ -600,7 +602,9 @@ function resolvedFacts(
   const facts: ResolvedFact[] = [
     { label: "stream names", values: [seeded.name] },
     { label: "fields", values: [...seeded.fields] },
-    { label: "instance ids", values: instanceIds, fallbackNames: ["instance_ids"] },
+    // A client's handle for an instance differs from the owner-side id the review shows, so the review is only
+    // required to state the resolved instances; that they are the same instances is judged by binding (AS-15a).
+    { label: "instance ids", values: clientHandles ? [] : instanceIds, fallbackNames: ["instance_ids"] },
     { label: "purpose", values: purpose, fallbackNames: ["purpose", "purpose_code"] },
     { label: "client identity", values: clientId, fallbackNames: ["client", "client_id", "requester"] },
   ];
@@ -616,6 +620,18 @@ function resolvedFacts(
     facts.push({ label: "grant expiry", values: [root.expires_at] });
   }
   return facts;
+}
+
+/** The grant a token response issued: the `grant` member of the authorization detail that carries one. */
+function issuedGrantOf(tokenResponseBody: unknown): unknown {
+  const details = reviewObject(tokenResponseBody)?.authorization_details;
+  for (const detail of Array.isArray(details) ? details : []) {
+    const grant = reviewObject(reviewObject(detail)?.grant);
+    if (grant) {
+      return grant;
+    }
+  }
+  return undefined;
 }
 
 /** Which resolved facts the artifact does not state. */
@@ -951,16 +967,17 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       // approval yields no grant body the AS-chosen facts fall back to the
       // member-name check inside resolvedFacts.
       const approved = await arrange("staged.approve", () => staged.staged.approve(staged.staged.reviewRevision));
-      // An adapter whose approval response carries no grant body reads back the grant this approval issued, from the
-      // owner's own listing (a read; nothing is written).
+      // The grant this approval issued is the one the token exchange returned. An adapter whose approval and token
+      // responses carry no grant reads back the owner's listing row, a summary that is never the approval artifact.
+      const issuedGrant = approved?.rawGrant === undefined ? issuedGrantOf(approved?.tokenResponseBody) : undefined;
       const readBack =
-        approved && approved.rawGrant === undefined
+        approved && approved.rawGrant === undefined && issuedGrant === undefined
           ? await arrange(
               "staged.storedGrant",
               () => staged.staged.storedGrant?.(approved.grantId) ?? Promise.resolve(null)
             )
           : null;
-      const resolvedGrant = approved?.rawGrant ?? readBack?.rawGrant;
+      const resolvedGrant = approved?.rawGrant ?? issuedGrant ?? readBack?.rawGrant;
       const lifecycle = reviewLifecycleTerms(
         staged.artifact,
         staged.staged,
@@ -983,7 +1000,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      const facts = resolvedFacts(seeded, resolvedGrant);
+      const facts = resolvedFacts(seeded, resolvedGrant, issuedGrant !== undefined);
 
       // Section 7.2 names these facts individually, so they are checked
       // individually so an artifact carrying only a subset does not earn Pass.

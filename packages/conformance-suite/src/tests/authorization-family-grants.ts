@@ -458,15 +458,38 @@ function refusalPart(
     readonly response: Response;
   },
   missing: string,
-  anyErrorFails = false
+  anyErrorFails = false,
+  /** The OAuth error a refusal carried as a JSON body, when the approval answered the owner's call directly. */
+  answeredError?: string
 ): Part {
   const denied = attempted.query?.get("error") === "access_denied";
   if (attempted.code || (anyErrorFails && attempted.query?.has("error") && !denied)) {
     return held(false, `${missing}: a code was issued or another error came back`);
   }
+  if (!attempted.query && answeredError !== undefined && !isNonDecision(attempted.response.status)) {
+    // Core 2530 asks for a refusal; a stale review answered 409 stale_review and a lost eligibility answered
+    // access_denied both refuse, and any other error code leaves the approval unrefused for the reason Core names.
+    return held(JSON_APPROVAL_REFUSALS.has(answeredError), `${missing}: the approval answered ${answeredError}`);
+  }
   return isNonDecision(attempted.response.status) && !denied
     ? lacks(`${missing} (HTTP ${attempted.response.status})`)
     : held(denied, missing);
+}
+
+const JSON_APPROVAL_REFUSALS: ReadonlySet<string> = new Set(["access_denied", "stale_review"]);
+
+/** The `error` member of an answer's JSON body, for an approval the owner's call refused directly. */
+async function answeredError(response: Response): Promise<string | undefined> {
+  if (response.status < 400 || isNonDecision(response.status)) {
+    return undefined;
+  }
+  const error = record(
+    await response
+      .clone()
+      .json()
+      .catch(() => undefined)
+  ).error;
+  return typeof error === "string" ? error : undefined;
 }
 
 function perRecordCase(
@@ -1087,6 +1110,20 @@ async function approvalNotCarried(result: { issued: boolean; query?: unknown; ap
 // One exchange issues the reviewed grant, then refuses stale approval: the review, its artifact, and the decision are judged together.
 const EXACT_REVIEW_RECORDS = ["AS-15a", "AS-15b", "AS-15c", "6.16-11", "7.2-6", "7.2-8", "7.2-15", "7.2-17"] as const;
 
+/** The sorted record keys of a successful record list, or null when the answer is not one. */
+async function recordKeys(response: Response): Promise<string[] | null> {
+  const body = record(await response.json().catch(() => undefined));
+  if (response.status !== 200 || !Array.isArray(body.data)) {
+    return null;
+  }
+  return body.data
+    .map((row) => {
+      const item = record(row);
+      return String(item[FIXTURE.floor] ?? record(item.data)[FIXTURE.floor] ?? item.key ?? "");
+    })
+    .sort();
+}
+
 const AI_TRAINING = "https://pdpp.dev/processing/ai_training";
 /** A purpose code outside Appendix A: its grant must carry purpose_description (Section 6, purpose_code). */
 const OUTSIDE_APPENDIX_A = "https://example.invalid/purpose/conformance-outside-appendix-a";
@@ -1318,18 +1355,48 @@ export function earlierChoiceLabelBound(
 
 type NarrowingOption = "keep" | "delete";
 
+/**
+ * Core 1530 as sentences the owner's own text must carry. `keep`: the existing copy stays usable on the old grant's
+ * terms, data the new grant does not cover included. `delete`: the client deletes its copy from the old grant, subject
+ * to the erasure exclusions, and only what the new grant covers can return, by being read again.
+ */
+const NARROWING_EFFECTS: Readonly<Record<NarrowingOption, readonly RegExp[]>> = {
+  keep: [
+    /\b(?:existing|already[- ]received|its) (?:copy|data)\b|\bkeep the data\b/iu,
+    /\bold grant(?:'s)? terms\b|\bold grant(?:'s)?\b.*\bterms\b/iu,
+    /\b(?:not cover|does not cover|outside the new grant|not covered)\b/iu,
+  ],
+  delete: [
+    /\bdelete\b.*\b(?:copy|data)\b|\b(?:copy|data)\b.*\bdelete\b/isu,
+    /\bexclusions?\b|\bexceptions?\b/iu,
+    /\bnew grant\b.*\b(?:come back|return)\b.*\bread(?:ing)?\b/isu,
+  ],
+};
+
+/** The owner's own wording for one option, judged against Core 1530 without any reviewer. */
+function narrowingEffectStated(option: NarrowingOption, rendered: string): boolean {
+  return NARROWING_EFFECTS[option].every((pattern) => pattern.test(rendered));
+}
+
 async function assessNarrowingDisclosure(
   family: AuthorizationFamily,
   grantId: string,
   view: Readonly<Record<NarrowingOption, string>>,
-  options: readonly NarrowingOption[]
+  options: readonly NarrowingOption[],
+  /** Judge the owner's own text by Core 1530's sentences when the adapter names no reviewer. */
+  ownerText = false
 ): Promise<AssertionOutcome> {
   const reviews = await Promise.all(
     options.map(async (option) => {
       const rendered = view[option];
-      const complete =
-        rendered.trim().length > 0 ? await family.reviewNarrowingDisclosure?.(grantId, option, rendered) : false;
-      return { option, complete };
+      if (rendered.trim().length === 0) {
+        return { option, complete: false };
+      }
+      const reviewed = await family.reviewNarrowingDisclosure?.(grantId, option, rendered);
+      return {
+        option,
+        complete: reviewed === undefined && ownerText ? narrowingEffectStated(option, rendered) : reviewed,
+      };
     })
   );
   const failed = reviews.find(({ complete }) => complete === false);
@@ -2109,16 +2176,19 @@ export const AUTHORIZATION_GRANT_CASES = [
     const output = control.review.shown;
     const { artifact } = control.review;
     const stale = await stage(family, detail);
-    const wrongRevision = await stale.finish(`stale-${stale.review.revision}`);
+    const wrongRevision = await decidingRun(() => stale.finish(`stale-${stale.review.revision}`));
     const source = "Final review, retained artifact, revision mutation, eligibility change and issued grant";
     const retained = await control.review.retained();
+    const staleError = await answeredError(wrongRevision.response);
     const revisionRefused = wrongRevision.code
       ? held(false, "The stale approval issued a code")
       : isNonDecision(wrongRevision.response.status)
         ? lacks("A protocol decision for stale approval")
         : wrongRevision.query?.get("error")
           ? held(true, "The stale approval ended in an OAuth error without issuing a code")
-          : lacks("An observed rejection or new review after the stale approval");
+          : staleError === "stale_review" || staleError === "access_denied"
+            ? held(true, `The stale approval was refused (${staleError}) without issuing a code`)
+            : lacks("An observed rejection or new review after the stale approval");
     const grantGap = control.issued && Object.keys(control.grant).length === 0;
     const shownGap = lacks("The terms the final owner review shows for the current request");
     const grantInput = lacks(
@@ -2134,8 +2204,13 @@ export const AUTHORIZATION_GRANT_CASES = [
     if (eligibilityControl) {
       const removed = await stage(family, detail);
       await eligibilityControl("no-instance");
-      const noLongerEligible = await removed.finish();
-      eligibilityRefused = refusalPart(noLongerEligible, "A decision for approval after eligibility changed", true);
+      const noLongerEligible = await decidingRun(() => removed.finish());
+      eligibilityRefused = refusalPart(
+        noLongerEligible,
+        "A decision for approval after eligibility changed",
+        true,
+        await answeredError(noLongerEligible.response)
+      );
       // The later probes need the eligible fixture back; a reset the control cannot make leaves them unobserved.
       const restored = await eligibilityControl("eligible").then(
         () => true,
@@ -2178,11 +2253,47 @@ export const AUTHORIZATION_GRANT_CASES = [
       `the final review lists exactly one instance handle (it lists ${shownValue(output?.streams[0]?.instance_ids.length)})`,
       (terms) => terms.streams[0]?.instance_ids.length === 1
     );
-    const resolved: Part = grantGap
-      ? grantInput
-      : fromShown("the final review's streams equal the issued grant's streams", (terms) =>
-          isDeepStrictEqual(terms.streams, control.grant.streams)
-        );
+    // The review names the owner's own connection and the grant names the client's pairwise handle for it, so the two
+    // are not compared as strings (Core 1411 asks for the resolved instances, and AS-29 for the client's own handles).
+    // Without a binding read the instance ids are compared literally, as before.
+    const binding = family.instanceRecords;
+    const without = (streams: unknown, names: readonly string[]) =>
+      (Array.isArray(streams) ? streams : []).map((row) =>
+        Object.fromEntries(Object.entries(record(row)).filter(([name]) => !names.includes(name)))
+      );
+    const sameTerms = (ignored: readonly string[]): Part =>
+      grantGap
+        ? grantInput
+        : fromShown(
+            `the final review's streams equal the issued grant's streams${ignored.length > 0 ? `, apart from ${ignored.join(" and ")}` : ""}`,
+            (terms) => isDeepStrictEqual(without(terms.streams, ignored), without(control.grant.streams, ignored))
+          );
+    const resolved = sameTerms(binding ? ["instance_ids", "required_fields"] : []);
+    const sameStreams = sameTerms(binding ? ["instance_ids"] : []);
+    // The instance the review named is the one the client's handle reads: a read under the client's token returns the
+    // records the owner's own read finds in the connection the review named.
+    let instanceBound: Part = lacks("A read under the client's handle and the owner's read of the reviewed connection");
+    if (binding) {
+      const bound = await issue(family, selection());
+      const token = requiredObservation(
+        text(bound.body.access_token),
+        reason.fixture("issued-grant-observation", "A client credential for the reviewed connection")
+      );
+      const reviewedRows = await decidingRun(async () => {
+        const [client, owner] = [
+          await binding.client(token, FIXTURE.stream),
+          await binding.owner(FIXTURE.stream),
+        ];
+        return { client: await recordKeys(client), owner: await recordKeys(owner) };
+      });
+      instanceBound =
+        reviewedRows.client && reviewedRows.owner
+          ? held(
+              reviewedRows.owner.length > 0 && isDeepStrictEqual(reviewedRows.client, reviewedRows.owner),
+              `a read under the client's handle returned the records of the reviewed connection (it returned ${reviewedRows.client.length}, the connection holds ${reviewedRows.owner.length})`
+            )
+          : lacks("A successful read under the client's handle and a successful owner read of the reviewed connection");
+    }
     const exactlyBound = [
       fromShown("the final review names the requesting client", (terms) => terms.clientId === family.client.id),
       fromArtifact("the final review equals the approval artifact", (terms) => isDeepStrictEqual(terms, artifact)),
@@ -2195,14 +2306,10 @@ export const AUTHORIZATION_GRANT_CASES = [
     const instances = [
       shownOneInstance,
       resolved,
+      ...(binding ? [instanceBound] : []),
       namedPart(noChoiceRefused, "approval without an eligible choice was refused"),
       namedPart(chosenKept, "the chosen instance was kept"),
     ];
-    const sameStreams: Part = grantGap
-      ? grantInput
-      : fromShown("the final review's streams equal the issued grant's streams", (terms) =>
-          isDeepStrictEqual(terms.streams, control.grant.streams)
-        );
     return {
       byRecord: {
         "AS-15a": decide(
@@ -3357,8 +3464,9 @@ export const AUTHORIZATION_GRANT_CASES = [
         text(old.body.access_token),
         reason.fixture("issued-grant-observation", "Old grant's access token")
       );
+      // The owner's own review is the deciding answer: AS-46c reads its text, not a reviewer's input.
       const interfaceReview = requiredObservation(
-        await start(oldId),
+        await decidingRun(() => start(oldId)),
         reason.fixture("owner-narrowing-review", "Old grant narrowing review")
       );
       const activeBefore = record(await introspect(oldToken)).active;
@@ -3396,7 +3504,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           )
         );
       }
-      const disclosure = await assessNarrowingDisclosure(family, oldId, interfaceReview, ["keep", "delete"]);
+      const disclosure = await assessNarrowingDisclosure(family, oldId, interfaceReview, ["keep", "delete"], true);
       return withExchangeEvidence(disclosure, await exchangeEvidence(old.response, reissued.response));
     }
   ),
