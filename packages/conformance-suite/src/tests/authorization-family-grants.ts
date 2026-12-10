@@ -4167,14 +4167,35 @@ export const AUTHORIZATION_GRANT_CASES = [
       { fields: [FIXTURE.outside] },
       { time_range: { since: MINIMUM_RANGE.since } },
     ];
-    const sentProbes = await Promise.all(
-      bad.map((minimum) => sendEach([selection({ streams: [{ ...required, minimum }] })]))
+    // The requests the malformed-minimum records rest on: kept whatever the case made before them.
+    const sentProbes = await decidingRun(() =>
+      Promise.all(bad.map((minimum) => sendEach([selection({ streams: [{ ...required, minimum }] })])))
     );
-    const observedRefusals = await decideSentRefusals(family, sentControl, sentProbes);
-    const malformed = refusalOutcome(
+    // A minimum field outside the request ceiling needs the source declaration to be judged invalid. Core 1222 and 2543
+    // item 27: unless the target establishes that its acceptance is public, that check is private owner state, so the
+    // request must reach owner review and end like an owner decline, never as a client-visible validation error.
+    const outsideCeiling = 4;
+    const acceptance = family.declarationAcceptance ?? {
+      scope: "owner" as const,
+      source: "The target does not establish that its declaration acceptance is public",
+    };
+    const dependent = new Map<number, DeferralObservation | undefined>([[outsideCeiling, undefined]]);
+    if (acceptance.scope === "owner") {
+      dependent.set(
+        outsideCeiling,
+        await decidingRun(() =>
+          observeDeferral(family, sentProbes[outsideCeiling] ?? [], sentControl, "A minimum field outside the request ceiling")
+        )
+      );
+    }
+    const publicProbes = sentProbes.map((row, index) => (acceptance.scope === "owner" && index === outsideCeiling ? [] : row));
+    const observedRefusals = await decidingRun(() => decideSentRefusals(family, sentControl, publicProbes));
+    const malformed = judgeRefusals(
       observedRefusals.decisions,
       bad.map((_, index) => index),
-      "Requests with malformed minimum syntax, after an accepted control"
+      "Requests with malformed minimum syntax, after an accepted control",
+      acceptance,
+      dependent
     );
     return {
       byRecord: {

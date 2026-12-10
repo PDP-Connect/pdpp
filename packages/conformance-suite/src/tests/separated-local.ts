@@ -7,6 +7,7 @@
 // introspection answer, moves a clock or reads a store.
 
 import { randomUUID } from "node:crypto";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { evidenceOf, isNonDecision, requestCore } from "../harness/http.ts";
@@ -140,14 +141,16 @@ export async function localApprovedConstraints(adapter: Pick<TargetAdapter, "fam
     }
     const window = WINDOWS[type];
     // biome-ignore lint/performance/noAwaitInLoops: one issuance per temporal type
-    const issued = await grantOf(family, [
+    const issued = await decidingRun(() =>
+      grantOf(family, [
       {
         name: probe.stream,
         fields: ["id", probe.field],
         instanceIds: [family.fixture.cast.instances.first],
         timeRange: window,
       },
-    ]);
+    ])
+    );
     evidence.push(...evidenceOf(issued.issuanceCapture));
     const grant = object(issued.issuedGrant);
     const streams = Array.isArray(grant.streams) ? grant.streams.map(object) : undefined;
