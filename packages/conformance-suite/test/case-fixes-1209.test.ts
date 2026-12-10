@@ -113,9 +113,13 @@ const keysIn = (details: string): string[] =>
     (detail.streams ?? []).flatMap((stream) => stream.resources ?? [])
   );
 
-// The noncanonical spelling of a valid key is a value-grammar error (Core 1222: public invalidity), so the server refuses it
-// to the client whoever owns the declaration. Only the arity and type checks wait for the owner's review.
-const SPELLING = (details: string): boolean => keysIn(details).some((key) => key.includes("\n"));
+// The noncanonical spelling of a valid key is a value-grammar error, and a key with a component that is not a string breaks
+// Core 402 (every key component is a non-empty string): both are public invalidity (Core 1222), so the server refuses them to
+// the client whoever owns the declaration. Only the arity check, which needs the declared primary_key, waits for the owner's review.
+const SPELLING = (details: string): boolean =>
+  keysIn(details).some(
+    (key) => key.includes("\n") || (JSON.parse(key) as unknown[]).some((component) => typeof component !== "string")
+  );
 
 test("AS-11a and AS-11c: an owner-scoped server that refuses the spelling in public and checks key arity in review is not failed for it", async () => {
   const records = await recordsOf(KEYS, refusing(family(OWNER), SPELLING));
