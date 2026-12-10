@@ -950,7 +950,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       // differ, so two correct artifacts could legitimately disagree. Where
       // approval yields no grant body the AS-chosen facts fall back to the
       // member-name check inside resolvedFacts.
-      const approved = await arrange("staged.approve", () => staged.staged.approve());
+      const approved = await arrange("staged.approve", () => staged.staged.approve(staged.staged.reviewRevision));
       // An adapter whose approval response carries no grant body reads back the grant this approval issued, from the
       // owner's own listing (a read; nothing is written).
       const readBack =
