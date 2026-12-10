@@ -3,7 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { approvedTermsProblem, grantTermDifferences } from "../harness/approved-grant-terms.ts";
-import { frozenWindowMatches } from "../harness/grant-readback.ts";
+import { frozenInstanceIds, frozenWindowMatches } from "../harness/grant-readback.ts";
 import { grantSchemaViolations, REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
 import { CORE_HTTP_VERSION, capturedExchanges, PDPP_VERSION_HEADER, request, requestCore } from "../harness/http.ts";
 import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
@@ -15,12 +15,14 @@ import {
   arrange,
   fail,
   inconclusive,
+  notApplicable,
   notRun,
   pass,
   shareObservation,
   topologyGate,
   warning,
 } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { compareConsentTimes, isConsentTimeValue, parseRfc3339Instant } from "../source/consent-time.ts";
 import { normalizeGrant } from "./authorization-server.ts";
@@ -312,7 +314,9 @@ function pairedTimeScope({ bounded, unbounded, field }: NonNullable<OperatorHttp
       to: until,
     })
   ) {
-    return { problem: "the bounded grant's frozen time_constraint was not the exact date-time window on the tested field" };
+    return {
+      problem: "the bounded grant's frozen time_constraint was not the exact date-time window on the tested field",
+    };
   }
   return {
     stream: control.name,
@@ -755,40 +759,123 @@ function freshnessPageCase(
   });
 }
 
-function comparePageMembership({ instances, populated, empty }: FreshnessPageCoverage): CaseVerdict {
-  const captured = [populated, empty].flatMap((capture) => {
-    const page = object(capture.response.body);
-    return page && Object.hasOwn(page, "freshness") ? [{ capture, freshness: page.freshness }] : [];
-  });
-  const decide = (check: (freshness: unknown) => boolean, message: string) => {
-    const bad = captured.find(({ freshness }) => !check(freshness));
-    if (bad) {
-      return fail(message, readEvidence(bad.capture));
-    }
-    return captured.length === 2
-      ? pass([...readEvidence(populated), ...readEvidence(empty)])
-      : inconclusive("Both captured record pages must attach optional freshness.");
-  };
-  const membership = decide(
-    (freshness) =>
-      Array.isArray(freshness) &&
-      matchesFreshnessMembership(
-        freshness.map((entry) => ({ instance_id: object(entry)?.instance_id })),
-        instances
-      ),
-    "The populated or empty page did not list exactly the frozen grant's instance handles."
-  );
-  const aggregate = decide(
-    (freshness) => matchesFreshnessMembership(freshness, instances),
-    "The populated or empty page did not list exactly the frozen grant's instance handles without stream."
-  );
-  const recorded = [populated, empty].every((read) => readEvidence(read).length > 0);
-  const record =
-    membership.outcome === "pass" && !recorded
-      ? notRun(reason.fixture("grant-instance-page-captures", "Recorded requests for the populated and empty pages."))
-      : membership;
-  return { ...aggregate, byRecord: { "RS-25a": record } };
+const MAX_FRESHNESS_WALK_PAGES = 100;
+const FRESHNESS_ATTACH_CONDITION = { coreLine: 2604, condition: "When it attaches `freshness`" } as const;
+
+interface FreshnessPage {
+  readonly freshness: unknown;
+  readonly rowCount: number;
 }
+
+/**
+ * Core 2604: a resource server that attaches `freshness` lists one entry for each instance the query context
+ * authorizes, whatever the page contains. The suite issues the grant itself, takes the authorized instances from the
+ * grant the authorization server returned, and reads a populated sync page and the empty page of the next session
+ * from the resource server in this run.
+ */
+const liveFreshnessPageMembershipCase: ConformanceCase = {
+  requirementId: "RS-25",
+  caseId: "RS-25/freshness-page-membership-matches-frozen-grant",
+  assertion:
+    "Populated and empty client record pages that attach freshness list every frozen grant instance exactly once and omit stream.",
+  observation: { kind: "adapter-observed" },
+  async run({ adapter, path, streamWith }) {
+    const stream = streamWith("mutable_state");
+    if (!stream) {
+      return notRun(
+        reason.fixture("mutable-state-stream", "Requires a seeded mutable_state stream, so a sync session can be read.")
+      );
+    }
+    const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
+    if (!grant) {
+      return notRun(reason.control("issueGrant", "Could not issue a client grant to read freshness."));
+    }
+    const instances = frozenInstanceIds(grant, stream.name);
+    if (!instances) {
+      return notRun(
+        reason.fixture(
+          "frozen-issuer-instance-handles",
+          "Requires the instance handles the authorization server froze into the issued grant."
+        )
+      );
+    }
+    const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+    const evidence: Evidence[] = [];
+    const pages: FreshnessPage[] = [];
+    const read = async (readQuery: Record<string, string>) => {
+      const response = await requestCore(adapter.baseUrl, recordsPath, { token: grant.accessToken, query: readQuery });
+      evidence.push(response.evidence);
+      const body = response.status === 200 ? object(response.json) : undefined;
+      const data = Array.isArray(body?.data) ? body.data : undefined;
+      if (!(body && data)) {
+        return;
+      }
+      pages.push({ freshness: body.freshness, rowCount: data.length });
+      return body;
+    };
+    // The first session starts at the beginning and ends on its terminal page, which carries the next token (Core 2292).
+    let query: Record<string, string> = { changes_since: "beginning", limit: "100" };
+    let terminal: Record<string, unknown> | undefined;
+    for (let index = 0; index < MAX_FRESHNESS_WALK_PAGES && !terminal; index += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: each page's cursor comes from the previous page.
+      const page = await read(query);
+      if (!page) {
+        return inconclusive(
+          "A sync page was not a successful Core record list, so its freshness cannot be judged.",
+          evidence
+        );
+      }
+      if (page.has_more !== true) {
+        terminal = page;
+      } else if (typeof page.next_cursor === "string" && page.next_cursor) {
+        query = { ...query, cursor: page.next_cursor };
+      } else {
+        return inconclusive("A sync page reported more records without a usable next_cursor.", evidence);
+      }
+    }
+    const next = terminal?.next_changes_since;
+    if (typeof next !== "string" || !next) {
+      return inconclusive(
+        "The first sync session did not end on a terminal page that names the next sync token.",
+        evidence
+      );
+    }
+    const following = await read({ changes_since: next, limit: "100" });
+    if (!following) {
+      return inconclusive("The next sync session did not return a successful Core record list.", evidence);
+    }
+    const attached = pages.filter(({ freshness }) => freshness !== undefined);
+    if (attached.length === 0) {
+      return notApplicable(
+        "The sync pages attach no freshness. Core makes freshness optional, so there is no entry to inspect.",
+        {
+          condition: FRESHNESS_ATTACH_CONDITION,
+          evidence: [
+            {
+              source: `GET ${recordsPath}`,
+              observation: "Every 200 client sync page for the granted stream carries no `freshness` member.",
+            },
+          ],
+        },
+        evidence
+      );
+    }
+    if (attached.some(({ freshness }) => !matchesFreshnessMembership(freshness, instances))) {
+      return fail(
+        "A client record page did not list exactly the frozen grant's instance handles without stream.",
+        evidence
+      );
+    }
+    const sawPopulated = attached.some(({ rowCount }) => rowCount > 0);
+    const sawEmpty = attached.some(({ rowCount }) => rowCount === 0);
+    return attached.length === pages.length && sawPopulated && sawEmpty
+      ? pass(evidence)
+      : inconclusive(
+          "Not every page attached freshness, or the reads did not include both a populated and an empty page.",
+          evidence
+        );
+  },
+};
 
 function comparePageFreshness({
   instances,
@@ -1486,11 +1573,7 @@ export const OPERATOR_HTTP_CASES = [
     "Populated and empty client record pages that attach freshness include every granted instance, with null for a never-collected instance.",
     comparePageFreshness
   ),
-  freshnessPageCase(
-    "freshness-page-membership-matches-frozen-grant",
-    "Populated and empty client record pages that attach freshness list every frozen grant instance exactly once and omit stream.",
-    comparePageMembership
-  ),
+  liveFreshnessPageMembershipCase,
   operatorCase(
     "RS-25",
     "freshness-snapshot-survives-collection-between-sync-pages",

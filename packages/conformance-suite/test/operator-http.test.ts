@@ -71,6 +71,8 @@ const STREAM: SeededStream = {
   recordCount: 1,
   semantics: "append_only",
 };
+// A sync session needs a stream with changes_since, so the live freshness page case reads this one.
+const MUTABLE_STREAM: SeededStream = { ...STREAM, semantics: "mutable_state" };
 
 // The request the synthetic adapter records for each read: the route and the names of the headers it sent.
 const LIST_REQUEST = {
@@ -388,7 +390,6 @@ for (const [slug, breakFixture] of Object.entries(FAULTS)) {
 it("contract and freshness records follow only their own captured legs", async () => {
   const clean = fixture();
   const continuation = caseFor("continuation-is-bound-to-the-selected-contract");
-  const membership = caseFor(FRESHNESS_PAGE_MEMBERSHIP_CASE);
   const run = (testCase: typeof continuation, data: OperatorHttpFixture) =>
     runCase(testCase, makeContext(adapterWith(data), []));
   const breakContract = FAULTS["continuation-is-bound-to-the-selected-contract"];
@@ -398,7 +399,6 @@ it("contract and freshness records follow only their own captured legs", async (
     legacyOutcomeName(outcomeForRecord(await run(continuation, invalidContract), "8.L2247b")?.outcome),
     "fail"
   );
-  assert.equal(legacyOutcomeName(outcomeForRecord(await run(membership, invalidContract), "RS-25a")?.outcome), "pass");
   const { cursor } = clean;
   assert.ok(cursor);
   const { request: _capture, ...missingRequest } = cursor.otherContractContinuation;
@@ -410,25 +410,23 @@ it("contract and freshness records follow only their own captured legs", async (
   assert.equal(legacyOutcomeName(outcomeForRecord(incomplete, "8.L2247b")?.outcome), "not-verified");
   const pages = clean.freshnessPageCoverage;
   assert.ok(pages);
-  const emptyBody = { ...EMPTY_SYNC_PAGE, freshness: [COLLECTED] };
   const invalidMembership = {
     ...clean,
     freshnessPageCoverage: {
       ...pages,
-      empty: { ...pages.empty, response: { ...pages.empty.response, body: emptyBody } },
+      empty: {
+        ...pages.empty,
+        response: { ...pages.empty.response, body: { ...EMPTY_SYNC_PAGE, freshness: [COLLECTED] } },
+      },
     },
   };
-  assert.equal(
-    legacyOutcomeName(outcomeForRecord(await run(membership, invalidMembership), "RS-25a")?.outcome),
-    "fail"
-  );
   assert.equal(
     legacyOutcomeName(outcomeForRecord(await run(continuation, invalidMembership), "8.L2247b")?.outcome),
     "pass"
   );
 });
 
-it("a continuation using newer freshness fails the snapshot while page membership still passes", async () => {
+it("a continuation using newer freshness fails the snapshot", async () => {
   const clean = fixture();
   const slug = "freshness-snapshot-survives-collection-between-sync-pages";
   const change = FAULTS[slug];
@@ -437,10 +435,6 @@ it("a continuation using newer freshness fails the snapshot while page membershi
   const moved = change(clean);
   assert.equal(legacyOutcomeName(outcomeForRecord(await run(slug, clean), "RS-25d")?.outcome), "pass");
   assert.equal(legacyOutcomeName(outcomeForRecord(await run(slug, moved), "RS-25d")?.outcome), "fail");
-  assert.equal(
-    legacyOutcomeName(outcomeForRecord(await run(FRESHNESS_PAGE_MEMBERSHIP_CASE, moved), "RS-25a")?.outcome),
-    "pass"
-  );
 });
 
 // Exercise clause attribution through the same matrix and report used by a conformance run.
@@ -710,6 +704,10 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
     await t.test(label, async (subtest) => {
       const requests = new Map<string, number>();
       let operatorReads = 0;
+      // The next sync session's empty page carries the freshness the fixture sets on its empty capture.
+      const emptySessionFreshness =
+        (pageFixture.freshnessPageCoverage?.empty.response.body as { freshness?: unknown } | undefined)?.freshness ??
+        wireFreshness;
       const server = createServer((request, response) => {
         const url = new URL(request.url ?? "/", "http://fixture.invalid");
         requests.set(url.pathname, (requests.get(url.pathname) ?? 0) + 1);
@@ -718,7 +716,10 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
           "/.well-known/oauth-protected-resource": { pdpp_freshness_granularity_seconds: granularity },
           "/v1/streams": { ...LIST, data: [sample] },
           "/v1/streams/items": { object: "stream_metadata", ...sample },
-          "/v1/streams/items/records": { ...POPULATED_FRESHNESS_PAGE, freshness: wireFreshness },
+          "/v1/streams/items/records":
+            url.searchParams.has("changes_since") && url.searchParams.get("changes_since") !== "beginning"
+              ? { ...EMPTY_SYNC_PAGE, freshness: emptySessionFreshness }
+              : { ...POPULATED_FRESHNESS_PAGE, freshness: wireFreshness, next_changes_since: "current-checkpoint" },
         };
         const payload = payloads[url.pathname];
         if (!payload) {
@@ -747,7 +748,7 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
             ...(grantArtifact && { rawGrant: grantArtifact }),
           }),
       });
-      const context = makeContext(adapter, [STREAM]);
+      const context = makeContext(adapter, [STREAM, MUTABLE_STREAM]);
       const selected = ALL_CASES.filter(({ caseId }) => clauses.some(({ caseIds }) => caseIds.includes(caseId)));
       const cases = await runCases(selected, context);
       const report = buildReport({
@@ -779,7 +780,7 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
         assert.equal(outcomeOf("freshness-truncates-known-collection-completion"), "not-verified");
       }
       if (label === "clean capture") {
-        assert.equal(operatorReads, 2);
+        assert.equal(operatorReads, 1);
         const sampled = ["8.5-4", "8.10-4", "8.10-6"];
         assert.deepEqual(
           clauseIds.map(resultOf),
@@ -799,7 +800,8 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
             ["/.well-known/oauth-protected-resource", 1],
             ["/v1/streams", 2],
             ["/v1/streams/items", 2],
-            ["/v1/streams/items/records", 2],
+            // Two sampled reads, plus the page membership case's first sync session and its next session.
+            ["/v1/streams/items/records", 4],
           ])
         );
       }
@@ -1443,6 +1445,119 @@ for (const [slug, injected] of Object.entries(HTTP_DEFECTS)) {
     assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
   });
 }
+
+// The page membership case reads two sync sessions itself and takes the authorized instances from the issued grant.
+for (const [label, populated, empty, grantInstances, expected] of [
+  [
+    "a conforming product",
+    [COLLECTED, NEVER_COLLECTED],
+    [COLLECTED, NEVER_COLLECTED],
+    ["instance-a", "instance-b"],
+    "pass",
+  ],
+  [
+    "a populated page that omits a granted instance",
+    [COLLECTED],
+    [COLLECTED, NEVER_COLLECTED],
+    ["instance-a", "instance-b"],
+    "fail",
+  ],
+  [
+    "an empty page that omits a granted instance",
+    [COLLECTED, NEVER_COLLECTED],
+    [NEVER_COLLECTED],
+    ["instance-a", "instance-b"],
+    "fail",
+  ],
+  [
+    "an empty page that adds a stream member",
+    [COLLECTED, NEVER_COLLECTED],
+    [COLLECTED, { ...NEVER_COLLECTED, stream: STREAM.name }],
+    ["instance-a", "instance-b"],
+    "fail",
+  ],
+  ["an omitted instance that the grant also did not freeze", [COLLECTED], [COLLECTED], ["instance-a"], "pass"],
+  [
+    "a page with an instance the grant never froze",
+    [COLLECTED, NEVER_COLLECTED],
+    [COLLECTED, NEVER_COLLECTED],
+    ["instance-a"],
+    "fail",
+  ],
+] as const) {
+  it(`page membership is judged from the product's pages and the issued grant: ${label}`, async (t) => {
+    const server = createServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://fixture.invalid");
+      const next = url.searchParams.get("changes_since");
+      const later = next !== null && next !== "beginning";
+      const page = later
+        ? { ...EMPTY_SYNC_PAGE, freshness: empty }
+        : { ...POPULATED_FRESHNESS_PAGE, freshness: populated, next_changes_since: "current-checkpoint" };
+      const body = url.pathname === "/v1/streams/items/records" ? page : undefined;
+      response.writeHead(body ? 200 : 404, { "Content-Type": "application/json", "PDPP-Version": "0.1" });
+      response.end(JSON.stringify(body ?? {}));
+    });
+    await listenLoopback(server);
+    t.after(() => closeLoopback(server));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const rawGrant = { ...GRANT, streams: [{ ...GRANT.streams[0], instance_ids: grantInstances }] };
+    const adapter = adapterWith(
+      {},
+      {
+        baseUrl: `http://127.0.0.1:${address.port}`,
+        issueGrant: () =>
+          Promise.resolve({
+            accessToken: "fixture-client-token",
+            grantId: GRANT.grant_id,
+            streams: [STREAM],
+            rawGrant,
+          }),
+      }
+    );
+    const verdict = await runCase(caseFor(FRESHNESS_PAGE_MEMBERSHIP_CASE), makeContext(adapter, [MUTABLE_STREAM]));
+    assert.equal(legacyOutcomeName(verdict.outcome), expected, legacyDetail(verdict));
+  });
+}
+
+it("page membership is not applicable when no sync page attaches freshness, and Not run without a grant inventory", async (t) => {
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://fixture.invalid");
+    const next = url.searchParams.get("changes_since");
+    const body =
+      next && next !== "beginning"
+        ? EMPTY_SYNC_PAGE
+        : { ...POPULATED_FRESHNESS_PAGE, next_changes_since: "current-checkpoint" };
+    response.writeHead(200, { "Content-Type": "application/json", "PDPP-Version": "0.1" });
+    response.end(JSON.stringify(body));
+  });
+  await listenLoopback(server);
+  t.after(() => closeLoopback(server));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const issued = (frozen?: unknown) =>
+    adapterWith(
+      {},
+      {
+        baseUrl: `http://127.0.0.1:${address.port}`,
+        issueGrant: () =>
+          Promise.resolve({
+            accessToken: "fixture-client-token",
+            grantId: GRANT.grant_id,
+            streams: [STREAM],
+            ...(frozen ? { rawGrant: frozen } : {}),
+          }),
+      }
+    );
+  const rawGrant = { ...GRANT, streams: [{ ...GRANT.streams[0], instance_ids: ["instance-a"] }] };
+  const absent = await runCase(
+    caseFor(FRESHNESS_PAGE_MEMBERSHIP_CASE),
+    makeContext(issued(rawGrant), [MUTABLE_STREAM])
+  );
+  assert.equal(legacyOutcomeName(absent.outcome), "not-applicable", legacyDetail(absent));
+  const uninventoried = await runCase(caseFor(FRESHNESS_PAGE_MEMBERSHIP_CASE), makeContext(issued(), [MUTABLE_STREAM]));
+  assert.equal(legacyOutcomeName(uninventoried.outcome), "not-verified", legacyDetail(uninventoried));
+});
 
 it("the proof fixtures account for every operator HTTP case", () => {
   assert.deepEqual(

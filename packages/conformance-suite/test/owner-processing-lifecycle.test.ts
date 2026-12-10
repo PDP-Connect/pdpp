@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { OwnerLifecycleFault } from "../src/harness/standins/owner-lifecycle-faults.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
-import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
+import { OWNER_ENDING_CASES, stopTimeWithinBound } from "../src/tests/owner-lifecycle-ending.ts";
 import { OWNER_PROCESSING_CASES } from "../src/tests/owner-processing-lifecycle.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
@@ -136,4 +136,13 @@ test("an advertised profile needs actual issuance and a qualified independent ve
     assert.equal(result.cause, "target");
     assert.match(result.missingInput, mode === "accepts-every-vector" ? UNQUALIFIED_VERIFIER : MISSING_REGISTRATION);
   }
+});
+
+test("AS-43a accepts any displayed stop time up to the profile's bound and refuses later or unreadable ones", () => {
+  const bound = "2026-01-01T01:00:00.000Z";
+  assert.equal(stopTimeWithinBound(bound, bound), true);
+  assert.equal(stopTimeWithinBound("2026-01-01T00:30:00.000Z", bound), true);
+  assert.equal(stopTimeWithinBound("2026-01-01T01:00:00.001Z", bound), false);
+  assert.equal(stopTimeWithinBound(undefined, bound), false);
+  assert.equal(stopTimeWithinBound("not a time", bound), false);
 });
