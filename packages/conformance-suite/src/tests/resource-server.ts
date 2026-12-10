@@ -562,9 +562,10 @@ function referencesIn(
 }
 
 /**
- * Every row of one ordinary record list, following next_cursor while has_more is true. An unavailable page, a page that
- * is not a record list, a promised page with no cursor or more than LIST_PAGE_CAP pages is an incomplete enumeration,
- * so no uniqueness or absence is decided from it.
+ * Every row of one ordinary record list, following next_cursor while has_more is true. It ends only on has_more false
+ * with no next_cursor. An unavailable page, a page that is not a record list, a has_more that is not a boolean, a
+ * cursor with has_more false, a promised page with no new cursor or more than LIST_PAGE_CAP pages is an incomplete
+ * enumeration, so no uniqueness or absence is decided from it.
  */
 async function readWholeList(
   adapter: TargetAdapter,
@@ -596,15 +597,27 @@ async function readWholeList(
         seen.push(record);
       }
     }
-    if (body.has_more !== true) {
+    const next = nextPage(body, cursor);
+    if (next === null) {
       return seen;
     }
-    if (typeof body.next_cursor !== "string" || body.next_cursor === "") {
-      return { missing: `the record list of ${stream} said more records follow and gave no next_cursor` };
+    if (next === undefined) {
+      return {
+        missing: `the record list of ${stream} gave has_more ${JSON.stringify(body.has_more)} with next_cursor ${JSON.stringify(body.next_cursor)}, not a complete enumeration`,
+      };
     }
-    cursor = body.next_cursor;
+    cursor = next;
   }
   return { missing: `the record list of ${stream} ran past ${LIST_PAGE_CAP} pages` };
+}
+
+/** null at the list's end (has_more false, no cursor), the next new cursor, or undefined for any other page shape. */
+function nextPage(body: Record<string, unknown>, cursor: string | undefined): string | null | undefined {
+  const next = typeof body.next_cursor === "string" && body.next_cursor !== "" ? body.next_cursor : undefined;
+  if (body.has_more === false) {
+    return next === undefined ? null : undefined;
+  }
+  return body.has_more === true && next !== cursor ? next : undefined;
 }
 
 /** The owner's own fetch of the blob: the byte witness for a control grant's 200. */
@@ -621,7 +634,8 @@ async function ownerBlobBytes(
   }
   const fetched = await requestCoreBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(blobId)}`), {
     token: owner,
-    query: { ...adapter.ownerReadParams, ...(ownerInstance ? { instance_id: ownerInstance } : {}) },
+    // Only the blob route's own parameter: ownerReadParams scope record lists, not blob fetches.
+    query: ownerInstance ? { instance_id: ownerInstance } : {},
   }).catch(() => undefined);
   if (!fetched) {
     return { missing: "the owner's fetch of the excluded blob did not return an observable reply" };

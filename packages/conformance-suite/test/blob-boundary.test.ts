@@ -40,6 +40,10 @@ type Mode =
   | "login-redirect"
   | "direct-then-redirect"
   | "owner-paged"
+  | "control-paged"
+  | "owner-no-cursor"
+  | "owner-cursor-after-end"
+  | "control-page-fails"
   | "control-other-record"
   | "control-other-instance"
   | "control-wrong-bytes";
@@ -69,6 +73,27 @@ const NOT_FOUND = { error: { type: "not_found_error", code: "blob_not_found" } }
 
 function reference(blobId: string) {
   return { blob_ref: { blob_id: blobId, mime_type: MIME, size_bytes: BYTES.get(blobId)?.length } };
+}
+
+/**
+ * The first page of a paged projection-target list, or undefined when the list fits one page. The referencing record
+ * sits on page two, so an enumeration that stops at page one misses it; the broken modes never give a usable second page.
+ */
+function firstPage(token: string, mode: Mode, cursor: string | null): Record<string, unknown> | undefined {
+  const owner = token === TOKENS.owner;
+  const paged =
+    (owner && ["owner-paged", "owner-no-cursor", "owner-cursor-after-end"].includes(mode)) ||
+    (token === TOKENS.projectionControl && ["control-paged", "control-page-fails"].includes(mode));
+  if (!paged || cursor === "page-2") {
+    return undefined;
+  }
+  if (mode === "owner-no-cursor") {
+    return { object: "list", has_more: true, data: [] };
+  }
+  if (mode === "owner-cursor-after-end") {
+    return { object: "list", has_more: false, next_cursor: "page-2", data: [] };
+  }
+  return { object: "list", has_more: true, next_cursor: "page-2", data: [] };
 }
 
 /** An owner sees the stored instance id; a client sees its pairwise handle (Core AS item 29). */
@@ -101,9 +126,12 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
         (mode === "fixture-references-excluded" && token !== TOKENS.main);
       const visible = target ? [PROJECTION] : [CONTROL];
       const control = token === TOKENS.projectionControl;
-      // The owner's referencing record sits on a second page; an enumeration that stops at page one misses it.
-      if (mode === "owner-paged" && target && token === TOKENS.owner && url.searchParams.get("cursor") !== "page-2") {
-        return json(200, { object: "list", has_more: true, next_cursor: "page-2", data: [] });
+      const page = target ? firstPage(token, mode, url.searchParams.get("cursor")) : undefined;
+      if (page) {
+        return json(200, page);
+      }
+      if (target && mode === "control-page-fails" && control) {
+        return json(500, { error: { code: "internal_error" } });
       }
       return json(200, {
         object: "list",
@@ -140,7 +168,11 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
     if (ownerFetch && bytes) {
       return response.writeHead(200, { "content-type": MIME, "content-length": String(bytes.length) }).end(bytes);
     }
-    if (!(bytes && allowed) || url.searchParams.get("instance_id") !== INSTANCE) {
+    const otherHandle =
+      mode === "control-other-instance" &&
+      token === TOKENS.projectionControl &&
+      url.searchParams.get("instance_id") === "other-handle";
+    if (!(bytes && allowed && (otherHandle || url.searchParams.get("instance_id") === INSTANCE))) {
       return mode === "forbidden-instead-of-not-found"
         ? json(403, { error: { code: "forbidden" } })
         : json(404, NOT_FOUND);
@@ -240,9 +272,19 @@ describe("blob exclusion and range cases", () => {
     const result = await run(PROJECTION_CASE, "projection-control-refused");
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
-  it("follows the owner's record list past its first page to locate the excluded reference", async () => {
-    const result = await run(PROJECTION_CASE, "owner-paged");
-    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  it("follows the owner's and the control's record lists past their first page", async () => {
+    for (const mode of ["owner-paged", "control-paged"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
+      const result = await run(PROJECTION_CASE, mode);
+      assert.equal(legacyOutcomeName(result.outcome), "pass", `${mode}: ${legacyDetail(result)}`);
+    }
+  });
+  it("decides nothing from a record list it could not read to the end", async () => {
+    for (const mode of ["owner-no-cursor", "owner-cursor-after-end", "control-page-fails"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
+      const result = await run(PROJECTION_CASE, mode);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${mode}: ${legacyDetail(result)}`);
+    }
   });
   it("does not credit a projection denial when the control shows another record, another instance or other bytes", async () => {
     for (const mode of ["control-other-record", "control-other-instance", "control-wrong-bytes"] as const) {
