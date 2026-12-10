@@ -62,3 +62,38 @@ test("an unproved 400 cannot be promoted into a failure or a pass", () => {
     assert.equal(result.reason.code, "input:owner-review-acceptance-evidence");
   }
 });
+
+test("a refusal of a declared preset named by its id fails the Core 1244 duty whatever code it carries", () => {
+  for (const code of ["access_denied", "invalid_authorization_details"]) {
+    const result = refused({ kind: "valid", declaredName: "preset" }, code, "required");
+    assert.ok(result && "fail" in result, code);
+    assert.equal(result.fail.recordId, "6.13-1");
+    assert.match(result.fail.detail, /HTTP 400/u);
+  }
+});
+
+test("a declined suggested view is a named skip citing Core 916, not a failure", () => {
+  const result = refused({ kind: "valid", declaredName: "view" }, "access_denied", "required");
+  assert.ok(result && "outcome" in result);
+  assert.equal(result.outcome, "not-run");
+  assert.equal(result.reason.code, "input:capability:suggested-view-declined");
+  assert.match(result.reason.text, /Core 916/u);
+});
+
+test("a name the suite did not prove declared, or a translation fault, is not turned into a verdict", () => {
+  const unproved = refused({ kind: "valid" }, "access_denied", "required");
+  assert.ok(unproved && "outcome" in unproved);
+  assert.equal(unproved.reason.code, "input:owner-review-acceptance-evidence");
+  const viewFault = attributeProductAnswer(
+    new ProductAnswer("authorization.review", {
+      status: 400,
+      body: { error: "access_denied" },
+      attribution: {
+        request: { kind: "valid", declaredName: "view" },
+        translation: { kind: "unreported", member: "m" },
+      },
+    })
+  );
+  assert.ok(viewFault && "outcome" in viewFault);
+  assert.notEqual(viewFault.reason.code, "input:capability:suggested-view-declined");
+});

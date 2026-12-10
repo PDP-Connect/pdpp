@@ -37,6 +37,7 @@ import {
   isTemporaryError,
   missingPendingPublicRefusalControl,
 } from "./public-refusal-answer.ts";
+import { declaredNameRequest } from "./retained-selection-names.ts";
 import { PURPOSE_CODE } from "./selection-request-shape.ts";
 
 export const plain = { name: FIXTURE.stream, fields: [FIXTURE.minimum] };
@@ -412,16 +413,19 @@ export async function oauth(
     authorizationUrls.set(response, location.href);
     return recorded(response, query, built);
   };
-  const push = (
+  /** An unmarked valid request that names a declared preset or view is marked, so a refusal at review can be attributed. */
+  const named = async (details: readonly unknown[], built: BuiltRequest["request"] | null) =>
+    built === VALID_REQUEST ? ((await declaredNameRequest(family, details)) ?? built) : built;
+  const push = async (
     details: readonly unknown[],
     changes: Readonly<Record<string, string>> = {},
     built: BuiltRequest["request"] | null = request
-  ) => post("pushed_authorization_request_endpoint", fields(details, changes), built);
-  const direct = (
+  ) => post("pushed_authorization_request_endpoint", fields(details, changes), await named(details, built));
+  const direct = async (
     details: readonly unknown[],
     changes: Readonly<Record<string, string>> = {},
     built: BuiltRequest["request"] | null = request
-  ) => authorize(fields(details, changes), built);
+  ) => authorize(fields(details, changes), await named(details, built));
   const follow = (requestUri: string, built: BuiltRequest["request"] | null = request) =>
     authorize(new URLSearchParams({ client_id: client.id, request_uri: requestUri }), built);
   /**
@@ -436,8 +440,9 @@ export async function oauth(
     changes: Readonly<Record<string, string>> = {},
     usePar = stagesViaPar,
     /** What the suite knows of this request. `null` is a deliberate probe: its refusal is the case's to judge. */
-    built: BuiltRequest["request"] | null = request
+    marked: BuiltRequest["request"] | null = request
   ) => {
+    const built = await named(details, marked);
     const registeredRedirectUri =
       Object.hasOwn(changes, "redirect_uri") && changes.redirect_uri !== client.redirectUri
         ? undefined
