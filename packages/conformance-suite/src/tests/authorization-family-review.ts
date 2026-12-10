@@ -221,7 +221,10 @@ function sameExchange(mask: ExchangeMask, x: Exchange | undefined, y: Exchange |
   if (!(x && y)) {
     return x === y;
   }
-  const names = new Set([...Object.keys(x.headers), ...Object.keys(y.headers)]);
+  // `Date` is the time the server answered, never protected owner state (Core 1236: unpredictable values MAY differ).
+  const names = new Set(
+    [...Object.keys(x.headers), ...Object.keys(y.headers)].filter((name) => name.toLowerCase() !== "date")
+  );
   return (
     x.status === y.status &&
     sameText(mask.body, x.body, y.body) &&
@@ -357,7 +360,12 @@ async function comparison(
     : undefined;
   const reviewed = variant
     ? await reviewFrom(family, pending).catch((error: unknown) => {
-        if (error instanceof ProductAnswer && error.member === "authorization.review" && error.status >= 400 && error.status < 500) {
+        if (
+          error instanceof ProductAnswer &&
+          error.member === "authorization.review" &&
+          error.status >= 400 &&
+          error.status < 500
+        ) {
           return error.status;
         }
         throw error;
@@ -372,7 +380,10 @@ async function comparison(
     };
   }
   const start = performance.now();
-  const finished = await reviewed.finish(eligibility === "eligible" && !variant ? "decline" : "approve", reviewed.revision);
+  const finished = await reviewed.finish(
+    eligibility === "eligible" && !variant ? "decline" : "approve",
+    reviewed.revision
+  );
   const completedMs = performance.now() - start;
   const terminalCallback = callback(finished, family.client);
   return {
@@ -1474,7 +1485,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
     ];
     // Core "Display language": an owner preference leads the list only "when one exists". A target that declares it keeps
     // none has no owner-preference vector to judge; the request-language and default vectors are.
-    const applicable = vectors.filter(({ language }) => !(language && family.ownerLanguagePreference === "unsupported"));
+    const applicable = vectors.filter(
+      ({ language }) => !(language && family.ownerLanguagePreference === "unsupported")
+    );
     const results = await Promise.all(
       applicable.map(async (vector) => {
         const result = await client.direct([selection()], { ui_locales: vector.locale });
@@ -1514,7 +1527,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const chosen = (): AssertionOutcome => {
       const seen = [...showing("shown"), ...showing("artifact")];
       return seen.some(({ label, matches }) => !matches && label !== undefined)
-        ? observed("Localized consent and immutable approval record", false, "", `A chosen display language, text or binding differed (shown ${describe("shown") || "as expected"}; artifact ${describe("artifact") || "as expected"}).`)
+        ? observed(
+            "Localized consent and immutable approval record",
+            false,
+            "",
+            `A chosen display language, text or binding differed (shown ${describe("shown") || "as expected"}; artifact ${describe("artifact") || "as expected"}).`
+          )
         : results.every(({ accepted }) => accepted) && seen.every(({ matches }) => matches)
           ? observed(
               "Localized consent and immutable approval record",
@@ -1524,7 +1542,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
             )
           : {
               outcome: "inconclusive" as const,
-              reason: reason.rerun("An accepted approval with a shown and bound label is needed to compare the chosen version."),
+              reason: reason.rerun(
+                "An accepted approval with a shown and bound label is needed to compare the chosen version."
+              ),
             };
     };
     // The retained consent evidence is a third surface. A target that publishes none leaves its binding unobserved, never failed.
@@ -1542,7 +1562,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
         : language.outcome === "pass" && showing("retained").every(({ matches }) => matches)
           ? language
           : language.outcome === "pass"
-            ? observed("Localized consent and immutable approval record", false, "", `The retained consent evidence differed from the shown label (${describe("retained")}).`)
+            ? observed(
+                "Localized consent and immutable approval record",
+                false,
+                "",
+                `The retained consent evidence differed from the shown label (${describe("retained")}).`
+              )
             : language;
     const direction = directionVerdict(
       results.some(({ directional }) => directional === false)
@@ -1709,8 +1734,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
     let unproven = false;
     for (const entry of entries) {
       // biome-ignore lint/performance/noAwaitInLoops: The paired exchanges share one owner fixture.
-      const { first: trial, mask } = await controlPair(family, entry, matchDetail);
-      const ineligible = await comparison(family, "no-instance", entry, matchDetail);
+      const { first: trial, mask } = await decidingRun(() => controlPair(family, entry, matchDetail));
+      const ineligible = await decidingRun(() => comparison(family, "no-instance", entry, matchDetail));
       unproven ||= !mask.stable;
       matchedEntries &&=
         trial.pre.prior.status === 302 &&
@@ -1723,12 +1748,25 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
     const withoutOwner = async (eligibility: OwnerEligibility, hint = false) => {
       await setEligibility(eligibility);
-      const response = await client.direct([matchDetail], {
-        prompt: "none",
-        ...(hint ? { login_hint: "fictional-owner" } : {}),
-      });
-      const error = callback(response, family.client)?.get("error") ?? "";
+      const response = await decidingRun(() =>
+        client.direct([matchDetail], {
+          prompt: "none",
+          ...(hint ? { login_hint: "fictional-owner" } : {}),
+        })
+      );
+      const returned = callback(response, family.client);
+      const error = returned?.get("error") ?? "";
+      const location = response.headers.get("location");
+      const target = location ? URL.parse(location, family.metadataUrl) : null;
       return {
+        // What Core 1236 binds across protected owner states: the status, where the answer goes, and the error it
+        // names. Per-request headers and values (Date, request ids, state) MAY differ and are not compared.
+        answer: {
+          status: response.status,
+          target: target ? `${target.origin}${target.pathname}` : null,
+          error: returned?.get("error") ?? null,
+          description: returned?.get("error_description") ?? null,
+        },
         answered: response.status !== 429 && response.status < 500 && response.status >= 200,
         response: await capture(family, response),
         interaction: [
@@ -1743,15 +1781,17 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const missingAgain = await withoutOwner("eligible");
     const absent = await withoutOwner("no-instance");
     const hinted = await withoutOwner("eligible", true);
-    const callbackRejected = await client.direct([matchDetail], {
-      redirect_uri: "https://unregistered.conformance.invalid/",
-    });
+    const callbackRejected = await decidingRun(() =>
+      client.direct([matchDetail], {
+        redirect_uri: "https://unregistered.conformance.invalid/",
+      })
+    );
     const noninteractive = [missing, absent, hinted];
     const promptMask = exchangeMask(missing.response, missingAgain.response);
     const interactionRequired =
       noninteractive.every(({ interaction }) => interaction) &&
-      sameExchange(promptMask, missing.response, absent.response) &&
-      sameExchange(promptMask, missing.response, hinted.response);
+      isDeepStrictEqual(missing.answer, absent.answer) &&
+      isDeepStrictEqual(missing.answer, hinted.answer);
     const location = callbackRejected.headers.get("location");
     const redirect = location && URL.parse(location, family.metadataUrl);
     const rejectedOnServer = await terminalCallbackRefusal(callbackRejected);
@@ -1803,8 +1843,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
   }),
 
   defineAuthorizationCase(["6.12-29", "6.12-31"], "equivalent-refusal-transcripts", async (family) => {
-    const { first: decline, mask } = await controlPair(family, "direct");
-    const ineligible = await comparison(family, "no-instance", "direct");
+    const { first: decline, mask } = await decidingRun(() => controlPair(family, "direct"));
+    const ineligible = await decidingRun(() => comparison(family, "no-instance", "direct"));
     return pairVerdict(
       observed(
         "Paired in-process client exchanges timed with the monotonic clock",
@@ -2120,7 +2160,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const finished = await decidingRun(() => withLinks.finish("approve", withLinks.revision));
         const code = callback(finished, as.family.client)?.get("code");
         const reply = code ? await decidingRun(() => client.redeem(code)) : undefined;
-        const grant = reply?.status === 200 ? dataAccessGrant(record(await reply.json()).authorization_details) : undefined;
+        const grant =
+          reply?.status === 200 ? dataAccessGrant(record(await reply.json()).authorization_details) : undefined;
         const issued = grant ? record(record(grant.client).client_display) : undefined;
         return {
           byRecord: {

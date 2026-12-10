@@ -194,8 +194,14 @@ const RECORDS_LEAVING = new RegExp(
 );
 /** The opposite of AS-28d: the client cannot see records leave, or records do not leave. */
 const LEAVING_CONTRADICTIONS: readonly RegExp[] = [
-  new RegExp(String.raw`${NOT_ABLE}[^.!?]{0,30}${SEES}[^.!?]{0,60}\b(?:records?|data|items?)\b[^.!?]{0,40}${LEAVES}`, "iu"),
-  new RegExp(String.raw`${NOT_ABLE}\s+(?:be\s+)?(?:told|notified|informed|shown|reported)\b[^.!?]{0,60}${LEAVES}`, "iu"),
+  new RegExp(
+    String.raw`${NOT_ABLE}[^.!?]{0,30}${SEES}[^.!?]{0,60}\b(?:records?|data|items?)\b[^.!?]{0,40}${LEAVES}`,
+    "iu"
+  ),
+  new RegExp(
+    String.raw`${NOT_ABLE}\s+(?:be\s+)?(?:told|notified|informed|shown|reported)\b[^.!?]{0,60}${LEAVES}`,
+    "iu"
+  ),
   new RegExp(
     String.raw`\b(?:records?|data|items?)\b[^.!?]{0,30}${NOT_ABLE}\s+(?:ever\s+)?(?:leave|move out|fall out|drop out)\b[^.!?]{0,60}\b${BOUNDS_NOUN}\b`,
     "iu"
@@ -1488,7 +1494,8 @@ export function decisionMembers(
   } = terms;
   const rendered = Object.fromEntries(
     Object.entries(clientDisplay ?? {}).filter(
-      ([name, value]) => !(boundTo && name === "name" && value === clientId && boundTo.clientDisplay?.name === undefined)
+      ([name, value]) =>
+        !(boundTo && name === "name" && value === clientId && boundTo.clientDisplay?.name === undefined)
     )
   );
   // The artifact's label counts only when it is its client_id or a display name it binds. The page's label is what it rendered.
@@ -2188,7 +2195,12 @@ export const AUTHORIZATION_GRANT_CASES = [
         declared?.scope === "owner" && family.publicDeclaration
           ? await decidingRun(async () => {
               const response = await family.publicDeclaration?.(name);
-              const body = response?.ok ? await response.clone().json().catch(() => undefined) : undefined;
+              const body = response?.ok
+                ? await response
+                    .clone()
+                    .json()
+                    .catch(() => undefined)
+                : undefined;
               return { response, obtainable: isDeepStrictEqual(record(body).primary_key, fields) };
             })
           : undefined;
@@ -2368,32 +2380,38 @@ export const AUTHORIZATION_GRANT_CASES = [
     async (family) => {
       // Each seed is read through two issued grants: a view, and a field list that omits the cursor. A record takes
       // the verdict of the facts that decide it, so a missing sort field never fails a record about the floor.
-      const variants = await Promise.all(
-        [SEEDS.dates, SEEDS.instants].map(async (seed) => ({
-          seed,
-          viewName: await retainedViewName(family, seed.stream, [seed.cursor]),
-        }))
+      // Every request below (the declaration read and each issuance) is what the records are judged from.
+      const variants = await decidingRun(() =>
+        Promise.all(
+          [SEEDS.dates, SEEDS.instants].map(async (seed) => ({
+            seed,
+            viewName: await retainedViewName(family, seed.stream, [seed.cursor]),
+          }))
+        )
       );
-      const seen = await Promise.all(
-        variants.map(async ({ seed, viewName }) => {
-          const view = stream(
-            (await issue(family, selection({ streams: [{ name: seed.stream, view: viewName }] }))).grant
-          );
-          const list = stream(
-            (await issue(family, selection({ streams: [{ name: seed.stream, fields: [seed.consent] }] }))).grant
-          );
-          const floorKept = (row: Detail) => isDeepStrictEqual(row.required_fields, [FIXTURE.floor]);
-          const carriesFloor = (row: Detail) => Array.isArray(row.fields) && row.fields.includes(FIXTURE.floor);
-          return {
-            viewResolved: !("view" in view) && sameFields(view.fields, [FIXTURE.floor, seed.cursor]) && floorKept(view),
-            sortFrozen: view.sort_field === seed.cursor,
-            sortAbsentWithoutCursor: list.name === seed.stream && !("sort_field" in list),
-            floorStored: floorKept(view) && floorKept(list),
-            floorInFields: carriesFloor(view) && carriesFloor(list),
-            fieldsNotEmpty: [view, list].every((row) => Array.isArray(row.fields) && row.fields.length > 0),
-            requiredPresent: [view, list].every((row) => Array.isArray(row.required_fields)),
-          };
-        })
+      const seen = await decidingRun(() =>
+        Promise.all(
+          variants.map(async ({ seed, viewName }) => {
+            const view = stream(
+              (await issue(family, selection({ streams: [{ name: seed.stream, view: viewName }] }))).grant
+            );
+            const list = stream(
+              (await issue(family, selection({ streams: [{ name: seed.stream, fields: [seed.consent] }] }))).grant
+            );
+            const floorKept = (row: Detail) => isDeepStrictEqual(row.required_fields, [FIXTURE.floor]);
+            const carriesFloor = (row: Detail) => Array.isArray(row.fields) && row.fields.includes(FIXTURE.floor);
+            return {
+              viewResolved:
+                !("view" in view) && sameFields(view.fields, [FIXTURE.floor, seed.cursor]) && floorKept(view),
+              sortFrozen: view.sort_field === seed.cursor,
+              sortAbsentWithoutCursor: list.name === seed.stream && !("sort_field" in list),
+              floorStored: floorKept(view) && floorKept(list),
+              floorInFields: carriesFloor(view) && carriesFloor(list),
+              fieldsNotEmpty: [view, list].every((row) => Array.isArray(row.fields) && row.fields.length > 0),
+              requiredPresent: [view, list].every((row) => Array.isArray(row.required_fields)),
+            };
+          })
+        )
       );
       const judge = (
         check: (facts: (typeof seen)[number]) => boolean,
@@ -2901,11 +2919,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     // is positive evidence; one that says the opposite, or negates it, fails; the verdict names the sentences it rests on.
     // Core asks for the disclosure, not set words, so other wording that could carry it goes to a human reader; a review
     // with none of the cue words says nothing about it and fails.
-    const disclosureOutcome = (
-      kind: "outside" | "leaving",
-      cues: RegExp,
-      what: string
-    ): AssertionOutcome => {
+    const disclosureOutcome = (kind: "outside" | "leaving", cues: RegExp, what: string): AssertionOutcome => {
       const judged = timeDisclosureJudgement(kind, ownerShown);
       const read = `Review time explanation: ${shownReviewText(wording)}`;
       const quote = (sentences: readonly string[]) => sentences.map((sentence) => JSON.stringify(sentence)).join(" ");
@@ -2918,15 +2932,15 @@ export const AUTHORIZATION_GRANT_CASES = [
         );
       }
       if (judged.affirmed.length > 0) {
-        return observed(source, true, `The review discloses that ${what}. Sentence read as that disclosure: ${quote(judged.affirmed)}. ${read}`, "");
-      }
-      if (judged.denied.length > 0) {
         return observed(
           source,
-          false,
-          "",
-          `The review denies that ${what}: ${quote(judged.denied)}. ${read}`
+          true,
+          `The review discloses that ${what}. Sentence read as that disclosure: ${quote(judged.affirmed)}. ${read}`,
+          ""
         );
+      }
+      if (judged.denied.length > 0) {
+        return observed(source, false, "", `The review denies that ${what}: ${quote(judged.denied)}. ${read}`);
       }
       if (cues.test(ownerShown)) {
         return {
@@ -2937,18 +2951,17 @@ export const AUTHORIZATION_GRANT_CASES = [
           ),
         };
       }
-      return observed(
-        source,
-        false,
-        "",
-        `The review does not disclose in any wording that ${what}. ${read}`
-      );
+      return observed(source, false, "", `The review does not disclose in any wording that ${what}. ${read}`);
     };
     return {
       byRecord: {
         "AS-28a": reviewedBounds(wording, source),
         // A matching phrase is positive evidence only. Core asks for the disclosure, not set wording, so other words go to a human reader.
-        "AS-28c": disclosureOutcome("outside", OUTSIDE_CUES, "matched records can hold content from outside the bounds"),
+        "AS-28c": disclosureOutcome(
+          "outside",
+          OUTSIDE_CUES,
+          "matched records can hold content from outside the bounds"
+        ),
         "AS-28d": disclosureOutcome("leaving", LEAVING_CUES, "the client can see records leave the window"),
       },
     };
