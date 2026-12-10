@@ -82,11 +82,13 @@ const ordinaryOutage =
 test("ordinary-grant wording passes both deletion notice checks without a processing sentence", async () => {
   const ordinary = changeNotices((notice) => ({ ...notice, outage: ordinaryOutage }));
   assert.equal((await judge("7.15-12", ordinary))?.outcome, "pass");
-  assert.equal((await judge("AS-43a", ordinary))?.outcome, "pass");
+  // AS-43a is Not applicable on an issuer that advertises no processing permission (Core 1650): the owner's stop-time
+  // display is owed only where a processing grant covers the data, so the notice wording is judged by 7.15-12 alone.
+  assert.equal((await judge("AS-43a", ordinary))?.outcome, "not-applicable");
   const missingOrdinaryOutage = changeNotices((notice) => ({ ...notice, outage: "The outage is permanent." }));
   // Wording the suite cannot read as the outage statement is not a contradiction: it needs review, not a Fail (Core 1652).
   assert.equal((await judge("7.15-12", missingOrdinaryOutage))?.outcome, "not-verified");
-  assert.equal((await judge("AS-43a", missingOrdinaryOutage))?.outcome, "not-verified");
+  assert.equal((await judge("AS-43a", missingOrdinaryOutage))?.outcome, "not-applicable");
 });
 
 test("the selected delete of a processing grant still requires the no-authority statement", async () => {

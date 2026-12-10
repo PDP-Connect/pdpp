@@ -1174,7 +1174,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "isolated-control",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1650,
+      condition:
+        "From an instruction's effective time, when it covers data that a grant of the same client carrying a processing permission also covers",
+    },
     text: "Shows the owner the stop-use and deletion statements that [Erasure](#erasure) requires, and the time by which covered processing stops.",
   },
   {

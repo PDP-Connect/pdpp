@@ -12,6 +12,7 @@ import { OWNER_DIRECT_READ_CASES } from "../src/tests/owner-direct-reads.ts";
 import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "../src/tests/owner-lifecycle-authority.ts";
 import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
 import { OWNER_INSTRUCTION_CASES } from "../src/tests/owner-lifecycle-instructions.ts";
+import { REAL_PAUSE } from "../src/tests/owner-lifecycle-kit.ts";
 import { OWNER_REPORT_CASES } from "../src/tests/owner-lifecycle-reports.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
@@ -22,6 +23,22 @@ const cases = [
   ...OWNER_INSTRUCTION_CASES,
   ...OWNER_REPORT_CASES,
 ];
+// The cases pause in real time to separate two recorded times. This stand-in keeps its own clock, so a pause moves it.
+REAL_PAUSE.wait = (ms, fixture) => fixture.advanceTo(fixture.now() + ms);
+
+/**
+ * Records that decide nothing on this moved-clock stand-in whatever fault is seeded. AS-42c, 7-1746-2 and 7-1746-4 wait
+ * for a short grant to end on the real clock (owner-advance-erasure-real-expiry.test.ts). C4-4 needs a day of waiting and
+ * 7.L1808-1 a deletion-bound wait of 30 days. AS-43a is Not applicable when no processing permission is advertised (Core 1650).
+ */
+const ALWAYS: Readonly<Record<string, string>> = {
+  "AS-42c": "not-verified",
+  "7-1746-2": "not-verified",
+  "7-1746-4": "not-verified",
+  "C4-4": "not-verified",
+  "7.L1808-1": "not-verified",
+  "AS-43a": "not-applicable",
+};
 const MISSING_OWNER_OPERATION = /owner-ending and erasure-history operation/u;
 
 for (const scenario of cases) {
@@ -30,8 +47,9 @@ for (const scenario of cases) {
     t.after(peer.close);
     assert.ok(FAMILY_CASES.tokens?.includes(scenario));
     const clean = await runLegacyFamilyAssertions(scenario, { families: { tokens: peer.tokenLifecycle } });
-    for (const item of clean) {
-      assert.equal(item.outcome, "pass", JSON.stringify(item));
+    for (const [index, item] of clean.entries()) {
+      const id = scenario.requirements[index]?.id ?? "";
+      assert.equal(item.outcome, ALWAYS[id] ?? "pass", `${id}: ${JSON.stringify(item)}`);
     }
     const { openOwnerLifecycle: _open, ...missing } = peer.tokenLifecycle;
     const absent = await runLegacyFamilyAssertions(scenario, { families: { tokens: missing } });
@@ -167,6 +185,10 @@ for (const { fault, fails, unverified = [] } of mutations) {
       );
     }
     function expected(id: string) {
+      const always = ALWAYS[id];
+      if (always) {
+        return always;
+      }
       if (id === "AS-41b" && fails.includes(id)) {
         return `filed-under:${FILED_UNDER[fault]}`;
       }
@@ -264,7 +286,8 @@ test("a deployment with no stored-instruction readback gets the client-receipt v
       ...fixture,
       ownerHistory: {
         ...history,
-        instruction: () => Promise.reject(stop.control("tokens.openOwnerLifecycle.ownerHistory.instruction", "no ledger")),
+        instruction: () =>
+          Promise.reject(stop.control("tokens.openOwnerLifecycle.ownerHistory.instruction", "no ledger")),
       },
     };
   });
@@ -298,7 +321,7 @@ test("the sent verdict and timing evidence survive a missing recovery input", as
   });
   assert.equal(outcomes["D5-3"]?.outcome, "pass");
   assert.equal(outcomes["7-1652-0"]?.outcome, "pass");
-  assert.equal(outcomes["C4-4"]?.outcome, "pass");
+  assert.equal(outcomes["C4-4"]?.outcome, "not-verified");
   assert.equal(outcomes["D5-4"]?.outcome, "not-verified");
 });
 
@@ -339,8 +362,7 @@ test("an observed empty processing advertisement is enough for the not-applicabl
     return { ...fixture, ownerHistory: { ...history, captures } };
   });
   const outcome = outcomes["AS-43a"];
-  assert.equal(outcome?.outcome, "pass");
-  assert.ok(outcome.evidence.some(({ source }) => source === "Core 1144 and 2660"));
+  assert.equal(outcome?.outcome, "not-applicable");
 });
 
 test("P7-1 decides from the lifecycle answer and never reads the stored instruction", async () => {
@@ -464,12 +486,12 @@ function splitEndpoints(declareSubmitEndpoint: boolean) {
 }
 
 test("an owner acknowledgement posted to its own endpoint is bound when submitEndpoint names it", async () => {
-  const outcomes = await runWithOwnerFixture("7.L1808-1", splitEndpoints(true));
-  assert.equal(outcomes["7.L1808-1"]?.outcome, "pass", JSON.stringify(outcomes["7.L1808-1"]));
+  const outcomes = await runWithOwnerFixture("7.23-6b", splitEndpoints(true));
+  assert.equal(outcomes["7.23-6b"]?.outcome, "pass", JSON.stringify(outcomes["7.23-6b"]));
 });
 
 test("an acknowledgement posted away from every declared endpoint is still unbound", async () => {
-  const outcomes = await runWithOwnerFixture("7.L1808-1", splitEndpoints(false));
-  assert.equal(outcomes["7.L1808-1"]?.outcome, "not-verified");
-  assert.ok(outcomes["7.L1808-1"].missingInput.includes("matching capture of the owner's acknowledgement"));
+  const outcomes = await runWithOwnerFixture("7.23-6b", splitEndpoints(false));
+  assert.equal(outcomes["7.23-6b"]?.outcome, "not-verified");
+  assert.ok(outcomes["7.23-6b"].missingInput.includes("matching capture of the owner's acknowledgement"));
 });

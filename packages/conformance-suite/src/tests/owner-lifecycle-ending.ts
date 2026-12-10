@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { redactCredentials } from "../harness/adapter.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { CaseStop } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { LifecycleDisposition, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
@@ -622,6 +623,40 @@ const immediate = ownerCase("immediate-erasure-ends-active-grant", ["AS-42b"], a
   };
 });
 
+/**
+ * Core 1650 binds only when an instruction covers data that a same-client grant carrying a processing permission also
+ * covers. An AS that advertises no processing permission (Core 1144: absent or empty) can issue no such grant, so the
+ * duty does not apply to it. The metadata reply is the exchange the outcome rests on; a deployment that declares
+ * processing support but supplied no overlapping grant is Not run, never a pass on the absent capability.
+ */
+async function noOverlappingProcessing(fixture: OwnerHistoryFixture): Promise<AssertionOutcome> {
+  const { metadata, permissions } = await decidingRun(() => processingInventory(fixture));
+  if (permissions.length > 0 || fixture.ownerHistory.captures?.processing?.supported === true) {
+    return {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "processing-profile-control",
+        "An actual overlapping processing grant with its observed cessation and the owner stop-time display."
+      ),
+    };
+  }
+  return {
+    outcome: "not-applicable",
+    condition: {
+      coreLine: 1650,
+      condition:
+        "From an instruction's effective time, when it covers data that a grant of the same client carrying a processing permission also covers",
+    },
+    evidence: [
+      {
+        source: metadata.evidence.request.url,
+        observation:
+          "The issuer's RFC 8414 reply advertises no processing permissions (pdpp_processing_permissions_supported absent or empty), so no grant carrying one can be issued (Core 1144).",
+      },
+    ],
+  };
+}
+
 const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["AS-43a"], async (fixture, query) => {
   const grant = await issue(fixture);
   const control = await ownerProcessingControls(fixture, grant);
@@ -629,26 +664,9 @@ const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["A
     endingSurface(fixture, "interactive").review,
     reason.control("tokens.openOwnerLifecycle.ownerHistory.endingSurfaces.review", "A captured owner delete disclosure")
   );
-  const response = await review({ grantId: grant.grantId });
+  const response = await decidingRun(() => review({ grantId: grant.grantId }));
   if (!("outcome" in control) && control.authorities.length === 0) {
-    // No processing permission is issued, so Core 1650 owes no stop time. The delete notice (Core 1652) is judged by
-    // its own case and does not gate this one; the owner review that was read is the exchange the outcome rests on.
-    const read = observed(
-      decodedOwner(response) && !unboundCapture(response),
-      "The owner delete review was read and no processing grant covers the acquisition",
-      [response],
-      decodedOwner(response)
-    );
-    if (read.outcome !== "pass") {
-      return { "AS-43a": read };
-    }
-    return {
-      "AS-43a": withoutProcessing(
-        { ...read, evidence: [...read.evidence, absentProcessingArm] },
-        fixture,
-        "A declared absence of processing support, or an actual overlapping processing grant with its observed cessation and the owner stop-time display."
-      ),
-    };
+    return { "AS-43a": await noOverlappingProcessing(fixture) };
   }
   const row = ownerRow(response, grant.grantId);
   const notice: AssertionOutcome =
@@ -666,13 +684,7 @@ const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["A
     return { "AS-43a": control };
   }
   if (control.authorities.length === 0) {
-    return {
-      "AS-43a": withoutProcessing(
-        { ...notice, evidence: [...notice.evidence, absentProcessingArm] },
-        fixture,
-        "A declared absence of processing support, or an actual overlapping processing grant with its observed cessation and the owner stop-time display."
-      ),
-    };
+    return { "AS-43a": await noOverlappingProcessing(fixture) };
   }
   const recovery = await recover(fixture, grant);
   const applied = await fixture.ownerErase(grant.grantId, "now");

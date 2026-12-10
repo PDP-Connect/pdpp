@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { needed } from "../harness/case-stop.ts";
+import { CaseStop, needed } from "../harness/case-stop.ts";
 import { LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import { unavailableMember } from "../harness/family.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -658,4 +658,18 @@ export function ownerFixtureCase(
       }
     },
   };
+}
+
+const INSTRUCTION_READBACK = "control:tokens.openOwnerLifecycle.ownerHistory.instruction";
+
+/** The stored instruction record, or undefined when the deployment serves no such readback. Other stops propagate. */
+export async function storedInstruction(fixture: OwnerHistoryFixture, grantId: string) {
+  try {
+    return await fixture.ownerHistory.instruction(grantId);
+  } catch (error) {
+    if (error instanceof CaseStop && error.outcome.reason.code === INSTRUCTION_READBACK) {
+      return;
+    }
+    throw error;
+  }
 }
