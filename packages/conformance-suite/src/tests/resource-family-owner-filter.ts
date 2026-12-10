@@ -72,13 +72,10 @@ export const OWNER_FILTER_CASE = {
       const metadata = await ownerOnly.get(family, path, { token: owner });
       const { range_filters } = object(object(metadata.json).query);
       const operators = rows(object(range_filters)[field]);
-      established(
-        metadata.status === 200 && operators.includes("gte") && operators.includes("lt"),
-        reason.fixture(
-          "owner-metadata-publishing-both-range",
-          "Owner metadata publishing both range operators for the fixture field"
-        )
-      );
+      established(metadata.status === 200, reason.fixture("owner-stream-metadata", "Owner stream metadata"));
+      // Range filters are a separate duty (Core 2241). Without them the owner-scope duty is still observable: a client
+      // grant that exists beside the owner must not narrow the owner's own read.
+      const ranged = operators.includes("gte") && operators.includes("lt");
       const list = (seen: Observation, token: string, query: Record<string, string>, probe?: string) =>
         seen.get(family, `${path}/records`, {
           token,
@@ -111,6 +108,35 @@ export const OWNER_FILTER_CASE = {
           "A working client grant whose frozen cutoff excludes the later record"
         )
       );
+      if (!ranged) {
+        const ownerAfter = await list(ownerOnly, owner, {});
+        ownerOnly.expectDecision(
+          resourceDecision(
+            ownerAfter,
+            () =>
+              complete(ownerAfter) &&
+              isDeepStrictEqual(dataOf(ownerAfter), dataOf(baseline)) &&
+              dataOf(ownerAfter).length > dataOf(clientReply).length,
+            "A decoded owner list read after a client grant with a narrower frozen scope was issued",
+            decodedListReply(ownerAfter)
+          ),
+          "The owner read was not narrowed by the separately issued client's frozen scope.",
+          "The owner read was narrowed by a client grant's scope."
+        );
+        narrows.lacks(
+          reason.fixture(
+            "owner-metadata-publishing-both-range",
+            "Owner metadata publishing both range operators for the fixture field"
+          )
+        );
+        return {
+          byRecord: {
+            "8.L1965a": ownerOnly.outcome(),
+            "RS-5a": ownerOnly.outcome(),
+            "8.L1965b": narrows.outcome(),
+          },
+        };
+      }
       const ownerRecent = await list(ownerOnly, owner, { [lower]: BOUNDARY }, "owner-filter-alone");
       const ownerEarlier = await list(narrows, owner, { [lower]: OLD, [upper]: BOUNDARY }, "owner-filter-narrow");
       const expected = dataOf(baseline).filter((row) => row.id === old && row.instance_id === instance);
