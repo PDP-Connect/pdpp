@@ -1596,9 +1596,10 @@ export interface TargetAdapter {
 
   /**
    * Sanitized records the operator already holds. Reading them sends no request
-   * and constructs no token. Each passive evidence section has its own artifact contract.
+   * and constructs no token. Each passive evidence section has its own artifact contract. The section a case judges is
+   * passed, so an adapter that kept the exchanges of that capture can hand them back to the case (recordProductExchange).
    */
-  passiveOperatorEvidence?: () => Promise<PassiveOperatorEvidence | null>;
+  passiveOperatorEvidence?: (section?: keyof PassiveOperatorEvidence) => Promise<PassiveOperatorEvidence | null>;
   readonly processingSupport?: ProcessingSupportEvidence;
   /** The release that serves production. Production attribution needs the tested pins to equal it. */
   readonly production?: ProductionRelease;

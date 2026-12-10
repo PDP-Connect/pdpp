@@ -791,8 +791,9 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
     calls,
     value: { value, exchanges },
   } = await withControlCallLog(() => withExchangeLog(() => runCaseUnrecorded(conformanceCase, rawContext)));
+  // A warning is a judgment on the product like a pass or a failure; a stop or an error decides nothing.
   const recorded =
-    value.outcome === "pass" || value.outcome === "fail"
+    value.outcome === "pass" || value.outcome === "fail" || value.outcome === "warning"
       ? { ...value, ...optionalEvidence(withRecordedExchanges(value.evidence, exchanges)) }
       : value;
   return { ...recorded, ...controlCallsOf(calls) };

@@ -153,6 +153,34 @@ export async function withExchangeLog<T>(run: () => Promise<T>): Promise<{ excha
   return { value, exchanges: log.items };
 }
 
+/**
+ * Run `run` and mark every exchange made inside it as one the verdict rests on, like `decides()` does for an observed
+ * exchange. For a case whose verdict rests on requests it sends itself (a declaration refused, a pushed request
+ * accepted) and cites no `HTTP nnn` in its observations. It names no route: the suite learns nothing about the product's
+ * paths. Outside a case it only runs `run`. The value and any error pass through unchanged.
+ */
+export async function decidingRun<T>(run: () => Promise<T>): Promise<T> {
+  const { exchanges, value } = await withExchangeLogKept(run);
+  for (const row of exchanges) {
+    decidingRows.add(row);
+  }
+  return value;
+}
+
+async function withExchangeLogKept<T>(run: () => Promise<T>): Promise<{ exchanges: Evidence[]; value: T }> {
+  const log: ExchangeLog = { items: [], parent: logs.getStore() };
+  try {
+    const value = await logs.run(log, run);
+    return { value, exchanges: log.items };
+  } catch (error) {
+    // The rows made before a stop or throw still belong to the case; mark them before the error continues.
+    for (const row of log.items) {
+      decidingRows.add(row);
+    }
+    throw error;
+  }
+}
+
 /** Add exchanges a shared observation made earlier to the case now running. */
 export function replayExchanges(exchanges: readonly Evidence[]): void {
   const log = logs.getStore();
@@ -385,3 +413,7 @@ export function familyResultWithExchanges(result: AssertionResult, recorded: rea
   const added = kept.filter((exchange) => !own.some((row) => exchangeKey(row) === exchangeKey(exchange)));
   return { ...result, evidence, exchanges: [...own, ...added].slice(0, MAX_EXCHANGES_PER_CASE) };
 }
+
+// A target adapter reads the global `fetch` when it is built, which is before the first case runs. Installing here, as
+// this module loads, makes every `fetch` an adapter holds the recording one. Outside a case it passes straight through.
+installExchangeRecorder();
