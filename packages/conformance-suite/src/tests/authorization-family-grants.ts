@@ -3861,11 +3861,13 @@ export const AUTHORIZATION_GRANT_CASES = [
         text(old.grant.grant_id),
         reason.fixture("issued-grant-observation", "Original grant for the owner choice")
       );
+      // The owner's own review is the deciding answer, as for AS-46c: its text for this option is judged against Core
+      // 1530's stated effects when the adapter names no independent reviewer, and the request that opened it is kept.
       const review = requiredObservation(
-        await open(grantId),
+        await decidingRun(() => open(grantId)),
         reason.fixture("owner-narrowing-review", "Owner review before final confirmation")
       );
-      return assessNarrowingDisclosure(family, grantId, review, [option]);
+      return assessNarrowingDisclosure(family, grantId, review, [option], true);
     })
   ),
 
@@ -4078,6 +4080,8 @@ export const AUTHORIZATION_GRANT_CASES = [
       reason.control("introspect", "Authenticated RS grant observation")
     );
     const detail = selection({ ...continuous, streams: [{ ...plain, fields: [FIXTURE.minimum] }] });
+    // The verdict rests on the exchanges that issue the grant, read it before and after the revision, refresh it, and
+    // issue a later grant: each is run inside decidingRun so the report keeps them as the deciding rows.
     const issued = await decidingRun(() => issue(family, detail));
     const token = requiredObservation(
       text(issued.body.access_token),
