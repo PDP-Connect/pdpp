@@ -119,6 +119,11 @@ interface FollowingKeys {
   readonly second: string;
 }
 
+/** The first granted instance can witness its own late writes, never a peer it cannot read. */
+export function horizonPeerKeys(secondStored: boolean, fanInRefused: boolean, existing: string, added: string): string[] {
+  return secondStored && !fanInRefused ? [existing, added] : [];
+}
+
 function judgeFollowingSession(
   next: { readonly terminal: PdppResponse; readonly earlierPages: readonly PdppResponse[] },
   { first, second, added, ordinary, deleted, reinserted, peerKeys, lateWrites }: FollowingKeys,
@@ -313,7 +318,7 @@ async function judgeHorizonAttempt(family: ResourcesFamily, read: ReadAttempt) {
   await remove(reinserted);
   await upsert(reinserted, WITHHELD);
   // Reuse two keys across instances so a global key sort necessarily interleaves them.
-  const peerKeys = secondStored ? [ordinary, records.added] : [];
+  const peerKeys = horizonPeerKeys(secondStored, issuedFor.fanInRefused, ordinary, records.added);
   for (const id of peerKeys) {
     // biome-ignore lint/performance/noAwaitInLoops: fixture writes advance the same store's revisions.
     await upsert(id, PEER_ROW, instances.second);
