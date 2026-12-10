@@ -70,7 +70,7 @@ const refused: SelectionDecision = {
   outcome: { status: 403, errorCode: "access_denied" },
 };
 
-function run(fallback: SelectionDecision, required = refused) {
+function run(fallback: SelectionDecision, required = refused, choices: unknown[] = []) {
   // These are already-decided synthetic projections, not a network transport
   // or a fixture that manufactures a real grant or credential.
   let iteration = 0;
@@ -86,10 +86,12 @@ function run(fallback: SelectionDecision, required = refused) {
       assert.ok(decision, "the case should use only its original three decision observations");
       return Promise.resolve({
         outcome: { status: 200 },
-        choose: () =>
-          Promise.resolve(
+        choose: (choice) => {
+          choices.push(choice);
+          return Promise.resolve(
             i === 1 ? { refusal: decision } : { review: { shown: {}, approve: () => Promise.resolve(decision) } }
-          ),
+          );
+        },
       });
     },
   };
@@ -140,4 +142,15 @@ test("an extra stream, extra instance, changed grant term, or missing required r
     run(issued([main], [binding]), { outcome: { status: 400, errorCode: "invalid_authorization_details" } }),
   ]);
   assert.deepEqual(results.map(({ outcome }) => outcome), ["fail", "fail", "fail", "fail"]);
+});
+
+test("the owner keeps the ineligible optional stream selected, so its absence is the AS's decision", async () => {
+  const choices: unknown[] = [];
+  const verdict = await run(issued([main], [binding]), refused, choices);
+  assert.equal(verdict.outcome, "pass");
+  const names = (choice: unknown) =>
+    ((choice as { streams: { name: string }[] }).streams ?? []).map(({ name }) => name);
+  // choices[0] is the matched control; the refusal and the optional fallback both keep both streams.
+  assert.deepEqual(names(choices[1]), [FIXTURE.stream, FIXTURE.optional]);
+  assert.deepEqual(names(choices[2]), [FIXTURE.stream, FIXTURE.optional]);
 });
