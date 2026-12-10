@@ -286,6 +286,18 @@ const floorSync = defineCase("sparse-floor-preserves-sync-eligibility-and-tombst
   return seen.outcome();
 });
 
+export function noteExpiredProjectionCheckpoint(
+  seen: Observation,
+  reply: Parameters<Observation["expectResponse"]>[0],
+  label: string
+): boolean {
+  if (reply.status !== 410 || !matchesResourceError(reply, "cursor_expired")) {
+    return false;
+  }
+  seen.unresolved(`the resumed sync under ${label}, whose checkpoint expired`);
+  return true;
+}
+
 const projection = defineCase("sync-uses-client-grant-and-owner-projections", ["RS-7c"], async (family) => {
   const { instances, records, streams } = family.fixture.cast;
   const write = needed(
@@ -389,6 +401,10 @@ const projection = defineCase("sync-uses-client-grant-and-owner-projections", ["
     }))
   );
   for (const { context, reply } of probes) {
+    // Core :321 allows expiry; this reply says nothing about the projection of the changed records.
+    if (noteExpiredProjectionCheckpoint(seen, reply, context.label)) {
+      continue;
+    }
     const [row] = dataOf(reply);
     seen.expectResponse(
       reply,
