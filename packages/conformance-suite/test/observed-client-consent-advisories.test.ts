@@ -10,7 +10,7 @@ import { OBSERVED_CLIENT_CONSENT_CASES } from "../src/tests/observed-client-cons
 const appendixPurpose = "https://pdpp.dev/purpose/research";
 const training = "https://pdpp.dev/processing/ai_training";
 
-function judge(id: string, detail: Record<string, unknown>, responseStatus = 200) {
+async function judge(id: string, detail: Record<string, unknown>, responseStatus = 200) {
   const testCase = OBSERVED_CLIENT_CONSENT_CASES.find(({ caseId }) => caseId.startsWith(`${id}/`));
   assert.ok(testCase);
   const input = {
@@ -27,8 +27,12 @@ function judge(id: string, detail: Record<string, unknown>, responseStatus = 200
         },
       },
     ],
-  } as Parameters<typeof testCase.run>[0];
-  return testCase.run(input);
+  } as unknown as Parameters<typeof testCase.run>[0];
+  const result = await testCase.run(input);
+  if (!("outcome" in result)) {
+    throw new Error(`${id} returned per-record outcomes`);
+  }
+  return result;
 }
 
 test("Appendix A description is a recommendation except where AI training makes it mandatory", async () => {
