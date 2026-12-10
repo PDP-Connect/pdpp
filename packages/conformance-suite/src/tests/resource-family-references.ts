@@ -3,7 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { established, needed } from "../harness/case-stop.ts";
-import type { PdppResponse } from "../harness/http.ts";
+import { isCursorExpired, isNonDecision, type PdppResponse } from "../harness/http.ts";
 import { reason } from "../report/verdict.ts";
 import {
   dataOf,
@@ -42,6 +42,37 @@ async function readRemaining(read: Read, first: string) {
     cursor = next;
   }
   return { pages, complete: false };
+}
+
+/**
+ * Read the resumed session page by page, re-sending changes_since with each cursor (Core 2247). Core 601 lets the RS
+ * answer 410 cursor_expired in place of the evaluation, so an expired page leaves the session unresolved, not failed.
+ */
+async function readResumed(read: Read, checkpoint: string) {
+  const pages: PdppResponse[] = [];
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  while (pages.length < 100) {
+    // biome-ignore lint/performance/noAwaitInLoops: cursor follows each observed page.
+    const page = await read({ changes_since: checkpoint, limit: "100", ...(cursor === undefined ? {} : { cursor }) });
+    pages.push(page);
+    if (isCursorExpired(page) || isNonDecision(page.status)) {
+      return { pages, state: "unresolved" as const };
+    }
+    const { has_more: more, next_cursor: next } = object(page.json);
+    if (!decodedListReply(page)) {
+      return { pages, state: "refused" as const };
+    }
+    if (more !== true) {
+      return { pages, state: "complete" as const };
+    }
+    if (typeof next !== "string" || cursors.has(next)) {
+      return { pages, state: "refused" as const };
+    }
+    cursors.add(next);
+    cursor = next;
+  }
+  return { pages, state: "unresolved" as const };
 }
 
 export const REFERENCE_SCOPE_CASE = defineCase(
@@ -157,7 +188,7 @@ export const REFERENCE_SCOPE_CASE = defineCase(
       arms.map(async (arm) => ({
         ...arm,
         pages: await readRemaining(arm.read, arm.cursor),
-        resumed: await arm.read({ changes_since: arm.checkpoint, limit: "100" }),
+        resumed: await readResumed(arm.read, arm.checkpoint),
       }))
     );
 
@@ -187,7 +218,12 @@ export const REFERENCE_SCOPE_CASE = defineCase(
         check(later, reference(later, local), localRedacted, "later page after the mid-session target deletion");
       } else {
         const last = pages.pages.at(-1);
-        if (last) {
+        // A 410 cursor_expired or a non-decision leaves the remainder unresolved (Core 601); a refusal or a complete
+        // session without the referring record fails.
+        if (
+          last &&
+          (pages.complete || !(isCursorExpired(last) || isNonDecision(last.status) || decodedListReply(last)))
+        ) {
           seen.expectResponse(
             last,
             false,
@@ -200,7 +236,27 @@ export const REFERENCE_SCOPE_CASE = defineCase(
       if (!pages.complete) {
         seen.unresolved("the complete remainder of the opened sync");
       }
-      check(resumed, reference(resumed, local), localRedacted, "next horizon after the deletion");
+      const resumedPage = resumed.pages.find((reply) =>
+        dataOf(reply).some(({ id, instance_id }) => id === local.id && instance_id === local.instanceId)
+      );
+      const resumedLast = resumed.pages.at(-1);
+      if (resumedPage) {
+        check(resumedPage, reference(resumedPage, local), localRedacted, "next horizon after the deletion");
+      } else if (resumedLast && resumed.state !== "unresolved") {
+        seen.expectResponse(
+          resumedLast,
+          false,
+          "",
+          resumed.state === "complete"
+            ? "The resumed session omitted the still-visible referring record."
+            : "The resumed session was refused.",
+          "the resumed session after target deletion"
+        );
+      } else {
+        seen.unresolved(
+          "the resumed session, which ended in 410 cursor_expired or a non-decision before the referring record"
+        );
+      }
     }
     seen.expect(
       true,

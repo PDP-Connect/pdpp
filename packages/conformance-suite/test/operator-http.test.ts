@@ -81,9 +81,12 @@ const LIST_REQUEST = {
   headerNames: ["authorization", "pdpp-version"],
 };
 
+const LIST_SCOPE = { grantId: "issued-grant", stream: "items" };
+
 function observed(body: unknown, version?: string, headers: OperatorRead["response"]["headers"] = []): OperatorRead {
   return {
     request: LIST_REQUEST,
+    clientRecordScope: LIST_SCOPE,
     ...(version === undefined ? {} : { requestedVersion: version }),
     response: { status: 200, headers: [["PDPP-Version", version ?? "0.1"], ...headers], trailers: [], body },
   };
@@ -127,10 +130,11 @@ function fixture(): OperatorHttpFixture {
     },
     cursor: {
       first: observed(page, "0.1"),
-      original: { ...pinned, request: continuationRequest, query: continuation },
+      original: { ...pinned, request: continuationRequest, query: continuation, clientRecordScope: LIST_SCOPE },
       otherContractControl: observed(LIST, "fixture-v2"),
       otherContractContinuation: {
         request: continuationRequest,
+        clientRecordScope: LIST_SCOPE,
         requestedVersion: "fixture-v2",
         query: continuation,
         response: {
@@ -406,8 +410,32 @@ it("contract and freshness records follow only their own captured legs", async (
     ...clean,
     cursor: { ...cursor, otherContractContinuation: missingRequest },
   });
-  assert.equal(legacyOutcomeName(incomplete.outcome), "pass");
+  // A continuation with no recorded request cannot be shown to share the path of the original read.
+  assert.equal(legacyOutcomeName(incomplete.outcome), "not-verified");
   assert.equal(legacyOutcomeName(outcomeForRecord(incomplete, "8.L2247b")?.outcome), "not-verified");
+  // The continuation sent to another stream or grant is not a contract-only difference: Not verified, not a pass.
+  const otherStream = await run(continuation, {
+    ...clean,
+    cursor: {
+      ...cursor,
+      otherContractContinuation: {
+        ...cursor.otherContractContinuation,
+        clientRecordScope: { ...LIST_SCOPE, stream: "other" },
+      },
+    },
+  });
+  assert.equal(legacyOutcomeName(outcomeForRecord(otherStream, "8.L2247b")?.outcome), "not-verified");
+  const otherPath = await run(continuation, {
+    ...clean,
+    cursor: {
+      ...cursor,
+      otherContractContinuation: {
+        ...cursor.otherContractContinuation,
+        request: { ...LIST_REQUEST, url: "https://fixture.invalid/v1/streams/other/records?cursor=ordinary-page" },
+      },
+    },
+  });
+  assert.equal(legacyOutcomeName(outcomeForRecord(otherPath, "8.L2247b")?.outcome), "not-verified");
   const pages = clean.freshnessPageCoverage;
   assert.ok(pages);
   const invalidMembership = {

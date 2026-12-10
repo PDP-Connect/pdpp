@@ -1897,30 +1897,69 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const { deleted, owner, syncQuery, recordsPath, resumeToken, victimId, victimInstanceId } = armed;
       const victim = { id: victimId };
-      // 3. Resume from the cursor that predates the deletion.
-      const resumed = await requestCore(adapter.baseUrl, recordsPath, {
-        token: owner,
-        query: { ...syncQuery, changes_since: resumeToken },
-      });
-      if (isNonDecision(resumed.status)) {
-        return inconclusive(`HTTP ${resumed.status} did not decide this resource-server check.`, [resumed.evidence]);
+      // 3. Resume from the cursor that predates the deletion. Core 313 requires the tombstone in the session, not
+      // on the first page, so read the session page by page; Core 2247 has every cursor follow with the same context.
+      const sessionEvidence: Evidence[] = [];
+      let tombstone: NonNullable<ListBody["data"]>[number] | undefined;
+      let cursor: string | undefined;
+      let ended = false;
+      const followed = new Set<string>();
+      for (let hop = 0; hop < MAX_SYNC_HOPS && !(tombstone || ended); hop += 1) {
+        // biome-ignore lint/performance/noAwaitInLoops: pagination is inherently sequential.
+        const resumed = await requestCore(adapter.baseUrl, recordsPath, {
+          token: owner,
+          query: { ...syncQuery, changes_since: resumeToken, ...(cursor === undefined ? {} : { cursor }) },
+        });
+        sessionEvidence.push(resumed.evidence);
+        const all = [deleted, ...sessionEvidence];
+        if (isCursorExpired(resumed)) {
+          // Core 601 lets the RS answer 410 cursor_expired in place of the evaluation.
+          return inconclusive(
+            "The resumed session reported 410 cursor_expired; its remaining pages were not observed.",
+            all
+          );
+        }
+        if (isNonDecision(resumed.status)) {
+          return inconclusive(`HTTP ${resumed.status} did not decide this resource-server check.`, all);
+        }
+        if (resumed.status !== 200) {
+          return fail(`Resuming a sync from a valid next_changes_since returned ${resumed.status}.`, all);
+        }
+        const page = asList(resumed.json);
+        if (!(page && Array.isArray(page.data))) {
+          return fail("The resumed sync did not return a list with a data array.", all);
+        }
+        tombstone = page.data.find((record) => record.id === victim.id && record.instance_id === victimInstanceId);
+        if (tombstone) {
+          break;
+        }
+        if (page.has_more !== true) {
+          ended = true;
+          break;
+        }
+        if (!isPresentToken(page.next_cursor) || followed.has(page.next_cursor)) {
+          return fail("A non-terminal resumed sync page did not carry a fresh next_cursor.", all);
+        }
+        followed.add(page.next_cursor);
+        cursor = page.next_cursor;
       }
-      if (resumed.status !== 200) {
-        return fail(`Resuming a sync from a valid next_changes_since returned ${resumed.status}.`, [resumed.evidence]);
+      const resumedEvidence = [deleted, ...sessionEvidence];
+      if (!(tombstone || ended)) {
+        return inconclusive(
+          `The resumed session did not finish within ${MAX_SYNC_HOPS} continuation requests, so the tombstone's absence is not shown.`,
+          resumedEvidence
+        );
       }
-      const tombstone = asList(resumed.json)?.data?.find(
-        (record) => record.id === victim.id && record.instance_id === victimInstanceId
-      );
       if (!tombstone) {
         return fail(
-          `The record "${victim.id}" was deleted after the cursor was issued, but resuming that cursor did not report it at all. Section 9 RS item 7 requires a tombstone: without one, deletion is invisible to a syncing client, which keeps serving data the owner deleted because "absent from this page" and "deleted" look identical.`,
-          [deleted, resumed.evidence]
+          `The record "${victim.id}" was deleted after the cursor was issued, but reading the resumed session to its end did not report it at all. Section 9 RS item 7 requires a tombstone: without one, deletion is invisible to a syncing client, which keeps serving data the owner deleted because "absent from this page" and "deleted" look identical.`,
+          resumedEvidence
         );
       }
       if (tombstone.deleted !== true) {
         return fail(
           `The deleted record "${victim.id}" reappeared in the incremental sync without deleted: true, so a client reads it as a live record rather than a removal.`,
-          [resumed.evidence]
+          sessionEvidence
         );
       }
       // Core Section 4: a tombstone carries no `data`. Returning the record's
@@ -1929,10 +1968,10 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (tombstone.data !== undefined) {
         return fail(
           `The tombstone for "${victim.id}" carried a data field. Core Section 4 specifies no data on tombstones: a deletion notice that still contains the record hands back the content the owner deleted.`,
-          [resumed.evidence]
+          sessionEvidence
         );
       }
-      return (await judgeRecordGone(context, armed, [deleted, resumed.evidence])) ?? pass([deleted, resumed.evidence]);
+      return (await judgeRecordGone(context, armed, resumedEvidence)) ?? pass(resumedEvidence);
     },
   },
 

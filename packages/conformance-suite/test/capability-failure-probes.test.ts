@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { test } from "node:test";
-import type { ResourcesFamily } from "../src/harness/families/resources.ts";
+import { MIXED_INVENTED_FIELD, type ResourcesFamily } from "../src/harness/families/resources.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
@@ -66,7 +68,6 @@ test("missing optional operator control is target-caused Not verified, not a sui
 
 const storageSiblings = {
   "8.L2419a": "8.L2432a",
-  "8.L2420b": "RS-32b",
   "RS-32b": "8.L2420b",
   "8.L2427a": "7.10-3",
   "8.L2430a": "8.L2432a",
@@ -96,6 +97,52 @@ for (const [id, sibling] of Object.entries(storageSiblings) as [keyof typeof sto
     }
   });
 }
+
+// Core 2420: the message names exactly the requested ungranted fields. The lookup order is not visible on the wire,
+// so the stand-in's lookup fault and a missing probe control no longer decide this record.
+test("8.L2420b: the refusal message must name exactly the requested ungranted fields", async (t) => {
+  const clean = await startResourceStandIn();
+  t.after(clean.close);
+  const { openFailureProbe: _open, ...withoutControl } = clean;
+  const good = await decide("8.L2420b", withoutControl);
+  assert.equal(good.outcome, "pass", JSON.stringify(good));
+  const { origin, pathname } = new URL(clean.queryBase);
+  const decideWithMessage = async (change: (message: string) => string) => {
+    const proxy = createServer((request, response) => {
+      void (async () => {
+        const upstream = await fetch(`${origin}${request.url}`, {
+          headers: { authorization: request.headers.authorization ?? "" },
+        });
+        const body = (await upstream.json()) as { error?: { code?: string; message?: unknown } };
+        if (body?.error?.code === "field_not_granted" && typeof body.error.message === "string") {
+          body.error.message = change(body.error.message);
+        }
+        response
+          .writeHead(upstream.status, { "Content-Type": "application/json", "PDPP-Version": "0.1" })
+          .end(JSON.stringify(body));
+      })();
+    });
+    await listenLoopback(proxy);
+    try {
+      const address = proxy.address();
+      assert.ok(address && typeof address !== "string");
+      return await decide("8.L2420b", { ...clean, queryBase: `http://127.0.0.1:${address.port}${pathname}` });
+    } finally {
+      await closeLoopback(proxy);
+    }
+  };
+  const named = await decideWithMessage((message) => message);
+  assert.equal(named.outcome, "pass", JSON.stringify(named));
+  for (const [fault, change] of [
+    ["names a granted field", (message: string) => `${message} (title)`],
+    ["names another field", (message: string) => `${message} (other_field)`],
+    ["omits the invented field", (message: string) => message.replaceAll(MIXED_INVENTED_FIELD, "")],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: each fault gets its own proxy.
+    const bad = await decideWithMessage(change);
+    assert.equal(bad.outcome, "fail", `${fault}: ${JSON.stringify(bad)}`);
+  }
+});
 
 test("an HTTP 500 without the matching storage fault trace leaves the error envelope unverified", async (t) => {
   const clean = await startResourceStandIn();

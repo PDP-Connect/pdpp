@@ -560,6 +560,28 @@ function collectionInventory({ instances }: CollectionFreshness): readonly strin
   return undefined;
 }
 
+function requestPath(read: OperatorRead): string | undefined {
+  if (!read.request) {
+    return undefined;
+  }
+  try {
+    return `${read.request.method} ${new URL(read.request.url, "http://capture.invalid").pathname}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Both reads address the same record path under the same grant and stream, so only the contract can differ. */
+function sameReadTarget(a: OperatorRead, b: OperatorRead): boolean {
+  const path = requestPath(a);
+  return (
+    path !== undefined &&
+    path === requestPath(b) &&
+    a.clientRecordScope !== undefined &&
+    isDeepStrictEqual(a.clientRecordScope, b.clientRecordScope)
+  );
+}
+
 function comparableCollectionPage(before: OperatorRead, capture: OperatorRead) {
   return isDeepStrictEqual(before.query, capture.query) &&
     isDeepStrictEqual(before.clientRecordScope, capture.clientRecordScope)
@@ -1200,7 +1222,10 @@ export const OPERATOR_HTTP_CASES = [
           otherContractContinuation.requestedVersion === other &&
           original.query?.cursor === marker &&
           otherContractContinuation.query?.cursor === marker &&
-          isDeepStrictEqual(original.query, otherContractContinuation.query)
+          isDeepStrictEqual(original.query, otherContractContinuation.query) &&
+          sameReadTarget(original, otherContractContinuation) &&
+          sameReadTarget(original, otherContractControl) &&
+          sameReadTarget(first, original)
         )
       ) {
         return notRun(

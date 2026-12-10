@@ -1715,8 +1715,17 @@ it("AS-15/final-approval-artifact-carries-resolved-terms compares the artifact w
 describe("AS-15 claim binding in the synthetic review format", () => {
   for (const { name, defect, untagged, outcome } of [
     { name: "accepts the fixture's exact bindings", outcome: "pass" },
-    { name: "fails if the fixture edits the claims", defect: "mutate-bound-client-claims", outcome: "fail" },
-    { name: "fails if the fixture drops attribution", defect: "drop-client-claim-attribution", outcome: "fail" },
+    // Core 1411 binds claims only if they are rendered at final review, which this format never shows.
+    {
+      name: "does not judge edited claims it never saw rendered",
+      defect: "mutate-bound-client-claims",
+      outcome: "not-verified",
+    },
+    {
+      name: "does not judge dropped attribution it never saw rendered",
+      defect: "drop-client-claim-attribution",
+      outcome: "not-verified",
+    },
     { name: "skips an untagged artifact that echoes the staged revision", untagged: true, outcome: "not-verified" },
   ] satisfies readonly { name: string; defect?: Defect; untagged?: boolean; outcome: string }[]) {
     it(name, async (t) => {

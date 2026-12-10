@@ -1224,6 +1224,12 @@ async function checkOwnerFilterNarrows({ adapter, streams, path }: CaseContext):
       )
     );
   }
+  if (isNonDecision(filtered.status)) {
+    return inconclusive(`HTTP ${filtered.status} did not decide this resource-server check.`, [
+      control.evidence,
+      filtered.evidence,
+    ]);
+  }
   const got = (asList(filtered.json)?.data ?? []).map((r) => r.id);
   if (filtered.status !== 200 || !sameMembers(got, expected)) {
     return fail(
@@ -1241,7 +1247,20 @@ async function checkOwnerFilterNarrows({ adapter, streams, path }: CaseContext):
     token: owner,
     query: { ...ownerQuery, [filterKey]: absent },
   });
-  const emptyIds = (asList(empty.json)?.data ?? []).map((r) => r.id);
+  if (isNonDecision(empty.status)) {
+    return inconclusive(`HTTP ${empty.status} did not decide this resource-server check.`, [
+      control.evidence,
+      empty.evidence,
+    ]);
+  }
+  const emptyList = asList(empty.json);
+  if (empty.status === 200 && !(emptyList && Array.isArray(emptyList.data))) {
+    return inconclusive("The absent-value read returned 200 without a list envelope, so its result is unread.", [
+      control.evidence,
+      empty.evidence,
+    ]);
+  }
+  const emptyIds = (emptyList?.data ?? []).map((r) => r.id);
   return empty.status === 200 && emptyIds.length === 0
     ? pass([control.evidence, filtered.evidence, empty.evidence])
     : fail(

@@ -1070,11 +1070,18 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         );
       }
       if (bound.attributed_to !== requestClientId) {
-        return fail("The approval artifact does not attribute the commitments to the requesting client.", evidence);
+        // Core 1411 binds the claims only if they are rendered at final review; this branch does not observe that.
+        return inconclusive(
+          "The approval artifact attributes commitments to a different client than the request, and final presentation is unobserved.",
+          evidence
+        );
       }
       return isDeepStrictEqual(bound.commitments, [...COMMITMENTS])
         ? pass(evidence)
-        : fail("The approval artifact does not bind the exact submitted client commitments.", evidence);
+        : inconclusive(
+            "The approval artifact does not bind the exact submitted client commitments, and final presentation is unobserved.",
+            evidence
+          );
     },
   },
 

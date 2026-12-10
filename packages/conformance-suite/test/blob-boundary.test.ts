@@ -236,7 +236,14 @@ describe("blob exclusion and range cases", () => {
 });
 
 describe("owner filter narrowing case", () => {
-  type OwnerMode = "clean" | "widens-empty-match" | "ignores-filter" | "rejects-filters";
+  type OwnerMode =
+    | "clean"
+    | "widens-empty-match"
+    | "ignores-filter"
+    | "rejects-filters"
+    | "empty-without-list"
+    | "throttles-filter"
+    | "throttles-empty";
   const OWNER_TOKEN = "owner-narrowing-token";
   const ROWS = [
     { id: "a1", kind: "alpha" },
@@ -259,6 +266,16 @@ describe("owner filter narrowing case", () => {
         return json(400, { error: { code: "invalid_request" } });
       }
       const field = filter?.[0].slice("filter[".length, -1);
+      const matchesNothing = filter && !ROWS.some((row) => row[field as "kind"] === filter[1]);
+      if (filter && mode === "throttles-filter" && !matchesNothing) {
+        return json(429, { error: { code: "rate_limited" } });
+      }
+      if (matchesNothing && mode === "throttles-empty") {
+        return json(503, { error: { code: "temporarily_unavailable" } });
+      }
+      if (matchesNothing && mode === "empty-without-list") {
+        return json(200, {});
+      }
       const matching = ROWS.filter((row) => !filter || mode === "ignores-filter" || row[field as "kind"] === filter[1]);
       const rows = matching.length === 0 && mode === "widens-empty-match" ? ROWS : matching;
       return json(200, {
@@ -297,6 +314,11 @@ describe("owner filter narrowing case", () => {
       assert.equal(legacyOutcomeName(result.outcome), "fail", `${mode}: ${legacyDetail(result)}`);
     }
     assert.equal(legacyOutcomeName((await runOwner("rejects-filters")).outcome), "not-verified");
+    // A throttled read or a 200 with no list decides nothing: Not verified, never a pass or a fail.
+    for (const mode of ["empty-without-list", "throttles-filter", "throttles-empty"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
+      assert.equal(legacyOutcomeName((await runOwner(mode)).outcome), "not-verified", mode);
+    }
   });
 });
 
