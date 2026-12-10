@@ -1681,7 +1681,7 @@ it("leaves client refusal open when its ordinary control or its request comparis
 
 it("uses only ordinary current metadata and leaves client detail unverified without attributable captures", async (t) => {
   const adapter = target({ detailExpansion: detailExpansionTranscript() });
-  const archive = t.mock.method(adapter, "passiveOperatorEvidence", () =>
+  const archive = t.mock.method(adapter as Required<Pick<typeof adapter, "passiveOperatorEvidence">>, "passiveOperatorEvidence", () =>
     Promise.resolve({ detailExpansion: detailExpansionTranscript() })
   );
   const issuance = t.mock.method(adapter, "issueGrant", () =>
