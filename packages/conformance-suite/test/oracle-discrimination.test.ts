@@ -2950,7 +2950,6 @@ describe("ordinary disposable Section 4 operator cases", () => {
       [retry, "append_only", "clean"],
       [retry, "append_only", "restamp-retry"],
       [retry, "append_only", "restamp-without-history"],
-      [retry, "append_only", "extra-history"],
       [conflict, "append_only", "clean"],
       [conflict, "append_only", "ignore-conflict"],
       [invalidKey, "mutable_state", "clean"],
@@ -2979,10 +2978,16 @@ describe("ordinary disposable Section 4 operator cases", () => {
         );
         assert.equal(
           legacyOutcomeName(outcomeForRecord(result, "4.2-1b")?.outcome),
-          defect === "extra-history" || defect === "restamp-retry" ? "fail" : "pass"
+          defect === "restamp-retry" ? "fail" : "not-verified"
         );
       }
     }
+    // Durable version counts are the adapter's claim, not a product answer, so a duplicate that only the counts show
+    // (no sync event, stored record unchanged) is never decided: the case passes on what the wire shows and the
+    // version-and-history record is not run.
+    const countsOnly = await writeCase(retry, "append_only", "extra-history");
+    assert.equal(legacyOutcomeName(countsOnly.outcome), "pass", legacyDetail(countsOnly));
+    assert.equal(legacyOutcomeName(outcomeForRecord(countsOnly, "4.2-1b")?.outcome), "not-verified");
     const occupied = await writeCase(replacement, "mutable_state", "occupied");
     assert.equal(legacyOutcomeName(occupied.outcome), "not-verified", legacyDetail(occupied));
   });

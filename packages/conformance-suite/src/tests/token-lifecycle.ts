@@ -91,28 +91,27 @@ const expiry = deploymentCase(
     if (status.active !== true || status.grant_id !== first.grantId) {
       return inconclusive("The issued bearer did not introspect as active for the same grant.");
     }
-    // Co-located deployments can report this local equivalent without an RFC 7662 `exp` member.
-    // The fixture's tokenExpiresAt is the independently observed issued-token deadline.
-    const expiresAt = first.tokenExpiresAt;
-    if (!Number.isSafeInteger(expiresAt)) {
+    // The deciding expiry is the product's own introspection answer: `exp`. The fixture's tokenExpiresAt is what the
+    // adapter says it asked for, so it never decides. An answer with no `exp` leaves nothing the product said to judge.
+    const wireExpiresAt = status.exp;
+    if (wireExpiresAt === undefined) {
       return notRun(
-        reason.fixture("independent-token-expiry", "The issued token's finite expiry was not independently observed.")
+        reason.fixture(
+          "introspection-exp",
+          "An introspection answer for the first token that carries `exp`. The active answer carried none, and the issued token's deadline is otherwise known only from the adapter."
+        ),
+        introspection
       );
     }
-    const wireExpiresAt = status.exp;
-    if (wireExpiresAt !== undefined) {
-      if (!Number.isSafeInteger(wireExpiresAt)) {
-        return fail("The positive introspection expiry was not a Unix timestamp.");
-      }
-      const wireDeadline = Number(wireExpiresAt) * 1000;
-      const grantDeadline = time(grant.expires_at);
-      if (wireDeadline > grantDeadline || Math.abs(wireDeadline - expiresAt) >= 1000) {
-        return fail("The introspection expiry outlasted the grant or contradicted the issued-token deadline.");
-      }
+    if (!Number.isSafeInteger(wireExpiresAt)) {
+      return fail("The positive introspection expiry was not a Unix timestamp.", introspection);
     }
-    return expiresAt > T0 && expiresAt <= time(grant.expires_at)
+    const expiresAt = Number(wireExpiresAt) * 1000;
+    // Not in the past: against the product's own `iat` when it reports one, else the deployment's opening time.
+    const issuedAt = Number.isSafeInteger(status.iat) ? Number(status.iat) * 1000 : T0;
+    return expiresAt > issuedAt && expiresAt <= time(grant.expires_at)
       ? pass(introspection)
-      : fail("The active first token had a non-future expiry or outlasted its grant.");
+      : fail("The active first token had a non-future expiry or outlasted its grant.", introspection);
   }
 );
 

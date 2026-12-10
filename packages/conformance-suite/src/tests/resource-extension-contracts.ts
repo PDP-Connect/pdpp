@@ -169,18 +169,41 @@ const noExtensions = defineCase("core-only-metadata-omits-capabilities", ["8.L20
   try {
     const seen = new Observation("Resource metadata of an independently provisioned Core-only deployment", true);
     const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
-    if (metadata.status !== 200 || object(metadata.json).resource !== family.resource) {
-      return seen.unobservable(
-        reason.fixture("core-only-resource-s-own", "The Core-only resource's own decoded protected resource metadata")
-      );
-    }
-    seen.expect(
-      !Object.hasOwn(object(metadata.json), "capabilities"),
-      "The operator's inventory (not observed on the target) states that the deployment implements no extension profile, and its metadata omitted capabilities.",
-      "The operator's inventory states that the deployment implements no extension profile, but its metadata published capabilities.",
-      [metadata]
+    // Core 2034: a resource server MUST publish protected resource metadata. An answer that does not decide (no reply,
+    // timeout, throttling, 5xx) is Inconclusive; any other answer that is not the document for this resource breaks
+    // the MUST whatever the deployment implements, so it fails by observation.
+    seen.expectResponse(
+      metadata,
+      metadata.status === 200 && object(metadata.json).resource === family.resource,
+      "The resource server published protected resource metadata that names its own resource.",
+      `The protected resource metadata URL answered ${metadata.status} ${
+        metadata.status === 200 ? "with a document that does not name this resource" : "instead of the metadata document"
+      }. Core 2034 (Protected resource metadata): a resource server MUST publish RFC 9728 metadata at that location.`,
+      "A decided answer at the protected resource metadata URL."
     );
-    return seen.outcome();
+    if (seen.failed || isNonDecision(metadata.status)) {
+      return seen.outcome();
+    }
+    // A `capabilities` member in a deployment the operator's inventory names Core-only is observed in the product's own
+    // answer, and Core 2056 says a server that implements no extension omits it.
+    if (Object.hasOwn(object(metadata.json), "capabilities")) {
+      seen.expect(
+        false,
+        "",
+        "The operator's inventory states that the deployment implements no extension profile, but its metadata published capabilities.",
+        [metadata]
+      );
+      return seen.outcome();
+    }
+    // An absent member shows nothing by itself: that the deployment implements no extension profile is the operator's
+    // statement, and no HTTP answer carries it. A deployment that implements one and omits `capabilities` would look
+    // identical, so the pass is withheld and the case is Not run, with the metadata read recorded.
+    return seen.unobservable(
+      reason.fixture(
+        "core-only-premise-over-http",
+        "A product answer that shows the deployment implements no extension profile. The metadata omitted `capabilities`, but a deployment that implements an extension and omits it reads the same, and no HTTP answer carries the operator's inventory."
+      )
+    );
   } finally {
     await close();
   }

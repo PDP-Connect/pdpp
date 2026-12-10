@@ -124,7 +124,7 @@ it("AS-25 treats unavailable metadata as missing evidence", async () => {
   }
 });
 
-it("AS-10 uses an independently observed finite expiry for a co-located status result", async () => {
+it("AS-10 is not run when the status answer carries no exp, whatever deadline the fixture holds", async () => {
   const result = await run(
     "first-single-use-token-has-bounded-expiry",
     target(undefined, (fixture) => ({
@@ -138,7 +138,7 @@ it("AS-10 uses an independently observed finite expiry for a co-located status r
       },
     }))
   );
-  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("AS-10 checks expiry when lifecycle discovery is absent", async () => {
