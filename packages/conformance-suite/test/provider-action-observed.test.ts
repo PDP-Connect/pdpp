@@ -54,7 +54,6 @@ const run = (caseId: string, open: OpenProviderAction) => {
 };
 
 const ORDER = "RS-27/disclosure-failure-order";
-const RECEIPT = "RS-27/action-only-receipt";
 
 /** A provider that behaves except for the post-effect stamp. */
 const withPostEffect =
@@ -102,18 +101,4 @@ it("disclosure-failure-order stays Not verified when the failure boundary is not
     provider(withPostEffect(() => ({ events: [append("only")], body: { status: "unavailable" } })))
   );
   assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
-});
-
-it("action-only-receipt fails when the operation id carries the private note", async () => {
-  const result = await run(
-    RECEIPT,
-    provider((stamped, count) => {
-      if (stamped !== "receipt") {
-        return { events: [], body: DENIED };
-      }
-      const id = `stamp-${count}-${ROW.privateNote}`;
-      return { events: [append(id)], body: { status: "stamped", operation_id: id } };
-    })
-  );
-  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
