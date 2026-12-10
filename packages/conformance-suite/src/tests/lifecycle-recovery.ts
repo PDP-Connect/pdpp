@@ -9,6 +9,7 @@ import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecyc
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { judgeProseReading } from "./prose-reading.ts";
 import {
   entry,
   lifecycleCase,
@@ -201,6 +202,94 @@ function reviewedFacts(grant: LifecycleGrantFixture) {
     issuedAt: issued.issued_at,
   };
 }
+
+/** Stage the owner's recovery review for the fixture's live and ended grants, without approving it. */
+async function stageReview(fixture: LifecycleFixture) {
+  const probe = fixture.recoveryProbe;
+  const pair = probe && (await liveAndEnded(fixture));
+  if (!(probe && pair) || [pair[0], pair[1]].some(({ issuedGrant }) => issuedGrant === undefined)) {
+    return {
+      staged: undefined,
+      pair: undefined,
+      verdict: notRun(
+        reason.control(
+          "lifecycleDeployment.open.recoveryProbe",
+          "No staged recovery review and independently observed issued grant facts."
+        )
+      ),
+    };
+  }
+  const [live] = pair;
+  const staged = await probe.stage(live.clientId, OWNER, [detail([pair[0].grantId, pair[1].grantId])]);
+  return { staged, pair: [pair[0], pair[1]] as const, verdict: undefined };
+}
+
+const reviewShowsGrantFacts = lifecycleCase(
+  "AS-47",
+  "recovery-review-shows-each-grants-facts",
+  "Before approval the recovery review shows the client, source, purpose and issue date of each requested grant.",
+  "adapter-observed",
+  async (fixture) => {
+    const { staged, pair, verdict } = await stageReview(fixture);
+    if (!(staged && pair)) {
+      return verdict ?? notRun(reason.control("lifecycleDeployment.open.recoveryProbe", "No staged recovery review."));
+    }
+    const expected = pair.map(reviewedFacts);
+    if (!staged.review) {
+      return notRun(
+        reason.fixture("recovery-review-capture", "The staged request produced no owner review to read the grants from.")
+      );
+    }
+    const shown = staged.review.grants;
+    return shown.length === expected.length &&
+      expected.every((row) => shown.some((actual) => isDeepStrictEqual(row, actual)))
+      ? pass(capturedExchanges(staged))
+      : fail("Owner review did not present the client, source, purpose and issue date for every requested grant.");
+  }
+);
+
+const RECOVERY_READING = "recovery-review-statement";
+
+const reviewStatesOperations = lifecycleCase(
+  "AS-47",
+  "recovery-review-states-lifecycle-only-operations",
+  "The recovery review states that recovery permits lifecycle queries, erasure reports and client-conveyed erasure requests and gives no read or processing authority.",
+  "adapter-observed",
+  async (fixture, _query, deployment) => {
+    const { staged, verdict } = await stageReview(fixture);
+    if (!staged) {
+      return verdict ?? notRun(reason.control("lifecycleDeployment.open.recoveryProbe", "No staged recovery review."));
+    }
+    const { operations, prose } = staged.review ?? {};
+    // A structured statement that is wrong fails; the words are otherwise read by a person (Core 1804 fixes no fields).
+    if (operations) {
+      return isDeepStrictEqual(sorted(operations), ["erase", "query", "report"])
+        ? pass(capturedExchanges(staged))
+        : fail("Owner review did not distinguish lifecycle-only operations from read and processing authority.");
+    }
+    if (!prose) {
+      return notRun(
+        reason.fixture("recovery-review-statement", "The owner review's statement of what recovery permits was not captured.")
+      );
+    }
+    return judgeProseReading({
+      name: RECOVERY_READING,
+      core: "Core 1804",
+      lines: prose,
+      reading: deployment.proseReadings?.[RECOVERY_READING],
+      clauses: [
+        { id: "permits-lifecycle-queries", text: "states recovery permits lifecycle queries for those grants" },
+        { id: "permits-erasure-reports", text: "states recovery permits erasure reports" },
+        {
+          id: "permits-client-conveyed-erasure-requests",
+          text: "states recovery permits client-conveyed erasure requests",
+        },
+        { id: "no-read-authority", text: "states recovery gives no read authority" },
+        { id: "no-processing-authority", text: "states recovery gives no processing authority" },
+      ],
+    });
+  }
+);
 
 const REESTABLISH_FIELDS = ["client_id", "source_id", "issued_at"] as const;
 
@@ -478,5 +567,7 @@ export const LIFECYCLE_RECOVERY_EVIDENCE_CASES = [
   discovery,
   requestShapes,
   reviewBinding,
+  reviewShowsGrantFacts,
+  reviewStatesOperations,
   recoveryDoesNotIssueGrant,
 ] as const;

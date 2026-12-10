@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ProseReadings } from "../tests/prose-reading.ts";
 import type { ControlBindingV1, RestorePath } from "../controls/v1.ts";
 import type { DeploymentObservation } from "../report/result.ts";
 
@@ -77,7 +78,18 @@ export interface OwnerSurfacesCarryNoStatement {
   readonly ownerSurfacesRead: readonly string[];
 }
 
-export type DurabilityNotice = DurabilityStatement | OwnerSurfacesCarryNoStatement;
+/**
+ * The durability words the owner's route serves, verbatim and in order. Core 1828 asks the AS to describe its
+ * durability and defines no fields, so the words are judged by a reader (`proseReadings`), not parsed.
+ * `pending` is the statement the owner is shown while history is unavailable (Core 1826), present only then.
+ */
+export interface DurabilityProse {
+  readonly ownerSurfacesRead: readonly string[];
+  readonly pending?: readonly string[];
+  readonly prose: readonly string[];
+}
+
+export type DurabilityNotice = DurabilityStatement | OwnerSurfacesCarryNoStatement | DurabilityProse;
 
 /** Normalized fields read from the actual owner surface or the durable instruction record. */
 export interface LifecycleErasureEvidence {
@@ -180,6 +192,8 @@ export interface RecoveryReview {
   }[];
   /** Operations stated on the actual review surface, when it exposes structured terms. */
   readonly operations?: readonly string[];
+  /** The review's own statement of what recovery permits, verbatim, when the surface states it in prose only. */
+  readonly prose?: readonly string[];
 }
 
 export interface LifecycleRecoveryProbe {
@@ -508,6 +522,11 @@ export interface LifecycleDeployment extends DeploymentObservation {
    * declared the case ends Not run naming this input. Never read from the durability statement's prose.
    */
   readonly detectedRestorePaths?: readonly RestorePath[];
+  /**
+   * A reader's verdicts on prose the product published, keyed by reading name (`recovery-review-statement`,
+   * `durability-statement`, `pending-history-statement`). Each names its reader and the sha256 of the prose it read.
+   */
+  readonly proseReadings?: ProseReadings;
   /** Narrow the declared probe labels to the surfaces and failure domains of one assertion. */
   observationFor?: (caseId: string) => Omit<DeploymentObservation, "adapterId">;
   open: (time: number) => Promise<LifecycleFixture | null>;
