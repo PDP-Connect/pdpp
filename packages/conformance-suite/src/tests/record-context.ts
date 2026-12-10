@@ -614,7 +614,7 @@ async function ownerContexts(context: CaseContext, family: Family) {
     });
   } else {
     notConstructed.push(
-      "another owner subject (no foreignSubjectOwnerToken, or no foreignSubjectRecordIds naming that subject's own records)"
+      "another owner subject (no foreignSubjectOwnerToken, or no foreignSubjectRecordIds naming that subject's own records), kit-lacks-second-owner"
     );
   }
   return { notConstructed, origin, variants } as const;

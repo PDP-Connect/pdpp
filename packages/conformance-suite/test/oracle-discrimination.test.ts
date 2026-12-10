@@ -350,6 +350,7 @@ it("ordinary continuation reports the unobserved owner subject when its independ
         detail.includes("another owner subject (no foreignSubjectOwnerToken, or no foreignSubjectRecordIds"),
         detail
       );
+      assert.ok(detail.includes("kit-lacks-second-owner"), detail);
     }
   } finally {
     await adapter.teardown();
