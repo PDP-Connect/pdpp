@@ -256,7 +256,7 @@ function entryFetch(entry: (request: Request) => Promise<Response>): typeof fetc
     entry(new Request(input, init))) as typeof fetch;
 }
 
-async function oauth(family: CapturingTokenFamily) {
+async function oauth(family: CapturingTokenFamily, client: TokenLifecycleFamily["client"] = family.client) {
   const { capture } = family;
   const metadata = capture.response(
     "GET AS metadata",
@@ -264,7 +264,6 @@ async function oauth(family: CapturingTokenFamily) {
   );
   established(metadata.status === 200, reason.fixture("rfc-8414-metadata", "RFC 8414 metadata"));
   const document = object(metadata.json);
-  const { client } = family;
   const endpoint = (name: string) =>
     needed(text(document[name]), reason.fixture(`rfc-8414-${name}`, `RFC 8414 ${name}`));
   const post = async (
@@ -2094,6 +2093,7 @@ const historicalQuery = defineCase(
       family.controls?.endGrant,
       reason.control("tokens.controls.endGrant", "Synthetic owner revocation control")
     );
+    const short = await issueShortLived(family);
     const as = await oauth(family);
     const first = await issue(family, as);
     await end(first.id, "keep");
@@ -2143,12 +2143,20 @@ const historicalQuery = defineCase(
       "The grant-bound write required current authentication.",
       "The retired token received a successful disposition-write decision."
     );
-    if (writeDecision === "fail") {
+    // The expired-token legs wait for the short grant's real ending, so they come last.
+    const finish = async (write: AssertionOutcome, held: AssertionOutcome) => {
+      const expired = await queryExpired(family, short);
       return retiredPublicLifecycleOutcomes(
-        queryRecord,
+        expired.acceptance ? bothHold(queryRecord, expired.acceptance) : queryRecord,
+        write,
+        held,
+        expired.state ? bothHold(queryState, expired.state) : queryState
+      );
+    };
+    if (writeDecision === "fail") {
+      return finish(
         writeRecord,
-        unresolved("Held-data readback", "Not observed after a contradictory write decision"),
-        queryState
+        unresolved("Held-data readback", "Not observed after a contradictory write decision")
       );
     }
     const heldResponse = await as
@@ -2167,7 +2175,7 @@ const historicalQuery = defineCase(
       "Held-data disposition stayed permitted.",
       "Authenticated readback contradicted the expected unchanged held-data disposition."
     );
-    return retiredPublicLifecycleOutcomes(queryRecord, writeRecord, heldRecord, queryState);
+    return finish(writeRecord, heldRecord);
   },
   ["7.21-6", "7-1714-0", "7-1714-3"],
   "per-record"
@@ -2653,6 +2661,76 @@ const instructionIdOf = (observation: ReturnType<typeof lifecycleObservation>) =
 
 const JSON_CONTENT = /^\s*application\/json\b/iu;
 const DATA_ACCESS_DETAIL_TYPE = "https://pdpp.dev/data-access";
+
+/** The first failing record, else a pass carrying both records' evidence, else the first record unchanged. */
+function bothHold(first: AssertionOutcome, second: AssertionOutcome): AssertionOutcome {
+  const failing = [first, second].find(({ outcome }) => outcome === "fail");
+  if (failing) {
+    return failing;
+  }
+  return first.outcome === "pass" && second.outcome === "pass"
+    ? { outcome: "pass", evidence: [...first.evidence, ...second.evidence] }
+    : first;
+}
+
+/**
+ * A grant on the client the target registers with a short real grant lifetime, left to end on the product's own clock.
+ * After the wait the public client queries with its expired token (Core 1713 accepts it) and the answer must read
+ * expired. Nothing moves a clock. The result is absent when the target registers no such client or issues nothing.
+ */
+async function issueShortLived(family: CapturingTokenFamily) {
+  const client = family.expiryClient;
+  if (!client) {
+    return undefined;
+  }
+  try {
+    const as = await oauth(family, client);
+    const granted = await issue(family, as);
+    const endsAt = epoch(granted.grant.expires_at);
+    return Number.isFinite(endsAt) && endsAt > Date.now() ? { as, granted, endsAt } : undefined;
+  } catch (error) {
+    if (!isStop(error)) {
+      throw error;
+    }
+    return undefined;
+  }
+}
+
+async function queryExpired(
+  family: CapturingTokenFamily,
+  short: NonNullable<Awaited<ReturnType<typeof issueShortLived>>> | undefined
+): Promise<{ readonly acceptance?: AssertionOutcome; readonly state?: AssertionOutcome }> {
+  if (!short) {
+    return {};
+  }
+  await new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, short.endsAt + 2000 - Date.now())));
+  const { as, granted } = short;
+  const response = await as.lifecycle(granted.id, granted.token).catch(() => undefined);
+  if (!response) {
+    return {};
+  }
+  const query = lifecycleObservation(response, granted.id);
+  const refused =
+    query.decodedRefusal || (query.bound && query.answer?.error === "invalid_grant" && query.status === 200);
+  const state = query.status === 200 ? lifecycleFieldOutcome(query, "read_state", "expired", "active") : "undecided";
+  const acceptance: Decision = refused ? "fail" : state === "pass" || state === "fail" ? "pass" : "undecided";
+  return {
+    acceptance: capturedHistoricalDecision(
+      family.capture,
+      acceptance,
+      "Expired-token own-grant query",
+      "The public client's expired token was accepted for its own grant.",
+      "The grant-bound query refused the public client's own expired token."
+    ),
+    state: capturedHistoricalDecision(
+      family.capture,
+      state,
+      "Expired-token query state",
+      "The grant whose lifetime had run out reported expired read state.",
+      "The grant whose lifetime had run out did not report expired read state."
+    ),
+  };
+}
 
 /**
  * A write or report made with a token whose grant has ended. The erasure instruction comes from a disposition write made
@@ -3234,35 +3312,49 @@ function hasCacheDirective(header: string | null, name: string): boolean {
  * The later attempts need the owner's revocation and a real pause after it, so that "later" is a later instant on the
  * product's own clock; the case never moves a clock. Answer shape and order need neither.
  */
-async function observeLaterEnding(family: CapturingTokenFamily, as: OAuth, first: Awaited<ReturnType<typeof issue>>) {
+async function observeLaterEnding(
+  family: CapturingTokenFamily,
+  as: OAuth,
+  first: Awaited<ReturnType<typeof issue>>,
+  second: Awaited<ReturnType<typeof issue>>
+) {
   const { capture } = family;
   const end = family.controls?.endGrant;
+  // A public client's lifecycle query names its own token (Core 1712), which stays acceptable after the grant ended
+  // (Core 1713); a confidential client authenticates itself instead.
+  const isPublic = family.client.authentication === "public";
   const missing = (absent: string) => ({
     "7-1731-0": unresolved("First ending time", absent),
     "7-1731-3": unresolved("Later revocation and disposition", absent),
-    "7-1748-6": unresolved("Disposition write's returned answer", absent),
   });
-  if (!end) {
-    return missing("Owner revocation for the later ending attempts");
-  }
-  try {
+  let endedAndRead = false;
+  const ending = async () => {
+    if (!end) {
+      return missing("Owner revocation for the later ending attempts");
+    }
     await arrange("Owner revocation control", () => end(first.id, "keep"));
-    const before = lifecycleObservation(await as.lifecycle(first.id), first.id);
+    const credential = isPublic ? first.token : undefined;
+    const before = lifecycleObservation(await as.lifecycle(first.id, credential), first.id);
     const endedAt = epoch(before.answer?.ended_at);
     if (!(before.decoded && before.bound && before.answer?.read_state === "revoked" && Number.isFinite(endedAt))) {
       return missing("A grant-matched first revoked answer with a decoded ending time");
     }
+    endedAndRead = true;
     await new Promise<void>((resolve) => setTimeout(resolve, repeatPause.ms));
     await as.revoke(first.token, { token_type_hint: "access_token" });
-    const writeReply = await as.lifecycle(first.id, undefined, { pdpp_disposition: "delete" });
-    const write = lifecycleObservation(writeReply, first.id);
-    const after = lifecycleObservation(await as.lifecycle(first.id), first.id);
+    const write = lifecycleObservation(
+      await as.lifecycle(first.id, credential, { pdpp_disposition: "delete" }),
+      first.id
+    );
+    const after = lifecycleObservation(await as.lifecycle(first.id, credential), first.id);
     const laterAttempts = (observation: ReturnType<typeof lifecycleObservation>) =>
       answerDecision(
         observation,
         (answer) => answer.read_state === before.answer?.read_state && epoch(answer.ended_at) === endedAt
       );
-    const instructionAfter = instructionIdOf(after);
+    // A write the AS refuses for lack of current authentication (Core 1714) changed nothing; the query after it decides.
+    const writeRefused =
+      write.decodedRefusal || (write.bound && write.answer?.error === "current_authentication_required");
     return {
       "7-1731-0": capture.attach(
         judgement(
@@ -3277,13 +3369,36 @@ async function observeLaterEnding(family: CapturingTokenFamily, as: OAuth, first
       "7-1731-3": capture.attach(
         judgement(
           "Later revocation, disposition and lifecycle attempts",
-          decide(laterAttempts(write), laterAttempts(after)),
+          writeRefused ? laterAttempts(after) : decide(laterAttempts(write), laterAttempts(after)),
           "The later revocation, disposition write and query left read_state and ended_at unchanged.",
           "A later revocation or disposition write changed read_state or ended_at.",
           "Decoded lifecycle answers after the later attempts"
         ),
         "lifecycle"
       ),
+    };
+  };
+  // The write's own entry is compared with the answer after it. A confidential client writes on the ended grant; a
+  // public client's token no longer authenticates a write there (Core 1714), so it writes on a second grant while its
+  // token is still current.
+  const writeEntry = async () => {
+    if (!isPublic && !endedAndRead) {
+      return {
+        "7-1748-6": unresolved(
+          "Disposition write's returned answer",
+          end ? "A grant-matched first revoked answer with a decoded ending time" : "Owner revocation for the write"
+        ),
+      };
+    }
+    const holder = isPublic ? second : first;
+    const credential = isPublic ? second.token : undefined;
+    const write = lifecycleObservation(
+      await as.lifecycle(holder.id, credential, { pdpp_disposition: "delete" }),
+      holder.id
+    );
+    const after = lifecycleObservation(await as.lifecycle(holder.id, credential), holder.id);
+    const instructionAfter = instructionIdOf(after);
+    return {
       "7-1748-6": capture.attach(
         judgement(
           "Entry returned for the disposition write",
@@ -3301,11 +3416,20 @@ async function observeLaterEnding(family: CapturingTokenFamily, as: OAuth, first
         "lifecycle"
       ),
     };
+  };
+  try {
+    return { ...(await ending()), ...(await writeEntry()) };
   } catch (error) {
     if (!isStop(error)) {
       throw error;
     }
-    return missing("Completed, independently decoded responses to the first and later ending attempts");
+    return {
+      ...missing("Completed, independently decoded responses to the first and later ending attempts"),
+      "7-1748-6": unresolved(
+        "Disposition write's returned answer",
+        "Completed, independently decoded responses to the first and later ending attempts"
+      ),
+    };
   }
 }
 
@@ -3380,7 +3504,7 @@ const lifecycleAnswerAndFirstEnding = defineCase(
           ),
           "lifecycle"
         );
-    return { byRecord: { "7-1720-0": shape, "7-1720-1": order, ...(await observeLaterEnding(family, as, first)) } };
+    return { byRecord: { "7-1720-0": shape, "7-1720-1": order, ...(await observeLaterEnding(family, as, first, second)) } };
   },
   ["7-1720-1", "7-1731-0", "7-1731-3", "7-1748-6"],
   "per-record"
@@ -3437,25 +3561,35 @@ const existingErasureClocks = defineCase(
     }
     // A short real pause, so an instruction recorded again by the repeat would carry a later time than the first.
     await new Promise<void>((resolve) => setTimeout(resolve, repeatPause.ms));
+    // The client's first delete ended the grant, and Core 1714 never lets a revoked token authenticate a write, so a
+    // public client repeats the delete with a lifecycle recovery token (Core lifecycle recovery, AS item 47) that the
+    // owner approves and that covers the ended grant.
+    let repeatCredential = credential;
+    if (!confidential) {
+      const recoveryReply = await as.exchange([{ type: RECOVERY, grant_ids: [granted.id] }]);
+      const recovered = text(object(recoveryReply.json).access_token);
+      if (recoveryReply.status !== 200 || recovered === undefined) {
+        return {
+          byRecord: {
+            "7-1746-3": family.capture.attach(
+              {
+                outcome: "not-run",
+                reason: reason.control(
+                  "recovery-not-drivable",
+                  `Lifecycle recovery for the ended grant, to carry the repeated delete; the token endpoint answered HTTP ${recoveryReply.status}`
+                ),
+              },
+              "lifecycle"
+            ),
+          },
+        };
+      }
+      repeatCredential = recovered;
+    }
     const second = lifecycleObservation(
-      await as.lifecycle(granted.id, credential, { pdpp_disposition: "delete" }),
+      await as.lifecycle(granted.id, repeatCredential, { pdpp_disposition: "delete" }),
       granted.id
     );
-    // The client's first delete ended the grant, and Core Section 7 (Writes) lets a write need a current token. When the
-    // AS refuses the repeat for lack of current authentication, no write that Core requires the AS to accept was made.
-    if (second.bound && second.answer?.error === "current_authentication_required") {
-      return {
-        byRecord: {
-          "7-1746-3": family.capture.attach(
-            unresolved(
-              "Repeated delete after an effective instruction",
-              "A repeated delete the public client's token still authenticates; the AS ended that token with the first delete"
-            ),
-            "lifecycle"
-          ),
-        },
-      };
-    }
     const decision = answerDecision(second, (answer) => {
       const next = object(answer.erasure);
       return (

@@ -323,6 +323,12 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
     readonly authentication: "public" | "confidential";
     readonly headers?: Readonly<Record<string, string>>;
   };
+  /**
+   * A second public client the target registers with a short real grant lifetime (about 20 s). A case that needs a grant
+   * to end on its own issues on it and waits on the product's real clock; no clock is moved. Absent when the target
+   * registers none.
+   */
+  readonly expiryClient?: TokenLifecycleFamily["client"];
   /** RFC 7662 result or the actual co-located equivalent used by the RS. */
   introspect: (token: string) => Promise<unknown>;
   /**
