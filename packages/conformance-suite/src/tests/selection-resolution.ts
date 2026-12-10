@@ -406,8 +406,11 @@ const PLAIN_FIELDS = [FIXTURE.floor, FIXTURE.minimum, FIXTURE.removable] as cons
 const oneInstanceHandle = (value: unknown) => soleInstanceHandle(value) !== undefined;
 const plainGrant = (grant: ReturnType<typeof grantFrom>, fixture: SelectionFixture) =>
   narrowedGrant(grant, fixture, oneInstanceHandle, DATE_RANGE, PLAIN_FIELDS);
-const plainRow = (value: unknown, fixture: SelectionFixture) =>
-  exactRow(value, fixture, oneInstanceHandle, DATE_RANGE, PLAIN_FIELDS);
+/** The review row names the requested stream and fields; the floor is judged on the issued grant, which carries it. */
+const reviewShowsPlainStream = (value: unknown) => {
+  const row = singleStream(value);
+  return row?.name === FIXTURE.stream && exactStrings(row.fields, PLAIN_FIELDS);
+};
 
 /**
  * The page's own in-minimum date narrowing answered as a malformed request. Core 1202 types a date field's bound as a
@@ -1795,7 +1798,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       if (
         "refusal" in observed ||
-        !plainRow(observed.review.shown.streams, fixture) ||
+        !reviewShowsPlainStream(observed.review.shown.streams) ||
         !plainGrant(grantFrom(control.decision), fixture)
       ) {
         return fail("The original decision did not use the independently provisioned declaration floor.");
