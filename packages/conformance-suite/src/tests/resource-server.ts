@@ -535,6 +535,8 @@ interface LocatedReference {
 }
 
 const LIST_PAGE_CAP = 20;
+/** The page size asked of every enumeration, as the owner query reads elsewhere; the cap then covers 2000 rows. */
+const LIST_PAGE_LIMIT = "100";
 
 /**
  * The rows of one stream's complete read that reference the blob through a top-level field. A referencing row that names
@@ -590,7 +592,7 @@ async function readWholeList(
     // biome-ignore lint/performance/noAwaitInLoops: each page needs the previous page's cursor.
     const listed = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream)}/records`), {
       token,
-      query: { ...query, ...(cursor ? { cursor } : {}) },
+      query: { limit: LIST_PAGE_LIMIT, ...query, ...(cursor ? { cursor } : {}) },
     }).catch(() => undefined);
     if (!listed) {
       return { missing: `the record list of ${stream} did not return an observable reply` };
@@ -601,19 +603,9 @@ async function readWholeList(
       return { missing: `the record list of ${stream} answered HTTP ${listed.status} without a record list` };
     }
     const records = body.data.map(object);
-    if (
-      records.some(
-        (record) =>
-          record === undefined ||
-          typeof record.id !== "string" ||
-          record.id === "" ||
-          typeof record.instance_id !== "string" ||
-          record.instance_id === "" ||
-          object(record.data) === undefined
-      )
-    ) {
+    if (records.some((record) => !listedRecord(record, stream))) {
       return {
-        missing: `the record list of ${stream} held a row that is not a record with an id, instance_id and data`,
+        missing: `the record list of ${stream} held a row that is not a record of ${stream} with an id, instance_id and data`,
       };
     }
     if (repeatsRow(records as Record<string, unknown>[], rowKeys)) {
@@ -633,6 +625,19 @@ async function readWholeList(
     cursor = next;
   }
   return { missing: `the record list of ${stream} ran past ${LIST_PAGE_CAP} pages` };
+}
+
+/** A row of `stream`'s list: an id, an instance_id and object data, naming no other stream. */
+function listedRecord(record: Record<string, unknown> | undefined, stream: string): boolean {
+  return (
+    record !== undefined &&
+    typeof record.id === "string" &&
+    record.id !== "" &&
+    typeof record.instance_id === "string" &&
+    record.instance_id !== "" &&
+    (record.stream === undefined || record.stream === stream) &&
+    object(record.data) !== undefined
+  );
 }
 
 /** Whether a page repeats a record (same id and instance) already read; each new key is added to `keys`. */
@@ -721,6 +726,10 @@ async function locateExcludedReference(
     }
     found.push(...referencing);
   }
+  const unplaced = await viewStreamReference(adapter, path, excluded, owner, evidence);
+  if (unplaced) {
+    return unplaced;
+  }
   const [only] = found;
   if (found.length !== 1 || !only) {
     return {
@@ -732,6 +741,40 @@ async function locateExcludedReference(
         missing: "the owner's read shows the excluded blob referenced through a field the narrowed grant already holds",
       }
     : only;
+}
+
+/**
+ * The owner's complete read of each view-selected stream the projected streams do not already cover. A reference there
+ * is one the single placement cannot account for, so the denial is not attributable to the one added field.
+ */
+async function viewStreamReference(
+  adapter: TargetAdapter,
+  path: (suffix: string) => string,
+  excluded: NonNullable<BlobFixture["projectionExcluded"]>,
+  owner: string,
+  evidence: Evidence[]
+): Promise<ControlMissing | undefined> {
+  const projected = new Set(
+    excluded.grantRequest.streams.filter(({ view }) => view === undefined).map(({ name }) => name)
+  );
+  const viewed = [
+    ...new Set(
+      excluded.grantRequest.streams
+        .filter(({ view, name }) => view !== undefined && !projected.has(name))
+        .map(({ name }) => name)
+    ),
+  ];
+  for (const name of viewed) {
+    // biome-ignore lint/performance/noAwaitInLoops: one complete owner enumeration per view stream keeps the evidence attributable.
+    const listed = await readWholeList(adapter, path, name, owner, { ...adapter.ownerReadParams }, evidence);
+    if (!Array.isArray(listed)) {
+      return listed;
+    }
+    if (listed.some((record) => referencesBlob(record.data, excluded.blobId))) {
+      return { missing: `the owner's read of the view-selected stream ${name} also references the excluded blob` };
+    }
+  }
+  return undefined;
 }
 
 /** Whether a grant that adds only `field` to the narrowed stream reads the referencing record and is served the blob. */
@@ -753,14 +796,27 @@ async function controlServesExcluded(
   if (!control) {
     return { missing: "the target did not issue the control grant that adds only the referencing field" };
   }
-  const listed = await readWholeList(adapter, path, located.stream.name, control.accessToken, {}, evidence);
-  if (!Array.isArray(listed)) {
-    return listed;
-  }
-  // The control's complete read must show exactly the owner's one referencing record, on the grant's instance.
-  const referencing = referencesIn(listed, located.stream, excluded.blobId);
-  if (!Array.isArray(referencing)) {
-    return referencing;
+  // The control's complete read of every stream it holds must show exactly the owner's one referencing record, on the
+  // grant's instance.
+  const referencing: LocatedReference[] = [];
+  const held = narrowed.streams.filter(
+    (granted, at) => narrowed.streams.findIndex(({ name }) => name === granted.name) === at
+  );
+  for (const granted of held) {
+    // biome-ignore lint/performance/noAwaitInLoops: one complete control enumeration per stream keeps the evidence attributable.
+    const listed = await readWholeList(adapter, path, granted.name, control.accessToken, {}, evidence);
+    if (!Array.isArray(listed)) {
+      return listed;
+    }
+    const placed = referencesIn(
+      listed,
+      granted.name === located.stream.name ? located.stream : granted,
+      excluded.blobId
+    );
+    if (!Array.isArray(placed)) {
+      return placed;
+    }
+    referencing.push(...placed);
   }
   const [shown] = referencing;
   const readable =
