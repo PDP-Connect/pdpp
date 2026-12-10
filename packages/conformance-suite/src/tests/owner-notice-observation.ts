@@ -22,7 +22,10 @@ const CONTRARY =
 const WRONG_PROCESSING =
   /\b(?:may|can) (?:keep using|keep processing|continue (?:using|processing)|use|process) (?:the|its) (?:data|copy)\b/iu;
 const ALREADY_DELIVERED = /(?:instruction|request) (?:was|is) already delivered/iu;
-const UNDELIVERED = /undelivered|not (?:yet )?(?:delivered|received)|still pending/iu;
+// "No app has received this deletion request yet" and "the app has not reported receiving it" say the same as
+// "not yet received".
+const UNDELIVERED =
+  /undelivered|not (?:yet )?(?:delivered|received)|still pending|\bno app has received\b|\bhas not (?:yet )?(?:reported )?receiv\w+|\bdid not receive\b/iu;
 const CANNOT_DELIVER =
   /cannot (?:reach|learn|receive|deliver)|will (?:not|never) (?:reach|learn|receive|deliver)|no longer.*(?:deliver|receive)/iu;
 const STOP_USE = /\bstop\b|stop-use/iu;

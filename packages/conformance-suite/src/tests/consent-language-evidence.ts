@@ -320,6 +320,9 @@ function finalReviewCase(
   });
 }
 
+const PREVENTION_VOCABULARY =
+  /\b(?:prevent\w*|block\w*|technical(?:ly)?|enforc\w*|forbid\w*|impossible|guarantee\w*|ensur\w*|protect\w*|safeguard\w*|stops?|restrict\w*)\b/iu;
+
 function preventionCase(): ConformanceCase {
   return languageCase(
     { requirementId: "AS-56" },
@@ -353,9 +356,14 @@ function preventionCase(): ConformanceCase {
         ...(template.retention ?? []).flatMap(({ wording }) => wording),
         ...(template.nonPreventionClaims ?? []),
       ]);
+      // A sentence that does not speak of preventing, blocking or enforcing a disclosure cannot be a prevention claim,
+      // whether or not the template lists it. An empty claim list says the product has no such wording; every sentence
+      // that does speak of prevention must then be tested wording.
       if (
-        template.preventionClaims.length === 0 ||
-        statements.some(({ language, text }) => language !== template.language || !safeText.has(text))
+        statements.length === 0 ||
+        statements.some(
+          ({ language, text }) => language !== template.language || !(safeText.has(text) || !PREVENTION_VOCABULARY.test(text))
+        )
       ) {
         return notRun(
           reason.input(

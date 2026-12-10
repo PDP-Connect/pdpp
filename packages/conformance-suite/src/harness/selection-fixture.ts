@@ -306,6 +306,8 @@ export interface SelectionReviewTerms {
   readonly purposeCode?: string;
   readonly purposeDescription?: string;
   readonly recipientTerms?: { readonly id: string; readonly version: string };
+  /** The letter or letters the page draws in place of a logo for the requester; null when it draws none, omitted when unread. */
+  readonly requesterMonogram?: string | null;
   /** Actual rendered requester text, including the client_id fallback. */
   readonly requesterLabel?: string | null;
   /** Exact retention terms. When capturing disclosure statements, use null for a witnessed absence
