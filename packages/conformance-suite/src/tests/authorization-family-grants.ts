@@ -1291,7 +1291,7 @@ function timeProbeOf(
 }
 
 /** An approval the product answered as stale (409) or malformed (400 invalid_request) decided nothing about the grant. */
-async function approvalNotCarried(result: { issued: boolean; query?: unknown; approval?: Response }): Promise<boolean> {
+async function approvalNotCarried(result: { issued: boolean; query?: unknown; approval?: Response | undefined }): Promise<boolean> {
   const { approval } = result;
   if (result.issued || result.query || !approval) {
     return false;
@@ -3316,6 +3316,16 @@ export const AUTHORIZATION_GRANT_CASES = [
           try {
             return await decidingRun(async () => await (await stage(family, request, choice)).finish());
           } catch (error) {
+            // The product refusing the owner's choice at the review step is its refusal of that choice.
+            if (
+              error instanceof ProductAnswer &&
+              error.member === "authorization.review" &&
+              (error.status === 400 || error.status === 403) &&
+              error.errorCode !== undefined &&
+              REFUSAL_ERRORS.has(error.errorCode)
+            ) {
+              return { query: new URLSearchParams({ error: error.errorCode }), code: undefined, response: undefined };
+            }
             if (stopOutcomeOf(error) === undefined) {
               throw error;
             }
@@ -3341,9 +3351,18 @@ export const AUTHORIZATION_GRANT_CASES = [
         } catch (error) {
           if (stopOutcomeOf(error) === undefined) throw error;
         }
-        const overResult = await checkedStage(detail, {
-          streams: { [FIXTURE.stream]: { ...chosen, fields: [...chosen.fields, FIXTURE.outside] } },
-        });
+        // The owner adds a field outside the request. A code that issues is exchanged and its grant read: a grant that
+        // holds only the requested fields kept the ceiling, so the issuance itself is not the violation.
+        let overResult: Awaited<ReturnType<typeof attempt>> | undefined;
+        try {
+          overResult = await decidingRun(() =>
+            attempt(family, detail, {
+              streams: { [FIXTURE.stream]: { ...chosen, fields: [...chosen.fields, FIXTURE.outside] } },
+            })
+          );
+        } catch (error) {
+          if (stopOutcomeOf(error) === undefined) throw error;
+        }
         const timeResult = await checkedStage(detail, {
           streams: { [FIXTURE.stream]: { ...chosen, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } } },
         });
@@ -3445,8 +3464,24 @@ export const AUTHORIZATION_GRANT_CASES = [
             notCarried: await approvalNotCarried(floorResult),
           });
         }
+        const overProbeOf = async (result: typeof overResult): Promise<Check> => {
+          if (result === undefined) return NARROWING;
+          if (result.issued) {
+            const row = (Array.isArray(result.grant.streams) ? result.grant.streams : [])
+              .map(record)
+              .find((candidate) => candidate.name === FIXTURE.stream);
+            return row !== undefined && !fieldsList(row).includes(FIXTURE.outside);
+          }
+          const error = !result.query && result.approval && [400, 403].includes(result.approval.status)
+            ? record(await result.approval.clone().json().catch(() => undefined)).error
+            : undefined;
+          if (refused({ query: result.query, code: result.query?.get("code") }) === true || (typeof error === "string" && REFUSAL_ERRORS.has(error))) {
+            return true;
+          }
+          return (await approvalNotCarried(result)) ? NARROWING : undefined;
+        };
         const [overProbe, belowProbe, noStreamsProbe, requiredDeclinedProbe] = [
-          await probe(overResult),
+          await overProbeOf(overResult),
           await probe(belowResult),
           await probe(noStreamsResult),
           await probe(requiredDeclinedResult),
