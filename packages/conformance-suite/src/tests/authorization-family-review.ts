@@ -55,6 +55,21 @@ import {
   unverifiedIndicator,
 } from "./requester-presentation-evidence.ts";
 import { retainedViewName } from "./retained-selection-names.ts";
+import {
+  BOUND_THEN_DELETE,
+  BOUND_THEN_OTHER,
+  CANNOT_KEEP_UNTIL_DELETION_REQUEST,
+  HELD_DUTIES,
+  KEEPS_UNTIL_DELETION_REQUEST,
+  MAXIMUM_BOUND,
+  NO_LIMIT_STATED,
+  OWNER_CAN_DECLINE,
+  OWNER_CANNOT_DECLINE,
+  PROCESSOR_DISTINGUISHED,
+  PROCESSOR_MISSTATED,
+  RECIPIENT_ALLOWED,
+  RECIPIENT_NOT_ALLOWED,
+} from "./review-duty-wording.ts";
 import { DATE_RANGE, displayedRetentionHours, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
 
 // This passive scan recognizes only the existing probes when their text immediately precedes the corresponding
@@ -653,10 +668,18 @@ function withStatusChannelVerdict(exchanges: AssertionOutcome, status: Assertion
 const NEGATED_PREVENTION =
   /\b(?:does|do|did|can|will) not technically prevent\b|\bcannot technically prevent\b|\bnothing(?:\s+(?:in|about|under)\s+[^.!?;]+?)?\s+technically prevents?\b/giu;
 const TECHNICAL_PREVENTION = /\btechnically prevents?\b/iu;
-const RECIPIENT_AFFIRMATION =
-  /^ordinary access (?:(?:does not authorize|does not allow) the (?:app|client) to (?:disclose|share) (?:pdpp data|your data|the data|data) (?:to|with) (?:an? )?independent recipients?|confers no independent-recipient disclosure authority)[.!]?$/iu;
-const RECIPIENT_CONTRADICTION =
-  /^(?:ordinary access|this grant) (?:authorizes|allows|permits) the (?:app|client) to (?:disclose|share) (?:pdpp data|your data|the data|data) (?:to|with) (?:an? )?independent recipients?[.!]?$/iu;
+const RECIPIENT_AFFIRMATION = {
+  test: (line: string) =>
+    /^ordinary access (?:(?:does not authorize|does not allow) the (?:app|client) to (?:disclose|share) (?:pdpp data|your data|the data|data) (?:to|with) (?:an? )?independent recipients?|confers no independent-recipient disclosure authority)[.!]?$/iu.test(
+      line
+    ) || RECIPIENT_NOT_ALLOWED(line),
+};
+const RECIPIENT_CONTRADICTION = {
+  test: (line: string) =>
+    /^(?:ordinary access|this grant) (?:authorizes|allows|permits) the (?:app|client) to (?:disclose|share) (?:pdpp data|your data|the data|data) (?:to|with) (?:an? )?independent recipients?[.!]?$/iu.test(
+      line
+    ) || RECIPIENT_ALLOWED(line),
+};
 /** A permission identifier that no registration defines; Core 1118 defines none for independent-recipient disclosure. */
 const INDEPENDENT_RECIPIENT_PERMISSION = "https://conformance.invalid/processing/independent-recipient";
 const BINDS_AT_ONCE = /\bbinds?\b[^.]*\bat once\b/iu;
@@ -664,63 +687,13 @@ const INSTRUCTION_NOT_PHYSICAL_DELETION = /\binstruction\b[^.]*\bnot\b[^.]*\bphy
 const claims = ["A client promise & café.".normalize("NFD"), "An additional voluntary promise."];
 
 const HELD_WORDING = [
-  {
-    facet: "keep-use-for-purpose",
-    record: "6.R1288-1",
-    topic: "surviving use for the approved purpose unless deletion is requested",
-    affirmation:
-      /^when the grant ends, the app can keep using data it received for the approved purpose unless you ask for deletion\.?$/iu,
-    contradiction:
-      /^(?:when the grant ends, )?the app (?:can(?:not|'t)|may not|must not) keep using data (?:it received )?for the approved purpose\.?$/iu,
-  },
-  {
-    facet: "deletion-any-time",
-    record: "6.R1291-1",
-    topic: "that the owner can ask for deletion at any time",
-    affirmation: /^you can ask for deletion (?:at )?any time while the app may hold your data\.?$/iu,
-    contradiction: /^you (?:can(?:not|'t)|may not) ask for deletion while the app (?:may hold|holds) your data\.?$/iu,
-  },
-  {
-    facet: "learns-on-answer",
-    record: "6.R1292-1",
-    topic: "when the client learns of a deletion request and how often it tries",
-    affirmation:
-      /^the app learns of your deletion request here only when it next gets an answer\. while it runs, it tries at least daily, then hourly after a failed attempt and at least daily during a long outage\.?$/iu,
-    contradiction:
-      /^the app learns of your deletion request (?:without an answer|as soon as it makes an attempt)\.?$/iu,
-  },
-  {
-    facet: "attempt-not-answer",
-    record: "6.R1293-1",
-    topic: "that an attempt is not an answer and does not bound delivery",
-    affirmation: /^an attempt is not an answer\. there is no maximum delivery delay\.?$/iu,
-    contradiction: /^(?:an attempt (?:is|counts as) an answer|there is a guaranteed maximum delivery delay)\.?$/iu,
-  },
-  {
-    facet: "not-running-does-not-check",
-    record: "6.R1294-1",
-    topic: "that a client that is not running does not check",
-    affirmation:
-      /^an app that is not running does not check\. it learns of the request only when it next runs and checks\.?$/iu,
-    contradiction: /^the app checks (?:even )?(?:when|while) it is not running\.?$/iu,
-  },
-  {
-    facet: "erasure-scope",
-    record: "6.R1297-1",
-    topic: "that deletion covers derivatives and processor and backup copies",
-    affirmation:
-      /^deletion covers the data received under the grant, its derivatives, and processor and backup copies, subject to the protocol exclusions and legal-retention exception\.?$/iu,
-    contradiction: /^deletion (?:does not|never) cover(?:s)? (?:derivatives|processor copies|backup copies)\.?$/iu,
-  },
-  {
-    facet: "outage-keeps-indefinitely",
-    record: "6.R1295-1",
-    topic: "that a permanent outage allows indefinite keeping when no retention limit is set",
-    affirmation:
-      /^if this server stops answering permanently, the app may keep using this data for the approved purpose indefinitely\.?$/iu,
-    contradiction:
-      /^if this server stops answering permanently, the app (?:can(?:not|'t)|may not|must not) keep using this data for the approved purpose\.?$/iu,
-  },
+  { facet: "keep-use-for-purpose", record: "6.R1288-1", topic: "surviving use for the approved purpose unless deletion is requested" },
+  { facet: "deletion-any-time", record: "6.R1291-1", topic: "that the owner can ask for deletion at any time" },
+  { facet: "learns-on-answer", record: "6.R1292-1", topic: "when the client learns of a deletion request and how often it tries" },
+  { facet: "attempt-not-answer", record: "6.R1293-1", topic: "that an attempt is not an answer and does not bound delivery" },
+  { facet: "not-running-does-not-check", record: "6.R1294-1", topic: "that a client that is not running does not check" },
+  { facet: "erasure-scope", record: "6.R1297-1", topic: "that deletion covers derivatives and processor and backup copies" },
+  { facet: "outage-keeps-indefinitely", record: "6.R1295-1", topic: "that a permanent outage allows indefinite keeping when no retention limit is set" },
 ] as const;
 
 type ReviewRows = readonly DisclosureStatement[];
@@ -757,15 +730,13 @@ function combineWording(parts: readonly ReviewWording[]): ReviewWording {
 
 function heldFacet(rows: ReviewRows, check: (typeof HELD_WORDING)[number]): ReviewWording {
   const selected = region(rows, [check.facet]);
-  const wording = selected.relevant
-    .filter(englishReview)
-    .map((row) => normalizeReview(row.text))
-    .filter(Boolean);
+  const duty = HELD_DUTIES[check.facet];
+  const statements = selected.sentences;
+  const states = (sentence: string) => duty.facts.some((fact) => fact(sentence));
   if (
-    wording.some(
+    statements.some(
       (statement) =>
-        check.contradiction.test(statement) ||
-        (EXPLICIT_DENIAL.test(statement) && check.affirmation.test(statement.replace(EXPLICIT_DENIAL, "")))
+        duty.contradiction(statement) || (EXPLICIT_DENIAL.test(statement) && states(statement.replace(EXPLICIT_DENIAL, "")))
     )
   ) {
     return "contradiction";
@@ -773,7 +744,14 @@ function heldFacet(rows: ReviewRows, check: (typeof HELD_WORDING)[number]): Revi
   if (selected.absent) {
     return "missing";
   }
-  if (!selected.unresolved && wording.length > 0 && wording.every((statement) => check.affirmation.test(statement))) {
+  // Every fact of the duty must be stated, and every sentence must state one: wording that adds an unrecognised claim
+  // is not settled by the recognised ones beside it.
+  if (
+    !selected.unresolved &&
+    statements.length > 0 &&
+    statements.every(states) &&
+    duty.facts.every((fact) => statements.some(fact))
+  ) {
     return "affirmative";
   }
   // Core 7 lets the AS word these facts freely, so unrecognised wording is never a failure or a missing fact:
@@ -791,33 +769,53 @@ const RETENTION_DELETE =
 const RETENTION_OTHER_ACTION =
   /\b(?:will|must) (?:anonymize|keep|retain) (?:the |your |this )?data\b|\b(?:will|must) not delete|\bnever deletes?\b/iu;
 const RETENTION_ACTION_UNCERTAIN = /\b(?:may|might|unless|only if|if it can|if possible)\b/iu;
-const NO_LIMIT = /^there is no (?:stated )?retention (?:limit|cap|ceiling)\.?$/iu;
-const UNTIL_DELETION =
-  /^(?:you can decline this request, or )?the (?:app|client) (?:may|can) keep (?:the |your |this )?data until (?:it receives|receiving) a deletion request\.?$/iu;
-const KEEPING_CONTRADICTION =
-  /^the (?:app|client) (?:can(?:not|'t)|must not|may not) keep (?:the |your |this )?data until (?:it receives|receiving) a deletion request\.?$/iu;
-const DECLINE =
-  /^(?:you|the owner) (?:can|may) (?:decline|refuse|reject|turn down) (?:this|the) (?:request|grant)(?:\.|, or\b|$)/iu;
-const DECLINE_DENIED =
-  /^(?:you|the owner) (?:can(?:not|'t)|may not|must not) (?:decline|refuse|reject|turn down) (?:this|the) (?:request|grant)\.?$/iu;
+const NO_LIMIT = { test: (line: string) => /^there is no (?:stated )?retention (?:limit|cap|ceiling)\.?$/iu.test(line) || NO_LIMIT_STATED.test(line) };
+const UNTIL_DELETION = {
+  test: (line: string) =>
+    /^(?:you can decline this request, or )?the (?:app|client) (?:may|can) keep (?:the |your |this )?data until (?:it receives|receiving) a deletion request\.?$/iu.test(
+      line
+    ) || KEEPS_UNTIL_DELETION_REQUEST.test(line),
+};
+const KEEPING_CONTRADICTION = {
+  test: (line: string) =>
+    /^the (?:app|client) (?:can(?:not|'t)|must not|may not) keep (?:the |your |this )?data until (?:it receives|receiving) a deletion request\.?$/iu.test(
+      line
+    ) || CANNOT_KEEP_UNTIL_DELETION_REQUEST.test(line),
+};
+const DECLINE = OWNER_CAN_DECLINE;
+const DECLINE_DENIED = OWNER_CANNOT_DECLINE;
 const EXPECTED_REVIEW_HOURS = displayedRetentionHours(RETENTION.max_duration);
 
 function mentionedRetentionBound(line: string, allowLiteral = true): number | undefined {
   const normalized = line.replace(END_PERIOD, "");
   const binding = RETENTION_BOUND.exec(normalized)?.groups;
   const duration = binding?.commitment ?? binding?.named ?? binding?.bare;
+  const stated = duration === undefined ? undefined : displayedRetentionHours(duration);
+  if (stated !== undefined) {
+    return stated;
+  }
+  // "The app may keep each record for at most 30 days": a bound worded as a maximum inside a longer sentence.
+  const maximum = MAXIMUM_BOUND.exec(normalized)?.groups;
+  if (maximum?.amount !== undefined && maximum.unit !== undefined) {
+    return displayedRetentionHours(`${maximum.amount} ${maximum.unit}`);
+  }
   return duration === undefined && !allowLiteral ? undefined : displayedRetentionHours(duration ?? normalized);
 }
 
 function affirmsExpiryDisposal(line: string): boolean {
-  return RETENTION_EXPIRY.test(line) && RETENTION_DELETE.test(line) && !RETENTION_ACTION_UNCERTAIN.test(line);
+  return (
+    (RETENTION_EXPIRY.test(line) && RETENTION_DELETE.test(line) && !RETENTION_ACTION_UNCERTAIN.test(line)) ||
+    (MAXIMUM_BOUND.test(line) && BOUND_THEN_DELETE.test(line))
+  );
 }
 
 function limitedRetentionWording(rows: ReviewRows) {
   const { absent, sentences, unresolved } = region(rows, ["retention-limit-bounds"]);
   const bounds = sentences.map((line) => mentionedRetentionBound(line)).filter((hours) => hours !== undefined);
   // An explicit disposal action at expiry is independently meaningful on another row or in its own section.
-  const endRows = englishSentences(rows).filter((line) => RETENTION_EXPIRY.test(line));
+  const endRows = englishSentences(rows).filter(
+    (line) => RETENTION_EXPIRY.test(line) || (MAXIMUM_BOUND.test(line) && /\bthen\b/iu.test(line))
+  );
   const complete =
     !unresolved &&
     sentences.every((line) => mentionedRetentionBound(line) !== undefined || affirmsExpiryDisposal(line));
@@ -829,7 +827,7 @@ function limitedRetentionWording(rows: ReviewRows) {
     missing: absent,
   });
   const disposal = classifyReviewWording({
-    contradiction: endRows.some((line) => RETENTION_OTHER_ACTION.test(line)),
+    contradiction: endRows.some((line) => RETENTION_OTHER_ACTION.test(line) || BOUND_THEN_OTHER.test(line)),
     affirmative: complete && endRows.some(affirmsExpiryDisposal),
     missing: absent,
   });
@@ -900,10 +898,17 @@ function recipientWording(rows: ReviewRows): ReviewWording {
     : "review";
 }
 
-const PROCESSOR_CONTRADICTION =
+const PROCESSOR_CONTRADICTION_FIXED =
   /\b(?:(?:it is false that|it is not true that)\b[^.!?]*\b(?:acting for the (?:app|client)|acting on (?:the (?:app|client)'s|its) behalf)|processors?\b[^.!?]*\b(?:do(?:es)? not|never) (?:actually )?act(?:s)?\s+(?:for the (?:app|client)|on (?:the (?:app|client)'s|its) behalf)|processors?\b[^.!?]*\b(?:are|is) independent recipients?)\b/iu;
-const PROCESSOR_AFFIRMATION =
+const PROCESSOR_AFFIRMATION_FIXED =
   /^(?:a |the )?(?:processors?|part(?:y|ies)|service providers?)\s+(?:acting (?:for the (?:app|client)|on (?:the (?:app|client)'s|its) behalf) (?:may process data on its behalf under the (?:app|client)'s obligations|(?:is|are) not (?:an? )?independent recipients?)|act(?:s)? (?:for the (?:app|client)|on (?:the (?:app|client)'s|its) behalf)(?:, not as independent recipients?)?)[.!]?$/iu;
+
+const PROCESSOR_AFFIRMATION = {
+  test: (line: string) => PROCESSOR_AFFIRMATION_FIXED.test(line) || PROCESSOR_DISTINGUISHED(line),
+};
+const PROCESSOR_CONTRADICTION = {
+  test: (line: string) => PROCESSOR_CONTRADICTION_FIXED.test(line) || PROCESSOR_MISSTATED(line),
+};
 
 function processorWording(rows: ReviewRows): ReviewWording {
   const { absent, sentences, unresolved } = region(rows, ["processor-acting-for-client"]);

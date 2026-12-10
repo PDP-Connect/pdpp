@@ -54,6 +54,7 @@ import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from
 import { carriesGrantResult } from "./consent-identity-evidence.ts";
 import { sampleReviewBounds } from "./consent-review-bounds.ts";
 import { declaredSelectionRequest, retainedPresetName, retainedViewName } from "./retained-selection-names.ts";
+import { ENVELOPE_CARRIED, ENVELOPE_OMITTED } from "./review-duty-wording.ts";
 import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
 import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
 
@@ -120,10 +121,12 @@ const REQUIRED_GRANT_ROWS = [
 ] as const;
 /** Section 7 rows a StreamGrant must carry. */
 const REQUIRED_STREAM_ROWS = ["name", "fields", "required_fields", "instance_ids"] as const;
-const ENVELOPE_DISCLOSURE =
+const ENVELOPE_DISCLOSURE_FIXED =
   /^(?:envelope identifiers are included in every disclosed record|every disclosed record includes (?:its |the )?envelope identifiers)[.!]?$/iu;
-const ENVELOPE_CONTRADICTION =
+const ENVELOPE_DISCLOSURE = { test: (line: string) => ENVELOPE_DISCLOSURE_FIXED.test(line) || ENVELOPE_CARRIED(line) };
+const ENVELOPE_CONTRADICTION_FIXED =
   /^(?:(?:it is false that|it is not true that) (?:envelope identifiers are included in every disclosed record|every disclosed record includes (?:its |the )?envelope identifiers)|envelope identifiers (?:are not|are never) included in every disclosed record|(?:not every|no) disclosed record includes (?:its |the )?envelope identifiers|every disclosed record (?:does not include|never includes) (?:its |the )?envelope identifiers|(?:some|all) disclosed records omit (?:their |the )?envelope identifiers)[.!]?$/iu;
+const ENVELOPE_CONTRADICTION = { test: (line: string) => ENVELOPE_CONTRADICTION_FIXED.test(line) || ENVELOPE_OMITTED(line) };
 const ENVELOPE_SECTION = /<p data-kind="envelope-disclosure">(?<wording>[\s\S]*?)<\/p>/gu;
 const OWNER_BLOCK_END = /<\/(?:div|h[1-6]|li|p|pre|section|td)>/giu;
 const REVIEW_SENTENCE = /(?<=[.!?])\s+|\n+/u;
