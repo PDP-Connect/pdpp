@@ -749,9 +749,11 @@ it("after the owner's recovery makes history current, a new grant keeps the pair
   const pairwise = recorded("D1-pairwise-identifier-survives-restore");
   const same = await runCase(pairwise, makeContext(withControl(undefined, recoverable({ recovers: true })), []));
   assert.equal(legacyOutcomeName(same.outcome), "pass", legacyDetail(same));
-  const paths = ("evidence" in same ? (same.evidence ?? []) : []).map((row) => `${row.request.method} ${new URL(row.request.url).pathname}`);
-  const order = ["POST /pdpp/v1/owner/lifecycle/reestablish", "GET /pdpp/v1/owner/lifecycle/history"].map((path) => paths.lastIndexOf(path));
-  assert.ok(order[0] !== undefined && order[1] !== undefined && order[0] >= 0 && order[0] < order[1], paths.join(", "));
+  // The report redacts the product's paths, so the rows are told apart by method and status, in the order they were made:
+  // the refused request, the history read (not current), the recovery request, the history read (current), the new grant.
+  const steps = ("evidence" in same ? (same.evidence ?? []) : []).filter((row) => !row.appended).map((row) => `${row.request.method} ${row.response.status}`);
+  assert.deepEqual(steps.slice(steps.indexOf("POST 503"), steps.indexOf("POST 503") + 4), ["POST 503", "GET 200", "POST 200", "GET 200"], steps.join(", "));
+  assert.equal(steps.at(-1), "POST 200", "the new grant's token exchange follows the recovery");
   const changed = withControl(undefined, recoverable({
     recovers: true,
     after: (grant) => ({ ...grant, issuedGrant: { ...(grant.issuedGrant as object), subject: { id: "other-handle" } } }),
@@ -767,6 +769,6 @@ it("a recovery that leaves the history not current is not verified and keeps its
     const result = await runCase(recorded(suffix), makeContext(withControl(undefined, recoverable({ recovers: false })), []));
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${suffix}: ${legacyDetail(result)}`);
     const rows = "evidence" in result ? (result.evidence ?? []) : [];
-    assert.ok(rows.some((row) => row.request.method === "POST" && row.request.url.endsWith("/reestablish")), suffix);
+    assert.deepEqual(rows.filter((row) => !row.appended).slice(0, 4).map((row) => `${row.request.method} ${row.response.status}`), ["POST 503", "GET 200", "POST 200", "GET 200"], suffix);
   }
 });
