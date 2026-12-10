@@ -752,6 +752,12 @@ export interface SelectionOutcome {
   /** The RFC 9396 / OAuth error code, when the response carried one. */
   readonly errorCode?: string;
   /**
+   * Set, with status 0, when the owner page the target served for this request refused to let the owner approve
+   * and showed its own reason. Neither a grant nor a denial happened; the page's refusal is the target's answer.
+   * `reason` is the page's own text and `url` the page it served.
+   */
+  readonly ownerPageRefusal?: { readonly reason: string; readonly url: string };
+  /**
    * The adapter's own, independently observed attribution of a refusal, for the
    * one clause (AS item 6) where WHY a request was refused is the whole oracle.
    * `registry-membership` means the target's own signal (a log line, a decision
