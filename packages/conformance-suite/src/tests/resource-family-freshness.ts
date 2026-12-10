@@ -267,9 +267,9 @@ const instancesCase: FamilyCase<"resources"> = {
       // The server may not issue fan-in (Core 1184, 1398). On that named refusal each instance is read under its own
       // grant, which lists that instance alone, and the record is decided by every instance's reads.
       const issuedFor = await grantsOf(family, [{ name: names.primary, fields: ["id", "title"], instanceIds: authorized }]);
-      const observe = async (grant: ResourceGrant, listed: readonly string[]) => {
+      const observe = async (grant: ResourceGrant, covered: readonly string[]) => {
       const { token } = grant;
-      const authorized = listed;
+      const authorized = covered;
       const authorizedHandles = authorized.map((instance) => servedHandle(grant, instance));
       const fetched = new Observation("Client stream listing, stream metadata and records page", true);
       const listing = await fetched.get(family, "/streams", { token });
