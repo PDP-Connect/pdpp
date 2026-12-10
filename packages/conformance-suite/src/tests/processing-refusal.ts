@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
@@ -122,7 +123,9 @@ export const PROCESSING_REFUSAL = deploymentCase(
         "No isolated ordinary authorization and observed OAuth/RAR result."
       );
     }
-    const positive = await fixture.authorizeDetails([fixture.ordinaryDetail]);
+    const { authorizeDetails, ordinaryDetail } = fixture;
+    // The verdict rests on the control grant and on every refusal, so each authorization is a deciding exchange.
+    const positive = await decidingRun(() => authorizeDetails([ordinaryDetail]));
     const controlWorks =
       positive.status === 200 &&
       typeof object(positive.body).access_token === "string" &&
@@ -131,7 +134,9 @@ export const PROCESSING_REFUSAL = deploymentCase(
     const refusals = [positive];
     for (const value of MALFORMED_PERMISSIONS) {
       // biome-ignore lint/performance/noAwaitInLoops: Each attempt starts a new isolated authorization.
-      const reply = await fixture.authorizeDetails([{ ...fixture.ordinaryDetail, processing_permissions: value }]);
+      const reply = await decidingRun(() =>
+        authorizeDetails([{ ...ordinaryDetail, processing_permissions: value }])
+      );
       refusals.push(reply);
       if (issuesCredential(reply)) {
         return fail("A malformed permission request was answered with a credential or grant.");

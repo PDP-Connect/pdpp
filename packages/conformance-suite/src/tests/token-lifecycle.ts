@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
 import type {
   LifecycleFixture,
@@ -84,8 +85,8 @@ const expiry = deploymentCase(
         )
       );
     }
-    const { value: introspected, exchanges: introspection } = await recorded(fixture, async () =>
-      fixture.introspect?.(first.accessToken)
+    const { value: introspected, exchanges: introspection } = await decidingRun(() =>
+      recorded(fixture, async () => fixture.introspect?.(first.accessToken))
     );
     const status = object(introspected);
     if (status.active !== true || status.grant_id !== first.grantId) {

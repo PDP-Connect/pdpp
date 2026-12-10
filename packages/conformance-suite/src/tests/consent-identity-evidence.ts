@@ -10,6 +10,7 @@
 // Timing and identifier non-reversibility are reviewed as methodology
 // (see the `privacy-timing` and `identifier-non-reversibility` procedures).
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { isDeepStrictEqual } from "node:util";
 import { unavailableHook } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -484,7 +485,7 @@ function redirectCase(): ConformanceCase {
     "redirectValidation",
     async (fixture) => {
       const capture = fixture.redirectValidation;
-      const traces = capture && (await arrange("redirect validation", capture));
+      const traces = capture && (await decidingRun(() => arrange("redirect validation", capture)));
       if (!traces || traces.length === 0) {
         return notRun(
           reason.control("selectionFixture.redirectValidation", "No redirect-validation responses were captured.")
@@ -566,7 +567,7 @@ function resultDeliveryCase(): ConformanceCase {
     "resultDelivery",
     async (fixture) => {
       const capture = fixture.resultDelivery;
-      const trace = capture && (await arrange("result delivery", capture));
+      const trace = capture && (await decidingRun(() => arrange("result delivery", capture)));
       if (!trace) {
         return notRun(reason.control("selectionFixture.resultDelivery", "No result-delivery trace was captured."));
       }
