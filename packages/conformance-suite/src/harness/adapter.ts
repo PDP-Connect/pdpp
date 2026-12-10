@@ -1407,6 +1407,13 @@ export interface TargetAdapter {
   expireSyncCursor?: (stream: string, token: string) => Promise<boolean>;
   /** New assertion cases consume the specific family without requiring legacy adapter hooks. */
   readonly families?: Partial<FamilyAdapters>;
+  /**
+   * A separate, launcher-built server a few cases run on in place of the measured one. A case it names changes a
+   * declaration the product reads only at boot, so the target publishes through its own route, restarts the
+   * disposable server, and the case reads the change in effect. The measured server is never published to or restarted.
+   * `matches` takes a legacy case id or a family case slug. `open` fails when the server cannot be launched.
+   */
+  readonly disposableTarget?: DisposableTarget;
   /** Stage disposable trusted consent and schema controls for explicit field refusal. */
   fieldRefusalFixture?: () => Promise<FieldRefusalFixture | null>;
 
@@ -1918,4 +1925,14 @@ export interface TargetAdapter {
    * field), which reports the dependent cases Not verified naming this hook.
    */
   writeRecordField?: (stream: string, recordId: string, field: string, value: unknown) => Promise<boolean>;
+}
+
+/** A launcher-built server for the cases `matches` names; see `TargetAdapter.disposableTarget`. */
+export interface DisposableTarget {
+  readonly matches: (caseId: string) => boolean;
+  readonly open: () => Promise<{
+    readonly adapter: TargetAdapter;
+    readonly streams: readonly SeededStream[];
+    readonly close: () => Promise<void>;
+  }>;
 }

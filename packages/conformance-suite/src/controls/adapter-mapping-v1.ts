@@ -32,6 +32,7 @@ export const ADAPTER_CONTROL_MAPPING_V1 = {
   declaredStreamFields: "declare",
   declaredStreams: "declare",
   declaredViews: "declare",
+  disposableTarget: "deployment",
   envelopeConsentFixture: "suite fixture",
   evidenceBindingFixture: "drop: white-box",
   evidenceDisclosureFixture: "drop: white-box",
