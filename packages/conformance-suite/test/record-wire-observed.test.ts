@@ -237,3 +237,26 @@ it("a sparse read that fabricates the unavailable required field still fails", a
   );
   assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
+
+const nullOnlyFixture = () => ({
+  sparseProjectionFixture: () =>
+    Promise.resolve({
+      grant: { accessToken: "client", grantId: "g", streams: [] },
+      omittedField: "other",
+      record: { id: "x", instanceId: "i", data: { id: "x", optional: null } },
+      requestedField: "optional",
+      requiredFields: ["id"],
+      stream: "s",
+    }),
+});
+
+it("a sparse read judges the stored null alone when the product could not store a missing-field row (Core 410)", async () => {
+  const kept = await runAgainstScript(
+    scenario(SPARSE),
+    sparseOwnRead({}, { id: "x", optional: null }),
+    nullOnlyFixture
+  );
+  assert.equal(legacyOutcomeName(kept.outcome), "pass", legacyDetail(kept));
+  const dropped = await runAgainstScript(scenario(SPARSE), sparseOwnRead({}, { id: "x" }), nullOnlyFixture);
+  assert.equal(legacyOutcomeName(dropped.outcome), "fail", legacyDetail(dropped));
+});

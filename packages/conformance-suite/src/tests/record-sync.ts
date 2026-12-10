@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { ResourceReferenceFixture, SparseProjectionFixture } from "../harness/adapter.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
@@ -97,10 +98,12 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
   }
   const endpoint = path(`/streams/${encodeURIComponent(stream)}/records`);
   const read = (changesSince: string) =>
-    requestCore(adapter.baseUrl, endpoint, {
-      token: grant.accessToken,
-      query: { fields: requestedField, limit: "100", changes_since: changesSince },
-    });
+    decidingRun(() =>
+      requestCore(adapter.baseUrl, endpoint, {
+        token: grant.accessToken,
+        query: { fields: requestedField, limit: "100", changes_since: changesSince },
+      })
+    );
   const opening = await read("beginning");
   if (isNonDecision(opening.status)) {
     return inconclusive(`HTTP ${opening.status} did not decide the opening sync.`, [opening.evidence]);
@@ -186,12 +189,13 @@ function keepsStoredStateOnly(
 async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProjectionFixture) {
   const { adapter, path } = context;
   const { grant, stream, record, requestedField, requiredFields, omittedField, sync } = fixture;
-  const unavailable = requiredFields.filter((field) => !Object.hasOwn(record.data, field));
-  if (!unavailable.length || record.data[requestedField] !== null || requiredFields.includes(requestedField)) {
+  // Core 410 lets a product refuse a row that lacks a declared-required field, so the missing-field half is judged only
+  // when the fixture could store one; the stored-null half decides alone otherwise (keepsStoredStateOnly).
+  if (record.data[requestedField] !== null || requiredFields.includes(requestedField)) {
     return notRun(
       reason.fixture(
         "disposable-sparse-projection",
-        "The fixture did not distinguish an unavailable frozen-required field from a granted optional field with stored null."
+        "The fixture did not store a null in a granted optional field."
       )
     );
   }
@@ -204,28 +208,18 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
       )
     );
   }
-  const metadata = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream)}`), {
-    token: grant.accessToken,
-  });
-  if (isNonDecision(metadata.status)) {
-    return inconclusive(`HTTP ${metadata.status} did not decide the stream metadata read.`, [metadata.evidence]);
-  }
-  const schemaRequired = object(object(metadata.json)?.schema)?.required;
-  const required = (Array.isArray(schemaRequired) ? schemaRequired : []).filter(
-    (field): field is string => typeof field === "string"
-  );
-  if (metadata.status !== 200 || required.length === 0) {
-    return inconclusive("The stream metadata did not publish the schema-required fields the sparse sync must keep.", [
-      metadata.evidence,
-    ]);
-  }
+  // Core 449: a client read's projection is the requested fields plus the grant's `required_fields`, which the product
+  // issued with the grant; the client's stream metadata does not publish the schema's `required` list.
+  const required = requiredFields;
   const allowed = { frozen, required };
   const endpoint = path(`/streams/${encodeURIComponent(stream)}/records`);
   const read = (changesSince: string) =>
-    requestCore(adapter.baseUrl, endpoint, {
-      token: grant.accessToken,
-      query: { fields: requestedField, limit: "100", changes_since: changesSince },
-    });
+    decidingRun(() =>
+      requestCore(adapter.baseUrl, endpoint, {
+        token: grant.accessToken,
+        query: { fields: requestedField, limit: "100", changes_since: changesSince },
+      })
+    );
   const opening = await read("beginning");
   if (isNonDecision(opening.status)) {
     return inconclusive(`HTTP ${opening.status} did not decide the opening sync.`, [opening.evidence]);
@@ -473,7 +467,7 @@ export const RECORD_SYNC_CASES: readonly ConformanceCase[] = [
     caseId: "RS-30/sparse-sync-keeps-missing-frozen-field-absent-and-stored-null-remains-null",
     requirementId: "RS-30",
     assertion:
-      "Opening and resumed sparse sync rows keep a required field with no stored value absent and a stored null as null.",
+      "Opening and resumed sparse sync rows keep a stored null as null, and a required field with no stored value absent where the product can store such a row (Core 410).",
     async run(context) {
       const fixture = await context.adapter.sparseProjectionFixture?.();
       return fixture
