@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
@@ -142,12 +143,13 @@ const becomesImmediate = lifecycleCase(
       return tooSlowForShortGrant();
     }
     const requestSentAt = Date.now();
-    const immediate = await fixture.ownerErase(grant.grantId, "now");
+    // The immediate erasure and the lifecycle answer after it decide the first verdict; earlier reads are set-up.
+    const immediate = await decidingRun(() => fixture.ownerErase(grant.grantId, "now"));
     const responseReceivedAt = Date.now();
     if (!immediate.acknowledged) {
       return fail("The owner could not make an existing advance instruction immediately effective.");
     }
-    const effectiveReply = await query(grant);
+    const effectiveReply = await decidingRun(() => query(grant));
     if (effectiveReply.status !== 200 || !hasLifecycleAnswer(effectiveReply, grant)) {
       return inconclusive(`Effective lifecycle query returned no answer (${effectiveReply.status}).`);
     }
@@ -183,8 +185,9 @@ const becomesImmediate = lifecycleCase(
       );
     }
     await waitPastEnding(deadline);
-    const retriedReply = await query(grant);
-    const newGrantReply = await query(next);
+    // The answers after the later keep, retry and new grant decide the last verdict.
+    const retriedReply = await decidingRun(() => query(grant));
+    const newGrantReply = await decidingRun(() => query(next));
     if (
       retriedReply.status !== 200 ||
       newGrantReply.status !== 200 ||
