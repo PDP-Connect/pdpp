@@ -22,7 +22,11 @@ import type {
 import { AUTHORIZATION_MEMORY_LIMIT } from "../families/authorization.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import type { IdentifierElection, IdentityNames } from "../selection-fixture.ts";
-import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS, identityNamesFor } from "../selection-fixture.ts";
+import {
+  SELECTION_FIXTURE as FIXTURE,
+  DECLARATION_SELECTION_FIXTURE as SEEDS,
+  identityNamesFor,
+} from "../selection-fixture.ts";
 import { startClientViewResource } from "./authorization-client-view.ts";
 import { createDeclarationRegistry } from "./authorization-declarations.ts";
 import { issueFixtureExpiry, selectFixtureExpiry } from "./authorization-expiry.ts";
@@ -1217,9 +1221,11 @@ export function createAuthorizationStandIn(
         faultOn(pending.entryPoint, "approves-in-review") && deferredToReview.has(detail)
           ? { ...asked, streams: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum] }], selection_preset: undefined }
           : asked;
-      // The minimum exchange: a request with a minimum, approved by an owner who declined an optional stream.
+      // The minimum request: the grant faults below apply to any approval of a request that carries a minimum, whether the
+      // owner approves it as presented or declines an optional stream.
+      const minimumRequest = detailRequestsMinimum(detail);
       const minimumExchange =
-        detailRequestsMinimum(detail) && Object.values(choice.streams ?? {}).some((decision) => decision === null);
+        minimumRequest && Object.values(choice.streams ?? {}).some((decision) => decision === null);
       // The owner's review performs the check the public step deferred: a stream whose declaration lacks the selection parameter.
       const unsupportedHere = fault !== "5.3-7" && requestsUnsupportedParameter(requested, declaration);
       const terms = unsupportedHere
@@ -1373,7 +1379,7 @@ export function createAuthorizationStandIn(
             }
             // The 6.14-5 fault drops the required stream from a request that carries a minimum.
             const kept = terms.streams.filter(
-              (stream) => !(fault === "6.14-5" && minimumExchange && stream.name === FIXTURE.stream)
+              (stream) => !(fault === "6.14-5" && minimumRequest && stream.name === FIXTURE.stream)
             );
             const streams = kept.map((stream) => {
               if (
@@ -1390,7 +1396,7 @@ export function createAuthorizationStandIn(
               if (fault === "AS-11a" && stream.name === SEEDS.compound.stream && stream.resources) {
                 return { ...stream, resources: stream.resources.map((id) => id.replaceAll("%41", "A")) };
               }
-              return withStreamFault(withMinimumFault(stream, fault, minimumExchange), fault);
+              return withStreamFault(withMinimumFault(stream, fault, minimumRequest), fault);
             });
             const grantedExpiry = issueFixtureExpiry(selectedExpiry, fault);
             const grant = {

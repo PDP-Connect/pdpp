@@ -1000,8 +1000,8 @@ export async function issue(...args: Parameters<typeof exchangeGrant>) {
   return result;
 }
 
-/** The minimum fixture: a request whose required stream carries a minimum, and the approval at that minimum. */
-async function minimaFixture(family: AuthorizationFamily, issueControl = issue) {
+/** The minimum fixture's request: a required stream that carries a minimum, and an optional stream. */
+function minimaRequest() {
   const constraint = {
     ...required,
     fields: [FIXTURE.minimum, FIXTURE.removable],
@@ -1011,10 +1011,49 @@ async function minimaFixture(family: AuthorizationFamily, issueControl = issue) 
   const detail = selection({ streams: [constraint, optional] });
   // The owner keeps the request's own time window: a date narrowing is set up only where the time minimum is the subject.
   const chosen = { fields: [FIXTURE.floor, FIXTURE.minimum] };
+  return { detail, chosen };
+}
+
+/** The minimum fixture: the request, and the approval of it at its minimum after the owner declines the optional stream. */
+async function minimaFixture(family: AuthorizationFamily, issueControl = issue) {
+  const { detail, chosen } = minimaRequest();
   const approved = await issueControl(family, detail, {
     streams: { [FIXTURE.stream]: chosen, [FIXTURE.optional]: null },
   });
   return { detail, chosen, approved };
+}
+
+/**
+ * The owner's narrowing is the subject of a record. Core 1250 only lets the AS offer it (MAY), so a product whose consent
+ * surface does not carry the edit through has not shown a wrong grant or refusal: the record did not run, and says why.
+ */
+const NARROWING_SUBJECT = "owner-narrowing-is-the-subject";
+const narrowingSubjectNotRun = (): AssertionOutcome => ({
+  outcome: "not-run" as const,
+  reason: reason.input(
+    NARROWING_SUBJECT,
+    "The owner's narrowing is the subject of this record, and Core 1250 only lets the AS offer it (MAY); the owner page did not carry the edit through to a decision."
+  ),
+});
+
+/** An approval the product answered as stale (409) or malformed (400 invalid_request) decided nothing about the grant. */
+async function approvalNotCarried(result: { issued: boolean; query?: unknown; approval?: Response }): Promise<boolean> {
+  const { approval } = result;
+  if (result.issued || result.query || !approval) {
+    return false;
+  }
+  if (approval.status === 409) {
+    return true;
+  }
+  return (
+    approval.status === 400 &&
+    record(
+      await approval
+        .clone()
+        .json()
+        .catch(() => undefined)
+    ).error === "invalid_request"
+  );
 }
 
 // One exchange issues the reviewed grant, then refuses stale approval: the review, its artifact, and the decision are judged together.
@@ -2661,13 +2700,31 @@ export const AUTHORIZATION_GRANT_CASES = [
       ],
       "field-and-time-minima",
       async (family) => {
-        const { detail, chosen, approved } = await minimaFixture(family, attempt);
+        const { detail, chosen } = minimaRequest();
+        // The minimum duties are judged from the plain review: the owner approves it as presented, the ordinary path that
+        // needs no narrowing (Core 1250 MAY). The grant carries the request's own fields and time window, and the optional
+        // stream the owner kept.
+        const approved = await decidingRun(() => attempt(family, detail));
+        const plainFields = [FIXTURE.floor, FIXTURE.minimum, FIXTURE.removable];
+        // Declining the optional stream is the owner's narrowing, the subject of the records that read it.
+        let declined: Awaited<ReturnType<typeof attempt>> | undefined;
+        try {
+          declined = await decidingRun(() =>
+            attempt(family, detail, { streams: { [FIXTURE.stream]: chosen, [FIXTURE.optional]: null } })
+          );
+        } catch (error) {
+          if (stopOutcomeOf(error) === undefined) {
+            throw error;
+          }
+        }
         // The owner narrows the time window to the required stream's explicit minimum, through the product's own page.
         // Core 1250 keeps a required stream whose minimum remains satisfied, and Core 1202 types a date field's bound as a
         // full-date, so a product that offers the narrowing owes the grant.
-        const timeControl = await attempt(family, detail, {
-          streams: { [FIXTURE.stream]: { ...chosen, timeRange: MINIMUM_RANGE }, [FIXTURE.optional]: null },
-        });
+        const timeControl = await decidingRun(() =>
+          attempt(family, detail, {
+            streams: { [FIXTURE.stream]: { ...chosen, timeRange: MINIMUM_RANGE }, [FIXTURE.optional]: null },
+          })
+        );
         const timeControlRefused =
           !timeControl.issued &&
           !timeControl.query &&
@@ -2680,7 +2737,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           ).error === "invalid_request";
         const checkedStage = async (request: Detail, choice: AuthorizationOwnerChoice) => {
           try {
-            return await (await stage(family, request, choice)).finish();
+            return await decidingRun(async () => await (await stage(family, request, choice)).finish());
           } catch (error) {
             if (stopOutcomeOf(error) === undefined) {
               throw error;
@@ -2736,11 +2793,26 @@ export const AUTHORIZATION_GRANT_CASES = [
         const windowHoldsMinimum = holdsMinimum(requiredRow);
         const review = approved.review.shown?.streams;
         const narrowed = review?.find((row) => row.name === FIXTURE.stream);
+        // The optional stream stays in the plain grant, so only the records about the owner declining it read this one.
+        const declinedStreams =
+          declined?.issued && Array.isArray(declined.grant.streams) ? declined.grant.streams.map(record) : undefined;
+        const optionalDeclined = async (): Promise<AssertionOutcome> => {
+          if (declined === undefined || (declinedStreams === undefined && (await approvalNotCarried(declined)))) {
+            return narrowingSubjectNotRun();
+          }
+          return observed(
+            "Approved grant after the owner declined the optional stream",
+            declinedStreams !== undefined && !declinedStreams.some((row) => row.name === FIXTURE.optional),
+            "The optional stream the owner declined is absent from the issued grant.",
+            "The issued grant carries an optional stream the owner declined, or no valid grant was issued."
+          );
+        };
+        const declinedOutcome = await optionalDeclined();
         const timeOf = (row: Detail | undefined) => record(row?.time_constraint);
         const withinCeiling = (row: Detail) => {
           const time = timeOf(row);
           return (
-            sameFields(row.fields, chosen.fields) &&
+            sameFields(row.fields, plainFields) &&
             time.field === FIXTURE.timeField &&
             time.type === "date" &&
             typeof time.since === "string" &&
@@ -2782,10 +2854,10 @@ export const AUTHORIZATION_GRANT_CASES = [
               "The final review did not resolve the retained stream, handles, fields and requested time window of the valid narrowing.",
               review === undefined
                 ? undefined
-                : review.length === 1 &&
+                : review.length === 2 && // the required and the optional stream, as requested
                     narrowed !== undefined &&
                     hasUniqueHandles(record(narrowed)) &&
-                    sameFields(narrowed.fields, chosen.fields) &&
+                    sameFields(narrowed.fields, plainFields) &&
                     isDeepStrictEqual(timeOf(record(narrowed)), {
                       field: FIXTURE.timeField,
                       type: "date",
@@ -2812,18 +2884,8 @@ export const AUTHORIZATION_GRANT_CASES = [
               refused(noStreamsResult),
               refused(requiredDeclinedResult)
             ),
-            "6.11-1a": observed(
-              "Approved grant after the owner declined the optional stream",
-              issued && named(FIXTURE.optional) === undefined,
-              "The optional stream the owner declined is absent from the issued grant.",
-              "The issued grant carries an optional stream the owner declined, or no valid grant was issued."
-            ),
-            "6.11-1b": observed(
-              "Approved grant after the owner declined the optional stream",
-              issued && named(FIXTURE.optional) === undefined,
-              "The optional stream the owner declined is absent from the issued grant.",
-              "The issued grant carries an optional stream the owner declined, or no valid grant was issued."
-            ),
+            "6.11-1a": declinedOutcome,
+            "6.11-1b": declinedOutcome,
             "6.11-2": decideMinima(
               "Owner declined the only stream the request offered",
               "Leaving no stream was refused as access_denied with no authorization code.",
@@ -2835,12 +2897,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             // Core 4.3-6: an envelope the owner finds unacceptable is the owner declining the stream it belongs to. The
             // optional stream the owner declined must be omitted; the required one must refuse issuance. Other
             // envelope-review bindings (4.3-5's disclosure at review) stay with the legacy envelope case.
-            "4.3-6a": observed(
-              "Approved grant after the owner declined the optional stream",
-              issued && named(FIXTURE.optional) === undefined,
-              "The optional stream the owner declined is absent from the issued grant.",
-              "The issued grant carries an optional stream the owner declined, or no valid grant was issued."
-            ),
+            "4.3-6a": declinedOutcome,
             // Core 4.3-6b states only that issuance is refused: the error code is 6.11-2's and AS-30d's duty, not this one's.
             "4.3-6b": decideMinima(
               "Owner declined the required stream while the optional stream stayed selected",
@@ -2906,6 +2963,8 @@ export const AUTHORIZATION_GRANT_CASES = [
         if (!staleApproval) {
           return decided;
         }
+        // The records about the owner declining the optional stream rest on that approval, not on the plain one.
+        const OWN_APPROVAL = new Set(["6.11-1a", "6.11-1b", "4.3-6a"]);
         const undecided: AssertionOutcome = {
           outcome: "inconclusive",
           reason: reason.rerun(
@@ -2914,7 +2973,10 @@ export const AUTHORIZATION_GRANT_CASES = [
         };
         return {
           byRecord: Object.fromEntries(
-            Object.entries(decided.byRecord).map(([id, outcome]) => [id, id === "6.15-10" ? outcome : undecided])
+            Object.entries(decided.byRecord).map(([id, outcome]) => [
+              id,
+              id === "6.15-10" || OWN_APPROVAL.has(id) ? outcome : undecided,
+            ])
           ),
         };
       }
@@ -2927,38 +2989,61 @@ export const AUTHORIZATION_GRANT_CASES = [
   // be issued leaves this record Not verified. Core 6.15-12 states the same refusal for the OAuth binding,
   // and the same two refusals observe it.
   defineAuthorizationCase(["AS-30d", "6.15-12"], "unmet-minimum-is-access-denied", async (family) => {
-    const { detail, chosen, approved } = await minimaFixture(family);
+    // The owner's narrowing is the subject (Core 1250 MAY): where it leaves the case inconclusive, or the approval answers
+    // 409 or 400 invalid_request, the case did not run. A real grant or access_denied still decides it.
+    const narrowingNotRun = (): AssertionOutcome => narrowingSubjectNotRun();
+    let fixture: Awaited<ReturnType<typeof minimaFixture>>;
+    try {
+      fixture = await decidingRun(() => minimaFixture(family));
+    } catch (error) {
+      if (stopOutcomeOf(error)?.outcome === "inconclusive") {
+        return narrowingNotRun();
+      }
+      throw error;
+    }
+    const { detail, chosen, approved } = fixture;
+    if (await approvalNotCarried(approved)) {
+      return narrowingNotRun();
+    }
     requiredObservation(
       approved.response?.status === 200 && Array.isArray(approved.grant.streams),
       reason.fixture("issued-minimum-grant", "A valid selection at the minimum that issues a grant")
     );
-    const below = await stage(family, detail, {
-      streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.floor, FIXTURE.removable] } },
-    });
-    const timeBelowMinimum = await stage(family, detail, {
-      streams: { [FIXTURE.stream]: { ...chosen, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } } },
-    });
-    const denials = await Promise.all([below, timeBelowMinimum].map((candidate) => candidate.finish()));
+    let denials: Awaited<ReturnType<Awaited<ReturnType<typeof stage>>["finish"]>>[];
+    try {
+      denials = await decidingRun(async () => {
+        const below = await stage(family, detail, {
+          streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.floor, FIXTURE.removable] } },
+        });
+        const timeBelowMinimum = await stage(family, detail, {
+          streams: { [FIXTURE.stream]: { ...chosen, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } } },
+        });
+        return await Promise.all([below, timeBelowMinimum].map((candidate) => candidate.finish()));
+      });
+    } catch (error) {
+      if (stopOutcomeOf(error)?.outcome === "inconclusive") {
+        return narrowingNotRun();
+      }
+      throw error;
+    }
     // A time bound the product refused as a malformed request (HTTP 400 invalid_request, no redirect) is not a denial of the
     // time minimum: that step decides nothing, and the field step cannot stand for the whole record.
-    const timeStep = denials[1];
-    if (
-      timeStep &&
-      !timeStep.query &&
-      timeStep.response?.status === 400 &&
-      record(
-        await timeStep.response
-          .clone()
-          .json()
-          .catch(() => undefined)
-      ).error === "invalid_request"
-    ) {
-      return {
-        outcome: "inconclusive" as const,
-        reason: reason.rerun(
-          "A decided answer for the owner's below-minimum time narrowing; the target refused it as invalid_request."
-        ),
-      };
+    const [fieldStep, timeStep] = denials;
+    for (const step of [fieldStep, timeStep]) {
+      if (
+        step &&
+        !step.query &&
+        (step.response?.status === 409 ||
+          (step.response?.status === 400 &&
+            record(
+              await step.response
+                .clone()
+                .json()
+                .catch(() => undefined)
+            ).error === "invalid_request"))
+      ) {
+        return narrowingNotRun();
+      }
     }
     return observed(
       "Owner selections below a required stream's minimum",
