@@ -2015,11 +2015,15 @@ export const AUTHORIZATION_REVIEW_CASES = [
           )
         );
         const client = await oauth(as.family);
+        // The reader's language is asked for by the request's ui_locales (Core 1079 puts an owner preference first only
+        // "when one exists"), so a target with no owner language preference is still judged.
         const review = async (display?: Readonly<Record<string, string>>) =>
           reviewFrom(
             as.family,
-            await client.direct([selection()], display ? { client_display: JSON.stringify(display) } : {}),
-            { language: "en" }
+            await client.direct([selection()], {
+              ui_locales: "en",
+              ...(display ? { client_display: JSON.stringify(display) } : {}),
+            })
           );
         const links = {
           policy_uri: "https://client.conformance.invalid/privacy",
