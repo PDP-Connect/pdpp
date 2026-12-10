@@ -117,7 +117,10 @@ test("a declared selection refused in review is blamed on Core 1244; a plain req
   const resolution = await run("AS-4/authorization-family-expanded-wildcard-and-preset");
   assert.deepEqual(
     resolution.map((row) => [row.outcome, "reason" in row ? row.reason.code : undefined]),
-    [["not-run", "blocked-by:6.13-1"]]
+    [
+      ["not-run", "blocked-by:6.13-1"],
+      ["fail", undefined],
+    ]
   );
 
   const plain = await run("AS-30a/authorization-family-field-and-time-minima");

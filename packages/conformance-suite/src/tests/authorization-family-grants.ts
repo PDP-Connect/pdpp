@@ -1770,7 +1770,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-4"], "expanded-wildcard-and-preset", async (family) => {
+  defineAuthorizationCase(["AS-4", "6.13-1"], "expanded-wildcard-and-preset", async (family) => {
     const presetName = await retainedPresetName(family);
     const wildcard = await issue(family, selection({ streams: [{ name: "*", fields: ["*"] }] }));
     const preset = await issue(family, selection({ streams: undefined, selection_preset: presetName }));
