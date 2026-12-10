@@ -24,7 +24,7 @@ import { capturedExchangeEvidence } from "./http.ts";
 import type { CapturedExchange } from "./http-evidence-shape.ts";
 
 /** Per case. Keeps the report reviewable; the first exchanges of a case are the ones that set it up. */
-const MAX_EXCHANGES_PER_CASE = 25;
+const MAX_EXCHANGES_PER_CASE = 80;
 const MAX_BODY_BYTES = 1024 * 1024;
 const BODY_READ_MS = 5000;
 const HTTP_OBSERVATION = /^HTTP \d{3}\b/u;
