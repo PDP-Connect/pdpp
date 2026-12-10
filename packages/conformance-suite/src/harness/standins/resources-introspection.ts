@@ -101,7 +101,7 @@ export const INTROSPECTION_FAULTS = {
   "8.3-15": none,
 } as const satisfies Partial<Record<ResourceFault, () => undefined>>;
 
-interface Change {
+export interface Change {
   readonly change: IntrospectionAnswerChange;
   readonly stream?: string;
 }
@@ -239,7 +239,7 @@ function withStreams(answer: Json, change: (streams: readonly Json[]) => readonl
 }
 
 /** The cooperating authorization server's changed answer. */
-function applyChange(answer: Json, { change, stream }: Change, now: number, unstored: string): Json {
+export function applyChange(answer: Json, { change, stream }: Change, now: number, unstored: string): Json {
   const bindings = rows(answer.pdpp_instance_bindings).map(object);
   const [first, second, ...rest] = bindings;
   // biome-ignore lint/style/useDefaultSwitchClause: Change is exhaustive and a new variant must be handled explicitly.
@@ -406,6 +406,8 @@ export interface IntrospectionFront {
     readonly provenance?: ProvenanceClass;
     readonly validation?: { readonly at: number; readonly receivedAt: number; readonly expiresAt: number };
   }>;
+  /** Fetch the peer's RFC 8414 metadata and send later lookups to the introspection endpoint it names. */
+  bindPeer: (address: string) => Promise<() => void>;
   readonly clearCache: () => void;
   close: () => Promise<void>;
   readonly delayNext: (token: string, seconds: number) => void;
@@ -539,7 +541,9 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     send(response, 200, reply);
   });
   const address = await listenLoopback(server);
-  const endpoint = `http://127.0.0.1:${address.port}${INTROSPECTION_PATH}`;
+  const ownEndpoint = `http://127.0.0.1:${address.port}${INTROSPECTION_PATH}`;
+  // Where the RS's lookups go: its own authorization server until a suite-run peer is bound (RFC 8414 metadata).
+  let endpoint = ownEndpoint;
 
   function lookupRequest(token: string) {
     const fault = options.active();
@@ -856,7 +860,18 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     const useOriginal =
       (fault === "ignore-owner-binding" && scope.bindings.length === original?.bindings.length) ||
       (fault === "ignore-missing-owner-binding" && scope.bindings.length < (original?.bindings.length ?? 0));
-    const owner = useOriginal ? (original ?? scope) : scope;
+    // With no original (a bearer a peer minted) the fault routes each handle to itself, ignoring the answer's storage target.
+    const ignoresRouting = fault === "ignore-owner-binding" && original === undefined;
+    const routedByHandle = {
+      ...scope,
+      bindings: scope.bindings.map((binding) => ({ ...binding, rs_instance: binding.instance_id })),
+    };
+    let owner = scope;
+    if (useOriginal) {
+      owner = original ?? scope;
+    } else if (ignoresRouting) {
+      owner = routedByHandle;
+    }
     const { operations: _operations, ...unrestricted } = owner;
     const synthetic =
       fault === "8.L1960b" && exchange.path.endsWith("/streams")
@@ -1066,6 +1081,25 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
         }
         skew += seconds;
       },
+    },
+    /** Point every later lookup at the introspection endpoint that the peer's RFC 8414 metadata names. */
+    async bindPeer(peerAddress: string) {
+      const metadata = object(
+        await (await fetch(new URL("/.well-known/oauth-authorization-server", peerAddress))).json()
+      );
+      if (typeof metadata.introspection_endpoint !== "string") {
+        throw new Error("The peer's RFC 8414 metadata names no introspection_endpoint.");
+      }
+      const bound = metadata.introspection_endpoint;
+      endpoint = bound;
+      cache.clear();
+      // Release: the lookups go back to the stand-in's own authorization server.
+      return () => {
+        if (endpoint === bound) {
+          endpoint = ownEndpoint;
+          cache.clear();
+        }
+      };
     },
     close: async () => {
       await closeLoopback(server);

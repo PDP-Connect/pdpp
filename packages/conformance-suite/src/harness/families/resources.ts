@@ -352,6 +352,11 @@ export interface ResourceIntrospectionFacet {
   advance: (seconds: number) => void | Promise<void>;
   /** Change later answers for this bearer. The optional selector names a stream, instance binding, source kind, or replacement grant major. */
   answer: (token: string, change: IntrospectionAnswerChange, selector?: string) => void | Promise<void>;
+  /**
+   * Point this resource server at the suite-run peer authorization server at `address`, so it asks that server (found by
+   * its RFC 8414 metadata) for every introspection answer. Returns the step that undoes the binding. Absent means the target cannot be bound to an external AS.
+   */
+  readonly bindPeer?: (address: string) => Promise<() => void>;
   calls: () => readonly ResourceIntrospectionCall[];
   readonly clientTokenFormat?: "opaque" | "self-contained-jwt";
   /** Stall the next answer after validation starts, then change later answers to inactive. */
@@ -607,6 +612,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     };
     /** Synthetic private subject identifier independently configured at the introspection issuer. */
     readonly internalSubjectId?: string;
+    /** The subject the owner bearer's records belong to at this store, which the peer authorization server's owner answers name. */
+    readonly ownerSubjectId?: string;
     readonly sourceId: string;
     readonly ownerQuery?: OwnerQueryFixture;
     /** Independently seeded record keys that the owner bearer may export from each stream. */

@@ -22,6 +22,7 @@ import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { clientAnswer, openPeer, readWithPeer, servedBindings } from "./peer-as-reads.ts";
 import {
   clientInstanceQuery,
   dataOf,
@@ -558,15 +559,23 @@ async function control(family: ResourcesFamily): Promise<void> {
   }
 }
 
-const activityAndKind = defineCase(
-  "rs-enforces-activity-and-kind-from-the-answer",
-  ["8.1-4", "8.L1959a", "8.3-19", "8.L1961a", "8.L2016e"],
-  async (family) => {
-    facetOf(family);
-    await control(family);
-    const underInactive = await changedRead(family, "Read under an inactive answer", "inactive");
-    if (!("missing" in underInactive) && decidedRead(underInactive.response)) {
-      const { seen, response } = underInactive;
+/**
+ * Core 8.1-4: a read under an answer with `active: false` from the suite's peer authorization server. Two answers: the bare
+ * `{"active": false}` of RFC 7662, and an inactive answer that still carries the grant's members, which an RS that keys on
+ * anything but `active` would serve.
+ */
+function inactivePeerRead(family: ResourcesFamily): Promise<AssertionOutcome> {
+  const seen = new Observation("Read under an inactive answer from the peer authorization server");
+  return observeLeg(seen, async () => {
+    const arms = [
+      await peerClientRead(family, seen, { label: "inactive", change: "inactive" }),
+      await peerClientRead(family, seen, { label: "inactive-with-grant-members", set: { active: false } }),
+    ];
+    for (const { response } of arms) {
+      if (!decidedRead(response)) {
+        seen.unresolved("a decided protected reply for the inactive answer");
+        return;
+      }
       seen.expectResponse(
         response,
         challengesInvalidToken(response),
@@ -574,14 +583,35 @@ const activityAndKind = defineCase(
         "The response omitted the required Bearer invalid_token challenge.",
         "a response to the inactive bearer"
       );
+      expectRefused(seen, response, "an answer with active: false", { status: 401, code: "authentication_error" });
     }
-    const inactive =
-      "missing" in underInactive || decidedRead(underInactive.response)
-        ? refused(underInactive, "an answer with active: false", { status: 401, code: "authentication_error" })
-        : ({
-            outcome: "inconclusive",
-            reason: reason.rerun("A decided protected reply for the captured inactive answer."),
-          } as const);
+  });
+}
+
+const activityAndKind = defineCase(
+  "rs-enforces-activity-and-kind-from-the-answer",
+  ["8.1-4", "8.L1959a", "8.3-19", "8.L1961a", "8.L2016e"],
+  async (family) => {
+    // 8.1-4 is decided from the peer's answer alone, after the other records: the peer binds the RS to a second AS.
+    try {
+      facetOf(family);
+      await control(family);
+    } catch (error) {
+      if (!isStop(error)) {
+        throw error;
+      }
+      const inactive = await inactivePeerRead(family);
+      const lacking = { outcome: "not-run", reason: reason.fixture("read-missing", error.message) } as const;
+      return {
+        byRecord: {
+          "8.1-4": inactive,
+          "8.L1959a": lacking,
+          "8.3-19": lacking,
+          "8.L1961a": lacking,
+          "8.L2016e": lacking,
+        },
+      };
+    }
     const noGrant = refused(
       await changedRead(family, "Read under an answer with no grant", "grant-absent"),
       "an active client answer with no authorization_details"
@@ -594,6 +624,7 @@ const activityAndKind = defineCase(
     const companion = refused(kindArms[0], "an unrecognized companion-profile kind");
     const casing = refused(kindArms[1], 'a kind spelled "Client"');
     const absent = refused(kindArms[2], "an answer with no pdpp_token_kind");
+    const inactive = await inactivePeerRead(family);
     return {
       byRecord: {
         "8.1-4": inactive,
@@ -868,29 +899,76 @@ async function ownerHandleDecision(family: ResourcesFamily, path: string): Promi
   );
 }
 
+const SEPARATED =
+  "Target exposes no separated resource fixture, which the suite's peer authorization server needs to point the resource server at it";
+
+/** A client grant over the primary stream's first instance and the fixture's separated controls, for reads the peer answers. */
+async function peerFixture(family: ResourcesFamily) {
+  const facet = await needed(
+    family.openSeparatedResources?.(),
+    reason.fixture("openseparatedresources", unavailableMember(family, "openSeparatedResources", SEPARATED))
+  );
+  const { instances, streams } = family.fixture.cast;
+  const declared = family.fixture.streams.find(({ name }) => name === streams.primary);
+  const fields = [...new Set([...(declared?.requiredFields ?? []), "id", "title"])];
+  const grant = await grantOf(family, [{ name: streams.primary, fields, instanceIds: [instances.first] }]);
+  return { facet, answer: clientAnswer(family, grant) };
+}
+
+/** A client list read under the answer the suite's peer authorization server gives for a fresh bearer. */
+async function peerClientRead(
+  family: ResourcesFamily,
+  seen: Observation,
+  script: {
+    readonly label: string;
+    readonly change?: IntrospectionAnswerChange;
+    readonly selector?: string;
+    readonly set?: Readonly<Record<string, unknown>>;
+  }
+) {
+  const { facet, answer: honest } = await peerFixture(family);
+  const bound = await openPeer(facet);
+  try {
+    const path = `/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`;
+    const unchanged = await readWithPeer(family, seen, bound, { label: "unchanged-grant", answer: honest }, path, {
+      limit: "1",
+    });
+    if (!decodedListReply(unchanged.response)) {
+      throw stop.fixture(
+        "read-unchanged-grant-rs-serves",
+        `A read under an unchanged peer answer that the RS serves (it answered ${unchanged.response.status})`
+      );
+    }
+    const changed = await readWithPeer(family, seen, bound, { ...script, answer: honest }, path, { limit: "1" });
+    return { ...changed, bound };
+  } finally {
+    await bound.close();
+  }
+}
+
 export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
   ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "8.L2014c"], async (family) => {
     const { instances, streams } = family.fixture.cast;
     const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
+    // The owner leg uses the cooperating AS of the ordinary deployment; the peer binds the RS to another AS after it.
+    const owner = await ownerHandleDecision(family, path);
     const seen = new Observation("Client read under an introspection answer with an omitted binding", true);
     await observeLeg(seen, async () => {
-      await control(family);
-      const read = await changedRead(family, "Client read missing an introspected handle", "binding-missing");
-      if ("missing" in read) {
-        throw stop.fixture("read-missing", read.missing);
-      }
-      const call = onlyCall(seen, read, "the client read for the binding probe");
-      if (!call.active || call.kind !== "client" || call.bindingHandles?.includes(instances.first) !== false) {
+      const read = await peerClientRead(family, seen, {
+        label: "binding-missing",
+        change: "binding-missing",
+        selector: instances.first,
+      });
+      const served = servedBindings(read.bound.peer, read.token);
+      if (served.some(({ instance_id }) => instance_id === instances.first)) {
         throw stop.fixture(
-          "active-client-introspection-reply-omitting",
-          "An active client introspection reply omitting the target instance binding"
+          "peer-answer-omitting-binding",
+          "A peer answer omitting the target instance binding (the peer served one)"
         );
       }
-      seen.cite("The captured AS answer omitted the tested client binding.");
-      seen.adopt(read.seen, read.response);
+      seen.cite("The peer's answer for this bearer omitted the tested client binding.");
       expectRefused(seen, read.response, "a grant missing the target instance binding", GRANT_INVALID);
     });
-    const owner = await ownerHandleDecision(family, path);
     return {
       byRecord: {
         "8.3-17a": seen.sampledOutcome(
