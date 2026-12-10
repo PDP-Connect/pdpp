@@ -185,6 +185,9 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // AS-3a, AS-16a and AS-31a state each cited record's own outcome in their case (verdict "per-record"),
   // so the grant-shape records they decide need no entry here.
   "AS-57a/authorization-family-matched-private-selection-variants": ALL,
+  // The preset and wildcard are expanded at review and in the issued grant. One resolution exchange decides AS-4 and 6.13-1,
+  // so a refusal of the declared preset at review fails 6.13-1 with the product's answer and leaves AS-4 blocked by it.
+  "AS-4/authorization-family-expanded-wildcard-and-preset": ALL,
   // AS-11a and AS-24a state each cited record's own outcome in their case (verdict "per-record"), so the grant
   // records they decide (7-1403-4, 7-1403-5, 7-1376-4) carry no entry here; an entry would force every-record.
   "AS-15a/authorization-family-exact-review-and-stale-approval": ALL,
