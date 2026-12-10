@@ -625,6 +625,28 @@ export async function attributedReview<T>(
   }
 }
 
+/** The owner-interaction location of each request whose owner review the product refused (4xx), to conclude it by deny. */
+const refusedReviewEntries = new WeakMap<ProductAnswer, string>();
+
+/**
+ * Conclude a request whose owner review the product refused. The owner is then offered one action, to deny (Account's
+ * "Return to the app"), and the deny ends the client's transaction with a callback. The step is the adapter's own
+ * review-entry follow, and the deny exchange and the callback it lands on are the rows the verdict rests on. Returns the
+ * client's terminal response, or undefined when the adapter offers no deny path or the deny itself did not reach the client.
+ */
+export async function concludeRefusedReview(
+  family: Pick<AuthorizationFamily, "client" | "observeReviewEntry">,
+  refusal: ProductAnswer
+): Promise<Response | undefined> {
+  const location = refusedReviewEntries.get(refusal);
+  if (!(location && family.observeReviewEntry)) {
+    return undefined;
+  }
+  const { observeReviewEntry } = family;
+  const reply = await decidingRun(() => observeReviewEntry(location)).catch(() => undefined);
+  return reply instanceof Response ? observeExchange(reply, "owner decision", undefined, family.client) : undefined;
+}
+
 export async function reviewFrom(
   family: Pick<AuthorizationFamily, "client" | "playedEntry" | "review">,
   response: Response,
@@ -674,7 +696,12 @@ export async function reviewFrom(
   }
   const review = requiredObservation(family.review, reason.control("review", "Authenticated owner review control"));
   const result = requiredObservation(
-    await attributedReview(() => review(location, choice), receipt),
+    await attributedReview(() => review(location, choice), receipt).catch((error: unknown) => {
+      if (error instanceof ProductAnswer && error.member === "authorization.review") {
+        refusedReviewEntries.set(error, location);
+      }
+      throw error;
+    }),
     reason.fixture("authenticated-owner-review", "Authenticated owner review observation")
   );
   return {

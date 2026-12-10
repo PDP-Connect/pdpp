@@ -43,6 +43,7 @@ import {
   refusalOutcome,
   requireDecision,
   requiredObservation,
+  concludeRefusedReview,
   reviewFrom,
   selection,
   sendOn,
@@ -4082,24 +4083,31 @@ export const AUTHORIZATION_GRANT_CASES = [
       ...(otherInstance ? [{ label: "an instance of another source the owner holds", handle: otherInstance }] : []),
       { label: "an issued handle with its last character changed", handle: ineligibleHandle(handle ?? "") },
     ];
-    // The owner's review may itself answer the request with an error and show no review. That is not a client-visible error:
-    // it is recorded as the deciding exchange, and it leaves the client with no answer (Core 1220, 1226; Core 53).
+    // The owner's review may itself answer the request with an error and show no review. The owner is then offered one
+    // action, deny, and Vana's deny ends the client's transaction with a callback: that deny and the callback it lands
+    // on are the exchanges the verdict rests on (Core 53, 1220, 1226).
     const reviewAnswered = <T>(run: () => Promise<T>) =>
-      decidingRun(async (): Promise<{ readonly value: T } | { readonly status: number }> => {
-        try {
-          return { value: await run() };
-        } catch (error) {
-          if (
-            error instanceof ProductAnswer &&
-            error.member === "authorization.review" &&
-            error.status >= 400 &&
-            error.status < 500
-          ) {
-            return { status: error.status };
+      decidingRun(
+        async (): Promise<
+          { readonly value: T } | { readonly status: number; readonly concluded: Response | undefined }
+        > => {
+          try {
+            return { value: await run() };
+          } catch (error) {
+            if (
+              error instanceof ProductAnswer &&
+              error.member === "authorization.review" &&
+              error.status >= 400 &&
+              error.status < 500
+            ) {
+              return { status: error.status, concluded: await concludeRefusedReview(family, error) };
+            }
+            throw error;
           }
-          throw error;
         }
-      });
+      );
+    const callbackError = (answer: { readonly concluded?: Response | undefined }) =>
+      answer.concluded ? callback(answer.concluded, family.client)?.get("error") : undefined;
     const armResults = [];
     for (const arm of arms) {
       const ineligible = { instance_ids: [arm.handle] };
@@ -4119,13 +4127,18 @@ export const AUTHORIZATION_GRANT_CASES = [
         Array.isArray(retained.value.grant.streams) &&
         retained.value.grant.streams.length === 1 &&
         stream(retained.value.grant).name === FIXTURE.stream;
-      const denied = "value" in refused && refused.value.query?.get("error") === "access_denied" && !refused.value.code;
+      const denied =
+        "value" in refused
+          ? refused.value.query?.get("error") === "access_denied" && !refused.value.code
+          : callbackError(refused) === "access_denied";
       armResults.push({
         arm,
         omitted,
         denied,
         omittedStatus: "status" in retained ? retained.status : undefined,
         deniedStatus: "status" in refused ? refused.status : undefined,
+        omittedDenyCallback: "status" in retained ? (callbackError(retained) ?? "none") : undefined,
+        deniedDenyCallback: "status" in refused ? (callbackError(refused) ?? "none") : undefined,
       });
     }
     const [primary] = armResults;
@@ -4133,8 +4146,8 @@ export const AUTHORIZATION_GRANT_CASES = [
     // Both arms, recorded: a well-formed unknown handle answered differently from a real ineligible instance is an AS-54 finding.
     const armsNote = armResults
       .map(
-        ({ arm, omitted, denied, omittedStatus, deniedStatus }) =>
-          `[${arm.label}: optional ${omittedStatus === undefined ? (omitted ? "left out" : "not left out") : `owner review HTTP ${omittedStatus}`}; required ${deniedStatus === undefined ? (denied ? "access_denied" : "not access_denied") : `owner review HTTP ${deniedStatus}`}]`
+        ({ arm, omitted, denied, omittedStatus, deniedStatus, omittedDenyCallback, deniedDenyCallback }) =>
+          `[${arm.label}: optional ${omittedStatus === undefined ? (omitted ? "left out" : "not left out") : `owner review HTTP ${omittedStatus}, then the owner's deny; callback error ${omittedDenyCallback}`}; required ${deniedStatus === undefined ? (denied ? "access_denied" : "not access_denied") : `owner review HTTP ${deniedStatus}, then the owner's deny; callback error ${deniedDenyCallback}`}]`
       )
       .join(" ");
     const armsDiffer =
@@ -4171,7 +4184,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           "The ineligible optional stream was left out of the issued grant and the required stream kept.",
           primary?.omittedStatus === undefined
             ? "The ineligible optional stream was not left out, or the grant lost the required stream."
-            : `The owner's review of the request whose optional stream names ${primary.arm.label} answered HTTP ${primary.omittedStatus} and showed no review, so the stream was not left out as unapproved and no grant was issued: the review dead-ends (Core 1220, 1226).`
+            : `The owner's review of the request whose optional stream names ${primary.arm.label} answered HTTP ${primary.omittedStatus} and showed no review; the owner's deny then ended the client's request with callback error ${primary.omittedDenyCallback}. The stream was not left out as unapproved and no grant was issued (Core 1220, 1226).`
         ),
         "AS-53b": observed(
           `Owner decision on a request whose ineligible stream is required ${armsEvidence}`,
@@ -4179,7 +4192,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           "Required ineligibility was refused as access_denied.",
           primary?.deniedStatus === undefined
             ? "A request whose required stream is ineligible was not refused as access_denied."
-            : `The owner's review of the request whose required stream names ${primary.arm.label} answered HTTP ${primary.deniedStatus} and showed no review, so the client received no answer and no access_denied (Core 53, 1220, 1226).`
+            : `The owner's review of the request whose required stream names ${primary.arm.label} answered HTTP ${primary.deniedStatus} and showed no review; the owner's deny then ended the client's request with callback error ${primary.deniedDenyCallback}, not access_denied (Core 53, 1220, 1226).`
         ),
         "AS-53c": malformed,
         "AS-30e": malformed,
