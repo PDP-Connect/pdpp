@@ -37,13 +37,6 @@ const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], as
     reason.fixture("primary-record-fixture", "The target supplies no primary record fixture.")
   );
   const handles = [instances.first, instances.second];
-  established(
-    handles.every((handle) => family.fixture.ownerAuthorizedInstances?.[stream.name]?.includes(handle)),
-    reason.fixture(
-      "independently-arranged-owner-scope-covering",
-      "The target supplies no independently arranged owner scope covering both fixture instances."
-    )
-  );
   const blob = needed(
     family.fixture.blobs.find(
       ({ instanceId, recordId }) => instanceId === instances.first && recordId === records.blobbed
@@ -62,6 +55,49 @@ const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], as
   const grant = (issuedFor.issued[0] as GrantFor).grant;
   const { token } = grant;
   const seen = new Observation("Single-record and blob requests with and without an instance selector", true);
+  // Core 2602 binds the refusal to a query context that covers more than one instance. Each context's own list read
+  // shows which instances it covers: the grant's served handles for the client, the owner's handles for the owner.
+  const covered = async (bearer: string) => {
+    const seenHandles = new Set<string>();
+    let cursor: string | undefined;
+    for (let index = 0; index < 25; index += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: each page needs the preceding cursor, sent with the same request context.
+      const page = await seen.get(family, `/streams/${encodeURIComponent(stream.name)}/records`, {
+        token: bearer,
+        query: { limit: "100", ...(cursor && { cursor }) },
+      });
+      if (!decodedListReply(page)) {
+        return seenHandles;
+      }
+      for (const { instance_id } of dataOf(page)) {
+        if (typeof instance_id === "string") {
+          seenHandles.add(instance_id);
+        }
+      }
+      const next = object(page.json).next_cursor;
+      if (object(page.json).has_more !== true || typeof next !== "string") {
+        return seenHandles;
+      }
+      cursor = next;
+    }
+    return seenHandles;
+  };
+  const clientCovered = await covered(token);
+  const ownerCovered = await covered(owner);
+  established(
+    handles.every((handle) => clientCovered.has(servedHandle(grant, handle))),
+    reason.fixture(
+      "client-grant-covering-both-instances",
+      "The issued client grant's own list read does not cover both fixture instances."
+    )
+  );
+  established(
+    handles.every((handle) => ownerCovered.has(handle)),
+    reason.fixture(
+      "owner-scope-covering-both-instances",
+      "The owner's own list read does not cover both fixture instances."
+    )
+  );
   const path = recordPath(stream.name, records.deletable);
   const blobPath = `/blobs/${encodeURIComponent(blob.id)}`;
   // The owner selects the instance by the owner's handle, the client by its grant's handle (Core 2183).

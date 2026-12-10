@@ -8,6 +8,8 @@ import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RECORD_READ_CASES } from "../src/tests/resource-family-record-reads.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
+const SINGLE_INSTANCE_COVERAGE = /does not cover both fixture instances/u;
+
 async function run(family: ResourcesFamily, record: string) {
   const probe = RECORD_READ_CASES.find(({ requirements }) => requirements[0]?.id === record);
   assert.ok(probe, record);
@@ -147,3 +149,39 @@ for (const { record, fault, resourceFault, sibling, missing, input } of proofs) 
     }
   });
 }
+
+test("RS-23f takes each context's instance coverage from its own list read, not from the fixture", async () => {
+  const clean = await startResourceStandIn();
+  try {
+    const wrapRecordReads = (change: (family: ResourcesFamily) => ResourcesFamily): ResourcesFamily => ({
+      ...clean,
+      openRecordReads: async () => {
+        const disposable = await clean.openRecordReads?.();
+        assert.ok(disposable);
+        return { ...disposable, family: change(disposable.family) };
+      },
+    });
+    // A declared owner inventory is no longer read: without it a conforming product still passes.
+    const undeclared = await run(
+      wrapRecordReads(({ fixture: { ownerAuthorizedInstances: _inventory, ...fixture }, ...family }) => ({
+        ...family,
+        fixture,
+      })),
+      "RS-23f"
+    );
+    assert.equal(undeclared.outcome, "pass", JSON.stringify(undeclared));
+    // A product that issues the client one instance lawfully answers 200 without a selector: that is not a failure.
+    const single = await run(
+      wrapRecordReads((family) => ({
+        ...family,
+        grant: (streams) =>
+          family.grant(streams.map((stream) => ({ ...stream, instanceIds: stream.instanceIds?.slice(0, 1) }))),
+      })),
+      "RS-23f"
+    );
+    assert.equal(single.outcome, "not-verified", JSON.stringify(single));
+    assert.match(single.outcome === "not-verified" ? JSON.stringify(single) : "", SINGLE_INSTANCE_COVERAGE);
+  } finally {
+    await clean.close();
+  }
+});

@@ -1025,7 +1025,27 @@ function declaredCapabilityMismatch(
   if (!hasDeclaredCapability(declared)) {
     return false;
   }
-  return !isDeepStrictEqual(exposed, declared);
+  return !coversDeclared(declared, exposed);
+}
+
+/**
+ * Whether `exposed` states everything `declared` does. Core 2593 owes the owner's metadata the current capabilities and
+ * fixes neither their order nor an exact member set, so an array covers when each declared entry has a covering entry
+ * (in any position), an object covers when each declared member is covered, and extra entries or members are allowed.
+ */
+function coversDeclared(declared: unknown, exposed: unknown): boolean {
+  if (Array.isArray(declared)) {
+    return Array.isArray(exposed) && declared.every((entry) => exposed.some((found) => coversDeclared(entry, found)));
+  }
+  if (typeof declared === "object" && declared !== null) {
+    return (
+      typeof exposed === "object" &&
+      exposed !== null &&
+      !Array.isArray(exposed) &&
+      Object.entries(declared).every(([key, value]) => coversDeclared(value, (exposed as Record<string, unknown>)[key]))
+    );
+  }
+  return declared === exposed;
 }
 
 /**
