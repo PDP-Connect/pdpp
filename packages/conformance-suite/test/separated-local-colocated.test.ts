@@ -182,3 +182,26 @@ test(`${MALFORMED}: a refused baseline decides nothing`, async (t) => {
   assert.notEqual(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   assert.notEqual(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
+
+test("a separated-introspection fixture alone does not move a co-located target off its local route", async (t) => {
+  const slug = "separated-date-window-uses-introspected-constraint";
+  const honest = await startResourceStandIn();
+  t.after(honest.close);
+  const fixtureOnly = withMembers({
+    families: { resources: honest },
+    applicability: { topology: { state: "co-located", evidence: [MANIFEST] } },
+    separatedIntrospectionFixture: async () => undefined,
+  });
+  const local = await runCase(caseOf(slug), makeContext(fixtureOnly, []));
+  assert.equal(legacyOutcomeName(local.outcome), "pass", legacyDetail(local));
+
+  const flagged = withMembers({
+    families: { resources: honest },
+    applicability: { topology: { state: "co-located", evidence: [MANIFEST] } },
+    capabilities: { ...new SelfTestAdapter().capabilities, separatedDeployment: true },
+    separatedIntrospectionFixture: async () => undefined,
+  });
+  const separated = await runCase(caseOf(slug), makeContext(flagged, []));
+  assert.notEqual(legacyOutcomeName(separated.outcome), "pass", legacyDetail(separated));
+  assert.ok(!separated.evidence?.length, "the separated path ran, not the local read");
+});
