@@ -36,6 +36,7 @@ import {
   record,
   refusalOutcome,
   requiredObservation,
+  concludeRefusedReview,
   reviewFrom,
   selection,
   sendOn,
@@ -370,24 +371,45 @@ async function comparison(
     ? await observeStatus(family, statusInventory, { entryPoint: entry, pending, receipt, phase: "before-review" })
     : undefined;
   const reviewed = variant
-    ? await reviewFrom(family, pending).catch((error: unknown) => {
+    ? await reviewFrom(family, pending).catch(async (error: unknown) => {
         if (
           error instanceof ProductAnswer &&
           error.member === "authorization.review" &&
           error.status >= 400 &&
           error.status < 500
         ) {
-          return error.status;
+          // The owner's only offered action after a refused review is deny. Take it and judge the client's callback.
+          return { refusal: error, concluded: await concludeRefusedReview(family, error) };
         }
         throw error;
       })
     : await reviewFrom(family, pending);
-  if (typeof reviewed === "number") {
-    // The owner's review answered the request with an error and no review: nothing was released to the client.
+  if ("refusal" in reviewed) {
+    const pre = { prior, receipt: receipt && (await capture(family, receipt, "par")), consumed };
+    if (!reviewed.concluded) {
+      // No deny path reached the client: nothing was released to it, and the refusal is the only answer observed.
+      return { ...unreviewed(stagedMs, prior), reviewRefusedStatus: reviewed.refusal.status, pre };
+    }
+    const terminalCallback = callback(reviewed.concluded, family.client);
     return {
-      ...unreviewed(stagedMs, prior),
-      reviewRefusedStatus: reviewed,
-      pre: { prior, receipt: receipt && (await capture(family, receipt, "par")), consumed },
+      stagedMs,
+      completedMs: 0,
+      reviewRefusedStatus: undefined as number | undefined,
+      refusedThenDenied: reviewed.refusal.status as number | undefined,
+      pre,
+      terminal: await capture(family, reviewed.concluded),
+      denied: terminalCallback?.get("error") === "access_denied" && !terminalCallback.has("code"),
+      ownerExplanation: undefined as string | undefined,
+      statusBefore,
+      statusAfter: statusInventory
+        ? await observeStatus(family, statusInventory, {
+            entryPoint: entry,
+            pending,
+            receipt,
+            phase: "after-review",
+            decision: reviewed.concluded,
+          })
+        : undefined,
     };
   }
   const start = performance.now();
@@ -401,6 +423,7 @@ async function comparison(
     stagedMs,
     completedMs,
     reviewRefusedStatus: undefined as number | undefined,
+    refusedThenDenied: undefined as number | undefined,
     pre: { prior, receipt: receipt && (await capture(family, receipt, "par")), consumed },
     terminal: await capture(family, finished),
     denied: terminalCallback?.get("error") === "access_denied" && !terminalCallback.has("code"),
