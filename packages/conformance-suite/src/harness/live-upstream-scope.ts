@@ -177,7 +177,11 @@ const during = (evidence: LiveUpstreamScopeEvidence, read: DownstreamRead) =>
     ? evidence.log.entries.filter(
         ({ at, requestId }) => requestId === read.requestId && at >= read.sentAt && at <= read.completedAt
       )
-    : evidence.log.entries.filter(({ at }) => at >= read.sentAt && at <= read.completedAt);
+    : // An entry the capture binds to another request is not this read's, whatever its time.
+      evidence.log.entries.filter(
+        ({ at, requestId }) =>
+          at >= read.sentAt && at <= read.completedAt && (requestId === undefined || requestId === read.requestId)
+      );
 
 function overlapViolation(evidence: LiveUpstreamScopeEvidence): Finding | null {
   if (!readWindowsOverlap(evidence)) {

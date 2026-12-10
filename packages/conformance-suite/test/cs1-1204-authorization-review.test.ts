@@ -395,3 +395,17 @@ test("final review may affirm the processor's role and say it is not an independ
     assert.equal(result.find(({ caseId }) => caseId.endsWith(`@${record}`))?.outcome, "pass", record);
   }
 });
+
+test("AS-29a is Not verified when the second client is not shown to be in a distinct sector (Core 1429)", async () => {
+  const probe = caseNamed("/authorization-family-pairwise-identifiers");
+  const standIn = createAuthorizationStandIn();
+  assert.ok(standIn.otherClient);
+  const sameSector = {
+    ...standIn,
+    otherClient: { ...standIn.otherClient, redirectUri: standIn.client.redirectUri },
+  };
+  const records = await runLegacyFamilyAssertions(probe, { families: { authorization: sameSector } });
+  const outcome = records.find(({ caseId }) => caseId.endsWith("@AS-29a"))?.outcome;
+  assert.notEqual(outcome, "pass");
+  assert.notEqual(outcome, "fail");
+});

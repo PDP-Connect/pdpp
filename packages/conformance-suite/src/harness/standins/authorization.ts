@@ -593,7 +593,7 @@ export function createAuthorizationStandIn(
   const interactionVariants = new Map<string, Set<(typeof privateVariants)[number]>>();
   const interactions = new Map<string, PendingReview>();
   const client = { id: "fixture-client", redirectUri: "https://client.conformance.invalid/callback" };
-  const otherClient = { ...client, id: "other-fixture-client" };
+  const otherClient = { id: "other-fixture-client", redirectUri: "https://other-client.conformance.invalid/callback" };
   const hostedClients = {
     valid: { ...client, id: "https://clients.conformance.invalid/valid" },
     invalid: { ...client, id: "https://clients.conformance.invalid/mismatched" },
@@ -605,6 +605,8 @@ export function createAuthorizationStandIn(
     [hostedClients.policyDenied.id, { client_id: hostedClients.policyDenied.id, redirect_uris: [client.redirectUri] }],
   ]);
   const clients = [client, otherClient];
+  const registeredRedirect = (params: URLSearchParams) =>
+    params.get("redirect_uri") === (params.get("client_id") === otherClient.id ? otherClient : client).redirectUri;
   const registrations = [
     { id: client.id, kind: "pre-registered-public", name: "Fixture app", authMethod: "none" },
     { id: "dynamic-fixture-app", kind: "dynamic", name: "Dynamically registered app", authMethod: "none" },
@@ -775,7 +777,7 @@ export function createAuthorizationStandIn(
         pending &&
         pending.expiresAt > now &&
         pending.grant.client.client_id === clientId &&
-        params.get("redirect_uri") === client.redirectUri &&
+        registeredRedirect(params) &&
         challenge === pending.challenge
       )
     ) {
@@ -814,7 +816,7 @@ export function createAuthorizationStandIn(
     }
     const params = pushedRequest?.params ?? incoming;
     if (
-      params.get("redirect_uri") !== client.redirectUri ||
+      !registeredRedirect(params) ||
       new Set(params.keys()).size !== [...params].length ||
       params.has("request") ||
       params.get("code_challenge_method") !== "S256" ||
@@ -871,7 +873,7 @@ export function createAuthorizationStandIn(
       new Set(params.keys()).size !== [...params].length ||
       params.has("request_uri") ||
       params.has("request") ||
-      params.get("redirect_uri") !== client.redirectUri ||
+      !registeredRedirect(params) ||
       params.get("code_challenge_method") !== "S256" ||
       !PKCE_CHALLENGE.test(params.get("code_challenge") ?? "")
     ) {
@@ -1148,10 +1150,16 @@ export function createAuthorizationStandIn(
       const { detail, params } = pending;
       // Fault one concrete declared wildcard at authenticated review, not a public RAR refusal.
       if (
-        fault === "6.13-1" && Array.isArray(detail.streams) &&
+        fault === "6.13-1" &&
+        Array.isArray(detail.streams) &&
         detail.streams.some((stream) => {
           const row = object(stream);
-          return row?.name === SEEDS.instants.stream && Array.isArray(row.fields) && row.fields.length === 1 && row.fields[0] === "*";
+          return (
+            row?.name === SEEDS.instants.stream &&
+            Array.isArray(row.fields) &&
+            row.fields.length === 1 &&
+            row.fields[0] === "*"
+          );
         })
       ) {
         throw new ProductAnswer("authorization.review", {
