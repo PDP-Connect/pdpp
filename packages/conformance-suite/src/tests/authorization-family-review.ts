@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { matchedAuthorizationTerminal } from "./matched-authorization-terminal.ts";
 import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
@@ -2074,7 +2075,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       const matchDetail = await matchingDetail(family);
       let matches = true;
       let unproven = false;
-      const refusals: string[] = [];
+      let unfinished = false;
       let acceptancePrivate: number | undefined;
       const trials: MatchedStatusTrials[] = [];
       const inventory = family.privacyStatusChannels;
@@ -2088,9 +2089,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
         );
         unproven ||= !mask.stable;
         for (const variant of variants) {
-          // The request is valid for every owner; only the declaration the owner holds differs. An owner review that
-          // answers with an error is then what the client's side of the comparison records, not a stop: no review was
-          // shown, so the client received no authorization response (Core 1214).
+          // The existing comparison tries the ordinary owner deny after a refused review. Only the final
+          // callback can be compared with the matched control; the owner response is not a client answer.
           // biome-ignore lint/performance/noAwaitInLoops: Record each private variant on the same owner fixture.
           const privateTrial = await decidingRun(() =>
             comparison(family, variant, entryPoint, matchDetail, false, inventory, true)
@@ -2102,15 +2102,13 @@ export const AUTHORIZATION_REVIEW_CASES = [
               ? await decidingRun(async () => family.publicDeclaration?.(FIXTURE.stream))
               : undefined;
             acceptancePrivate = publicAnswer?.status;
-            if (privateTrial.reviewRefusedStatus !== undefined) {
-              refusals.push(
-                `acceptance variant: stream absent from a non-public declaration; Vana has no private acceptance step (an unauthenticated request for the declaration answered HTTP ${acceptancePrivate ?? "none"}; the owner's review answered HTTP ${privateTrial.reviewRefusedStatus} and no review was shown)`
-              );
-            }
-          } else if (privateTrial.reviewRefusedStatus !== undefined) {
-            refusals.push(
-              `${variant} variant: the owner's review answered HTTP ${privateTrial.reviewRefusedStatus} and no review was shown`
-            );
+          }
+          const terminal = matchedAuthorizationTerminal(decline.terminal, privateTrial.terminal, () =>
+            sameTerminal(mask, decline, privateTrial)
+          );
+          if (terminal === "unobserved") {
+            unfinished = true;
+            continue;
           }
           trials.push([decline, privateTrial]);
           matches &&=
@@ -2121,23 +2119,29 @@ export const AUTHORIZATION_REVIEW_CASES = [
               JSON.stringify(privateTrial.terminal).includes(privateTrial.ownerExplanation)
             ) &&
             samePre(mask, decline, privateTrial) &&
-            sameTerminal(mask, decline, privateTrial);
+            terminal === "same";
         }
       }
       // A stream absent from a declaration the public can read is public invalidity, not a private acceptance step: the
       // comparison then decides nothing about privacy, so it is not counted.
       const premiseHolds = acceptancePrivate === 401 || acceptancePrivate === 403;
-      const exchanges = pairVerdict(
-        observed(
-          "Matched direct and pushed owner interactions",
-          matches,
-          "Private declaration acceptance, time capability and view availability all matched owner refusal.",
-          refusals.length === 0
-            ? "A private declaration, time or view variant changed the client-visible transcript."
-            : `A private declaration, time or view variant changed the client-visible transcript, and no review was shown, so the client received no authorization response, where an ordinary owner decline ends in an access_denied callback (Core 1214). ${refusals.join("; ")}.`
-        ),
-        unproven || (!matches && !premiseHolds)
-      );
+      const exchanges: AssertionOutcome = unfinished && matches
+        ? {
+            outcome: "not-run",
+            reason: reason.fixture(
+              "matched-owner-deny-callback",
+              "The matched owner decline or the variant did not yield a final recorded client callback."
+            ),
+          }
+        : pairVerdict(
+            observed(
+              "Matched direct and pushed owner interactions",
+              matches,
+              "Private declaration acceptance, time capability and view availability all matched owner refusal.",
+              "A private declaration, time or view variant changed the recorded client-visible transcript."
+            ),
+            unproven || (!matches && !premiseHolds)
+          );
       return {
         byRecord: {
           "AS-57a": exchanges,

@@ -250,7 +250,8 @@ it("matched refusal: a leaked private marker fails although the decline capture 
       },
     ],
   };
-  const result = await runCase(comparison, makeContext(privacyAdapter({ archive }), []));
+  // AS-57 is out of the run (family AS-57a replaces it); its source is still exercised here.
+  const result = await runCase({ ...comparison, appliesWhen: () => true }, makeContext(privacyAdapter({ archive }), []));
   assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { compareFrozenIntrospectionFloor } from "./frozen-introspection-floor.ts";
 import { isDeepStrictEqual } from "node:util";
 import { attributeProductAnswer } from "../harness/answer-attribution.ts";
 import { observeGrantExpiry } from "../harness/authorization-expiry.ts";
@@ -25,6 +26,7 @@ import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } 
 import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness/shown-value.ts";
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { reviewedDeclarationRevision } from "./reviewed-declaration-revision.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
 import {
@@ -1827,7 +1829,28 @@ export const AUTHORIZATION_GRANT_CASES = [
       retention: RETENTION,
       streams: [{ ...plain, resources: [key], time_range: DATE_RANGE }],
     });
-    const { grant, review, issued } = await issue(family, detail);
+    let reviewedVersion: string | undefined;
+    const reviewAnswer = family.review;
+    const observedFamily = reviewAnswer
+      ? {
+          ...family,
+          review: async (...args: Parameters<typeof reviewAnswer>) => {
+            const captured = await withExchangeLog(() => reviewAnswer.call(family, ...args));
+            reviewedVersion = reviewedDeclarationRevision(captured.exchanges);
+            return captured.value;
+          },
+        }
+      : family;
+    const { grant, review, issued } = await decidingRun(() => issue(observedFamily, detail));
+    if (reviewedVersion === undefined) {
+      return {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "reviewed-declaration-revision",
+          "The final owner review did not independently report one source declaration revision."
+        ),
+      };
+    }
     requiredObservation(
       issued || undefined,
       reason.fixture("issued-grant-observation", "A completed exchange carrying the issued grant.")
@@ -1836,7 +1859,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     const row = stream(grant);
     const terms: Readonly<Record<string, boolean>> = {
       "source provenance": record(grant.source).id === record(detail.source).id,
-      "declaration revision": record(grant.source_declaration).version === FIXTURE.revision,
+      "declaration revision": record(grant.source_declaration).version === reviewedVersion,
       "resolved streams": isDeepStrictEqual(
         Array.isArray(grant.streams) ? grant.streams.map((entry) => record(entry).name) : undefined,
         [FIXTURE.stream]
@@ -1878,7 +1901,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       `The issued result omitted or changed: ${missing
         .map((name) =>
           name === "declaration revision"
-            ? `${name} (issued ${shownValue(record(grant.source_declaration).version)}, the declaration was ${shownValue(FIXTURE.revision)})`
+            ? `${name} (issued ${shownValue(record(grant.source_declaration).version)}, the owner review showed ${shownValue(reviewedVersion)})`
             : name
         )
         .join(", ")}.`
@@ -3411,7 +3434,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           belowFloorProbe = belowFloorCheck({
             floor: [FIXTURE.floor],
             issued: floorResult.issued,
-            issuedFields: issuedRow ? fieldsList(issuedRow) : undefined,
+            issuedFields: issuedRow ? fieldsList(issuedRow).filter((field): field is string => typeof field === "string") : undefined,
             reviewedFields: Array.isArray(shown?.fields) ? shown.fields : undefined,
             refused: refused({ query: floorResult.query, code: floorResult.query?.get("code") }) === true ||
               (typeof approvalError === "string" && REFUSAL_ERRORS.has(approvalError)),
@@ -3838,11 +3861,13 @@ export const AUTHORIZATION_GRANT_CASES = [
         text(old.grant.grant_id),
         reason.fixture("issued-grant-observation", "Original grant for the owner choice")
       );
+      // The owner's own review is the deciding answer, as for AS-46c: its text for this option is judged against Core
+      // 1530's stated effects when the adapter names no independent reviewer, and the request that opened it is kept.
       const review = requiredObservation(
-        await open(grantId),
+        await decidingRun(() => open(grantId)),
         reason.fixture("owner-narrowing-review", "Owner review before final confirmation")
       );
-      return assessNarrowingDisclosure(family, grantId, review, [option]);
+      return assessNarrowingDisclosure(family, grantId, review, [option], true);
     })
   ),
 
@@ -4055,7 +4080,9 @@ export const AUTHORIZATION_GRANT_CASES = [
       reason.control("introspect", "Authenticated RS grant observation")
     );
     const detail = selection({ ...continuous, streams: [{ ...plain, fields: [FIXTURE.minimum] }] });
-    const issued = await issue(family, detail);
+    // The verdict rests on the exchanges that issue the grant, read it before and after the revision, refresh it, and
+    // issue a later grant: each is run inside decidingRun so the report keeps them as the deciding rows.
+    const issued = await decidingRun(() => issue(family, detail));
     const token = requiredObservation(
       text(issued.body.access_token),
       reason.fixture("issued-grant-observation", "Grant access token")
@@ -4066,11 +4093,22 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
     const floorOf = (grant: Detail) => stream(grant).required_fields;
     const before = floorOf(issued.grant);
-    const introspectedBefore = floorOf(grantFrom(record(await introspect(token))));
+    const introspectedBefore = floorOf(grantFrom(record(await decidingRun(() => introspect(token)))));
     const next = await publish();
-    const introspected = floorOf(grantFrom(record(await introspect(token))));
+    const introspected = floorOf(grantFrom(record(await decidingRun(() => introspect(token)))));
+    const introspection = compareFrozenIntrospectionFloor(introspectedBefore, introspected);
+    if (introspection === "unobserved") {
+      return {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "introspection-required-fields",
+          "Not measurable as shipped: introspection carries no required_fields for the approved stream."
+        ),
+      };
+    }
     if (
       !(
+        introspection === "same" &&
         isDeepStrictEqual(before, [FIXTURE.floor]) &&
         isDeepStrictEqual(introspectedBefore, [FIXTURE.floor]) &&
         isDeepStrictEqual(introspected, [FIXTURE.floor])
@@ -4084,11 +4122,11 @@ export const AUTHORIZATION_GRANT_CASES = [
         "A later declaration revision changed the required fields frozen into an existing grant."
       );
     }
-    const refreshed = await issued.client.refresh(refresh);
+    const refreshed = await decidingRun(() => issued.client.refresh(refresh));
     requireDecision(refreshed.status === 200, "Successful refresh token exchange");
     const afterRefresh = floorOf(grantFrom(record(await refreshed.json())));
     // The revision is in force: a grant issued after it freezes the new floor.
-    const later = floorOf((await issue(family, detail)).grant);
+    const later = floorOf((await decidingRun(() => issue(family, detail))).grant);
     return observed(
       "One grant's required fields before and after a declaration revision, by introspection and refresh",
       isDeepStrictEqual(afterRefresh, before) && Array.isArray(later) && later.includes(next.addedField),

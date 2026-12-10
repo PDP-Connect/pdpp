@@ -477,11 +477,17 @@ function refusedClientCondition(
   });
 }
 
+/**
+ * Out of the run by the maintainers' decision (Tim, 2026-12-10): Core 288 has no machine-readable channel for a
+ * projection whose meaning needs a withheld unit (Core 817 is prose only). See the conformance lead's coverage-gaps.md,
+ * section "For the spec owners". The case stays in the source and is not registered.
+ */
+export const SKIPPED_STORAGE_DECISION_CASES = [unsafeProjection];
+
 export const STORAGE_DECISION_CASES = [
   legacy,
   internal,
   expired,
-  unsafeProjection,
   invalidTime,
   mixedFields,
   identicalFields,

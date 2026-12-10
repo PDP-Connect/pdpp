@@ -2451,10 +2451,10 @@ const bindingsKept = defineCase(
       family.controls?.endGrant,
       reason.control("tokens.controls.endGrant", "Synthetic owner revocation control")
     );
-    const advance = needed(
-      family.controls?.advanceTo,
-      reason.control("tokens.controls.advanceTo", "Controlled clock for a long interval")
-    );
+    // Core 2560 asks the AS to keep an ended grant's bindings while erasure is owed. The 400-day horizon is the upper
+    // limit of that duty, not what is observed: without a controlled clock the bindings are read again after a further
+    // action of the same client, and the long-interval records (7.23-34, 7.23-35) stay unrun.
+    const advance = family.controls?.advanceTo;
     const as = await oauth(family);
     const granted = await issue(family, as);
     // Core 1713: a public client authenticates its lifecycle query with a token the AS issued for the grant, even one
@@ -2467,7 +2467,12 @@ const bindingsKept = defineCase(
       before.read_state === "revoked" && text(object(before.erasure).instruction_id) !== undefined,
       reason.fixture("ended-grant-recorded-erasure-instruction", "An ended grant with a recorded erasure instruction")
     );
-    await advance(endedAt + 400 * DAY);
+    if (advance) {
+      await advance(endedAt + 400 * DAY);
+    } else {
+      // A second action of the same client, then the same query: the ended grant's bindings must not depend on it.
+      await issue(family, as);
+    }
     const after = lifecycleObservation(await as.lifecycle(granted.id, queryToken), granted.id);
     const { capture } = family;
     if (!after.decoded) {
@@ -2488,6 +2493,10 @@ const bindingsKept = defineCase(
         : missing;
       return { byRecord: { "AS-44i": retention, "7.23-34": missing, "7.23-35": missing } };
     }
+    const noClock = (): AssertionOutcome => ({
+      outcome: "not-run",
+      reason: reason.control("tokens.controls.advanceTo", "Controlled clock for a long interval"),
+    });
     const answer = after.answer ?? {};
     const firstErasure = object(before.erasure);
     const lateErasure = object(answer.erasure);
@@ -2509,14 +2518,16 @@ const bindingsKept = defineCase(
       byRecord: {
         "AS-44i": capture.attach(
           observed(
-            "Lifecycle answer for the ended grant after a long interval",
-            retentionCommon,
+            advance
+              ? "Lifecycle answer for the ended grant after a long interval"
+              : "Lifecycle answer for the ended grant after a further action of the same client",
+            retentionCommon && (advance !== undefined || sameErasure),
             "The AS retained the grant's terminal state and ending instant.",
             "The AS changed or lost the grant's terminal state or ending instant."
           ),
           "lifecycle"
         ),
-        "7.23-34": capture.attach(
+        "7.23-34": advance === undefined ? noClock() : capture.attach(
           observed(
             "Lifecycle grant binding after a long interval",
             after.bound,
@@ -2525,7 +2536,7 @@ const bindingsKept = defineCase(
           ),
           "late-lifecycle"
         ),
-        "7.23-35": capture.attach(
+        "7.23-35": advance === undefined ? noClock() : capture.attach(
           observed(
             "Erasure instruction after a long interval",
             sameErasure,

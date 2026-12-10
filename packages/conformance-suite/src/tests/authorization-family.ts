@@ -548,7 +548,10 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   shapeCase(
     ["AS-5a", "AS-5b", "AS-5c"],
     "one-selection-form",
-    ordinaryAndPreset,
+    // The records judge the refusal of a request with both or neither selection form and of malformed stream lists. The
+    // valid control is an ordinary selection: a preset control would stop every record here on the product's refusal of
+    // a preset, which is 6.13-1's to decide, not a fact about this request's shape (Core 2518).
+    async () => [ordinary],
     async (family) => [
       [selection({ selection_preset: await retainedPresetName(family) })],
       [selection({ streams: undefined })],
