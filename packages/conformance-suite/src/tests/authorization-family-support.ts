@@ -1643,6 +1643,25 @@ async function followToOwner(
       if (result === "ambiguous-code") {
         return unanswered(all, "a callback code without correlation to this request");
       }
+      // The owner's review showed no review and the client's browser, taking the page's way back, landed on the registered
+      // callback carrying access_denied: the owner's review refused the request, as when its route answers an error.
+      const callbackLocation = terminal.headers.get("location");
+      const callbackUrl = callbackLocation === null ? undefined : URL.parse(callbackLocation, family.client.redirectUri);
+      if (
+        result === "other" &&
+        terminal.status === 302 &&
+        callbackLocation !== null &&
+        registeredCallback(callbackLocation, family.client.redirectUri, terminal) &&
+        callbackUrl?.searchParams.getAll("error").join() === "access_denied"
+      ) {
+        return {
+          hop: "review-refused",
+          responses: all,
+          followedEntry: true,
+          reviewed: true,
+          said: "the callback carried access_denied after the owner's review showed no review",
+        };
+      }
       return { hop: result, responses: all, followedEntry: true, said: `HTTP ${terminal.status} after sign-in` };
     }
     if (next?.revision && typeof next.finish === "function") {
