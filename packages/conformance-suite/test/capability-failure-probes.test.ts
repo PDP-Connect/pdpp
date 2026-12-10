@@ -9,7 +9,6 @@ import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { legacyOutcomeName, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
-const OPERATOR_TRACE = /openFailureProbe.*trace/u;
 const records = ["8.L2431a", "8.L2431b"] as const;
 
 function registeredCase(id: string) {
@@ -28,11 +27,10 @@ function decideTyped(id: string, family: ResourcesFamily) {
 }
 
 for (const id of records) {
-  test(`${id}: an ordinary read after genuine quota exhaustion decides only its own duty`, async () => {
-    const clean = await startResourceStandIn();
-    const broken = await startResourceStandIn(undefined, undefined, { failureFault: id });
+  test(`${id}: the HTTP 429 a bounded burst of reads draws decides only its own duty`, async () => {
+    const clean = await startResourceStandIn(undefined, undefined, { readLimit: 3 });
+    const broken = await startResourceStandIn(undefined, undefined, { readLimit: 3, failureFault: id });
     try {
-      assert.equal(typeof clean.openFailureProbe, "function");
       const sibling = id === "8.L2431a" ? "8.L2431b" : "8.L2431a";
       const good = await decide(id, clean);
       assert.equal(good.outcome, "pass", JSON.stringify(good));
@@ -46,21 +44,15 @@ for (const id of records) {
   });
 }
 
-test("missing optional operator control is target-caused Not verified, not a suite gap", async () => {
-  const peer = await startResourceStandIn();
+test("a product that never answers HTTP 429 leaves the rate-limit refusal not exercised, not passed", async () => {
+  const unlimited = await startResourceStandIn();
   try {
-    const { openFailureProbe, ...family } = peer;
-    assert.equal(typeof openFailureProbe, "function");
-    const results = await Promise.all(records.map((id) => decide(id, family)));
-    for (const result of results) {
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-      if (result.outcome === "not-verified") {
-        assert.equal(result.cause, "target");
-        assert.match(result.missingInput, OPERATOR_TRACE);
-      }
+    for (const id of records) {
+      const result = await decideTyped(id, unlimited);
+      assert.equal(result.outcome, "not-run", JSON.stringify(result));
     }
   } finally {
-    await peer.close();
+    await unlimited.close();
   }
 });
 
