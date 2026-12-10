@@ -58,12 +58,13 @@ test("each token and lifecycle case passes on the clean stand-in without PAR", a
   for (const result of results) {
     assert.equal(result.outcome, expectedCleanOutcome(result.caseId), JSON.stringify(result));
   }
-  assert.equal(results.filter(({ outcome }) => outcome === "pass").length, 82);
+  assert.equal(results.filter(({ outcome }) => outcome === "pass").length, 84);
   // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
-  assert.equal(results.filter(({ outcome }) => outcome === "not-verified").length, 53);
+  assert.equal(results.filter(({ outcome }) => outcome === "not-verified").length, 51);
 });
 
-for (const fault of TOKEN_LIFECYCLE_FAULTS) {
+// The 7-1731-0 fault shows only on a clock that reads later after the ending; see token-family-decidable.test.ts.
+for (const fault of TOKEN_LIFECYCLE_FAULTS.filter((name) => name !== "7-1731-0")) {
   test(`without PAR the ${fault} fault fails only its own token or lifecycle cases`, async () => {
     const results = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase, fault)))).flat();
     const report = buildAssessmentReport({ subject, plan, results });

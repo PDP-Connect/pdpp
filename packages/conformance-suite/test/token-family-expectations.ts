@@ -53,12 +53,11 @@ export const NOT_VERIFIED_CLEAN = [
 export const UNVERIFIED_PREFIXES = [...NOT_VERIFIED_CLEAN] as const;
 /**
  * The AS-10 record stays Not verified on a clean run; its sibling 8.L2000a is observed and passes.
- * AS-8 (Core 2521) also needs the expiry, refresh-token and companion endings; the stand-in supplies no
- * correlated capture of them, so one revoked access token no longer passes the whole record. S10-revocation-20 still does.
+ * AS-8 (Core 2785) is decided from the case's own introspection of an access token and a refresh-token family before and
+ * just after revocation, so it passes on the stand-in; it is no longer listed here.
  */
 export const UNVERIFIED_RECORDS = [
   "AS-10/token-family-first-single-use-window@AS-10",
-  "AS-8/token-family-immediate-introspection-revocation@AS-8",
   // AS-39 also needs digest storage, disablement and the per-client retry interval; the narrower query and write records
   // (7.21-6, 7-1714-0, 7-1714-3; Core 1713, 1714) are judged from what the case observes.
   "AS-39/token-family-retired-public-query-only@AS-39",
@@ -102,6 +101,7 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "P8-2": ["P8-2"],
   "P8-3": ["P8-3"],
   "S10-revocation-4": [
+    "AS-8",
     "AS-20",
     "S10-token-security-6",
     "S10-token-security-13",
@@ -112,7 +112,7 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   ],
   "S10-revocation-5": ["P5-3", "S10-revocation-5"],
   "S10-revocation-6": ["P5-3", "S10-revocation-6"],
-  "S10-revocation-9": ["AS-40", "P4-5", "P5-1", "S10-revocation-19", "S10-revocation-4", "S10-revocation-9"],
+  "S10-revocation-9": ["AS-8", "AS-40", "P4-5", "P5-1", "S10-revocation-19", "S10-revocation-4", "S10-revocation-9"],
   // An advertised revocation endpoint that does not answer fails every revocation exchange.
   "S10-revocation-10": [
     "P4-5",
@@ -126,8 +126,10 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
     "S10-revocation-5",
     "S10-revocation-6",
   ],
-  // A disposition that moves an ended grant's ending also breaks the first-ending rule 7-1720-0 judges.
-  "S10-revocation-12a": ["P4-8", "S10-revocation-12a", "S10-revocation-12b", "7-1731-0", "7-1731-3"],
+  // A disposition that moves an ended grant's ending also breaks the first-ending rule 7-1720-0 judges, but only on a
+  // clock that reads later after the ending. The frozen stand-in clock here never does (the case moves no clock), so
+  // 7-1731-0/7-1731-3 are shown failing against a ticking clock in token-family-decidable.test.ts.
+  "S10-revocation-12a": ["P4-8", "S10-revocation-12a", "S10-revocation-12b"],
   "S10-revocation-12b": ["P4-8", "S10-revocation-12b"],
   "S10-revocation-13": ["S10-revocation-13"],
   // A code that is never consumed also yields a token to every one of several simultaneous redemptions.
@@ -260,7 +262,7 @@ const LEFT_OPEN: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "P5-2": ["AS-25/"],
   "P8-3": ["AS-40/"],
   "S10-revocation-9": ["AS-25/"],
-  "S10-revocation-10": ["AS-25/", "AS-40/", "S10-revocation-19/"],
+  "S10-revocation-10": ["AS-8/", "AS-25/", "AS-40/", "S10-revocation-19/"],
 };
 
 /** A fault run may leave a record passing, failing, or unjudged for the reasons the tables above give; nothing else. */

@@ -6,13 +6,14 @@ import { test } from "node:test";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
-import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import { repeatPause, TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const LIFECYCLE = "7-1720-0/token-family-lifecycle-answer-shape-and-first-ending";
 const BINDING = "AS-9/token-family-one-grant-token-binding";
 const REFRESH = "AS-20/token-family-no-single-use-refresh-token";
 const CLOCK = Date.parse("2026-12-01T00:00:00Z");
+repeatPause.ms = 0;
 
 async function run(caseId: string, tokens: TokenLifecycleFamily) {
   const targetCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === caseId);
@@ -39,18 +40,21 @@ test("lifecycle answer shape and request order are decided without a controlled 
     assert.equal(legacyOutcomeName(clean["7-1731-3"]), "not-verified");
     assert.equal(legacyOutcomeName(clean["7-1748-6"]), "not-verified");
 
+    // The later attempts run on the product's real clock: no advanceTo control is needed or called.
     const { controls } = fixture.tokenLifecycle;
     assert.ok(controls);
-    const brokenClock = await run(LIFECYCLE, {
+    const { advanceTo: _moved, ...withoutClock } = controls;
+    const realClock = await run(LIFECYCLE, {
       ...fixture.tokenLifecycle,
       controls: {
-        ...controls,
-        advanceTo: () => Promise.reject(new Error("The synthetic clock could not advance")),
+        ...withoutClock,
+        advanceTo: () => Promise.reject(new Error("The case must not move a clock")),
       },
     });
-    assert.equal(brokenClock["7-1720-0"], "pass");
-    assert.equal(brokenClock["7-1720-1"], "pass");
-    assert.equal(legacyOutcomeName(brokenClock["7-1731-0"]), "not-verified");
+    assert.equal(realClock["7-1720-0"], "pass");
+    assert.equal(realClock["7-1720-1"], "pass");
+    assert.equal(realClock["7-1731-0"], "pass");
+    assert.equal(realClock["7-1731-3"], "pass");
 
     fixture.tokenLifecycle.fault("7-1720-1");
     const reversed = await run(LIFECYCLE, noControls);
@@ -61,6 +65,61 @@ test("lifecycle answer shape and request order are decided without a controlled 
     const uncached = await run(LIFECYCLE, noControls);
     assert.equal(uncached["7-1720-0"], "fail");
     assert.equal(uncached["7-1720-1"], "pass");
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a disposition that moves an ended grant's ending fails the first-ending records on a ticking clock", async () => {
+  let ticks = 0;
+  const fixture = await startClientFixture(undefined, confidential, undefined, undefined, {
+    clock: () => {
+      ticks += 1;
+      return CLOCK + 50 * ticks;
+    },
+  });
+  try {
+    for (const fault of ["S10-revocation-12a", "7-1731-0"] as const) {
+      fixture.tokenLifecycle.fault(fault);
+      // biome-ignore lint/performance/noAwaitInLoops: the two faults share one fixture and run in order.
+      const moved = await run(LIFECYCLE, fixture.tokenLifecycle);
+      assert.equal(moved["7-1720-0"], "pass", fault);
+      assert.equal(moved["7-1731-0"], "fail", fault);
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("lifecycle answer headers are parsed, not matched as substrings", async () => {
+  const fixture = await startClientFixture(undefined, confidential, undefined, undefined, { clock: () => CLOCK });
+  try {
+    const { controls: _unavailable, ...noControls } = fixture.tokenLifecycle;
+    const original = globalThis.fetch;
+    const rewrite = (headers: Record<string, string>) => async (input: string | URL | Request, init?: RequestInit) => {
+      const response = await original(input, init);
+      if (!String(input).includes("lifecycle")) {
+        return response;
+      }
+      const copy = new Headers(response.headers);
+      for (const [name, value] of Object.entries(headers)) {
+        copy.set(name, value);
+      }
+      return new Response(await response.text(), { status: response.status, headers: copy });
+    };
+    try {
+      globalThis.fetch = rewrite({
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "private, no-store",
+      });
+      assert.equal((await run(LIFECYCLE, noControls))["7-1720-0"], "pass");
+      globalThis.fetch = rewrite({ "Content-Type": "application/jsonx" });
+      assert.equal((await run(LIFECYCLE, noControls))["7-1720-0"], "fail");
+      globalThis.fetch = rewrite({ "Cache-Control": "no-store-not" });
+      assert.equal((await run(LIFECYCLE, noControls))["7-1720-0"], "fail");
+    } finally {
+      globalThis.fetch = original;
+    }
   } finally {
     await fixture.close();
   }
