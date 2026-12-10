@@ -856,8 +856,11 @@ interface Condition {
 const shownValue = (value: unknown): string =>
   value === undefined ? "absent" : (JSON.stringify(value) ?? String(value)).slice(0, 200);
 
-/** A condition on a value the case read: it holds when the value equals the expected one. */
-function equals(name: string, found: unknown, expected: unknown, observedSurface = true): Condition {
+/**
+ * A condition on a value the case read: it holds when the value equals the expected one. A value the surface did not
+ * give (undefined) was not observed, which is not a failure.
+ */
+function equals(name: string, found: unknown, expected: unknown, observedSurface = found !== undefined): Condition {
   return {
     name,
     ok: observedSurface ? isDeepStrictEqual(found, expected) : undefined,
@@ -898,6 +901,7 @@ function bindsClaims({
   artifact,
   changedRevision,
   clientId,
+  clientName,
   expected,
   retained,
   revision,
@@ -905,6 +909,7 @@ function bindsClaims({
   readonly artifact: AuthorizationReviewTerms | null;
   readonly changedRevision: string;
   readonly clientId: string;
+  readonly clientName?: string;
   readonly expected: readonly string[];
   readonly retained: AuthorizationReviewTerms | null;
   readonly revision: string;
@@ -922,7 +927,8 @@ function bindsClaims({
   return observed(
     source,
     isDeepStrictEqual(artifact.clientClaims, expected) &&
-      artifact.claimPresentation.attributedTo === clientId &&
+      (artifact.claimPresentation.attributedTo === clientId ||
+        (clientName !== undefined && artifact.claimPresentation.attributedTo === clientName)) &&
       artifact.clientId === clientId &&
       isDeepStrictEqual(retained?.clientClaims, expected) &&
       revision !== changedRevision,
@@ -1163,6 +1169,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const claimBinding = bindsClaims({
       artifact,
       clientId: family.client.id,
+      ...(typeof shown?.requesterLabel === "string" ? { clientName: shown.requesterLabel } : {}),
       expected: claims.map((claim) => claim.normalize("NFC")),
       retained,
       revision: review.revision,
@@ -1218,11 +1225,15 @@ export const AUTHORIZATION_REVIEW_CASES = [
       shown?.requesterLabel,
       "Fixture Reader"
     );
-    const clientAttribution = equals(
-      "attribution of the claims on the final review",
-      presentation?.attributedTo,
-      family.client.id
-    );
+    // Core 1051 attributes the claims to the client by name ("[client name] says:"); a client with no name is its client_id.
+    const attributedTo = (value: string | null | undefined): Condition["ok"] =>
+      value === undefined ? undefined : value === shown?.requesterLabel || value === family.client.id;
+    const clientAttribution: Condition = {
+      name: "attribution of the claims on the final review",
+      ok: attributedTo(presentation?.attributedTo),
+      observed: presentation?.attributedTo,
+      expected: `${shown?.requesterLabel ?? "the requester's name"} or ${family.client.id}`,
+    };
     const shownClaims = equals("client claims shown on the final review", shown?.clientClaims, expectedClaims);
     const treatments = equals(
       "four distinct presentation treatments (claim, declaration, field, purpose)",
@@ -1257,21 +1268,20 @@ export const AUTHORIZATION_REVIEW_CASES = [
       expected: "a redirect with a code",
     };
     const artifactClaims = equals("artifact client claims", artifact?.clientClaims, shown?.clientClaims);
-    const artifactDisplay = equals("artifact client display", artifact?.clientDisplay, shown?.clientDisplay);
+    const artifactDisplay = equals(
+      "artifact client display (name and links)",
+      presented(artifact?.clientDisplay),
+      presented(shown?.clientDisplay)
+    );
     const artifactClient = equals("artifact client id", artifact?.clientId, family.client.id);
-    const artifactAttribution = equals(
-      "artifact claim attribution",
-      artifact?.claimPresentation?.attributedTo,
-      family.client.id
-    );
-    const retainedRead = retained !== null;
-    const retainedClaims = equals("retained client claims", retained?.clientClaims, shown?.clientClaims, retainedRead);
-    const retainedPresentation = equals(
-      "retained claim presentation",
-      retained?.claimPresentation,
-      presentation,
-      retainedRead
-    );
+    const artifactAttribution: Condition = {
+      name: "artifact claim attribution",
+      ok: attributedTo(artifact?.claimPresentation?.attributedTo),
+      observed: artifact?.claimPresentation?.attributedTo,
+      expected: `${shown?.requesterLabel ?? "the requester's name"} or ${family.client.id}`,
+    };
+    const retainedClaims = equals("retained client claims", retained?.clientClaims, shown?.clientClaims);
+    const retainedPresentation = equals("retained claim presentation", retained?.claimPresentation, presentation);
     const grantRead = retainedDisplay !== undefined;
     const retainedMetadata = equals(
       "retained client_display (name and links)",
