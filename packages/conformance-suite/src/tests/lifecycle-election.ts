@@ -6,8 +6,17 @@ import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
-import { DAY, HOUR, T0 } from "./held-data.ts";
 import { entry, lifecycleCase, lifecycleControlGap, matches, object, time } from "./lifecycle-case.ts";
+import {
+  beforeEnding,
+  isShortGrant,
+  issueShortGrant,
+  sleepUntil,
+  tooSlowForShortGrant,
+  waitPastEnding,
+} from "./lifecycle-real-expiry.ts";
+
+const ELECTION_GAP_MS = 1100;
 
 function hasLifecycleAnswer(response: PdppResponse, grant: LifecycleGrantFixture): boolean {
   const answer = entry(response, grant);
@@ -32,13 +41,12 @@ function matchesInstruction(
 }
 
 async function elect(fixture: LifecycleFixture) {
-  const expiresAt = T0 + 5 * DAY;
-  const grant = await fixture.issue({ expiresAt, tokenExpiresAt: expiresAt });
-  if (!grant || grant.expiresAt !== expiresAt) {
-    return null;
+  const issued = await issueShortGrant(fixture);
+  if (!isShortGrant(issued)) {
+    return issued;
   }
-  const election = await fixture.ownerErase(grant.grantId, "at-end");
-  return { grant, election };
+  const election = await fixture.ownerErase(issued.grant.grantId, "at-end");
+  return { ...issued, election };
 }
 
 const survivesRestore = lifecycleCase(
@@ -55,10 +63,10 @@ const survivesRestore = lifecycleCase(
       );
     }
     const setup = await elect(fixture);
-    if (!setup) {
-      return notRun(reason.fixture("grant-with-controlled-future-expiry", "No grant with a controlled future expiry."));
+    if (!("election" in setup)) {
+      return setup;
     }
-    const { grant, election } = setup;
+    const { grant, deadline, election } = setup;
     const { instruction } = election;
     if (!(election.acknowledged && instruction)) {
       return notRun(
@@ -70,7 +78,9 @@ const survivesRestore = lifecycleCase(
     }
     const durable = await fixture.captureMain();
     await fixture.restoreMain(durable);
-    await fixture.advanceTo(grant.expiresAt - 2 * HOUR);
+    if (!beforeEnding(deadline)) {
+      return tooSlowForShortGrant();
+    }
     const beforeExpiry = await query(grant);
     if (beforeExpiry.status !== 200 || !hasLifecycleAnswer(beforeExpiry, grant)) {
       return inconclusive(`Restored lifecycle query returned no answer (${beforeExpiry.status}).`);
@@ -82,14 +92,13 @@ const survivesRestore = lifecycleCase(
     if (!matches(entry(beforeExpiry, grant), "active", "permitted") || readBeforeExpiry !== 200) {
       return fail("The restored advance election ended reads or held-data permission before expiry.");
     }
-    await fixture.advanceTo(grant.expiresAt);
+    await waitPastEnding(deadline);
     const expiryReply = await query(grant);
     if (expiryReply.status !== 200 || !hasLifecycleAnswer(expiryReply, grant)) {
       return inconclusive(`Expiry lifecycle query returned no answer (${expiryReply.status}).`);
     }
     const expired = entry(expiryReply, grant);
-    return matches(expired, "expired", "erase", grant.expiresAt) &&
-      matchesInstruction(expired, instruction, grant.expiresAt)
+    return matches(expired, "expired", "erase", deadline) && matchesInstruction(expired, instruction, deadline)
       ? pass()
       : fail("The restored advance election did not preserve the original instruction or expiry.");
   },
@@ -103,7 +112,10 @@ const becomesImmediate = lifecycleCase(
   "protocol-visible",
   async (fixture, query) => {
     const setup = await elect(fixture);
-    if (!(setup?.election.acknowledged && setup.election.instruction)) {
+    if (!("election" in setup)) {
+      return setup;
+    }
+    if (!(setup.election.acknowledged && setup.election.instruction)) {
       return notRun(
         reason.fixture(
           "accepted-advance-election-with-identity",
@@ -111,10 +123,11 @@ const becomesImmediate = lifecycleCase(
         )
       );
     }
-    const { grant } = setup;
+    const { grant, deadline } = setup;
     const elected = setup.election.instruction;
-    await fixture.advanceTo(T0 + HOUR);
-    const effectiveAt = T0 + 3 * HOUR;
+    if (!beforeEnding(deadline)) {
+      return tooSlowForShortGrant();
+    }
     const beforeEffective = await query(grant);
     if (beforeEffective.status !== 200 || !hasLifecycleAnswer(beforeEffective, grant)) {
       return inconclusive(`Pre-effective lifecycle query returned no answer (${beforeEffective.status}).`);
@@ -122,7 +135,11 @@ const becomesImmediate = lifecycleCase(
     if (!matches(entry(beforeEffective, grant), "active", "permitted")) {
       return fail("The advance election denied a positive assessment before it was effective.");
     }
-    await fixture.advanceTo(effectiveAt);
+    // Let the clock move on from the election, so a re-accepted instruction shows a later acceptance time.
+    await sleepUntil(Date.now() + ELECTION_GAP_MS);
+    if (!beforeEnding(deadline)) {
+      return tooSlowForShortGrant();
+    }
     const immediate = await fixture.ownerErase(grant.grantId, "now");
     if (!immediate.acknowledged) {
       return fail("The owner could not make an existing advance instruction immediately effective.");
@@ -132,10 +149,19 @@ const becomesImmediate = lifecycleCase(
       return inconclusive(`Effective lifecycle query returned no answer (${effectiveReply.status}).`);
     }
     const first = entry(effectiveReply, grant);
-    if (!(matches(first, "revoked", "erase", effectiveAt) && matchesInstruction(first, elected, effectiveAt))) {
+    // The immediate ending is the instant the product answered. It must come before the original ending,
+    // and it is the instant the instruction becomes effective.
+    const effectiveAt = time(first.ended_at);
+    if (
+      !(
+        Number.isFinite(effectiveAt) &&
+        effectiveAt < deadline &&
+        matches(first, "revoked", "erase", effectiveAt) &&
+        matchesInstruction(first, elected, effectiveAt)
+      )
+    ) {
       return fail("Making the instruction effective changed its original identity or acceptance record.");
     }
-    await fixture.advanceTo(T0 + 5 * HOUR);
     await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" });
     await fixture.ownerErase(grant.grantId, "at-end");
     await fixture.ownerErase(grant.grantId, "now");
@@ -148,7 +174,7 @@ const becomesImmediate = lifecycleCase(
         )
       );
     }
-    await fixture.advanceTo(grant.expiresAt + HOUR);
+    await waitPastEnding(deadline);
     const retriedReply = await query(grant);
     const newGrantReply = await query(next);
     if (

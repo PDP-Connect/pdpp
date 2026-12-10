@@ -18,6 +18,11 @@ import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 import type { Patch } from "./fixtures/lifecycle-decided.ts";
 import { expectOutcomes, targetWith } from "./fixtures/lifecycle-decided.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { realExpiry } from "../src/tests/lifecycle-real-expiry.ts";
+
+// The short grants these cases watch end on the real clock; the stand-in has no latency, so the waits stay short.
+realExpiry.lifetimeMs = 3200;
+realExpiry.marginMs = 600;
 
 const durability = (suffix: string) => LIFECYCLE_DURABILITY_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
 const row = (suffix: string, label: string, patch: Patch, expected: string, defect?: LifecycleDefect) =>

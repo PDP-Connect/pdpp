@@ -16,6 +16,13 @@ import { INPUT, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
 import { clockStateNeeded, endedByAssessment } from "./lifecycle-clock.ts";
+import {
+  beforeEnding,
+  isShortGrant,
+  issueShortGrant,
+  tooSlowForShortGrant,
+  waitPastEnding,
+} from "./lifecycle-real-expiry.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
 import {
   endedAsAnswered,
@@ -206,27 +213,27 @@ const expiry = (advanceElection: boolean) =>
           reason.control("lifecycleDeployment.open.read", "No normal read endpoint for a before and after control.")
         );
       }
-      const deadline = T0 + DAY;
-      const grant = await fixture.issue({ expiresAt: deadline, tokenExpiresAt: deadline });
-      if (
-        !grant ||
-        grant.expiresAt !== deadline ||
-        grant.tokenExpiresAt < deadline ||
-        (await fixture.read(grant.accessToken)) !== 200
-      ) {
+      const issued = await issueShortGrant(fixture);
+      if (!isShortGrant(issued)) {
+        return issued;
+      }
+      const { grant, deadline } = issued;
+      if (grant.tokenExpiresAt < deadline || (await fixture.read(grant.accessToken)) !== 200) {
         return notRun(reason.fixture("successful-pre-expiry-read", "No working read before grant expiry."));
       }
       if (advanceElection && !(await fixture.ownerErase(grant.grantId, "at-end")).acknowledged) {
         return fail("The AS did not acknowledge the advance election.");
       }
-      await fixture.advanceTo(deadline - 2 * HOUR);
+      if (!beforeEnding(deadline)) {
+        return tooSlowForShortGrant();
+      }
       if (
         !matches(entry(await query(grant), grant), "active", "permitted") ||
         (await fixture.read(grant.accessToken)) !== 200
       ) {
         return fail("Expiry or an advance election ended reads before the reviewed expiry.");
       }
-      await fixture.advanceTo(deadline);
+      await waitPastEnding(deadline);
       const afterResponse = await query(grant);
       const after = entry(afterResponse, grant);
       const { value: expiredRead, exchanges: expiredExchange } = await recorded(
@@ -777,14 +784,18 @@ const staleElection = lifecycleCase(
     if (!(fixture.captureMain && fixture.restoreMain)) {
       return lifecycleControlGap(fixture, ["captureMain", "restoreMain"], "No declared restore or replica controls.");
     }
-    const scheduledEnd = T0 + 2 * DAY;
-    const grant = await fixture.issue({ expiresAt: scheduledEnd });
-    if (!(grant && (await fixture.ownerErase(grant.grantId, "at-end")).acknowledged)) {
+    const issued = await issueShortGrant(fixture);
+    if (!isShortGrant(issued)) {
+      return issued;
+    }
+    const { grant, deadline: scheduledEnd } = issued;
+    if (!(await fixture.ownerErase(grant.grantId, "at-end")).acknowledged) {
       return notRun(reason.fixture("advance-erasure-election", "No advance erasure election could be staged."));
     }
     const snapshot = await fixture.captureMain();
-    const effective = T0 + 2 * HOUR;
-    await fixture.advanceTo(effective);
+    if (!beforeEnding(scheduledEnd)) {
+      return tooSlowForShortGrant();
+    }
     if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
       return notRun(
         reason.fixture(
@@ -794,14 +805,17 @@ const staleElection = lifecycleCase(
       );
     }
     const authoritative = entry(await query(grant), grant);
+    // The immediate request's own effective time, as the product answered it, must lie before the scheduled end.
+    const effective = time(object(authoritative.erasure).effective_at);
     if (
-      !matches(authoritative, "revoked", "erase", effective) ||
-      time(object(authoritative.erasure).effective_at) !== effective
+      !Number.isFinite(effective) ||
+      effective >= scheduledEnd ||
+      !matches(authoritative, "revoked", "erase", effective)
     ) {
       return fail("The immediate request did not supersede the scheduled effective time.");
     }
     await fixture.restoreMain(snapshot);
-    await fixture.advanceTo(scheduledEnd + HOUR);
+    await waitPastEnding(scheduledEnd);
     const response = await query(grant);
     if (
       response.status === 503 &&
@@ -1533,9 +1547,12 @@ const heldDataAtExpiry = (elected: boolean) =>
       : "An expired grant with no election answers expired and permitted.",
     "protocol-visible",
     async (fixture, query) => {
-      const deadline = T0 + DAY;
-      const grant = await fixture.issue({ expiresAt: deadline, tokenExpiresAt: deadline });
-      if (!grant || grant.expiresAt !== deadline || !matches(entry(await query(grant), grant), "active", "permitted")) {
+      const issued = await issueShortGrant(fixture);
+      if (!isShortGrant(issued)) {
+        return issued;
+      }
+      const { grant, deadline } = issued;
+      if (!matches(entry(await query(grant), grant), "active", "permitted")) {
         return notRun(
           reason.fixture("active-grant-with-controlled-expiry", "No observable active grant with a controlled expiry.")
         );
@@ -1543,7 +1560,13 @@ const heldDataAtExpiry = (elected: boolean) =>
       if (elected && !(await fixture.ownerErase(grant.grantId, "at-end")).acknowledged) {
         return notRun(reason.fixture("acknowledged-advance-deletion", "No acknowledged advance deletion election."));
       }
-      await fixture.advanceTo(deadline);
+      if (!beforeEnding(deadline)) {
+        return tooSlowForShortGrant();
+      }
+      if (!matches(entry(await query(grant), grant), "active", "permitted")) {
+        return fail("An advance election or the approaching expiry changed the grant before its ending.");
+      }
+      await waitPastEnding(deadline);
       const response = await query(grant);
       const answer = entry(response, grant);
       if (isNonDecision(response.status) || Object.keys(answer).length === 0) {
