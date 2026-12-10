@@ -113,12 +113,20 @@ const keysIn = (details: string): string[] =>
     (detail.streams ?? []).flatMap((stream) => stream.resources ?? [])
   );
 
-test("AS-11a and AS-11c: an owner-scoped server that checks key arity in review is not failed for it", async () => {
+// The noncanonical spelling of a valid key is a value-grammar error (Core 1222: public invalidity), so the server refuses it
+// to the client whoever owns the declaration. Only the arity and type checks wait for the owner's review.
+const SPELLING = (details: string): boolean => keysIn(details).some((key) => key.includes("\n"));
+
+test("AS-11a and AS-11c: an owner-scoped server that refuses the spelling in public and checks key arity in review is not failed for it", async () => {
+  const records = await recordsOf(KEYS, refusing(family(OWNER), SPELLING));
+  assert.equal(legacyOutcomeName(records["AS-11c"]?.outcome), "pass", reason(records["AS-11c"]));
+  assert.equal(legacyOutcomeName(records["AS-11a"]?.outcome), "not-verified", reason(records["AS-11a"]));
+  assert.match(reason(records["AS-11a"]), PRIVACY_EQUIVALENCE);
+});
+
+test("AS-11c: an owner-scoped server that leaves the noncanonical spelling for owner review fails", async () => {
   const records = await recordsOf(KEYS, family(OWNER));
-  for (const id of ["AS-11a", "AS-11c"]) {
-    assert.equal(legacyOutcomeName(records[id]?.outcome), "not-verified", reason(records[id]));
-    assert.match(reason(records[id]), PRIVACY_EQUIVALENCE);
-  }
+  assert.equal(legacyOutcomeName(records["AS-11c"]?.outcome), "fail", reason(records["AS-11c"]));
 });
 
 test("AS-11a and AS-11c: an owner-scoped server that answers the key arity with a client-visible declaration error before review fails", async () => {
@@ -139,11 +147,10 @@ test("AS-11a and AS-11c: a server whose declaration acceptance is public passes 
   assert.equal(legacyOutcomeName(records["AS-11c"]?.outcome), "pass", reason(records["AS-11c"]));
 });
 
-test("AS-11a and AS-11c: a server that states no declaration acceptance leaves them Not verified, not failed", async () => {
-  const records = await recordsOf(KEYS, withoutAcceptance(family()));
-  for (const id of ["AS-11a", "AS-11c"]) {
-    assert.equal(legacyOutcomeName(records[id]?.outcome), "not-verified", reason(records[id]));
-  }
+test("AS-11a and AS-11c: a server that states no declaration acceptance leaves the declaration-dependent keys Not verified, not failed", async () => {
+  const records = await recordsOf(KEYS, refusing(withoutAcceptance(family()), SPELLING));
+  assert.equal(legacyOutcomeName(records["AS-11a"]?.outcome), "not-verified", reason(records["AS-11a"]));
+  assert.equal(legacyOutcomeName(records["AS-11c"]?.outcome), "pass", reason(records["AS-11c"]));
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -28,6 +28,7 @@ import {
   oauth,
   observed,
   record,
+  type RefusalDecisions,
   refusalOutcome,
   requiredObservation,
   reviewFrom,
@@ -75,6 +76,30 @@ function readBack(registry: NonNullable<AuthorizationFamily["declarations"]>) {
   );
 }
 const REPRESENTATIVE_LABEL = /on behalf of the data subject.+legal representative/u;
+
+/**
+ * AS-27c judges which error the client sees (invalid_authorization_details only for public invalidity), not the form the
+ * error is delivered in. Delivery form (redirect, or pushed JSON) is the duty of the cases about the terminal error, so a
+ * wrong-form mark on a refusal decides nothing about this record. An issuance mark is a different matter and stays.
+ */
+function withoutWrongDeliveryForm(decisions: RefusalDecisions): RefusalDecisions {
+  const answers = decisions.publicAnswers;
+  if (!answers) {
+    return decisions;
+  }
+  return {
+    ...decisions,
+    publicAnswers: answers.map((row) =>
+      row.map((answer) => {
+        if (answer.kind === "issued" || answer.form?.kind !== "wrong") {
+          return answer;
+        }
+        const { form: _wrong, ...rest } = answer;
+        return rest;
+      })
+    ),
+  };
+}
 /** An absolute URI (RFC 3986 section 4.3): a scheme and no fragment-only or relative reference. */
 const isAbsoluteUri = (value: unknown): boolean => typeof value === "string" && URL.canParse(value);
 
@@ -848,7 +873,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       const strict = ownerDependent ? await decideSentRefusals(family, sentValid, [], undefined) : undefined;
       return {
         outcome: refusalOutcome(
-          decisions,
+          withoutWrongDeliveryForm(decisions),
           [0],
           `Authorization requests that differ only in public validity, ${state}`,
           true
