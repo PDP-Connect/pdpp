@@ -106,6 +106,15 @@ async function issueBounded(family: AuthorizationFamily, detail: Detail) {
     }
     return result;
   } catch (error) {
+    // The owner's page itself would not offer Approve for the request. A page that refuses is the product's own answer.
+    const stopped = stopOutcomeOf(error);
+    if (
+      stopped?.outcome === "not-run" &&
+      stopped.reason.code === "control:owner-decision.page" &&
+      stopped.reason.text.startsWith("The owner page disabled Approve")
+    ) {
+      return refused(stopped.reason.text.replace(/ \(https?:\/\/\S+\)$/u, ""));
+    }
     if (
       error instanceof ProductAnswer &&
       error.member === "authorization.review" &&
