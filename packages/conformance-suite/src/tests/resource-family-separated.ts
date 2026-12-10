@@ -1052,14 +1052,22 @@ function presetContext(
 }
 
 const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change", ["7-1387-5"], async (family) => {
-  const facet = await open(family);
+  // Core 1387, 1407 and 1317 hold on a co-located RS too, so the separated fixture is not required. The case judges the
+  // client read only once a changed preset is shown in effect: the issued grant must name the revised declaration.
+  const facet = await openOrLocal(family);
   const publish = needed(
-    facet.publishPreset,
-    reason.control("resources.publishPreset", "A disposable source whose selection preset can be revised")
+    facet?.publishPreset,
+    reason.fixture(
+      "preset-change-in-effect",
+      "A source preset change shown in effect by a declaration or metadata read before the client read"
+    )
   );
   const issue = needed(
-    facet.grantFromPreset,
-    reason.control("resources.grantFromPreset", "An ordinary issued grant from the named source preset")
+    facet?.grantFromPreset,
+    reason.fixture(
+      "preset-change-in-effect",
+      "A grant issued from the revised preset, showing the change in effect before the client read"
+    )
   );
   const { instances, streams, titles } = family.fixture.cast;
   const preset = "disposable-reader";

@@ -386,3 +386,29 @@ test("an owner sync token that survives a view change fails view binding, and th
     }
   );
 });
+
+test("owner view binding is Not run when owner metadata shows the view did not resolve to a different field set", async () => {
+  const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2253b"));
+  assert.ok(testCase);
+  await behind(
+    (peer) => ({
+      edit: ({ headers, url }, answer) => {
+        const isMetadata = url.pathname.endsWith(`/streams/${peer.fixture.cast.streams.primary}`);
+        if (headers.authorization !== `Bearer ${peer.ownerToken}` || answer.status !== 200 || !isMetadata) {
+          return answer;
+        }
+        // The product keeps publishing the original field set after the republish.
+        const body = parsed(answer);
+        return json(answer, {
+          ...body,
+          views: rows(body.views).map((view) => ({ ...object(view), fields: ["id", "title"] })),
+        });
+      },
+    }),
+    async (family) => {
+      const [result] = await runFamilyAssertions(testCase, { families: { resources: family } });
+      assert.equal(result?.outcome, "not-run", JSON.stringify(result));
+      assert.ok(JSON.stringify(result).includes("view-resolves-to-different-field-set"));
+    }
+  );
+});

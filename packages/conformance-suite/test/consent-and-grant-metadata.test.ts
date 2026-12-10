@@ -14,7 +14,7 @@ import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 const SHORT_CACHE_SECONDS = 1;
 cacheLapse.seconds = 1.5;
 const MISSING_AS_INPUT = /nullable .* field|classified client registration inventory/u;
-const MISSING_RS_INPUT = /selection preset can be revised|attach an unrecognized URI/u;
+const MISSING_RS_INPUT = /preset change shown in effect|attach an unrecognized URI/u;
 
 for (const [id, sibling] of [
   ["5.6-13", "5.R879-1"],
