@@ -3997,10 +3997,10 @@ const changedRetry = defineCase(
       recorded.status === 200,
       reason.fixture("acknowledged-keep-revocation", "Acknowledged revocation that recorded keep")
     );
-    const before = lifecycleObservation(await as.lifecycle(first.id), first.id);
+    const before = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
     // The retry presents the same credential with a different disposition; whatever the answer, the lifecycle state decides.
     await as.revoke(refresh, { pdpp_disposition: "delete" }).catch(() => undefined);
-    const after = lifecycleObservation(await as.lifecycle(first.id), first.id);
+    const after = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
     return lifecycleCheck(
       "Lifecycle answer after a retry of a keep revocation that carries delete",
       after,
