@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-import { decidingRun } from "../harness/case-exchanges.ts";
 import { approvedTermsProblem, grantTermDifferences } from "../harness/approved-grant-terms.ts";
 import { frozenInstanceIds, frozenWindowMatches } from "../harness/grant-readback.ts";
 import { grantSchemaViolations, REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
@@ -991,10 +990,9 @@ export const OPERATOR_HTTP_CASES = [
           )
         );
       }
-      // The verdict rests on this one read of the resource's well-known path; it cites no HTTP answer itself.
-      const observed = await decidingRun(() =>
-        request(resource.origin, knownPath(resource, "oauth-protected-resource"), { redirect: "manual" })
-      );
+      const observed = await request(resource.origin, knownPath(resource, "oauth-protected-resource"), {
+        redirect: "manual",
+      });
       const body = object(observed.json);
       const issuers = body?.authorization_servers;
       if (
@@ -1013,7 +1011,7 @@ export const OPERATOR_HTTP_CASES = [
       }
       return typeof body.resource_name === "string" && body.resource_name.trim()
         ? pass([observed.evidence])
-        : warning("The resource metadata omitted a human-readable resource_name.");
+        : warning("The resource metadata omitted a human-readable resource_name.", [observed.evidence]);
     }
   ),
   operatorCase(
