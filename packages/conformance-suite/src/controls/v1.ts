@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+/** A way the deployment can come back with history that omits an acknowledged terminal event (Core 1814, 1817-1828). */
+export type RestorePath = "backup" | "stale-replica" | "history-loss";
+
 export const PDPP_CONFORMANCE_CONTROLS_V1 = "pdpp-conformance-controls/1" as const;
 
 type OpaqueRef = string;
@@ -104,7 +107,7 @@ export interface ControlRequestsV1 {
     readonly action: "stop" | "restart";
     readonly deployment: OpaqueRef;
     /** Restore from a backup taken before a terminal event, from a stale replica, or after history loss (Core 1817-1828, D1, D1a, D4). */
-    readonly restoreFrom?: "backup" | "stale-replica" | "history-loss";
+    readonly restoreFrom?: RestorePath;
     /** The acknowledged terminal event that the restored state may lack (Core 1817-1828, D1, D1a, D4). */
     readonly terminalEvent?: OpaqueRef;
     /** The backup to restore, as the deployment's own capture named it. Absent: the deployment's latest backup. */

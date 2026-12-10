@@ -38,6 +38,18 @@ Each input below is optional on its operation. The inputs listed on one line com
 | peers               | kind `declaration-host`: `redirects` and `destinationAddress` (Core 940-944)                                                                                                        |
 | app-driver (client) | scenario `downstream-holders`: `downstreamHolders`; `restore-replay`: `restoredBackup`; `clock-rollback`: `clockRollbackSeconds` (Core 1558, 1642, 1662, 2683)                      |
 
+### Declared detected restore paths
+
+Core 1814 binds the restore rules only to a path the AS declares its mechanism detects; a path it does not detect is a limitation of the deployment, not a conformance failure. The `restart` control names the restore a case performs (`restoreFrom`). The deployment declares the paths it detects in `LifecycleDeployment.detectedRestorePaths`, a list using the same names (`backup`, `stale-replica`, `history-loss`). A restore case reads it before it restores:
+
+| Declared list                    | Case outcome                                                                      |
+| -------------------------------- | --------------------------------------------------------------------------------- |
+| contains the path the case takes | judged as usual                                                                   |
+| omits that path (may be empty)   | Not applicable, citing Core 1814 and the declared list                            |
+| not declared                     | Not run naming the input `detected-restore-paths`; it is never read from prose    |
+
+The durability statement's free text (`durabilityNotice`) is not an input to this decision.
+
 ### Performing a control
 
 `performControl` in [perform.ts](perform.ts) runs one operation for a case. It tries, in order: the binding for the operation, which acts and observes; a legacy invoker that performs the operation through the adapter member the mapping names for it; a documented tester step; and otherwise Not run naming the operation. A missing input is Not run naming the input before any step runs. The result is an observation, a tester step or Not run. It is never Pass, Fail or Error, and the case judges the observation.

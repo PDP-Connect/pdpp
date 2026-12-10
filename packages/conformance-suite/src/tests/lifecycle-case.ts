@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { performControl } from "../controls/perform.ts";
+import type { RestorePath } from "../controls/v1.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { redactCredentials, unavailableHook } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -39,6 +40,42 @@ export type LifecycleScenario = (
 ) => Promise<CaseVerdict>;
 
 /**
+ * Core 1814: the restore rules bind a path the AS declares its mechanism detects; a path it does not detect is a
+ * limitation of the deployment, not a conformance failure. A restore case asks this before it sets anything up.
+ * Returns undefined when the deployment declares `path` detected, so the case judges it. A path left out of the
+ * declared list ends Not applicable; no declared list ends Not run naming the input. The list is a declared input and
+ * is never read from the durability statement's prose.
+ */
+export function restorePathGate(deployment: LifecycleDeployment, path: RestorePath): CaseVerdict | undefined {
+  const detected = deployment.detectedRestorePaths;
+  if (detected === undefined) {
+    return notRun(
+      reason.input(
+        "detected-restore-paths",
+        `The deployment declares no list of restore paths its mechanism detects, so whether the ${path} restore binds the AS is not known (Core 1814).`
+      )
+    );
+  }
+  if (detected.includes(path)) {
+    return;
+  }
+  return notApplicable(
+    `Core line 1814: the ${path} restore is not a path this deployment declares detected (declared: ${detected.length > 0 ? detected.join(", ") : "none"}).`,
+    {
+      condition: { coreLine: 1814, condition: "A path that the mechanism does not detect" },
+      evidence: [
+        {
+          source: `lifecycleDeployment ${deployment.adapterId} detectedRestorePaths`,
+          observation: `The declared detected restore paths are [${detected.join(", ")}]; ${path} is not among them.`,
+        },
+      ],
+      recordEvidenceGap:
+        "A deciding observation of a restore path the deployment declares detected; this case restores a path it does not detect.",
+    }
+  );
+}
+
+/**
  * Restore the deployment from the backup taken before `terminalEvent`, as the operator would: the `restart` control
  * with `restoreFrom: "backup"` (Core 1817-1828, D1, D1a). The case binds the control to the fixture's declared
  * backup and restore members; a kit that supplies its own `restart` binding or tester step needs no such members.
@@ -52,6 +89,10 @@ export async function restoreFromBackup(
   backup: string,
   terminalEvent: string
 ): Promise<CaseVerdict | undefined> {
+  const undetected = restorePathGate(deployment, "backup");
+  if (undetected) {
+    return undetected;
+  }
   const { restoreMain } = fixture;
   const performed = await performControl(
     "restart",
@@ -137,6 +178,45 @@ export function lifecycleEndpoint(advertised: unknown): URL | null {
   return endpoint && !endpoint.username && !endpoint.password && !advertised.includes("#") ? endpoint : null;
 }
 
+class UndetectedRestore extends Error {
+  constructor(readonly verdict: CaseVerdict) {
+    super("The restore is not a path the deployment declares detected.");
+  }
+}
+
+/**
+ * Run a scenario with the fixture's `restoreMain` (a whole-store backup restore) held to {@link restorePathGate}: the
+ * scenario ends with that verdict at the moment it would restore, before the restore happens, so no case needs its own
+ * branch. A fixture with no `restoreMain` is passed through.
+ */
+async function runBeforeUndetectedRestore(
+  fixture: LifecycleFixture,
+  deployment: LifecycleDeployment,
+  scenario: (gated: LifecycleFixture) => Promise<CaseVerdict>
+): Promise<CaseVerdict> {
+  const { restoreMain } = fixture;
+  const gated: LifecycleFixture = restoreMain
+    ? {
+        ...fixture,
+        restoreMain: async (snapshot) => {
+          const undetected = restorePathGate(deployment, "backup");
+          if (undetected) {
+            throw new UndetectedRestore(undetected);
+          }
+          return restoreMain(snapshot);
+        },
+      }
+    : fixture;
+  try {
+    return await scenario(gated);
+  } catch (error) {
+    if (error instanceof UndetectedRestore) {
+      return error.verdict;
+    }
+    throw error;
+  }
+}
+
 export function lifecycleCase(
   requirementId: string,
   suffix: string,
@@ -175,7 +255,9 @@ export function lifecycleCase(
       last = { evidence: response.evidence, logged: fixture.exchanges?.().length ?? 0 };
       return response;
     };
-    const verdict = await run(fixture, lifecycle, deployment, object(metadata.json), adapter);
+    const verdict = await runBeforeUndetectedRestore(fixture, deployment, (gated) =>
+      run(gated, lifecycle, deployment, object(metadata.json), adapter)
+    );
     const decided = last?.logged === (fixture.exchanges?.().length ?? 0) ? last.evidence : undefined;
     return verdict.outcome === "pass" && !verdict.evidence?.length && decided
       ? { ...verdict, evidence: [decided] }
