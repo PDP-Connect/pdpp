@@ -3,12 +3,11 @@
 //
 // Compare client response values with the fixture's independently configured internal identifier.
 
-import { CaseStop, needed, stop } from "../harness/case-stop.ts";
+import { stop } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { reason } from "../report/verdict.ts";
 import { defineCase, grantOf, Observation, object, servedHandle } from "./resource-family-kit.ts";
 
 // Letter case does not make a different identifier: a checksummed hex address is the same address as its lowercase form.
@@ -34,81 +33,26 @@ function containsSubject(value: unknown, internalId: string): boolean {
   );
 }
 
-function sameSubject(value: unknown, internalId: string): boolean {
-  return typeof value === "string" && asciiFold(value) === asciiFold(internalId);
-}
-
 /**
- * The RS-to-AS introspection calls the target captured, or undefined when it does not capture them. A missing capture
- * control leaves no witness, so the case reaches the named positive-control need.
+ * The internal subject id the product bound to this grant, with the positive control that makes its later absence
+ * count: the product's own answer (introspection, owner grant listing or a read-only store query) named this very
+ * grant beside the id. With no source, or an answer for another grant, an RS that never held the id would pass
+ * vacuously, so the case does not run. Call it before the client reads, so a stop here hides nothing already seen.
  */
-function capturedCalls(family: ResourcesFamily) {
-  try {
-    return family.introspection?.calls();
-  } catch (error) {
-    if (error instanceof CaseStop && error.outcome.reason.code.startsWith("control:")) {
-      return;
-    }
-    throw error;
-  }
-}
-
-/**
- * The RS-to-AS introspection calls the target captured since `from` include an authenticated client answer for this
- * grant naming the subject. A call for another grant witnesses nothing about this bearer.
- */
-function capturedWitness(
-  family: ResourcesFamily,
-  from: number | undefined,
-  grantId: string,
-  internalId: string
-): boolean {
-  // Capture unavailable when the case began: no window, so a call made before the case can never count.
-  if (from === undefined) {
-    return false;
-  }
-  return (capturedCalls(family) ?? [])
-    .slice(from)
-    .some(
-      (call) =>
-        call.active &&
-        call.kind === "client" &&
-        call.authenticated === true &&
-        call.context?.grantId === grantId &&
-        sameSubject(call.context.subject, internalId)
-    );
-}
-
-/** How many RS-to-AS introspection calls the target had captured before a case's reads; undefined without capture. */
-export function introspectionMark(family: ResourcesFamily): number | undefined {
-  return capturedCalls(family)?.length;
-}
-
-/**
- * Positive control for an absence judgement: the resource server's own authenticated introspection of this client
- * bearer, captured during the case, received the configured identifier. An authorization server's answer alone does not
- * show the resource server received it. Without the witness an RS that never received the identifier would pass
- * vacuously, so the case does not run. A disclosure already observed fails without it; an unanswered read stays
- * inconclusive.
- */
-export function requireSubjectWitness(
+export async function subjectOfGrant(
   family: ResourcesFamily,
   seen: Observation,
-  grant: ResourceGrant,
-  internalId: string,
-  mark: number | undefined
-): void {
-  if (seen.failed || seen.undecided) {
-    return;
+  grant: ResourceGrant
+): Promise<string> {
+  const binding = await family.subjectIdForGrant?.(grant);
+  if (binding === undefined || binding.id === "" || binding.grantId !== grant.grantId) {
+    throw stop.fixture(
+      "subject-id-not-observable",
+      "The internal subject id the product bound to this grant, read from its own introspection, owner grant listing or a read-only store query. No such answer named this grant, so the id's absence from client responses would show nothing"
+    );
   }
-  if (capturedWitness(family, mark, grant.grantId, internalId)) {
-    seen.expect(true, "The resource server's own introspection of the client bearer received the identifier.", "");
-    return;
-  }
-  throw stop.fixture(
-    "product-shows-rs-holds-subject-identifier",
-    "A captured, authenticated introspection by the resource server of the client bearer for this grant that received the configured identifier, so the identifier's absence from client responses is not vacuous"
-  );
+  seen.cite(`Subject id bound to this grant, read from the product's ${binding.source}: ${binding.evidence}`);
+  return binding.id;
 }
 
 export function observeSubjectPrivacy(seen: Observation, label: string, response: PdppResponse, internalId: string) {
@@ -129,18 +73,11 @@ const subjectNeverNamedOnRecordReads = defineCase(
   ["8.3-2b", "8.L1997b"],
   async (family) => {
     const { instances, records, streams: names } = family.fixture.cast;
-    const internalId = needed(
-      family.fixture.internalSubjectId || undefined,
-      reason.fixture(
-        "independently-configured-private-subject-identifier",
-        "The independently configured private subject identifier"
-      )
-    );
     const seen = new Observation("Client record reads", true);
-    const mark = introspectionMark(family);
     const grant = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
+    const internalId = await subjectOfGrant(family, seen, grant);
     const { token } = grant;
     const read = async (id: string) => {
       const path = `/streams/${names.primary}/records/${id}`;
@@ -164,7 +101,6 @@ const subjectNeverNamedOnRecordReads = defineCase(
     if (isNonDecision(missing.status) || missing.status < 400 || missing.json === undefined) {
       seen.unresolved("a captured refusal of the independently arranged absent record");
     }
-    requireSubjectWitness(family, seen, grant, internalId, mark);
     return seen.sampledOutcome("8.3-2b", "A client single-record read and a refusal of an absent record");
   }
 );

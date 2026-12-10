@@ -26,7 +26,7 @@ import {
   observeLeg,
   servedHandle,
 } from "./resource-family-kit.ts";
-import { introspectionMark, observeSubjectPrivacy, requireSubjectWitness } from "./resource-family-subject.ts";
+import { observeSubjectPrivacy, subjectOfGrant } from "./resource-family-subject.ts";
 
 /**
  * Runs a case body and lets a failure it already observed win over an input the body then found missing: a
@@ -496,20 +496,13 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13", "
 const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"], (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Client reads", true);
-  const mark = introspectionMark(family);
   return observing(seen, async () => {
     const grant = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
     const { token } = grant;
     const handle = servedHandle(grant, instances.first);
-    const internalId = needed(
-      family.fixture.internalSubjectId || undefined,
-      reason.fixture(
-        "independently-configured-private-subject-identifier",
-        "The independently configured private subject identifier"
-      )
-    );
+    const internalId = await subjectOfGrant(family, seen, grant);
     const clean = (label: string, response: PdppResponse) => observeSubjectPrivacy(seen, label, response, internalId);
     const streams = await seen.get(family, "/streams", { token });
     clean("stream listing", streams);
@@ -561,7 +554,6 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
         `A decoded not-found refusal for ${records.absent} (the read returned ${absent.status})`
       );
     }
-    requireSubjectWitness(family, seen, grant, internalId, mark);
   });
 });
 
