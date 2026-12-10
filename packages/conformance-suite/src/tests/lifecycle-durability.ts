@@ -27,6 +27,7 @@ import {
   object,
   REVOCATION_PROPAGATION,
   readExchange,
+  LIFECYCLE_EXPIRY_CLIENT,
   realTimeClock,
   recorded,
   refreshExchange,
@@ -210,7 +211,7 @@ const expiry = (advanceElection: boolean) =>
       // Real-time case: the kit configures the grant's real lifetime to end at the requested instant; the observed
       // ending is the deadline. The access token is the product's fixed one-hour token, which outlives the grant.
       const requested = T0 + DAY;
-      const grant = await fixture.issue({ expiresAt: requested });
+      const grant = await fixture.issue({ client: LIFECYCLE_EXPIRY_CLIENT, expiresAt: requested });
       const deadline = grant?.expiresAt ?? requested;
       if (
         !grant ||
@@ -1494,7 +1495,7 @@ const heldDataAtExpiry = (elected: boolean) =>
       const { T0, HOUR, DAY } = realTimeClock();
       // Real-time case: the deadline is the grant's observed ending (see expiry above); no token deadline is requested.
       const requested = T0 + DAY;
-      const grant = await fixture.issue({ expiresAt: requested });
+      const grant = await fixture.issue({ client: LIFECYCLE_EXPIRY_CLIENT, expiresAt: requested });
       const deadline = grant?.expiresAt ?? requested;
       if (!grant || deadline < requested || !matches(entry(await query(grant), grant), "active", "permitted")) {
         return notRun(

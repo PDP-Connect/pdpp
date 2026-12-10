@@ -7,7 +7,16 @@ import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecyc
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
-import { entry, lifecycleCase, lifecycleControlGap, matches, object, realTimeClock, time } from "./lifecycle-case.ts";
+import {
+  entry,
+  LIFECYCLE_EXPIRY_CLIENT,
+  lifecycleCase,
+  lifecycleControlGap,
+  matches,
+  object,
+  realTimeClock,
+  time,
+} from "./lifecycle-case.ts";
 
 function hasLifecycleAnswer(response: PdppResponse, grant: LifecycleGrantFixture): boolean {
   const answer = entry(response, grant);
@@ -41,9 +50,9 @@ async function elect(fixture: LifecycleFixture) {
   return { grant, election };
 }
 
-/** The real-clock variant of elect: the grant ends at the requested instant; the observed ending is the reference. */
+/** The real-clock variant of elect: the grant is issued on the expiry client; its observed ending is the reference. */
 async function electOnRealClock(fixture: LifecycleFixture, expiresAt: number) {
-  const grant = await fixture.issue({ expiresAt });
+  const grant = await fixture.issue({ client: LIFECYCLE_EXPIRY_CLIENT, expiresAt });
   if (!grant || grant.expiresAt < expiresAt) {
     return null;
   }
@@ -113,7 +122,7 @@ const becomesImmediate = lifecycleCase(
   async (fixture, query) => {
     // Real-time case (see realTimeClock): the instants below are short real spans starting at this case's start.
     const { T0, HOUR, DAY } = realTimeClock();
-    const setup = await electOnRealClock(fixture, T0 + 5 * DAY);
+    const setup = await electOnRealClock(fixture, T0 + DAY);
     if (!(setup?.election.acknowledged && setup.election.instruction)) {
       return notRun(
         reason.fixture(

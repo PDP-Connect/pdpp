@@ -33,6 +33,11 @@ export const time = (value: unknown): number => (typeof value === "string" ? Dat
 export const REAL_HOUR = 3_000;
 export const REAL_DAY = 12_000;
 export const realTimeClock = () => ({ T0: Date.now(), HOUR: REAL_HOUR, DAY: REAL_DAY });
+/**
+ * The client the kit registers with a short grant lifetime (about 20 real seconds, vana-target.sh). A real-time case
+ * issues its grant on this client: the grant ends on its own, and the observed ending is the case's deadline.
+ */
+export const LIFECYCLE_EXPIRY_CLIENT = "lifecycle_expiry";
 
 export type LifecycleClient = (
   grant: LifecycleGrantFixture,
