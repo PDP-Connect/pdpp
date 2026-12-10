@@ -25,6 +25,7 @@ import { SAMPLED_PASS_NOTE } from "../report/tested-example.ts";
 import { isUndecidedOutcome, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
+import { answeredGrantEnding, requestedGrantEnding, waitPastEnding } from "./real-grant-expiry.ts";
 
 const BEARER_CHALLENGE = /^\s*Bearer\b/iu;
 const BEARER_SCHEME = /^\s*Bearer\b(?<parameters>[\s\S]*?)(?=,\s*(?:Basic|Digest)\b|$)/iu;
@@ -249,6 +250,12 @@ interface CapturingTokenFamily extends TokenLifecycleFamily {
   readonly capture: TokenFamilyCapture;
 }
 
+/** A transport that sends each request through the target's own client entry. */
+function entryFetch(entry: (request: Request) => Promise<Response>): typeof fetch {
+  return ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+    entry(new Request(input, init))) as typeof fetch;
+}
+
 async function oauth(family: CapturingTokenFamily) {
   const { capture } = family;
   const metadata = capture.response(
@@ -368,10 +375,11 @@ async function oauth(family: CapturingTokenFamily) {
       return { status: pushed.status, error: text(object(pushed.json).error) };
     }
     const response = capture.response(
-      "GET authorization endpoint",
+      "First answer to a two-detail authorization request",
       await request(family.metadataUrl, endpoint("authorization_endpoint"), {
         query: parameters,
         redirect: "manual",
+        ...(family.request && { fetch: entryFetch(family.request) }),
       })
     );
     const location = response.headers.get("location");
@@ -675,6 +683,13 @@ function bindingMismatch(status: ReturnType<typeof tokenObservation>, id: string
   );
 }
 
+function grantDetailNames(body: Record<string, unknown>, id: string): boolean {
+  return rows(body.authorization_details).some((value) => {
+    const detail = object(value);
+    return detail.type === "https://pdpp.dev/data-access" && text(object(detail.grant).grant_id) === id;
+  });
+}
+
 const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async (family) => {
   const as = await oauth(family);
   const first = await issue(family, as);
@@ -705,10 +720,31 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
   ) {
     return unresolved(source, "Two distinguishable grants and decoded active bindings for both issued tokens");
   }
-  // Core item 9 binds each client token to one grant. Without a companion credential binding it also rejects more than one
-  // Core data-access detail. Both tokens above are bound; what remains is the companion evidence and the multi-detail answer.
-  const companion = (await family.capturedIntrospectionLifecycle?.())?.companion;
+  // Core item 9 binds each client token to one grant. Both tokens above are bound; what remains is the multi-detail
+  // answer. A refusal as invalid_authorization_details is what Core requires without a companion credential binding,
+  // and nothing in Core requires a target that has one to accept the request, so the refusal decides on its own. An
+  // answer that is not that refusal is judged against the companion inventory.
   const boundEvidence = "Each observed token was bound to its own grant";
+  // A token whose introspection names no decoded data-access grant of its own cannot be shown bound by a refusal.
+  if (!pairs.every(({ status, id }) => grantDetailNames(status.body, id))) {
+    return unresolved(boundEvidence, "A decoded data-access grant detail naming each issued token's own grant");
+  }
+  const answer = await as.firstAnswer([family.ordinaryDetail, family.ordinaryDetail]).catch(() => undefined);
+  if (!answer || isNonDecision(answer.status)) {
+    return unresolved(
+      "A request with two Core data-access details",
+      "A decoded answer to a request with more than one data-access detail"
+    );
+  }
+  if (answer.error === "invalid_authorization_details") {
+    return observed(
+      "A request with two Core data-access details",
+      true,
+      "Both tokens were bound to their own grant, and two data-access details were refused as invalid_authorization_details.",
+      ""
+    );
+  }
+  const companion = (await family.capturedIntrospectionLifecycle?.())?.companion;
   if (companion?.kind === "declared" && companion.coveredGrants > 1) {
     // A companion binding covers several grants, so the one-grant duty and the multi-detail refusal do not apply to it.
     return observed(
@@ -722,21 +758,6 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
     return unresolved(
       boundEvidence,
       "An independently observed binding inventory declaring no companion binding, so a multi-detail refusal is owed"
-    );
-  }
-  const answer = await as.firstAnswer([family.ordinaryDetail, family.ordinaryDetail]).catch(() => undefined);
-  if (!answer || isNonDecision(answer.status)) {
-    return unresolved(
-      "A request with two Core data-access details",
-      "A decoded answer to a request with more than one data-access detail"
-    );
-  }
-  if (answer.error === "invalid_authorization_details") {
-    return observed(
-      "A request with two Core data-access details, with no companion binding",
-      true,
-      "Both tokens were bound to their own grant, and two data-access details were refused as invalid_authorization_details.",
-      ""
     );
   }
   if (answer.error === undefined) {
@@ -2012,75 +2033,18 @@ function capturedTokenDigestStorage(storage: CapturedLifecycleDuties["storage"])
       );
 }
 
-function capturedLifecycleDisablement(disablement: CapturedLifecycleDuties["disablement"]): AssertionOutcome {
-  if (disablement?.coveredIssuedCredential && disablement.decision === "accepted-after-disable") {
-    return observed(
-      "Lifecycle disablement (Core 1716)",
-      false,
-      "",
-      "A disabled credential still authenticated the lifecycle operation."
-    );
-  }
-  if (
-    disablement?.coveredIssuedCredential &&
-    !disablement.previouslyPresented &&
-    disablement.decision === "refused-because-disabled"
-  ) {
-    return observed(
-      "Lifecycle disablement (Core 1716)",
-      true,
-      "A previously unused issued credential could be disabled and was refused.",
-      ""
-    );
-  }
-  return unresolved(
-    "Lifecycle disablement",
-    "A decided observation for an issued credential not previously used for lifecycle"
-  );
-}
-
-function capturedLifecycleRetry(retry: CapturedLifecycleDuties["retry"]): AssertionOutcome {
-  if (
-    !(retry?.coveredFullRetryIntervals && Number.isSafeInteger(retry.independentClientGrantPairs)) ||
-    retry.independentClientGrantPairs < 1
-  ) {
-    return unresolved("Lifecycle query admission", "A complete retry interval for a qualifying grant and client");
-  }
-  if (retry.admission === "excluded-by-policy") {
-    return observed(
-      "Lifecycle query admission (Core 1739)",
-      false,
-      "",
-      "The policy excluded a qualifying client-grant pair throughout a retry interval."
-    );
-  }
-  if (retry.admission === "each-admitted" && retry.independentClientGrantPairs > 1) {
-    return observed(
-      "Lifecycle query admission (Core 1739)",
-      true,
-      "Each separately observed client-grant pair admitted a query inside its interval.",
-      ""
-    );
-  }
-  return unresolved(
-    "Lifecycle query admission",
-    "Independent, decided query admission for more than one client-grant pair"
-  );
-}
-
-function capturedLifecycleClause(label: string, result: boolean | undefined): AssertionOutcome {
-  return typeof result === "boolean"
-    ? observed(label, result, "The captured result met this duty.", "The captured result contradicted this duty.")
-    : unresolved(label, "A separately captured deciding observation");
-}
-
-/** Only complete observations decide the aggregate Core 2555 duty; narrower records remain independent. */
+/**
+ * The aggregate Core 2555 duty rests on what the product answered in this run: the retired-token query, its state, the
+ * write refusal and the held-data readback. The remaining clauses (digest-only storage, disablement, per-client retry
+ * admission, advertisement, every query state, current write authentication, indistinguishable invalid_grant answers,
+ * first-receipt reporting) have no observation here, so a target's own report of them (capturedLifecycleDuties) never
+ * decides: the aggregate is Not verified when every observed arm passes, and Fail when one contradicts.
+ */
 export function retiredPublicLifecycleOutcomes(
   query: AssertionOutcome,
   write: AssertionOutcome,
   held: AssertionOutcome,
-  queryState: AssertionOutcome = query,
-  captured?: CapturedLifecycleDuties | null
+  queryState: AssertionOutcome = query
 ) {
   const writeContradiction = [write, held].find(({ outcome }) => outcome === "fail");
   const writeRecord: AssertionOutcome =
@@ -2093,36 +2057,10 @@ export function retiredPublicLifecycleOutcomes(
     byRecord: {
       "AS-39":
         aggregateContradiction ??
-        (captured
-          ? lifecycleArms([
-              query,
-              queryState,
-              writeRecord,
-              capturedTokenDigestStorage(captured.storage),
-              capturedLifecycleDisablement(captured.disablement),
-              capturedLifecycleRetry(captured.retry),
-              capturedLifecycleClause("Lifecycle operation is provided and advertised", captured.advertisedAndProvided),
-              capturedLifecycleClause(
-                "Covering access and refresh token queries in every specified state",
-                captured.coveringQueryStates
-              ),
-              capturedLifecycleClause(
-                "Current public and confidential write authentication",
-                captured.currentWriteAuthentication
-              ),
-              capturedLifecycleClause(
-                "Indistinguishable invalid-grant answers",
-                captured.indistinguishableInvalidGrant
-              ),
-              capturedLifecycleClause(
-                "The delete report records only the first receipt",
-                captured.firstReceiptReportedOnly
-              ),
-            ])
-          : unresolved(
-              "Retired-token query, disposition write and authenticated held-data query",
-              "Complete lifecycle decisions and separate digest-storage, disablement and per-client retry interval evidence"
-            )),
+        unresolved(
+          "Retired-token query, disposition write and authenticated held-data query",
+          "Product answers, in this run, for digest-only storage, disablement, per-client retry admission, every query state, current write authentication, indistinguishable invalid_grant answers and first-receipt reporting"
+        ),
       "7.21-6": query,
       "7-1714-0": writeRecord,
       "7-1714-3": writeRecord,
@@ -2227,8 +2165,7 @@ const historicalQuery = defineCase(
       "Held-data disposition stayed permitted.",
       "Authenticated readback contradicted the expected unchanged held-data disposition."
     );
-    const captured = await family.capturedLifecycleDuties?.();
-    return retiredPublicLifecycleOutcomes(queryRecord, writeRecord, heldRecord, queryState, captured);
+    return retiredPublicLifecycleOutcomes(queryRecord, writeRecord, heldRecord, queryState);
   },
   ["7.21-6", "7-1714-0", "7-1714-3"],
   "per-record"
@@ -2449,23 +2386,19 @@ const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-t
 });
 
 const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token", async (family) => {
-  const advance = needed(
-    family.controls?.advanceTo,
-    reason.control("tokens.controls.advanceTo", "Controlled clock for the grant expiry")
-  );
   needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
-  const expiresAt = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
   const as = await oauth(family);
-  const granted = await issue(family, as, false, { expiresAt: expiresAt.toISOString().replace(FRACTION, "Z") });
+  const granted = await issue(family, as, false, { expiresAt: requestedGrantEnding() });
   const refresh = needed(
     granted.refresh,
     reason.fixture("refresh-credential-continuous-grant", "Refresh credential of a continuous grant")
   );
+  const ending = answeredGrantEnding(granted.grant.expires_at);
   established(
     tokenObservation(await family.introspect(granted.token)).active === true,
     reason.fixture("initially-active-token-status", "Initially active token status")
   );
-  await advance(expiresAt.getTime() + 1000);
+  await waitPastEnding(ending);
   const token = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
   const refreshed = await as.refresh(refresh).catch(() => undefined);
   const lifecycleResponse = await as.lifecycle(granted.id, refresh).catch(() => undefined);
@@ -3012,6 +2945,50 @@ const malformedLifecycleRequests = defineCase("7.21-5", "lifecycle-malformed-req
   };
 });
 
+/**
+ * Core 1716 (7.21-15, 7.21-16): a token disabled before it was ever presented to the lifecycle operation is refused
+ * there as invalid_token (Core 1739), while a token of another grant that was not disabled is still accepted.
+ */
+const disabledNeverPresented = defineCase(
+  "7.21-15",
+  "token-family-disabled-never-presented-token-is-refused",
+  async (family) => {
+    const disable = needed(
+      family.controls?.disableLifecycleToken,
+      reason.control("tokens.controls.disableLifecycleToken", "Synthetic disable control for a lifecycle token")
+    );
+    const as = await oauth(family);
+    const { capture } = family;
+    const disabledGrant = await issue(family, as);
+    const control = await issue(family, as);
+    await disable(disabledGrant.token);
+    const refused = await as.lifecycle(disabledGrant.id, disabledGrant.token);
+    const accepted = lifecycleObservation(await as.lifecycle(control.id, control.token), control.id);
+    if (!(accepted.decoded && accepted.bound)) {
+      const record = unresolved(
+        "Lifecycle query with a token disabled before first use",
+        "A decoded lifecycle answer for a second, undisabled token of another grant"
+      );
+      return { byRecord: { "7.21-15": capture.attach(record, "lifecycle"), "7.21-16": capture.attach(record, "lifecycle") } };
+    }
+    const decision = replyDecision(refused, refused.status === 401 && object(refused.json).error === "invalid_token");
+    const outcome = () =>
+      capture.attach(
+        judgement(
+          "Lifecycle query with a token disabled before its first use",
+          decision,
+          "The token disabled before its first presentation got 401 invalid_token, and an undisabled token of another grant was accepted.",
+          "The token disabled before its first presentation did not get 401 invalid_token.",
+          "A decoded answer to the disabled token"
+        ),
+        "lifecycle"
+      );
+    return { byRecord: { "7.21-15": outcome(), "7.21-16": outcome() } };
+  },
+  ["7.21-16"],
+  "per-record"
+);
+
 /** Recovery stays open to a client whose lifecycle token was disabled: the exchange succeeds and the recovery token reads nothing. */
 const recoveryOpenAfterDisable = defineCase(
   "7-1717-0",
@@ -3030,6 +3007,27 @@ const recoveryOpenAfterDisable = defineCase(
     // Disable while the grant is live: a target resolves the token's grant and client by introspecting it, and an ended
     // grant introspects as inactive.
     await disable(granted.token);
+    // Confirm the arrangement from the product: the disabled token is refused on a lifecycle query. Otherwise this is not
+    // a recovery for a client whose token was disabled.
+    const refused = await as.lifecycleForm([
+      ["grant_id", granted.id],
+      ["token", granted.token],
+    ]);
+    if (refused.status >= 500 || refused.status === 429) {
+      return unresolved(
+        "Lifecycle query with the disabled token",
+        `A decoded lifecycle answer; observed HTTP ${refused.status}.`
+      );
+    }
+    if (!(refused.status === 401 && object(refused.json).error === "invalid_token")) {
+      return {
+        outcome: "not-run",
+        reason: reason.control(
+          "tokens.controls.disableLifecycleToken",
+          `A disable that makes the old token refuse a lifecycle query with 401 invalid_token; the product answered HTTP ${refused.status}`
+        ),
+      };
+    }
     await end(granted.id, "keep");
     const recoveryReply = await as.exchange([{ type: RECOVERY, grant_ids: [granted.id] }]);
     const recovered = text(object(recoveryReply.json).access_token);
@@ -3045,6 +3043,22 @@ const recoveryOpenAfterDisable = defineCase(
         false,
         "",
         "The AS refused lifecycle recovery for a client whose lifecycle token was disabled."
+      );
+    }
+    // Core 1717: the recovery token must give lifecycle access, so it has to authenticate a query that is bound to the grant.
+    const recoveredQuery = lifecycleObservation(await as.lifecycle(granted.id, recovered), granted.id);
+    if (recoveredQuery.status >= 500 || recoveredQuery.status === 429) {
+      return unresolved(
+        "Lifecycle query with the recovery token",
+        `A decoded lifecycle answer; observed HTTP ${recoveredQuery.status}.`
+      );
+    }
+    if (!(recoveredQuery.decoded && recoveredQuery.bound && recoveredQuery.answer?.error === undefined)) {
+      return observed(
+        "Lifecycle query with the recovery token after the client's token was disabled",
+        false,
+        "",
+        "The recovery token did not authenticate a lifecycle query that answered for the client's grant."
       );
     }
     const read = await family.read(recovered);
@@ -3118,6 +3132,18 @@ const recoveryTokenScope = defineCase(
         otherEntry?.grant_id === foreign.id &&
         otherEntry?.error === "invalid_grant"
     );
+    // The foreign grant is written first: a product that accepted this write would be changing a grant outside the approval.
+    const foreignWrite = lifecycleObservation(
+      await as.lifecycle(foreign.id, recovered, { pdpp_disposition: "delete" }),
+      foreign.id
+    );
+    const foreignWriteDecision = isNonDecision(foreignWrite.status)
+      ? "undecided"
+      : replyDecision(
+          foreignWrite,
+          foreignWrite.decodedRefusal ||
+            (foreignWrite.decoded && foreignWrite.bound && foreignWrite.answer?.error === "invalid_grant")
+        );
     const write = lifecycleObservation(
       await as.lifecycle(approved.id, recovered, { pdpp_disposition: "delete" }),
       approved.id
@@ -3131,15 +3157,21 @@ const recoveryTokenScope = defineCase(
     const positive = rows(object(recoveryReply.json).authorization_details).some(
       (detail) => object(detail).type === DATA_ACCESS_DETAIL_TYPE
     );
-    const scopeDecision = decide(queryDecision, writeDecision, introspectionDecision, readDecision);
+    const scopeDecision = decide(
+      queryDecision,
+      foreignWriteDecision,
+      writeDecision,
+      introspectionDecision,
+      readDecision
+    );
     return {
       byRecord: {
         "D3-2": capture.attach(
           judgement(
             "Recovery token queries, write, introspection and ordinary read",
             scopeDecision,
-            "The recovery token answered for the approved grant, was refused for the other grant, was inactive for introspection, and was refused by the RS.",
-            "The recovery token answered for a grant outside the approval, refused the approved grant's write, or was not refused by the RS.",
+            "The recovery token answered for the approved grant, was refused for the other grant in a query and a write, was inactive for introspection, and was refused by the RS.",
+            "The recovery token answered or wrote for a grant outside the approval, refused the approved grant's write, or was not refused by the RS.",
             "Decoded lifecycle answers, a write reply, an introspection result and an RS refusal"
           ),
           "case",
@@ -3461,9 +3493,18 @@ async function bindingsToClient(
   if (answer === undefined) {
     return unresolved(source, "An introspection answer to the client's own credential");
   }
+  // Positive control: the product answered the client's own credential with a decoded introspection response (HTTP 200
+  // and a boolean active). An unavailable, refused or undecodable answer lacks the member only because nothing was read.
+  const answered = object(answer.body);
+  if (answer.status !== 200 || typeof answered.active !== "boolean") {
+    return unresolved(
+      source,
+      `A decoded introspection answer (HTTP 200 with a boolean active) to the client's own credential, not HTTP ${answer.status}`
+    );
+  }
   return observed(
     source,
-    !("pdpp_instance_bindings" in object(answer.body)),
+    !("pdpp_instance_bindings" in answered),
     `The token response carried no pdpp_instance_bindings, and the introspection endpoint answered the client's own credential with HTTP ${answer.status} and no pdpp_instance_bindings.`,
     `The introspection endpoint answered the client's own credential with HTTP ${answer.status} and pdpp_instance_bindings.`
   );
@@ -3483,7 +3524,8 @@ const introspectionMembers = defineCase(
     const granted = await issue(family, as);
     const status = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
     const { body } = status;
-    const decoded = Object.keys(body).length > 0;
+    // A decoded answer is a successful one: an error body (429, 503, 401) is not the response whose members are judged.
+    const decoded = Object.keys(body).length > 0 && (status.status === undefined || status.status === 200);
     const details = rows(body.authorization_details);
     const source = "Token introspection for the issued client token";
     const member = (matches: boolean, success: string, failure: string) =>
@@ -3972,6 +4014,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   requestErrors,
   malformedLifecycleRequests,
   recoveryOpenAfterDisable,
+  disabledNeverPresented,
   recoveryTokenScope,
   lifecycleAnswerAndFirstEnding,
   exactRecoveryResponse,

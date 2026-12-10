@@ -22,6 +22,13 @@ import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const SECRET = "tok_live_SECRET_VALUE";
+/**
+ * Since 69d81ec621 a case also cites the requests its adapter made while it ran, so the self-test stand-in's own
+ * loopback token call (fetchTokenResponse) appears. What these tests pin is the request the adapter hook reports,
+ * so the stand-in's loopback calls are left out.
+ */
+const hookSent = <E extends { request: { url: string } }>(evidence: readonly E[] | undefined): E[] =>
+  (evidence ?? []).filter(({ request }) => !request.url.startsWith("http://127.0.0.1"));
 const LABELS = ["declaration:", "offer:", "artifact", "resolved grant"];
 const sent = (path: string, headerNames: readonly string[] = ["content-type"]): CapturedRequest => ({
   method: "POST",
@@ -96,14 +103,14 @@ for (const caseId of CASES) {
   test(`${caseId} passes bare when no request was sent, and cites the request that was`, async () => {
     const bare = await run(caseId, new SelfTestAdapter());
     assert.equal(legacyOutcomeName(bare.outcome), "pass");
-    assert.deepEqual(bare.evidence ?? [], [], "an in-process decision cites no request");
+    assert.deepEqual(hookSent(bare.evidence), [], "an in-process decision cites no request");
 
     const sending: TargetAdapter = new SendingAdapter();
     sending.reviewExchange = () => ({ request: sent("/par"), status: 200 });
     const cited = await run(caseId, sending as SelfTestAdapter);
     assert.equal(legacyOutcomeName(cited.outcome), "pass");
-    assert.ok(cited.evidence?.length, "the sent request is cited");
-    for (const exchange of cited.evidence ?? []) {
+    assert.ok(hookSent(cited.evidence).length, "the sent request is cited");
+    for (const exchange of hookSent(cited.evidence)) {
       assert.equal(exchange.request.method, "POST");
       assert.ok(exchange.request.url.startsWith("<target-origin>/"), exchange.request.url);
       assert.ok(Number.isInteger(exchange.response.status));
@@ -194,12 +201,47 @@ for (const [caseId, method] of [
   });
 }
 
+/**
+ * Since 01a46394b4 the artifact case compares the artifact with the grant the same staged approval issues, and is Not run
+ * without one. The self-test stand-in publishes no grant body here, so give approval one built from the artifact's own
+ * resolved values: the case then still finds what the incomplete artifact leaves out.
+ */
+function exposingGrant<A extends SelfTestAdapter>(adapter: A): A {
+  const stage = adapter.stageApproval.bind(adapter);
+  adapter.stageApproval = async (request: GrantRequest) => {
+    const staged = await stage(request);
+    return (
+      staged && {
+        ...staged,
+        approve: async (...args: Parameters<StagedApproval["approve"]>) => {
+          const issued = await staged.approve(...args);
+          const artifact = (await staged.approvalArtifact?.()) as Record<string, unknown> | undefined;
+          if (!(issued && artifact)) {
+            return issued;
+          }
+          const streams = (artifact.streams as Record<string, unknown>[] | undefined) ?? [];
+          return {
+            ...issued,
+            rawGrant: {
+              grant_id: issued.grantId,
+              purpose_code: artifact.purpose,
+              client: artifact.client,
+              streams: streams.map(({ name, instance_ids, resources }) => ({ name, instance_ids, resources })),
+            },
+          };
+        },
+      }
+    );
+  };
+  return adapter;
+}
+
 test("the incomplete reference approval artifact fails with its recorded exchange", async () => {
   const caseId = "AS-15/final-approval-artifact-carries-resolved-terms";
-  const bare = await run(caseId, new SelfTestAdapter());
+  const bare = await run(caseId, exposingGrant(new SelfTestAdapter()));
   assert.equal(legacyOutcomeName(bare.outcome), "fail");
-  assert.deepEqual(bare.evidence ?? [], []);
-  const adapter: TargetAdapter = new SendingAdapter();
+  assert.deepEqual(hookSent(bare.evidence), []);
+  const adapter: TargetAdapter = exposingGrant(new SendingAdapter());
   adapter.reviewExchange = () => ({ request: sent("/par"), status: 200 });
   const cited = await run(caseId, adapter as SelfTestAdapter);
   assert.equal(legacyOutcomeName(cited.outcome), "fail");

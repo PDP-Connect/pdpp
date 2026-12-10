@@ -96,6 +96,7 @@ export type ProducerFault =
   | "decodes-json-id"
   | "decodes-path-twice"
   | "sorts-lexically"
+  | "sorts-by-key"
   | "sync-orders-by-update"
   | "sync-reveals-hidden-edit";
 
@@ -136,6 +137,8 @@ export async function startResourceStandIn(
       | "owner-resolves-cross-source"
       | "checkpoint-equality-follows-store-revision";
     readonly failureFault?: ResourceFailureFault;
+    /** Refuse an issued client grant's reads of the stream listing with HTTP 429 once it has made this many. */
+    readonly readLimit?: number;
   } = {}
 ): Promise<
   ResourceStandIn &
@@ -173,7 +176,7 @@ export async function startResourceStandIn(
     );
   }
   let separated: ReturnType<typeof separatedIssuer> | undefined =
-    failureKind && failureKind !== "rate-limit"
+    failureKind
       ? separatedIssuer({ omitExpiry: faults.omitSignedTokenExpiry === true })
       : undefined;
   let issuerClock = Date.now;
@@ -185,7 +188,7 @@ export async function startResourceStandIn(
     () => (declaration ? [declaration] : seeded.sources),
     () => records,
     seeded.blob,
-    failureKind && failureKind !== "rate-limit" ? failureProbe.observer : undefined,
+    failureKind ? failureProbe.observer : undefined,
     faults.separated
   );
   const syncHistory = fixtureSyncHistory(faults.readFault === "checkpoint-equality-follows-store-revision");
@@ -226,8 +229,7 @@ export async function startResourceStandIn(
   let staleBlob: { key: string; reply: Reply } | undefined;
   let active: ResourceFault | undefined;
   let frontUrl = "";
-  const usedReadQuota = new Set<string>();
-  const limiterDenials = new Set<string>();
+  const readsByGrant = new Map<string, number>();
   const actions = providerActions();
   const freshness = freshnessFront(Date.now(), faults.collection);
   // The RS resolves each protected request by authenticated introspection at its authorization server.
@@ -570,10 +572,9 @@ export async function startResourceStandIn(
         ? undefined
         : await introspection.admit(exchange, presented, inbound);
     const owner = admission?.owner !== undefined || (deleting && presented === ownerToken);
-    // The disposable quota admits one authenticated stream listing per grant. This decision runs
-    // before forwarding and its trace is independent of the HTTP error encoding.
+    // A product that limits reads: an issued client grant is admitted `readLimit` stream listings, then refused.
     if (
-      faults.failureProbe === "rate-limit" &&
+      faults.readLimit !== undefined &&
       exchange.method === "GET" &&
       exchange.path === `${QUERY_BASE}/streams` &&
       presented !== undefined &&
@@ -582,16 +583,15 @@ export async function startResourceStandIn(
       !admission.refused &&
       !owner
     ) {
-      if (usedReadQuota.has(presented)) {
+      if ((readsByGrant.get(presented) ?? 0) >= faults.readLimit) {
         const requestId = randomBytes(12).toString("hex");
-        limiterDenials.add(requestId);
         const wrongError = faults.failureFault === "8.L2431a";
         const reply = jsonReply(
-          wrongError ? 400 : 429,
+          429,
           {
             error: {
               type: wrongError ? "invalid_request_error" : "rate_limit_error",
-              code: wrongError ? "invalid_request" : "rate_limit_exceeded",
+              code: wrongError ? "too_many_requests" : "rate_limit_exceeded",
               message: "The disposable read quota is exhausted.",
               request_id: requestId,
             },
@@ -606,7 +606,7 @@ export async function startResourceStandIn(
         response.end(reply.body);
         return;
       }
-      usedReadQuota.add(presented);
+      readsByGrant.set(presented, (readsByGrant.get(presented) ?? 0) + 1);
     }
     let reply: Reply;
     if (owner && exchange.method === "DELETE" && RECORD_PATH.test(exchange.path)) {
@@ -1082,10 +1082,7 @@ export async function startResourceStandIn(
       });
     },
     openFailureProbe: (kind) => startResourceStandIn(names, undefined, { ...faults, failureProbe: kind }),
-    traceFor: (requestId) =>
-      Promise.resolve(
-        limiterDenials.has(requestId) ? { kind: "rate-limit", denied: true } : failureProbe.traceFor(requestId)
-      ),
+    traceFor: (requestId) => Promise.resolve(failureProbe.traceFor(requestId)),
     ...(failureKind === "legacy-authorization" && {
       installLegacyAuthorization: ({ token }: ResourceGrant) => {
         failureProbe.installLegacyAuthorization(token);
@@ -1363,6 +1360,14 @@ function faultProducerRead(reply: Reply, exchange: Exchange, fault: ProducerFaul
     return jsonReply(
       200,
       { ...body, data: [...body.data].sort((a, b) => time(a).localeCompare(time(b))) },
+      reply.headers
+    );
+  }
+  if (fault === "sorts-by-key" && exchange.query.get("order") === "asc" && Array.isArray(body.data)) {
+    const key = (row: unknown) => String(object(object(row).data).id);
+    return jsonReply(
+      200,
+      { ...body, data: [...body.data].sort((a, b) => key(a).localeCompare(key(b))) },
       reply.headers
     );
   }

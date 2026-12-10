@@ -99,3 +99,25 @@ test("each new seeded fault is registered and flips its named record's case to F
     );
   }
 });
+
+test("7-1717-0 is Not run, not a pass, when the disable control leaves the old token working", async () => {
+  const [testCase] = citing("7-1717-0");
+  assert.ok(testCase);
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
+  try {
+    const family = peer.tokenLifecycle;
+    const inert = {
+      ...family,
+      controls: { ...family.controls, disableLifecycleToken: async () => undefined },
+    } as typeof family;
+    const results = await runFamilyAssertions(testCase, { families: { tokens: inert } });
+    const decided = results.filter((result) => result.caseId.startsWith("7-1717-0"));
+    assert.ok(decided.length > 0, JSON.stringify(results));
+    assert.ok(
+      decided.every((result) => result.outcome === "not-run"),
+      JSON.stringify(decided)
+    );
+  } finally {
+    await peer.close();
+  }
+});

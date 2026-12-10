@@ -18,7 +18,6 @@ import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspect
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const OLD_CLAIM = /No evidence was delivered\./u;
-const EMPTY_INVENTORY = /Complete empty evidence-type inventory/u;
 const SECOND_INSTANCE = /second stored instance/u;
 const MANIFEST = /role-manifest: boot file/u;
 
@@ -97,7 +96,7 @@ test("a server that ignores the resources filter fails 8.L1962a and leaves 8.L19
 
 // Item 5: evidence delivery without a profile gives no credit for the item duties; the conditional duties are Not
 // applicable only on an independently read, empty evidence-type inventory (Core 466).
-test("without an evidence profile the item duties are Not verified and the conditions need an empty inventory", async () => {
+test("without an evidence profile the item duties and the conditions stay Not verified, even with an empty inventory the adapter supplies", async () => {
   const testCase = PROFILE_EVIDENCE_CASE;
   const peer = await startResourceStandIn();
   try {
@@ -133,11 +132,8 @@ test("without an evidence profile the item duties are Not verified and the condi
       fixture: { ...rest.fixture, evidenceTypeInventory: inventory },
     } as ResourcesFamily);
     for (const id of ["4.7-8a", "4.7-8b", "4.7-29a", "RS-28b"]) {
-      const applicability = empty(id);
-      assert.equal(applicability.outcome, "not-applicable", id);
-      const text = JSON.stringify(applicability);
-      assert.match(text, EMPTY_INVENTORY, id);
-      assert.doesNotMatch(text, OLD_CLAIM, id);
+      assert.equal(legacyOutcomeName(empty(id).outcome), "not-verified", id);
+      assert.doesNotMatch(JSON.stringify(empty(id)), OLD_CLAIM, id);
     }
     for (const id of ["4.7-28.1", "RS-28a"]) {
       assert.equal(legacyOutcomeName(empty(id).outcome), "not-verified", id);

@@ -20,7 +20,6 @@ import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { inconclusive, notRun, pass, warning } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
-import { T0 } from "./held-data.ts";
 import { deploymentCase, issuedExchange, object, recorded, refreshExchange } from "./lifecycle-case.ts";
 
 const continuous = { accessMode: "continuous", refresh: true } as const;
@@ -37,8 +36,13 @@ function undecidedStep(member: string, status: number, text: string, exchanges?:
 
 const finitePositive = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0;
 
-/** An introspection `exp` (seconds) names a future expiry only if it lies after the fixture's issuance time. */
-const expiresAfterIssuance = (exp: unknown) => finitePositive(exp) && (exp as number) * 1000 > T0;
+/**
+ * An introspection `exp` (seconds) names a finite expiry only if it lies after the issuance time the same
+ * introspection answer reports (`iat`). With no `iat` in the answer there is nothing of the product's own to compare
+ * against, so the `exp` is not an observation of a finite expiry (no fixture clock stands in for issuance).
+ */
+const expiresAfterIssuance = (exp: unknown, iat: unknown) =>
+  finitePositive(exp) && finitePositive(iat) && (exp as number) > (iat as number);
 
 /**
  * Report what one access token shows about its expiration, or null when nothing was observed. A body
@@ -59,7 +63,9 @@ async function expirationObserved(
   exchanges.push(...(introspected?.exchanges ?? []));
   const status = introspected && object(introspected.value);
   const introspectionShown =
-    status && status.active === true && "exp" in status ? expiresAfterIssuance(status.exp) : undefined;
+    status && status.active === true && "exp" in status && "iat" in status
+      ? expiresAfterIssuance(status.exp, status.iat)
+      : undefined;
   if (bodyShown === undefined && introspectionShown === undefined) {
     return null;
   }

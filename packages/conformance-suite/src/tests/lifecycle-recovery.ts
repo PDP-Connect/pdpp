@@ -52,7 +52,7 @@ const discovery = lifecycleCase(
     // The metadata read is the whole decision, so it is the exchange this pass cites.
     return response.status === 200 && Array.isArray(types) && types.includes(RECOVERY)
       ? pass([response.evidence])
-      : fail("RFC 8414 metadata omits the lifecycle recovery detail type.");
+      : fail("RFC 8414 metadata omits the lifecycle recovery detail type.", [response.evidence]);
   }
 );
 

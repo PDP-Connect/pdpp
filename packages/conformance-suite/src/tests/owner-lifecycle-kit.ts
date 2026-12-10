@@ -20,6 +20,7 @@ import type {
   OwnerLifecycleGrant,
   OwnerLifecycleHistory,
 } from "../harness/owner-lifecycle.ts";
+import { declarationFor, decodeOwnerView } from "../harness/owner-view-decoder.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
@@ -31,8 +32,25 @@ import { joinOutcomes } from "./resource-family-kit.ts";
 export { iso, object, time } from "./lifecycle-case.ts";
 export const DAY = 86_400_000;
 export const MINUTE = 60_000;
+
+/**
+ * A short real pause that separates two recorded times without moving any clock. At most 2 s. Unit tests replace `wait`
+ * to model the passing time on their stand-in.
+ */
+export const REAL_PAUSE = {
+  ms: 1100,
+  wait: (ms: number, _fixture: OwnerLifecycleFixture): Promise<void> =>
+    new Promise((resolve) => setTimeout(resolve, ms)),
+};
+export const pauseReal = (fixture: OwnerLifecycleFixture): Promise<void> => REAL_PAUSE.wait(REAL_PAUSE.ms, fixture);
 export const list = (raw: unknown) => (Array.isArray(raw) ? raw.map(object) : []);
-export const body = (reply: PdppResponse) => object(reply.json);
+/**
+ * What a captured owner answer decoded to. The raw body stays on `reply.json` and the wire capture
+ * (the evidence); `body()` reads the decoded facts when a declaration applied.
+ */
+const decodedBodies = new WeakMap<PdppResponse, Readonly<Record<string, unknown>>>();
+const decodeProblems = new WeakMap<PdppResponse, { missing: readonly string[]; undeclared: boolean }>();
+export const body = (reply: PdppResponse) => decodedBodies.get(reply) ?? object(reply.json);
 export const ownerRow = (reply: PdppResponse, id: string) =>
   list(body(reply).grants).find(({ grantId }) => grantId === id) ?? {};
 export const answer = (reply: PdppResponse, id: string) =>
@@ -73,7 +91,8 @@ export const available = (reply: PdppResponse) => !isNonDecision(reply.status) &
 export const successfulRead = (reply: PdppResponse) =>
   reply.status === 200 && reply.headers.get("pdpp-version") === "0.1" && Array.isArray(body(reply).data);
 export const refusedRead = (reply: PdppResponse) => reply.status === 401 && !!reply.headers.get("www-authenticate");
-export const decodedOwner = (reply: PdppResponse) => reply.status === 200 && Array.isArray(body(reply).grants);
+export const decodedOwner = (reply: PdppResponse) =>
+  reply.status === 200 && Array.isArray(body(reply).grants) && !decodeProblems.get(reply)?.missing.length;
 export const decodedAnswer = (reply: PdppResponse) =>
   available(reply) && (Array.isArray(body(reply).grants) || typeof body(reply).error === "string");
 
@@ -103,6 +122,27 @@ export function issuedArtifact(fixture: OwnerHistoryFixture, grant: OwnerLifecyc
   return artifact ? { artifact, reply } : undefined;
 }
 
+/**
+ * Apply the deployment's declared decoder to an owner answer. The built-in shape needs no declaration.
+ * Any other 200 answer without a matching declaration is undeclared, which `observed` reports as Not run.
+ */
+function decodeOwnerAnswer(snapshot: PdppResponse, declarations: Parameters<typeof declarationFor>[0]) {
+  if (snapshot.status !== 200) {
+    return;
+  }
+  const declaration = declarationFor(declarations, requestUrlOnWire(snapshot.evidence));
+  if (declaration) {
+    const { json, missing } = decodeOwnerView(declaration, snapshot.json);
+    decodedBodies.set(snapshot, json);
+    decodeProblems.set(snapshot, { missing, undeclared: false });
+    return;
+  }
+  const raw = object(snapshot.json);
+  if (!(Array.isArray(raw.grants) || Array.isArray(raw.reports) || raw.instruction !== undefined)) {
+    decodeProblems.set(snapshot, { missing: [], undeclared: true });
+  }
+}
+
 function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory {
   const { captures } = history;
   const endpoints = captures?.endpoints;
@@ -112,21 +152,24 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
     endpoint: string | undefined,
     method: string,
     label: string,
-    binding?: { bearer?: string; grantId?: string; matches?: (reply: PdppResponse) => boolean }
+    binding?: { bearer?: string; grantId?: string; matches?: (reply: PdppResponse) => boolean; decodable?: true }
   ) {
     const reply = await action;
+    const snapshot = { ...reply, json: structuredClone(reply.json) };
+    if (binding?.decodable) {
+      decodeOwnerAnswer(snapshot, captures?.ownerLifecycleView);
+    }
     const bound =
       matchesEndpoint(reply, endpoint) &&
       !used.has(reply.evidence) &&
       matchesCapturedResponse(reply, method) &&
       (binding?.bearer === undefined ||
         requestHeaderOnWire(reply.evidence, "authorization") === `Bearer ${binding.bearer}`) &&
-      (binding?.grantId === undefined || reply.status !== 200 || body(reply).grantId === binding.grantId) &&
+      (binding?.grantId === undefined || reply.status !== 200 || body(snapshot).grantId === binding.grantId) &&
       (binding?.matches?.(reply) ?? true);
     if (reply.evidence) {
       used.add(reply.evidence);
     }
-    const snapshot = { ...reply, json: structuredClone(reply.json) };
     ownerSources.set(snapshot, { label, bound });
     return snapshot;
   }
@@ -181,20 +224,40 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
       const { review } = surface;
       return {
         ...surface,
-        ...(review && { review: (scope) => captured(review(scope), surface.endpoint, "GET", "owner ending review") }),
+        ...(review && {
+          review: (scope) =>
+            captured(review(scope), surface.endpoint, "GET", "owner ending review", { decodable: true }),
+        }),
         submit: (scope, choices) =>
-          captured(surface.submit(scope, choices), surface.endpoint, "POST", "owner ending action"),
+          captured(surface.submit(scope, choices), surface.endpoint, "POST", "owner ending action", {
+            decodable: true,
+          }),
       };
     }),
     read: (grant) =>
       captured(history.read(grant), endpoints?.read, "GET", "ordinary protected read", { bearer: grant.accessToken }),
-    view: (view) => captured(history.view(view), endpoints?.[view], "GET", `owner ${view} display`),
+    view: (view) =>
+      captured(history.view(view), endpoints?.[view], "GET", `owner ${view} display`, { decodable: true }),
     instruction: (id) =>
       captured(history.instruction(id), endpoints?.instruction, "GET", "independent stored instruction history", {
         grantId: id,
+        decodable: true,
       }),
     securityEnd: (id, why) => captured(history.securityEnd(id, why), endpoints?.securityEnd, "POST", "security ending"),
   };
+}
+
+/** Not run, naming `ownerLifecycleView`, when this owner answer is not the built-in shape and has no declared decoder. */
+export function undeclaredView(replies: readonly PdppResponse[], description: string) {
+  return replies.some((reply) => decodeProblems.get(reply)?.undeclared)
+    ? ({
+        outcome: "not-run",
+        reason: reason.input(
+          "ownerLifecycleView",
+          `A declared decoder (captures.ownerLifecycleView) mapping the product's owner answer to the facts for ${description}.`
+        ),
+      } as const)
+    : undefined;
 }
 
 export function unboundCapture(reply: PdppResponse): string | undefined {
@@ -203,23 +266,26 @@ export function unboundCapture(reply: PdppResponse): string | undefined {
 }
 
 export function stage(value: unknown): string | undefined {
-  switch (value) {
+  // Core names the stages, not their spelling: accept the same words joined by "_" or "-".
+  switch (typeof value === "string" ? value.replaceAll("_", "-") : value) {
     case "requested":
       return "recorded";
     case "receipt reported":
+    case "receipt-reported":
       return "receipt-reported";
     case "completion reported":
+    case "completion-reported":
       return "completed";
     case "exception reported":
+    case "exception-reported":
       return "retained";
     case "offered":
     case "recorded":
     case "sent":
-    case "receipt-reported":
     case "completed":
     case "retained":
     case "pending":
-      return value;
+      return String(value);
     default:
       return undefined;
   }
@@ -335,6 +401,10 @@ export function observed(
   decoded = replies.every(available)
 ): AssertionOutcome {
   for (const reply of replies) {
+    const undeclared = undeclaredView([reply], description);
+    if (undeclared) {
+      return undeclared;
+    }
     const unbound = unboundCapture(reply);
     if (unbound || !matchesCapturedResponse(reply)) {
       return {
@@ -358,6 +428,14 @@ export function observed(
       observation: capturedValues(reply),
     })),
   ];
+  const missing = replies.flatMap((reply) => decodeProblems.get(reply)?.missing ?? []);
+  if (missing.length) {
+    return {
+      outcome: "fail",
+      detail: `${description}: the product's answer shows no value at the declared path for ${missing.join("; ")}`,
+      evidence,
+    };
+  }
   return predicate && decoded ? { outcome: "pass", evidence } : { outcome: "fail", detail: description, evidence };
 }
 
@@ -413,6 +491,10 @@ export async function recordedEnding(
     )
   );
   const reply = await surface.submit({ grantId: grant.grantId }, { [grant.grantId]: choice });
+  const undeclared = undeclaredView([reply], "the owner's acknowledgement of the ending");
+  if (undeclared) {
+    needOwnerEvidence(undefined, undeclared.reason);
+  }
   return needOwnerEvidence(
     !unboundCapture(reply) &&
       reply.status === 200 &&

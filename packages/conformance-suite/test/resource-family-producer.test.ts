@@ -73,6 +73,8 @@ const mutants = [
   ["decodes-json-id", keys, ["4.6-7b", "RS-2c"], identity],
   ["decodes-path-twice", keys, ["RS-2c"], identity],
   ["sorts-lexically", order, ["8.L2245g"], sync],
+  // Arrival order and key order both put the later instant first, so a product that never sorts by instant fails.
+  ["sorts-by-key", order, ["8.L2245g"], sync],
   ["sync-orders-by-update", sync, ["8.L2245f"], order],
   ["sync-reveals-hidden-edit", sync, ["8.L2245f"], order],
 ] as const;

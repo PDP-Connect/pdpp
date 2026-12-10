@@ -8,14 +8,14 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
-import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
+import type { DeploymentLifetimes, LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
-function targetWithRefusalStatus(status: number): TargetAdapter {
-  const deployment = createLifecycleDeployment();
+function targetWithRefusalStatus(status: number, lifetimes?: DeploymentLifetimes): TargetAdapter {
+  const deployment = createLifecycleDeployment(undefined, undefined, lifetimes);
   return {
     baseUrl: "https://fixture.invalid",
     targetId: "lifecycle-proof",
@@ -83,8 +83,10 @@ function runWithFixtureChange(
 
 // A reader-surface probe that sees a 403 stopped the caller but did not observe the required 401, so it
 // is Not verified rather than a pass. The other two cases judge the status directly.
+// The AS-10 window case waits in real time (about 7 s) past a 5 second access-token lifetime.
+const WINDOW = "first-single-use-read-window-closes-at-expiry";
 const EXPECTED = [
-  ["first-single-use-read-window-closes-at-expiry", "fail"],
+  [WINDOW, "fail"],
   ["upgrade-requires-fresh-consent-for-unlinked-family", "fail"],
   ["unknown-version", "not-verified"],
   ["unsupported-shape", "not-verified"],
@@ -95,7 +97,10 @@ for (const [suffix, outcome] of EXPECTED) {
   it(`${suffix} does not accept HTTP 403 as the refusal of an inactive token`, async () => {
     const scenario = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.endsWith(suffix));
     assert.ok(scenario, suffix);
-    const result = await runCase(scenario, makeContext(targetWithRefusalStatus(403), []));
+    const result = await runCase(scenario, makeContext(
+        targetWithRefusalStatus(403, suffix === WINDOW ? { accessTokenSeconds: 5 } : undefined),
+        []
+      ));
     assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
   });
 }

@@ -48,6 +48,7 @@ import {
 import type { StopOutcome } from "./case-stop.ts";
 import { CaseStop, isStop, stop, stopEvidence, stopOutcomeOf } from "./case-stop.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
+import { controlCallsOf, withControlCallLog } from "./control-calls.ts";
 import { CORE_QUERY_BASE, CORE_QUERY_ROUTES, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
 import type { FamilyAdapters } from "./family.ts";
 import { withEvidenceRoutes } from "./http.ts";
@@ -57,7 +58,7 @@ import { missingPrerequisite } from "./stop.ts";
 import { withSingleAssertionRecorder } from "./verdict-policy.ts";
 
 /** Independent target evidence available to a family oracle, when supplied by the adapter. */
-export type FamilyRunContext = Pick<TargetAdapter, "applicability">;
+export type FamilyRunContext = Pick<TargetAdapter, "applicability" | "controls">;
 
 /** The records a family case asserts: at least one, each taken from the inventory. */
 export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
@@ -198,16 +199,19 @@ function observedFailure(error: ObservedConformanceFailure) {
 
 export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "applicability">
+  adapter: Pick<TargetAdapter, "families" | "applicability" | "controls">
 ): Promise<AssertionResult> {
   installExchangeRecorder();
-  const { value, exchanges } = await withExchangeLog(() => runFamilyCaseUnrecorded(testCase, adapter));
-  return familyResultWithExchanges(value, exchanges);
+  const {
+    calls,
+    value: { value, exchanges },
+  } = await withControlCallLog(() => withExchangeLog(() => runFamilyCaseUnrecorded(testCase, adapter)));
+  return { ...familyResultWithExchanges(value, exchanges), ...controlCallsOf(calls) };
 }
 
 async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "applicability">
+  adapter: Pick<TargetAdapter, "families" | "applicability" | "controls">
 ): Promise<AssertionResult> {
   const { caseId } = testCase;
   const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
@@ -258,16 +262,19 @@ async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
  */
 export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability">
+  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability" | "controls">
 ): Promise<readonly AssertionResult[]> {
   installExchangeRecorder();
-  const { value, exchanges } = await withExchangeLog(() => runFamilyAssertionsUnrecorded(testCase, adapter));
-  return value.map((result) => familyResultWithExchanges(result, exchanges));
+  const {
+    calls,
+    value: { value, exchanges },
+  } = await withControlCallLog(() => withExchangeLog(() => runFamilyAssertionsUnrecorded(testCase, adapter)));
+  return value.map((result) => ({ ...familyResultWithExchanges(result, exchanges), ...controlCallsOf(calls) }));
 }
 
 async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability">
+  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability" | "controls">
 ): Promise<readonly AssertionResult[]> {
   const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
   if (!family) {
@@ -780,10 +787,15 @@ function caseApplies(conformanceCase: ConformanceCase, context: CaseContext): bo
  */
 export async function runCase(conformanceCase: ConformanceCase, rawContext: CaseContext): Promise<CaseResult> {
   installExchangeRecorder();
-  const { value, exchanges } = await withExchangeLog(() => runCaseUnrecorded(conformanceCase, rawContext));
-  return value.outcome === "pass" || value.outcome === "fail"
-    ? { ...value, ...optionalEvidence(withRecordedExchanges(value.evidence, exchanges)) }
-    : value;
+  const {
+    calls,
+    value: { value, exchanges },
+  } = await withControlCallLog(() => withExchangeLog(() => runCaseUnrecorded(conformanceCase, rawContext)));
+  const recorded =
+    value.outcome === "pass" || value.outcome === "fail"
+      ? { ...value, ...optionalEvidence(withRecordedExchanges(value.evidence, exchanges)) }
+      : value;
+  return { ...recorded, ...controlCallsOf(calls) };
 }
 
 const optionalEvidence = (evidence: readonly Evidence[] | undefined) => (evidence ? { evidence } : {});

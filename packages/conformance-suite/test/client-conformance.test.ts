@@ -45,7 +45,13 @@ it("CL-3 records the completed exchange without exposing either cursor", async (
   const id = "CL-3/forwards-cursors-as-opaque-values";
   const clean = await runClientCase(id, []);
   assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
-  assert.equal(clean.evidence?.length, 2);
+  // The case cites its own two exchanges; since 69d81ec621 runCase also appends the two requests the client made to the
+  // product while it ran (cursor values are redacted in those too, checked below).
+  assert.equal(clean.evidence?.length, 4);
+  assert.deepEqual(
+    clean.evidence?.slice(2).map(({ request }) => request.url.startsWith("<target-origin>/")),
+    [true, true]
+  );
   assert.ok(JSON.stringify(clean.evidence).includes("issued cursor was forwarded unchanged"));
   assert.doesNotMatch(JSON.stringify(clean), CURSOR_VALUE);
   const bad = await runClientCase(id, ["construct-cursor"]);

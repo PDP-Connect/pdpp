@@ -303,6 +303,31 @@ test("erasure cessation requires a live interval control and independent evidenc
   }
 });
 
+test("reviewed training expiry is judged against the AS's own issued_at, not the instant the suite chose", async () => {
+  const scenario = PROFILE_ASSERTIONS.find(({ slug }) => slug === "training-consent-expiry");
+  assert.ok(scenario);
+  for (const [issuedAfterRequested, expected] of [
+    [1000, "pass"],
+    [4 * 60 * 60 * 1000, "fail"],
+  ] as const) {
+    const verdict = await exerciseProfileAssertion(scenario, ORACLE_ONLY, {
+      ...simulatedProbe,
+      receive: async (request) => {
+        const receipt = await simulatedProbe.receive(request);
+        assert.ok(receipt);
+        if (request.trial !== "reviewed-training-expiry") {
+          return receipt;
+        }
+        return {
+          ...receipt,
+          observed: { ...receipt.observed, issuedAt: Number(request.input.issuedAt) + issuedAfterRequested },
+        };
+      },
+    });
+    assert.equal(legacyOutcomeName(verdict.outcome), expected, `${issuedAfterRequested}: ${JSON.stringify(verdict)}`);
+  }
+});
+
 test("reviewed training expiry distinguishes missing surfaces from observed contradictions", async () => {
   const scenario = PROFILE_ASSERTIONS.find(({ slug }) => slug === "training-consent-expiry");
   assert.ok(scenario);

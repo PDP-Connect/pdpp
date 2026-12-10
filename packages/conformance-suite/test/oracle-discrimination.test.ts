@@ -156,6 +156,30 @@ async function runAgainst(
     REVOCATION_TIMING.ceilingMs = 1500;
   }
   try {
+    if (caseId === "AS-2/time-range-without-consent-time-field-refused") {
+      // Since fb46e7e86e a request the AS accepts is judged by what owner review does with it (Core 1200 lets the AS
+      // refuse there), so a violating target needs a review to drive. The stand-in's review approves what its request
+      // path accepted: the defect accepts the time_range, so approval issues a grant; a clean target never gets here.
+      (adapter as TargetAdapter).selectionFixture = async () =>
+        ({
+          submit: async (details: readonly unknown[]) => {
+            const stream = (details[0] as { streams?: { name: string; fields: string[] }[] }).streams?.[0];
+            const outcome = await adapter.submitSelection({
+              streams: stream ? [{ name: stream.name, fields: stream.fields }] : [],
+              timeRange: { since: "2026-01-01T00:00:00Z" },
+            });
+            return {
+              outcome,
+              choose: async () => ({
+                review: {
+                  shown: {},
+                  approve: async () => ({ outcome: { status: 200, body: { authorization_details: [{}] } } }),
+                },
+              }),
+            };
+          },
+        }) as never;
+    }
     // This synthetic declaration explicitly supports field-by-field selection.
     const declaredStreams =
       caseId === "AS-2/declared-field-accepted"
@@ -194,6 +218,8 @@ describe("negative oracles discriminate conforming from violating targets", () =
   }
 });
 
+const STREAM_METADATA_URL = /\/streams\/[^/?]+(?:\?|$)/u;
+
 describe("RS-9 refusals require working list controls", () => {
   const ownerCase = "RS-9/owner-view-and-fields-are-mutually-exclusive";
   const clientCase = "RS-9/client-token-filter-rejected-whether-or-not-declared";
@@ -225,20 +251,64 @@ describe("RS-9 refusals require working list controls", () => {
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
-  it("leaves both cases unverified when the adapter omits their declaration facts", async () => {
+  it("leaves owner exclusivity unverified when the adapter omits its declaration facts", async () => {
     const adapter = new SelfTestAdapter();
     const { streams } = await adapter.setup();
     try {
       const withoutViews = Object.create(adapter, { declaredViews: { value: undefined } }) as TargetAdapter;
       const owner = await runCase(caseById(ownerCase), makeContext(withoutViews, streams));
       assert.equal(legacyOutcomeName(owner.outcome), "not-verified", legacyDetail(owner));
-
-      const withoutMetadata = streams.map(({ expectedOwnerMetadata: _metadata, ...stream }) => stream);
-      const client = await runCase(caseById(clientCase), makeContext(adapter, withoutMetadata));
-      assert.equal(legacyOutcomeName(client.outcome), "not-verified", legacyDetail(client));
     } finally {
       await adapter.teardown();
     }
+  });
+
+  it("reads the declared range filter from the product, not from the adapter's retained copy", async () => {
+    const adapter = new SelfTestAdapter();
+    const { streams } = await adapter.setup();
+    try {
+      const withoutMetadata = streams.map(({ expectedOwnerMetadata: _metadata, ...stream }) => stream);
+      const client = await runCase(caseById(clientCase), makeContext(adapter, withoutMetadata));
+      assert.equal(legacyOutcomeName(client.outcome), "pass", legacyDetail(client));
+      assert.ok(
+        client.evidence?.some((entry) => STREAM_METADATA_URL.test(entry.request.url)),
+        "the declaration was read from the product's owner stream metadata"
+      );
+    } finally {
+      await adapter.teardown();
+    }
+  });
+
+  it("is not applicable, not a pass, when the product declares no range filter to send", async (t) => {
+    const { fetch } = globalThis;
+    t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const response = await fetch(input, init);
+      const { pathname } = new URL(String(input));
+      if (!pathname.includes("/streams/") || pathname.endsWith("/records") || response.status !== 200) {
+        return response;
+      }
+      const body = (await response.json()) as { query?: Record<string, unknown> };
+      return Response.json(
+        { ...body, query: { ...body.query, range_filters: {} } },
+        { status: 200, headers: response.headers }
+      );
+    });
+    const result = await runAgainst(clientCase, []);
+    assert.equal(result.outcome, "not-applicable", legacyDetail(result));
+  });
+
+  it("fails an exact-or-range filter the product accepts even when it declares no range filter", async (t) => {
+    const { fetch } = globalThis;
+    t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = new URL(String(input));
+      if ([...url.searchParams.keys()].some((key) => key.startsWith("filter[")) && url.pathname.endsWith("/records")) {
+        url.search = "";
+        return fetch(url, init);
+      }
+      return fetch(input, init);
+    });
+    const result = await runAgainst(clientCase, []);
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
   });
 });
 
@@ -521,6 +591,39 @@ it("RS-14 accepts equivalent metadata with a reordered required array", async ()
   }
 });
 
+it("RS-14 compares views and relationships by the members Core names, in any order, and fails a misstated one", async () => {
+  const adapter = new SelfTestAdapter();
+  const { streams } = await adapter.setup();
+  try {
+    const withExpected = (
+      change: (expected: NonNullable<(typeof streams)[number]["expectedOwnerMetadata"]>) => object
+    ) =>
+      streams.map((s) =>
+        s.expectedOwnerMetadata
+          ? { ...s, expectedOwnerMetadata: { ...s.expectedOwnerMetadata, ...change(s.expectedOwnerMetadata) } }
+          : s
+      );
+    const named = (entry: unknown) => (entry as { id?: string; name?: string }).id ?? (entry as { name?: string }).name;
+    // Each declared entry is stated by id; members the declaration does not name, and entry order, are not Core's.
+    const subset = withExpected((expected) => ({
+      views: [...(expected.views ?? [])].reverse().map((view) => ({ id: named(view) })),
+      relationships: [...(expected.relationships ?? [])].reverse().map((relation) => ({ id: named(relation) })),
+    }));
+    const lenient = await runCase(caseById("RS-14/owner-metadata-full-current-document"), makeContext(adapter, subset));
+    assert.equal(legacyOutcomeName(lenient.outcome), "pass", legacyDetail(lenient));
+    const misstated = withExpected((expected) => ({
+      views: (expected.views ?? []).map((view) => ({ ...(view as object), fields: ["never_exposed_field"] })),
+    }));
+    const failed = await runCase(
+      caseById("RS-14/owner-metadata-full-current-document"),
+      makeContext(adapter, misstated)
+    );
+    assert.equal(legacyOutcomeName(failed.outcome), "fail", legacyDetail(failed));
+  } finally {
+    await adapter.teardown();
+  }
+});
+
 it("RS-14 judges the stream that declares query power, not the first multi-field stream", async () => {
   const adapter = new SelfTestAdapter();
   const { streams } = await adapter.setup();
@@ -532,10 +635,7 @@ it("RS-14 judges the stream that declares query power, not the first multi-field
         ? { ...s, expectedOwnerMetadata: { ...s.expectedOwnerMetadata, query: {} } }
         : s
     );
-    const result = await runCase(
-      caseById("RS-14/owner-metadata-full-current-document"),
-      makeContext(adapter, judged)
-    );
+    const result = await runCase(caseById("RS-14/owner-metadata-full-current-document"), makeContext(adapter, judged));
     assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   } finally {
     await adapter.teardown();
@@ -567,6 +667,20 @@ class SingleUseSelfTestAdapter extends SelfTestAdapter {
   }
 }
 
+/**
+ * The stand-in decides the issuance in its own process, so the only exchanges the case cites are the ones its adapter
+ * made to set the grant up (the owner's token exchange), each as a status and a route shape with no values.
+ */
+function assertOnlySetupExchanges(result: Awaited<ReturnType<typeof runSingleUseCase>>) {
+  const cited = result.evidence ?? [];
+  assert.ok(cited.length > 0, "the exchanges the adapter made to set the grant up are cited");
+  for (const { request, response } of cited) {
+    assert.equal(new URL(request.url).pathname, "/oauth/token", "no request cites the stand-in's own issuance decision");
+    assert.equal(response.status, 200);
+    assert.equal(request.headers.authorization, "<redacted>");
+  }
+}
+
 async function runSingleUseCase(adapter: TargetAdapter) {
   const { streams } = await adapter.setup();
   try {
@@ -587,14 +701,14 @@ describe("AS-10 observes the issuance decision for the same consumed grant", () 
   it("passes on a refusal from the synthetic target's actual issuance path", async () => {
     const result = await runSingleUseCase(new SingleUseSelfTestAdapter());
     assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
-    assert.deepEqual(result.evidence ?? [], [], "the stand-in decided this in its own process, so no request is cited");
+    assertOnlySetupExchanges(result);
   });
 
   it("fails when the same issuance path issues another token", async () => {
     const adapter = new SingleUseSelfTestAdapter(new Set(["reissue-consumed-single-use-grant"]));
     const result = await runSingleUseCase(adapter);
     assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
-    assert.deepEqual(result.evidence ?? [], [], "the stand-in decided this in its own process, so no request is cited");
+    assertOnlySetupExchanges(result);
     assert.doesNotMatch(JSON.stringify(result), SYNTHETIC_TOKEN_PATTERN);
   });
 
@@ -1685,8 +1799,17 @@ it("AS-15/final-approval-artifact-carries-resolved-terms compares the artifact w
 describe("AS-15 claim binding in the synthetic review format", () => {
   for (const { name, defect, untagged, outcome } of [
     { name: "accepts the fixture's exact bindings", outcome: "pass" },
-    { name: "fails if the fixture edits the claims", defect: "mutate-bound-client-claims", outcome: "fail" },
-    { name: "fails if the fixture drops attribution", defect: "drop-client-claim-attribution", outcome: "fail" },
+    // Core 1411 binds claims only if they are rendered at final review, which this format never shows.
+    {
+      name: "does not judge edited claims it never saw rendered",
+      defect: "mutate-bound-client-claims",
+      outcome: "not-verified",
+    },
+    {
+      name: "does not judge dropped attribution it never saw rendered",
+      defect: "drop-client-claim-attribution",
+      outcome: "not-verified",
+    },
     { name: "skips an untagged artifact that echoes the staged revision", untagged: true, outcome: "not-verified" },
   ] satisfies readonly { name: string; defect?: Defect; untagged?: boolean; outcome: string }[]) {
     it(name, async (t) => {
@@ -1720,6 +1843,9 @@ describe("AS-15 claim binding in the synthetic review format", () => {
  * Drive the regular case through disposable HTTP responses. The synthetic
  * wire routes support one small operation per case and expose no backend state.
  */
+// The product's own stream metadata: the schema-required fields a sparse sync keeps.
+const SPARSE_METADATA = { schema: { required: ["id", "new_label"] } };
+
 async function runWireFixture(
   caseId: string,
   responseFor: (
@@ -2022,6 +2148,15 @@ describe("staged field refusal and sync visibility", () => {
     return await runWireFixture(
       caseId,
       (url, bearer, reply) => {
+        if (url.pathname.endsWith(`/streams/${stream}`)) {
+          // The product's own owner stream metadata: the current schema the staging step changed.
+          reply(200, {
+            object: "stream_metadata",
+            name: stream,
+            schema: { properties: Object.fromEntries([...stagedSchema].map((name) => [name, { type: "string" }])) },
+          });
+          return;
+        }
         assert.equal(bearer, "Bearer test-client");
         requestNumber += 1;
         const requestId = `proof-${requestNumber}${fault === "id-length-drift" && stagedSchema.has(denied[0]) ? "-longer" : ""}`;
@@ -2233,6 +2368,9 @@ describe("staged field refusal and sync visibility", () => {
         const result = await runWireFixture(
           "RS-30/sparse-sync-keeps-missing-frozen-field-absent-and-stored-null-remains-null",
           (url) => {
+            if (!url.pathname.endsWith("/records")) {
+              return SPARSE_METADATA;
+            }
             assert.equal(url.searchParams.get("fields"), "title");
             const cursor = url.searchParams.get("changes_since");
             return cursor === "beginning"
@@ -2287,6 +2425,9 @@ describe("staged field refusal and sync visibility", () => {
           const result = await runWireFixture(
             "RS-30/sparse-sync-keeps-missing-frozen-field-absent-and-stored-null-remains-null",
             (url) => {
+              if (!url.pathname.endsWith("/records")) {
+                return SPARSE_METADATA;
+              }
               const cursor = url.searchParams.get("changes_since");
               const leaky = withWrite && cursor !== "beginning";
               const row = leaky || !withWrite ? { id: recordId, title: null, ...extra } : { id: recordId, title: null };
@@ -2538,7 +2679,9 @@ describe("signed fixture URL lifetime", () => {
       assert.equal(legacyOutcomeName(good.outcome), "pass", legacyDetail(good));
       assert.deepEqual(
         good.evidence?.map((item) => item.response.status),
-        [302, 200, 403, 200]
+        // The case's own four exchanges, then the two storage answers the run recorder kept again under its own
+        // redaction of the same signed requests (its URL form differs, so the verdict's copies do not match them).
+        [302, 200, 403, 200, 200, 403]
       );
       assert.ok(
         good.evidence?.every((item) => !(item.request.url.includes("signature") || "location" in item.response.headers))
@@ -2911,7 +3054,6 @@ describe("ordinary disposable Section 4 operator cases", () => {
       [retry, "append_only", "clean"],
       [retry, "append_only", "restamp-retry"],
       [retry, "append_only", "restamp-without-history"],
-      [retry, "append_only", "extra-history"],
       [conflict, "append_only", "clean"],
       [conflict, "append_only", "ignore-conflict"],
       [invalidKey, "mutable_state", "clean"],
@@ -2940,10 +3082,16 @@ describe("ordinary disposable Section 4 operator cases", () => {
         );
         assert.equal(
           legacyOutcomeName(outcomeForRecord(result, "4.2-1b")?.outcome),
-          defect === "extra-history" || defect === "restamp-retry" ? "fail" : "pass"
+          defect === "restamp-retry" ? "fail" : "not-verified"
         );
       }
     }
+    // Durable version counts are the adapter's claim, not a product answer, so a duplicate that only the counts show
+    // (no sync event, stored record unchanged) is never decided: the case passes on what the wire shows and the
+    // version-and-history record is not run.
+    const countsOnly = await writeCase(retry, "append_only", "extra-history");
+    assert.equal(legacyOutcomeName(countsOnly.outcome), "pass", legacyDetail(countsOnly));
+    assert.equal(legacyOutcomeName(outcomeForRecord(countsOnly, "4.2-1b")?.outcome), "not-verified");
     const occupied = await writeCase(replacement, "mutable_state", "occupied");
     assert.equal(legacyOutcomeName(occupied.outcome), "not-verified", legacyDetail(occupied));
   });

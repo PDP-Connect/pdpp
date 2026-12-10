@@ -159,15 +159,28 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
   return pass(evidence);
 }
 
-/** The sparse record row that keeps each unavailable frozen-required field absent and the stored null a null. */
-function keepsStoredStateOnly(row: Record<string, unknown>, fixture: SparseProjectionFixture): boolean {
+/**
+ * The sparse record row keeps the stored null and invents nothing: every returned field is the requested field or one
+ * the product's own stream metadata marks schema-required, is on the grant's resolved field list, and carries the
+ * stored value, so a field the stored record lacks stays absent (Core 451). Both lists come from the product in this run.
+ */
+function keepsStoredStateOnly(
+  row: Record<string, unknown>,
+  fixture: SparseProjectionFixture,
+  allowed: { readonly frozen: readonly string[]; readonly required: readonly string[] }
+): boolean {
   const data = object(row.data);
-  const { record, requestedField, requiredFields } = fixture;
-  // The whole permitted projection: the requested field and each frozen-required field the record stores.
-  const permitted = Object.fromEntries(
-    Object.entries(record.data).filter(([name]) => name === requestedField || requiredFields.includes(name))
+  const { record, requestedField } = fixture;
+  return (
+    data?.[requestedField] === null &&
+    Object.entries(data).every(
+      ([name, value]) =>
+        allowed.frozen.includes(name) &&
+        (name === requestedField || allowed.required.includes(name)) &&
+        Object.hasOwn(record.data, name) &&
+        isDeepStrictEqual(value, record.data[name])
+    )
   );
-  return data?.[requestedField] === null && isDeepStrictEqual(data, permitted);
 }
 
 async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProjectionFixture) {
@@ -182,6 +195,31 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
       )
     );
   }
+  const frozen = await resolvedFieldAllowlist(adapter, grant, stream);
+  if (!frozen) {
+    return notRun(
+      reason.fixture(
+        "disposable-sparse-projection",
+        "The grant's resolved field list was not observable from the product, so what the sparse sync may return is unknown."
+      )
+    );
+  }
+  const metadata = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream)}`), {
+    token: grant.accessToken,
+  });
+  if (isNonDecision(metadata.status)) {
+    return inconclusive(`HTTP ${metadata.status} did not decide the stream metadata read.`, [metadata.evidence]);
+  }
+  const schemaRequired = object(object(metadata.json)?.schema)?.required;
+  const required = (Array.isArray(schemaRequired) ? schemaRequired : []).filter(
+    (field): field is string => typeof field === "string"
+  );
+  if (metadata.status !== 200 || required.length === 0) {
+    return inconclusive("The stream metadata did not publish the schema-required fields the sparse sync must keep.", [
+      metadata.evidence,
+    ]);
+  }
+  const allowed = { frozen, required };
   const endpoint = path(`/streams/${encodeURIComponent(stream)}/records`);
   const read = (changesSince: string) =>
     requestCore(adapter.baseUrl, endpoint, {
@@ -198,7 +236,7 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
   if (!(initial && opened)) {
     return fail("The opening sparse sync did not return the seeded record with a terminal checkpoint.", evidence);
   }
-  if (!keepsStoredStateOnly(opened, fixture)) {
+  if (!keepsStoredStateOnly(opened, fixture, allowed)) {
     return fail(
       "A sparse sync fabricated an unavailable frozen-required value or dropped the explicitly stored null.",
       evidence
@@ -213,7 +251,6 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
       evidence
     );
   }
-  const frozen = await resolvedFieldAllowlist(adapter, grant, stream);
   if (!hasIndependentSparseWitness(fixture, frozen, sync.hiddenField)) {
     return notRun(
       reason.fixture(
@@ -247,7 +284,7 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
   if (!closed || matching.length !== 1) {
     return fail("The valid sparse checkpoint did not redeliver the changed record exactly once.", evidence);
   }
-  return matching[0] && keepsStoredStateOnly(matching[0], fixture)
+  return matching[0] && keepsStoredStateOnly(matching[0], fixture, allowed)
     ? pass(evidence)
     : fail(
         "A redelivered sparse sync row fabricated an unavailable frozen-required value or dropped the stored null.",

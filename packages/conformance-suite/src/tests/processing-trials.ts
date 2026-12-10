@@ -269,9 +269,15 @@ function trainingConsent({ permission }: ProcessingRegistration): Trial[] {
   const boundExpiry = (observed: Fields, compare: Compare) => {
     const fields = ["grantExpiry", "reviewedExpiry", "artifactExpiry", "retainedExpiry"];
     const reference = fields.map((field) => observed[field]).find(finiteTime);
-    compare("issuedAt", (value) => value === T0);
+    // Core 1172 requires the expiry to be later than the AS's own issued_at, not later than an instant the suite chose.
+    compare("issuedAt", finiteTime);
+    const { issuedAt } = observed;
     for (const field of fields) {
-      compare(field, (value) => finiteTime(value) && value > T0 && value === reference);
+      // Without a readable issue time the ordering cannot be checked; the issuedAt comparison above reports that.
+      compare(
+        field,
+        (value) => finiteTime(value) && value === reference && (!finiteTime(issuedAt) || value > issuedAt)
+      );
     }
   };
   return [
@@ -279,10 +285,7 @@ function trainingConsent({ permission }: ProcessingRegistration): Trial[] {
       ...trial(
         "reviewed-training-expiry",
         { purposeDescription: complete, issuedAt: T0, proposedExpiry: expiry },
-        {
-          issuedAt: T0,
-          labeledPermission: permission,
-        }
+        { labeledPermission: permission }
       ),
       check: (observed, compare) => {
         compare("labelText", nonemptyText);

@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { SeededStream, SelectionOutcome, SelectionRequest, TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import type { SelectionFixture } from "../src/harness/selection-fixture.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
@@ -192,3 +193,45 @@ for (const caseId of [
     assert.notEqual(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 }
+
+// Core 1200 requires the rejection but not its stage: a request staged into review is judged by the review's answer.
+const TIME_RANGE_CASE = "AS-2/time-range-without-consent-time-field-refused";
+const stagedThenAnswered = (answer: SelectionOutcome | "approved-with-grant") =>
+  ({
+    submit: async () => ({
+      outcome: ACCEPTED,
+      choose: async () => ({
+        review: {
+          shown: {},
+          approve: async () => ({
+            outcome:
+              answer === "approved-with-grant"
+                ? { status: 200, body: { authorization_details: [{ type: "data_access" }] } }
+                : answer,
+          }),
+        },
+      }),
+    }),
+  }) as unknown as SelectionFixture;
+const acceptingAdapter = () =>
+  scripted((request) => (request.timeRange && request.streams?.[0]?.name === "incapable" ? ACCEPTED : ACCEPTED));
+
+it("a staged time_range request that the owner's review refuses passes", async () => {
+  const { adapter } = acceptingAdapter();
+  adapter.selectionFixture = async () => stagedThenAnswered(INVALID);
+  const result = await run(TIME_RANGE_CASE, [capable, incapable], adapter);
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
+it("a staged time_range request that the owner's review approves into a grant fails", async () => {
+  const { adapter } = acceptingAdapter();
+  adapter.selectionFixture = async () => stagedThenAnswered("approved-with-grant");
+  const result = await run(TIME_RANGE_CASE, [capable, incapable], adapter);
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+});
+
+it("a staged time_range request with no fixture to drive the review is not decided", async () => {
+  const { adapter } = acceptingAdapter();
+  const result = await run(TIME_RANGE_CASE, [capable, incapable], adapter);
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});

@@ -20,6 +20,7 @@
 
 import type { TargetReviewIdentity } from "../harness/adapter.ts";
 import { redactCredentials } from "../harness/adapter.ts";
+import type { ControlCall } from "../harness/control-calls.ts";
 import { isAcceptanceDutyRecord } from "../requirements/acceptance-duties.ts";
 import type { CoreCondition, Requirement, RequirementRecord, Role } from "../requirements/catalog.ts";
 import { isCoreRole, REQUIREMENTS, requirementById, SPEC_SOURCE } from "../requirements/catalog.ts";
@@ -106,6 +107,11 @@ export type { Outcome, RollUp } from "./roll-up.ts";
  * A captured HTTP exchange backing a result where the case observed a wire response.
  */
 export interface Evidence {
+  /**
+   * True on a row the harness added after the verdict was decided (a request the case's setup made, such as a token
+   * exchange). Absent on a row the verdict cited itself. Counting rules must read only the unmarked rows.
+   */
+  readonly appended?: true;
   readonly request: {
     readonly method: string;
     readonly url: string;
@@ -122,6 +128,8 @@ export interface Evidence {
 
 /** A sourced observation safe to include in the report. */
 export interface AssertionEvidence {
+  /** True on an observation the harness added after the verdict was decided; absent on the verdict's own. */
+  readonly appended?: true;
   readonly observation: string;
   readonly source: string;
 }
@@ -189,7 +197,12 @@ export interface AssertionPlanItem {
   readonly requirement: RequirementRecord;
 }
 
-export type AssertionResult = Pick<AssertionPlanItem, "caseId"> & AssertionOutcome;
+export type AssertionResult = Pick<AssertionPlanItem, "caseId"> & AssertionOutcome & ControlCallTrail;
+
+/** The control bindings a case called (src/harness/control-calls.ts). Present only when one was called. */
+export interface ControlCallTrail {
+  readonly controlCalls?: readonly ControlCall[];
+}
 /** A case's outcome joined to its plan item: what the report lists under required, should and may. */
 export type AssessedAssertion = AssertionPlanItem & AssertionOutcome;
 
@@ -1230,6 +1243,8 @@ export type CaseResult = CaseScope & {
   readonly durationMs?: number;
   readonly observation?: CaseObservation;
   readonly byRecord?: Readonly<Record<string, CaseVerdictForRecord>>;
+  /** The control bindings the case called: which operation, through which binding, when, and how it ended. */
+  readonly controlCalls?: ControlCallTrail["controlCalls"];
   /** Shareable receipt for a passing case linked to a sampled duty. */
   readonly testedExample?: TestedExample;
 };

@@ -307,8 +307,8 @@ describe("hook-gated oracles discriminate conforming from violating targets", ()
   for (const { caseId, defect, adapter } of HOOKED_DISCRIMINATION_MATRIX) {
     it(`${caseId} distinguishes an ordinary reply from defect "${defect}"`, async () => {
       const clean = await run(caseId, adapter, []);
-      const expected = caseId === "AS-20/refresh-reuse-revokes-the-family" ? "not-verified" : "pass";
-      assert.equal(legacyOutcomeName(clean.outcome), expected, `${caseId} clean run: ${legacyDetail(clean)}`);
+      // AS-20 passes a clean target since a29aef9569 (Core 2536: invalid_grant, family tokens refused and inactive).
+      assert.equal(legacyOutcomeName(clean.outcome), "pass", `${caseId} clean run: ${legacyDetail(clean)}`);
 
       const violating = await run(caseId, adapter, [defect]);
       assert.equal(
@@ -667,7 +667,8 @@ describe("AS-20 reads the replay refusal as structured evidence", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(conformanceCase, makeContext(adapter, streams));
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+      // A lag inside the ceiling is allowed; since a29aef9569 the case then passes once introspection reports inactive.
+      assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     } finally {
       await adapter.teardown();
     }

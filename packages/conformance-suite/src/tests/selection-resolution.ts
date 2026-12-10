@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
-import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type {
   OwnerSelection,
@@ -728,37 +728,56 @@ export const SELECTION_RESOLUTION_CASES = [
         : fail("The AS issued a resource other than the literal canonical entry it was given.");
     }
   ),
-  selectionCase(
-    "AS-22",
-    "issued-grant-records-the-declared-source-kind",
-    "A selection that carries no source.kind is issued a grant whose source.kind is the class read back from the retained declaration.",
-    async (fixture) => {
-      const declared = fixture.declaredSourceKind && (await arrange("declaredSourceKind", fixture.declaredSourceKind));
-      if (!declared) {
+  {
+    requirementId: "AS-22",
+    caseId: "AS-22/issued-grant-records-the-declared-source-kind",
+    assertion:
+      "A selection that carries no source.kind is issued a grant whose source.kind is the class the product serves back for the declaration it accepted.",
+    observation: { kind: "adapter-observed" },
+    // The expected kind is what the product serves back for the accepted revision (`declarations.read`); the
+    // grant is a live issuance through the family's own owner review and token exchange. No adapter value decides.
+    async run({ adapter }: CaseContext) {
+      const family = adapter.families?.authorization;
+      if (!family) {
         return notRun(
-          reason.control(
-            "selectionFixture.declaredSourceKind",
-            "Requires the retained declaration's source.kind, read independently of any grant."
+          reason.control("authorization", "Requires the authorization family's live owner review and token exchange.")
+        );
+      }
+      const readBack = family.declarations?.read;
+      if (!readBack) {
+        return notRun(
+          reason.control("declarations.read", "What the product serves back for an accepted declaration revision")
+        );
+      }
+      const retained = await arrange("declarations.read", () => readBack(FIXTURE.source, FIXTURE.revision));
+      const declared = object(object(retained)?.source)?.kind;
+      if (typeof declared !== "string" || declared === "") {
+        return notRun(
+          reason.fixture(
+            "served-declaration-source-kind",
+            "The product's served declaration for the fixture source carried no source.kind."
           )
         );
       }
-      const request = detail([{ ...mainStream }]);
-      if ("kind" in (object(object(request)?.source) ?? { kind: true })) {
+      // Imported here because the family cases import this file.
+      const { issue } = await import("./authorization-family-grants.ts");
+      const { plain, selection } = await import("./authorization-family-support.ts");
+      const request = selection({ access_mode: "continuous", streams: [{ ...plain }] });
+      if ("kind" in (object(request.source) ?? { kind: true })) {
         return suiteError("The selection request itself must carry no source.kind.");
       }
-      const result = await finish(await select(fixture, request, { streams: [exactMinimum] }));
-      if ("verdict" in result) {
-        return result.verdict;
+      const issued = await issue(family, request);
+      if (!issued.issued) {
+        return inconclusive("The product issued no grant for the selection, so no source.kind could be compared.");
       }
-      const grant = grantFrom(result.decision);
-      if (!issuedFromFixtureDeclaration(grant)) {
-        return inconclusive("The captured authorization did not issue a grant from the fixture declaration.");
+      if (object(issued.grant.source)?.id !== FIXTURE.source) {
+        return inconclusive("The issued grant did not come from the fixture source.");
       }
-      return object(grant?.source)?.kind === declared
-        ? pass(decisive(result.decision.outcome))
-        : fail("The issued grant did not record the source.kind of the declaration the AS accepted.");
-    }
-  ),
+      return object(issued.grant.source)?.kind === declared
+        ? pass()
+        : fail("The issued grant did not record the source.kind the product serves for the declaration it accepted.");
+    },
+  },
   selectionCase(
     "AS-28",
     "period-review-explains-content-beyond-the-bound",
@@ -850,13 +869,7 @@ export const SELECTION_RESOLUTION_CASES = [
       const { timeExplanation } = review.review.shown;
       const witness = decisive(review.submitted);
       return meaning === null
-        ? checkTemporalWording(
-            timeExplanation,
-            witness,
-            ["The date the source records."],
-            [ownerEntered],
-            []
-          )
+        ? checkTemporalWording(timeExplanation, witness, ["The date the source records."], [ownerEntered], [])
         : checkTemporalWording(timeExplanation, witness, [meaning], []);
     }
   ),
@@ -1216,12 +1229,8 @@ export const SELECTION_RESOLUTION_CASES = [
   selectionCase(
     "AS-45",
     "grant-carries-reviewed-expiry",
-    "The configured expiry appears on final owner review and survives into the approval artifact, revision, retained consent, and issued grant.",
+    "The expiry the product issued on the grant appears on final owner review and in the approval artifact, revision and retained consent.",
     async (fixture) => {
-      const expected = fixture.recipientAuthority?.expiresAt;
-      if (!expected) {
-        return notRun(reason.control("clock", "Requires an independently configured expiry."));
-      }
       const result = await narrowingControl(fixture);
       if ("verdict" in result) {
         return result.verdict;
@@ -1229,26 +1238,35 @@ export const SELECTION_RESOLUTION_CASES = [
       const grant = grantFrom(result.decision);
       if (!(result.review && grant)) {
         return notRun(
-          reason.fixture(
-            "review-and-configured-expiry",
-            "Requires final review and the issued grant for the configured expiry."
-          )
+          reason.fixture("review-and-issued-grant", "Requires final review and the issued grant to compare expiries.")
         );
       }
-      if (compareConsentTimes(grant.expires_at, expected, "date-time") !== 0) {
-        return fail("The issued grant omitted or changed the configured expiry.");
-      }
       const { shown, artifact, revision } = result.review;
+      const surfaces = [
+        ["final owner review", shown.expiresAt === undefined ? undefined : shown],
+        ["approval artifact", artifact],
+        ["review revision", revision],
+        ["retained consent evidence", result.decision.retained],
+      ] as const;
+      // Core 1280 lets the AS choose the expiry, so the product's own issued expiry is the reference. Core 1282 owes the
+      // grant whatever expiry the review carries, and the review whatever expiry the grant carries.
+      const issued = grant.expires_at;
+      if (typeof issued !== "string") {
+        const shownOnly = surfaces.find(([, terms]) => typeof terms?.expiresAt === "string");
+        return shownOnly
+          ? fail(`The ${shownOnly[0]} carried an expiry that the issued grant omitted.`)
+          : notRun(
+              reason.fixture(
+                "issued-grant-expiry",
+                "The issued grant carries no expiry and no surface shows one, so no specified expiry was observed."
+              )
+            );
+      }
       return (
         checkCapturedTerms(
-          [
-            ["final owner review", shown.expiresAt === undefined ? undefined : shown],
-            ["approval artifact", artifact],
-            ["review revision", revision],
-            ["retained consent evidence", result.decision.retained],
-          ],
-          (terms) => compareConsentTimes(terms.expiresAt, expected, "date-time") === 0,
-          "the configured expiry"
+          surfaces,
+          (terms) => compareConsentTimes(terms.expiresAt, issued, "date-time") === 0,
+          "the grant's issued expiry"
         ) ?? pass(decisive(result.decision.outcome))
       );
     }
@@ -1315,10 +1333,18 @@ export const SELECTION_RESOLUTION_CASES = [
       if ("verdict" in result) {
         return result.verdict;
       }
-      return narrowedGrant(grantFrom(result.decision), fixture)
-        ? pass(decisive(result.decision.outcome))
+      const { outcome } = result.decision;
+      const grant = grantFrom(result.decision);
+      // Core 1268 binds one duty: an empty stream must not stop the owner's valid narrowing from issuing. A 429, 503
+      // or timeout decides nothing. Terms the request never concerned with emptiness (retention, access mode, purpose
+      // text) are other duties' and cannot make this case fail.
+      if (grant === undefined && outcome.errorCode === undefined && isNonDecision(outcome.status)) {
+        return inconclusive(`The empty-stream authorization returned HTTP ${outcome.status}, which is not a decision.`);
+      }
+      return grant !== undefined && exactRow(grant.streams, fixture)
+        ? pass(decisive(outcome))
         : fail(
-            "The result did not retain the exact authorized subset, declaration floor, terms, and recipient of the empty-stream control."
+            "The AS did not issue a grant for the owner's exact narrowed stream selection on a stream that holds no records."
           );
     }
   ),
@@ -1845,8 +1871,51 @@ export const SELECTION_RESOLUTION_CASES = [
         if (!invalid) {
           return inconclusive(`No selection observation for ${label}.`);
         }
-        if (invalid.choose || !denied(invalid.outcome, "invalid_authorization_details")) {
-          return fail(`The AS did not reject :60 on ${label} before owner review.`);
+        if (invalid.choose) {
+          // Core 1218 lets the AS validate before owner authentication (MAY): a request staged into review is judged by what
+          // the review finally answers. It must not end in a grant or token.
+          const opened = await invalid.choose({ streams: [stream] });
+          if (!opened) {
+            return notRun(
+              reason.input(
+                "capability:owner-narrowing",
+                "This owner choice was not exercised on the fixture's consent surface."
+              )
+            );
+          }
+          const decision = "refusal" in opened ? opened.refusal : await opened.review.approve();
+          if (!decision) {
+            return inconclusive(`Approval of the request with ${label} returned no observed client result.`);
+          }
+          const answer = object(decision.outcome.body);
+          if (
+            grantFrom(decision) ||
+            answer?.authorization_details !== undefined ||
+            answer?.access_token !== undefined ||
+            (decision.outcome.ownerPageRefusal === undefined && acceptedOutcome(decision.outcome))
+          ) {
+            return fail(`The AS accepted :60 on ${label} and issued authority for it.`);
+          }
+          if (
+            decision.outcome.ownerPageRefusal === undefined &&
+            !denied(decision.outcome, "invalid_authorization_details")
+          ) {
+            return inconclusive(
+              `The review of the request with ${label} ended with HTTP ${decision.outcome.status}, not a refusal of the invalid bound.`
+            );
+          }
+          rejections.push(decision.outcome);
+          continue;
+        }
+        if (isNonDecision(invalid.outcome.status)) {
+          return inconclusive(
+            `The request with ${label} returned HTTP ${invalid.outcome.status}, which is not a decision.`
+          );
+        }
+        if (!denied(invalid.outcome, "invalid_authorization_details")) {
+          return fail(
+            `The AS did not reject :60 on ${label}: it answered HTTP ${invalid.outcome.status} without invalid_authorization_details.`
+          );
         }
         rejections.push(selectionSubmissionOutcome(invalid));
       }
@@ -1890,14 +1959,16 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      const after = await finish(await select(fixture, mustKeepBoth, { streams: [exactMinimum] }));
+      const after = await finish(await select(fixture, mustKeepBoth, keepBoth));
       if ("verdict" in after) {
         return after.verdict;
       }
       if (!refusedWithoutGrant(after.decision)) {
         return fail("The required ineligible stream did not result in access_denied.");
       }
-      const optionalResult = await finish(await select(fixture, both, { streams: [exactMinimum] }));
+      // The owner keeps the now-ineligible optional stream selected, so its absence from the grant is the AS's own
+      // decision to treat it as unapproved, not the owner's omission.
+      const optionalResult = await finish(await select(fixture, both, { streams: [exactMinimum, optional] }));
       if ("verdict" in optionalResult) {
         return optionalResult.verdict;
       }

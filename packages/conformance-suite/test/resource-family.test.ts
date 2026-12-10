@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { ResourceFault, ResourcesFamily } from "../src/harness/families/resources.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { DEFAULT_NAMES } from "../src/harness/standins/resources-data.ts";
+import { startEditProxy } from "./fixtures/edit-proxy.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
@@ -61,17 +62,23 @@ test("every shard of the fault matrix has its test file", () => {
   assert.deepEqual(new Set(shards), new Set(expected));
 });
 
+// The Core-only premise is the operator's statement, which no HTTP answer carries, so this case is not run on a
+// clean target; it stays decided only when the metadata itself breaks Core 2034.
+const PREMISE_ONLY = "core-only-metadata-omits-capabilities";
+
 test("each resource case passes on the clean stand-in", async () => {
   const results = await Promise.all(RESOURCE_CASES.map((testCase) => runOnStandIn(testCase)));
-  for (const result of results) {
-    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  for (const [index, result] of results.entries()) {
+    const expected = RESOURCE_CASES[index]?.caseId.includes(PREMISE_ONLY) ? "not-run" : "pass";
+    assert.equal(result.outcome, expected, JSON.stringify(result));
   }
 });
 
 test("the cases take every identity from the family's fixture", async () => {
   const results = await Promise.all(RESOURCE_CASES.map((testCase) => runOnStandIn(testCase, undefined, RENAMED)));
-  for (const result of results) {
-    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  for (const [index, result] of results.entries()) {
+    const expected = RESOURCE_CASES[index]?.caseId.includes(PREMISE_ONLY) ? "not-run" : "pass";
+    assert.equal(result.outcome, expected, JSON.stringify(result));
   }
 });
 
@@ -1246,4 +1253,38 @@ test("a client DELETE refusal fails RS-1 when it carries the wrong error code", 
       assert.ok(result.detail.includes("client DELETE"));
     }
   );
+});
+
+test("the Core-only case fails a missing metadata document, and withholds a pass from an absent capabilities member", async () => {
+  const testCase = RESOURCE_CASES.find(({ caseId }) => caseId.includes(PREMISE_ONLY));
+  assert.ok(testCase);
+  const peer = await startResourceStandIn();
+  const open = peer.openExtensionDeployment;
+  assert.ok(open);
+  const fronts: { close: () => Promise<void> }[] = [];
+  const through404 = (status: number): ResourcesFamily => ({
+    ...peer,
+    openExtensionDeployment: async (configuration) => {
+      const opened = await open(configuration);
+      const front = await startEditProxy(opened.family.queryBase, {
+        answer: ({ url }) =>
+          url.pathname.includes("oauth-protected-resource")
+            ? { status, headers: { "content-type": "application/json" }, body: JSON.stringify({ error: "unavailable" }) }
+            : undefined,
+      });
+      fronts.push(front);
+      return { ...opened, family: { ...opened.family, queryBase: `${front.origin}/v1`, resource: front.origin } };
+    },
+  });
+  try {
+    const missing = await collapsedFamilyCase(testCase, { families: { resources: through404(404) } });
+    assert.equal(missing.outcome, "fail", JSON.stringify(missing));
+    const unavailable = await collapsedFamilyCase(testCase, { families: { resources: through404(503) } });
+    assert.equal(unavailable.outcome, "inconclusive", JSON.stringify(unavailable));
+    const absent = await collapsedFamilyCase(testCase, { families: { resources: peer } });
+    assert.equal(absent.outcome, "not-run", JSON.stringify(absent));
+  } finally {
+    await Promise.all(fronts.map((front) => front.close()));
+    await peer.close();
+  }
 });

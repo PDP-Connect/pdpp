@@ -118,8 +118,6 @@ async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict
   ) {
     return fail("An accepted insert was missing from the owner detail or initial sync.", evidence);
   }
-  const { history } = fixture;
-  const priorHistory = history ? await arrange("capture independent version counts", () => history("original")) : null;
   const duplicate = {
     ...original,
     emitted_at: RETRY_EMISSION,
@@ -143,7 +141,7 @@ async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict
   const stored = isNonDecision(after.status)
     ? inconclusive("A decided readback of the original record after the duplicate.", storedEvidence)
     : storedDecision;
-  const historyVerdict = await duplicateHistoryVerdict(history, priorHistory, opened, delta);
+  const historyVerdict = duplicateHistoryVerdict(opened, delta);
   const byRecord = { "4.2-1a": stored, "4.2-1b": historyVerdict };
   const expected = variant === "retry" ? ["accepted", "duplicate"] : ["conflict"];
   if (!expected.includes(result)) {
@@ -155,43 +153,27 @@ async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict
       byRecord,
     };
   }
-  const verdict = priorHistory ? historyVerdict : pass(evidence);
-  return { ...verdict, evidence, byRecord };
+  return { ...pass(evidence), evidence, byRecord };
 }
 
-type HistoryReader = NonNullable<RecordOperatorFixture["history"]>;
-
-async function duplicateHistoryVerdict(
-  history: HistoryReader | undefined,
-  prior: Awaited<ReturnType<HistoryReader>>,
-  opened: PdppResponse,
-  delta: PdppResponse
-): Promise<CaseVerdict> {
+/**
+ * Whether the duplicate left a change-history event. Only the product's own sync answer decides: a delta from the
+ * pre-duplicate checkpoint that carries a record is an event, and fails. Core names no HTTP surface for stored versions
+ * or for history written outside the sync stream, so the fixture's durable counts never decide (they are the adapter's
+ * claim, not an answer); with no event visible the "no version or change-history event" leg is not run, with its reason.
+ */
+function duplicateHistoryVerdict(opened: PdppResponse, delta: PdppResponse): CaseVerdict {
   const evidence = [opened.evidence, delta.evidence];
   if (terminal(delta)?.records.length) {
     return fail("The duplicate produced a sync event.", evidence);
   }
-  const missing = notRun(
+  return notRun(
     reason.fixture(
-      "independent-version-and-history-counts",
-      "The fixture did not read independent durable version and history counts."
-    )
+      "version-and-history-over-http",
+      "A product answer that shows whether the duplicate created a stored version or a change-history event outside the sync stream. Core names no HTTP surface for either, so only the absence of a sync event is observed."
+    ),
+    evidence
   );
-  if (!(history && prior)) {
-    return missing;
-  }
-  let current: Awaited<ReturnType<HistoryReader>>;
-  try {
-    current = await arrange("read durable counts after the duplicate", () => history("original"));
-  } catch {
-    return missing;
-  }
-  if (!current) {
-    return missing;
-  }
-  return isDeepStrictEqual(current, prior)
-    ? pass(evidence)
-    : fail("The duplicate created a durable version or change event.", evidence);
 }
 
 /** An interrupted read, lost fixture authority or allowed retention expiry cannot prove a producer mutation. */

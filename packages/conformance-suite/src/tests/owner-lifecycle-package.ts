@@ -16,9 +16,9 @@ import {
   instruction,
   lifecycle,
   list,
-  MINUTE,
   needOwnerEvidence,
   observed,
+  pauseReal,
   sameInstruction,
   status,
 } from "./owner-lifecycle-kit.ts";
@@ -110,7 +110,7 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
     });
   };
   const shared = (child: typeof a) => query(child, {}, bundle.accessToken);
-  await fixture.advanceTo(fixture.now() + MINUTE);
+  await pauseReal(fixture);
   needOwnerEvidence(
     (await fixture.ownerEnd([a.grantId], { [a.grantId]: "keep" })).acknowledged,
     reason.fixture(
@@ -142,7 +142,7 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
     await failChild(a.grantId);
   }
 
-  await fixture.advanceTo(fixture.now() + MINUTE);
+  await pauseReal(fixture);
   const firstAt = fixture.now();
   const first = await disconnect();
   const pending = await shared(a);
@@ -170,7 +170,7 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
     };
   }
 
-  await fixture.advanceTo(fixture.now() + MINUTE);
+  await pauseReal(fixture);
   const retryAt = fixture.now();
   const retry = await disconnect();
   const afterA = await shared(a);

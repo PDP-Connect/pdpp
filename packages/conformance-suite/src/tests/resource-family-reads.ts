@@ -381,6 +381,25 @@ async function observeOwnerInstancePages(family: ResourcesFamily) {
   };
 }
 
+/**
+ * The instance handles the issued grant lists for a stream (`instance_ids`, Core 439, 2602). They come from the grant
+ * the product issued in this run, so a record's handle is judged against the grant, not against an adapter's map.
+ */
+function grantedHandles(grant: ResourceGrant, stream: string): readonly string[] {
+  const issued = object(grant.issuedGrant);
+  const entry = (Array.isArray(issued.streams) ? issued.streams : []).map(object).find(({ name }) => name === stream);
+  const handles = Array.isArray(entry?.instance_ids)
+    ? entry.instance_ids.filter((handle): handle is string => typeof handle === "string")
+    : [];
+  if (handles.length === 0) {
+    throw stop.fixture(
+      "issued-grant-instance-ids",
+      "An issued grant that lists the instance handles (instance_ids) it serves for the stream"
+    );
+  }
+  return handles;
+}
+
 const instanceHandles = defineCase(
   "instance-handles-on-records-and-reads",
   ["RS-23a", "RS-23d", "8.L2336a", "8.L2336d", "8.13-6"],
@@ -410,7 +429,7 @@ const instanceHandles = defineCase(
       const covered = selections[0]?.instanceIds ?? [instances.first, instances.second];
       // A client read carries the handles its grant serves (Core 1429, 2183), which a pairwise server names apart.
       const served = (instance: string) => servedHandle(grant, instance);
-      const listed = covered.map(served);
+      const listed = grantedHandles(grant, names.primary);
       // biome-ignore lint/performance/noAwaitInLoops: each grant's reads are captured in order.
       const list = await handles.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });
       handles.expectResponse(
@@ -525,7 +544,7 @@ async function observeSyncHandles(
   const write = family.controls?.write;
   const path = `/streams/${names.primary}/records`;
   // The session's rows and tombstone name the handles the grant serves, not the owner's spellings (Core 1429).
-  const listed = covered.map((instance) => servedHandle(grant, instance));
+  const listed = grantedHandles(grant, names.primary);
   const first = await rows.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
   const resume = object(first.json).next_changes_since;
   rows.expectResponse(
@@ -555,7 +574,9 @@ async function observeSyncHandles(
     const gone = dataOf(second).find((row) => row.deleted === true && row.id === records.deletable);
     tombstone.expectResponse(
       second,
-      second.status === 200 && gone?.instance_id === servedHandle(grant, instances.first),
+      second.status === 200 &&
+        gone?.instance_id === servedHandle(grant, instances.first) &&
+        listed.includes(String(gone?.instance_id)),
       "A tombstone carried the handle of the instance the record was removed from.",
       "The resumed sync did not provide the fixture tombstone with its expected instance handle.",
       "A protocol decision for the second resource-server reply"

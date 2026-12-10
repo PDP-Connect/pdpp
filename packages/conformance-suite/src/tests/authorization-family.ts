@@ -9,6 +9,7 @@ import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
+import { isProductAnswerNonDecision, ProductAnswer } from "../harness/product-answer.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
@@ -27,6 +28,7 @@ import {
   decideSentRefusals,
   deferralOutcome,
   defineAuthorizationCase,
+  citingMetadata,
   discovery,
   entryPointsOf,
   exchangeEvidence,
@@ -54,12 +56,62 @@ import {
   UNREGISTERED_PROCESSING_PERMISSION,
 } from "./authorization-profile-absence.ts";
 import { judged } from "./case-judgements.ts";
+import { renderedConsentText } from "./consent-artifact.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 import { isErrorCode } from "./public-refusal-answer.ts";
 import { retainedPresetName, retainedViewName } from "./retained-selection-names.ts";
 import { DATE_RANGE, INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
 
 import { LEAP_SECOND_RANGE } from "./selection-resolution.ts";
+
+const AS_27F_RECORDS = [
+  "AS-27f",
+  "AS-27e",
+  "7-1402-4",
+  "7-1402-5",
+  "7-1402-6",
+  "7-1402-7",
+  "6.R1202-5",
+  "6.R1262-4",
+] as const;
+
+/**
+ * Issue a grant for a request whose bounds Core accepts (date bounds on a date field, date-time bounds compared at
+ * their full stated precision, Core 1508). The owner's page refusing to approve it, or answering 4xx to it, is the
+ * product's refusal of a step Core requires, so it fails. Only an answer that decides nothing (408, 429, 5xx, no
+ * answer) stays undecided.
+ */
+async function issueBounded(family: AuthorizationFamily, detail: Detail) {
+  const refused = (what: string): { refusal: AssertionOutcome } => ({
+    refusal: observed(
+      "The owner's decision on a request with Core-valid time bounds",
+      false,
+      "",
+      `${what} Core 1508 compares date-time instants at their full stated precision, so a request with these bounds is valid.`
+    ),
+  });
+  try {
+    const result = await issue(family, detail);
+    const error = result.query?.get("error");
+    if (!result.issued && error) {
+      return refused(`The owner's decision on the Core-valid request ended in the refusal ${error}.`);
+    }
+    return result;
+  } catch (error) {
+    if (
+      error instanceof ProductAnswer &&
+      error.member === "authorization.review" &&
+      error.status >= 400 &&
+      error.status < 500 &&
+      !isProductAnswerNonDecision(error.status)
+    ) {
+      return refused(
+        `The owner's review answered HTTP ${error.status}${error.errorCode ? ` ${error.errorCode}` : ""} and offered no approval of the request.`
+      );
+    }
+    throw error;
+  }
+}
 
 const RENDERED_PURPOSE_REVIEW =
   "The rendered final owner review (the page the owner sees) for the request with a purpose outside Appendix A";
@@ -96,6 +148,7 @@ const timeless = { name: FIXTURE.optional, fields: [FIXTURE.minimum] };
 const processing = "https://pdpp.dev/processing/ai_training";
 // A release permission the AS does not support (Core O7): the request for it must be refused, not granted ordinarily.
 const unsupportedRelease = "https://pdpp.dev/processing/unsupported-release";
+const WHITESPACE_RUN = /\s+/gu;
 const TRAILING_SLASH = /\/$/u;
 const DATE_BOUND = /^\d{4}-\d{2}-\d{2}$/u;
 const INSTANT_BOUND = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?<fraction>\.\d+)?(?<zone>Z|[+-]\d{2}:\d{2})$/u;
@@ -442,11 +495,14 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   publicRegistration,
   pushedRequestBinding,
   shapeCase(
-    // Core 8.4-3 (unknown detail types are rejected) is the same probe: an unsupported type inside the envelope.
+    // Core 8.4-3 (unknown detail types are rejected) is the same probe: an unsupported type inside the envelope. The probe
+    // is one entry, like the control, so a refusal of it cannot be a refusal of "more than one entry". No valid
+    // two-entry control exists to separate those: Core 1333 has the AS reject a request with more than one data-access
+    // element, and Core 1804 has a recovery request carry no other detail.
     ["AS-1", "8.4-3"],
     "rar-envelope",
     [ordinary],
-    [[...ordinary, { type: "https://client.conformance.invalid/unknown-type" }]],
+    [[{ type: "https://client.conformance.invalid/unknown-type" }]],
     { "AS-1": [], "8.4-3": [0] },
     "AS-1"
   ),
@@ -550,7 +606,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             ? unobserved(RENDERED_PURPOSE_REVIEW)
             : observed(
                 "Rendered final owner review of the purpose description",
-                renderedHtml.includes(PURPOSE_DESCRIPTION),
+                // The owner sees text, not source: a description in a hidden field, script, comment or attribute is not shown.
+                renderedConsentText(renderedHtml).replaceAll(WHITESPACE_RUN, " ").includes(PURPOSE_DESCRIPTION),
                 "The rendered owner review displayed the purpose description the complete request carried.",
                 "The rendered owner review did not display the purpose description the complete request carried."
               );
@@ -847,12 +904,19 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   },
   {
     ...defineAuthorizationCase(
-      ["AS-27f", "AS-27e", "7-1402-4", "7-1402-5", "7-1402-6", "7-1402-7", "6.R1202-5", "6.R1262-4"],
+      AS_27F_RECORDS,
       "time-constraint-type-follows-field-format",
       async (family) => {
         const dated = { ...plain, time_range: DATE_RANGE };
         const timestamped = { ...instant, time_range: INSTANT_RANGE };
-        const { grant, response } = await issue(family, selection({ streams: [dated, timestamped] }));
+        // The same two streams without a time bound: the owner's page approving it shows that a refusal below belongs to
+        // the bounds. A refusal of this control stays Not run: the page was never shown to work.
+        await issue(family, selection({ streams: [plain, instant] }));
+        const issued = await issueBounded(family, selection({ streams: [dated, timestamped] }));
+        if ("refusal" in issued) {
+          return { byRecord: Object.fromEntries(AS_27F_RECORDS.map((id) => [id, issued.refusal])) };
+        }
+        const { grant, response } = issued;
         const constraintOf = (name: string) =>
           record(
             record(Array.isArray(grant.streams) ? grant.streams.find((row) => record(row).name === name) : undefined)
@@ -1048,6 +1112,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
                 : advertisedObservation,
             "O7-1": releaseObservation,
             ...recoveryRecords,
+            "AS-33": citingMetadata(recoveryRecords["AS-33"], metadata),
             "8.4-1": observed(
               "RFC 8414 metadata",
               advertisesDataAccess,

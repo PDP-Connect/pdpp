@@ -25,10 +25,42 @@ interface Reply {
   readonly status: number;
 }
 
-/** Serves `replies[n]` to the n-th records read; the case reads twice. */
-async function withTarget(replies: readonly Reply[], body: (adapter: TargetAdapter) => Promise<void>) {
+interface Published {
+  /** The view as the owner metadata publishes it before and after the hook ran. */
+  readonly after: readonly string[];
+  readonly before: readonly string[];
+  /** The stream schema's `required` member the same answer carries. */
+  readonly required?: readonly string[];
+}
+
+const PUBLISHED: Published = { before: ["id", "title"], after: ["id", "title", "secret"] };
+
+/**
+ * Serves `replies[n]` to the n-th records read; the case reads twice. Owner stream metadata is answered
+ * from `published`: the first read is the view before the hook ran, later reads the view after.
+ */
+async function withTarget(
+  replies: readonly Reply[],
+  body: (adapter: TargetAdapter) => Promise<void>,
+  published: Published = PUBLISHED
+) {
   let read = 0;
-  const server = createServer((_request, response) => {
+  let metadataReads = 0;
+  const server = createServer((request, response) => {
+    if (request.url?.split("?")[0]?.endsWith("/streams/items")) {
+      const fields = metadataReads === 0 ? published.before : published.after;
+      metadataReads += 1;
+      response.writeHead(200, { "content-type": "application/json", "pdpp-version": "0.1" });
+      response.end(
+        JSON.stringify({
+          object: "stream_metadata",
+          name: "items",
+          schema: { properties: { id: {}, title: {}, secret: {}, extra: {} }, required: published.required ?? ["id"] },
+          views: [{ id: "summary", fields }],
+        })
+      );
+      return;
+    }
     const reply = replies[Math.min(read, replies.length - 1)] as Reply;
     read += 1;
     response.writeHead(reply.status, { "content-type": "application/json", "pdpp-version": "0.1" });
@@ -38,6 +70,7 @@ async function withTarget(replies: readonly Reply[], body: (adapter: TargetAdapt
   const adapter = {
     baseUrl: `http://127.0.0.1:${port}`,
     capabilities: { views: true },
+    ownerToken: () => Promise.resolve("owner"),
     declaredViews: () => Promise.resolve([{ stream: "items", view: "summary", fields: ["id", "title"] }]),
     widenView: () => Promise.resolve(["id", "title", "secret"]),
     issueGrant: () =>
@@ -89,11 +122,11 @@ describe("AS-13 freeze after widen needs a witness read before and after", () =>
     await withTarget([list(SERVED), list(thin)], async (adapter) => {
       assert.equal(
         legacyOutcomeName(
-          (await run(adapter, { ...STREAM, expectedOwnerMetadata: { schemaRequired: ["id", "title"] } })).outcome
+          (await run(adapter)).outcome
         ),
         "fail"
       );
-    });
+    }, { ...PUBLISHED, required: ["id", "title"] });
   });
   it("stays unverified when the after-read page contains a different record", async () => {
     await withTarget([list(SERVED), list({ id: "r2", data: { id: "r2", title: "t" } })], async (adapter) => {
@@ -131,5 +164,25 @@ it("fails a grant that recorded only part of the declared view", async () => {
 it("an optional in-grant field may become absent after a view widens", async () => {
   await withTarget([list(SERVED), list({ id: "r1", data: { id: "r1" } })], async (adapter) => {
     assert.equal(legacyOutcomeName((await run(adapter)).outcome), "pass");
+  });
+});
+
+describe("AS-13 reads the evolved view from the product's own metadata, not the hook", () => {
+  it("is not run when the metadata read after the hook ran does not publish the added field", async () => {
+    await withTarget([list(SERVED), list(SERVED)], async (adapter) => {
+      assert.equal(legacyOutcomeName((await run(adapter)).outcome), "not-verified");
+    }, { before: ["id", "title"], after: ["id", "title"] });
+  });
+  it("is not run when the owner metadata publishes no view", async () => {
+    await withTarget([list(SERVED), list(SERVED)], async (adapter) => {
+      adapter.ownerToken = () => Promise.resolve(null);
+      assert.equal(legacyOutcomeName((await run(adapter)).outcome), "not-verified");
+    });
+  });
+  it("judges the view the product publishes even when the hook names another", async () => {
+    await withTarget([list(SERVED), list(SERVED)], async (adapter) => {
+      adapter.declaredViews = () => Promise.resolve([{ stream: "items", view: "ghost", fields: ["id"] }]);
+      assert.equal(legacyOutcomeName((await run(adapter)).outcome), "pass");
+    });
   });
 });

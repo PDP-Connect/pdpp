@@ -589,7 +589,10 @@ function resolvedFacts(
   );
   const client = root?.client as { client_id?: unknown } | undefined;
   const clientId = typeof client?.client_id === "string" ? [client.client_id] : [];
-  const purpose = typeof root?.purpose_code === "string" ? [root.purpose_code] : [];
+  // Core 1411: the artifact states the exact purpose_code and any purpose_description.
+  const purpose = [root?.purpose_code, root?.purpose_description].filter(
+    (value): value is string => typeof value === "string" && value.trim().length > 0
+  );
   const instanceIds = stringsAt(grantStream?.instance_ids);
   const resources = stringsAt(grantStream?.resources);
 
@@ -958,6 +961,17 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       if (lifecycle) {
         return lifecycle;
       }
+      // Without the grant this authorization issued, the AS-chosen facts have no value to compare, and a member-name
+      // search would pass an artifact that states the name but not the value.
+      if (resolvedGrant === undefined) {
+        return notRun(
+          reason.fixture(
+            "staged.approve.rawGrant",
+            "The grant the staged authorization issues when approved, to compare the resolved instance ids, purpose, client and expiry"
+          ),
+          evidence
+        );
+      }
       const facts = resolvedFacts(seeded, resolvedGrant);
 
       // Section 7.2 names these facts individually, so they are checked
@@ -1070,11 +1084,18 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         );
       }
       if (bound.attributed_to !== requestClientId) {
-        return fail("The approval artifact does not attribute the commitments to the requesting client.", evidence);
+        // Core 1411 binds the claims only if they are rendered at final review; this branch does not observe that.
+        return inconclusive(
+          "The approval artifact attributes commitments to a different client than the request, and final presentation is unobserved.",
+          evidence
+        );
       }
       return isDeepStrictEqual(bound.commitments, [...COMMITMENTS])
         ? pass(evidence)
-        : fail("The approval artifact does not bind the exact submitted client commitments.", evidence);
+        : inconclusive(
+            "The approval artifact does not bind the exact submitted client commitments, and final presentation is unobserved.",
+            evidence
+          );
     },
   },
 
@@ -1100,11 +1121,19 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
           )
         );
       }
-      if (issued.rawGrant === undefined) {
+      // Positive control: the answer must be the grant this request issued (its grant_id and a streams array), not
+      // null, an empty object or an error body, in which the claims would be absent only because nothing was read.
+      const returned = issued.rawGrant as { grant_id?: unknown; streams?: unknown } | null | undefined;
+      if (
+        typeof returned !== "object" ||
+        returned === null ||
+        returned.grant_id !== issued.grantId ||
+        !Array.isArray(returned.streams)
+      ) {
         return notRun(
           reason.control(
             "issueGrant.rawGrant",
-            "The target's approval surface returned no grant artifact, so whether client claims reached the resolved grant is unobserved. The suite will not treat an unreadable grant as evidence of their absence."
+            "The target's approval surface returned no grant artifact for the issued grant (an object carrying its grant_id and streams), so whether client claims reached the resolved grant is unobserved. The suite will not treat an unreadable grant as evidence of their absence."
           )
         );
       }

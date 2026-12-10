@@ -25,8 +25,10 @@ import {
 } from "./legacy-outcome-kit.ts";
 import { failedCaseVerdict } from "./legacy-record-kit.ts";
 import type { LegacyAssertionResult } from "./legacy-view.ts";
+import { peerClock, sharedRealTimeRun } from "./real-time-case.ts";
 import {
   CONFIDENTIAL,
+  cites,
   expectedCleanOutcome,
   expectedFailingCaseIds,
   isAllowedFaultOutcome,
@@ -43,17 +45,19 @@ const object = (value: unknown): Record<string, unknown> =>
 const subject = { id: "Core client peer", version: "0.1", limits: [TOKEN_LIFECYCLE_MEMORY_LIMIT] };
 const plan = TOKEN_LIFECYCLE_CASES.flatMap(familyPlanItems);
 
-async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) {
-  const registration = CONFIDENTIAL.has(testCase.requirements[0].id)
-    ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
-    : undefined;
-  const peer = await startClientFixture(undefined, registration, undefined, undefined, { clock: () => now });
-  try {
-    peer.tokenLifecycle.fault(fault);
-    return await runFamilyAssertions(testCase, { families: { tokens: peer.tokenLifecycle } });
-  } finally {
-    await peer.close();
-  }
+function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) {
+  return sharedRealTimeRun(testCase, fault, fault !== undefined && cites(testCase, fault), async (injected) => {
+    const registration = CONFIDENTIAL.has(testCase.requirements[0].id)
+      ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
+      : undefined;
+    const peer = await startClientFixture(undefined, registration, undefined, undefined, peerClock(testCase, now));
+    try {
+      peer.tokenLifecycle.fault(injected);
+      return await runFamilyAssertions(testCase, { families: { tokens: peer.tokenLifecycle } });
+    } finally {
+      await peer.close();
+    }
+  });
 }
 
 /** One case's result. A case that decides its records one by one reports its first record here. */
@@ -108,13 +112,13 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   const cleanTyped = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase)))).flat();
   const clean = cleanTyped.map(legacyAssertion);
   for (const result of clean) {
-    const expected = expectedCleanOutcome(result.caseId);
+    const expected = result.caseId.startsWith("AS-9/") ? "pass" : expectedCleanOutcome(result.caseId);
     assert.equal(result.outcome, expected, JSON.stringify(result));
   }
   assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 3);
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 80);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 83);
   // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 53);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 52);
   for (const result of clean) {
     // A pass cites a captured reply with its HTTP status. Object bodies are not required: RFC 7009 acknowledges with an empty 200.
     if (result.outcome === "pass") {
@@ -290,7 +294,7 @@ async function runWithTokenEndpoint(caseId: string, answer: (form: URLSearchPara
     caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"
       ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
       : undefined;
-  const peer = await startClientFixture(undefined, registration, undefined, undefined, { clock: () => now });
+  const peer = await startClientFixture(undefined, registration, undefined, undefined, peerClock(testCase, now));
   const realFetch = globalThis.fetch;
   globalThis.fetch = (input, init) => {
     const body = typeof init?.body === "string" ? new URLSearchParams(init.body) : undefined;
@@ -310,7 +314,7 @@ async function runWithTokenEndpoint(caseId: string, answer: (form: URLSearchPara
 async function runWithTokenFamily(caseId: string, change: (family: TokenLifecycleFamily) => TokenLifecycleFamily) {
   const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === caseId);
   assert.ok(testCase, caseId);
-  const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, peerClock(testCase, now));
   try {
     return await runCaseResult(testCase, { families: { tokens: change(peer.tokenLifecycle) } });
   } finally {
@@ -350,7 +354,7 @@ async function runWithFetchRewrite(
     caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"
       ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
       : undefined;
-  const peer = await startClientFixture(undefined, registration, undefined, undefined, { clock: () => now });
+  const peer = await startClientFixture(undefined, registration, undefined, undefined, peerClock(testCase, now));
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const request = input instanceof Request ? input : new Request(input, init);
@@ -520,6 +524,25 @@ test("a second token with the right grant and wrong client fails after independe
     };
   });
   assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("the refusal of a two-detail request through the target's own entry is recorded as an exchange", async () => {
+  const sent: string[] = [];
+  const result = await runWithTokenFamily("AS-9/token-family-one-grant-token-binding", (family) => ({
+    ...family,
+    authorizationEntry: "direct",
+    request: (entry) => {
+      sent.push(`${entry.method} ${new URL(entry.url).pathname}`);
+      return Promise.resolve(Response.json({ error: "invalid_authorization_details" }, { status: 400 }));
+    },
+  }));
+  assert.equal(sent.length, 1, JSON.stringify(sent));
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
+  const recorded = result.evidence.find(
+    ({ source }) => source === "First answer to a two-detail authorization request"
+  );
+  assert.ok(recorded, JSON.stringify(result.evidence));
+  assert.match(recorded.observation, /^HTTP 400; Decoded object reply; .*error=present/u);
 });
 
 test("an undecodable initial introspection does not fail the single-use expiry case", async () => {

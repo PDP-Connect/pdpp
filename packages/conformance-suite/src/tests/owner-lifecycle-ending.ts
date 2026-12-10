@@ -34,6 +34,7 @@ import {
   status,
   successfulRead,
   unboundCapture,
+  undeclaredView,
 } from "./owner-lifecycle-kit.ts";
 import { deleteNotice, outageWarning } from "./owner-notice-observation.ts";
 import {
@@ -199,7 +200,8 @@ const ownerChoices = ownerCase(
               ),
             } as const),
       "7.15-12":
-        !decodedOwner(response) || unboundCapture(response)
+        undeclaredView([response], "the owner's delete review") ??
+        (!decodedOwner(response) || unboundCapture(response)
           ? ({
               outcome: "not-run",
               reason: reason.fixture("bound-owner-delete-review", "A decoded, bound owner delete review."),
@@ -207,7 +209,7 @@ const ownerChoices = ownerCase(
           : joinOwnerOutcomes([
               deleteNotice(a.delete, active.grantId, await fixture.erasureEvidence?.ownerNotice?.(active.grantId)),
               deleteNotice(b.delete, consumed.grantId, await fixture.erasureEvidence?.ownerNotice?.(consumed.grantId)),
-            ]),
+            ])),
     };
     let ended: LifecycleGrantFixture;
     try {
@@ -478,10 +480,7 @@ const securityEnding = ownerCase(
     const compromised = "Client declared compromised";
     const ended = await fixture.ownerHistory.securityEnd(grant.grantId, compromised);
     const first = await query(grant);
-    const stored = await fixture.ownerHistory.instruction(grant.grantId);
     const offered = await fixture.ownerHistory.view("security");
-    await fixture.advanceTo(fixture.now() + MINUTE);
-    const stillOffered = await fixture.ownerHistory.view("security");
     const chosenAt = fixture.now();
     const chosen = await endingSurface(fixture, "interactive").submit(
       { grantId: grant.grantId },
@@ -500,20 +499,19 @@ const securityEnding = ownerCase(
       );
     };
     const reasonAndChoice = observed(
-      ownerEnding(offered) && ownerEnding(stillOffered),
+      ownerEnding(offered),
       "The owner sees the security ending and supplied reason with choices available until a disposition",
-      [ended, offered, stillOffered],
-      available(ended) && decodedOwner(offered) && decodedOwner(stillOffered)
+      [ended, offered],
+      available(ended) && decodedOwner(offered)
     );
     return {
       "P7-1": observed(
         ended.status === 200 &&
           status(first, grant.grantId, "revoked", "permitted") &&
-          !("erasure" in answer(first, grant.grantId)) &&
-          body(stored).instruction === undefined,
-        "Security revocation ends the grant without creating an erasure instruction",
-        [ended, first, stored],
-        available(ended) && decodedAnswer(first) && stored.status === 200
+          !("erasure" in answer(first, grant.grantId)),
+        "Security revocation ends the grant with held data permitted and no erasure member in the lifecycle answer",
+        [ended, first],
+        available(ended) && decodedAnswer(first)
       ),
       "P7-2": reasonAndChoice,
       "7.15-4b": reasonAndChoice,
@@ -559,12 +557,13 @@ const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["A
   const response = await review({ grantId: grant.grantId });
   const row = ownerRow(response, grant.grantId);
   const notice: AssertionOutcome =
-    decodedOwner(response) && !unboundCapture(response)
+    undeclaredView([response], "the owner's delete disclosure") ??
+    (decodedOwner(response) && !unboundCapture(response)
       ? deleteNotice(row.delete, grant.grantId, await fixture.erasureEvidence?.ownerNotice?.(grant.grantId))
       : {
           outcome: "not-run",
           reason: reason.fixture("bound-owner-delete-review", "A decoded, bound owner delete review."),
-        };
+        });
   if (notice.outcome !== "pass") {
     return { "AS-43a": notice };
   }
@@ -595,24 +594,30 @@ const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["A
       },
     };
   }
-  const stopUseBy = new Date(
+  const latestStopBy = new Date(
     Math.max(...control.authorities.map(({ expiresAt, cessationMs }) => Math.min(expiresAt, effectiveAt + cessationMs)))
   ).toISOString();
   const result = await fixture.ownerHistory.view("erasure");
   return {
     "AS-43a": observed(
-      timeMatches(ownerRow(result, grant.grantId).processingStopsBy, stopUseBy),
-      "The owner sees the covered processing stop time from the configured profile",
+      stopTimeWithinBound(ownerRow(result, grant.grantId).processingStopsBy, latestStopBy),
+      "The owner sees a covered processing stop time no later than the defining profile's bound",
       [response, ...control.authorities.map(({ reply }) => reply), recorded, result],
       decodedOwner(result)
     ),
   };
 });
 
-function timeMatches(actual: unknown, expected: string) {
-  return (
-    typeof actual === "string" && Number.isFinite(Date.parse(expected)) && Date.parse(actual) === Date.parse(expected)
-  );
+/**
+ * Core 1650 requires the AS to show the time by which processing stops under the defining profile. The profile's
+ * cessation bound is the latest valid time, so a displayed instant at or before it is a valid stop time and a later
+ * or unreadable one is not. The product serves no cessation value, so the bound comes from the pinned defining
+ * profile document (hash-verified by the processing kit), not from the AS.
+ */
+export function stopTimeWithinBound(shown: unknown, latestValid: string) {
+  const bound = Date.parse(latestValid);
+  const at = typeof shown === "string" ? Date.parse(shown) : Number.NaN;
+  return Number.isFinite(bound) && Number.isFinite(at) && at <= bound;
 }
 
 const decommission = ownerCase(

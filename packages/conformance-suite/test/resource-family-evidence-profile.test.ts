@@ -135,7 +135,7 @@ function editRecordReplies(t: TestContext, edit: (row: Record<string, unknown>, 
   });
 }
 
-test("a complete independent no-evidence inventory receives Core-conditioned outcomes", async () => {
+test("an inventory the adapter supplies never settles the Core-conditioned duties", async () => {
   const rows = await assessment(undefined, (family) => ({
     ...withoutProfile(family),
     fixture: {
@@ -148,9 +148,9 @@ test("a complete independent no-evidence inventory receives Core-conditioned out
     records
   );
   for (const row of rows) {
-    const conditional = ["4.7-8a", "4.7-8b", "4.7-29a", "RS-28b"].includes(row.record.id);
-    const observed = row.record.id === "RS-28d" ? "pass" : "not-verified";
-    const expected = conditional ? "not-applicable" : observed;
+    // No HTTP answer states which evidence types the product implements, so the adapter's inventory (a label and a
+    // hash) is a claim and leaves the conditional duties Not verified. Only the sampled tombstone is observed.
+    const expected = row.record.id === "RS-28d" ? "pass" : "not-verified";
     assert.equal(row.outcome, expected, row.record.id);
     assert.equal(row.basis, "cases", row.record.id);
     if (expected !== "not-verified") {

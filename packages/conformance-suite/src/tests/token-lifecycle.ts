@@ -11,8 +11,10 @@ import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
-import { DAY, HOUR, T0 } from "./held-data.ts";
+import { DAY, T0 } from "./held-data.ts";
 import type { LifecycleClient, WireObject } from "./lifecycle-case.ts";
+import { endedByAssessment } from "./lifecycle-clock.ts";
+import { MARGIN_MS, missingLifetime, sleepUntil, usableLifetime } from "./real-lifetime.ts";
 import {
   deploymentCase,
   entry,
@@ -89,28 +91,27 @@ const expiry = deploymentCase(
     if (status.active !== true || status.grant_id !== first.grantId) {
       return inconclusive("The issued bearer did not introspect as active for the same grant.");
     }
-    // Co-located deployments can report this local equivalent without an RFC 7662 `exp` member.
-    // The fixture's tokenExpiresAt is the independently observed issued-token deadline.
-    const expiresAt = first.tokenExpiresAt;
-    if (!Number.isSafeInteger(expiresAt)) {
+    // The deciding expiry is the product's own introspection answer: `exp`. The fixture's tokenExpiresAt is what the
+    // adapter says it asked for, so it never decides. An answer with no `exp` leaves nothing the product said to judge.
+    const wireExpiresAt = status.exp;
+    if (wireExpiresAt === undefined) {
       return notRun(
-        reason.fixture("independent-token-expiry", "The issued token's finite expiry was not independently observed.")
+        reason.fixture(
+          "introspection-exp",
+          "An introspection answer for the first token that carries `exp`. The active answer carried none, and the issued token's deadline is otherwise known only from the adapter."
+        ),
+        introspection
       );
     }
-    const wireExpiresAt = status.exp;
-    if (wireExpiresAt !== undefined) {
-      if (!Number.isSafeInteger(wireExpiresAt)) {
-        return fail("The positive introspection expiry was not a Unix timestamp.");
-      }
-      const wireDeadline = Number(wireExpiresAt) * 1000;
-      const grantDeadline = time(grant.expires_at);
-      if (wireDeadline > grantDeadline || Math.abs(wireDeadline - expiresAt) >= 1000) {
-        return fail("The introspection expiry outlasted the grant or contradicted the issued-token deadline.");
-      }
+    if (!Number.isSafeInteger(wireExpiresAt)) {
+      return fail("The positive introspection expiry was not a Unix timestamp.", introspection);
     }
-    return expiresAt > T0 && expiresAt <= time(grant.expires_at)
+    const expiresAt = Number(wireExpiresAt) * 1000;
+    // Not in the past: against the product's own `iat` when it reports one, else the deployment's opening time.
+    const issuedAt = Number.isSafeInteger(status.iat) ? Number(status.iat) * 1000 : T0;
+    return expiresAt > issuedAt && expiresAt <= time(grant.expires_at)
       ? pass(introspection)
-      : fail("The active first token had a non-future expiry or outlasted its grant.");
+      : fail("The active first token had a non-future expiry or outlasted its grant.", introspection);
   }
 );
 
@@ -126,59 +127,57 @@ const window = lifecycleCase(
         reason.fixture("read-introspection-controls", "No decoded normal-read observation and introspection control.")
       );
     }
-    const first = await fixture.issue(singleOptions);
-    const control = await fixture.issue({ expiresAt: T0 + 2 * DAY, tokenExpiresAt: T0 + 2 * DAY });
-    if (
-      !(
-        first &&
-        firstGrant(first) &&
-        control &&
-        control.grantId !== first.grantId &&
-        control.accessToken !== first.accessToken
-      )
-    ) {
+    const seconds = fixture.lifetimes?.accessTokenSeconds;
+    if (!usableLifetime(seconds)) {
+      return missingLifetime(
+        "accessTokenSeconds",
+        "the first access token must end within a few seconds of issuance so the case can wait past it."
+      );
+    }
+    const lifetimeMs = seconds * 1000;
+    const startedAt = Date.now();
+    const first = await fixture.issue({ accessMode: "single_use" });
+    const issuedAt = Date.now();
+    if (!(first && firstGrant(first))) {
       return notRun(
-        reason.fixture(
-          "paired-single-use-and-continuous-grants",
-          "No witnessed first token and independent continuous control."
-        )
+        reason.fixture("single-use-first-token", "No witnessed first token for a single-use grant.")
       );
     }
     const initial = object(await fixture.introspect(first.accessToken));
-    const expiresAt = first.tokenExpiresAt;
     const initialRead = await fixture.readObservation(first.accessToken);
     if (
       initial.active !== true ||
       initial.grant_id !== first.grantId ||
-      typeof expiresAt !== "number" ||
-      !Number.isSafeInteger(expiresAt) ||
-      expiresAt <= T0 ||
-      expiresAt > T0 + DAY ||
       !initialRead.decodedDecision ||
       initialRead.status !== 200
     ) {
       return notRun(
         reason.fixture(
-          "controlled-single-use-expiry-window",
-          "No working first token with an observed deadline in the controlled interval."
+          "working-first-token",
+          "No working first token that introspects active and reads inside its window."
         )
       );
     }
-    await fixture.advanceTo(expiresAt - 1);
-    const controlInsideStatus = object(await fixture.introspect(control.accessToken));
-    const controlInsideRead = await fixture.readObservation(control.accessToken);
-    if (controlInsideStatus.active !== true || !controlInsideRead.decodedDecision || controlInsideRead.status !== 200) {
-      return inconclusive("The continuous read control was unavailable immediately inside the window.");
+    if (typeof initial.exp === "number" && initial.exp * 1000 > issuedAt + lifetimeMs + 1000) {
+      return inconclusive("The first token's introspection exp lies beyond the declared access-token lifetime.");
     }
     const insideStatus = object(await fixture.introspect(first.accessToken));
     const insideRead = await fixture.readObservation(first.accessToken);
+    if (Date.now() > startedAt + lifetimeMs - MARGIN_MS) {
+      return inconclusive("The in-window reads ended too close to the earliest token expiry to be judged inside it.");
+    }
     if (insideStatus.active === false || (insideRead.decodedDecision && insideRead.status === 401)) {
       return fail("A repeated read of the single-use grant was refused before the first token expired.");
     }
     if (insideStatus.active !== true || !insideRead.decodedDecision || insideRead.status !== 200) {
       return inconclusive("The token or read endpoint did not return a decoded decision inside the window.");
     }
-    await fixture.advanceTo(expiresAt);
+    await sleepUntil(issuedAt + lifetimeMs + MARGIN_MS);
+    // The continuous control is issued after the wait, so its own short lifetime cannot have ended.
+    const control = await fixture.issue({ accessMode: "continuous" });
+    if (!(control && control.grantId !== first.grantId && control.accessToken !== first.accessToken)) {
+      return notRun(reason.fixture("independent-continuous-control", "No independent continuous grant after the wait."));
+    }
     const controlStatus = object(await fixture.introspect(control.accessToken));
     const controlRead = await fixture.readObservation(control.accessToken);
     const { value: afterBody, exchanges: afterIntrospection } = await recorded(fixture, async () =>
@@ -266,11 +265,11 @@ const discovery = deploymentCase(
     }
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
     if (metadata.status !== 200) {
-      return inconclusive("RFC 8414 metadata was unavailable or undecodable.");
+      return inconclusive("RFC 8414 metadata was unavailable or undecodable.", [metadata.evidence]);
     }
     return sameUrl(object(metadata.json).revocation_endpoint, fixture.revocationUrl)
       ? pass([metadata.evidence])
-      : fail("The advertised revocation endpoint did not match the supported RFC 7009 endpoint.");
+      : fail("The advertised revocation endpoint did not match the supported RFC 7009 endpoint.", [metadata.evidence]);
   }
 );
 
@@ -283,11 +282,11 @@ const lifecycleDiscovery = deploymentCase(
     const response = await request(fixture.metadataUrl, fixture.metadataUrl);
     const metadata = object(response.json);
     if (response.status !== 200 || !Array.isArray(metadata.authorization_details_types_supported)) {
-      return inconclusive("A decoded OAuth metadata document for the lifecycle discovery duty.");
+      return inconclusive("A decoded OAuth metadata document for the lifecycle discovery duty.", [response.evidence]);
     }
     return lifecycleEndpoint(metadata.pdpp_grant_lifecycle_endpoint)
       ? pass([response.evidence])
-      : fail("Decoded OAuth metadata did not advertise a well-formed lifecycle endpoint.");
+      : fail("Decoded OAuth metadata did not advertise a well-formed lifecycle endpoint.", [response.evidence]);
   }
 );
 
@@ -303,11 +302,9 @@ const dispositions = lifecycleCase(
       );
     }
     const verdicts: CaseVerdict[] = [];
-    let revokedAt = T0;
     for (const value of ["keep", "delete", "unknown-choice"] as const) {
       // biome-ignore-start lint/performance/noAwaitInLoops: Each disposition uses a fresh, live public-client family.
-      revokedAt += 2 * HOUR;
-      verdicts.push(await dispositionTrial(fixture, query, value, revokedAt));
+      verdicts.push(await dispositionTrial(fixture, query, value));
       // biome-ignore-end lint/performance/noAwaitInLoops: Each response is observed before the next family is created.
     }
     return (
@@ -321,11 +318,10 @@ const dispositions = lifecycleCase(
 async function dispositionTrial(
   fixture: LifecycleFixture,
   query: LifecycleClient,
-  value: "keep" | "delete" | "unknown-choice",
-  at: number
+  value: "keep" | "delete" | "unknown-choice"
 ): Promise<CaseVerdict> {
   try {
-    const pair = await dispositionPair(fixture, query, at);
+    const pair = await dispositionPair(fixture, query);
     if (!pair) {
       return notRun(
         reason.fixture(
@@ -354,7 +350,6 @@ async function dispositionTrial(
     if (value === "unknown-choice" && response.status === 200) {
       return fail("An unknown disposition was accepted instead of returning invalid_request.");
     }
-    await fixture.advanceTo(at + HOUR);
     let afterResponse: WireObject | undefined;
     let stateExchange: Evidence | undefined;
     try {
@@ -364,7 +359,7 @@ async function dispositionTrial(
     } catch {
       return inconclusive("The post-revocation state query did not produce a decoded decision.");
     }
-    const observedFailure = dispositionFailure(value, response, afterResponse, at);
+    const observedFailure = dispositionFailure(value, response, afterResponse);
     if (observedFailure) {
       return observedFailure;
     }
@@ -383,12 +378,7 @@ async function dispositionTrial(
     if (
       !(
         afterResponse &&
-        matches(
-          afterResponse,
-          dispositionReadState(value),
-          dispositionHeldData(value),
-          value === "unknown-choice" ? undefined : at
-        )
+        dispositionStateMatches(value, afterResponse)
       )
     ) {
       return inconclusive("The disposition state query did not produce the expected decoded result.");
@@ -416,10 +406,8 @@ type RefreshableGrant = LifecycleGrantFixture & { readonly refreshToken: string 
 
 async function dispositionPair(
   fixture: LifecycleFixture,
-  query: LifecycleClient,
-  at: number
+  query: LifecycleClient
 ): Promise<{ readonly grant: RefreshableGrant; readonly control: RefreshableGrant } | undefined> {
-  await fixture.advanceTo(at);
   const grant = await fixture.issue({ refresh: true, clientAuthentication: "public" });
   const control = await fixture.issue({ refresh: true, clientAuthentication: "public" });
   if (!(grant?.refreshToken && control?.refreshToken && grant.grantId !== control.grantId)) {
@@ -447,20 +435,19 @@ function dispositionHeldData(value: "keep" | "delete" | "unknown-choice") {
   return value === "delete" ? "erase" : "permitted";
 }
 
+/** The state a disposition leaves: an unknown choice leaves the grant active with no ending; otherwise the product's own ended_at is judged against its assessed_at. */
+function dispositionStateMatches(value: "keep" | "delete" | "unknown-choice", answer: WireObject): boolean {
+  return value === "unknown-choice"
+    ? matches(answer, dispositionReadState(value), dispositionHeldData(value))
+    : endedByAssessment(answer, dispositionReadState(value), dispositionHeldData(value));
+}
+
 function dispositionFailure(
   value: "keep" | "delete" | "unknown-choice",
   response: Awaited<ReturnType<typeof request>>,
-  after: WireObject | undefined,
-  at: number
+  after: WireObject | undefined
 ): CaseVerdict | undefined {
-  const stateMatches =
-    after &&
-    matches(
-      after,
-      dispositionReadState(value),
-      dispositionHeldData(value),
-      value === "unknown-choice" ? undefined : at
-    );
+  const stateMatches = after && dispositionStateMatches(value, after);
   if (value === "unknown-choice" && response.status === 200) {
     return fail("An unknown disposition was accepted instead of returning invalid_request.");
   }

@@ -372,6 +372,32 @@ export function matches(
   );
 }
 
+/**
+ * A grant ended during this run answers with the product's own ended_at. That time is finite, is not after the
+ * assessed_at of the same answer, and is not before `notBefore` (the assessed_at of an earlier answer from the same
+ * product that still showed the grant live). No fixture time stands in for the ending, so no clock is moved.
+ */
+export function endedAsAnswered(
+  answer: WireObject,
+  readState: string,
+  heldData: "permitted" | "erase",
+  notBefore?: number
+): boolean {
+  const endedAt = time(answer.ended_at);
+  return (
+    Number.isFinite(endedAt) &&
+    endedAt <= time(answer.assessed_at) &&
+    (notBefore === undefined || !Number.isFinite(notBefore) || endedAt >= notBefore) &&
+    matches(answer, readState, heldData, endedAt)
+  );
+}
+
+/**
+ * How long a case waits after an ending before it requires a read to fail. Core 2785 lets a read succeed for up to
+ * 60 seconds after revocation (introspection cache), so the wait is 61 seconds. Unit tests shorten it.
+ */
+export const REVOCATION_PROPAGATION = { waitMs: 61_000 };
+
 export async function observedTakeover(fixture: LifecycleFixture, replica: FrozenLifecycleReplica): Promise<boolean> {
   if (!(replica.instanceId?.trim() && replica.takeOver && fixture.servingInstance)) {
     return false;

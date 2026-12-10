@@ -249,6 +249,18 @@ function markDeliveredRecords(page: ListBody, stream: string, missing: Set<strin
   }
 }
 
+/** The records an independent inventory lists for this stream, and whether every entry is usable. */
+function inventoryFor(grant: IssuedGrant, stream: SeededStream) {
+  const { beginningSyncInventory } = grant;
+  const records = beginningSyncInventory?.stream === stream.name ? beginningSyncInventory.records : [];
+  const missing = new Set(
+    records
+      .filter(({ id, instanceId }) => id && instanceId)
+      .map(({ id, instanceId }) => JSON.stringify([instanceId, id]))
+  );
+  return { records, missing, known: missing.size > 0 && missing.size === records.length };
+}
+
 async function checkStreamBeginningSync(
   { adapter, path }: Parameters<ConformanceCase["run"]>[0],
   { stream, grant }: { stream: SeededStream; grant: IssuedGrant },
@@ -256,14 +268,8 @@ async function checkStreamBeginningSync(
 ): Promise<CaseVerdict> {
   const evidence: Evidence[] = [];
   const incomplete = (detail: string): CaseVerdict => inconclusive(detail, evidence);
-  const { beginningSyncInventory, accessToken: token } = grant;
-  const inventory = beginningSyncInventory?.stream === stream.name ? beginningSyncInventory.records : [];
-  const missing = new Set(
-    inventory
-      .filter(({ id, instanceId }) => id && instanceId)
-      .map(({ id, instanceId }) => JSON.stringify([instanceId, id]))
-  );
-  const inventoryKnown = missing.size > 0 && missing.size === inventory.length;
+  const { accessToken: token } = grant;
+  const { records: inventory, missing, known: inventoryKnown } = inventoryFor(grant, stream);
   if (!inventoryKnown && obligation === "record-enumeration") {
     return incomplete("Requires an independent record inventory for the chosen stream and grant.");
   }
@@ -297,62 +303,77 @@ async function checkCheckpointPlacement(context: Parameters<ConformanceCase["run
   return "need" in first ? notRun(first.need) : checkStreamBeginningSync(context, first, "checkpoint-placement");
 }
 
+/** One stream's beginning session: judged, or listed as not covered because no independent inventory exists for it. */
+type StreamEnumeration = { readonly verdict: CaseVerdict } | { readonly uncovered: true };
+
 async function checkStreamEnumeration(
   context: Parameters<ConformanceCase["run"]>[0],
   stream: SeededStream
-): Promise<CaseVerdict> {
+): Promise<StreamEnumeration> {
   try {
     const grant = await issueStreamGrant(context.adapter, stream);
-    return grant
-      ? await checkStreamBeginningSync(context, { grant, stream }, "record-enumeration")
-      : notRun(reason.control("issueGrant", "The target could not issue a grant for this stream."));
+    if (!grant) {
+      return { verdict: notRun(reason.control("issueGrant", "The target could not issue a grant for this stream.")) };
+    }
+    // Without an independent inventory there is nothing to compare the session with: no read is made, and
+    // the stream is reported as not covered rather than counted.
+    if (!inventoryFor(grant, stream).known) {
+      return { uncovered: true };
+    }
+    return { verdict: await checkStreamBeginningSync(context, { grant, stream }, "record-enumeration") };
   } catch (error) {
     if (isStop(error)) {
-      return stopVerdict(stopOutcomeOf(error), stopEvidence(error));
+      return { verdict: stopVerdict(stopOutcomeOf(error), stopEvidence(error)) };
     }
     throw error;
   }
+}
+
+/**
+ * Core 319: a beginning session returns every visible record. Decide on every stream that has an independent
+ * inventory. A stream without one is named in `uncovered` and never counts as checked. Pass needs at least one
+ * checked stream and no missing record in any; inconclusive when no stream has an inventory.
+ */
+export function joinEnumeration(
+  results: readonly { readonly stream: string; readonly result: StreamEnumeration }[]
+): { readonly verdict: CaseVerdict; readonly uncovered: readonly string[] } {
+  const uncovered = results.filter(({ result }) => "uncovered" in result).map(({ stream }) => stream);
+  const judged = results.flatMap(({ stream, result }) =>
+    "verdict" in result ? [{ stream, verdict: result.verdict }] : []
+  );
+  const evidence = judged.flatMap(({ verdict }) => verdict.evidence ?? []);
+  const failed = judged.find(({ verdict }) => verdict.outcome === "fail");
+  if (failed && failed.verdict.outcome === "fail") {
+    return { verdict: fail(`Stream "${failed.stream}": ${failed.verdict.detail}`, evidence), uncovered };
+  }
+  const undecided = judged.find(({ verdict }) => isUndecidedOutcome(verdict));
+  if (undecided && isUndecidedOutcome(undecided.verdict)) {
+    const detail = `Stream "${undecided.stream}": ${undecided.verdict.reason.text}`;
+    const reasoned = { ...undecided.verdict, reason: { ...undecided.verdict.reason, text: detail }, evidence };
+    return { verdict: reasoned as CaseVerdict, uncovered };
+  }
+  if (!judged.length) {
+    const names = uncovered.map((name) => `"${name}"`).join(", ");
+    return {
+      verdict: inconclusive(
+        `No stream has an independent record inventory, so no beginning session was checked (not covered: ${names}).`
+      ),
+      uncovered,
+    };
+  }
+  return { verdict: pass(evidence), uncovered };
 }
 
 async function checkRecordEnumeration(context: Parameters<ConformanceCase["run"]>[0]): Promise<CaseVerdict> {
   if (!context.streams.length) {
     return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
   }
-  const evidence: Evidence[] = [];
-  let failure: string | undefined;
-  let incomplete: CaseVerdict | undefined;
+  const results: { stream: string; result: StreamEnumeration }[] = [];
   for (const stream of context.streams) {
     // biome-ignore lint/performance/noAwaitInLoops: Each stream gets its own grant and beginning session on the shared fixture.
-    const result = await checkStreamEnumeration(context, stream);
-    evidence.push(...(result.evidence ?? []));
-    if (result.outcome === "fail") {
-      failure ??= `Stream "${stream.name}": ${result.detail}`;
-    } else if (isUndecidedOutcome(result)) {
-      const detail = `Stream "${stream.name}": ${result.reason.text}`;
-      // Keep each verdict tied to its own reason type.
-      switch (result.outcome) {
-        case "inconclusive":
-          incomplete ??= { ...result, reason: { ...result.reason, text: detail } };
-          break;
-        case "not-run":
-          if ("violation" in result) {
-            incomplete ??= { ...result, reason: { ...result.reason, text: detail } };
-          } else {
-            incomplete ??= { ...result, reason: { ...result.reason, text: detail } };
-          }
-          break;
-        case "error":
-          incomplete ??= { ...result, reason: { ...result.reason, text: detail } };
-          break;
-        default:
-          break;
-      }
-    }
+    results.push({ stream: stream.name, result: await checkStreamEnumeration(context, stream) });
   }
-  if (failure) {
-    return fail(failure, evidence);
-  }
-  return incomplete ? { ...incomplete, evidence } : pass(evidence);
+  return joinEnumeration(results).verdict;
 }
 
 /**
@@ -1897,30 +1918,69 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const { deleted, owner, syncQuery, recordsPath, resumeToken, victimId, victimInstanceId } = armed;
       const victim = { id: victimId };
-      // 3. Resume from the cursor that predates the deletion.
-      const resumed = await requestCore(adapter.baseUrl, recordsPath, {
-        token: owner,
-        query: { ...syncQuery, changes_since: resumeToken },
-      });
-      if (isNonDecision(resumed.status)) {
-        return inconclusive(`HTTP ${resumed.status} did not decide this resource-server check.`, [resumed.evidence]);
+      // 3. Resume from the cursor that predates the deletion. Core 313 requires the tombstone in the session, not
+      // on the first page, so read the session page by page; Core 2247 has every cursor follow with the same context.
+      const sessionEvidence: Evidence[] = [];
+      let tombstone: NonNullable<ListBody["data"]>[number] | undefined;
+      let cursor: string | undefined;
+      let ended = false;
+      const followed = new Set<string>();
+      for (let hop = 0; hop < MAX_SYNC_HOPS && !(tombstone || ended); hop += 1) {
+        // biome-ignore lint/performance/noAwaitInLoops: pagination is inherently sequential.
+        const resumed = await requestCore(adapter.baseUrl, recordsPath, {
+          token: owner,
+          query: { ...syncQuery, changes_since: resumeToken, ...(cursor === undefined ? {} : { cursor }) },
+        });
+        sessionEvidence.push(resumed.evidence);
+        const all = [deleted, ...sessionEvidence];
+        if (isCursorExpired(resumed)) {
+          // Core 601 lets the RS answer 410 cursor_expired in place of the evaluation.
+          return inconclusive(
+            "The resumed session reported 410 cursor_expired; its remaining pages were not observed.",
+            all
+          );
+        }
+        if (isNonDecision(resumed.status)) {
+          return inconclusive(`HTTP ${resumed.status} did not decide this resource-server check.`, all);
+        }
+        if (resumed.status !== 200) {
+          return fail(`Resuming a sync from a valid next_changes_since returned ${resumed.status}.`, all);
+        }
+        const page = asList(resumed.json);
+        if (!(page && Array.isArray(page.data))) {
+          return fail("The resumed sync did not return a list with a data array.", all);
+        }
+        tombstone = page.data.find((record) => record.id === victim.id && record.instance_id === victimInstanceId);
+        if (tombstone) {
+          break;
+        }
+        if (page.has_more !== true) {
+          ended = true;
+          break;
+        }
+        if (!isPresentToken(page.next_cursor) || followed.has(page.next_cursor)) {
+          return fail("A non-terminal resumed sync page did not carry a fresh next_cursor.", all);
+        }
+        followed.add(page.next_cursor);
+        cursor = page.next_cursor;
       }
-      if (resumed.status !== 200) {
-        return fail(`Resuming a sync from a valid next_changes_since returned ${resumed.status}.`, [resumed.evidence]);
+      const resumedEvidence = [deleted, ...sessionEvidence];
+      if (!(tombstone || ended)) {
+        return inconclusive(
+          `The resumed session did not finish within ${MAX_SYNC_HOPS} continuation requests, so the tombstone's absence is not shown.`,
+          resumedEvidence
+        );
       }
-      const tombstone = asList(resumed.json)?.data?.find(
-        (record) => record.id === victim.id && record.instance_id === victimInstanceId
-      );
       if (!tombstone) {
         return fail(
-          `The record "${victim.id}" was deleted after the cursor was issued, but resuming that cursor did not report it at all. Section 9 RS item 7 requires a tombstone: without one, deletion is invisible to a syncing client, which keeps serving data the owner deleted because "absent from this page" and "deleted" look identical.`,
-          [deleted, resumed.evidence]
+          `The record "${victim.id}" was deleted after the cursor was issued, but reading the resumed session to its end did not report it at all. Section 9 RS item 7 requires a tombstone: without one, deletion is invisible to a syncing client, which keeps serving data the owner deleted because "absent from this page" and "deleted" look identical.`,
+          resumedEvidence
         );
       }
       if (tombstone.deleted !== true) {
         return fail(
           `The deleted record "${victim.id}" reappeared in the incremental sync without deleted: true, so a client reads it as a live record rather than a removal.`,
-          [resumed.evidence]
+          sessionEvidence
         );
       }
       // Core Section 4: a tombstone carries no `data`. Returning the record's
@@ -1929,10 +1989,10 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (tombstone.data !== undefined) {
         return fail(
           `The tombstone for "${victim.id}" carried a data field. Core Section 4 specifies no data on tombstones: a deletion notice that still contains the record hands back the content the owner deleted.`,
-          [resumed.evidence]
+          sessionEvidence
         );
       }
-      return (await judgeRecordGone(context, armed, [deleted, resumed.evidence])) ?? pass([deleted, resumed.evidence]);
+      return (await judgeRecordGone(context, armed, resumedEvidence)) ?? pass(resumedEvidence);
     },
   },
 
@@ -2015,10 +2075,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
   // --------------------------------------------------------------- RS-1 ----
   // Owner sparse reads use the schema-required fields of the current declaration.
   //
-  // The required set comes from the adapter's own record of what it declared
-  // (`expectedOwnerMetadata.schemaRequired`), never from the metadata endpoint
-  // under test. The unrestricted read is the control: only a required field the
-  // record actually carries can be missing from the sparse read.
+  // The required set comes from the product's own owner stream metadata in this run (`schema.required`), never from
+  // the adapter's record of what it declared. The seeded stream list only chooses what to ask. The unrestricted read
+  // is the control: only a required field the record actually carries can be missing from the sparse read.
   {
     caseId: "RS-1/owner-sparse-fields-keep-required-fields",
     requirementId: "RS-1",
@@ -2030,28 +2089,44 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (!owner) {
         return notRun(reason.control("ownerToken", "The target issues no owner token."));
       }
-      const stream = streams.find((s) => {
-        const required = s.expectedOwnerMetadata?.schemaRequired ?? [];
-        return required.length > 0 && s.fields.some((field) => !required.includes(field)) && s.recordCount > 0;
-      });
-      const required = stream?.expectedOwnerMetadata?.schemaRequired;
-      if (!(stream && required)) {
+      const stream = streams.find((s) => s.recordCount > 0 && s.fields.length > 0);
+      if (!stream) {
         return notRun(
           reason.fixture(
             "seeded-streams",
-            "No seeded stream declares schemaRequired alongside a non-required field and a record, so there is nothing a sparse read could wrongly drop."
+            "No seeded stream carries a record, so there is nothing a sparse read could wrongly drop."
           )
         );
       }
-      const narrow = stream.fields.find((field) => !required.includes(field));
       const ownerQuery = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
+      const metadataResponse = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}`), {
+        token: owner,
+        query: { ...ownerQuery },
+      });
+      if (isNonDecision(metadataResponse.status)) {
+        return inconclusive(`HTTP ${metadataResponse.status} did not decide the owner stream metadata read.`, [
+          metadataResponse.evidence,
+        ]);
+      }
+      const schema = object(object(metadataResponse.json)?.schema);
+      const required = (Array.isArray(schema?.required) ? schema.required : []).filter(
+        (field): field is string => typeof field === "string"
+      );
+      const known = Object.keys(object(schema?.properties) ?? {});
+      const narrow = (known.length > 0 ? known : [...stream.fields]).find((field) => !required.includes(field));
+      if (metadataResponse.status !== 200 || required.length === 0 || !narrow) {
+        return inconclusive(
+          "The owner stream metadata did not publish both a schema-required field and a field outside it, so the sparse read has no required floor to check.",
+          [metadataResponse.evidence]
+        );
+      }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const baseline = await requestCore(adapter.baseUrl, recordsPath, { token: owner, query: { ...ownerQuery } });
       const sparse = await requestCore(adapter.baseUrl, recordsPath, {
         token: owner,
         query: { ...ownerQuery, fields: narrow },
       });
-      const evidence = [baseline.evidence, sparse.evidence];
+      const evidence = [metadataResponse.evidence, baseline.evidence, sparse.evidence];
       if (baseline.status !== 200 || sparse.status !== 200) {
         return fail(
           `Owner list reads returned ${baseline.status} (unrestricted) and ${sparse.status} (fields=${narrow}); both must be 200.`,
