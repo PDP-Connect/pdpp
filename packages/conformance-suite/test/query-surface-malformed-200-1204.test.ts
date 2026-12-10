@@ -10,10 +10,11 @@ import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const NOT_A_LIST = { status: 200, body: { object: "page" } } as const;
 const OWNER = { capabilities: { ownerTokens: true }, ownerToken: () => Promise.resolve("owner") } as never;
-const SPARSE_STREAM = stream({
-  fields: ["id", "name"],
-  expectedOwnerMetadata: { schemaRequired: ["id"] },
-} as never);
+const SPARSE_STREAM = stream({ fields: ["id", "name"] });
+// The product's own owner stream metadata names the required floor; the records route answers `records`.
+const METADATA = { status: 200, body: { schema: { required: ["id"], properties: { id: {}, name: {} } } } } as const;
+const withMetadata = (records: { status: number; body: unknown }) => (url: URL) =>
+  url.pathname.endsWith("/records") ? records : METADATA;
 
 describe("a 200 that is no list envelope", () => {
   for (const caseId of [
@@ -46,7 +47,7 @@ describe("a 200 that is no list envelope", () => {
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
   });
   it("fails the owner sparse-read control instead of reporting a missing required field", async () => {
-    const result = await drive("RS-1/owner-sparse-fields-keep-required-fields", () => NOT_A_LIST, {
+    const result = await drive("RS-1/owner-sparse-fields-keep-required-fields", withMetadata(NOT_A_LIST), {
       adapter: OWNER,
       streams: [SPARSE_STREAM],
     });
@@ -55,9 +56,41 @@ describe("a 200 that is no list envelope", () => {
   it("leaves a decoded list that carries no required field Not verified", async () => {
     const result = await drive(
       "RS-1/owner-sparse-fields-keep-required-fields",
-      () => ({ status: 200, body: { object: "list", data: [], has_more: false } }),
+      withMetadata({ status: 200, body: { object: "list", data: [], has_more: false } }),
       { adapter: OWNER, streams: [SPARSE_STREAM] }
     );
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
+  });
+  it("judges the required floor from the product's metadata, not the adapter's declaration", async () => {
+    const dropsId = (url: URL) =>
+      url.pathname.endsWith("/records")
+        ? {
+            status: 200,
+            body: {
+              object: "list",
+              has_more: false,
+              data: [{ ...R1, data: url.searchParams.has("fields") ? { name: "a" } : { id: "r1", name: "a" } }],
+            },
+          }
+        : METADATA;
+    const keepsId = (url: URL) =>
+      url.pathname.endsWith("/records")
+        ? {
+            status: 200,
+            body: { object: "list", has_more: false, data: [{ ...R1, data: { id: "r1", name: "a" } }] },
+          }
+        : METADATA;
+    // The adapter claims no required fields; the product's metadata names `id`, and the sparse read drops it.
+    const noClaim = stream({ fields: ["id", "name"], expectedOwnerMetadata: { schemaRequired: [] } } as never);
+    const failed = await drive("RS-1/owner-sparse-fields-keep-required-fields", dropsId, {
+      adapter: OWNER,
+      streams: [noClaim],
+    });
+    assert.equal(legacyOutcomeName(failed.outcome), "fail", JSON.stringify(failed));
+    const passed = await drive("RS-1/owner-sparse-fields-keep-required-fields", keepsId, {
+      adapter: OWNER,
+      streams: [noClaim],
+    });
+    assert.equal(legacyOutcomeName(passed.outcome), "pass", JSON.stringify(passed));
   });
 });

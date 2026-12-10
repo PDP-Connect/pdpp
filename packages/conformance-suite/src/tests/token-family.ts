@@ -3168,6 +3168,18 @@ const recoveryTokenScope = defineCase(
         otherEntry?.grant_id === foreign.id &&
         otherEntry?.error === "invalid_grant"
     );
+    // The foreign grant is written first: a product that accepted this write would be changing a grant outside the approval.
+    const foreignWrite = lifecycleObservation(
+      await as.lifecycle(foreign.id, recovered, { pdpp_disposition: "delete" }),
+      foreign.id
+    );
+    const foreignWriteDecision = isNonDecision(foreignWrite.status)
+      ? "undecided"
+      : replyDecision(
+          foreignWrite,
+          foreignWrite.decodedRefusal ||
+            (foreignWrite.decoded && foreignWrite.bound && foreignWrite.answer?.error === "invalid_grant")
+        );
     const write = lifecycleObservation(
       await as.lifecycle(approved.id, recovered, { pdpp_disposition: "delete" }),
       approved.id
@@ -3181,15 +3193,21 @@ const recoveryTokenScope = defineCase(
     const positive = rows(object(recoveryReply.json).authorization_details).some(
       (detail) => object(detail).type === DATA_ACCESS_DETAIL_TYPE
     );
-    const scopeDecision = decide(queryDecision, writeDecision, introspectionDecision, readDecision);
+    const scopeDecision = decide(
+      queryDecision,
+      foreignWriteDecision,
+      writeDecision,
+      introspectionDecision,
+      readDecision
+    );
     return {
       byRecord: {
         "D3-2": capture.attach(
           judgement(
             "Recovery token queries, write, introspection and ordinary read",
             scopeDecision,
-            "The recovery token answered for the approved grant, was refused for the other grant, was inactive for introspection, and was refused by the RS.",
-            "The recovery token answered for a grant outside the approval, refused the approved grant's write, or was not refused by the RS.",
+            "The recovery token answered for the approved grant, was refused for the other grant in a query and a write, was inactive for introspection, and was refused by the RS.",
+            "The recovery token answered or wrote for a grant outside the approval, refused the approved grant's write, or was not refused by the RS.",
             "Decoded lifecycle answers, a write reply, an introspection result and an RS refusal"
           ),
           "case",
