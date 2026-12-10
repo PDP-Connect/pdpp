@@ -24,6 +24,7 @@ import {
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { clientAnswer, openPeer, ownerAnswer, readWithPeer, servedBindings } from "./peer-as-reads.ts";
 import { describeIntrospectionCall } from "./resource-family-introspection.ts";
 import {
   decodedRecordReply,
@@ -601,41 +602,63 @@ function recordMatches(family: ResourcesFamily, reply: PdppResponse, instance: s
   return detail(family, reply) && object(reply.json).instance_id === instance && title(reply) === expectedTitle;
 }
 
+/**
+ * Core 2002-2014 (RS-24a): the RS routes a handle through the binding in the authenticated answer. The suite's peer
+ * authorization server serves one bearer the honest bindings and another the same bindings with two storage targets
+ * swapped. Only the RS's reads decide: the record under the first handle must come from the other storage instance.
+ */
 function followsBinding(family: ResourcesFamily, facet: Facet, kind: "client" | "owner") {
-  const seen = phase(`Separated ${kind} read through changed storage bindings`);
+  const seen = phase(`Separated ${kind} read through storage bindings swapped by the peer authorization server`);
   return observeLeg(seen, async () => {
-    const token = kind === "client" ? (await recordGrant(family, true)).token : ownerToken(family, facet);
-    const { cast, sourceId } = family.fixture;
-    const { first, second } = cast.instances;
-    const stream = kind === "client" ? cast.streams.primary : undefined;
-    await facet.advance(MAX_AGE + 1);
-    const normal = await read(family, facet, seen, token);
-    const swapped = await changeAndRead(family, facet, seen, token, "binding-swap");
-    const original = active(normal, kind, "bindings for the two seeded records");
-    const changed = active(swapped, kind, "the swapped handle-to-storage routes");
-    const originalFirst = mapped(original, first, sourceId, stream);
-    const originalSecond = mapped(original, second, sourceId, stream);
-    established(
-      originalFirst &&
-        originalSecond &&
-        originalFirst !== originalSecond &&
-        mapped(changed, first, sourceId, stream) === originalSecond &&
-        mapped(changed, second, sourceId, stream) === originalFirst &&
-        recordMatches(family, normal.response, first, cast.titles.sharedFirst),
-      reason.fixture(
-        "two-distinct-captured-bindings-swap",
-        "Two distinct captured bindings that swap their storage targets and a readable original record"
-      )
-    );
-    seen.cite("The captured answer swapped the two fixture storage targets while preserving both handles.");
-    check(
-      seen,
-      family,
-      swapped,
-      recordMatches(family, swapped.response, first, cast.titles.sharedSecond),
-      "The record changed to the independently seeded contents at the new storage target under the original handle.",
-      `The resource server did not route the ${kind} handle through the binding in the authenticated answer.`
-    );
+    const { cast } = family.fixture;
+    const { first } = cast.instances;
+    if (kind === "owner") {
+      established(facet.ownerSelfExport !== false, reason.fixture("self-export", SELF_EXPORT));
+    }
+    const honest = kind === "client" ? clientAnswer(family, await recordGrant(family, true)) : ownerAnswer(family);
+    const bound = await openPeer(facet);
+    try {
+      const path = detailPath(family);
+      const query = { instance_id: first };
+      const normal = await readWithPeer(
+        family,
+        seen,
+        bound,
+        { label: `${kind}-honest-bindings`, answer: honest },
+        path,
+        query
+      );
+      const swapped = await readWithPeer(
+        family,
+        seen,
+        bound,
+        { label: `${kind}-swapped-bindings`, answer: honest, change: "binding-swap" },
+        path,
+        query
+      );
+      const before = servedBindings(bound.peer, normal.token).filter(({ instance_id }) => instance_id === first);
+      const after = servedBindings(bound.peer, swapped.token).filter(({ instance_id }) => instance_id === first);
+      established(
+        before[0]?.rs_instance !== undefined &&
+          after[0]?.rs_instance !== undefined &&
+          before[0].rs_instance !== after[0].rs_instance &&
+          recordMatches(family, normal.response, first, cast.titles.sharedFirst),
+        reason.fixture(
+          "two-distinct-captured-bindings-swap",
+          "Two distinct served bindings that swap their storage targets and a readable original record"
+        )
+      );
+      seen.cite("The peer swapped the two fixture storage targets while preserving both handles.");
+      seen.expectResponse(
+        swapped.response,
+        recordMatches(family, swapped.response, first, cast.titles.sharedSecond),
+        "The record changed to the independently seeded contents at the new storage target under the original handle.",
+        `The resource server did not route the ${kind} handle through the binding in the authenticated answer.`,
+        `A ${kind} read under the swapped bindings`
+      );
+    } finally {
+      await bound.close();
+    }
   });
 }
 
@@ -790,15 +813,17 @@ const bindings = defineCase(
       };
     }
     const facet = await open(family);
-    const clientRoutes = await followsBinding(family, facet, "client");
-    const ownerRoutes = await followsBinding(family, facet, "owner");
     const clientMissing = await missingClientBinding(family, facet, "binding-missing");
     const clientUnstored = await missingClientBinding(family, facet, "binding-unstored");
+    const ownerMissing = await missingOwnerBinding(family, facet);
+    // The peer binds the RS to a second authorization server and releases it afterwards, so these legs come last.
+    const clientRoutes = await followsBinding(family, facet, "client");
+    const ownerRoutes = await followsBinding(family, facet, "owner");
     return {
       byRecord: {
         "RS-24a": joinOutcomes([clientRoutes, ownerRoutes]),
         "RS-24b": joinOutcomes([clientMissing, clientUnstored]),
-        "RS-24c": await missingOwnerBinding(family, facet),
+        "RS-24c": ownerMissing,
       },
     };
   }

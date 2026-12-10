@@ -19,7 +19,7 @@ const ID = "8.L2014c";
 const CASE = "8.L2014c/owner-list-follows-remaining-bindings";
 const CAPTURED_OMISSION = /captured AS answer omitted the tested binding/u;
 const HTTP_REPLY = /HTTP 200/u;
-const LOOKUP = /RS-to-AS introspection/u;
+const LOOKUP = /RS-to-AS introspection|peer authorization server served/u;
 const PROTECTED_READ = /GET .* → HTTP/u;
 const MISSING_SEPARATED = /Target exposes no separated resource fixture/u;
 

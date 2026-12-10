@@ -15,7 +15,7 @@ const DETAIL = "8.3-17a";
 const OWNER_DETAIL = "8.L2014c";
 const CASE = "8.3-17a/separated-reads-need-introspected-bindings";
 const HTTP_REPLY = /HTTP 200/u;
-const AS_OMISSION = /captured AS answer omitted/u;
+const AS_OMISSION = /peer.s answer for this bearer omitted/u;
 
 test("the plan registers a direct separated-resource handle decision", () => {
   const plan = buildAssessmentPlan({ roles: ["resource-server"] });

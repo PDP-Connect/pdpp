@@ -175,11 +175,20 @@ export async function startResourceStandIn(
         : row
     );
   }
-  let separated: ReturnType<typeof separatedIssuer> | undefined =
-    failureKind
-      ? separatedIssuer({ omitExpiry: faults.omitSignedTokenExpiry === true })
-      : undefined;
+  let separated: ReturnType<typeof separatedIssuer> | undefined = failureKind
+    ? separatedIssuer({ omitExpiry: faults.omitSignedTokenExpiry === true })
+    : undefined;
   let issuerClock = Date.now;
+  const enterSeparated = () => {
+    ordinaryBeforeOpen ??= !separated;
+    if (!separated) {
+      separated = separatedIssuer({ omitExpiry: faults.omitSignedTokenExpiry === true });
+      issuerClock = () => introspection.now() * 1000;
+      introspection.clearCache();
+    }
+  };
+  // Whether the deployment was ordinary (co-located) before the first separated open, so a released peer can return to it.
+  let ordinaryBeforeOpen: boolean | undefined;
   let signBlobs = false;
   const signed = signedBlobDelivery(seeded.blob);
   const refreshByGrant = new Map<string, string>();
@@ -203,6 +212,7 @@ export async function startResourceStandIn(
   });
   const ownerToken = randomBytes(24).toString("base64url");
   const owned = ownerData(names, seeded.streamFixtures, ownerToken);
+  const ownedSubject = owned.scopes.get(ownerToken)?.subject;
   const owners = ownerReads(
     owned.declarations,
     [...records.map(owned.local), ...owned.seeded],
@@ -1018,6 +1028,7 @@ export async function startResourceStandIn(
     fixture: {
       sourceId,
       internalSubjectId: INTERNAL_SUBJECT_ID,
+      ...(ownedSubject !== undefined && { ownerSubjectId: ownedSubject }),
       ownerQuery: owned.fixture,
       ownerExportRecords: { [names.streams.primary]: [names.records.blobbed, names.records.secondOnly] },
       ownerAuthorizedInstances: {
@@ -1267,11 +1278,7 @@ export async function startResourceStandIn(
     grant: oauthGrant,
     introspection: introspection.facet,
     openSeparatedResources: async (options) => {
-      if (!separated) {
-        separated = separatedIssuer({ omitExpiry: faults.omitSignedTokenExpiry === true });
-        issuerClock = () => introspection.now() * 1000;
-        introspection.clearCache();
-      }
+      enterSeparated();
       if (options?.signedBlobRedirect && !signedStorage) {
         signedStorage = await startSignedResourceStorage(seeded.blob.bytes, introspection.now, {
           unsignedLocation: faults.readFault === "unsigned-location",
@@ -1283,6 +1290,18 @@ export async function startResourceStandIn(
         ...(signedStorage && { signedBlobStorage: signedStorage.authority }),
         ownerDetailOnlyToken: owned.detailOnlyToken,
         delayNext: introspection.delayNext,
+        // Releasing a peer also leaves the separated mode this open entered, so later cases see the ordinary deployment.
+        bindPeer: async (peerAddress: string) => {
+          enterSeparated();
+          const release = await introspection.bindPeer(peerAddress);
+          return () => {
+            release();
+            if (ordinaryBeforeOpen) {
+              separated = undefined;
+              introspection.clearCache();
+            }
+          };
+        },
         holdPositivePair: introspection.holdPositivePair,
         issuerMetadata: () => observeRequest(peer.url, peer.tokenLifecycle.metadataUrl),
         useSignedBlobDelivery() {
