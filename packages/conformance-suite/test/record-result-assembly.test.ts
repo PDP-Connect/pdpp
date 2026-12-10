@@ -13,7 +13,6 @@ import type { RecordResult, SelectedRecord } from "../src/report/record-result.t
 import type { AssertionResult, AssessmentReport } from "../src/report/result.ts";
 import { countRecords } from "../src/report/result.ts";
 import { foldFailForLevel, isUndecidedVerdict, reason } from "../src/report/verdict.ts";
-import { isAcceptanceDutyRecord } from "../src/requirements/acceptance-duties.ts";
 import type { RequirementRecord } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 
@@ -154,6 +153,29 @@ for (const id of ["5.6-13", "8.L2052a", "5.L856-1"]) {
   });
 }
 
+test("a failed normative-statement record Fails like a MUST and never reads Error", () => {
+  const statement = CORE_RECORDS.find(
+    ({ level, role }) => level === "normative-statement" && role === "authorization-server"
+  );
+  assert.ok(statement);
+  const report = assess([statement], [fail(`case-${statement.id}`)]);
+  const row = selected(report, statement);
+  assert.equal(row.verdict, "fail");
+  assert.equal(row.reasons[0]?.code, "violation");
+  assert.equal(report.exitCode, 1);
+});
+
+test("a broken run on a normative-statement record is still an Error", () => {
+  const statement = CORE_RECORDS.find(
+    ({ level, role }) => level === "normative-statement" && role === "authorization-server"
+  );
+  assert.ok(statement);
+  const report = assess([statement], []);
+  const row = selected(report, statement);
+  assert.equal(row.verdict, "error");
+  assert.equal(row.reasons[0]?.code, "suite-error");
+});
+
 test("a failed MAY record cannot Fail: it is the suite's error naming the governing MUST", () => {
   const may = unconditionalOf("may");
   const report = assess([may], [fail(`case-${may.id}`)]);
@@ -206,12 +228,9 @@ test("a record blocked by a failed record keeps its blocked-by reason and stays 
 
 test("a record blocked by a record that cannot judge the violation shows what that record needs first", () => {
   assert.ok(secondMust);
-  // The violation is real, but a Section 9 item that no acceptance duty names cannot itself fail (§3.4), so the
-  // blocking record is the suite's error and its dependent shows what that record needs first.
-  const first = CORE_RECORDS.find(
-    ({ level, id, role }) =>
-      level === "normative-statement" && role === "authorization-server" && !isAcceptanceDutyRecord(id)
-  );
+  // The violation is real, but a permission cannot itself fail (§3.4), so the blocking record is the suite's error and
+  // its dependent shows what that record needs first.
+  const first = unconditionalOf("may");
   assert.ok(first);
   const report = assess([first, secondMust], [blocked(`case-${secondMust.id}`, first.id), pass(`case-${first.id}`)]);
   const own = rowOf(report, first.id);

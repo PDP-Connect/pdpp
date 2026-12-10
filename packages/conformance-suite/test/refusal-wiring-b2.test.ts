@@ -292,26 +292,13 @@ test("a played entry's reported parameters decide who owns a refusal (X1, X2, X3
   assert.equal((await runDisplayCase("accepts", "same")).outcome, "pass");
 });
 
-test("a Fail proven by the duty table stays a Fail on a Section 9 item, and any other Fail there stays an Error", () => {
+test("a Fail on a Section 9 item is a Fail, never an Error", () => {
   const own = planned("AS-1", "acceptance");
   const evidence = [{ source: "inert receipt", observation: "The valid public request was refused." }] as const;
-  const verdictOf = (registeredDuty: boolean) => {
-    const results = new Map<string, AssessedAssertion>([
-      [
-        own.item.caseId,
-        {
-          ...own.item,
-          outcome: "fail",
-          detail: "A valid request was refused.",
-          evidence,
-          ...(registeredDuty && { registeredDuty: true as const }),
-        },
-      ],
-    ]);
-    const [row] = assessRecords([own.entry], results, []);
-    assert.ok(row?.state === "selected");
-    return row.verdict;
-  };
-  assert.equal(verdictOf(true), "fail");
-  assert.equal(verdictOf(false), "error");
+  const results = new Map<string, AssessedAssertion>([
+    [own.item.caseId, { ...own.item, outcome: "fail", detail: "A valid request was refused.", evidence }],
+  ]);
+  const [row] = assessRecords([own.entry], results, []);
+  assert.ok(row?.state === "selected");
+  assert.equal(row.verdict, "fail");
 });

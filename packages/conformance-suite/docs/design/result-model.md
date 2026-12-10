@@ -426,18 +426,13 @@ Two rules decide what a failing case contributes to a record by the record's lev
 (`src/report/verdict.ts`) is the only place that applies them. The legacy report (`report.json`, `requirements.json`,
 `report.md`) and the assessment use the same function, so they cannot disagree.
 
-1. **A Fail on a MAY record or a plain-statement record is a suite error that names the governing MUST.** A permission
-   or a normative statement cannot itself be broken. When a case observes product behaviour against one, the
-   behaviour is real, but this record cannot judge it. The record is `error` with reason `suite-error`. Its text says
-   to file the observation under the governing MUST record, and names that record when it is known. The release gate
-   treats this as work for the suite, never as a failure of the product, and exit code 2 follows. Applied for
-   `must` and `must-not` it gives `fail` + `violation`.
-   **Decided exception.** A Section 9 conformance item (level `normative-statement`, for example AS-1, "A conformant
-   authorization server: 1. Accepts selection requests…", Core 2512-2514) defines conformance itself, so it can be
-   broken. A Fail on such a record stands when, and only when, the acceptance-duty table names that record as
-   `mustAccept` and `attributeAnswer` proved the duty. The runner marks that Fail `registeredDuty`
-   (`src/harness/runner.ts`, `attributedProductOutcome`), and `foldLevel` (`src/report/result.ts`) then folds the record
-   as a `must`. Any other Fail on a normative statement stays a suite error under this rule.
+1. **A Fail on a MAY record is a suite error that names the governing MUST; a Fail on a normative statement is a Fail.**
+   A permission cannot itself be broken. When a case observes product behaviour against one, the behaviour is real,
+   but this record cannot judge it. The record is `error` with reason `suite-error`. Its text says to file the
+   observation under the governing MUST record, and names that record when it is known. The release gate treats this
+   as work for the suite, never as a failure of the product, and exit code 2 follows. A normative statement is binding
+   through its lead-in (Core 139), so a failed one is `fail` + `violation`, as for `must` and `must-not`. `error`
+   never stands for a product failure: it means the run itself broke, or (for a MAY) the suite mis-filed the case.
 2. **A SHOULD departure is a Warning and never blocks.** A Fail on a `should` or `should-not` record becomes
    `warning` with reason `should-departure`. A Warning does not block a claim (`blocksClaim`), so a run with only
    Warnings still exits 0. The same fold applies in the numbered view, the clause view and a scenario assertion.

@@ -159,8 +159,9 @@ export type DutyLevel = "must" | "must-not" | "should" | "should-not" | "may" | 
 
 /**
  * What a Fail contribution becomes at the record's level. A SHOULD departure is a Warning: it never blocks the claim.
- * A permission or normative statement cannot itself judge the observed product behaviour. A contribution against
- * either is the suite's work to re-file under the governing MUST, not a product failure.
+ * A normative statement is binding through its lead-in (Core 139), so a failed one is a Fail like a MUST. A permission
+ * cannot itself judge the observed product behaviour: a contribution against one is the suite's work to re-file under
+ * the governing MUST. Error never stands for a product failure.
  */
 export function foldFailForLevel(
   level: DutyLevel,
@@ -173,9 +174,9 @@ export function foldFailForLevel(
       return { verdict: "warning", reason: reason.shouldDeparture(violationText) };
     case "must":
     case "must-not":
+    case "normative-statement":
       return { verdict: "fail", reason: reason.violation(violationText) };
     case "may":
-    case "normative-statement":
       return {
         verdict: "error",
         reason: reason.suiteError(

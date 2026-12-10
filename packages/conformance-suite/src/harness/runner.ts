@@ -456,7 +456,6 @@ function attributedProductOutcome(
       evidence: attribution.fail.evidence,
       // The product's answer is already in hand; the private pack keeps its exchange.
       exchanges: [error.exchange],
-      registeredDuty: true,
     };
   }
   return attribution;
