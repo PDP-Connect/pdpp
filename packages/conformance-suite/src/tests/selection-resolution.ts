@@ -961,8 +961,10 @@ export const SELECTION_RESOLUTION_CASES = [
         [`the grant names the compound stream (it names ${shownJson(row?.name)})`]: row?.name === name,
         [`the grant's resources are exactly the canonical key (they are ${shownJson(row?.resources)}, the key is ${shownJson(canonical)})`]:
           exactStrings(row?.resources, [canonical]),
-        [`the grant's instance_ids are exactly the fixture instance (they are ${shownJson(row?.instance_ids)}, the fixture instance is ${shownJson(fixture.instanceId)})`]:
-          exactStrings(row?.instance_ids, [fixture.instanceId]),
+        // A client's grant carries the pairwise handle, not the owner-side instance id, so the control checks for one
+        // client-facing handle, as the sibling cases do (Core 1429).
+        [`the grant's instance_ids are exactly one client-facing instance handle (they are ${shownJson(row?.instance_ids)})`]:
+          oneInstanceHandle(row?.instance_ids),
       });
       if (unmetControl.length > 0) {
         return fail(

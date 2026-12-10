@@ -263,8 +263,13 @@ function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVer
       );
 }
 
+/**
+ * The grant members the client asked for, plus the window, apart from what the AS stamps at issuance: `grant_id`,
+ * `issued_at` and `expires_at` (Core 1389: optional, set by the AS). Two grants issued moments apart under one request
+ * can differ in those three without differing in any term the client selected.
+ */
 function frozenTerms(grant: Record<string, unknown>) {
-  const { grant_id: _id, issued_at: _issuedAt, ...terms } = grant;
+  const { grant_id: _id, issued_at: _issuedAt, expires_at: _expiresAt, ...terms } = grant;
   return normalizeGrant(terms);
 }
 

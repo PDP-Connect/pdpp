@@ -273,7 +273,14 @@ function fixture(defect?: string): SelectionFixture {
             return [
               {
                 name: stream.name,
-                instance_ids: [INSTANCE],
+                instance_ids:
+                  defect === "pairwise-compound-handle"
+                    ? ["pwi_compound_handle"]
+                    : defect === "compound-no-handle"
+                      ? []
+                      : defect === "compound-two-handles"
+                        ? ["pwi_a", "pwi_b"]
+                        : [INSTANCE],
                 resources:
                   defect === "decode-resource-percent-escapes"
                     ? (request.streams[0]?.resources as string[] | undefined)?.map(decodeURIComponent)
@@ -1554,6 +1561,28 @@ it("an unrelated refusal before owner review does not decide what an issued gran
   assert.equal(await runWith(testCase, fixture("sort-by-consent-date")), "fail");
 });
 
+
+it("AS-11 control accepts the pairwise handle a client is issued, not only the owner-side instance id", async () => {
+  const testCase = resolutionCase("reject-noncanonical-compound-resource-id");
+  const wrapped = (defect: string) => {
+    const base = fixture(defect);
+    return {
+      ...base,
+      submit: async (details: readonly unknown[], options?: Parameters<Submit>[1]) => {
+        const resources = ((details[0] as Json).streams as Json[])[0]?.resources as string[] | undefined;
+        const canonical = JSON.stringify(DECLARATION.compound.components);
+        if (resources?.length === 1 && resources[0] !== canonical && resources[0] !== PERCENT_LITERAL_RESOURCE) {
+          return { outcome: INVALID };
+        }
+        return base.submit(details, options);
+      },
+    } as SelectionFixture;
+  };
+  assert.equal(await runWith(testCase, wrapped("pairwise-compound-handle")), "pass");
+  // A grant that names no client-facing instance handle, or two, is not the one-instance grant the control asked for.
+  assert.equal(await runWith(testCase, wrapped("compound-no-handle")), "fail");
+  assert.equal(await runWith(testCase, wrapped("compound-two-handles")), "fail");
+});
 
 it("AS-11 noncanonical resource: a later spelling that issues a grant still fails after an earlier 5xx", async () => {
   const testCase = resolutionCase("reject-noncanonical-compound-resource-id");

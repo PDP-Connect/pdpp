@@ -716,6 +716,10 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     requirementId: "AS-2",
     assertion: "A selection request naming a dotted nested-field selector is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
+      const privateChecks = privateSelectionChecks(adapter);
+      if (privateChecks) {
+        return privateChecks;
+      }
       const [seeded] = streams;
       if (!seeded) {
         return notRun(
