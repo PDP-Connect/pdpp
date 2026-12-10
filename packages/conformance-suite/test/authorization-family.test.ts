@@ -695,6 +695,28 @@ test("AS-27c leaves a push accepted without a reachable review Not verified once
   );
 });
 
+// The owner's private state is arranged through the ordinary declare control. A change the product never applied leaves
+// the valid request issuing a code, so nothing declaration-dependent was observed and the clause is not exercised.
+test("AS-27c is not exercised when the eligibility change never took effect in the product", async () => {
+  const stand = createAuthorizationStandIn();
+  const authorization = {
+    ...stand,
+    controls: { ...stand.controls, setEligibility: async () => undefined },
+  };
+  const result = await runLegacyFamilyCase(PUBLIC_ERROR, { families: { authorization } });
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+  assert.match(JSON.stringify(result), /still issued a code after the owner/u);
+});
+
+test("AS-27c is Not run without an owner eligibility control", async () => {
+  const stand = createAuthorizationStandIn();
+  const { setEligibility: _omitted, ...controls } = stand.controls;
+  const authorization = { ...stand, controls };
+  const result = await runLegacyFamilyCase(PUBLIC_ERROR, { families: { authorization } });
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+  assert.match(JSON.stringify(result), /Isolated owner eligibility control/u);
+});
+
 test("AS-27f fails a grant whose date field carries the date-time type", async () => {
   const stand = createAuthorizationStandIn();
   const authorization = {

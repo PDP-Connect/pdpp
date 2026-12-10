@@ -2055,6 +2055,15 @@ describe("staged field refusal and sync visibility", () => {
     return await runWireFixture(
       caseId,
       (url, bearer, reply) => {
+        if (url.pathname.endsWith(`/streams/${stream}`)) {
+          // The product's own owner stream metadata: the current schema the staging step changed.
+          reply(200, {
+            object: "stream_metadata",
+            name: stream,
+            schema: { properties: Object.fromEntries([...stagedSchema].map((name) => [name, { type: "string" }])) },
+          });
+          return;
+        }
         assert.equal(bearer, "Bearer test-client");
         requestNumber += 1;
         const requestId = `proof-${requestNumber}${fault === "id-length-drift" && stagedSchema.has(denied[0]) ? "-longer" : ""}`;
