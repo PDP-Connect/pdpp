@@ -549,7 +549,10 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
           "No ordinary token revocation and introspection probes."
         );
       }
-      const grant = await fixture.issue({ refresh: needsFamily });
+      // A single_use grant's access token belongs to no refresh family (Core P5 variant, line 2671).
+      const grant = await fixture.issue(
+        needsFamily ? { refresh: true } : { refresh: false, accessMode: "single_use" }
+      );
       const live = grant ? entry(await query(grant), grant) : {};
       if (
         !grant ||
